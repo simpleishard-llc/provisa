@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "מ-FK",
     "fkBadgeTitle": "נוצר ממפתח זר במקור",
+    "generatedBadge": "נוצר אוטומטית",
+    "generatedBadgeTitle": "נוצר על ידי Provisa מתוך המודל. לא ניתן לערוך או למחוק אותו כאן.",
     "yes": "כן",
     "no": "לא",
     "none": "—",
@@ -18,6 +20,7 @@
     "graphqlAliasLabel": "כינוי GQL (camelCase)",
     "domainLabel": "דומיין",
     "domainAll": "הכול",
+    "junctionColumns": "עמודות טבלת הצומת",
     "tableLabel": "טבלה",
     "columnLabel": "עמודה",
     "selectPlaceholder": "בחירה...",

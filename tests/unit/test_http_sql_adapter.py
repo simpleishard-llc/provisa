@@ -27,6 +27,7 @@ import psutil
 import pytest
 import sqlalchemy as sa
 
+from tests import source_login
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
@@ -179,23 +180,25 @@ def _ask(
         return _send(sock, "POST", "/data/sql", _sent(sql, params, body or {}), sent)
 
 
-def _kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _kept(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     """The adapter's answer to a request, once Python has answered one like it."""
     answer = None
     for _ in range(4):
         before = _state(boot)["served"]
-        answer = _ask(boot, *asked, **how)
+        answer = ask(boot, *asked, **how)
         if _state(boot)["served"] > before:
             return answer
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
-def _stays_kept(boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, **how: Any) -> None:
+def _stays_kept(
+    boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, ask: Any = _ask, **how: Any
+) -> None:
     """Ask until the adapter alone has answered for two seconds."""
     since, deadline = None, time.monotonic() + 30
     while since is None or time.monotonic() - since < 2:
         served = _state(boot)["served"]
-        _ask(boot, *asked, **how)
+        ask(boot, *asked, **how)
         if _state(boot)["served"] == served:
             since = None
         elif since is None:
@@ -204,9 +207,9 @@ def _stays_kept(boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, **how: Any
         time.sleep(pause_s)
 
 
-def _never_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _never_kept(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     before = _state(boot)["served"]
-    answers = [_ask(boot, *asked, **how) for _ in range(4)]
+    answers = [ask(boot, *asked, **how) for _ in range(4)]
     assert _state(boot)["served"] == before, answers[-1]
     return answers[-1]
 
@@ -514,13 +517,12 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, rec
             start = time.monotonic()
             late = _ask(server, sql)
             assert 1.5 < time.monotonic() - start < 10
-            kept = records.rest()
-            records.settled()
+            kept = records.take(1)
             pythons = _ask(server, sql, **_PYTHONS)
             _until(lambda: waiting() == 0)
         assert late.status == 504
         assert late == pythons
-        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.rest()]
+        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.take(1)]
         assert _ask(server, sql).status == 200
     finally:
         _set(server, limits__request_timeout=None)
@@ -779,6 +781,38 @@ def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
         _until(lambda: waiting() == 0)
     assert late.status == 504
     assert late == pythons
+
+
+@pytest.mark.parametrize("sent", [{}, _PYTHONS], ids=["kept", "Python's"])
+def test_a_statement_its_source_reads_after_the_time_limit_is_ended_too(secured, sent):
+    """The source's sessions stand still, as on a machine with too much to do, until the request has
+    been answered: its cancel finds them idle, and PostgreSQL drops it. What they then begin waits
+    on a lock, and holds a connection of the source's for nobody."""
+    sql = "SELECT id FROM sales.kinds ORDER BY id"
+    who = _signed_in(secured, f"hurried-{len(sent)}", "brief")
+    _stays_kept(secured, sql, role="brief", **who)
+    with _locked(secured, "kinds") as waiting:
+        engine = sa.create_engine(secured.url)
+        with engine.connect() as conn:
+            sessions = conn.execute(
+                sa.text(
+                    "SELECT pid FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND usename = :source"
+                ),
+                {"source": source_login.USER},
+            ).scalars()
+            stopped = [psutil.Process(pid) for pid in sessions]
+        engine.dispose()
+        assert stopped
+        try:
+            for session in stopped:
+                session.suspend()
+            assert _ask(secured, sql, role="brief", **who, **sent).status == 504
+        finally:
+            for session in stopped:
+                session.resume()
+        time.sleep(0.5)  # what they were sent has begun
+        _until(lambda: waiting() == 0)
 
 
 def test_callers_at_once_each_read_their_own(secured):

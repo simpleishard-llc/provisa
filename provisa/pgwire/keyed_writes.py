@@ -251,8 +251,10 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
             and relation_named(item) is rows
         )
         if star:
+            # An item with no name (``RETURNING upper(old.c)``) is returned unnamed, named by
+            # PostgreSQL as the same RETURNING written in one step is.
             listed.extend(
-                exp.alias_(value.copy(), column, quoted=True)
+                exp.alias_(value.copy(), column, quoted=True) if column else value.copy()
                 for column, value in zip(columns, values, strict=True)
             )
             continue
@@ -263,6 +265,16 @@ def _returns_as_asked(tree: exp.Expr, found: exp.Expr, two: TwoStepWrite) -> Non
             else None
         )
         for column in list(item.find_all(exp.Column)):
+            qualified = column.args.get("table") is not None
+            by_schema = column.args.get("db") is not None or column.args.get("catalog") is not None
+            if by_schema or (qualified and relation_named(column) is None):
+                # In the write's RETURNING a qualifier no relation answers is read as PostgreSQL
+                # 18's row before or after the write, or as its target, and one named by its
+                # schema (``sales.customer.c``) as the unaliased target: not there to read.
+                raise PermissionError(
+                    f"[V003] {column.sql('postgres')!r} names no relation by the name PostgreSQL "
+                    "reads it by"
+                )
             if isinstance(column.this, exp.Identifier) and reads_rows(column):
                 in_place(column)
         value = asked.expressions[at]
@@ -426,7 +438,12 @@ def _split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
     or rules read another source's table has its keys read as a federated read). ``tree`` is not
     changed."""
     from provisa.compiler.cte_utils import ctes_read, lead_with
-    from provisa.compiler.write_admission import WriteFormNotSupported, _target, the_write
+    from provisa.compiler.write_admission import (
+        WriteFormNotSupported,
+        _target,
+        refuse_row_bounds,
+        the_write,
+    )
     from provisa.core.domain_policy import KEY_MARK
 
     found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
@@ -437,6 +454,9 @@ def _split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
         lead_with(write, ctes_read(found, tree.args["with_"]))
     led = write.args.get("with_")
     write.set("with_", None)
+    if isinstance(write, (exp.Update, exp.Delete)):
+        # A rule of the grant reads another source: written by key, a LIMIT would bound each step.
+        refuse_row_bounds(write, frozenset())
     keyed = f"{KEY_MARK}k"
     if isinstance(write, (exp.Update, exp.Delete)) and _reads(write, keyed):
         return _keyed(write, led, keyed)

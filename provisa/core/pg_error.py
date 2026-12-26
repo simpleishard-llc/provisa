@@ -11,49 +11,114 @@
 """PostgreSQL's own error from a catalog macro (REQ-2167, CLIENT-CALLED SERVER FUNCTIONS ANSWER
 LIKE POSTGRESQL): a macro raises it with ``raising``, in DuckDB's error(), and a UDF with its
 message, each carrying the SQLSTATE; ``from_engine`` reads that back as the error PostgreSQL
-reports."""
+reports.
 
-# Requirements: REQ-2167
+A database's message can quote any text of a statement and any value of a row, so the mark Provisa
+raises with holds a secret of this process (REQ-2087), and a client's own words are not read as
+Provisa's by chance. The statement is written, run and answered in one process, and the functions an
+engine raises with are that process's own (DuckDB's), so no other needs it. It is taken out of what
+Provisa writes of a statement (``domain_policy.without_key_marks``), and a client can know it all
+the same: a source keeps the text of the statements it ran, and a table over that history serves it
+as a value of a row. The rule holds for a client that knows it: whoever wrote the mark, what is told
+of a marked error over a row is a fixed sentence of ``security.raised_sentences``, with nothing in
+it a statement writes, or its condition's name (``security.source_errors``). Such a client can choose
+which of them is told, and no more."""
+
+# Requirements: REQ-2087, REQ-2167
 
 from __future__ import annotations
 
 import re
+import secrets
 
-MARK = "postgresql-error"
-#: Ends a message a UDF raises: the engine appends the Python traceback to it.
-END = "<end of postgresql-error>"
-_MARKED = re.compile(rf"{MARK} (?P<sqlstate>[0-9A-Z]{{5}}): (?P<message>.*?)(?:{END}|$)", re.DOTALL)
+from provisa.security.redaction import note_live_credential
+
+#: What tells this process's mark from any other text: new in each. A client can have read it in a
+#: source's own history of statements. Starts with a letter: ClickHouse raises by casting the
+#: message to Int32, and its error leaves out a text whose leading digits are more than one holds.
+_SECRET = note_live_credential(
+    "error_mark", secrets.choice("abcdef") + secrets.token_hex(16)[1:], platform=True
+)
+#: Starts a message Provisa raises, before its SQLSTATE.
+MARK = f"{_SECRET}postgresql-error"
+#: Ends it: an engine writes its own words after it (a UDF's traceback, the statement), and a value
+#: in the message can hold any others.
+END = f"<end of postgresql-error>{_SECRET}"
+_MARKED = re.compile(
+    rf"{MARK} (?P<sqlstate>[0-9A-Z]{{5}}): (?P<message>(?:(?!{MARK}).)*?){END}", re.DOTALL
+)
+#: The secret of any process's mark, by where it stands.
+_ANY_SECRET = re.compile(
+    r"[0-9a-f]{32}(?=postgresql-error)|(?<=<end of postgresql-error>)[0-9a-f]{32}", re.IGNORECASE
+)
+
+
+#: The least of the secret taken out of a text that cuts it: a database repeats a window of the
+#: statement, and a log line its start.
+_LEAST = 8
+
+
+def without_secret(text: str) -> str:
+    """``text`` with the secret taken out of each mark in it, a mark the text cuts included."""
+    text = _ANY_SECRET.sub("", text)
+    if _SECRET[:_LEAST] in text or _SECRET[-_LEAST:] in text:
+        for held in range(len(_SECRET), _LEAST - 1, -1):
+            text = text.replace(_SECRET[:held], "").replace(_SECRET[-held:], "")
+    return text
+
+
+def as_any_process_writes(sql: str) -> str:
+    """``sql``, a statement Provisa wrote, as another process writes the same one: what is kept
+    under it is found by every worker, and after a restart."""
+    return sql.replace(_SECRET, "")
+
+
+def without_marks(text: str) -> str:
+    """``text`` as it reads without Provisa's marks, for a client."""
+    return without_secret(text.replace(f"{MARK} ", "").replace(END, ""))
 
 
 class PostgresError(Exception):
     """An error with the SQLSTATE PostgreSQL reports it with."""
 
     def __init__(self, sqlstate: str, message: str) -> None:
-        super().__init__(message)
+        super().__init__(without_marks(message))
         self.sqlstate = sqlstate
 
 
 def raising(sqlstate: str, message_sql: str) -> str:
     """SQL raising PostgreSQL's error ``sqlstate`` with the text of ``message_sql`` (an SQL
     expression), usable where the engine expects a value of any type."""
-    return f"error('{MARK} {sqlstate}: ' || {message_sql})"
+    return f"error('{MARK} {sqlstate}: ' || {message_sql} || '{END}')"
+
+
+def raised_text(sqlstate: str, message: str) -> str:
+    """The text an engine's own raise carries for PostgreSQL's error ``sqlstate`` with the constant
+    ``message``, which :func:`from_engine` reads back."""
+    return f"{MARK} {sqlstate}: {message}{END}"
 
 
 #: Where ClickHouse's message of an error starts writing the statement it ran, and where DuckDB's
 #: conversion error starts writing the expression it cast: a mark past it is the statement's text,
-#: not what was raised (run 43410717058 read one as a refusal, run 46215941437 another).
+#: not what was raised (run 43410717058 read one as a refusal, run 46215941437 another). Read
+#: before the mark alone: a value in the message raised can hold the same words.
 _STATEMENT_ECHOED = re.compile(r":? In scope | when casting from source column ")
-#: What ClickHouse writes after the message it raised, and what Trino writes after its quoted one
-#: (message="...", query_id=...): a mark with no end runs to it.
-_RAISED_BY = re.compile(r": while executing '|\"?, query_id=")
 
 
 def from_engine(error: Exception) -> PostgresError | None:
-    """The PostgreSQL error a ``raising`` call raised; None for any other engine error, and for
-    one whose only mark is in the statement the engine's message repeats."""
-    said = _STATEMENT_ECHOED.split(str(error), maxsplit=1)[0]
-    marked = _MARKED.search(_RAISED_BY.split(said, maxsplit=1)[0])
-    return None if marked is None else PostgresError(marked["sqlstate"], marked["message"].strip())
+    """The PostgreSQL error a ``raising`` call raised; None for any other engine error, for one
+    whose only mark is in the statement the engine's message repeats, and for one cut before its
+    end. An error told already (``security.source_errors``) has no mark: its SQLSTATE is its own
+    (:func:`postgres_error`)."""
+    return raised_in(str(error))
+
+
+def raised_in(said: str) -> PostgresError | None:
+    """:func:`from_engine` of the message ``said``."""
+    marked = _MARKED.search(said)
+    if marked is None or _STATEMENT_ECHOED.search(said, 0, marked.start()) is not None:
+        return None
+    return PostgresError(marked["sqlstate"], marked["message"].strip())
 
 
 #: Exasol's sqlCode (pyexasol's ExaRequestError.code) is an SQL-standard SQLSTATE; PostgreSQL

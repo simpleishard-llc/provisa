@@ -30,15 +30,19 @@ the model, so there is exactly one place to change it:
   registered (``registered_tables.generated_kind``, written by ``table_repo.record_generated_kind``
   and by nothing else), and the tag is read off that record, never the view's name: a person's
   view of a like name has no record and carries neither tag.
+* ``parameterized`` — a table that is not read until a value is given for at least one of its
+  parameters: :func:`provisa.core.parameters.required_parameters`, the rule by which every read is
+  refused without them (REQ-1986). A table whose parameters are all optional does not carry it.
 """
 
 # Requirements: REQ-1320, REQ-1443
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
+from provisa.core.parameters import required_parameters
 from provisa.dq.contract import CHECKERS
 
 # The modeling roles that name themselves as tags. Kept as a mapping rather than an identity check
@@ -46,10 +50,11 @@ from provisa.dq.contract import CHECKERS
 _ROLE_TAGS: dict[str, str] = {"fact": "fact", "dimension": "dimension"}
 
 #: REQ-1443 (amended 2026-12-23): the tag of each kind of view Provisa generates for a domain, by
-#: the kind its generator records; None for a kind that carries none (an entity's hub and values).
+#: the kind its generator records; None for a kind that carries none (an entity's hub, values and golden record).
 GENERATED_KINDS: dict[str, str | None] = {
     "entity_hub": None,
     "entity_values": None,
+    "entity_golden": None,
     "entity_links": "entity_links",
     "entity_edges": "entity_links",
     "library_documents": "library",
@@ -60,17 +65,30 @@ GENERATED_KINDS: dict[str, str | None] = {
 TAGGED_KINDS: dict[str, str] = {k: tag for k, tag in GENERATED_KINDS.items() if tag is not None}
 
 
+#: REQ-1443 (amended 2026-12-24): the tag of a table that requires a parameter.
+PARAMETERIZED = "parameterized"
+
+
 def generated_tag(generated_kind: str | None) -> str | None:
     """The tag of a view generated as ``generated_kind``; None for a table Provisa did not
     generate, or generated as a kind that carries none."""
     return None if generated_kind is None else GENERATED_KINDS[generated_kind]
 
 
-def derived_tags_for_table(table: Mapping[str, Any], source_type: str | None) -> tuple[str, ...]:
+def parameterized_tag(columns: Iterable[Any]) -> str | None:
+    """The tag of a table with these registered ``columns`` where a read must give one of its
+    parameters; None for a table read without any."""
+    return PARAMETERIZED if required_parameters(columns) else None
+
+
+def derived_tags_for_table(
+    table: Mapping[str, Any], source_type: str | None, columns: Iterable[Any]
+) -> tuple[str, ...]:
     """The derived tag ids that hold for one registered table, in registry order.
 
     ``table`` is a registered-table row or model dump — whatever the caller already has — and
-    ``source_type`` is the type of the source it belongs to. Both are required rather than looked
+    ``source_type`` is the type of the source it belongs to; ``columns`` are its registered
+    columns, parameter columns among them. All are required rather than looked
     up here: the callers (the admin read path and the metadata-export builder) have already loaded
     the estate, and a second fetch would let this answer drift from the rows around it.
     """
@@ -83,4 +101,7 @@ def derived_tags_for_table(table: Mapping[str, Any], source_type: str | None) ->
     generated = generated_tag(table.get("generated_kind"))
     if generated is not None:
         tags.append(generated)
+    parameterized = parameterized_tag(columns)
+    if parameterized is not None:
+        tags.append(parameterized)
     return tuple(tags)

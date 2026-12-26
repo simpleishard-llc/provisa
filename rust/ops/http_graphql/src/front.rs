@@ -15,10 +15,11 @@ use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::core::org::locked;
-use crate::core::{Fault, Meter, Named, Recorder, Replica, Run, Servable};
+use crate::core::{Fault, Meter, Named, Passes, Recorder, Replica, Run, Servable, Teller};
 use crate::http::{Ask, Headers, Surface, FAILURE_HEADER};
 use crate::json::bindable;
 use crate::rate::Rates;
+use crate::sessions::Sessions;
 use crate::stats::FieldStats;
 
 /// The most names of hosts, and failures held for Python, at a time. Past it they are learned
@@ -91,7 +92,7 @@ pub struct Cached {
     pub stats: bool,
 }
 
-/// A SQL request's answer the response cache keeps, encoded as Python last wrote it
+/// A SQL or a Cypher request's answer the response cache keeps, encoded as Python last wrote it
 /// (provisa/cache/encoded.py).
 pub struct Encoded {
     pub store: Arc<Store>,
@@ -102,13 +103,18 @@ pub struct Encoded {
     /// The hash of its encoded forms, and the name this one has there.
     pub beside: Box<str>,
     pub field: Box<str>,
+    /// What of the document stands before each of its parts, and after the last.
+    pub around: Vec<Box<[u8]>>,
 }
 
-/// A kept SQL read: its one statement, and what of its answer is the same each time.
+/// A kept SQL or Cypher read: its one statement, and what of its answer is the same each time.
 pub struct Statement {
+    /// Its `open` is all of the document before the rows.
     pub read: Field,
-    /// What follows the rows: `,"columns":[..],"column_types":[..]`.
-    pub columns: Box<[u8]>,
+    /// What follows the rows, but for the document's last brace.
+    pub tail: Box<[u8]>,
+    /// Whether the document says its warnings too, as SQL's does; Cypher's are its head's alone.
+    pub says_warnings: bool,
     /// The role's own value of each session variable the statement reads, for a caller whose
     /// session holds none of that name.
     pub constants: Vec<(Box<str>, Box<str>)>,
@@ -118,11 +124,11 @@ pub struct Statement {
 pub enum Reads {
     /// Its statements, run.
     Fields(Vec<Field>),
-    /// A SQL request's one statement, run.
+    /// A SQL or a Cypher request's one statement, run.
     Statement(Box<Statement>),
     /// The response cache; Python when it keeps no answer now.
     Cached(Cached),
-    /// As `Cached`, of a SQL request.
+    /// As `Cached`, of a SQL or a Cypher request.
     Encoded(Encoded),
 }
 
@@ -142,6 +148,9 @@ pub struct Served {
     pub recorder: Option<Arc<dyn Recorder>>,
     /// None when nothing is traced or counted.
     pub tracer: Option<Arc<dyn Tracer>>,
+    /// Of a Cypher read, whose caller's graph session may hold rows of its own: what says the
+    /// session is empty, and the org schema it is kept in.
+    pub sessions: Option<(Arc<Sessions>, Box<str>)>,
 }
 
 impl Served {
@@ -180,6 +189,7 @@ impl Named for Ask<'_> {
         match self.surface {
             Surface::GraphQl => Stage::GraphQl,
             Surface::Sql => Stage::Sql,
+            Surface::Cypher => Stage::Cypher,
         }
     }
 
@@ -270,8 +280,8 @@ pub struct Front {
     /// Each org served here, with the model stamp its runtime was loaded at.
     pub orgs: HashMap<Arc<str>, (Arc<Org>, u64)>,
     pub anonymous: Arc<str>,
-    /// `Surface::GraphQl`'s, then `Surface::Sql`'s.
-    pub answers: [Answers; 2],
+    /// Each surface's, in the order of `Surface::ALL`.
+    pub answers: [Answers; 3],
     /// Whether an answer has a Date.
     pub dated: bool,
     /// The rows Python reads of a statement before it answers: one that fails within them fails
@@ -287,6 +297,7 @@ impl Front {
         match surface {
             Surface::GraphQl => &self.answers[0],
             Surface::Sql => &self.answers[1],
+            Surface::Cypher => &self.answers[2],
         }
     }
 }
@@ -309,9 +320,13 @@ pub struct Adapter {
     failures: Mutex<HashMap<u64, (usize, Fault)>>,
     failed: AtomicU64,
     served: AtomicU64,
+    /// The requests that were Python's, by why.
+    pub(crate) passes: Passes,
     log: Mutex<Vec<LogLine>>,
     /// The root fields whose rows failed part way, and why, for Python's log.
     cut: Mutex<Vec<(String, String)>>,
+    /// Says what is told of a statement that failed part way.
+    pub(crate) teller: Arc<dyn Teller>,
     egress: Meter,
     /// Each org's sources a kept read's statement was sent to since Python last took them: each
     /// counts as answered (REQ-2404, amended 2026-12-23), as a read Python compiles does.
@@ -320,7 +335,7 @@ pub struct Adapter {
 }
 
 impl Adapter {
-    pub fn new(secret: &str) -> Self {
+    pub fn new(secret: &str, teller: Arc<dyn Teller>) -> Self {
         Self {
             front: RwLock::new(None),
             hosts: Mutex::default(),
@@ -328,8 +343,10 @@ impl Adapter {
             failures: Mutex::default(),
             failed: AtomicU64::new(0),
             served: AtomicU64::new(0),
+            passes: Passes::default(),
             log: Mutex::default(),
             cut: Mutex::default(),
+            teller,
             egress: Meter::default(),
             answered: Mutex::default(),
             stopping: Notify::new(),
@@ -399,6 +416,11 @@ impl Adapter {
         self.served.load(Ordering::Relaxed)
     }
 
+    /// The requests that were Python's since the last call, by why.
+    pub fn take_passes(&self) -> Vec<(&'static str, u64)> {
+        self.passes.take()
+    }
+
     /// The requests answered since the last call, for the access log.
     pub fn take_log(&self) -> Vec<LogLine> {
         mem::take(&mut *locked(&self.log))
@@ -456,7 +478,7 @@ mod tests {
             valid_until: None,
             destination: Destination { source_id: "s".into(), pool: "s".into() },
             role_limit_ms: None,
-            served: Served { reads: Reads::Fields(Vec::new()), rate: None, recorder: None, tracer: None },
+            served: Served { reads: Reads::Fields(Vec::new()), rate: None, recorder: None, tracer: None, sessions: None },
             bytes: 0,
         }
     }
@@ -591,9 +613,18 @@ mod tests {
         assert!(with(&by_id("7"), |ask| org.find(ask, "r")).is_none());
     }
 
+    /// Of an adapter whose statements do not fail.
+    struct Silent;
+
+    impl Teller for Silent {
+        fn told(&self, _failure: crate::core::Untold) -> Option<String> {
+            None
+        }
+    }
+
     #[test]
     fn each_source_a_statement_was_sent_to_is_taken_once() {
-        let adapter = Adapter::new("s");
+        let adapter = Adapter::new("s", Arc::new(Silent));
         let (org, other): (Arc<str>, Arc<str>) = ("o".into(), "p".into());
         for (at, source) in [(&org, "a"), (&org, "a"), (&org, "b"), (&other, "a"), (&org, "")] {
             adapter.asked(at, &source.into());

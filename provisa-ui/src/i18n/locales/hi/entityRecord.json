@@ -35,7 +35,7 @@
     "match": "{{rule}}, स्कोर {{score}}",
     "stewardsAlias": "“{{alias}}” स्टीवर्ड द्वारा तय किया गया “{{canonical}}” का उपनाम है",
     "alias": "“{{alias}}” “{{canonical}}” का उपनाम है",
-    "reference": "गोल्डन आईडी {{golden}}, सिस्टम {{system}}, कुंजी {{key}}, तालिका",
+    "reference": "मास्टर आईडी {{master}}, कुंजियाँ {{keys}}, तालिका",
     "lineage": "लिनिएज",
     "columnLineage": "{{view}} का कॉलम लिनिएज:",
     "related": "संबंधित रिकॉर्ड",
@@ -50,6 +50,10 @@
     "no": "नहीं",
     "records": "रिकॉर्ड",
     "sourceRows": "स्रोत पंक्तियाँ",
-    "needReview": "समीक्षा के लिए उपनाम"
+    "needReview": "समीक्षा के लिए उपनाम",
+    "keptValue": "मान",
+    "source": "स्रोत",
+    "whyKept": "रखने का कारण",
+    "valuesOf": "{{table}}, {{key}} के मान"
   }
 }

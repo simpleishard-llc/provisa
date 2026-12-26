@@ -18,6 +18,12 @@ Each procedure is a built-in command, declared in `provisa/core/apoc_commands.ya
 | `as_node.py` | `gds.util.asNode` and `gds.util.asNodes` in a statement |
 | `algorithms.py` | Centrality, components, triangles and core values |
 | `communities.py` | Louvain, Leiden and label propagation |
+| `relationship_modes.py` | The configuration and modes of the similarity and path algorithms, whose `mutate` adds relationships |
+| `similarity.py` | Node similarity and k nearest neighbours |
+| `paths.py` | Shortest paths, breadth-first and depth-first search and spanning trees |
+| `path_values.py` | The `path` column: the nodes read as the calling role, and the relationships between them |
+| `../gql/virtual.py` | Virtual nodes and relationships: the SQL that makes one, and its number |
+| `apoc_paths.py` | `apoc.path.spanningTree`, `apoc.algo.dijkstra` and `apoc.algo.allSimplePaths`, which read the model and use no projection |
 
 ## Projections
 
@@ -58,6 +64,9 @@ In a Cypher projection the `id`, `source` and `target` columns take `id(n)`, `el
 | `gds.labelPropagation` | Provisa |
 | `gds.triangleCount`, `gds.localClusteringCoefficient` | networkx's list of triangles |
 | `gds.kcore` | Provisa, by removing the node with the fewest relationships again and again |
+| `gds.nodeSimilarity` | Provisa, over the nodes each two nodes both lead to |
+| `gds.knn` | Provisa, over numpy arrays, comparing every two nodes |
+| `gds.shortestPath.dijkstra`, `gds.allShortestPaths`, `gds.bfs`, `gds.dfs`, `gds.spanningTree` | Provisa, by walking the projection |
 
 An algorithm runs in a worker thread, so a long one does not hold up other requests.
 
@@ -65,11 +74,19 @@ An algorithm runs in a worker thread, so a long one does not hold up other reque
 
 **Parallel relationships.** Two relationships between the same nodes count twice wherever relationships or paths are counted. Triangles and the clustering coefficient count neighbours, so there they are one. networkx reads them as one, which is why betweenness and core values are computed here.
 
-**Direction.** Closeness and harmonic centrality use the distance from every other node to the one being scored. Leiden, triangle count, local clustering coefficient and k-core refuse a projection with a relationship type that is not `UNDIRECTED`. `gds.graph.project.cypher` has no orientation, so those four need `gds.graph.project`.
+**Direction.** Closeness and harmonic centrality use the distance from every other node to the one being scored. Leiden, triangle count, local clustering coefficient, k-core and spanning tree refuse a projection with a relationship type that is not `UNDIRECTED`. `gds.graph.project.cypher` has no orientation, so those five need `gds.graph.project`.
 
 **Communities.** Nodes are visited in the projection's order. Leiden draws at random from `randomSeed`, or from a fixed seed when the call names none, so two calls answer the same. A community's id is the position in the projection of its first node; for label propagation it is the position of the node the label began at.
 
-`mutate` modes write their result onto the projection's nodes. No mode writes to the model or to a source.
+**Similarity.** Neo4j's k nearest neighbours samples the pairs it compares. Here every two nodes are compared, so the answer is exact: `ranIterations` is 1, and the keys that steer the sampling are accepted and change nothing.
+
+**Distance.** A projection holds no relationship weight, so every relationship counts 1. The weight of `apoc.algo.dijkstra` is a property of the model's own relationships.
+
+**Paths.** A path from a projection has the caller's own nodes and relationships that exist only in the answer: type `PATH_0`, `PATH_1` and so on with a `cost` for `gds.shortestPath.dijkstra`, and `NEXT` for the two searches. A path from an `apoc` procedure has the relationships of the model and of the caller's graph session, each with its own id and direction. A relationship filter that names no type takes the relationships a hop of no type takes in a pattern. Those procedures read one step of the graph at a time through the Cypher pipeline, in batches no larger than the role's row limit. A read the limit would cut short is refused, because a missing relationship would make the answer wrong.
+
+**Node arguments.** A call that is given a node the statement matched runs once for each such node. The nodes are read first, with everything before the `CALL`, and each answer's rows are joined back to the node they are for.
+
+`mutate` modes write their result into the projection: a property on its nodes, or relationships for similarity and paths. No mode writes to the model or to a source.
 
 **Write mode.** `gds.pageRank.write` and `gds.wcc.write` set `writeProperty` on the nodes in the caller's graph session. For each label they run a Cypher `UNWIND ... MATCH ... SET` as the calling role, in batches no larger than the role's row limit. The session records each batch as it records any write, so the session's script replays it. The recorded values are the ones that were computed: a replay sets them again on the nodes its runner may read, and does not run the algorithm. A `writeProperty` that names a column of a projected label is refused before anything is written, because setting it would write to the source.
 

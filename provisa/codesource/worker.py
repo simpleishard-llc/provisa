@@ -241,6 +241,8 @@ class HostCommand:
     #: and so which ports its sandbox opens (provisa/codesource/sandbox.py). pgwire, the default,
     #: is what a host given no sandbox's word reads over: REQ-2226 keeps TypeScript on it.
     table_reads: TableReads = "pgwire"
+    #: REQ-2267: what the host reads on its standard input before it says it is ready; None: nothing.
+    stdin: str | None = None
 
     def argv_for(self, address: str) -> list[str]:
         return list(self.argv(address))
@@ -267,6 +269,7 @@ class CodeFailed(Exception):
         super().__init__(f"source {source_id!r}, export {export!r}: {message}")
         self.source_id = source_id
         self.export = export
+        self.said = message
         self.stack = stack
 
 
@@ -595,7 +598,7 @@ class Worker:
             self._command.argv_for(address),
             cwd=self._command.cwd,
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if self._command.stdin is None else subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
@@ -606,6 +609,12 @@ class Worker:
             target=self._drain_stderr, name=f"code-worker-stderr-{self.source_id}", daemon=True
         )
         self._stderr_thread.start()
+        if self._command.stdin is not None:
+            assert self._process.stdin is not None  # opened above as a pipe
+            # A host that ended before it read all of it gives no hello, which start() refuses by
+            # name with what the host said.
+            with contextlib.suppress(BrokenPipeError), self._process.stdin as given:
+                given.write(self._command.stdin)
 
     def alive(self) -> bool:
         return self._ended is None and self._process is not None and self._process.poll() is None
@@ -898,8 +907,24 @@ class Worker:
                         pass  # the worker has ended: there is no call left to stop
                 self._close(lane, call_id)
 
-    @_on_live_worker
     def rows_each(
+        self,
+        export: str,
+        calls: Sequence[tuple[Sequence[Any], Sequence[str]]],
+        **how: Any,  # batches_each's
+    ) -> Iterator[list[dict]]:
+        """:meth:`batches_each`, each batch as its rows."""
+        from contextlib import closing
+
+        from provisa.codesource.arrow_rows import rows_of
+
+        # Closed here, not by the collector: closing the batches is what cancels the call.
+        with closing(self.batches_each(export, calls, **how)) as batches:
+            for ipc in batches:
+                yield rows_of(ipc)
+
+    @_on_live_worker
+    def batches_each(
         self,
         export: str,
         calls: Sequence[tuple[Sequence[Any], Sequence[str]]],
@@ -909,12 +934,13 @@ class Worker:
         takes: Sequence[str] | None = None,
         context: dict | None = None,
         contexts: Sequence[dict] | None = None,
-    ) -> Iterator[list[dict]]:
+    ) -> Generator[bytes, None, None]:
         """A table's rows for each of ``calls`` (its arguments and their names), in order, from
-        one call to the host (REQ-2099): the host calls the function once per argument set
-        in-process, so a join that feeds a table many argument sets pays one round trip, not one
-        per set. Closing the iterator before its end cancels the call in the host."""
-        from provisa.codesource.arrow_rows import rows_of
+        one call to the host (REQ-2099), each batch as the Arrow IPC stream the host sent: the host
+        calls the function once per argument set in-process, so a join that feeds a table many
+        argument sets pays one round trip, not one per set. Closing the iterator before its end
+        cancels the call in the host."""
+        import pyarrow as pa
 
         with stage(_tracer, "codesource.call") as span:
             self._describe(span, export, "table", calls[0][0] if calls else ())
@@ -945,9 +971,10 @@ class Worker:
                         span.set_attribute("codesource.worker_cpu_ms", message.get("cpu_ms") or 0)
                         return
                     if message["op"] == "rows":
-                        batch = rows_of(message["arrow"])
-                        rows, batches = rows + len(batch), batches + 1
-                        yield batch
+                        ipc = message["arrow"]
+                        rows += pa.ipc.open_stream(pa.py_buffer(ipc)).read_all().num_rows
+                        batches += 1
+                        yield ipc
             finally:
                 span.set_attribute("codesource.rows", rows)
                 span.set_attribute("codesource.batches", batches)
@@ -1313,6 +1340,11 @@ def idle_limit() -> float:
     return float(settings_registry.value(IDLE_SETTING))
 
 
+#: What a worker is kept under: its org, source, content hash, slot, and what its code reads with
+#: (``services.reads_with``; empty for a remote host, whose code reads with what it was given).
+_WorkerKey = tuple[str | None, str, str, int, str]
+
+
 class WorkerPool:
     """The process's workers, as many per ``(source, content hash)`` as the source runs (REQ-2131:
     each its ``slot``), each started on first use. A worker whose process has ended is dropped and
@@ -1321,15 +1353,15 @@ class WorkerPool:
     :data:`_REAP_EVERY_S` while the pool holds one; the next call starts another."""
 
     def __init__(self) -> None:
-        self._workers: dict[tuple[str | None, str, str, int], Worker] = {}
+        self._workers: dict[_WorkerKey, Worker] = {}
         #: REQ-2098: a remote host's failed dials: (count, next try, why).
-        self._failures: dict[tuple[str | None, str, str, int], tuple[int, float, str]] = {}
+        self._failures: dict[_WorkerKey, tuple[int, float, str]] = {}
         #: Workers let go whose calls may still be running: a shutdown stops them too.
         self._retiring: list[Worker] = []
         self._lock = threading.Lock()
         self._reaper: threading.Thread | None = None
 
-    def _held(self, key: tuple[str | None, str, str, int], worker: Worker) -> Worker:
+    def _held(self, key: _WorkerKey, worker: Worker) -> Worker:
         """``worker`` kept under ``key`` and handed out, the reaper running. Under the lock."""
         self._workers[key] = worker
         worker.touch()
@@ -1364,7 +1396,7 @@ class WorkerPool:
             worker.retire()
         return len(workers)
 
-    def _let_go(self, key: tuple[str | None, str, str, int]) -> Worker:
+    def _let_go(self, key: _WorkerKey) -> Worker:
         """The worker under ``key``, kept no more: the caller retires it. Under the lock."""
         worker = self._workers.pop(key)
         self._retiring = [w for w in self._retiring if w.alive()] + [worker]
@@ -1378,11 +1410,14 @@ class WorkerPool:
         *,
         org: str | None = None,
         slot: int = 0,
+        reads_with: str = "",
     ) -> Worker:
         """``org``: the org the worker serves; one org's worker never serves another's calls,
         since it holds that org's services grant (REQ-2104). ``slot``: which of the source's
-        workers (REQ-2131)."""
-        key = (org, source_id, content_hash, slot)
+        workers (REQ-2131). ``reads_with``: what ``command``'s services grant gives its code to
+        read with (``services.reads_with``): a worker started before the source's credential
+        changed never serves a call made after."""
+        key = (org, source_id, content_hash, slot, reads_with)
         with self._lock:
             worker = self._workers.get(key)
             if worker is not None and worker.alive():
@@ -1391,7 +1426,7 @@ class WorkerPool:
                 worker.stop()
             worker = Worker(source_id, content_hash, command())
             worker.successor = lambda: self.get(
-                source_id, content_hash, command, org=org, slot=slot
+                source_id, content_hash, command, org=org, slot=slot, reads_with=reads_with
             )
             worker.start()
             return self._held(key, worker)
@@ -1409,7 +1444,7 @@ class WorkerPool:
         after it stops answering -- with backoff: a host that failed is not dialled again until
         its wait (1 s, doubling to a minute) has passed, and a call meanwhile fails naming it.
         ``slot``: which of the source's workers, each its own connection (REQ-2131)."""
-        key = (org, source_id, content_hash, slot)
+        key = (org, source_id, content_hash, slot, "")
         with self._lock:
             worker = self._workers.get(key)
             if worker is not None and worker.alive():

@@ -113,6 +113,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   edges_out: [{ term_id: 2, rel_type: "RELATED_TO", name: "Churn", domains: [] }],
   edges_in: [{ term_id: 2, rel_type: "PART_OF", name: "Churn", domains: [] }],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   experts: [{ user_id: "u1", kind: "expert" }],
   tags: [],
@@ -252,6 +253,6 @@ describe("glossary read-only mode", () => {
   it("keeps searching and filtering, which write nothing", async () => {
     await openRevenue();
     expect(screen.getByTestId("glossary-search")).toBeInTheDocument();
-    expect(screen.getByTestId("glossary-status-filter")).toBeInTheDocument();
+    expect(screen.getByTestId("glossary-grounding-filter")).toBeInTheDocument();
   });
 });

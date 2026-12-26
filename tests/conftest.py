@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import time
+from typing import Any
 
 import asyncpg
 import pytest
@@ -33,6 +34,7 @@ from tests.itest_stack import (
     release_stack_slot,
 )
 from tests.compose_pull_retry import pull_images_with_retry
+from tests.launched_server import launch_server
 from tests.otlp_receiver import start_discarding_receiver
 from provisa.core.port_lease import lease_port, lease_ports
 
@@ -1225,6 +1227,45 @@ def _grpc_client_instrumentation_ends_with_its_module():
         client.uninstrument()
 
 
+def _process_span_processors() -> list[tuple[Any, tuple[Any, ...]]]:
+    """Each trace provider that outlives a test (the installed one, and the one Provisa's setup
+    built when another was installed first), with the span processors it holds now."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    from provisa.api import otel_setup
+
+    lasting = {id(p): p for p in (trace.get_tracer_provider(), otel_setup._tracer_provider)}
+    return [
+        (p, p._active_span_processor._span_processors)
+        for p in lasting.values()
+        if isinstance(p, TracerProvider)
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _span_processors_end_with_their_test():
+    """OTel accepts one trace provider per process and has no call that takes a span processor off
+    it, so one a test added was handed every later test's spans, and a later test that counts what
+    is done with a span counted those too. What a test added is taken off in its teardown; the two
+    a provider is built with by the first application (``otel_setup._process_tracer_provider``)
+    stay, whichever test built it."""
+    before = {id(processor) for _p, held in _process_span_processors() for processor in held}
+    yield
+    from provisa.api import otel_setup
+
+    for provider, held in _process_span_processors():
+        kept = tuple(
+            processor
+            for processor in held
+            if id(processor) in before
+            or processor is otel_setup._span_switch_processor
+            or isinstance(processor, otel_setup.OrgSpanProcessor)
+        )
+        if kept != held:
+            provider._active_span_processor._span_processors = kept
+
+
 @pytest.fixture(autouse=True)
 def _audit_writer_settled_between_tests():
     """Every test starts with a running writer and leaves nothing queued behind it. A record a
@@ -1830,7 +1871,7 @@ def provisa_server(_reserve_flight_port):
             tail = fh.read().splitlines()[-lines:]
         return "\n".join(tail) or "(no output)"
 
-    proc = subprocess.Popen(
+    proc = launch_server(
         [sys.executable, "-m", "uvicorn", "main:app", "--host", "0.0.0.0", f"--port={_port}"],
         cwd=_REPO_ROOT,
         stdout=_server_log,
@@ -1898,6 +1939,23 @@ def sdk_request_spans():
         yield
     finally:
         otel_compat._recorded_sample = recorded
+
+
+@pytest.fixture
+def recorder_left_on():
+    """The recorder in use, as setup_otel leaves it for every later test in the process: over the
+    SDK's tracer provider (installed here when nothing has installed one yet)."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    from provisa import otel_compat
+
+    if not isinstance(trace.get_tracer_provider(), TracerProvider):
+        trace.set_tracer_provider(TracerProvider())
+    sample = otel_compat._recorded_sample
+    otel_compat.use_span_recorder(1.0)
+    yield
+    otel_compat._recorded_sample = sample
 
 
 @pytest.fixture

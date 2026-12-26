@@ -206,6 +206,7 @@ export function DiscoverRunView({
                 label={t("discoverDialog.newRun")}
                 variant="default"
                 onClick={onNewRun}
+                data-changes="false"
                 data-testid="discover-new-run"
               />
               {onDone && (
@@ -221,7 +222,12 @@ export function DiscoverRunView({
         <FormLayout>
           <FormFooter
             action={
-              <Button variant="default" onClick={onBackground} data-testid="discover-background">
+              <Button
+                variant="default"
+                onClick={onBackground}
+                data-changes="false"
+                data-testid="discover-background"
+              >
                 {t("discoverDialog.runInBackground")}
               </Button>
             }

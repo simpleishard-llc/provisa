@@ -112,6 +112,7 @@
     "shortContainerRegistries": "Контейнеры",
     "shortObservability": "Телеметрия",
     "shortPlatformObservability": "Телеметрия платф.",
-    "shortRequests": "Запросы"
+    "shortRequests": "Запросы",
+    "itemAgents": "Агенты"
   }
 }

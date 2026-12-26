@@ -35,7 +35,7 @@
     "match": "{{rule}}, score {{score}}",
     "stewardsAlias": "“{{alias}}” is a steward's alias of “{{canonical}}”",
     "alias": "“{{alias}}” is an alias of “{{canonical}}”",
-    "reference": "Golden id {{golden}}, system {{system}}, key {{key}} in",
+    "reference": "Master id {{master}}, keys {{keys}} in",
     "lineage": "Lineage",
     "columnLineage": "Column lineage of {{view}}:",
     "related": "Related records",
@@ -50,6 +50,10 @@
     "no": "No",
     "records": "Records",
     "sourceRows": "Source rows",
-    "needReview": "Aliases to review"
+    "needReview": "Aliases to review",
+    "keptValue": "Value",
+    "source": "Source",
+    "whyKept": "Why kept",
+    "valuesOf": "Values of {{table}}, {{key}}"
   }
 }

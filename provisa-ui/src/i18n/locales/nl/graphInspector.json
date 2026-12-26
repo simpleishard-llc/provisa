@@ -23,6 +23,7 @@
     "copyValue": "Waarde kopiëren",
     "resizePanel": "Formaat van inspectiepaneel wijzigen",
     "junctionTable": "eigenschappen uit {{table}}",
+    "virtual": "Virtueel: gemaakt door deze query, nergens opgeslagen",
     "openTable": "Tabel openen",
     "openRelationship": "Relatie openen"
   }

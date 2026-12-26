@@ -520,6 +520,50 @@ async def test_without_an_engine_or_store_nothing_happens():
 
 
 @pytest.mark.asyncio
+async def test_a_build_that_lands_as_a_read_asks_for_one_is_not_made_again(
+    wiring, plane, monkeypatch
+):
+    """REQ-1149: the first build of a table on the ``signal`` change signal completes between the
+    read's look at its record (still building) and the read's request. The read is answered by
+    that build and asks for no other: a second one would bring in a change no signal reported."""
+    orders = _table("shop-db", "orders")
+    source = _source("shop-db", change_signal="signal", replicate=0)
+    state = _state([source], [orders], _Backend(), plane)
+    now = datetime.now(UTC)
+    async with plane.acquire() as conn:
+        await replica_state.request_build(conn, _key(orders), "model", now=now)
+        await replica_state.claim(
+            conn, _key(orders), holder="test:1", retry=RetryPolicy(60, 3600), now=now
+        )
+    real, looks = replica_state.read, []
+
+    async def read_then_lands(conn, key):
+        record = await real(conn, key)
+        looks.append(record.build_state)
+        if len(looks) == 1:
+            await replica_state.record_completed(
+                conn,
+                key,
+                rows_copied=1,
+                method="stream_batches",
+                content_hash=None,
+                store=STORE,
+                next_refresh_at=None,
+                now=datetime.now(UTC),
+                kept_for_good=False,
+            )
+        return record
+
+    monkeypatch.setattr(replica_state, "read", read_then_lands)
+    residency = await _residency(state, {"shop-db"})
+    await asyncio.sleep(0)  # a runner kicked by the read would build now
+    record = await _record(plane, orders)
+    assert looks[0] == replica_state.BUILDING
+    assert record.build_state == replica_state.IDLE and wiring.built == []
+    assert residency.replicas_read == {_key(orders): record.completed_at}
+
+
+@pytest.mark.asyncio
 async def test_a_burst_of_reads_of_one_stale_table_makes_one_request_and_one_build(
     wiring, plane, monkeypatch
 ):
@@ -1251,7 +1295,7 @@ def node_in_us():
 
 @pytest.mark.asyncio
 async def test_a_table_its_region_keeps_a_replica_of_is_read_from_it_never_built_here(
-    wiring, plane, node_in_us
+    wiring, plane, node_in_us, monkeypatch
 ):
     """REQ-1922, REQ-1921: a table naming eu, whose engine (Snowflake) cannot read the source in
     place and so keeps a replica of it, read on a us node: read only from us's own replica in
@@ -1263,6 +1307,10 @@ async def test_a_table_its_region_keeps_a_replica_of_is_read_from_it_never_built
     pets = _table("pets-db", "pets")
     pets.region = "eu"
     pets.read_wait = 0
+    monkeypatch.setattr(  # the administrator is served every column
+        "provisa.federation.calling_region_build.admin_governance",
+        lambda _state: SimpleNamespace(visible_columns={}),
+    )
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
     state.foreign_regions = {
         "eu": ForeignRegion(

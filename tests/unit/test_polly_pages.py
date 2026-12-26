@@ -105,7 +105,8 @@ def test_she_can_drive_the_odata_explorer():
     """The OData page was display-only: she could open it and do nothing on it."""
     odata = polly_pages.PAGES["/odata"]
     assert "state.odataUrl" in odata.sets
-    assert "state.autoRun" in odata.sets
+    assert "for the user to press Run" in odata.sets  # REQ-2114: opened, never run
+    assert "autoRun" not in odata.sets
     for option in ("$filter", "$select", "$expand", "$orderby", "$top", "$skip", "$count"):
         assert option in odata.sets, option
     for read in ("set", "url", "status", "rows", "warnings", "error"):
@@ -344,7 +345,6 @@ _ENTITY_PAGES = {
         "pages/context/EntityEditForm.tsx",
         "pages/context/EntityTextScan.tsx",
         "pages/context/EntityAliasReview.tsx",
-        "pages/context/EntityMapTab.tsx",
         "components/entities/EntityInstanceGraph.tsx",
     ),
     "/context/ontology": ("components/admin/TermEntityAction.tsx",),

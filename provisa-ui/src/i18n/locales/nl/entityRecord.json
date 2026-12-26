@@ -35,7 +35,7 @@
     "match": "{{rule}}, score {{score}}",
     "stewardsAlias": "“{{alias}}” is een door een steward vastgelegde alias van “{{canonical}}”",
     "alias": "“{{alias}}” is een alias van “{{canonical}}”",
-    "reference": "Golden id {{golden}}, systeem {{system}}, sleutel {{key}} in",
+    "reference": "Master-ID {{master}}, sleutels {{keys}} in",
     "lineage": "Lineage",
     "columnLineage": "Kolom-lineage van {{view}}:",
     "related": "Gerelateerde records",
@@ -50,6 +50,10 @@
     "no": "Nee",
     "records": "Records",
     "sourceRows": "Bronrijen",
-    "needReview": "Te beoordelen aliassen"
+    "needReview": "Te beoordelen aliassen",
+    "keptValue": "Waarde",
+    "source": "Bron",
+    "whyKept": "Reden van behoud",
+    "valuesOf": "Waarden van {{table}}, {{key}}"
   }
 }

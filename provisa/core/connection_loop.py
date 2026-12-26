@@ -281,7 +281,7 @@ class ConnectionLoopPool:
             cl.close()
 
     def close_idle(self) -> None:
-        """Close every idle loop (process shutdown)."""
+        """Close every idle loop (process shutdown, :func:`release_idle`)."""
         with self._lock:
             idle, self._idle = self._idle, []
         for c in idle:
@@ -571,6 +571,8 @@ class _BackgroundPool:
         ] = queue.SimpleQueue()
         self._lock = threading.Lock()
         self._threads: list[threading.Thread] = []
+        self._started = 0  # how many there have been: the next one's number
+        self._staying = 0  # those not told to end
         self._idle = 0
         self._shut = False
 
@@ -582,12 +584,14 @@ class _BackgroundPool:
             self._queue.put((fut, fn, args))
             if self._idle > 0:
                 self._idle -= 1
-            elif len(self._threads) < self._max:
+            elif self._staying < self._max:
                 thread = threading.Thread(
                     target=self._work,
-                    name=f"{self._prefix}_{len(self._threads)}",
+                    name=f"{self._prefix}_{self._started}",
                     daemon=True,
                 )
+                self._started += 1
+                self._staying += 1
                 self._threads.append(thread)
                 thread.start()
         return fut
@@ -596,23 +600,56 @@ class _BackgroundPool:
         while True:
             item = self._queue.get()
             if item is None:
+                with self._lock:
+                    self._threads.remove(threading.current_thread())
                 return
             fut, fn, args = item
-            if fut.set_running_or_notify_cancel():
-                try:
-                    result = fn(*args)
-                except (
-                    BaseException
-                ) as exc:  # allow-ble: handed to the submitter's future, as ThreadPoolExecutor does
-                    fut.set_exception(exc)
-                else:
-                    fut.set_result(result)
-                    del result
+            del item
+            if not fut.set_running_or_notify_cancel():
+                del fn, args
+                self._now_idle()
+                del fut
+                continue
+            failure: BaseException | None = None
+            result: Any = None
+            try:
+                result = fn(*args)
+            except (
+                BaseException
+            ) as exc:  # allow-ble: handed to the submitter's future, as ThreadPoolExecutor does
+                failure = exc
             # Nothing of the finished work stays with the thread while it waits for more: its
             # context and coroutine can hold a deleted org's whole runtime (REQ-2149).
-            del item, fut, fn, args
-            with self._lock:
-                self._idle += 1
+            del fn, args
+            # Idle before the work is seen to end: once its future is done, release_idle may run,
+            # and a worker still handing the result over is one with nothing left to do.
+            self._now_idle()
+            if failure is not None:
+                fut.set_exception(failure)
+            else:
+                fut.set_result(result)
+            del fut, result, failure
+
+    def _now_idle(self) -> None:
+        with self._lock:
+            self._idle += 1
+
+    def release_idle(self) -> None:
+        """End the workers that wait for work; the next submission starts one again."""
+        with self._lock:
+            before = list(self._threads)
+            self._staying -= self._idle
+            left = self._staying
+            for _ in range(self._idle):
+                self._queue.put(None)
+            self._idle = 0
+        deadline = time.monotonic() + 1.0  # an idle worker has only to wake
+        while len(self._threads) > left and time.monotonic() < deadline:
+            time.sleep(0.005)
+        with self._lock:
+            ended = [thread for thread in before if thread not in self._threads]
+        for thread in ended:
+            thread.join(1.0)
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         with self._lock:
@@ -717,6 +754,22 @@ def _submit(
         _bg_inflight[fut] = (name, slot)
     fut.add_done_callback(_forget_inflight)
     return fut
+
+
+def release_idle(settle_s: float) -> None:
+    """Let go what this process keeps for its next work and nothing uses: the background workers
+    waiting for work and the idle connection loops, once the background work under way has ended or
+    ``settle_s`` has passed. Both pools are bounded and grow to the most work there was at one
+    time, so a reading of what the process holds (``/debug/leak-probe``, REQ-2149) comes after it:
+    jobs that once came due in the same second read as growth. Blocks: not for an event loop."""
+    deadline = time.monotonic() + settle_s
+    while _bg_inflight and time.monotonic() < deadline:
+        time.sleep(0.01)
+    with _bg_lock:
+        pool = _bg_pool
+    if pool is not None:
+        pool.release_idle()
+    LOOP_POOL.close_idle()
 
 
 def _forget_inflight(fut: concurrent.futures.Future[Any]) -> None:

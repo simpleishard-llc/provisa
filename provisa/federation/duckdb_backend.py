@@ -24,15 +24,47 @@ import duckdb
 
 from provisa.core import engine_memory
 
-from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, ReservedCatalog
+from provisa.federation.duckdb_runtime import (
+    DuckDBFederationRuntime,
+    ReservedCatalog,
+    _catalogs_read,
+    _tables_read,
+)
 from provisa.federation.native_backend import NativeEngineBackend
+from provisa.security.source_errors import source_errors, told_stream
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     import sqlglot.expressions as exp
 
+    from provisa.executor.result import ResultStream
     from provisa.transpiler.bind_style import BoundStatement
+
+
+class KeptLine:
+    """REQ-2404: what the compiled adapter's line of a DuckDB engine is made for
+    (``kept_reads.Line``): its kept reads, run by the engine's own driver on the line's threads.
+    DuckDB lends no connections, so the line has as many threads as the worker has for its
+    requests, and a run waits for one as a request does: until its own deadline."""
+
+    pool_name = "duckdb"
+
+    def __init__(self, backend: DuckDBBackend, runtime: Any, threads: int, wait_s: float) -> None:
+        self._backend = backend
+        self._runtime = runtime
+        self.pool_max = threads
+        self._ACQUIRE_TIMEOUT = wait_s
+
+    def made_for(self, runtime: Any, threads: int, wait_s: float) -> bool:
+        return (self._runtime, self.pool_max, self._ACQUIRE_TIMEOUT) == (runtime, threads, wait_s)
+
+    @property
+    def is_connected(self) -> bool:
+        """Whether the engine still runs these reads so: its runtime is open, and no setting has
+        had another line made since."""
+        backend = self._backend
+        return backend._kept_line is self and backend._runtime is self._runtime
 
 
 class DuckDBBackend(NativeEngineBackend):
@@ -59,6 +91,46 @@ class DuckDBBackend(NativeEngineBackend):
     runtime_reads_tree = True
 
     computes_fakes = True  # REQ-1494: provisa.fakes.duckdb_functions, registered in-process
+
+    _kept_line: KeptLine | None = None
+
+    def kept_line(self, state: Any) -> KeptLine:
+        """REQ-2404: the engine's data is this process's own, so its own driver runs a kept read."""
+        from provisa.core import limits, settings_registry
+
+        made = (
+            self._runtime_for(state),
+            settings_registry.value("concurrency.request_threads"),
+            limits.longest_request_timeout(),
+        )
+        with self._walk_lock:
+            line = self._kept_line
+            if line is None or not line.made_for(*made):
+                line = self._kept_line = KeptLine(self, *made)
+            return line
+
+    def keeps(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: a read of a live relation Python refreshes first (an in-place Databricks
+        table, REQ-1867) is not kept, as on PostgreSQL."""
+        return not _reads_live_relation(self._runtime_for(state), tree)
+
+    def kept_read(self, state: Any, statement: BoundStatement) -> ResultStream | None:
+        """REQ-2404: as :meth:`execute_sync`. None while a source it reads is not attached: it is
+        attached under the request's own vault (``_pipeline._org_secrets_bound``)."""
+        runtime = self._runtime
+        if runtime is None or not self._covers(self._registry_of(state)):
+            return None
+        tree = statement.lowered
+        assert tree is not None  # EngineRuntime.bound writes it from its tree
+        if (
+            self._unattached(statement)
+            or _reads_set_aside(runtime, tree)
+            or _reads_live_relation(runtime, tree)
+        ):
+            return None
+        with source_errors(statement):
+            result = runtime.run_sync(statement)
+        return told_stream(result, statement)
 
     def _driver_errors(
         self,
@@ -211,9 +283,25 @@ class DuckDBBackend(NativeEngineBackend):
         return DuckDBFederationRuntime(store_engine=self.engine)
 
 
+def _reads_live_relation(runtime: DuckDBFederationRuntime, tree: exp.Expr) -> bool:
+    """Whether ``tree`` reads a relation the runtime re-points before each statement."""
+    live = runtime._dbx_relations
+    return bool(live) and not _tables_read(tree).isdisjoint(live)
+
+
+def _reads_set_aside(runtime: DuckDBFederationRuntime, tree: exp.Expr) -> bool:
+    """Whether ``tree`` reads a source set aside as unreachable, which is attached again first."""
+    aside = runtime._unreachable
+    if not aside:
+        return False
+    sources = {runtime._attach_source[alias] for alias in list(aside)}
+    read = _catalogs_read(tree)
+    return any(s in sources and c.lower() in read for c, s in list(runtime._attach_source.items()))
+
+
 class LocalEvaluationFailed(RuntimeError):
     """A statement evaluated in-process over a batch (:func:`evaluate_over_arrow`) failed; the
-    message is DuckDB's own first line."""
+    message is DuckDB's first line, without a value of a row (REQ-2087)."""
 
 
 def evaluate_over_arrow(sql: str, relation: str, data: Any) -> Any:
@@ -224,7 +312,8 @@ def evaluate_over_arrow(sql: str, relation: str, data: Any) -> Any:
     con = engine_memory.connect()
     try:
         con.register(relation, data)
-        return con.execute(sql).to_arrow_table()
+        with source_errors():
+            return con.execute(sql).to_arrow_table()
     except duckdb.Error as exc:
         raise LocalEvaluationFailed(str(exc).splitlines()[0]) from exc
     finally:
@@ -236,13 +325,14 @@ _PARSER = threading.local()
 
 def parses(sql: str) -> bool:
     """Whether DuckDB's parser (PostgreSQL's grammar) reads ``sql``: a syntax check that runs
-    nothing. One connection per thread, kept for the thread's later checks."""
+    nothing. A clause its grammar holds and DuckDB has no statement for (``TRUNCATE ... CASCADE``)
+    is not read. One connection per thread, kept for the thread's later checks."""
     conn = getattr(_PARSER, "conn", None)
     if conn is None:
         conn = _PARSER.conn = engine_memory.connect()
     try:
         conn.extract_statements(sql)
-    except duckdb.ParserException:
+    except (duckdb.ParserException, duckdb.NotImplementedException):
         return False
     return True
 

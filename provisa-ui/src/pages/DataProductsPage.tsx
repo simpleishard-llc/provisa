@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useScreenInputs } from "../mcp/screenState";
 import { useTranslation } from "react-i18next";
-import { Alert, Checkbox, Group, Table, Text } from "@mantine/core";
+import { Alert, Group, Table, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Package } from "lucide-react";
 import { useDomains, useTables, useRoles, useRelationships } from "../hooks/useAdminQueries";
@@ -38,7 +38,6 @@ import {
 import type { DataProduct } from "../types/admin";
 import { fetchActions, type TrackedFunction } from "../api/actions";
 import { FilterInput } from "../components/admin/FilterInput";
-import { MultiSelect } from "../components/MultiSelect";
 import { TagControl } from "../components/TagControl";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { productScope } from "./data-products/productScope";
@@ -51,6 +50,7 @@ import { fetchProductLineage, type ProductLineage } from "../api/lineage";
 import { catalogTableName, lineageRelationLabel, relationName } from "../naming";
 import { DataProductFormCard } from "./data-products/DataProductFormCard";
 import { useMetaProducts, useMetaReader, useProductCore } from "./data-products/useProductCore";
+import { GraphFavorite } from "../components/graph3d/GraphFavorite";
 import { ProductMapButton } from "../components/graph3d/OntologyGraph";
 import { EMPTY_FORM, type DataProductForm } from "./data-products/types";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
@@ -193,8 +193,7 @@ export function DataProductsPage() {
       // localStorage unavailable (private mode, quota) — the filter just won't persist
     }
   };
-  // REQ-2180: the list faceted by the products' tags, parameterized ones included (residency:eu).
-  const [tagFilter, setTagFilter] = useState<string[]>([]);
+  // REQ-2180: each product's tags, parameterized ones included (residency:eu).
   const { tagAssignments } = useTagAssignments();
   const productTags = useMemo(() => {
     const byProduct = new Map<string, Set<string>>();
@@ -206,13 +205,6 @@ export function DataProductsPage() {
     }
     return byProduct;
   }, [tagAssignments]);
-  const tagOptions = useMemo(
-    () =>
-      [...new Set([...productTags.values()].flatMap((tags) => [...tags]))]
-        .sort()
-        .map((tag) => ({ id: tag, label: tag })),
-    [productTags],
-  );
   // REQ-1659 (amended 2026-11-28): the list is narrowed by the navbar's Domains filter, which on
   // this page lists the scope's domains (productScope) with a selection of its own.
   const { setProductDomains, checkedProductDomains, ensureProductDomainChecked } =
@@ -231,7 +223,7 @@ export function DataProductsPage() {
   // REQ-1659, REQ-2241: `?product=<id>` is the open product's panel -- the deep link a catalog
   // listing (Snowflake Horizon's documentation box, Analytics Hub) carries back to this page.
   // REQ-2260: a visit without one reopens the product left open.
-  // REQ-2277 rule 9: a product is open only while the list -- the search and every facet -- shows
+  // REQ-2277 rule 9: a product is open only while the list -- the search and every filter -- shows
   // its row.
   const syncStatus = useProductSyncStatus();
   const productNarrowings = useMemo(
@@ -249,21 +241,8 @@ export function DataProductsPage() {
           t(`dataProductsTab.status_${p.status}`),
           syncLabel(syncStatus.statuses[p.id] ?? [], t),
           p.purpose,
+          ...(productTags.get(p.id) ?? []),
         ],
-      ),
-      filterNarrowing<DataProduct>(
-        t,
-        toReviewOnly,
-        t("dataProductsTab.toReview"),
-        (p) => productFindings.findings.has(p.id),
-        () => setToReviewOnly(false),
-      ),
-      filterNarrowing<DataProduct>(
-        t,
-        tagFilter.length > 0,
-        t("dataProductsTab.tagFacetLabel"),
-        (p) => tagFilter.every((tag) => productTags.get(p.id)?.has(tag) === true),
-        () => setTagFilter([]),
       ),
       domainNarrowing<DataProduct>(
         t,
@@ -272,17 +251,24 @@ export function DataProductsPage() {
         (p) => [p.domainId],
       ),
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the setters are the page's own, fixed for its life; updateSearch and setToReviewOnly are redefined each render but act alike
-    [
-      t,
-      search,
-      syncStatus.statuses,
-      toReviewOnly,
-      productFindings.findings,
-      tagFilter,
-      productTags,
-      checkedProductDomains,
-    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the setters are the page's own; updateSearch is redefined each render but acts alike
+    [t, search, syncStatus.statuses, productTags, checkedProductDomains],
+  );
+  // REQ-2146: the products with findings, whether or not the list is narrowed to them.
+  const toReviewNarrowing = useCallback(
+    (on: boolean) =>
+      filterNarrowing<DataProduct>(
+        t,
+        on,
+        t("dataProductsTab.toReview"),
+        (p) => productFindings.findings.has(p.id),
+        () => setToReviewOnly(false),
+      ),
+    [t, productFindings.findings],
+  );
+  const toReviewNarrowed = useMemo(
+    () => toReviewNarrowing(toReviewOnly),
+    [toReviewNarrowing, toReviewOnly],
   );
   // REQ-2277 (amended 2026-12-20): the count strip's status chip narrows the list, named in the URL.
   const [productStatus, setProductStatus] = useStatusFilter();
@@ -298,7 +284,7 @@ export function DataProductsPage() {
       products.data === null ? null : dataProducts,
       (p) => p.id,
       (p) => p.name,
-      [...productNarrowings, statusNarrowed],
+      [...productNarrowings, toReviewNarrowed, statusNarrowed],
     ),
   );
   const expanded = detail.id;
@@ -311,7 +297,6 @@ export function DataProductsPage() {
     table: expanded !== null ? searchParams.get("table") : null,
     search,
     toReviewOnly,
-    tags: tagFilter,
     domains: [...checkedProductDomains],
     creating,
     editing: editingId,
@@ -564,8 +549,14 @@ export function DataProductsPage() {
   // REQ-1940: sort and group are the shared list mechanism.
   // The products the count strip counts: every narrowing but its own status chip.
   const countedProducts = useMemo(
-    () => shownBy(dataProducts, productNarrowings),
-    [dataProducts, productNarrowings],
+    () => shownBy(dataProducts, [...productNarrowings, toReviewNarrowed]),
+    [dataProducts, productNarrowings, toReviewNarrowed],
+  );
+  // The products the To review pill counts: those it leaves in the list, the status chosen kept.
+  const toReviewCount = useMemo(
+    () =>
+      shownBy(dataProducts, [...productNarrowings, statusNarrowed, toReviewNarrowing(true)]).length,
+    [dataProducts, productNarrowings, statusNarrowed, toReviewNarrowing],
   );
   const filteredProducts = useMemo(
     () => shownBy(countedProducts, [statusNarrowed]),
@@ -712,6 +703,13 @@ export function DataProductsPage() {
                   active: productStatus,
                   onSelect: setProductStatus,
                 }}
+                flag={{
+                  name: "to-review",
+                  label: t("dataProductsTab.toReview"),
+                  count: toReviewCount,
+                  on: toReviewOnly,
+                  onChange: setToReviewOnly,
+                }}
                 testId="data-products-counts"
               />
             )
@@ -733,27 +731,8 @@ export function DataProductsPage() {
           </PageCommand>
         </PageActions>
       </div>
-      {/* The list's facets, under the header's filter. */}
-      <Group gap="sm" mb="sm" wrap="wrap">
-        <div data-testid="data-products-tag-facet" style={{ minWidth: 180, maxWidth: 360 }}>
-          <MultiSelect
-            options={tagOptions}
-            value={tagFilter}
-            onChange={setTagFilter}
-            ariaLabel={t("dataProductsTab.tagFacetLabel")}
-            placeholder={t("dataProductsTab.tagFacetPlaceholder")}
-          />
-        </div>
-        <Checkbox
-          size="xs"
-          label={t("dataProductsTab.toReview")}
-          checked={toReviewOnly}
-          onChange={(e) => setToReviewOnly(e.currentTarget.checked)}
-          styles={{ label: { whiteSpace: "nowrap" } }}
-          data-testid="data-products-to-review-only"
-        />
-      </Group>
 
+      <GraphFavorite />
       {error && (
         <Alert color="red" mb="sm">
           {error}

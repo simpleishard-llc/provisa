@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "架构发现：{{sourceId}}",
-    "close": "关闭",
     "collection": "集合",
     "collectionPlaceholder": "例如 users",
-    "indexPattern": "索引模式",
-    "indexPatternPlaceholder": "例如 nginx-access-*",
     "keyspace": "键空间",
     "keyspacePlaceholder": "例如 analytics",
     "table": "表",
     "tablePlaceholder": "例如 user_events",
-    "metricName": "指标名称",
-    "metricNamePlaceholder": "例如 http_request_duration_seconds",
     "kafkaTopic": "主题",
     "kafkaTopicPlaceholder": "例如 orders",
     "kafkaSchemaRegistryUrl": "Schema Registry URL（可选）",
@@ -20,13 +14,10 @@
     "kafkaBootstrapServers": "引导服务器（可选）",
     "kafkaBootstrapServersPlaceholder": "例如 localhost:9092",
     "kafkaBootstrapServersDescription": "仅在采样时使用（Schema Registry URL 留空）；默认为数据源自身的 host:port",
-    "discover": "发现架构",
-    "discovering": "发现中...",
     "addColumn": "+ 添加列",
     "noColumnsDiscovered": "未发现任何列。该数据源可能需要实时连接数据，您也可以手动添加列。",
-    "selectColumnRequired": "至少选择一个已命名的列",
-    "domainTableRequired": "域 ID 和表名为必填项",
     "selectAllColumns": "选择所有列",
+    "selectedOfAll": "已在所有页面中选择 {{selected}}/{{total}} 列",
     "selectColumn": "选择列 {{name}}",
     "colName": "名称",
     "colType": "类型",
@@ -41,13 +32,7 @@
     "aliasOptional": "可选",
     "descriptionOptional": "可选",
     "removeColumn": "移除列 {{name}}",
-    "registerTableHeading": "注册表",
-    "domainId": "域 ID",
-    "domainIdPlaceholder": "例如 analytics",
-    "schema": "架构",
-    "tableName": "表名",
-    "tableNamePlaceholder": "例如 user_events",
-    "register": "注册表",
-    "registering": "注册中..."
+    "rowColumns": "每行还包含:{{columns}}。",
+    "readColumns": "读取列"
   }
 }

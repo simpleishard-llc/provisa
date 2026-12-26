@@ -20,6 +20,7 @@
     "scope_rls_rule": "Rijregel",
     "scope_role": "Rol",
     "scope_metric": "Metric",
+    "scope_agent": "Agent",
     "scope_document": "Document",
     "scope_section": "Documentsectie",
     "idLabel": "Tag-ID",
@@ -64,13 +65,14 @@
     "derivedTag": "afgeleid",
     "derivedTagHelp": "Afgeleid van de eigen registratie van elk object en nooit toegewezen",
     "purposeTitle": "Waar tags voor zijn",
-    "purposeBody": "Een tag is één organisatiebreed label met een vaste betekenis, toegepast op bronnen, tabellen, kolommen, relaties of opdrachten. Tags veranderen gedrag: technical houdt een kolom buiten de dataproductexport, entity maakt van de waarden van een kolom zoekwoordenschat, deprecated vertelt afnemers te migreren.",
+    "purposeBody": "Een tag is één organisatiebreed label met een vaste betekenis, toegepast op bronnen, domeinen, tabellen, kolommen, relaties of opdrachten. Tags veranderen gedrag: technical houdt een kolom buiten de dataproductexport, entity maakt van de waarden van een kolom zoekwoordenschat, deprecated vertelt afnemers te migreren.",
     "purposeAdd": "Een tag die op meerdere objecttypen van toepassing is, is één tag, dus bewerken in een van de afgebakende lijsten bewerkt hem in alle.",
     "purposeAria": "Over tags",
     "outsideTitle": "Toewijzingen buiten de toegestane domeinen",
     "outsideBody": "Bij het opslaan zijn deze toewijzingen behouden. Haal de tag weg van een object waar hij niet meer bij hoort.",
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Sjabloon",
-    "noMatch": "Geen tags komen overeen met het filter"
+    "noMatch": "Geen tags komen overeen met het filter",
+    "scope_domain": "Domein"
   }
 }

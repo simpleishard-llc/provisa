@@ -12,6 +12,7 @@ import i18n, { type BackendModule, type ReadCallback } from "i18next";
 import { initReactI18next } from "react-i18next";
 import LanguageDetector from "i18next-browser-languagedetector";
 import en from "./locales/en.json";
+import { minuteTime } from "../components/timeWords";
 
 // Frontend internationalization runtime (REQ-1012). English is the base
 // catalog and the source of truth for keys. Core keys live in en.json; each
@@ -106,5 +107,8 @@ export const i18nReady = i18n
       caches: [],
     },
   });
+
+// A server's time (ISO, UTC) as the reader's clock shows it: `{{opens_at, localTime}}`.
+i18n.services.formatter!.add("localTime", (value: string, lng) => minuteTime(value, lng!));
 
 export default i18n;

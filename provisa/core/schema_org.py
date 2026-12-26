@@ -422,6 +422,9 @@ registered_tables = Table(
     Column("clusters_computed_at", DateTime(timezone=True)),
     # REQ-1919: the rest of a table's settings, held here so the store alone owns the model.
     Column("approval_hook", Boolean, nullable=False, server_default=false()),  # REQ-204/247
+    # REQ-2281 (amended 2026-12-24): the table is in the canonical MDM crosswalk table's shape,
+    # and every entity build reads it (provisa.entities.crosswalk_store).
+    Column("mdm_mapping", Boolean, nullable=False, server_default=false()),
     Column("hot", Boolean),  # NULL = auto-detect
     Column("promotions", JSON, nullable=False, default=list, server_default="[]"),  # REQ-119
     Column("query_template", Text),  # REQ-1668/1683: neo4j / sparql tables
@@ -579,6 +582,49 @@ metrics = Table(
     Column("term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2248: deleting it retires it, as a term is retired: why, who, when (schema.sql).
     *_retirement(),
+)
+
+# REQ-2465: an agent, a named setup of the MCP server for one subject. It names what it uses and holds
+# no code and no tables; what it names is checked by the writer (repositories.agent) and by the
+# reference registry (repositories.integrity).
+agents = Table(
+    "agents",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("domain_id", Text, ForeignKey("domains.id"), nullable=False),
+    Column("other_domains", JSON, nullable=False, default=list, server_default="[]"),
+    Column("roles", JSON, nullable=False),
+    Column("commands", JSON, nullable=False, default=list, server_default="[]"),
+    Column("instructions", Text),
+    Column("skills", JSON, nullable=False, default=list, server_default="[]"),
+    Column("opening_message", Text),
+    Column("suggested_questions", JSON, nullable=False, default=list, server_default="[]"),
+    Column("chat_page", Boolean, nullable=False, default=False, server_default="false"),
+    # What it asks and the results it returns (agents.contract); NULL for one that declares none.
+    Column("contract", JSON(none_as_null=True)),
+    Column("settings", JSON, nullable=False, default=list, server_default="[]"),
+    Column("layout", JSON, nullable=False, default=list, server_default="[]"),
+    Column("purpose", Text),
+    Column("update_when", Text),  # what should update its results, in plain words
+    # The steps it is (agents.plan): one done by the model, for an agent that reasons.
+    Column(
+        "plan",
+        JSON,
+        nullable=False,
+        server_default='[{"name": "answer", "does": "model"}]',
+    ),
+    Column("views", JSON, nullable=False, default=list, server_default="[]"),
+)
+
+# REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in
+# schema.sql.
+agent_setting_values = Table(
+    "agent_setting_values",
+    metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("agent_name", Text, primary_key=True),
+    Column("setting", Text, primary_key=True),
+    Column("value", JSON, nullable=False),
 )
 
 roles = Table(
@@ -830,6 +876,7 @@ tag_assignments = Table(
     Column("rls_rule_id", Integer, ForeignKey("rls_rules.id", ondelete="CASCADE")),
     Column("role_id", Text, ForeignKey("roles.id", ondelete="CASCADE")),
     Column("metric_name", Text, ForeignKey("metrics.name", ondelete="CASCADE", onupdate="CASCADE")),
+    Column("agent_name", Text, ForeignKey("agents.name", ondelete="CASCADE")),  # REQ-2465
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a tag is on.
     Column("domain_id", Text, ForeignKey("domains.id", ondelete="CASCADE")),
     Column("object_key", Text, nullable=False),
@@ -853,7 +900,7 @@ tag_assignments = Table(
     UniqueConstraint("base_tag_id", "object_key"),
     CheckConstraint(
         "object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', "
-        "'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')",
+        "'command_column', 'product', 'term', 'rls_rule', 'role', 'metric', 'agent')",
         name="tag_assignments_object_type_check",
     ),
     CheckConstraint(
@@ -1068,8 +1115,6 @@ glossary_term_edges = Table(
         "to_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False
     ),
     Column("rel_type", Text, nullable=False),
-    # REQ-2281 rule 3 (amended 2026-12-03): the optional name its entity edges are served under.
-    Column("alias", Text),
     # REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind, confirmed, or
     # rejected by a steward (kept, so the kind never proposes it again).
     Column("status", Text, nullable=False, server_default="confirmed"),
@@ -1201,9 +1246,6 @@ entities = Table(
     # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): the entity's alias lists,
     # each [{table_id, canonical_column, alias_column, score_column, cutoff}] of one table.
     Column("alias_lists", JSON, nullable=False, server_default="[]"),
-    # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
-    # cross-reference adapters (provisa.entities.crosswalk_store).
-    Column("crosswalks", JSON, nullable=False, server_default="[]"),
     # REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): every column the entity's builds
     # have read values from, kept after it stops feeding the entity, so a value of a retired hub
     # row is still judged by the column it came from: [{ref, table_id, column_name}].
@@ -1335,6 +1377,26 @@ entity_exclusions = Table(
         " AND raw_value IS NOT NULL)",
         name="entity_exclusions_link_complete",
     ),
+)
+
+# REQ-2394: the random key of each hub row, by its identity (schema.sql).
+entity_hub_keys = Table(
+    "entity_hub_keys",
+    metadata,
+    Column("entity", Text, primary_key=True),
+    Column("identity", Uuid(as_uuid=False), primary_key=True),
+    Column("hub_key", Uuid(as_uuid=False), nullable=False),
+    Column("tenant_id", Uuid),
+)
+
+# REQ-2394: the random key of each linked source row, by its locator (schema.sql).
+entity_row_keys = Table(
+    "entity_row_keys",
+    metadata,
+    Column("entity", Text, primary_key=True),
+    Column("locator", Uuid(as_uuid=False), primary_key=True),
+    Column("row_key", Uuid(as_uuid=False), nullable=False),
+    Column("tenant_id", Uuid),
 )
 
 # REQ-2282 (amended 2026-12-02): a name the statistical model found for a built-in text entity,
@@ -1475,6 +1537,10 @@ mv_build_state = Table(
     Column("writer", Text),
     Column("lease_until", DateTime(timezone=True)),
     Column("materialized_definition_version", Text),
+    # REQ-2131: of a view that keeps its history, the time of the first version recorded by a build
+    # of that definition (its append stamp, ISO 8601), or "whole" when every version its log holds
+    # is of it; NULL = not known.
+    Column("log_since", Text),
     Column("materialized_input_version", Text),
     Column("snapshot_id", Text),
     # REQ-2015: the indexes the view's standing landing asked for and how each stands, as a
@@ -1932,6 +1998,10 @@ creation_requests = Table(
     # REQ-2340: see the matching block in schema.sql.
     Column("request_id", Text, unique=True),
     Column("waits_on", Integer, ForeignKey("creation_requests.id", ondelete="CASCADE")),
+    # REQ-2467: see the matching block in schema.sql.
+    Column("notes", JSON, nullable=False, default=list, server_default="[]"),
+    Column("changes", JSON, nullable=False, default=list, server_default="[]"),
+    Column("told_at", DateTime(timezone=True)),
     CheckConstraint(
         "status IN ('pending', 'held', 'executed', 'rejected')",
         name="creation_requests_status_check",
@@ -3909,6 +3979,7 @@ favorites = Table(
     Column("language", Text),
     Column("text", Text),
     Column("object_id", Text),
+    Column("state", JSON(none_as_null=True)),  # a diagram's, checked by favorites_router.py
     Column("copied_from", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     UniqueConstraint("user_id", "copied_from"),

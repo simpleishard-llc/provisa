@@ -20,6 +20,7 @@
     "scope_rls_rule": "Règle de ligne",
     "scope_role": "Rôle",
     "scope_metric": "Métrique",
+    "scope_agent": "Agent",
     "scope_document": "Document",
     "scope_section": "Section de document",
     "idLabel": "ID du tag",
@@ -64,13 +65,14 @@
     "derivedTag": "dérivée",
     "derivedTagHelp": "Dérivée de l'enregistrement propre à chaque objet et jamais affectée",
     "purposeTitle": "À quoi servent les tags",
-    "purposeBody": "Une étiquette est un libellé unique à l'échelle de l'organisation avec une signification fixe, appliqué aux sources, tables, colonnes, relations ou commandes. Les étiquettes changent le comportement : technical exclut une colonne de l'export du produit de données, entity transforme les valeurs d'une colonne en vocabulaire de recherche, deprecated indique aux consommateurs de migrer.",
+    "purposeBody": "Une étiquette est un libellé unique à l'échelle de l'organisation avec une signification fixe, appliqué aux sources, domaines, tables, colonnes, relations ou commandes. Les étiquettes changent le comportement : technical exclut une colonne de l'export du produit de données, entity transforme les valeurs d'une colonne en vocabulaire de recherche, deprecated indique aux consommateurs de migrer.",
     "purposeAdd": "Une étiquette qui s'applique à plusieurs types d'objets est une seule étiquette : la modifier dans l'une des listes délimitées la modifie dans toutes.",
     "purposeAria": "À propos des tags",
     "outsideTitle": "Affectations hors des domaines autorisés",
     "outsideBody": "L'enregistrement a conservé ces affectations. Retirez le tag d'un objet auquel il ne correspond plus.",
     "outsideItem": "{{kind}} {{name}}, dans {{domains}}",
     "templateSection": "Modèle",
-    "noMatch": "Aucun tag ne correspond au filtre"
+    "noMatch": "Aucun tag ne correspond au filtre",
+    "scope_domain": "Domaine"
   }
 }

@@ -82,6 +82,23 @@ export interface EntitySource {
   separator: string | null;
 }
 
+/** REQ-2459: what each table the reader has is to an entity: its rows are it (``tables``), or it only
+ * refers to it (``references``). Nothing says there is another the reader may not see. */
+export interface EntityTableSet {
+  name: string;
+  definition: string | null;
+  /** Its hub's id; null where it has none registered, or the reader may not see it. */
+  hub_table_id: number | null;
+  tables: number[];
+  references: number[];
+}
+
+/** The entities the ERD draws, and the ids of the entity views, which it draws as no table. */
+export interface EntityTables {
+  entities: EntityTableSet[];
+  views: number[];
+}
+
 /** A role and its key space (an identifier's kind; none for a name, REQ-2281 amended
  * 2026-12-02). */
 export interface GroundingRoleChoice {
@@ -262,82 +279,23 @@ export type EntityAliasListInput =
   | EntityAliasListStored
   | { canonical: string; alias: string; score: string | null; cutoff: number | null };
 
-/** REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): one source-system (and
- * source-table) value of a cross-reference table mapped to a registered table, with the key
- * columns its key text decodes into, in order, and a composite key's separator. */
-export interface EntityCrosswalkMappingStored {
-  system: string;
-  source_table: string | null;
-  table_id: number;
-  separator: string | null;
-  columns: string[];
-}
-
-/** A cross-reference adapter as stored: an MDM hub's cross-reference table, its golden-id,
- * source-system, optional source-table and source-key columns, and its mappings. */
-export interface EntityCrosswalkStored {
-  table_id: number;
-  golden_column: string;
-  system_column: string;
-  source_table_column: string | null;
-  key_column: string;
-  mappings: EntityCrosswalkMappingStored[];
-}
-
-/** A mapping as an edit names it: its table by its domain.table address; no columns is the
- * table's one key column. */
-export interface EntityCrosswalkMappingInput {
-  system: string;
-  source_table: string | null;
-  table: string;
-  separator: string | null;
-  columns: string[] | null;
-}
-
-/** A new adapter as an edit names it: its tables by their domain.table addresses. */
-export interface EntityCrosswalkNew {
-  table: string;
-  golden_column: string;
-  system_column: string;
-  source_table_column: string | null;
-  key_column: string;
-  mappings: EntityCrosswalkMappingInput[];
-}
-
-/** An adapter's tables and columns as they are shown. */
-export type CrosswalkShown = Pick<
-  EntityCrosswalkNew,
-  "table" | "golden_column" | "system_column" | "key_column"
-> & { mappings: Pick<EntityCrosswalkMappingInput, "system" | "source_table" | "table">[] };
-
-/** An adapter as read: its tables' addresses where the reader reads every domain it names; one it
- * cannot read is ``hidden`` and unnamed. */
-export type EntityCrosswalk = EntityCrosswalkStored &
-  (
-    | { hidden: true }
-    | {
-        hidden: false;
-        table: string;
-        mappings: (EntityCrosswalkMappingStored & { table: string })[];
-        /** Its tables and columns as they are shown, by the names SQL serves them by. */
-        shown: CrosswalkShown;
-      }
-  );
-
-/** An adapter as an edit sends it: a held one unchanged, or a new one by its addresses. */
-export type EntityCrosswalkInput = EntityCrosswalkStored | EntityCrosswalkNew;
-
-/** REQ-2281 (amended 2026-12-20, Context Health): a cross-reference row an adapter refused, and
- * why. */
+/** REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE; Context Health): a row of a table marked
+ * as an MDM mapping that is not applied, and why. */
 export interface CrosswalkRefusal {
   entity: string;
   domain_id: string;
   table_name: string;
-  reason: "no_golden_id" | "unmapped_system" | "undecodable_key" | "no_source_row";
-  system: string | null;
-  source_table: string | null;
-  key_text: string | null;
-  golden_id: string | null;
+  reason:
+    | "no_master_id"
+    | "unknown_table"
+    | "unknown_columns"
+    | "bad_keys"
+    | "unknown_key"
+    | "several_rows"
+    | "mdms_disagree";
+  /** What the row names: its source, table, columns and keys. */
+  record: string;
+  master_id: string | null;
 }
 
 export interface EntityExclusion {
@@ -389,8 +347,6 @@ export interface EntityDetail extends EntitySummary {
   aliases: EntityAlias[];
   /** REQ-2281 (amended 2026-12-08). */
   alias_lists: EntityAliasList[];
-  /** REQ-2281 (amended 2026-12-20). */
-  crosswalks: EntityCrosswalk[];
   exclusions: EntityExclusion[];
 }
 
@@ -441,9 +397,36 @@ export const fetchEntities = () =>
 export const fetchEntity = (name: string) =>
   call<EntityDetail>("fetchEntity", `/admin/entities/${encodeURIComponent(name)}`);
 
+/** REQ-2459: what each table is to the entities, for the ERD's Entities view. */
+export const fetchEntityTables = () =>
+  call<EntityTables>("fetchEntityTables", "/admin/entities/tables");
+
 /** The entity each tagged column feeds, by table id and column name. */
 export const fetchEntityColumns = () =>
   call<Record<string, Record<string, string[]>>>("fetchEntityColumns", "/admin/entities/columns");
+
+/** REQ-2281 (amended 2026-12-24): a glossary term as + Entity picks from, for the people Make an
+ * entity is shown to. */
+export interface EntityTerm {
+  term_id: number;
+  name: string;
+  definition: string | null;
+  domains: string[];
+  /** The tables it is grounded in that the caller is served, by the names SQL serves them by. */
+  tables: { table_id: number; name: string }[];
+  hidden_tables: number;
+  /** The entity in service that holds its name; null: none. */
+  entity: string | null;
+  /** Make an entity's refusal of it, whatever roles are confirmed; null: it can become one. */
+  refusal: { code: string; params: Record<string, unknown>; message: string } | null;
+}
+
+/** The terms of the domains in view: those that can become an entity first, then the others. */
+export const fetchEntityTerms = (domains: ReadonlySet<string> | null) =>
+  call<{ terms: EntityTerm[] }>(
+    "fetchEntityTerms",
+    `/admin/entities/terms${selectedDomainsQuery(domains)}`,
+  );
 
 /** REQ-2281 (amended 2026-12-01): a term's groundings and their roles, and whether it is an entity. */
 export const fetchTermGroundings = (termId: number) =>
@@ -460,6 +443,16 @@ export interface GoldenRecordView {
   made_at: string | null;
   /** Seconds between rebuilds. */
   refresh_interval: number;
+  /** REQ-2281 (amended 2026-12-25): the relationships made with it that the caller reads. */
+  relationships: GoldenRelationship[];
+}
+
+/** A generated relationship of an adopted view: its Cypher type and the tables it joins. */
+export interface GoldenRelationship {
+  id: string;
+  name: string;
+  source: string;
+  target: string;
 }
 
 /** An entity's golden records: the views the caller reaches, the rest a count, and the domains the
@@ -478,11 +471,12 @@ export const adoptGoldenRecords = (
   body: { domain_id: string; table_name: string; refresh_interval: number },
 ) =>
   changesTables(
-    call<{ entity: string; domain_id: string; table_name: string }>(
-      "adoptGoldenRecords",
-      `/admin/entities/${encodeURIComponent(name)}/golden`,
-      json(body),
-    ),
+    call<{
+      entity: string;
+      domain_id: string;
+      table_name: string;
+      relationships: GoldenRelationship[];
+    }>("adoptGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`, json(body)),
   );
 
 export const fetchEntityReferences = (name: string) =>
@@ -523,8 +517,6 @@ export const updateEntity = (
     attribute_survivorship?: Record<string, EntitySurvivorship>;
     /** REQ-2281 (amended 2026-12-08): the alias lists, replacing the entity's. */
     alias_lists?: EntityAliasListInput[];
-    /** REQ-2281 (amended 2026-12-20): the cross-reference adapters, replacing the entity's. */
-    crosswalks?: EntityCrosswalkInput[];
   },
 ) =>
   changesTables(
@@ -683,7 +675,7 @@ export const fetchEntityVetoes = (domains: ReadonlySet<string> | null) =>
     `/admin/entities/vetoes${selectedDomainsQuery(domains)}`,
   );
 
-/** REQ-2281 (amended 2026-12-20, Context Health): every entity's refused cross-reference rows in
+/** REQ-2281 (amended 2026-12-24; Context Health): every row of an MDM crosswalk table not applied, in
  * the domains the caller reaches; the others are counted in ``hidden_count``. */
 export const fetchCrosswalkRefusals = (domains: ReadonlySet<string> | null) =>
   call<{ refusals: CrosswalkRefusal[]; hidden_count: number }>(

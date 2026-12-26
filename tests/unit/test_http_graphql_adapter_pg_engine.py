@@ -11,8 +11,9 @@
 """REQ-2404 (amended 2026-12-16): a read on the PostgreSQL federation engine that runs as one
 statement is kept for the compiled HTTP adapter and served as a direct PostgreSQL read is, on
 connections lent from the engine's read pool. Each request's replicas are judged by the worker's
-replica facts (amended 2026-12-14): fresh, or an old copy whose refresh has been asked for, with
-the warning when it failed, the adapter answers; anything else is Python's. A refresh ends no kept
+replica facts (amended 2026-12-14 and 2026-12-24): fresh, or an old copy of a source with no
+freshness guarantee, whose refresh is asked for after, with the warning when the last one failed,
+the adapter answers; anything else is Python's. A refresh ends no kept
 read: the next request reads the new copy, and its records say when that one was built.
 
 A server of its own on the PostgreSQL engine (control plane, source and engine on one embedded
@@ -234,6 +235,21 @@ def _served_after(boot: WorkerBoot, *asked: Any, **how: Any) -> int:
     return _state(boot)["served"] - served
 
 
+#: Why the adapter may leave a kept read to Python however fresh its copy is, for how fast the
+#: machine is alone (rust/ops/http_graphql/src/core/why.rs): the served requests' spans are written
+#: behind (``Traces``), or no engine connection was free before the request's deadline (``Closed``).
+_MACHINE_PASSES = {
+    "too many served requests' spans are still to be written",
+    "its source was closed, or opened again",
+}
+
+
+def _passes_between(before: dict[str, Any], after: dict[str, Any]) -> dict[str, int]:
+    """The requests the adapter left to Python between two ``_state`` s, by why."""
+    left = {why: times - before["passed"].get(why, 0) for why, times in after["passed"].items()}
+    return {why: times for why, times in left.items() if times}
+
+
 def _moves(boot: WorkerBoot, since: float) -> list[str]:
     """Where each move of the epochs from ``since`` on came from: what ended the kept reads."""
     with _connect(boot) as sock:
@@ -301,6 +317,18 @@ def _replicas(record: dict[str, Any]) -> list[dict[str, Any]]:
     return record["data_age"]["replicas"]
 
 
+def _refreshed(boot: WorkerBoot, records: Records, built_at: str, *asked: Any, **how: Any) -> None:
+    """Ask until the rows are of another build of the replica than ``built_at``'s."""
+
+    def newer() -> bool:
+        records.settled()
+        _ask(boot, *asked, **how)
+        [replica] = _replicas(records.take(2)[0])
+        return replica["built_at"] != built_at
+
+    _until(newer, boot)
+
+
 def _alike(boot: WorkerBoot, records: Records, *asked: Any, **how: Any) -> Answer:
     """The adapter's answer to ``asked``, which is Python's to the byte, and leaves the records
     Python's own leaves."""
@@ -333,8 +361,8 @@ def test_a_kept_engine_read_outlives_the_refreshes_of_its_replica(server, record
         _ask(server, query, variables, role=role)
         kept = records.take(2)
         assert _replicas(kept[0]) == _replicas(kept[1])
-        built.add(_replicas(kept[0])[0]["built_at"])
-        time.sleep(_BRIEF_TTL + 0.5)
+        built.add(built_at := _replicas(kept[0])[0]["built_at"])
+        _refreshed(server, records, built_at, query, variables, role=role)
         _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
         records.settled()
     assert len(built) == 3, built
@@ -354,8 +382,8 @@ def test_a_kept_read_of_an_indexed_replica_comes_back_after_each_refresh(keyed_s
     for _ in range(4):
         _alike(server, records, query, variables)
         _ask(server, query, variables)
-        built.add(_replicas(records.take(2)[0])[0]["built_at"])
-        time.sleep(_BRIEF_TTL + 0.5)
+        built.add(built_at := _replicas(records.take(2)[0])[0]["built_at"])
+        _refreshed(server, records, built_at, query, variables)
         _until(lambda: _served_after(server, query, variables) == 1, server)
         records.settled()
     assert len(built) == 4, built
@@ -377,13 +405,18 @@ def test_an_old_copy_answers_while_its_refresh_runs(server, records, postgres, r
         _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
         answer = _alike(server, records, query, variables, role=role)
         assert "warnings" not in json.loads(answer.body)["extensions"]
-        # Under load it is the adapter's, but for the moments the permission has lapsed before
-        # the background reader extended it: each of the 8 clients may then ask Python once.
-        since, served = time.time(), _state(server)["served"]
+        # Under load it is the adapter's as a fresh copy's read is, however long the refresh is held
+        # up: of 2000 reads by 8 clients, none is left to Python for the copy's age, and none for an
+        # end of the kept read, by the adapter's own count of why it left each one.
+        since, before = time.time(), _state(server)
         with ThreadPoolExecutor(8) as many:
             burst = list(many.map(lambda _: _ask(server, query, variables, role=role), range(2000)))
         assert set(map(lambda a: a.body, burst)) == {answer.body}
-        assert _state(server)["served"] - served >= 1900, _moves(server, since)
+        after = _state(server)
+        passes = _passes_between(before, after)
+        moves = _moves(server, since)
+        assert after["served"] - before["served"] + sum(passes.values()) == 2000, (passes, moves)
+        assert set(passes) <= _MACHINE_PASSES, (passes, moves)
     _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
 
 
@@ -462,7 +495,8 @@ def test_a_read_of_a_source_gated_on_freshness_stays_pythons(server, role):
 def test_one_copy_is_judged_by_each_roles_own_tolerance(server, records):
     """REQ-1907: past the analyst's freshness and within the masked role's, whose every read is
     the adapter's, and says nothing of the copy's age. The analyst's first read of that same
-    copy is Python's, which asks for its refresh."""
+    copy is the adapter's too, at once, and its refresh is asked for after (REQ-2404, amended
+    2026-12-24)."""
     query, variables = _read("patient_trips")
     _query_log(server, True)
     for role in ("analyst", "masked"):
@@ -483,8 +517,15 @@ def test_one_copy_is_judged_by_each_roles_own_tolerance(server, records):
         if asked - datetime.fromisoformat(replica["built_at"]) > brief:
             analysts = _served_after(server, query, variables, role="analyst")
             told = _replicas(records.take(2)[0]) == [replica]
-            assert not told or analysts == 0
+            assert not told or analysts == 1, _moves(server, since)
         time.sleep(0.1)
+
+    def refreshed() -> bool:
+        records.settled()
+        _ask(server, query, variables, role="masked")
+        return _replicas(records.take(2)[0]) != [replica]
+
+    _until(refreshed, server)
 
 
 def test_a_statement_the_engine_refuses_is_answered_as_python_answers_it(server, postgres):

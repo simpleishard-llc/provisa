@@ -94,8 +94,9 @@ _METRICS = [
 
 def _context(served: dict[int, list[str]]):
     return types.SimpleNamespace(
-        tables={f"t{i}": types.SimpleNamespace(table_id=i) for i in served},
+        tables={f"t{i}": types.SimpleNamespace(table_id=i, type_name=f"T{i}") for i in served},
         physical_to_sql={(i, c): c for i, cols in served.items() for c in cols},
+        joins={},
     )
 
 
@@ -151,6 +152,8 @@ class _Conn:
             return _Rows([])  # no domain here is retired
         if "FROM entitlements" in sql:
             return _Rows([])  # no Steward field names anyone here (REQ-2219)
+        if "FROM glossary_term" in sql or "class_term_id AS term_id" in sql:
+            return _Rows([])  # no glossary term here, in a domain or out of one (REQ-1591)
         if "table_columns.scope" in sql:
             # REQ-2153: the listed columns, outside the domains the query names as reached.
             reached = [v for v in stmt.compile().params.values() if isinstance(v, list)]
@@ -201,7 +204,7 @@ def _model(monkeypatch):
     ):
         monkeypatch.setattr(appmod.state, name, value, raising=False)
     monkeypatch.setattr("provisa.core.domain_policy.single_domain", lambda: False)
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", _Pool(), raising=False)
     monkeypatch.setattr(schema_query, "_resolve_admin_context", lambda info: None)
 
     async def _listing(conn, rows):  # noqa: ARG001
@@ -219,6 +222,7 @@ def _model(monkeypatch):
                 types.SimpleNamespace(
                     column_name=c,
                     scope="domain",
+                    native_filter_type=None,
                     # A table no build compiled carries its stored grants.
                     visible_to=_STORED_GRANTS.get((row["id"], c), ["analyst"]),
                     masks=[
@@ -266,6 +270,7 @@ def _model(monkeypatch):
                 "from_fact": None,
                 "public": False,  # REQ-2319
                 "term": None,  # REQ-2243: the real repo read always joins the term name
+                "term_id": None,
             }
             for m in _METRICS
         ]
@@ -277,6 +282,7 @@ def _model(monkeypatch):
         return [
             {
                 **t,
+                "view_metrics": None,
                 "columns": [
                     {"column_name": c, "is_primary_key": c == "id"} for c in _COLUMNS[t["id"]]
                 ],
@@ -301,10 +307,6 @@ def _model(monkeypatch):
     monkeypatch.setattr(
         appmod.state, "global_gql_naming_convention", "apollo_graphql", raising=False
     )
-
-
-async def _pool():
-    return _Pool()
 
 
 def _caller(*roles: str, acting: str | None = None, anonymous: bool = False):
@@ -635,6 +637,12 @@ async def test_a_metric_names_only_the_dimensions_the_caller_is_served():
     assert both.dimensions == ["orders.region", "customers.name"]
     maskers = {m.name: m for m in await Query().metrics(_caller("masker"))}["both"]
     assert maskers.dimensions == []
+    # REQ-2259: nor does what its panel links to name more: COUNT(orders.id) is text to a caller
+    # served no orders.
+    assert [d.column for d in both.dimension_columns] == ["region", "name"]
+    assert [p.table_id for p in both.expression_parts if p.table_id is not None] == [1, 1]
+    assert (maskers.dimension_columns, maskers.listed_domains) == ([], [])
+    assert [p.table_id for p in maskers.expression_parts] == [None]
 
 
 async def test_a_metric_is_listed_with_the_domains_of_the_tables_it_reads():

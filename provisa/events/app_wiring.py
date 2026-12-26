@@ -944,13 +944,21 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
 
         def mv_bitemporal_append(mv: Any) -> Any:
             async def _append(system_ts: datetime | None) -> None:
+                from provisa.mv.coordination import ensure_mv_row
                 from provisa.mv.refresh import apply_bitemporal_append, started_definition
                 from provisa.mv.view_rebuild import holds_another
 
                 # Rows of another definition, by this region's record too, are rebuilt whole.
                 whole = await holds_another(state, state.tenant_db, mv, started_definition(mv))
+                assert state.model_db is not None  # bound with the runtime, before its event loop
+                await ensure_mv_row(state.model_db, state.tenant_db, mv)
                 await apply_bitemporal_append(
-                    engine, mv, view_registry, system_ts=system_ts, whole=whole
+                    engine,
+                    mv,
+                    view_registry,
+                    system_ts=system_ts,
+                    whole=whole,
+                    ledger=state.tenant_db,
                 )
 
             return _append
@@ -1129,6 +1137,41 @@ def node_event_triggers(state: Any) -> Any:
     return fired
 
 
+def _cadence_moved(scheduler: Any, node: str, org_id: str, tbl: Any, src: Any) -> bool:
+    """Whether ``node``, a wired source table, is polled on another interval than its cache_ttl
+    -- its own, else its source's -- now declares. A push or signal node is polled on none."""
+    from provisa.core.change_signal import is_poll, resolve_effective
+    from provisa.events.processor import poll_job_id
+    from provisa.federation.role_ttl import declared_cache_ttl
+
+    signal = resolve_effective(
+        tbl.change_signal, src.change_signal, tbl.live.strategy if tbl.live is not None else None
+    )
+    if not is_poll(signal):
+        return False
+    job = scheduler.get_job(poll_job_id(node, org_id))
+    held = None if job is None else job.trigger.interval.total_seconds()
+    declared = declared_cache_ttl(tbl, src)
+    # The scheduler's shortest interval is 1 s: a cache_ttl of 0 is polled on that.
+    return held != (1 if declared == 0 else declared)
+
+
+def _take_off(state: Any, nodes: set[str], org_id: str) -> None:
+    """Take ``nodes`` off the running event loop: each one's poll job is removed and its processor
+    leaves the list the tick drains."""
+    from provisa.events.processor import poll_job_id
+
+    for node in nodes:
+        job_id = poll_job_id(node, org_id)
+        # A push node, or one with no cadence, was given no poll job.
+        if state._scheduler.get_job(job_id) is not None:
+            state._scheduler.remove_job(job_id)
+        state.poll_jobs_registered.discard(node)
+    # The SAME list the tick job closed over (wire_event_loop): it drains the nodes kept.
+    processors = state.event_loop_processors
+    processors[:] = [p for p in processors if p.node not in nodes]
+
+
 async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
     """Per-node-scoped counterpart to :func:`wire_event_loop`, for a POLL source table (rss's poll
     cadence is the current example) registered against an ALREADY-RUNNING runtime — the case
@@ -1138,15 +1181,19 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
 
     Mirrors ``wire_push_listeners``'s own per-node idempotency (``state.push_listener_disconnects``)
     via ``state.poll_jobs_registered``: a node already in that set (seeded by ``wire_event_loop``'s
-    own initial wiring, topped up here after) is skipped. Registers a poll job ONLY for a node that
-    doesn't have one yet — it never re-derives ``build_adapter_loaders`` output against every other
+    own initial wiring, topped up here after) is skipped, unless its cache_ttl has changed since
+    (:func:`_cadence_moved`): its job is put on the new interval, removed when it has none, and the
+    node taken off when the table now never expires. An unchanged job is left as it is, so a
+    rebuild does not restart its clock. Every worker runs this after each model build, so a changed
+    interval holds on each of them. Registers a poll job ONLY for a node that
+    doesn't have one yet or whose interval changed — it never re-derives ``build_adapter_loaders`` output against every other
     registered source or re-walks their specs, unlike calling ``wire_event_loop`` again here (tried
     and reverted: it re-derived adapter_loaders and re-walked EVERY registered source's poll-job
     registration on every rebuild and broke an unrelated, already-registered sqlite source's live
     queries — see the requirements entry for the account).
 
-    Returns the number of NEW poll jobs registered (0 when the event loop hasn't wired yet for this
-    runtime, or there is no new poll-only node to wire). Best-effort — never raises into the caller's
+    Returns the number of poll jobs registered, new or on a new interval (0 when the event loop hasn't wired yet for this
+    runtime, or there is no such node). Best-effort — never raises into the caller's
     schema-rebuild path, with one exception: ``RuntimeNotBuilt``, when the runtime this wiring is
     for was dropped while it ran. That is the caller's to state (``left_to_the_next_runtime``)."""
     try:
@@ -1181,25 +1228,26 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
         registered_tables_ = await registered_tables(state)
         src_by_id = {s.id: s for s in all_sources}
 
+        from provisa.core.request_context import require_current_org
         from provisa.events.nodes import source_node
 
-        candidates = [
-            (
-                src_by_id[tbl.source_id],
-                tbl,
-                source_node(tbl.source_id, tbl.schema_name, tbl.table_name),
-            )
-            for tbl in registered_tables_
-            if source_node(tbl.source_id, tbl.schema_name, tbl.table_name)
-            not in state.poll_jobs_registered
-            and tbl.source_id in src_by_id
-        ]
+        org_id = require_current_org()
+        candidates = []
+        for tbl in registered_tables_:
+            src = src_by_id.get(tbl.source_id)
+            if src is None:
+                continue
+            node = source_node(tbl.source_id, tbl.schema_name, tbl.table_name)
+            if node not in state.poll_jobs_registered or _cadence_moved(
+                scheduler, node, org_id, tbl, src
+            ):
+                candidates.append((src, tbl, node))
         if not candidates:
             return 0
 
-        from provisa.core.request_context import require_current_org
         from provisa.events import supervisor
         from provisa.events.boot import build_processors, build_source_node_spec
+        from provisa.events.processor import poll_job_id
         from provisa.events.source_loader import SourceRowLoader, UnsupportedSourceFetch
 
         _adapter_loaders = build_adapter_loaders(state, engine)
@@ -1237,8 +1285,8 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
             return 0
 
         bare_engine = getattr(engine, "engine", engine)
-        org_id = require_current_org()
         registered_count = 0
+        running = {p.node: p for p in processors}
         for src, tbl, node in candidates:
             spec = build_source_node_spec(
                 tbl,
@@ -1252,7 +1300,15 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
                 write_lock=replica_write_lock_factory(state),  # REQ-1915
             )
             if spec is None:
-                continue  # not a landed MATERIALIZED source (or not yet type-resolved) — skip for now
+                # Not a landed MATERIALIZED source, not yet type-resolved, or never expires: no node.
+                if node in state.poll_jobs_registered:
+                    _take_off(state, {node}, org_id)
+                    # Its last build is told to the views over it directly (REQ-2031).
+                    watched = state.replica_nodes
+                    if watched is not None:  # None: no node here builds a replica
+                        watched.pop((src.id, tbl.schema_name, tbl.table_name), None)
+                    log.info("event loop: %s taken off, it is polled no more", node)
+                continue
             state.poll_jobs_registered.add(node)  # never revisit, whether wired below or not
             replica_key = getattr(spec.handle, "replica_key", None)
             if replica_key is not None:  # REQ-1915: a whole-copy source node
@@ -1261,23 +1317,27 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
                 state.replica_nodes[replica_key] = node
                 state.replica_dependents_of = dependents_of  # REQ-1165, as wire_event_loop
             if spec.poll_seconds is None or spec.probe_factory is None:
-                # push node (owned by wire_push_listeners) or no cadence configured yet.
+                # push node (owned by wire_push_listeners) or no cadence configured (any more).
+                if scheduler.get_job(poll_job_id(node, org_id)) is not None:
+                    scheduler.remove_job(poll_job_id(node, org_id))
                 continue
-            [new_processor] = build_processors(
-                [spec], db=db, dependents_of=dependents_of, on_event=node_event_triggers(state)
-            )
-            # Mutate the SAME list wire_event_loop's own register_runtime call closed over for the
-            # scheduled tick job — appending here is what makes the new node's landed events actually
-            # get drained, without touching (or re-registering) the tick job itself.
-            processors.append(new_processor)
-            new_processor.register_poll_job(
+            processor = running.get(node)
+            if processor is None:
+                [processor] = build_processors(
+                    [spec], db=db, dependents_of=dependents_of, on_event=node_event_triggers(state)
+                )
+                # Mutate the SAME list wire_event_loop's own register_runtime call closed over for
+                # the scheduled tick job — appending here is what makes the new node's landed events
+                # actually get drained, without touching (or re-registering) the tick job itself.
+                processors.append(processor)
+            processor.register_poll_job(
                 scheduler,
                 seconds=spec.poll_seconds,
                 probe_factory=spec.probe_factory,
                 org_id=org_id,
             )
             registered_count += 1
-            log.info("poll job wired for new node %s (source=%r)", node, src.id)
+            log.info("poll job wired: %s every %s s (source=%r)", node, spec.poll_seconds, src.id)
         return registered_count
     except RuntimeNotBuilt:
         raise  # the runtime this wiring is for is gone: its caller leaves it to the next one
@@ -1303,7 +1363,6 @@ async def retire_unwired_nodes(*, state: Any, log: Any) -> list[str]:
         return []
     from provisa.core.request_context import require_current_org
     from provisa.events.nodes import source_node, view_node
-    from provisa.events.processor import poll_job_id
     from provisa.federation.registry_view import registered_tables
 
     held = {view_node(mv) for mv in state.mv_registry.all()} | {
@@ -1313,14 +1372,6 @@ async def retire_unwired_nodes(*, state: Any, log: Any) -> list[str]:
     gone = [p.node for p in processors if p.node not in held]
     if not gone:
         return []
-    org_id = require_current_org()
-    for node in gone:
-        job_id = poll_job_id(node, org_id)
-        # A push node, or one with no cadence, was given no poll job.
-        if scheduler.get_job(job_id) is not None:
-            scheduler.remove_job(job_id)
-        state.poll_jobs_registered.discard(node)
-    # The SAME list the tick job closed over (wire_event_loop): it drains the nodes kept.
-    processors[:] = [p for p in processors if p.node in held]
+    _take_off(state, set(gone), require_current_org())
     log.info("event loop: %s taken off, no longer in the model", ", ".join(gone))
     return gone

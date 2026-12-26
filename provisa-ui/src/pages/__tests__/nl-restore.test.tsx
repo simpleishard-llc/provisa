@@ -20,6 +20,7 @@ import { kept } from "../../lib/resultWithQuery";
 vi.mock("../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/AuthContext")>()),
   useAuth: () => ({
+    capabilities: ["chat", "query_development"],
     role: { id: "analyst" },
     actingRoles: "analyst",
     availableRoles: [{ id: "analyst" }],
@@ -31,6 +32,7 @@ vi.mock("../../context/AuthContext", async (importOriginal) => ({
 vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),
   fetchNlMode: async () => ({ non_strict: false }),
+  fetchNlExamples: async () => [],
 }));
 
 import { NlPage } from "../NlPage";

@@ -10,6 +10,8 @@
 
 // REQ-2174 (amended 2026-12-05 and 2026-12-17): a graph's Include checkbox -- parameterized
 // tables, views -- its label ending in how many it left out, "(2)", so nothing is silently missing.
+// (Amended 2026-12-24, AN OPTION WITH NOTHING TO SHOW IS NOT DRAWN:) with none of its kind in the
+// graph, no checkbox.
 
 import { Checkbox, Group } from "@mantine/core";
 import { useTranslation } from "react-i18next";
@@ -18,6 +20,7 @@ export function IncludeToggle({
   testId,
   what,
   label,
+  held,
   include,
   onChange,
   hidden,
@@ -27,12 +30,15 @@ export function IncludeToggle({
   what: string;
   /** The checkbox's label key. */
   label: string;
+  /** Whether the graph has any of them, drawn or left out: the same with the box on or off. */
+  held: boolean;
   include: boolean;
   onChange: (include: boolean) => void;
   /** How many the graph left out. */
   hidden: number;
 }) {
   const { t } = useTranslation();
+  if (!held) return null;
   return (
     <Group h={30} wrap="nowrap">
       <Checkbox

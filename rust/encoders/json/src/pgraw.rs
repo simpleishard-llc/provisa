@@ -58,7 +58,7 @@ pub const RAW_OIDS: &[u32] = &[
 ];
 
 /// The kind of a column psycopg reads as its text: the value is that text.
-pub const TEXT_KIND: i64 = 25;
+const TEXT_KIND: i64 = 25;
 
 /// box[]'s type oid.
 const BOX_ARRAY: u32 = 1020;
@@ -134,6 +134,8 @@ fn result_ptr(r: &Bound<'_, PyAny>) -> PyResult<*const c_void> {
     Ok(addr as *const c_void)
 }
 
+/// What cannot be read, in words that never hold the value: the message reaches a client and the log
+/// (REQ-2087).
 fn refused(m: impl Into<String>) -> Error {
     Error::Value(m.into())
 }
@@ -315,7 +317,7 @@ fn cell(oid: i64, text: &'static [u8], tz: Aware, arena: &mut Arena, element: bo
         20 | 21 | 23 | 26 => P::Int(integer(text)?),
         700 | 701 => {
             let s = ascii(text)?;
-            let v: f64 = s.parse().map_err(|_| refused(format!("not a float: {s:?}")))?;
+            let v: f64 = s.parse().map_err(|_| refused("not a float"))?;
             // psycopg loads a real as a Python float (the double of its text); the row reader
             // writes it at a real's width (REQ-2171).
             if oid == 700 {
@@ -331,7 +333,7 @@ fn cell(oid: i64, text: &'static [u8], tz: Aware, arena: &mut Arena, element: bo
         1083 => time(text)?,
         1266 => timetz(text)?,
         1186 => interval(text)?,
-        18 | 19 | 25 | 114 | 1042 | 1043 | 3802 => {
+        18 | 19 | TEXT_KIND | 114 | 1042 | 1043 | 3802 => {
             ascii(text)?; // psycopg decodes the text; text that is not UTF-8 is refused there too
             P::Str(Cow::Borrowed(text))
         }
@@ -350,7 +352,7 @@ fn integer(text: &[u8]) -> Res<i128> {
         _ => (false, text),
     };
     if digits.is_empty() || digits.len() > 38 || !digits.iter().all(u8::is_ascii_digit) {
-        return Err(refused(format!("not an integer: {:?}", String::from_utf8_lossy(text))));
+        return Err(refused("not an integer"));
     }
     let v = digits.iter().fold(0i128, |a, b| a * 10 + (b - b'0') as i128);
     Ok(if neg { -v } else { v })
@@ -368,14 +370,14 @@ fn numeric(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     let (body, power) = match body.split_once('E') {
         Some((mantissa, power)) => match exponent(power) {
             Some(power) => (mantissa, power),
-            None => return Err(refused(format!("not a numeric: {s:?}"))),
+            None => return Err(refused("not a numeric")),
         },
         None => (body, 0),
     };
     if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return match s {
             "NaN" | "Infinity" | "-Infinity" => Ok(P::Str(Cow::Borrowed(text))),
-            _ => Err(refused(format!("not a numeric: {s:?}"))),
+            _ => Err(refused("not a numeric")),
         };
     }
     let (int, frac) = match body.split_once('.') {
@@ -397,7 +399,7 @@ fn numeric(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     let coef = if coef.is_empty() { Cow::Borrowed("0") } else { coef };
     let neg = neg && coef != "0";
     let Some(exp) = power.checked_sub(frac.len() as i32) else {
-        return Err(refused(format!("not a numeric: {s:?}")));
+        return Err(refused("not a numeric"));
     };
     Ok(P::Dec(Dec { neg, coef, exp }))
 }
@@ -605,7 +607,7 @@ pub(crate) fn calendar_text(text: &[u8]) -> Res<P<'static>> {
 /// coefficient (provisa.core.pg_money.cash_in, ported rule for rule).
 fn money(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     const SPACES: &[u8] = b" \t\n\r\x0c\x0b";
-    let invalid = || refused(format!("invalid input syntax for type money: {:?}", String::from_utf8_lossy(text)));
+    let invalid = || refused("invalid input syntax for type money");
     let at_byte = |at: usize| text.get(at).copied();
     let skip = |mut at: usize| {
         while at < text.len() && SPACES.contains(&text[at]) {
@@ -635,7 +637,7 @@ fn money(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
                 decimals += 1;
             }
             if value > i64::MAX as i128 * 10 {
-                return Err(refused(format!("value {:?} is out of range for type money", String::from_utf8_lossy(text))));
+                return Err(refused("value is out of range for type money"));
             }
         } else if c == b'.' && !dot {
             dot = true;
@@ -662,7 +664,7 @@ fn money(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     }
     let cents = if negative { -value } else { value };
     if cents < i64::MIN as i128 || cents > i64::MAX as i128 {
-        return Err(refused(format!("value {:?} is out of range for type money", String::from_utf8_lossy(text))));
+        return Err(refused("value is out of range for type money"));
     }
     let mut b = itoa::Buffer::new();
     let digits = arena.push(&[b.format(cents.unsigned_abs()).as_bytes()])?;
@@ -770,7 +772,7 @@ fn interval(text: &[u8]) -> Res<P<'static>> {
         if !names.contains(&&after[..word_end]) {
             return Ok(0);
         }
-        let n: i64 = num.trim_start_matches('+').parse().map_err(|_| refused(format!("can't parse interval {s:?}")))?;
+        let n: i64 = num.trim_start_matches('+').parse().map_err(|_| refused("not an interval"))?;
         rest = after[word_end..].trim_start();
         Ok(n)
     };
@@ -785,7 +787,7 @@ fn interval(text: &[u8]) -> Res<P<'static>> {
             _ => (false, rest),
         };
         let mut parts = t.splitn(3, ':');
-        let bad = || refused(format!("can't parse interval {s:?}"));
+        let bad = || refused("not an interval");
         let h: i64 = parts.next().ok_or_else(bad)?.parse().map_err(|_| bad())?;
         let m: i64 = parts.next().ok_or_else(bad)?.parse().map_err(|_| bad())?;
         let sec = parts.next().ok_or_else(bad)?;
@@ -812,7 +814,7 @@ fn interval(text: &[u8]) -> Res<P<'static>> {
         let back = if total < 0 { (-(d as i64), -(us as i64)) } else { (d as i64, us as i64) };
         if back == (days, micros) {
             if d > MAX_DAYS as i128 {
-                return Err(refused(format!("interval {s:?} is past a timedelta")));
+                return Err(refused("an interval is past a timedelta"));
             }
             return Ok(P::Td(total));
         }

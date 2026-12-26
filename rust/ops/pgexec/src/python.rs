@@ -18,7 +18,7 @@ use crate::exchange::{drive, Run, Turn};
 use crate::lender::{self, Grant, Refused};
 use crate::libpq::{libpq, status};
 use crate::stop::{GRACE, LAST_ROWS};
-use crate::{After, Cancelled, Conn, Facts, Lent, Session, Stop, Values};
+use crate::{After, Cancelled, Conn, Facts, Format, Lent, Session, Stop, Values};
 
 /// What the driver read of a connection when it first lent it.
 #[pyclass(name = "Facts", module = "provisa._encoders.pgexec", frozen, eq)]
@@ -155,7 +155,7 @@ impl PySession {
         if !self.0.begin() {
             return Err(PyValueError::new_err("the connection is running another statement"));
         }
-        let run = read(Run::new(self.0.clone(), stop.0.clone(), text, types.into(), sent, zone));
+        let run = read(Run::new(self.0.clone(), stop.0.clone(), text, types.into(), sent, zone, Format::Text));
         let pgconn = pgconn.clone().unbind();
         Ok(Taking { pgconn, run, stop: stop.0.clone(), ended: false, rows: None, answer: None, refusal: None })
     }
@@ -397,6 +397,7 @@ impl PyLender {
                         ("PoolTimeout", format!("couldn't get a connection after {timeout:.2} sec"))
                     }
                     Refused::Closed => ("PoolClosed", "the pool is already closed".into()),
+                    Refused::Unopened => unreachable!("only a borrower another opens for is told so"),
                 };
                 Err(PyErr::from_value(py.import("psycopg_pool")?.getattr(name)?.call1((words,))?))
             }

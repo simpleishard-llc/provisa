@@ -33,7 +33,7 @@ import pytest
 import yaml
 from sqlalchemy import insert, select, text
 
-from provisa.api import demo_region_seed, demo_template_prepare, demo_templates
+from provisa.api import demo_region_seed, demo_replicas, demo_template_prepare, demo_templates
 from provisa.core import demo_image, model_change
 from provisa.core.database import Database
 from provisa.core.env_deploy import PROJECTED
@@ -42,6 +42,7 @@ from provisa.core.environments import PROD, org_schema
 from provisa.core.model_change import ModelPlane
 from provisa.core.org_provisioning import provision_org
 from provisa.core.schema_admin import demo_template_readiness, orgs
+from provisa.core.schema_org import mv_build_state
 from provisa.core.template_export import import_template
 from tests.pg_control_plane import SCHEMA_SQL, clone
 
@@ -210,6 +211,17 @@ async def _build(plane, machine: Machine, monkeypatch) -> None:
             await config_loader.rebuild_from_config(seed, conn, None, reset=True)
         finally:
             state.org_registry.end_build(started, built=False)
+        # And its event loop's record of each bitemporal view it built (coordination.record_build),
+        # without which it is not exported.
+        for mv_id in demo_replicas.bitemporal_view_builds(seed):
+            await conn.execute_core(
+                insert(mv_build_state).values(
+                    mv_id=mv_id,
+                    region="default",
+                    status="fresh",
+                    materialized_definition_version="the template's definition",
+                )
+            )
 
 
 def _names(said: str, mark: str) -> bool:

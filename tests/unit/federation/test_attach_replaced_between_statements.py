@@ -217,10 +217,17 @@ def named(monkeypatch, sidecar):
     monkeypatch.setattr(codehost_connectors, "_sidecar", lambda *_: ("127.0.0.1", sidecar.port))
     monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
 
-    def _name(runtime: DuckDBFederationRuntime, code: str, schemas: str = "default") -> None:
+    def _name(
+        runtime: DuckDBFederationRuntime,
+        code: str,
+        schemas: str = "default",
+        reads_with: str = "account-a",
+    ) -> None:
         connector = runtime._engine.scan_connectors["openapi"]
         assert isinstance(connector, CodeHost)
-        prepared = SimpleNamespace(org_id="acme", source_id="shipping", content_hash=code)
+        prepared = SimpleNamespace(
+            org_id="acme", source_id="shipping", content_hash=code, reads_with=reads_with
+        )
         runtime._ensure_postgres_loaded()  # as the control plane's attach has, before any source's
         connector.remember_dev("acme", {"shipping": DevSource(prepared, schemas)})
 
@@ -271,21 +278,27 @@ def test_a_code_source_whose_row_alone_changed_keeps_its_attachment(runtime, nam
 
 
 @pytest.mark.parametrize(
-    ("code", "schemas"), [("h2", "default"), ("h1", "default,ml")], ids=["code", "schemas"]
+    ("code", "schemas", "reads_with"),
+    [
+        ("h2", "default", "account-a"),
+        ("h1", "default,ml", "account-a"),
+        ("h1", "default", "account-b"),  # REQ-1914: the same code, reading as another account
+    ],
+    ids=["code", "schemas", "credential"],
 )
 @pytest.mark.parametrize("named_first", [True, False], ids=["named-first", "released-first"])
 def test_a_code_source_serving_something_else_is_attached_again(
-    runtime, named, code, schemas, named_first
+    runtime, named, code, schemas, reads_with, named_first
 ):
     named(runtime, "h1")
     runtime.attach_source(_shipping())
     before = dict(_attachment(runtime))
     if named_first:
-        named(runtime, code, schemas)
+        named(runtime, code, schemas, reads_with)
         runtime.release_source("shipping", "shipping")
     else:
         runtime.release_source("shipping", "shipping")
-        named(runtime, code, schemas)
+        named(runtime, code, schemas, reads_with)
     runtime.attach_source(_shipping())
     after = dict(_attachment(runtime))
     assert after.keys() == before.keys()  # the one before is gone, not left beside it

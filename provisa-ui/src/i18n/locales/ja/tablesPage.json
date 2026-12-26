@@ -96,13 +96,14 @@
     "withdrawnTitle": "本番外：戻すまで、どのロールも読み取れません",
     "sourceWithdrawnTitle": "ソース {{source}} が取り下げ中です：ソースを戻すまで、どのロールも読み取れません",
     "suggestProduct": "プロダクトを提案",
-    "tagFilter": "派生タグ",
+    "tagFilter": "タグ",
     "tagName": {
       "fact": "ファクト",
       "dimension": "ディメンション",
       "data_quality": "データ品質",
       "entity_links": "エンティティリンク",
       "library": "ライブラリ",
+      "parameterized": "パラメーター付き",
       "not_generated": "自動生成以外"
     },
     "generatedTitle": {

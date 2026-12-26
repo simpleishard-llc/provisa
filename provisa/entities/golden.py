@@ -8,14 +8,15 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 (amended 2026-12-03, GOLDEN RECORDS ARE A CHOSEN MATERIALIZED VIEW): the record view of
-an entity that a domain adopts as golden records.
+"""REQ-2281 (amended 2026-12-25, THE GOLDEN RECORD IS SERVED): the record view of an entity, the
+pivot of its values table: served in the Entities domain as ``<entity>__golden``
+(``views.golden_declared``), and materialized by a domain that adopts it as golden records
+(amended 2026-12-03, GOLDEN RECORDS ARE A CHOSEN MATERIALIZED VIEW).
 
 One row per hub row in service (neither retired nor excluded): its key, display name, aliases (the
 normalized names its source records carry), its identifier of each kind and the surviving value of
 each attribute. It reads the entity's hub and values table in the Entities domain, as any reader's
-query names them, so the materialized view built from it is an ordinary governed view of the
-adopting domain. Every value is text, as the values table holds it.
+query names them, so either is an ordinary view, governed by what the reader reads of them. Every value is text, as the values table holds it.
 """
 
 # Requirements: REQ-2281

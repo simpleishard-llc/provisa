@@ -23,7 +23,11 @@ export function useWithoutViews(
   testId: string,
   /** Whether they are drawn, and its setter: the graph's own option, kept per graph. */
   [include, setInclude]: [boolean, (include: boolean) => void],
-): { graph: GraphData; control: ReactNode } {
+): {
+  graph: GraphData;
+  /** The checkbox, given whether the graph has any of them, drawn or left out. */
+  control: (held: boolean) => ReactNode;
+} {
   const keep = [...centres].sort().join("\n");
   const kept = useMemo(
     () => (include ? { graph: data, hidden: 0 } : withoutViews(data, new Set(keep.split("\n")))),
@@ -31,11 +35,12 @@ export function useWithoutViews(
   );
   return {
     graph: kept.graph,
-    control: (
+    control: (held) => (
       <IncludeToggle
         testId={testId}
         what="views"
         label="provisaGraph.includeViews"
+        held={held}
         include={include}
         onChange={setInclude}
         hidden={kept.hidden}

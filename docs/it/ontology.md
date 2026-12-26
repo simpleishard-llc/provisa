@@ -113,9 +113,13 @@ Per quante relazioni di tabella esprimano la stessa coppia, i due termini condiv
 
 #### Mappa delle entità {: #entity-map }
 
-La pagina Entità si apre con una mappa dei termini marcati come entità, uniti dagli archi `PART_OF` e `RELATED_TO` tra di essi. Ogni arco mostra il suo alias quando è impostato. Espandendo un'entità si scende nei suoi termini ancorati, poi nelle loro colonne e tabelle.
+La mappa delle entità è l'ERD nella vista **Entità**. **Visualizza ERD**, nella pagina Entità, la apre, limitata all'entità aperta se ce n'è una. L'ERD delle pagine Tabelle, Relazioni e Schema ha lo stesso selettore **Tabelle** ed **Entità**, e ogni pagina ricorda la propria scelta.
 
-La mappa è lo schema delle entità. I record di entità si aprono dal pannello di una riga dell'hub o da una query Cypher sotto l'etichetta `Entity`.
+Ogni entità è un riquadro che rappresenta tutte le tabelle le cui righe sono quell'entità, da qualunque origine o dominio provengano. Il pulsante sul riquadro lo espande nelle sue tabelle e lo comprime di nuovo. Una tabella che fa solo riferimento a un'entità, come un ordine con la chiave di un cliente, resta una tabella, disegnata con il solo contorno e unita al riquadro da una linea tratteggiata. Una tabella che non appartiene a nessuna entità è disegnata come sempre.
+
+Le linee sono le relazioni tra tabelle, disegnate dal riquadro e con il nome della relazione. Più relazioni con lo stesso nome tra gli stessi due riquadri sono una sola linea con il loro numero. Una tabella di giunzione è ripiegata nella sua linea, e scegliendo la linea si vedono la tabella di giunzione e le sue colonne. Un arco tra termini, da solo, non disegna alcuna linea. Si vedono solo le tabelle che si possono leggere.
+
+La mappa è lo schema delle entità. Per vedere un singolo record, scegliere un'entità e usare **Cerca un record** nel suo pannello.
 
 ## Come si ricavano i termini {: #how-terms-are-derived }
 
@@ -268,14 +272,6 @@ I termini si collegano ad altri termini tramite archi tipizzati.
 Le relazioni sono orientate. La UI mostra sia gli archi in uscita (questo termine → un altro) sia quelli in entrata (un altro termine → questo termine), ed etichetta ogni direzione con la propria frase in linguaggio semplice.
 
 Gli archi stanno in una tabella associativa dichiarata come relazione di giunzione. La sua colonna del tipo di relazione è il discriminatore, così ogni tipo sopra è un tipo di relazione Cypher distinto tra due nodi termine. Nulla di tutto questo è specifico dell'ontologia: è dichiarata come dichiarereste una giunzione sulle vostre tabelle, e lo stesso codice la legge.
-
-### Alias dell'arco di termine {: #term-edge-alias }
-
-Un arco di termine può avere un alias facoltativo: un nome secondo la convenzione Cypher, letto dal suo termine di origine al suo termine di destinazione. Per esempio, un arco `RELATED_TO` da `company` a `person` potrebbe avere l'alias `EMPLOYS`. Gli archi di entità tra le righe dell'hub di quei due termini vengono allora serviti come `EMPLOYS` invece che come `RELATED_TO`.
-
-Il significato e l'inferenza derivano solo dal tipo dell'arco. `PART_OF` è gerarchico sia che il suo alias dica `SUBSIDIARY_OF` sia qualsiasi altra cosa. L'alias è un nome mostrato a chi scrive le query; non cambia nulla nel modo in cui Provisa percorre il grafo.
-
-Uno steward aggiunge un alias dal modulo di modifica del termine. La mappa delle entità mostra ogni arco con il suo alias quando è impostato.
 
 ## Costruire un glossario che ancora {: #building-a-glossary-that-grounds }
 

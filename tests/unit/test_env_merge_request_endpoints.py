@@ -345,7 +345,7 @@ class TestMergePreview:
             def as_dict(self):
                 return {"added": 2, "changed": 1, "removed": 0}
 
-        async def plan_merge(db, org_id, source, target, *, removals, selection):
+        async def plan_merge(db, org_id, source, target, *, removals, selection, agent_right):
             seen.append((db, org_id, source, target, removals, selection))
             return _Report()
 
@@ -471,11 +471,11 @@ class TestRetiringTheSourceOfAMerge:
 
         landed: list[tuple] = []
 
-        async def merge_model(db, org_id, source, target, *, removals, selection):
+        async def merge_model(db, org_id, source, target, *, removals, selection, agent_right):
             landed.append((source, target, removals, selection))
             return _Report()
 
-        async def plan_merge(db, org_id, source, target, *, removals, selection):
+        async def plan_merge(db, org_id, source, target, *, removals, selection, agent_right):
             return _Report()
 
         async def is_protected(admin_db, org_id, name, members):

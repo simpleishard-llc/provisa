@@ -96,13 +96,14 @@
     "withdrawnTitle": "Fuori produzione: nessun ruolo la legge finché non viene ripristinata",
     "sourceWithdrawnTitle": "La sua origine {{source}} è ritirata: nessun ruolo la legge finché l'origine non viene ripristinata",
     "suggestProduct": "Suggerisci un prodotto",
-    "tagFilter": "Tag derivato",
+    "tagFilter": "Tag",
     "tagName": {
       "fact": "fatto",
       "dimension": "dimensione",
       "data_quality": "qualità dei dati",
       "entity_links": "collegamenti di entità",
       "library": "libreria",
+      "parameterized": "parametrizzata",
       "not_generated": "Non generate"
     },
     "generatedTitle": {

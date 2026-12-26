@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ops_bind::{postgres, Bind, Binder, Inputs, Template, Value};
-use ops_pgexec::{After, Cancelled, Exchange, Failure, RawResult, Session, Statement, Stop, Values};
+use ops_pgexec::{After, Cancelled, Exchange, Failure, Format, RawResult, Session, Statement, Stop, Values};
 use tokio::sync::mpsc;
 use tokio::time::{sleep_until, timeout_at};
 
 use crate::core::out::{Frame, Out};
-use crate::core::run::{cut_off, Client, Given, Limits, Running};
+use crate::core::run::{cut_off, on_the_pool, Client, Given, Limits, Running};
+use crate::core::why::Why;
 
 /// An aggregate of more rows is computed off the event loop.
 const MANY: u64 = 1024;
@@ -43,8 +44,8 @@ impl Drop for Connection {
     }
 }
 
-/// Waits its turn for a connection; None when Python is to open one, or the pool is closed.
-pub type Lending = Pin<Box<dyn Future<Output = Option<Connection>>>>;
+/// Waits its turn for a connection; why none is lent when one could not be opened, or the pool is closed.
+pub type Lending = Pin<Box<dyn Future<Output = Result<Connection, Stopped>>>>;
 
 /// One pool's connections, as its one lender lends them.
 pub trait Connections: Send + Sync {
@@ -150,6 +151,8 @@ pub enum Part {
     Deadline,
     /// Python's encoder refuses the rows, in these words, as it refuses them on Python's own path.
     Refused(String),
+    /// SQLite failed the statement.
+    File(ops_sqliteexec::Failure),
     /// Python's driver or encoder raised: what it said, and the exception itself.
     Raised { said: String, error: Thrown },
 }
@@ -197,7 +200,7 @@ pub enum Fault {
 
 /// Why a kept read gave no answer.
 pub enum Short {
-    Python,
+    Python(Why),
     /// The statement so numbered failed, from 0 in the order its front begins them.
     Failed(usize, Fault),
 }
@@ -205,21 +208,57 @@ pub enum Short {
 /// Why a statement's rows ended early.
 pub enum Stopped {
     /// Something of it is Python's.
-    Python,
+    Python(Why),
     Source(Failure),
     /// The encoder refuses them, as Python's would.
     Refused(String),
+    /// SQLite failed it.
+    File(ops_sqliteexec::Failure),
     /// Python's driver or encoder raised this exception, in these words.
     Raised(String, Thrown),
+}
+
+/// A source's own words for a failure. Only Python says what of them is told
+/// (`security.source_errors`, REQ-2087).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Untold {
+    Pg(Failure),
+    File(ops_sqliteexec::Failure),
+}
+
+/// Has Python say what is told of a failure that no exception of Python's stands for.
+pub trait Teller: Send + Sync {
+    /// Takes the GIL: called on the shared pool alone. None when Python could not say.
+    fn told(&self, failure: Untold) -> Option<String>;
+}
+
+/// What the answer says of a statement that failed part way.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Saying {
+    /// Python's own words, or words told already.
+    Told(String),
+    Untold(Untold),
+}
+
+impl Saying {
+    /// Its words; None when Python could not say them.
+    pub async fn words(self, teller: &Arc<dyn Teller>) -> Option<String> {
+        match self {
+            Self::Told(said) => Some(said),
+            Self::Untold(failure) => {
+                let teller = teller.clone();
+                on_the_pool(move || teller.told(failure)).await.flatten()
+            }
+        }
+    }
 }
 
 impl Stopped {
     /// Of the statement so numbered, with nothing of the answer sent.
     pub fn short(self, at: usize) -> Short {
         match self {
-            // Python's server sees the same: the request ends there as it ends for any client
-            // that leaves.
-            Self::Python | Self::Refused(_) | Self::Source(Failure::ClientGone) => Short::Python,
+            Self::Python(why) => Short::Python(why),
+            Self::Refused(_) | Self::File(_) => Short::Python(Why::Rows),
             Self::Source(failure) => Short::Failed(at, Fault::Statement(failure)),
             Self::Raised(_, error) => Short::Failed(at, Fault::Raised(error)),
         }
@@ -229,37 +268,27 @@ impl Stopped {
     /// errors once the statement's first batch of rows is read (cache/parts.py, `_guarded`); any
     /// other ends the request.
     fn is_statements(&self) -> bool {
-        matches!(self, Self::Refused(_) | Self::Raised(..) | Self::Source(Failure::Server(_) | Failure::Lost(_)))
+        matches!(
+            self,
+            Self::Refused(_) | Self::File(_) | Self::Raised(..) | Self::Source(Failure::Server(_) | Failure::Lost(_))
+        )
     }
 
-    /// What the answer says of the statement, in Python's words; None when the request itself is
-    /// over.
-    pub fn said(self) -> Option<String> {
+    /// What the answer says of the statement; None when the request itself is over.
+    pub fn said(self) -> Option<Saying> {
         match self {
-            Self::Refused(said) | Self::Raised(said, _) => Some(said),
-            Self::Source(Failure::Server(e)) => Some(without_severity(&e.message).into()),
-            Self::Source(Failure::Lost(said)) => Some(match said.split_once(" failed: ") {
-                Some((step, said)) => format!("{step} failed: {}", without_severity(said)),
-                None => said.into(),
-            }),
-            Self::Python | Self::Source(_) => None,
+            Self::Refused(said) | Self::Raised(said, _) => Some(Saying::Told(said)),
+            Self::File(failure) => Some(Saying::Untold(Untold::File(failure))),
+            Self::Source(failure @ (Failure::Server(_) | Failure::Lost(_))) => Some(Saying::Untold(Untold::Pg(failure))),
+            Self::Python(_) | Self::Source(_) => None,
         }
     }
-}
-
-/// libpq's message as psycopg's exception has it.
-fn without_severity(message: &str) -> &str {
-    let said = match message.split_once(':') {
-        Some((severity, said)) if said.starts_with("  ") && !severity.contains(char::is_whitespace) => said,
-        _ => message,
-    };
-    said.trim()
 }
 
 impl From<Unwritten> for Stopped {
     fn from(why: Unwritten) -> Self {
         match why {
-            Unwritten::Python => Self::Python,
+            Unwritten::Python => Self::Python(Why::Rows),
             Unwritten::Refused(said) => Self::Refused(said),
         }
     }
@@ -282,16 +311,24 @@ pub fn bind(template: &Template, run: &Run, inputs: &impl Inputs) -> Option<Read
     }
     let (values, types) = postgres::wire(&bound.values).ok()?;
     let text = std::ffi::CString::new(&*bound.text).ok()?;
-    Some(Ready::Pg(Statement { text: text.into(), types, zone: None }, values))
+    Some(Ready::Pg(Statement { text: text.into(), types, zone: None, result: Format::Text }, values))
 }
 
-/// A connection in its turn; None when the request ended first, or Python is to open one.
-async fn lent<C: Client>(connections: &Arc<dyn Connections>, limits: &mut Limits<'_, C>) -> Option<Connection> {
+/// A connection in its turn; why there is none when the request ended first, or none could be opened.
+async fn lent<C: Client>(connections: &Arc<dyn Connections>, limits: &mut Limits<'_, C>) -> Result<Connection, Stopped> {
     let (until, over) = (limits.until, limits.over);
     tokio::select! {
         biased;
-        lent = timeout_at(until.into(), connections.clone().lend()) => lent.ok().flatten(),
-        _ = limits.ended(), if !over => None,
+        lent = timeout_at(until.into(), connections.clone().lend()) => match lent {
+            Ok(lent) => lent,
+            // Its time went waiting its turn: Python's would go again.
+            Err(_) => Err(Stopped::Source(Failure::Deadline)),
+        },
+        why = limits.ended(), if !over => Err(match why {
+            Cancelled::ClientGone => Stopped::Source(Failure::ClientGone),
+            // The server is stopping, which ends Python's requests too.
+            Cancelled::Deadline => Stopped::Python(Why::Unpublished),
+        }),
     }
 }
 
@@ -356,20 +393,15 @@ impl Source {
     ) -> Result<(Said, u64), Stopped> {
         let connection = match self.connection.take() {
             Some(connection) => connection,
-            None => match lent(connections, limits).await {
-                Some(connection) => connection,
-                // Its time went waiting its turn: Python's would go again.
-                None if Instant::now() >= limits.until => return Err(Stopped::Source(Failure::Deadline)),
-                None => return Err(Stopped::Python),
-            },
+            None => lent(connections, limits).await?,
         };
         // The encoder reads no other session's text, and the values were written for UTF-8.
         if !connection.session.facts.raw_readable {
             connection.give_back(After::Keep);
-            return Err(Stopped::Python);
+            return Err(Stopped::Python(Why::Session));
         }
         if !connection.session.begin() {
-            return Err(Stopped::Python);
+            return Err(Stopped::Python(Why::Session));
         }
         let writer = encoder.open(connection.session.facts.zone.as_deref());
         let stop = Stop::new();
@@ -386,12 +418,12 @@ impl Source {
         let (writer, read) = read?;
         // Python looks for the row after the last one, and says so when there is one (REQ-1949).
         if cut_at.is_some_and(|limit| read >= limit) {
-            return Err(Stopped::Python);
+            return Err(Stopped::Python(Why::Cut));
         }
         let said = finish(writer, read, out).await?;
         // What it warns of is said in the answer's head too.
         if !said.warnings.is_empty() && !out.begun {
-            return Err(Stopped::Python);
+            return Err(Stopped::Python(Why::Warned));
         }
         Ok((said, read))
     }
@@ -437,7 +469,7 @@ impl Source {
         out: &mut Out<F>,
     ) -> Result<(Said, u64), Stopped> {
         let Some(Started { mut parts, run, taken_by }) = statements.start(values, limits.until) else {
-            return Err(Stopped::Python);
+            return Err(Stopped::Python(Why::Closed));
         };
         let mut waiting = true;
         loop {
@@ -475,20 +507,21 @@ impl Source {
                     // Python looks for the row after the last one, and says so when there is one
                     // (REQ-1949).
                     if cut_at.is_some_and(|limit| read >= limit) {
-                        return Err(Stopped::Python);
+                        return Err(Stopped::Python(Why::Cut));
                     }
                     // What it warns of is said in the answer's head too.
                     if !warnings.is_empty() && !out.begun {
-                        return Err(Stopped::Python);
+                        return Err(Stopped::Python(Why::Warned));
                     }
                     out.text.extend_from_slice(&text);
                     return Ok((Said { rows, warnings, joined }, read));
                 }
                 Some(Part::Deadline) => return Err(Stopped::Source(Failure::Deadline)),
                 Some(Part::Refused(said)) => return Err(Stopped::Refused(said)),
+                Some(Part::File(failure)) => return Err(Stopped::File(failure)),
                 Some(Part::Raised { said, error }) => return Err(Stopped::Raised(said, error)),
                 // No thread of Python's took it: the source was opened again, or closed.
-                None => return Err(Stopped::Python),
+                None => return Err(Stopped::Python(Why::Closed)),
             }
         }
     }
@@ -535,17 +568,17 @@ async fn finish<F: Frame>(mut writer: Box<dyn Writing>, read: u64, out: &mut Out
     Ok(said)
 }
 
-/// `write` on a thread that may take as long as it needs.
+/// `write` on a thread of the module's shared pool.
 async fn off_the_loop<T: Send + 'static, F: Frame>(
     mut writer: Box<dyn Writing>,
     out: &mut Out<F>,
     write: impl FnOnce(&mut dyn Writing, &mut Vec<u8>) -> Result<T, Unwritten> + Send + 'static,
 ) -> Result<(Box<dyn Writing>, T), Unwritten> {
-    let written = tokio::task::spawn_blocking(move || {
+    let written = on_the_pool(move || {
         let mut text = Vec::new();
         write(&mut *writer, &mut text).map(|said| (writer, said, text))
     });
-    let (writer, said, mut text) = written.await.map_err(|_| Unwritten::Python)??;
+    let (writer, said, mut text) = written.await.ok_or(Unwritten::Python)??;
     out.text.append(&mut text);
     Ok((writer, said))
 }
@@ -554,18 +587,107 @@ async fn off_the_loop<T: Send + 'static, F: Frame>(
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_failure_is_worded_as_psycopg_words_it() {
-        for (said, worded) in [
-            ("ERROR:  division by zero\n", "division by zero"),
-            ("FATAL:  the server is going down\nHINT: wait\n", "the server is going down\nHINT: wait"),
-            ("no severity: here", "no severity: here"),
-            ("a word: one space", "a word: one space"),
-        ] {
-            assert_eq!(without_severity(said), worded);
+    /// Writes the name of the thread it writes on.
+    struct NamesItsThread;
+
+    impl Writing for NamesItsThread {
+        fn push(&mut self, _rows: &Arc<RawResult>, _out: &mut Vec<u8>) -> Result<(), Unwritten> {
+            unreachable!("no rows are pushed here")
         }
-        let lost = Stopped::Source(Failure::Lost("consuming input failed: FATAL:  gone\n".into()));
-        assert_eq!(lost.said().as_deref(), Some("consuming input failed: gone"));
+
+        fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten> {
+            out.extend_from_slice(std::thread::current().name().expect("named").as_bytes());
+            Ok(Said::default())
+        }
+
+        fn is_long(&self, _rows: &RawResult) -> bool {
+            true
+        }
+
+        fn count(&self, _rows: &RawResult) -> u64 {
+            0
+        }
+    }
+
+    struct Bare;
+
+    impl Frame for Bare {
+        fn head(&self, _out: &mut Vec<u8>) {}
+        fn part(&self, _text: &[u8], _out: &mut Vec<u8>) {}
+        fn end(&self, _out: &mut Vec<u8>) {}
+    }
+
+    #[tokio::test]
+    async fn a_long_answers_end_is_written_on_the_modules_shared_pool() {
+        let mut out = Out::new(Bare);
+        out.text.extend_from_slice(b"on ");
+        assert!(finish(Box::new(NamesItsThread), MANY + 1, &mut out).await.is_ok());
+        let text = String::from_utf8(out.text).unwrap();
+        assert!(text.starts_with("on provisa-pool"), "{text}");
+    }
+
+    /// A source with no connection free.
+    struct NoneFree;
+
+    impl Connections for NoneFree {
+        fn lend(self: Arc<Self>) -> Lending {
+            Box::pin(std::future::pending())
+        }
+
+        fn closed(&self) -> bool {
+            false
+        }
+    }
+
+    struct Leaves;
+
+    impl Client for Leaves {
+        async fn left(&mut self) {}
+
+        async fn send(&mut self, _bytes: &[u8]) -> bool {
+            false
+        }
+    }
+
+    /// Python begins no statement for a client that is gone: it is told which one had ended.
+    #[tokio::test]
+    async fn a_client_that_leaves_is_the_failure_of_the_statement_it_waited_for() {
+        let stopping = std::pin::pin!(std::future::pending::<()>());
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        let mut limits = Limits { until, client: &mut Leaves, stopping, over: false };
+        let connections: Arc<dyn Connections> = Arc::new(NoneFree);
+        let stopped = lent(&connections, &mut limits).await.err().expect("its client left");
+        assert!(matches!(stopped.short(2), Short::Failed(2, Fault::Statement(Failure::ClientGone))));
+    }
+
+    /// Says which failure it was given, and on which thread.
+    struct Names;
+
+    impl Teller for Names {
+        fn told(&self, failure: Untold) -> Option<String> {
+            let on = std::thread::current().name().expect("named").to_owned();
+            match failure {
+                Untold::Pg(Failure::Server(e)) => Some(format!("{} by {on}", e.sqlstate)),
+                Untold::Pg(_) => None,
+                Untold::File(e) => Some(format!("{} by {on}", e.code)),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sources_own_words_are_said_by_python_alone() {
+        let teller: Arc<dyn Teller> = Arc::new(Names);
+        let server = ops_pgexec::ServerError { sqlstate: "22012".into(), message: "its words".into(), fields: Vec::new() };
+        let said = Stopped::Source(Failure::Server(server)).said().expect("said").words(&teller).await;
+        assert!(said.as_deref().is_some_and(|said| said.starts_with("22012 by provisa-pool")), "{said:?}");
+        let file = ops_sqliteexec::Failure { code: 1, said: "its words".into() };
+        let said = Stopped::File(file).said().expect("said").words(&teller).await;
+        assert!(said.as_deref().is_some_and(|said| said.starts_with("1 by provisa-pool")), "{said:?}");
+        // What Python does not say is not said.
+        let lost = Stopped::Source(Failure::Lost("its words".into())).said().expect("said");
+        assert_eq!(lost.words(&teller).await, None);
+        let refused = Stopped::Refused("the encoder's".into()).said().expect("said");
+        assert_eq!(refused.words(&teller).await.as_deref(), Some("the encoder's"));
         assert_eq!(Stopped::Source(Failure::Deadline).said(), None);
     }
 }

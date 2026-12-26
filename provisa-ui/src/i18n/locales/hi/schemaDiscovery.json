@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "स्कीमा खोज: {{sourceId}}",
-    "close": "बंद करें",
     "collection": "कलेक्शन",
     "collectionPlaceholder": "जैसे users",
-    "indexPattern": "इंडेक्स पैटर्न",
-    "indexPatternPlaceholder": "जैसे nginx-access-*",
     "keyspace": "कीस्पेस",
     "keyspacePlaceholder": "जैसे analytics",
     "table": "टेबल",
     "tablePlaceholder": "जैसे user_events",
-    "metricName": "मेट्रिक नाम",
-    "metricNamePlaceholder": "जैसे http_request_duration_seconds",
     "kafkaTopic": "टॉपिक",
     "kafkaTopicPlaceholder": "जैसे orders",
     "kafkaSchemaRegistryUrl": "Schema Registry URL (वैकल्पिक)",
@@ -20,13 +14,10 @@
     "kafkaBootstrapServers": "बूटस्ट्रैप सर्वर (वैकल्पिक)",
     "kafkaBootstrapServersPlaceholder": "जैसे localhost:9092",
     "kafkaBootstrapServersDescription": "केवल सैंपलिंग के समय उपयोग होता है (Schema Registry URL खाली होने पर); डिफ़ॉल्ट रूप से स्रोत का अपना host:port",
-    "discover": "स्कीमा खोजें",
-    "discovering": "खोज हो रही है...",
     "addColumn": "+ कॉलम जोड़ें",
     "noColumnsDiscovered": "कोई कॉलम नहीं मिला। स्रोत को लाइव कनेक्शन डेटा की आवश्यकता हो सकती है, या आप कॉलम मैन्युअल रूप से जोड़ सकते हैं।",
-    "selectColumnRequired": "नाम वाला कम से कम एक कॉलम चुनें",
-    "domainTableRequired": "डोमेन ID और टेबल नाम आवश्यक हैं",
     "selectAllColumns": "सभी कॉलम चुनें",
+    "selectedOfAll": "सभी पृष्ठों में {{total}} में से {{selected}} कॉलम चुने गए",
     "selectColumn": "कॉलम {{name}} चुनें",
     "colName": "नाम",
     "colType": "प्रकार",
@@ -41,13 +32,7 @@
     "aliasOptional": "वैकल्पिक",
     "descriptionOptional": "वैकल्पिक",
     "removeColumn": "कॉलम {{name}} हटाएँ",
-    "registerTableHeading": "टेबल पंजीकृत करें",
-    "domainId": "डोमेन ID",
-    "domainIdPlaceholder": "जैसे analytics",
-    "schema": "स्कीमा",
-    "tableName": "टेबल नाम",
-    "tableNamePlaceholder": "जैसे user_events",
-    "register": "टेबल पंजीकृत करें",
-    "registering": "पंजीकरण हो रहा है..."
+    "rowColumns": "हर पंक्ति में यह भी है: {{columns}}।",
+    "readColumns": "कॉलम पढ़ें"
   }
 }

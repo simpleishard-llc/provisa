@@ -72,7 +72,7 @@ import { QueryBar } from "../components/graph/QueryBar";
 import { GraphStreamEmpty } from "../components/graph/GraphStreamEmpty";
 import { NativeFilterModal } from "../components/graph/graph-context-menus";
 import { GraphExportModal } from "../components/graph/GraphExportModal";
-import { buildDropExpansion, nativeFilterClauses } from "./graph-drop";
+import { buildDropExpansion, nativeFilterClauses, virtualResult } from "./graph-drop";
 import { compoundLabelOf, inSelectedDomains } from "../components/graph/dropPath";
 import {
   allNodesQuery,
@@ -217,7 +217,9 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     settingKey(language, "relLineOverrides"),
     {},
   );
-  const { relationships: adminRels, refetch: refetchRelationships } = useRelationships();
+  const { relationships: listedRels, refetch: refetchRelationships } = useRelationships();
+  // REQ-2281: a generated relationship is stored nowhere, so its edge's alias is not edited here.
+  const adminRels = useMemo(() => listedRels.filter((r) => !r.generated), [listedRels]);
   // Graph traversal (drag-drop discovery, expand/collapse, exclude-node rewriting) needs the full
   // relationship set including meta:%-prefixed system relationships (e.g. HAS_TABLE_COLUMNS) — the
   // same set Auto Impute Relationships already queries server-side. `adminRels` stays scoped to the
@@ -622,14 +624,9 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     (frameId: string, name: string, targets: string[]) => {
       const frame = framesRef.current.find((fr) => fr.id === frameId);
       if (!frame) return;
-      const done = buildDropExpansion(
-        frame.query,
-        name,
-        schemaRels,
-        parameterized,
-        pathScope,
-        targets,
-      );
+      const done =
+        virtualResult(frame.nodes.values()) ??
+        buildDropExpansion(frame.query, name, schemaRels, parameterized, pathScope, targets);
       if ("refused" in done) {
         const { refused } = done;
         changeFrame(frameId, () => ({ dropNotices: [refused], dropLimit: undefined }));

@@ -862,6 +862,11 @@ main {
   display: flex;
   flex-direction: column;
 }
+.schema-explorer-page > .erd-view {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
 .erd-view__bar {
   flex: 0 0 auto;
   padding: 0.35rem 0.75rem;
@@ -3028,11 +3033,14 @@ main {
 .form-read > :not(.form-field, .form-read__heading) {
   display: none;
 }
-.form-read > .form-field {
+/* A value read (a dl), in a read view or among a form's fields. */
+.form-read > .form-field,
+.form-layout dl.form-field {
   margin: 0;
 }
 .form-read > .form-field > dd {
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .form-read__hint {
   margin: 0.15rem 0 0;
@@ -3215,6 +3223,10 @@ main {
 .form-field-group > .mantine-ActionIcon-root {
   flex: 0 0 auto;
   margin-top: var(--form-label-offset);
+}
+/* A field's copy button is as tall as the field's control, so its icon is on the control's centre. */
+.form-field-group > .field-copy {
+  height: 2.25rem;
 }
 /* An unlabelled control (a switch, a segmented choice) beside a labelled input: it starts where
  * the input's control starts, so the two share a centre line. */

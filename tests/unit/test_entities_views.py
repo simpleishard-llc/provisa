@@ -96,6 +96,7 @@ async def test_creating_an_entity_registers_its_hub_values_and_link_views_in_the
         (served.HUB, "party"),
         (served.VALUES, "party"),
         (served.LINKS, "crm"),
+        (served.GOLDEN, "party"),
     }
     hub = held[(served.HUB, "party")]
     assert (hub["domain_id"], hub["alias"]) == (ENTITIES_DOMAIN_ID, "party")
@@ -103,10 +104,11 @@ async def test_creating_an_entity_registers_its_hub_values_and_link_views_in_the
     assert held[(served.VALUES, "party")]["alias"] == "party__values"
     link = held[(served.LINKS, "crm")]
     assert (link["domain_id"], link["alias"]) == ("crm", "crm_entity_links")
-    # Each is a materialized view of the derived source, listed with its columns.
-    for row in held.values():
+    # Each is a view of the derived source, listed with its columns: materialized, but for the
+    # golden record (amended 2026-12-25), which stores nothing.
+    for (kind, _key), row in held.items():
         assert row["source_id"] == DERIVED_SOURCE_ID
-        assert row["materialize"] is True
+        assert row["materialize"] is (kind != served.GOLDEN)
         assert row["view_sql"]
     assert [c["column_name"] for c in hub["columns"]][0] == "hub_key"
     assert {c["column_name"] for c in link["columns"]} >= {"hub_key", "raw_value", "score"}
@@ -312,6 +314,64 @@ async def test_a_removed_role_stays_removed_when_the_views_definition_changes(co
     assert held[(served.HUB, "party")]["view_sql"] != hub["view_sql"]
     assert all("clerk" not in r for r in _grants(held)[(served.HUB, "party")].values())
     assert all("clerk" in r for r in _grants(held)[(served.LINKS, "billing")].values())
+
+
+async def _registered_by_521(conn) -> None:
+    """The entity views as alpha.521 left them: registered with their column grants, and with none
+    of the records later syncs keep (granted roles, supplied tags, generated kind)."""
+    await conn.execute_core(
+        update(registered_tables)
+        .where(
+            registered_tables.c.source_id == DERIVED_SOURCE_ID,
+            registered_tables.c.schema_name == served.VIEW_SCHEMA,
+        )
+        .values(granted_roles=None, source_tags=None, generated_kind=None)
+    )
+
+
+@pytest.mark.asyncio
+async def test_views_registered_before_the_record_keep_their_grants_on_upgrade(control_plane):
+    """REQ-2281 (amended 2026-12-19): the first sync over views registered before granted roles
+    were recorded widens no grant -- a role a steward took off stays off -- and records the role
+    set, so a role created afterwards is granted them."""
+    async with _conn(control_plane) as conn:
+        await conn.execute_core(insert(roles).values(id="clerk", description="reads"))
+        await _party(conn)
+        await views.sync(conn)
+        hub = _held(await table_repo.list_all(conn))[(served.HUB, "party")]
+        await _take_off(conn, hub["id"], "clerk")
+        await _registered_by_521(conn)
+        before = _grants(_held(await table_repo.list_all(conn)))
+
+        assert await views.sync(conn) is True
+        assert _grants(_held(await table_repo.list_all(conn))) == before
+        assert await views.sync(conn) is False
+
+        await conn.execute_core(insert(roles).values(id="auditor", description="reads"))
+        assert await views.sync(conn) is True
+        grants = _grants(_held(await table_repo.list_all(conn)))
+    assert all("auditor" in r for cols in grants.values() for r in cols.values())
+    assert all("clerk" not in r for r in grants[(served.HUB, "party")].values())
+
+
+@pytest.mark.asyncio
+async def test_a_view_redefined_on_upgrade_keeps_a_removed_role_off(control_plane):
+    """REQ-2281 (amended 2026-12-19): the same where the upgrade also changes the definition of a
+    view registered before granted roles were recorded."""
+    async with _conn(control_plane) as conn:
+        await conn.execute_core(insert(roles).values(id="clerk", description="reads"))
+        term_id = await _party(conn)
+        await views.sync(conn)
+        hub = _held(await table_repo.list_all(conn))[(served.HUB, "party")]
+        await _take_off(conn, hub["id"], "clerk")
+        await _registered_by_521(conn)
+        await _billing_grounding(conn, term_id)
+        assert await views.sync(conn) is True
+        held = _held(await table_repo.list_all(conn))
+        assert await views.sync(conn) is False
+    assert held[(served.HUB, "party")]["view_sql"] != hub["view_sql"]
+    assert all("clerk" not in r for r in _grants(held)[(served.HUB, "party")].values())
+    assert all("clerk" in r for r in _grants(held)[(served.LINKS, "crm")].values())
 
 
 @pytest.mark.asyncio

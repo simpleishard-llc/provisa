@@ -41,7 +41,8 @@ from provisa.api._pg_catalog_views import (
 )
 from provisa.compiler.sql_literals import sql_literal
 from provisa.compiler.sql_types import TEXT_TYPES
-from provisa.core.derived_tags import TAGGED_KINDS
+from provisa.core.derived_tags import PARAMETERIZED, TAGGED_KINDS
+from provisa.core.domain_policy import INTERNAL_DOMAIN_IDS
 from provisa.core.models import DERIVED_SOURCE_ID, DERIVED_TAGS, SYSTEM_TAGS
 from provisa.dq.contract import CHECKERS
 from provisa.security.rights import GOVERNANCE_META_COLUMNS, META_DOMAIN_ID  # noqa: E402,F401
@@ -176,6 +177,10 @@ def _output_columns(ddl: str) -> list[str]:
     return [e.output_name for e in select.expressions]
 
 
+# Provisa's own domains, and the empty id single-domain mode keeps tables under.
+_OWN_DOMAINS_SQL = ", ".join(sql_literal(d, "postgres") for d in ("", *INTERNAL_DOMAIN_IDS))
+
+
 def _tag_instances_sql() -> str:
     """REQ-2208 (THE TAGS REPORT): one row per tag on an object -- assigned, inherited from a
     glossary term, or derived from the object's registered state -- and one per required tag an
@@ -187,12 +192,14 @@ def _tag_instances_sql() -> str:
     (provisa.compiler.stage2, TAG_ROW_VIEWS): ``read_all_domains``, every domain of which the
     reader must reach (NULL: the object is not there); ``read_any_domains``, one of which it must
     reach when any is named (a source's allowed domains); ``read_term_domains``, read as a glossary
-    term is (a term's, or a library document's, domains); ``read_roles``, the roles a metric is
-    granted to."""
+    term is (a term's, or a library document's, domains); ``read_roles``, the roles a metric
+    or an agent (REQ-2465) is granted to."""
     all_domains = _domains_of(
         """
                 SELECT 'table:' || CAST(id AS TEXT) AS object_key, domain_id
                 FROM registered_tables
+                UNION ALL
+                SELECT 'domain:' || id, id FROM domains
                 UNION ALL
                 SELECT 'relationship:' || r.id, rt.domain_id
                 FROM relationships r
@@ -247,6 +254,11 @@ def _tag_instances_sql() -> str:
             FROM sources s
             WHERE NOT s.retired
             UNION ALL
+            SELECT 'domain', FALSE, 'domain:' || dm.id, dm.id, CAST(NULL AS INTEGER), dm.id,
+                   CAST(NULL AS TEXT), '|', CAST(NULL AS TEXT), CAST(NULL AS TEXT)
+            FROM domains dm
+            WHERE NOT dm.retired
+            UNION ALL
             SELECT 'table', rt.withdrawn, 'table:' || CAST(rt.id AS TEXT), CAST(rt.id AS TEXT), rt.id, rt.domain_id,
                    CAST(NULL AS TEXT), '|', CAST(NULL AS TEXT), CAST(NULL AS TEXT)
             FROM registered_tables rt
@@ -298,6 +310,12 @@ def _tag_instances_sql() -> str:
                     FROM jsonb_array_elements_text(CAST(m.visible_to AS JSONB)) x)
             FROM metrics m
             WHERE NOT m.retired
+            UNION ALL
+            SELECT 'agent', FALSE, 'agent:' || a.name, a.name, CAST(NULL AS INTEGER), a.domain_id,
+                   CAST(NULL AS TEXT), '|', CAST(NULL AS TEXT),
+                   (SELECT '|' || STRING_AGG(x, '|') || '|'
+                    FROM jsonb_array_elements_text(CAST(a.roles AS JSONB)) x)
+            FROM agents a
             UNION ALL
             SELECT 'document', FALSE, 'document:' || CAST(d.id AS TEXT), CAST(d.id AS TEXT), CAST(NULL AS INTEGER),
                    CAST(NULL AS TEXT), CAST(NULL AS TEXT), '|', dd.domains, CAST(NULL AS TEXT)
@@ -351,6 +369,8 @@ def _tag_instances_sql() -> str:
             FROM defs d
             JOIN objects o ON d.applies_to @> jsonb_build_array(o.object_kind)
             WHERE d.required AND NOT o.withdrawn
+              -- Provisa's own domains are not the organization's to tag
+              AND NOT (o.object_kind = 'domain' AND o.object_id IN ({_OWN_DOMAINS_SQL}))
               -- A TAG IS OFFERED BY DOMAIN: required only on objects of the tag's allowed
               -- domains (none: every domain), as assignTag places an object
               -- (domain_guard.tag_target_domains): a source open to every domain is in all of
@@ -1003,6 +1023,15 @@ def _is_required_parameter_sql(alias: str) -> str:
     )
 
 
+def _requires_parameters_sql(alias: str) -> str:
+    """REQ-1986, REQ-1443: whether a read of the registered_tables row ``alias`` must give a
+    parameter (provisa.core.parameters.required_parameters)."""
+    return (
+        "EXISTS (SELECT 1 FROM table_columns p"
+        f" WHERE p.table_id = {alias}.id AND {_is_required_parameter_sql('p')})"
+    )
+
+
 def _passes_through_sql(alias: str) -> str:
     """REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): whether the table_columns row ``alias`` is
     a base column passed through unchanged, by the model's column lineage: the one edge the model
@@ -1060,7 +1089,8 @@ def _table_details_sql() -> str:
     """REQ-2190: what a registered table's catalog entry holds that registered_tables_meta does
     not list: its modeling role and history, and its comment -- its description with the suffix
     provisa.core.modeling_tags.append_modeling_tag writes, the role, the history and the tag ids,
-    a generated view's own (REQ-1443) among them, in code-point order. REQ-1986: a table that
+    a generated view's own and that of a table requiring parameters (REQ-1443) among them, in
+    code-point order. REQ-1986: a table that
     requires parameters states it in that comment, after its description: which, of what type,
     opaque or a real column, and that it gives no row count, profile or sample without them."""
     return (
@@ -1075,6 +1105,9 @@ def _table_details_sql() -> str:
                 UNION ALL
                 SELECT rt.id, {generated_tag} FROM registered_tables rt
                 WHERE rt.generated_kind IN ({tagged_kinds})
+                UNION ALL
+                SELECT rt.id, '{parameterized}' FROM registered_tables rt
+                WHERE {requires_parameters}
             ) AS carried
             GROUP BY table_id
         ),
@@ -1099,6 +1132,8 @@ def _table_details_sql() -> str:
     """.replace("{limits}", _table_limits_sql())
         .replace("{generated_tag}", _GENERATED_TAG_SQL)
         .replace("{tagged_kinds}", _TAGGED_KINDS_SQL)
+        .replace("{parameterized}", PARAMETERIZED)
+        .replace("{requires_parameters}", _requires_parameters_sql("rt"))
     )
 
 
@@ -1358,6 +1393,12 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM registered_tables rt
         WHERE rt.generated_kind IN ({_TAGGED_KINDS_SQL})
               AND NOT rt.retired AND NOT rt.withdrawn AND rt.source_id NOT IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)
+        UNION ALL
+        SELECT '{PARAMETERIZED}', 'table', rt.source_id, rt.id, rt.table_name, rt.domain_id,
+               'table:' || CAST(rt.id AS TEXT), CAST(rt.tenant_id AS TEXT)
+        FROM registered_tables rt
+        WHERE {_requires_parameters_sql("rt")}
+              AND NOT rt.retired AND NOT rt.withdrawn AND rt.source_id NOT IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)
     """,
     # REQ-1443 clause 10: a checker table's rules, one row per check of its contract in the order
     # authored -- parsed once at registration (provisa.dq.registration) and stored on the table.
@@ -1391,7 +1432,8 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM metrics
         WHERE NOT retired
     """,
-    # REQ-2125: product_id is the tagged data product, when the object is one.
+    # REQ-2125: product_id is the tagged data product, when the object is one. REQ-1375: domain_id is
+    # the tagged domain, when the object is one.
     "tag_assignments": """
         CREATE OR REPLACE VIEW tag_assignments_meta AS
         SELECT id, tag_id, base_tag_id, object_type, source_id, table_id, column_name,
@@ -1402,7 +1444,8 @@ _META_TABLE_VIEWS: dict[str, str] = {
                CAST(table_id AS TEXT) || ':' || column_name AS column_key,
                tenant_id,
                product_id,
-               term_id  -- the glossary term, when the object is one
+               term_id,  -- the glossary term, when the object is one
+               domain_id  -- the domain, when the object is one
         FROM tag_assignments
     """,
     # REQ-2145: every tag each column carries, its own and its glossary term's, each saying where
@@ -1503,8 +1546,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
                -- Whether a read of the table must give a parameter; with one, the
                -- table gives no row count, profile or sample. Which parameters, of what type and
                -- kind, is in table_columns_meta. Last, so the view is replaced in place.
-               EXISTS (SELECT 1 FROM table_columns p
-                       WHERE p.table_id = rt.id AND {required_parameter}) AS requires_parameters,
+               {requires_parameters} AS requires_parameters,
                -- withdrawn, itself or through its source; who reads its row is the
                -- statement's governance (compiler/stage2: a role holding table registration in
                -- its domain, and no other). Last, so the view is replaced in place.
@@ -1528,7 +1570,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM registered_tables rt
         -- A retired table is not listed.
         WHERE NOT rt.retired
-    """.replace("{required_parameter}", _is_required_parameter_sql("p"))
+    """.replace("{requires_parameters}", _requires_parameters_sql("rt"))
     .replace("{passes_through_c}", _passes_through_sql("c"))
     .replace("{derived}", DERIVED_SOURCE_ID),
     # REQ-2248: the relationships of the model, as registered_tables_meta lists its tables: a

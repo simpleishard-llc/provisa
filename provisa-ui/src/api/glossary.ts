@@ -121,9 +121,6 @@ export interface GlossaryRef {
 export interface GlossaryEdge {
   term_id: number;
   rel_type: GlossaryRelType;
-  /** REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
-   * name, upper snake case: the Cypher relationship name and the entity map's label. */
-  alias?: string | null;
   /** REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind until a
    * steward confirms it; every edge a person states is confirmed. */
   status?: GlossaryEdgeStatus;
@@ -145,6 +142,31 @@ export interface GlossaryExpert {
   kind: GlossaryExpertKind;
 }
 
+/** A table a term's page names, and the name SQL serves it by. */
+export interface TableNamed {
+  table_id: number;
+  table_name: string;
+  alias: string | null;
+  domain_id: string;
+}
+
+/** One end of a table relationship: its table, and the term the table grounds where the caller may
+ * read one. */
+export interface TableRelationshipEnd extends TableNamed {
+  term: { id: number; name: string } | null;
+}
+
+/** REQ-2281 (amended 2026-12-23, THE TABLES SAY HOW THEY CONNECT): a relationship a table of the
+ * term takes part in, by its own name. ``from`` is the table whose rows state it: the junction, or
+ * the table that holds the reference. */
+export interface TableRelationship {
+  id: string;
+  name: string;
+  source: TableRelationshipEnd;
+  target: TableRelationshipEnd;
+  from: TableNamed;
+}
+
 /** One row of a term's uncovered counts (REQ-2281 rule 8). */
 export interface UncoveredWith {
   term_id: number;
@@ -163,6 +185,9 @@ export interface GlossaryTermDetail extends GlossaryTermSummary {
    * no term edge covers, rolled up from narrower terms; ``relationships`` lists those whose tables
    * the caller reads. */
   uncovered: UncoveredWith[];
+  /** REQ-2281 (amended 2026-12-23): what the data says beside the term edges, nothing to approve:
+   * the relationships its tables take part in, those whose every table the caller reads. */
+  table_relationships: TableRelationship[];
   /** REQ-2281 rule 2: the rejected proposals either side of the term, to restore. */
   edges_rejected: GlossaryRejectedEdge[];
   experts: GlossaryExpert[];
@@ -518,35 +543,13 @@ export async function addGlossaryEdge(
   termId: number,
   toTermId: number,
   relType: GlossaryRelType,
-  alias: string | null = null,
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/edges`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType, alias }),
+    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType }),
   });
   if (!res.ok) throw await mutationError(res, "addGlossaryEdge");
-}
-
-/** REQ-2281 rule 3 (amended 2026-12-03): the term edge types whose entity edges an alias names. */
-export const ALIASED_EDGE_TYPES: readonly GlossaryRelType[] = ["PART_OF", "RELATED_TO"];
-
-/** REQ-2281 rule 3: an edge alias is a Cypher relationship name, upper snake case. */
-export const EDGE_ALIAS = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
-
-/** Name a PART_OF or RELATED_TO edge's entity edges, or with null serve them under its type. */
-export async function setGlossaryEdgeAlias(
-  termId: number,
-  toTermId: number,
-  relType: GlossaryRelType,
-  alias: string | null,
-): Promise<void> {
-  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/edges/alias`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType, alias }),
-  });
-  if (!res.ok) throw await mutationError(res, "setGlossaryEdgeAlias");
 }
 
 // REQ-2281 rule 2: one steward act on a term edge's status.

@@ -226,6 +226,22 @@ def test_a_new_generation_drops_the_previous_generations_label_maps(builds):
     assert len(state.cypher_label_maps) == 1
 
 
+def test_a_new_model_in_force_drops_the_label_maps_of_the_one_it_replaces():
+    """REQ-2149: a label map holds the context it was built from, a whole names table with it.
+    Kept until the next Cypher read, a replaced model's stayed for as long as none came. A
+    statement a rebuild overtook puts its map where no later request looks."""
+    from provisa.api.org_runtime import OrgRuntime
+
+    runtime = OrgRuntime(org_id="kept_label_maps")
+    replaced = runtime.cypher_label_maps
+    replaced[("analyst", ("*",), True, False)] = "the replaced model's"
+    with runtime.building():
+        assert runtime.cypher_label_maps is replaced  # in force until the new model is
+        runtime.publish_model()
+    replaced[("admin", ("*",), True, False)] = "a statement's it overtook"
+    assert runtime.cypher_label_maps == {}
+
+
 def test_no_label_map_is_kept_while_the_schema_is_rebuilding(builds, monkeypatch):
     state = _state()
     monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: True)
@@ -557,15 +573,17 @@ def test_flight_serves_a_direct_routed_cypher_statement(monkeypatch, builds):
 # -- X-Provisa-Cache on the HTTP data endpoints (REQ-536) -------------------------------------------
 
 
-def _stored(age_seconds: int = 7):
-    import time
-
+def _stored(monkeypatch, age_seconds: int = 7):
+    """An entry kept ``age_seconds`` ago, by the store's clock held from here to the test's end."""
+    from provisa.cache import store
     from provisa.cache.store import CachedResult
 
+    now = 1_800_000_000.0
+    monkeypatch.setattr(store, "time", SimpleNamespace(time=lambda: now))
     # As check_cache returns a hit: named by the key and tenant it was read under (REQ-1867).
     return CachedResult(
         data=b"",
-        cached_at=time.time() - age_seconds,
+        cached_at=now - age_seconds,
         ttl=300,
         reads=[live_read()],
         key="k",
@@ -611,7 +629,9 @@ async def test_data_cypher_reports_hit_on_a_hit_and_miss_on_a_miss(monkeypatch):
     assert miss.headers["X-Provisa-Cache"] == "MISS"
     assert "X-Provisa-Cache-Age" not in miss.headers
 
-    served = QueryResult(rows=[(10.5,)], column_names=["amount"], cache_entry=_stored(7))
+    served = QueryResult(
+        rows=[(10.5,)], column_names=["amount"], cache_entry=_stored(monkeypatch, 7)
+    )
     monkeypatch.setattr(_pipeline, "_execute_plan", AsyncMock(return_value=served))
     hit = await cypher_query(body, request, query_id=None, x_provisa_stats=None)
     assert hit.headers["X-Provisa-Cache"] == "HIT"
@@ -645,7 +665,9 @@ async def test_data_sql_reports_hit_on_a_hit_and_miss_on_a_miss(monkeypatch, acc
     miss = await _call(QueryResult(rows=[(1,)], column_names=["id"]))
     assert miss.headers["X-Provisa-Cache"] == "MISS"
     assert "X-Provisa-Cache-Age" not in miss.headers
-    hit = await _call(QueryResult(rows=[(1,)], column_names=["id"], cache_entry=_stored(7)))
+    hit = await _call(
+        QueryResult(rows=[(1,)], column_names=["id"], cache_entry=_stored(monkeypatch, 7))
+    )
     assert hit.headers["X-Provisa-Cache"] == "HIT"
     assert hit.headers["X-Provisa-Cache-Age"] == "7"
     assert hit.body == miss.body

@@ -96,13 +96,14 @@
     "withdrawnTitle": "已停止生产使用：在恢复之前，任何角色都无法读取",
     "sourceWithdrawnTitle": "其数据源 {{source}} 已撤回：在数据源恢复之前，任何角色都无法读取",
     "suggestProduct": "建议产品",
-    "tagFilter": "派生标签",
+    "tagFilter": "标签",
     "tagName": {
       "fact": "事实",
       "dimension": "维度",
       "data_quality": "数据质量",
       "entity_links": "实体链接",
       "library": "文档库",
+      "parameterized": "参数化",
       "not_generated": "非自动生成"
     },
     "generatedTitle": {

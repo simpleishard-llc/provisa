@@ -176,7 +176,8 @@
       "parameter_required": "La tabella '{{table}}' richiede il parametro o i parametri {{parameters}}: dai un valore a ciascuno (una condizione WHERE sulla sua colonna in SQL, un argomento in GraphQL).",
       "parameter_wrong_type": "Il parametro {{parameter}} accetta un valore di tipo {{type}}; '{{value}}' non lo è.",
       "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}",
-      "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione."
+      "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione.",
+      "statement_not_served": "Questa istruzione non è supportata: lo sono solo una query, una scrittura di dati (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e le tabelle temporanee proprie della sessione."
     },
     "discovery": {
       "adapter_missing_discover_schema": "L'adattatore per '{{source_type}}' non implementa discover_schema",
@@ -208,7 +209,13 @@
       "vendor_unknown": "{{vendor}} non elenca modelli qui; inserisci il nome del modello.",
       "answer_unreadable": "La risposta del modello non conteneva un elenco leggibile.",
       "source_tables_outside_domains": "Le tabelle di origine scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}.",
-      "target_tables_outside_domains": "Le tabelle di destinazione scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}."
+      "target_tables_outside_domains": "Le tabelle di destinazione scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}.",
+      "defined_table_field_required": "{{field}} è obbligatorio.",
+      "defined_table_key_pattern_unreadable": "Questo motore legge la tabella Redis {{table}} solo dalle chiavi {{expected}}, non da {{pattern}}. Assegna alla tabella il nome del suo prefisso di chiave.",
+      "defined_table_value_type_unreadable": "Questo motore non può leggere valori Redis di tipo {{value_type}}; può leggere hash e string.",
+      "defined_table_range_invalid": "L'intervallo di tempo {{range}} non è un numero seguito da s, m, h o d, ad esempio 1h.",
+      "defined_table_engine_reads_live": "Questo motore legge {{source_type}} con il proprio connettore, che non ha tabelle definite. Scegli la tabella dall'elenco.",
+      "defined_table_registered": "La tabella {{table}} di questa origine è già registrata."
     },
     "llm": {
       "request_failed": "La richiesta al modello non è riuscita: {{reason}}",
@@ -221,7 +228,8 @@
     },
     "front_door": {
       "coordinator_waking": "L'ambiente si sta avviando. Sarà pronto tra circa cinque minuti.",
-      "coordinator_updating": "L'ambiente è in fase di aggiornamento. Sarà di nuovo disponibile a breve."
+      "coordinator_updating": "L'ambiente è in fase di aggiornamento. Sarà di nuovo disponibile a breve.",
+      "coordinator_out_of_hours": "Questo ambiente funziona per un numero limitato di ore al giorno e quelle di oggi sono esaurite. Riaprirà indicativamente: {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Approvazione negata per '{{name}}': {{reason}}",
@@ -1132,23 +1140,9 @@
       "record_not_found": "Non esiste alcun record {{key}} di {{name}}, oppure non potete leggerlo.",
       "library_table_source": "La tabella {{table}} è una tabella di libreria, quindi la colonna {{column}} non può essere fonte di un'entità: non contiene record del termine.",
       "library_grounding_only": "Il termine {{term}} è ancorato solo a tabelle di libreria ({{tables}}): non contengono suoi record, quindi non può essere un'entità. Ancoralo prima a una tabella che contiene i suoi record.",
-      "bad_crosswalks": "Un adattatore di riferimenti incrociati indica la sua tabella, le colonne di ID golden, sistema di origine e chiave di origine, e almeno una mappatura.",
-      "crosswalk_table_not_found": "Nessuna tabella {{address}} che puoi leggere: un adattatore di riferimenti incrociati indica le tabelle come domain.table.",
-      "crosswalk_requires_parameters": "La tabella {{table}} è parametrizzata (da {{parameters}}), quindi un adattatore di riferimenti incrociati non può leggerla per intero.",
-      "crosswalk_column_not_found": "La tabella {{table}} non ha la colonna {{column}}.",
-      "crosswalk_source_table_value": "Una mappatura indica un valore di tabella di origine esattamente quando l'adattatore ha una colonna di tabella di origine (sistema {{system}}).",
-      "crosswalk_table_without_key": "La tabella {{table}} non ha una chiave, dichiarata o dedotta, quindi nessun testo di chiave può individuarne le righe.",
-      "crosswalk_key_columns": "La chiave della tabella {{table}} è {{key}}: una mappatura elenca ciascuna delle sue colonne una volta, nell'ordine in cui le loro parti compaiono nel testo di chiave.",
-      "crosswalk_bad_separator": "Un separatore è un testo non vuoto.",
-      "crosswalk_separator_needed": "La chiave della tabella {{table}} ha più di una colonna: il suo testo di chiave richiede un separatore.",
-      "crosswalk_key_type_unsupported": "La colonna di chiave {{column}} di {{table}} è {{dataType}}: un testo di chiave si decodifica solo in una colonna intera o di testo.",
-      "crosswalk_columns_repeat": "Le colonne di ID golden, sistema di origine, tabella di origine e chiave di origine di {{table}} devono essere colonne diverse.",
-      "crosswalk_mapping_repeated": "Il sistema di origine {{system}} è mappato due volte.",
-      "crosswalk_not_held": "L'entità {{entity}} non ha questo adattatore di riferimenti incrociati; indicane uno nuovo tramite la sua tabella.",
-      "crosswalk_repeated": "All'entità {{entity}} viene data due volte la stessa tabella di riferimenti incrociati.",
-      "crosswalk_unreadable": "L'entità {{entity}} ha un adattatore di riferimenti incrociati che legge la tabella {{tableId}}, che una build non può leggere (non più registrata, ritirata o parametrizzata); rimuovilo.",
-      "crosswalk_table_not_a_source": "L'entità {{entity}} mappa un sistema di origine alla tabella {{table}}, che non è una sua fonte: associa prima un nome o un identificatore delle sue righe.",
-      "crosswalk_key_changed": "La chiave della tabella {{table}} è cambiata da quando l'entità {{entity}} vi ha mappato un sistema di origine; mappalo di nuovo."
+      "mdm_mapping_missing_column": "{{table}} non può essere una mappatura MDM: manca la colonna {{missing}}. La tabella canonica di crosswalk MDM ha le colonne {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} non può essere una mappatura MDM: per leggerla occorre indicare {{parameters}}.",
+      "mdm_mapping_withdrawn": "{{table}} è contrassegnata come mappatura MDM ed è ritirata. Ripristinarla o togliere il contrassegno."
     },
     "channel": {
       "already_invited": "{{invitee}} ha già un invito a #{{channel}}",
@@ -1187,6 +1181,33 @@
     "model": {
       "metric_not_compiled": "Non salvato: queste metriche non si compilano. {{reasons}}",
       "metric_unread": "Non salvato: una metrica al di fuori delle autorizzazioni concesse usa ciò che questo salvataggio modifica."
+    },
+    "agents": {
+      "database_unavailable": "Il control plane non è raggiungibile",
+      "not_found": "Nessun agente di nome {{name}}",
+      "invalid": "L'agente non è valido: {{reason}}",
+      "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
+      "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
+      "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
+      "no_chat_page": "L'agente {{name}} non ha una pagina di chat"
+    },
+    "improvement_request": {
+      "sign_in_required": "Accedi per chiedere una correzione.",
+      "text_required": "Indica cosa è sbagliato o manca.",
+      "kind_unknown": "{{kind}} non è qualcosa che una richiesta può indicare come da cambiare.",
+      "object_type_unknown": "Una richiesta non può riguardare {{type}}.",
+      "object_not_found": "Non c'è alcun {{name}} che tu possa vedere.",
+      "agent_required": "Indica l'agente di cui riguarda le istruzioni, la skill o il modello.",
+      "object_required": "Indica l'oggetto interessato, o il dominio a cui appartengono i dati.",
+      "no_steward": "Il dominio {{domain}} e i domini superiori non hanno un data steward che decida la richiesta.",
+      "not_found": "Non c'è alcuna richiesta n. {{id}} su cui tu possa agire.",
+      "not_pending": "La richiesta n. {{id}} è già inviata o decisa.",
+      "note_required": "Indica in una nota perché è di sua competenza.",
+      "domain_not_found": "Il dominio {{domain}} non esiste.",
+      "change_unknown": "{{changes}} non è una modifica che hai fatto da quando è stata inviata la richiesta."
+    },
+    "nl": {
+      "examples_not_written": "Il modello linguistico non ha scritto domande di esempio"
     }
   }
 }

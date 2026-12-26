@@ -12,3 +12,6 @@ recursive-include rust/pgwire/src *.rs
 graft rust/pgwire/third_party
 # REQ-2404: the compiled operations.
 recursive-include rust/ops Cargo.toml *.rs
+# REQ-2267: the built-in connectors' worker.
+include rust/connectors/Cargo.toml
+recursive-include rust/connectors/src *.rs

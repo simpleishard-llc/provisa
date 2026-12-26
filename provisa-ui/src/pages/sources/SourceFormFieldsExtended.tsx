@@ -98,6 +98,7 @@ export function SourceFormFieldsExtended({
   heldBy,
   editingSourceId,
   onOpenHolder,
+  onNewSource,
   essential,
   cdc,
   setCdc,
@@ -176,7 +177,7 @@ export function SourceFormFieldsExtended({
   setRssPollInterval,
   rssUseSsl,
   setRssUseSsl,
-  onKaggleSourcesRegistered,
+  onKaggleSourceCreated,
 }: SourceFormFieldsProps) {
   // A kind whose tables land cannot be created without its Cache TTL (sourceKind).
   const landsWithTtl = useCacheTtlRequired(form.type);
@@ -270,7 +271,7 @@ export function SourceFormFieldsExtended({
       {form.type === "kaggle" && (
         <KaggleFormSection
           sourceIdHint={form.id}
-          onSourcesRegistered={onKaggleSourcesRegistered ?? (() => {})}
+          onSourceCreated={onKaggleSourceCreated ?? (() => {})}
         />
       )}
       <BrandFields
@@ -702,9 +703,7 @@ export function SourceFormFieldsExtended({
       {form.type === "wikipedia" && (
         <WikipediaFields fields={authFields} setFields={setAuthFields} /> // REQ-1960
       )}
-      {form.type === LOGS && (
-        <LogsFields fields={authFields} setFields={setAuthFields} onOpenHolder={onOpenHolder} />
-      )}
+      {form.type === LOGS && <LogsFields {...typed} {...{ onOpenHolder, onNewSource }} />}
       {!essential && <HeldLogSection {...{ form, setForm, sourceId: editingSourceId }} />}
       {form.type === "cloudops" && <CloudopsFields fields={authFields} setFields={setAuthFields} />}
       {form.type === "salesforce" && <SalesforceFields {...typed} />}

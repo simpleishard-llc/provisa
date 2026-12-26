@@ -381,23 +381,38 @@ def _config(schema) -> dict:
     }
 
 
-@pytest.mark.asyncio
-@respx.mock
 @pytest.mark.parametrize(("schema", "field", "key", "values", "variables"), _CASES, ids=_IDS)
-async def test_a_generated_tables_loader_batch_maps_each_answer_to_its_key(
-    schema, field, key, values, variables
+def test_a_generated_tables_loader_batch_maps_each_answer_to_its_key(
+    tmp_path, schema, field, key, values, variables
 ):
+    """The built-in code source's loader, served by Provisa's Rust worker (REQ-2267): one
+    request a batch, each key answered with the rows that carry it."""
+    from tests.graphql_worker import Served, remote_graphql
+
     remote = _Remote(schema)
-    respx.post(_URL).mock(side_effect=remote)
-    plan = gd.plan(_config(schema))
-    name = _table(schema, field)["sql_name"]
-    table = plan.tables[name]
-    # The code source's loader key is id where the table has an id fetch.
-    keyed = gd.Plan(plan.config, {name: gd.Table(**{**table.__dict__, "key": key,
-                                                   "key_fetch": key_fetches(
-                                                       plan.config["schema"],
-                                                       _table(schema, field))[key]})})  # fmt: skip
-    answered = await gd.read_table(keyed, name, {}, {f"h{v}": {key: v} for v in values}, ())
+
+    def answer(body: dict):
+        remote.requests.append(body)
+        result = graphql_sync(
+            schema, body["query"], root_value=_ROOT, variable_values=body.get("variables")
+        )
+        assert not result.errors, result.errors
+        return 200, {"data": result.data}, {}
+
+    with remote_graphql(answer) as served_at:
+        plan = gd.plan({**_config(schema), "url": served_at.url})
+        name = _table(schema, field)["sql_name"]
+        table = plan.tables[name]
+        # The code source's loader key is id where the table has an id fetch.
+        keyed = gd.Plan(plan.config, {name: gd.Table(**{**table.__dict__, "key": key,
+                                                       "key_fetch": key_fetches(
+                                                           plan.config["schema"],
+                                                           _table(schema, field))[key]})})  # fmt: skip
+        served = Served(tmp_path, keyed)
+        try:
+            answered = served.loaded(name, {f"h{v}": {key: v} for v in values})
+        finally:
+            served.stop()
     (sent,) = remote.requests
     assert sent["variables"] == variables
     expected = dict(_expected(key, values))

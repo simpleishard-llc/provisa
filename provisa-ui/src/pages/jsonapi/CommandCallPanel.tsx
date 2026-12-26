@@ -65,6 +65,7 @@ export function CommandCallPanel({ state }: { state: CommandCall }) {
             onClick={() => void run()}
             loading={running}
             mt="sm"
+            data-changes="true"
             data-testid="jsonapi-run-button"
           >
             {running ? t("jsonApiPage.runningButton") : t("jsonApiPage.runButton")}

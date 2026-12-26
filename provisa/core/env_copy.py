@@ -60,6 +60,7 @@ from provisa.core.environments import org_schema
 from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import org_settings
 from provisa.core.org_forget import on_forget, schema_of_org
+from provisa.core.statement_cache import addressed
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -90,7 +91,7 @@ def _scoped(table: Table, schema: str) -> Table:
     existing = md.tables.get(f"{schema}.{table.name}")
     if existing is not None:
         return existing
-    return table.to_metadata(md, schema=schema)
+    return addressed(table, schema, md)
 
 
 def _key(table: Table, row: dict) -> tuple:
@@ -329,8 +330,10 @@ async def copy_found_texts(conn: "Connection", src_schema: str, dst_schema: str)
     texts they were read from, carried into ``dst_schema``: a clone is given the hubs built from
     them and keeps the table ids that name the texts. Each name keeps whether its text is known
     (``text_recorded``), so the clone withholds what the original does; every name is carried, as
-    the clone's next build of a hub holds only the names it finds here. Replaced whole."""
-    for name in ("text_entity_sources", "text_entity_names"):
+    the clone's next build of a hub holds only the names it finds here. REQ-2394: and the keys
+    of its hub rows and linked rows, so the clone's builds and scans know each by the key it has.
+    Replaced whole."""
+    for name in ("text_entity_sources", "text_entity_names", "entity_hub_keys", "entity_row_keys"):
         table = org_metadata.tables[name]
         src, dst = _scoped(table, src_schema), _scoped(table, dst_schema)
         columns = [c.name for c in table.columns]

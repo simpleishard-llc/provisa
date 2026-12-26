@@ -19,6 +19,7 @@ import dataclasses
 import functools
 import re
 from collections.abc import Callable, Sequence
+from typing import Any
 
 import sqlglot
 from sqlglot.dialects.postgres import Postgres
@@ -30,9 +31,15 @@ from provisa.compiler.cte_utils import (
     relations_of,
     shown_to,
 )
-from provisa.core.pg_error import MARK, raising
+from provisa.core.cypher_refusal import (
+    LIST_COMPARE_DEPTH,
+    LIST_COMPARE_TOO_DEEP,
+    RANGE_STEP_ZERO,
+)
+from provisa.core.pg_error import MARK, raised_text, raising
 from provisa.transpiler import (
     bigquery_lists,
+    bound_lists,
     clickhouse_case_fold,
     clickhouse_quantified,
     dialects,
@@ -65,7 +72,7 @@ from provisa.transpiler.bind_style import (
     written_once,
 )
 from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver statements' writers
-from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
+from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE, marked_state
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
 from provisa.transpiler.native_subtype import resolve_reads
@@ -267,14 +274,22 @@ def _every_match_for_trino(tree: exp.Expr) -> exp.Expr:
     return tree
 
 
-#: openCypher's ArgumentError (NumberOutOfRange) for a range's zero step, as the engine raises it.
-RANGE_STEP_ZERO = "range() takes a step other than 0"
+def _engine_raise(raise_with: str, sqlstate: str, message: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
+    """The engine's own error (``raise_with``: DuckDB's error, Trino's fail) with ``message``, a
+    Cypher refusal's, under the mark that tells it is Provisa's (``pg_error.MARK``, REQ-2087)."""
+    return exp.Anonymous(
+        this=raise_with, expressions=[exp.Literal.string(raised_text(sqlstate, message))]
+    )
+
+
+#: The SQLSTATE each Cypher refusal is raised with, on every engine alike.
+_RANGE_REFUSED, _TYPE_REFUSED, _DEPTH_REFUSED = "22023", "42804", "54001"
 
 
 def _range_step(step: exp.Expression, raise_with: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
     """range_step(s), a range's step the query computes (expr_visitor): ``s``, or the engine's
     own error (``raise_with``: DuckDB's error, Trino's fail) where it is 0."""
-    failed = exp.Anonymous(this=raise_with, expressions=[exp.Literal.string(RANGE_STEP_ZERO)])
+    failed = _engine_raise(raise_with, _RANGE_REFUSED, RANGE_STEP_ZERO)
     return exp.Case(
         ifs=[exp.If(this=exp.EQ(this=step.copy(), expression=exp.Literal.number(0)), true=failed)],
         default=step,
@@ -285,7 +300,7 @@ def _type_refused(message: exp.Expression, raise_with: str) -> exp.Expression:  
     """type_refused('...'), a value of a kind a function refuses (expr_visitor: openCypher's
     TypeError): the engine's own error (``raise_with``: DuckDB's error, Trino's fail) with the
     message, raised where the branch holding it is reached."""
-    return exp.Anonymous(this=raise_with, expressions=[message.copy()])
+    return _engine_raise(raise_with, _TYPE_REFUSED, message.name)
 
 
 def _json_field(value: exp.Expression, key: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
@@ -397,11 +412,6 @@ def _json_kind(text: exp.Expression) -> exp.Expression:  # pyright: ignore[repor
     )
 
 
-#: Deepest list-in-list nesting json_list_compare compares; a deeper pair is refused by name.
-_LIST_COMPARE_DEPTH = 4
-LIST_COMPARE_TOO_DEEP = "list comparison: lists nested deeper than %d levels" % _LIST_COMPARE_DEPTH
-
-
 #: The holes of the json_list_compare and json_items templates, which the call's values take.
 _LEFT, _RIGHT, _VALUE = "provisa_left_", "provisa_right_", "provisa_value_"
 
@@ -423,6 +433,7 @@ def _json_list_compare_template(dialect: str) -> exp.Expr:
     scalar = "json_extract_string({}, '$')" if duck else "json_extract_scalar({}, '$')"
     items = "CAST({} AS JSON[])" if duck else "CAST({} AS ARRAY(JSON))"
     refuse = "error" if duck else "fail"
+    too_deep = raised_text(_DEPTH_REFUSED, LIST_COMPARE_TOO_DEEP)
 
     def kind(value: str) -> str:
         # REQ-913: template -- authored once per dialect, never of a request's values.
@@ -445,7 +456,7 @@ def _json_list_compare_template(dialect: str) -> exp.Expr:
             # Written over the pair, so the engine does not fold the refusal away before the
             # branch is reached (DuckDB evaluates a constant error() at plan time).
             # REQ-913: template -- authored once per dialect, never of a request's values.
-            nested = f"{refuse}('{LIST_COMPARE_TOO_DEEP}' || substr({text.format(a)}, 1, 0))"
+            nested = f"{refuse}('{too_deep}' || substr({text.format(a)}, 1, 0))"
         else:
             nested = lists(a, b, depth)
         # REQ-913: template -- authored once per dialect, never of a request's values.
@@ -486,7 +497,7 @@ def _json_list_compare_template(dialect: str) -> exp.Expr:
         # REQ-913: template -- authored once per dialect, never of a request's values.
         return f"element_at(concat({decided}, ARRAY[{shorter}]), 1)"
 
-    result = lists(_LEFT, _RIGHT, _LIST_COMPARE_DEPTH)
+    result = lists(_LEFT, _RIGHT, LIST_COMPARE_DEPTH)
     # REQ-913: template -- parsed once per dialect; its holes take the compared lists.
     return sqlglot.parse_one(f"NULLIF({result}, 2)", read=dialect)
 
@@ -1021,6 +1032,7 @@ def _duckdb_steps(tree: exp.Expr, said: str, generated: bool) -> exp.Expr:
     tree = tree.transform(duckdb_eras, copy=False)  # REQ-2236: a literal BC
     # REQ-2006: nested JSON objects written once, within a sandbox's memory cap.
     tree = json_written_once(tree)
+    _tells_no_mark(said, tree, "duckdb")  # of what these steps wrote
     return tree
 
 
@@ -1769,12 +1781,18 @@ def postgres_list_ranges(tree: exp.Expr) -> exp.Expr:  # REQ-345
 _SEQUENCE_CALLED = re.compile(r"\bsequence\s*\(", re.IGNORECASE)
 
 
-def _pg_raised(sqlstate: str, message: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
+def _pg_raised(sqlstate: str, message: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
     """PostgreSQL's error ``sqlstate`` with ``message`` as its own text, where it is reached:
     provisa_raise, which the pg engine installs (pg_runtime), as an integer. It is volatile, so
-    it is never folded, and raised, when the statement is planned."""
+    it is never folded, and raised, when the statement is planned. The function raises the last
+    five of its first argument, so the mark that tells the error is Provisa's (``pg_error.MARK``,
+    REQ-2087) is in the message."""
     raised = exp.Anonymous(
-        this=SERVER_FORM_RAISE, expressions=[exp.Literal.string(sqlstate), message.copy()]
+        this=SERVER_FORM_RAISE,
+        expressions=[
+            exp.Literal.string(marked_state(sqlstate)),
+            exp.Literal.string(raised_text(sqlstate, message)),
+        ],
     )
     return exp.Cast(this=raised, to=exp.DataType.build("INT"))
 
@@ -1845,7 +1863,7 @@ def _pg_sign(a: exp.Expression, b: exp.Expression) -> exp.Expression:  # pyright
 def _pg_json_list_compare(
     left: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]
     right: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]
-    depth: int = _LIST_COMPARE_DEPTH,
+    depth: int = LIST_COMPARE_DEPTH,
 ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
     """json_list_compare(a, b) on PostgreSQL, as _json_list_compare answers it on Trino and
     DuckDB: the first element pair (by position) that is not equal decides, else the shorter list
@@ -1878,7 +1896,7 @@ def _pg_json_list_compare(
         return exp.Cast(this=_pg_json_scalar(e), to=exp.DataType.build(to))
 
     if depth == 1:
-        nested = _pg_raised("54001", exp.Literal.string(LIST_COMPARE_TOO_DEEP))
+        nested = _pg_raised(_DEPTH_REFUSED, LIST_COMPARE_TOO_DEEP)
     else:
         nested = _pg_json_list_compare(ea.copy(), eb.copy(), depth - 1)
     pair = exp.Case(
@@ -1977,18 +1995,24 @@ def postgres_json_text_lists(tree: exp.Expr) -> exp.Expr:  # REQ-2176
     """A JSON list read as a list of texts (a node's labels, read from its JSON):
     ``CAST(JSON_EXTRACT(v, path) AS VARCHAR[])``, or the JSON_EXTRACT_PATH the PostgreSQL writer
     made of it, in parentheses; Trino and DuckDB cast it as written.
-    PostgreSQL casts no json to an array: there it is the list's elements' texts, null for none."""
+    PostgreSQL casts no json to an array: there it is the list's elements' texts, null for none.
+    Read as a list of JSON values (a path's nodes), it is the elements themselves (REQ-2168)."""
 
     def _listed(node: exp.Expr) -> exp.Expr:
         if not (
             isinstance(node, exp.Cast)
             and isinstance(node.this.unnest(), exp.JSONExtract)
             and node.to.this == exp.DataType.Type.ARRAY
-            and node.to.expressions[0].this in exp.DataType.TEXT_TYPES
+            and (
+                node.to.expressions[0].this in exp.DataType.TEXT_TYPES
+                or node.to.expressions[0].this == exp.DataType.Type.JSON
+            )
         ):
             return node
         value = node.this.unnest()
-        texts = exp.Anonymous(this="json_array_elements_text", expressions=[_pg_json(value)])
+        as_json = node.to.expressions[0].this == exp.DataType.Type.JSON
+        each = "json_array_elements" if as_json else "json_array_elements_text"
+        texts = exp.Anonymous(this=each, expressions=[_pg_json(value)])
         return _pg_null_list(value, exp.Array(expressions=[exp.select(texts)]))
 
     return tree.transform(_listed)
@@ -2052,6 +2076,18 @@ def _pg_reduced(node: exp.Reduce) -> exp.Expression:  # pyright: ignore[reportPr
     return _pg_null_list(values, exp.Subquery(this=last))
 
 
+def _json_path_key(node: exp.Expr) -> exp.Expr | None:
+    """The key a JSON read's path computes, ``'$."' || k || '"'`` (keys() reading each of an
+    object's members, gql/expr_context._set_keys): PostgreSQL reads a member by its name."""
+    path = node.expression.unnest() if isinstance(node, exp.JSONExtract) else None
+    if not (isinstance(path, exp.DPipe) and isinstance(path.this, exp.DPipe)):
+        return None
+    opened, closed = path.this.this, path.expression
+    if not (opened == exp.Literal.string('$."') and closed == exp.Literal.string('"')):
+        return None
+    return path.this.expression.copy()
+
+
 def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
     """``tree`` for a PostgreSQL server, which has none of the list functions a Cypher read names
     (gql/expr_visitor writes Trino's, _rewrite_list_functions_for_duckdb DuckDB's) nor lambdas:
@@ -2065,13 +2101,18 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
     - ``range_step(s)`` is ``s``, raising where it is 0; ``type_refused('m')`` raises ``m`` where
       its branch is reached;
     - ``json_kind``, ``json_size``, ``json_order_key`` and ``json_list_compare`` read a JSON
-      value's text, as on the other engines.
+      value's text, as on the other engines;
+    - ``json_keys(v)`` is the list of an object's keys, each read by its name (_json_path_key).
 
     A map's key (``element_at(m, 'k')``) is not a list's index: it is postgres_maps'."""
 
     def _lowered(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Case):
             return _refused_branches(node)
+        if (key := _json_path_key(node)) is not None:
+            return exp.Anonymous(
+                this="json_extract_path", expressions=[node.this.transform(_lowered), key]
+            )
         if isinstance(node, exp.Transform):
             values = node.this.transform(_lowered)
             fn = node.expression
@@ -2086,6 +2127,10 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
                     **{k: v.transform(_lowered) for k, v in node.args.items() if v is not None}
                 )
             )
+        if isinstance(node, exp.JSONKeys):
+            value = node.this.transform(_lowered)
+            named = exp.Anonymous(this="json_object_keys", expressions=[_pg_json(value)])
+            return _pg_null_list(value, exp.Array(expressions=[exp.select(named)]))
         if not isinstance(node, exp.Anonymous) or node.name.upper() not in _PG_LIST_FUNCTIONS:
             return node
         # Recurse first: transform is pre-order and skips a replaced node's children.
@@ -2110,7 +2155,7 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
             return _pg_matched(name, args[0], args[1] if len(args) > 1 else None)
         if name == "RANGE_STEP":
             (step,) = args
-            failed = _pg_raised("22023", exp.Literal.string(RANGE_STEP_ZERO))
+            failed = _pg_raised(_RANGE_REFUSED, RANGE_STEP_ZERO)
             return exp.Case(
                 ifs=[
                     exp.If(
@@ -2121,7 +2166,7 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
             )
         if name == "TYPE_REFUSED":
             (message,) = args
-            return _pg_raised("42804", message)
+            return _pg_raised(_TYPE_REFUSED, message.name)
         if name == "JSON_KIND":
             (value,) = args
             return _json_kind(_pg_json_text(value))
@@ -2169,7 +2214,9 @@ def postgres_list_functions(tree: exp.Expr) -> exp.Expr:  # REQ-345
             refused = branch.args.get("true")
             if isinstance(refused, exp.Anonymous) and refused.name.upper() == "TYPE_REFUSED":
                 (message,) = refused.expressions
-                raised = exp.EQ(this=_pg_raised("42804", message), expression=exp.Literal.number(0))
+                raised = exp.EQ(
+                    this=_pg_raised(_TYPE_REFUSED, message.name), expression=exp.Literal.number(0)
+                )
                 branch.set("this", exp.Case(ifs=[exp.If(this=branch.this, true=raised)]))
                 branch.set("true", exp.Null())
         return case
@@ -2293,7 +2340,7 @@ _PG_LIST_FUNCTIONS = frozenset(
     }
 )
 _PG_LIST_CALLED = re.compile(
-    r"\b(?:%s|transform|reduce)\s*\(" % "|".join(n.lower() for n in _PG_LIST_FUNCTIONS),
+    r"\b(?:%s|transform|reduce|json_keys)\s*\(" % "|".join(n.lower() for n in _PG_LIST_FUNCTIONS),
     re.IGNORECASE,
 )
 
@@ -2527,6 +2574,9 @@ class Lowered:  # REQ-913
     #: every identifier (:func:`identifies`) would write ``"all_tables"``, which names no
     #: dictionary view on an engine folding to upper case.
     dictionary: bool = False
+    #: What the role it runs for is served, which each statement bound of it carries
+    #: (:attr:`BoundStatement.served`).
+    served: Any = dataclasses.field(default=None, compare=False, repr=False)
 
     @property
     def identify(self) -> bool:
@@ -2561,6 +2611,19 @@ class Lowered:  # REQ-913
                 style, values, wrap=outer if inner is None else (lambda t: outer(inner(t)))
             )
 
+        listed = _with_elements(self.tree, self.dialect, values)
+        if listed is not None:
+            tree, given = listed
+            if wrap is not None:
+                tree = wrap(tree)
+            bound = dataclasses.replace(
+                bound_text(tree, self.dialect, self.identify, style, given),
+                rerender=rerender,
+                lowered=tree,
+                served=self.served,
+            )
+            _traced(self.dialect, bound.text)
+            return bound
         wrap = _with_lists_told(self.tree, self.dialect, values, wrap)
         if wrap is None or wrap is execute_immediate:
             written, wrapped = _written_once(
@@ -2577,12 +2640,15 @@ class Lowered:  # REQ-913
                 lowered=tree,
             )
         _traced(self.dialect, bound.text)
-        return bound
+        return bound if self.served is None else dataclasses.replace(bound, served=self.served)
 
     def numbered(self, count: int) -> Written:
         """The statement written once with its ``count`` values as ``$1``, ``$2`` ..., as
         PostgreSQL itself takes them: what a kept read binds each request's values into
-        (REQ-2404)."""
+        (REQ-2404). A statement written for each list bound to it (``bound_lists``) has no such
+        form: a TypeError, as of a value the compiled binder does not hold."""
+        if self.dialect in bound_lists.WITHOUT_LISTS and _lists_of(self.tree):
+            raise TypeError(f"a comparison with a bound list, written for each on {self.dialect}")
         return _written_once(self.tree, self.dialect, self.identify, DOLLAR, count, None)[0]
 
     def edited(self, edit: Callable[[exp.Expr], exp.Expr | None]) -> "Lowered | None":
@@ -2597,7 +2663,21 @@ _QUANTIFIED = {
     "bigquery": bigquery_lists,
     "clickhouse": clickhouse_quantified,
     "duckdb": duckdb_quantified,
+    **dict.fromkeys(bound_lists.WITHOUT_LISTS, bound_lists),
 }
+
+
+def _with_elements(
+    tree: exp.Expr,
+    dialect: str,
+    values: Sequence[object],  # object-ok: the statement's bound values, of any bindable type
+) -> tuple[exp.Expr, tuple[object, ...]] | None:
+    """A copy of ``tree`` written of the elements of the lists bound to it, and what it then binds,
+    where ``dialect`` compares with no list (:func:`bound_lists.with_elements`); None for every
+    other statement."""
+    if dialect not in bound_lists.WITHOUT_LISTS or not _lists_of(tree):
+        return None
+    return bound_lists.with_elements(tree, values)
 
 
 def _with_lists_told(
@@ -2609,7 +2689,7 @@ def _with_lists_told(
     """``wrap`` after ``tree``'s comparisons with a bound list whose values change their form (one
     that holds none, most of all) are written as it is of them (REQ-913); ``wrap`` itself for every
     other statement, whose one text is kept."""
-    if dialect not in _QUANTIFIED:
+    if dialect not in _QUANTIFIED or dialect in bound_lists.WITHOUT_LISTS:
         return wrap
     told = _QUANTIFIED[dialect].without_values(values)
     if told is None or not _lists_of(tree).intersection(range(1, len(values) + 1)):
@@ -2721,6 +2801,9 @@ def transpile_bound(
         engine_kind=engine_kind,
         json_build_object=json_build_object,
     )
+    listed = _with_elements(tree, target_dialect, values)
+    if listed is not None:
+        tree, values = listed
     wrap = _with_lists_told(tree, target_dialect, values, wrap)
     if wrap is not None:
         # The wrapper becomes the root, so a root a step lifted out of its parent is wrapped as
@@ -2903,6 +2986,10 @@ def _lowered(
         # REQ-2204: a PostgreSQL collation the engine compares by already means no change there.
         tree = collations_as_compared(tree)
     if target_dialect == "clickhouse":
+        from provisa.transpiler import clickhouse_string_agg
+
+        # REQ-2167: an ordered string_agg, for its groupConcat takes no order.
+        tree = clickhouse_string_agg.ordered(tree)
         # REQ-2171: its instants and its refusals as PostgreSQL's, whatever wrote them.
         tree = clickhouse_semantics(tree)
     if engine_kind == opengauss_bytea_like.KIND and opengauss_bytea_like.mentioned(said):
@@ -2981,7 +3068,71 @@ def _lowered(
         # Here and not in identifies(), which a source's statement, read by stored case, reads too.
         for name in tree.find_all(exp.Identifier):
             name.set("quoted", True)
+    _tells_no_mark(said, tree, target_dialect)
     return tree, identify
+
+
+#: The functions that answer with the statement's own text, as Provisa wrote it.
+_SAYS_THE_STATEMENT = re.compile(r"\b(?:alias|current_query)\b", re.IGNORECASE)
+
+
+def _tells_no_mark(said: str, tree: exp.Expr, dialect: str) -> None:
+    """``tree`` made, in place, a statement whose answer cannot hold the mark a form of it raises
+    with, whose secret no client may read (``pg_error.MARK``). An engine names an unaliased
+    result by its expression's text, in the answer and in the fields of a row it is read as: each
+    that holds a mark is given PostgreSQL's name. A function that answers with the statement's
+    text is refused: DuckDB's ``alias``, which writes out the macros it is given too."""
+    marked = [
+        node
+        for node in tree.walk(prune=_only_numbers)
+        if isinstance(node, exp.Literal) and node.is_string and MARK in node.name
+    ]
+    # REQ-913: walk-test, decides only the walk
+    if (marked or dialect == "duckdb") and _SAYS_THE_STATEMENT.search(said):
+        for call in tree.find_all(exp.Anonymous):
+            name = call.name.lower()
+            if name == "alias" and dialect == "duckdb" or name == "current_query" and marked:
+                raise function_macros.FunctionRefused(name, dialect)
+    named = False
+    for node in marked:
+        while node.parent is not None:
+            holder = node.parent
+            if (
+                isinstance(holder, (exp.Select, exp.Returning))
+                and node.arg_key == "expressions"
+                and not isinstance(node, (exp.Alias, exp.Aliases, exp.Column))
+                and node.args.get("alias") is None  # a subquery holds its own
+                and not (dialect == "clickhouse" and _is_a_value(holder))
+            ):
+                function_macros.name_result(node)
+                named = True
+            node = holder
+    if named and dialect == "clickhouse":  # which refuses two results of one name
+        from provisa.transpiler.polyfill.clickhouse import distinct_result_names
+
+        distinct_result_names(tree)
+
+
+def _is_a_value(select: exp.Expr) -> bool:
+    """Whether ``select`` is written where a value is, on ClickHouse: its column's name is read by
+    nobody, and a form's own (``(SELECT f(_x) FROM (SELECT a AS _x))``) is written there as a call,
+    which a name breaks. Every other dialect's is named: a statement that reads it by name, as a
+    MERGE does, is then never missed."""
+    holder = select.parent
+    while isinstance(holder, (exp.Subquery, exp.Paren, exp.SetOperation)):
+        holder = holder.parent
+    if isinstance(select, exp.Returning) or holder is None:
+        return False
+    return not isinstance(
+        holder, (exp.From, exp.Join, exp.Lateral, exp.CTE, exp.Describe, exp.DDL, exp.Copy)
+    )
+
+
+def _only_numbers(node: exp.Expr) -> bool:
+    """Whether ``node`` is a list of nothing but numbers, a vector's: no form is in it."""
+    return isinstance(node, (exp.Array, exp.Tuple)) and all(
+        isinstance(item, exp.Literal) and not item.is_string for item in node.expressions
+    )
 
 
 def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:

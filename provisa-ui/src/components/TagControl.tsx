@@ -25,9 +25,9 @@ import {
   type PopoverProps,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { Pencil, Tag as TagIcon } from "lucide-react";
+import { Info, Pencil, Tag as TagIcon } from "lucide-react";
 import type { MutationResult, Tag, TagAssignment, TagObjectType, TagTarget } from "../types/admin";
-import { TAG_PARAM_SEPARATOR, baseTagId } from "../types/admin";
+import { TAG_PARAM_SEPARATOR, baseTagId, isTechnicalThroughDomain } from "../types/admin";
 import {
   useAssignTag,
   useOfferedTags,
@@ -37,6 +37,7 @@ import {
   useTechnicalScope,
   useUnassignTag,
 } from "../hooks/useTagQueries";
+import { EntityLink } from "./EntityLink";
 import { Tip, TipSurface } from "./Tip";
 import { ColumnPiiForm } from "./ColumnPiiForm";
 import { CitationSection } from "./TagCitations";
@@ -69,6 +70,7 @@ interface TagControlProps {
   rlsRuleId?: number;
   roleId?: string;
   metricName?: string;
+  agentName?: string; // REQ-2465
   /** REQ-1375 (amended 2026-12-08): a domain's tags, or a table's domain, through which the table
    *  is technical while that domain is. */
   domainId?: string;
@@ -77,6 +79,9 @@ interface TagControlProps {
   onChanged?: () => void;
   /** A column's: the glossary term it is pii through (REQ-2145), shown on its pii pill. */
   piiTerm?: string | null;
+  /** REQ-2259: drawn as a detail panel's field: each tag's name links to the tag, its assignment's
+   *  form opens from the mark beside it, and an object with no tag shows the field's empty mark. */
+  asField?: boolean;
 }
 
 const DEPRECATED_TAG_ID = "deprecated";
@@ -130,14 +135,16 @@ export function TagControl({
   rlsRuleId,
   roleId,
   metricName,
+  agentName,
   domainId,
   readOnly,
   onChanged,
   piiTerm,
+  asField,
 }: TagControlProps) {
   const { t } = useTranslation();
   const { tags } = useTags();
-  const { tagAssignments } = useTagAssignments();
+  const { tagAssignments, loading: assignmentsLoading } = useTagAssignments();
   const { assignTag } = useAssignTag();
   const { unassignTag } = useUnassignTag();
   const { citeAssignment } = useTagCitations();
@@ -145,10 +152,7 @@ export function TagControl({
   // membership, unless a person took technical off it.
   const { technicalScope } = useTechnicalScope(objectType === "table" && domainId !== undefined);
   const technicalVia =
-    objectType === "table" &&
-    domainId !== undefined &&
-    technicalScope.domains.includes(domainId) &&
-    !technicalScope.removedTableIds.includes(tableId as number)
+    objectType === "table" && isTechnicalThroughDomain(technicalScope, domainId, tableId)
       ? domainId
       : null;
   const inheritedTechnical = (tag: Tag) => tag.id === TECHNICAL_TAG_ID && technicalVia !== null;
@@ -186,6 +190,8 @@ export function TagControl({
         return a.roleId === roleId;
       case "metric":
         return a.metricName === metricName;
+      case "agent":
+        return a.agentName === agentName;
       case "document":
         return a.documentId === documentId;
       case "section":
@@ -210,6 +216,7 @@ export function TagControl({
     rls_rule: rlsRuleId,
     role: roleId,
     metric: metricName,
+    agent: agentName,
     document: documentId,
     section: `${documentId}-${sectionHeading ?? `p${sectionPage}`}`,
   }[objectType];
@@ -232,6 +239,7 @@ export function TagControl({
     rls_rule: known(rlsRuleId) ? `rls_rule:${rlsRuleId}` : null,
     role: known(roleId) ? `role:${roleId}` : null,
     metric: known(metricName) ? `metric:${metricName}` : null,
+    agent: known(agentName) ? `agent:${agentName}` : null,
     document: known(documentId) ? `document:${documentId}` : null,
     section: !known(documentId)
       ? null
@@ -297,6 +305,7 @@ export function TagControl({
     rlsRuleId: objectType === "rls_rule" ? rlsRuleId : undefined,
     roleId: objectType === "role" ? roleId : undefined,
     metricName: objectType === "metric" ? metricName : undefined,
+    agentName: objectType === "agent" ? agentName : undefined,
   });
   const buildInput = (tagId: string): TagAssignment => ({ tagId, ...buildTarget() });
 
@@ -386,14 +395,60 @@ export function TagControl({
       data-testid={controlTestId}
       onClick={(e) => e.stopPropagation()}
     >
+      {asField && assignedTags.length === 0 && !assignmentsLoading && t("detailFields.empty")}
       {assignedTags.map((tag) => {
         const assignment = assignmentByTagId.get(tag.id);
         const overdue =
           tag.id === DEPRECATED_TAG_ID &&
           !!assignment?.expiresOn &&
           isPastDate(assignment.expiresOn);
+        const hint = (
+          <Stack gap={0}>
+            <Text size="xs">{tag.description}</Text>
+            {assignment?.reason &&
+              (tag.id === PII_TAG_ID && objectType === "column" ? (
+                <Text size="xs">{t("tagControl.piiSetHere", { reason: assignment.reason })}</Text>
+              ) : (
+                <Text size="xs">{assignment.reason}</Text>
+              ))}
+            {tag.id === PII_TAG_ID && piiTerm && (
+              <Text size="xs">{t("tagControl.piiViaTerm", { term: piiTerm })}</Text>
+            )}
+            {inheritedTechnical(tag) && !assignment && (
+              <Text size="xs">{t("tagControl.technicalViaDomain", { domain: technicalVia })}</Text>
+            )}
+            {assignment?.expiresOn && (
+              <Text size="xs">
+                {t("tagControl.plannedRemoval", { date: assignment.expiresOn })}
+              </Text>
+            )}
+            {tag.citations.map((c) => (
+              <Text size="xs" key={`${c.documentId}-${c.sectionHeading}-${c.sectionPage}`}>
+                {t("tagCitations.definedBy", { title: c.documentTitle })} ·{" "}
+                <CitationSection c={c} />
+              </Text>
+            ))}
+          </Stack>
+        );
+        // REQ-1467: the assignment's id carries the parameter ("entity:customer"); the registry id
+        // alone would show every parameterized pill as the same word.
+        const name = assignment ? assignment.tagId : tag.id;
         return (
           <Group key={tag.id} gap="0.15rem" wrap="nowrap" display="inline-flex">
+            {asField && (
+              <TipSurface content={hint}>
+                <Badge
+                  size="xs"
+                  variant={overdue ? "filled" : "light"}
+                  color={pillColor(tag)}
+                  data-testid={`tag-pill-${tag.id}`}
+                >
+                  <EntityLink kind="tag" id={tag.id}>
+                    {name}
+                  </EntityLink>
+                </Badge>
+              </TipSurface>
+            )}
             {/* The chip opens the assignment's form, filled: where the tag is defined, linked into
                 the Library, then the assignment's reason, expiry and citations. A tag the
                 object's registration derives, or pii a column has through its term, is no
@@ -408,58 +463,34 @@ export function TagControl({
               onChange={(opened) => setOpenChip(opened ? tag.id : null)}
             >
               <Popover.Target>
-                <TipSurface
-                  content={
-                    <Stack gap={0}>
-                      <Text size="xs">{tag.description}</Text>
-                      {assignment?.reason &&
-                        (tag.id === PII_TAG_ID && objectType === "column" ? (
-                          <Text size="xs">
-                            {t("tagControl.piiSetHere", { reason: assignment.reason })}
-                          </Text>
-                        ) : (
-                          <Text size="xs">{assignment.reason}</Text>
-                        ))}
-                      {tag.id === PII_TAG_ID && piiTerm && (
-                        <Text size="xs">{t("tagControl.piiViaTerm", { term: piiTerm })}</Text>
-                      )}
-                      {inheritedTechnical(tag) && !assignment && (
-                        <Text size="xs">
-                          {t("tagControl.technicalViaDomain", { domain: technicalVia })}
-                        </Text>
-                      )}
-                      {assignment?.expiresOn && (
-                        <Text size="xs">
-                          {t("tagControl.plannedRemoval", { date: assignment.expiresOn })}
-                        </Text>
-                      )}
-                      {tag.citations.map((c) => (
-                        <Text
-                          size="xs"
-                          key={`${c.documentId}-${c.sectionHeading}-${c.sectionPage}`}
-                        >
-                          {t("tagCitations.definedBy", { title: c.documentTitle })} ·{" "}
-                          <CitationSection c={c} />
-                        </Text>
-                      ))}
-                    </Stack>
-                  }
-                >
-                  <Badge
-                    size="xs"
-                    variant={overdue ? "filled" : "light"}
-                    color={pillColor(tag)}
-                    component="button"
-                    type="button"
-                    style={{ cursor: "pointer" }}
-                    onClick={() => setOpenChip(openChip === tag.id ? null : tag.id)}
-                    data-testid={`tag-pill-${tag.id}`}
-                  >
-                    {/* REQ-1467: the assignment's id carries the parameter ("entity:customer"); the
-                      registry id alone would show every parameterized pill as the same word. */}
-                    {assignment ? assignment.tagId : tag.id}
-                  </Badge>
-                </TipSurface>
+                {asField ? (
+                  <Tip text={t("graphInspector.showDetails")} named>
+                    <ActionIcon
+                      variant="subtle"
+                      size="xs"
+                      aria-label={t("graphInspector.showDetails")}
+                      onClick={() => setOpenChip(openChip === tag.id ? null : tag.id)}
+                      data-testid={`tag-details-${tag.id}`}
+                    >
+                      <Info size={12} />
+                    </ActionIcon>
+                  </Tip>
+                ) : (
+                  <TipSurface content={hint}>
+                    <Badge
+                      size="xs"
+                      variant={overdue ? "filled" : "light"}
+                      color={pillColor(tag)}
+                      component="button"
+                      type="button"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => setOpenChip(openChip === tag.id ? null : tag.id)}
+                      data-testid={`tag-pill-${tag.id}`}
+                    >
+                      {name}
+                    </Badge>
+                  </TipSurface>
+                )}
               </Popover.Target>
               <Popover.Dropdown style={FIT_VIEWPORT_DROPDOWN} onClick={(e) => e.stopPropagation()}>
                 <div data-testid={`tag-detail-${tag.id}`}>
@@ -499,6 +530,8 @@ export function TagControl({
           width={500}
           middlewares={FIT_VIEWPORT}
           onOpen={() => setPickerOpened(true)}
+          // A tick whose form was not saved assigned nothing: it goes with the picker.
+          onClose={closeForm}
         >
           <Popover.Target>
             <Tip text={t("tagControl.editTags")} named>

@@ -36,6 +36,7 @@ from typing import Any
 import psutil
 import pytest
 
+from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.unit.test_http_graphql_adapter import (
     _PYTHONS,
@@ -579,6 +580,7 @@ _SLOW = "{ odd_slow { id } }"
 
 
 def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, files, records):
+    _query_log(server, True)
     _set(server, limits__request_timeout=2)
     try:
         _kept(server, _SLOW)
@@ -587,12 +589,11 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, fil
             start = time.monotonic()
             late = _ask(server, _SLOW)
             assert 1.5 < time.monotonic() - start < 10
-            kept = records.rest()
-            records.settled()
+            kept = records.take(2)
             pythons = _ask(server, _SLOW, **_PYTHONS)
         assert late.status == 504
         assert late == pythons
-        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.rest()]
+        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.take(2)]
         assert _ask(server, _SLOW).status == 200
     finally:
         _set(server, limits__request_timeout=None)
@@ -628,6 +629,33 @@ def test_the_files_failure_is_answered_as_python_answers_it(server, files):
     assert failed.status == 500
     assert failed == pythons
     assert _ask(server, query).status == 200
+
+
+def test_a_file_that_fails_part_way_is_told_as_pythons_is(server, files):
+    _set(server, limits__default_row_limit=200000)
+    query = "{ odd_many(order_by: {id: asc}, limit: 90000) { id label } }"
+    odd, at = files / "odd.sqlite", _STREAM_BATCH_ROWS + 20_000
+    try:
+        _kept(server, query, role="org_admin")
+        _written(odd, "ALTER TABLE many RENAME TO away")
+        # The same columns, one of them now read by a path that is none at row `at`.
+        _written(
+            odd,
+            f"CREATE VIEW many AS SELECT id, CASE WHEN id = {at} "
+            "THEN json_extract('{}', 'row-' || id) ELSE label END AS label FROM away",
+        )
+        try:
+            served = _state(server)["served"]
+            failed = _ask(server, query, role="org_admin")
+            assert _state(server)["served"] == served + 1
+            pythons = _ask(server, query, role="org_admin", **_PYTHONS)
+        finally:
+            _written(odd, "DROP VIEW many")
+            _written(odd, "ALTER TABLE away RENAME TO many")
+    finally:
+        _set(server, limits__default_row_limit=None)
+    assert json.loads(failed.body)["errors"] == json.loads(pythons.body)["errors"]
+    assert b"row-" not in failed.body
 
 
 def test_neither_a_write_nor_a_read_fails_for_the_other(server, files):

@@ -11,21 +11,9 @@
 // REQ-2259: Context Health's cards, each built only from a signal already specified and each
 // number linked to the page it counts, drawn as a link only for a viewer holding that page's right.
 
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Button,
-  Card,
-  Code,
-  Divider,
-  Group,
-  Loader,
-  Progress,
-  Stack,
-  Text,
-  Title,
-} from "@mantine/core";
+import { Alert, Button, Code, Divider, Group, Progress, Stack, Text } from "@mantine/core";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
 import {
   draftTermFromDescription,
@@ -70,77 +58,14 @@ import { fetchReview, fetchSyncing, type SyncEntry } from "../../api/syncing";
 import { detailHref } from "../../components/list/useDetailParam";
 import { REVIEWS_DUE_PARAM } from "../library/libraryParts";
 import { inViewDomains } from "../../lib/viewDomains";
-import { useViewRead, type Read } from "./healthReads";
+import { useViewRead } from "./healthReads";
 import { inContextHealth } from "../../lib/internalDomains";
 import { hasCapability } from "../../lib/capabilities";
 import { useAuth } from "../../context/AuthContext";
 import { BulkAcceptTermEdges } from "./BulkAcceptTermEdges";
+import { Body, CountedRow, CountLine, CountRow, HealthCard } from "./HealthCard";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-export function HealthCard({
-  title,
-  testId,
-  children,
-}: {
-  title: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <Card withBorder padding="md" radius="md" data-testid={testId}>
-      <Stack gap="xs">
-        <Title order={5}>{title}</Title>
-        {children}
-      </Stack>
-    </Card>
-  );
-}
-
-/** The card's body once ``read`` is in: a loader until then, the refusal if it failed. */
-export function Body<T>({
-  read,
-  testId,
-  children,
-}: {
-  read: Read<T>;
-  testId: string;
-  children: (value: T) => ReactNode;
-}) {
-  if (read.state === "loading") return <Loader size="xs" />;
-  if (read.state === "failed") {
-    return (
-      <Alert color="red" p="xs" data-testid={`${testId}-error`}>
-        {read.error}
-      </Alert>
-    );
-  }
-  return <>{children(read.value)}</>;
-}
-
-/** One counted signal: its label and its number, the number linked to ``href``. */
-export function CountRow({
-  label,
-  count,
-  href,
-  testId,
-}: {
-  label: string;
-  count: number;
-  href: string;
-  testId: string;
-}) {
-  return (
-    <Group justify="space-between" wrap="nowrap" gap="sm">
-      <Text size="sm">{label}</Text>
-      <Text size="sm" fw={600}>
-        <EntityPageLink href={href} testId={testId}>
-          {count}
-        </EntityPageLink>
-      </Text>
-    </Group>
-  );
-}
 
 /** REQ-2259: each Terms count with the term list filters it counts: its link opens the Ontology
  * page's list under exactly these, and the count is the terms they show. */
@@ -256,12 +181,15 @@ export function CoverageCard({
       <Body read={read} testId="health-coverage">
         {({ counts, percent, target, uncovered, hidden }) => (
           <Stack gap={4}>
-            <Group justify="space-between" wrap="nowrap" gap="sm">
-              <Text size="sm">{t("contextHealth.coveragePercent")}</Text>
-              <Text size="sm" fw={600} data-testid="health-coverage-percent">
-                {percent === null ? t("contextHealth.coverageNone") : `${percent}%`}
-              </Text>
-            </Group>
+            <CountedRow
+              phrase={percent === null}
+              label={<Text size="sm">{t("contextHealth.coveragePercent")}</Text>}
+              count={
+                <Text size="sm" fw={600} data-testid="health-coverage-percent">
+                  {percent === null ? t("contextHealth.coverageNone") : `${percent}%`}
+                </Text>
+              }
+            />
             {percent !== null && (
               <Progress
                 value={percent}
@@ -283,12 +211,12 @@ export function CoverageCard({
               {t("contextHealth.coverageHelp")}
             </Text>
             {COVERAGE_ROWS.map((row) => (
-              <Group key={row.key} justify="space-between" wrap="nowrap" gap="sm">
-                <Text size="sm">{t(row.label)}</Text>
-                <Text size="sm" fw={600} data-testid={`health-coverage-${row.testId}`}>
-                  {counts[row.key]}
-                </Text>
-              </Group>
+              <CountLine
+                key={row.key}
+                label={t(row.label)}
+                count={counts[row.key]}
+                testId={`health-coverage-${row.testId}`}
+              />
             ))}
             {uncovered.length > 0 && (
               <div
@@ -418,20 +346,23 @@ export function ClassificationCard() {
               testId="health-classification-total"
             />
             {tables.map((row) => (
-              <Group key={row.tableId} justify="space-between" wrap="nowrap" gap="sm">
-                <Text size="xs" truncate="end">
-                  {/* Decisions are made on the table's latest profile, on its Quality tab. */}
-                  <EntityLink
-                    kind="profile"
-                    id={row.tableId}
-                    table={row.tableId}
-                    testId={`health-classification-table-${row.tableId}`}
-                  >
-                    {row.tableRef}
-                  </EntityLink>
-                </Text>
-                <Text size="xs">{row.awaiting}</Text>
-              </Group>
+              <CountedRow
+                key={row.tableId}
+                label={
+                  <Text size="xs">
+                    {/* Decisions are made on the table's latest profile, on its Quality tab. */}
+                    <EntityLink
+                      kind="profile"
+                      id={row.tableId}
+                      table={row.tableId}
+                      testId={`health-classification-table-${row.tableId}`}
+                    >
+                      {row.tableRef}
+                    </EntityLink>
+                  </Text>
+                }
+                count={<Text size="xs">{row.awaiting}</Text>}
+              />
             ))}
             {hidden > 0 && (
               <Text size="xs" c="dimmed" data-testid="health-classification-hidden">
@@ -461,14 +392,19 @@ export function DocumentsCard() {
               testId="health-documents-total"
             />
             {documents.map((d) => (
-              <Group key={d.id} justify="space-between" wrap="nowrap" gap="sm">
-                <Text size="xs" truncate="end">
-                  <EntityLink kind="document" id={d.id} testId={`health-documents-${d.id}`}>
-                    {d.title}
-                  </EntityLink>
-                </Text>
-                <Text size="xs">{t("contextHealth.documentsReviews", { count: d.reviews })}</Text>
-              </Group>
+              <CountedRow
+                key={d.id}
+                label={
+                  <Text size="xs">
+                    <EntityLink kind="document" id={d.id} testId={`health-documents-${d.id}`}>
+                      {d.title}
+                    </EntityLink>
+                  </Text>
+                }
+                count={
+                  <Text size="xs">{t("contextHealth.documentsReviews", { count: d.reviews })}</Text>
+                }
+              />
             ))}
           </Stack>
         )}
@@ -616,18 +552,23 @@ export function SyncCard() {
             <Stack gap="xs">
               {rows.map(({ entry, waiting }) => (
                 <Stack key={entry.id} gap={0} data-testid={`health-sync-${entry.id}`}>
-                  <Group justify="space-between" wrap="nowrap" gap="sm">
-                    <Text size="sm" fw={600} truncate="end">
-                      {entry.id}
-                    </Text>
-                    {waiting.kind === "count" && (
-                      <Text size="sm">
-                        <EntityPageLink href={SYNC} testId={`health-sync-waiting-${entry.id}`}>
-                          {t("contextHealth.syncWaiting", { count: waiting.total })}
-                        </EntityPageLink>
+                  <CountedRow
+                    phrase
+                    label={
+                      <Text size="sm" fw={600}>
+                        {entry.id}
                       </Text>
-                    )}
-                  </Group>
+                    }
+                    count={
+                      waiting.kind === "count" && (
+                        <Text size="sm">
+                          <EntityPageLink href={SYNC} testId={`health-sync-waiting-${entry.id}`}>
+                            {t("contextHealth.syncWaiting", { count: waiting.total })}
+                          </EntityPageLink>
+                        </Text>
+                      )
+                    }
+                  />
                   <Text size="xs" c="dimmed">
                     {t(`syncingTab.direction_${entry.direction}`)}
                   </Text>
@@ -683,12 +624,11 @@ export function VetoesCard() {
       <Body read={read} testId="health-vetoes">
         {({ vetoes, hidden_count }) => (
           <Stack gap={4}>
-            <Group justify="space-between" wrap="nowrap" gap="sm">
-              <Text size="sm">{t("contextHealth.vetoesCount")}</Text>
-              <Text size="sm" fw={600} data-testid="health-vetoes-total">
-                {vetoes.length + hidden_count}
-              </Text>
-            </Group>
+            <CountLine
+              label={t("contextHealth.vetoesCount")}
+              count={vetoes.length + hidden_count}
+              testId="health-vetoes-total"
+            />
             {vetoes.map((veto, i) => (
               <VetoRow key={i} veto={veto} index={i} />
             ))}
@@ -715,12 +655,11 @@ export function OversizedBlocksCard() {
       <Body read={read} testId="health-blocks">
         {({ blocks, hidden_count }) => (
           <Stack gap={4}>
-            <Group justify="space-between" wrap="nowrap" gap="sm">
-              <Text size="sm">{t("contextHealth.blocksCount")}</Text>
-              <Text size="sm" fw={600} data-testid="health-blocks-total">
-                {blocks.length + hidden_count}
-              </Text>
-            </Group>
+            <CountLine
+              label={t("contextHealth.blocksCount")}
+              count={blocks.length + hidden_count}
+              testId="health-blocks-total"
+            />
             {blocks.map((block, i) => (
               <Stack key={i} gap={0} data-testid={`health-blocks-block-${i}`}>
                 <Text size="sm" fw={500}>
@@ -756,7 +695,11 @@ function sampleText(value: unknown): string {
 function SuspiciousRow({ item, index }: { item: SuspiciousRelationship; index: number }) {
   const { t } = useTranslation();
   return (
-    <Stack gap={0} data-testid={`health-relationships-finding-${index}`}>
+    <Stack
+      gap={0}
+      style={{ overflowWrap: "anywhere" }}
+      data-testid={`health-relationships-finding-${index}`}
+    >
       <Text size="sm" fw={500}>
         {t(`contextHealth.relationshipsCheck_${item.check}`, {
           name: item.name,
@@ -806,7 +749,7 @@ function TermEdgeRow({ edge, testId }: { edge: ConsistencyTermEdge; testId: stri
  * its tables linked to its glossary entry. */
 function WaitingRow({ rel, testId }: { rel: WaitingRelationship; testId: string }) {
   return (
-    <Text size="xs" pl="sm" data-testid={testId}>
+    <Text size="xs" pl="sm" style={{ overflowWrap: "anywhere" }} data-testid={testId}>
       <EntityLink kind="relationship" id={rel.id}>
         {rel.id}
       </EntityLink>
@@ -819,18 +762,6 @@ function WaitingRow({ rel, testId }: { rel: WaitingRelationship; testId: string 
         </Fragment>
       ))}
     </Text>
-  );
-}
-
-/** A counted signal of the consistency section: its label and its number, unlinked. */
-function CountLine({ label, count, testId }: { label: string; count: number; testId: string }) {
-  return (
-    <Group justify="space-between" wrap="nowrap" gap="sm">
-      <Text size="sm">{label}</Text>
-      <Text size="sm" fw={600} data-testid={testId}>
-        {count}
-      </Text>
-    </Group>
   );
 }
 
@@ -847,12 +778,11 @@ function ScheduledChecksRow({ scheduled }: { scheduled: ScheduledRelationshipChe
   const when = new Date(scheduled.ran_at).toLocaleString(i18n.language);
   const total = Object.values(scheduled.counts).reduce((sum, n) => sum + n, 0);
   return (
-    <Group justify="space-between" wrap="nowrap" gap="sm">
-      <Text size="sm">{t("contextHealth.relationshipsScheduled", { when })}</Text>
-      <Text size="sm" fw={600} data-testid="health-relationships-scheduled">
-        {total}
-      </Text>
-    </Group>
+    <CountLine
+      label={t("contextHealth.relationshipsScheduled", { when })}
+      count={total}
+      testId="health-relationships-scheduled"
+    />
   );
 }
 
@@ -901,35 +831,43 @@ function ConsistencySection({
     <Stack gap={6} data-testid={T}>
       <Divider />
       <Stack gap={2}>
-        <Group justify="space-between" wrap="nowrap" gap="sm">
-          <Text size="sm">{t("contextHealth.relationshipsUncovered")}</Text>
-          <RelationshipListCount
-            count={c.uncovered.count}
-            relationships={listed}
-            testId={`${T}-uncovered-total`}
-          />
-        </Group>
+        <CountedRow
+          label={<Text size="sm">{t("contextHealth.relationshipsUncovered")}</Text>}
+          count={
+            <RelationshipListCount
+              count={c.uncovered.count}
+              relationships={listed}
+              testId={`${T}-uncovered-total`}
+            />
+          }
+        />
         {c.uncovered.pairs.map((p) => {
           const key = `${p.terms[0]}-${p.terms[1]}`;
           return (
-            <Group key={key} justify="space-between" wrap="nowrap" gap="sm" pl="sm">
-              <Text size="xs" truncate="end" data-testid={`${T}-pair-${key}`}>
-                {t(
-                  p.specific
-                    ? "contextHealth.relationshipsPair"
-                    : "contextHealth.relationshipsPairRolledUp",
-                  {
-                    from: p.names[0],
-                    to: p.names[1],
-                  },
-                )}
-              </Text>
-              <RelationshipListCount
-                count={p.count}
-                relationships={p.relationships}
-                testId={`${T}-pair-${key}-count`}
-              />
-            </Group>
+            <CountedRow
+              key={key}
+              indent
+              label={
+                <Text size="xs" data-testid={`${T}-pair-${key}`}>
+                  {t(
+                    p.specific
+                      ? "contextHealth.relationshipsPair"
+                      : "contextHealth.relationshipsPairRolledUp",
+                    {
+                      from: p.names[0],
+                      to: p.names[1],
+                    },
+                  )}
+                </Text>
+              }
+              count={
+                <RelationshipListCount
+                  count={p.count}
+                  relationships={p.relationships}
+                  testId={`${T}-pair-${key}-count`}
+                />
+              }
+            />
           );
         })}
       </Stack>
@@ -947,16 +885,20 @@ function ConsistencySection({
         testId={`${T}-no-entity-edges`}
       />
       <Stack gap={2}>
-        <Group justify="space-between" wrap="nowrap" gap="sm">
-          <Text size="sm" data-testid={`${T}-waiting-label`}>
-            {t("contextHealth.relationshipsWaiting")}
-          </Text>
-          <RelationshipListCount
-            count={c.waiting.count}
-            relationships={c.waiting.relationships.map((r) => r.id)}
-            testId={`${T}-waiting`}
-          />
-        </Group>
+        <CountedRow
+          label={
+            <Text size="sm" data-testid={`${T}-waiting-label`}>
+              {t("contextHealth.relationshipsWaiting")}
+            </Text>
+          }
+          count={
+            <RelationshipListCount
+              count={c.waiting.count}
+              relationships={c.waiting.relationships.map((r) => r.id)}
+              testId={`${T}-waiting`}
+            />
+          }
+        />
         {c.waiting.relationships.map((r) => (
           <WaitingRow key={r.id} rel={r} testId={`${T}-waiting-${r.id}`} />
         ))}
@@ -1005,12 +947,11 @@ export function SuspiciousRelationshipsCard() {
       <Body read={read} testId="health-relationships">
         {({ suspicious, unread, scheduled, consistency }) => (
           <Stack gap={4}>
-            <Group justify="space-between" wrap="nowrap" gap="sm">
-              <Text size="sm">{t("contextHealth.relationshipsCount")}</Text>
-              <Text size="sm" fw={600} data-testid="health-relationships-total">
-                {suspicious.length}
-              </Text>
-            </Group>
+            <CountLine
+              label={t("contextHealth.relationshipsCount")}
+              count={suspicious.length}
+              testId="health-relationships-total"
+            />
             <ScheduledChecksRow scheduled={scheduled} />
             {suspicious.map((item, i) => (
               <SuspiciousRow key={i} item={item} index={i} />
@@ -1087,12 +1028,11 @@ export function UnresolvableCard() {
       <Body read={read} testId="health-unresolvable">
         {({ tables, hidden_count }) => (
           <Stack gap={4}>
-            <Group justify="space-between" wrap="nowrap" gap="sm">
-              <Text size="sm">{t("contextHealth.unresolvableCount")}</Text>
-              <Text size="sm" fw={600} data-testid="health-unresolvable-total">
-                {tables.length + hidden_count}
-              </Text>
-            </Group>
+            <CountLine
+              label={t("contextHealth.unresolvableCount")}
+              count={tables.length + hidden_count}
+              testId="health-unresolvable-total"
+            />
             {tables.map((table, i) => (
               <Text key={i} size="xs" data-testid={`health-unresolvable-table-${i}`}>
                 {t("contextHealth.unresolvableTable", {

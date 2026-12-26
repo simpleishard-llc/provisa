@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "מקרא",
+    "expandBox": "הרחבת {{name}} לטבלאות",
+    "collapseBox": "כיווץ {{name}}",
     "hint": "גררו להזזה · גללו לתנועה · Ctrl/⌘ + גלילה להגדלה",
     "layingOut": "מסדר את הפריסה…",
     "type": {
       "product": "מוצר נתונים",
+      "entity": "ישות",
       "source": "מקור",
       "domain": "תחום",
       "group": "קבוצה",

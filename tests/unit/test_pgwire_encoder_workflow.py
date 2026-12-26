@@ -83,7 +83,15 @@ def test_provisa_compiles_its_encoders_with_setuptools_rust():
     provisa = _toml(REPO / "pyproject.toml")
     assert provisa["build-system"]["build-backend"] == "setuptools.build_meta"
     assert "setuptools-rust==1.13.0" in provisa["build-system"]["requires"]
-    (ext,) = provisa["tool"]["setuptools-rust"]["ext-modules"]
+    ext, program = provisa["tool"]["setuptools-rust"]["ext-modules"]
+    # REQ-2267: the built-in connectors' worker, an executable beside the module.
+    assert program == {
+        "target": "provisa.provisa-connectors",
+        "path": "rust/connectors/Cargo.toml",
+        "binding": "Exec",
+        "debug": False,
+        "args": ["--locked"],
+    }
     assert ext == {
         "target": "provisa._encoders",
         "path": "rust/encoders/Cargo.toml",
@@ -120,6 +128,8 @@ def test_uv_rebuilds_provisa_when_the_rust_source_changes():
         "rust/pgwire/Cargo.toml",
         "rust/pgwire/src/**/*.rs",
         "rust/pgwire/third_party/**/*",
+        "rust/connectors/Cargo.toml",
+        "rust/connectors/src/**/*.rs",
     } <= keys
 
 
@@ -127,9 +137,15 @@ def test_the_extension_serves_each_encoder_as_a_submodule():
     """provisa._encoders is one module; pgwire is its submodule (graphql and grpc join it)."""
     cargo = _toml(EXTENSION / "Cargo.toml")
     assert cargo["lib"] == {"name": "_encoders", "crate-type": ["cdylib"]}
-    assert cargo["dependencies"]["pgwire_encoder"] == {"path": "../pgwire"}
-    # The same pyo3 as the encoder crate, so the two link as one.
-    assert cargo["dependencies"]["pyo3"] == _toml(PGWIRE / "Cargo.toml")["dependencies"]["pyo3"]
+    # REQ-2404: the crate builds without Python; the module turns its Python on.
+    assert cargo["dependencies"]["pgwire_encoder"] == {"path": "../pgwire", "features": ["python"]}
+    pgwire = _toml(PGWIRE / "Cargo.toml")
+    assert pgwire["features"]["python"] == ["dep:pyo3", "arrow/pyarrow"]
+    assert "pyarrow" not in pgwire["dependencies"]["arrow"]["features"]
+    # The same pyo3 as the encoder crate, so the two link as one; the crate's is optional.
+    crate_pyo3 = dict(pgwire["dependencies"]["pyo3"])
+    assert crate_pyo3.pop("optional") is True
+    assert cargo["dependencies"]["pyo3"] == crate_pyo3
     lib = (EXTENSION / "src" / "lib.rs").read_text()
     assert '#[pyo3(name = "_encoders")]' in lib
     # The init it calls is the one the encoder crate's #[pymodule] exports.
@@ -144,11 +160,16 @@ def test_the_encoder_crate_is_linked_and_the_local_build_builds_the_shipped_modu
     build = (REPO / "rust" / "build-local.sh").read_text()
     assert 'cd "$root/rust/encoders"' in build
     assert "cargo build --release --lib" in build
+    assert "cargo build --release -p provisa_connectors" in build
 
 
-def test_the_build_root_carries_the_encoder_crates_release_profile():
-    """Only the build root's profile applies, so the extension repeats the encoder's."""
-    assert _toml(EXTENSION / "Cargo.toml")["profile"] == _toml(PGWIRE / "Cargo.toml")["profile"]
+def test_the_build_root_alone_carries_the_release_profile():
+    """Only the build root's profile applies (REQ-2445: one workspace). Cargo ignores a member's,
+    with a warning on every build."""
+    root = _toml(EXTENSION / "Cargo.toml")
+    assert root["profile"] == {"release": {"lto": "fat", "codegen-units": 1}}
+    members = [EXTENSION / member / "Cargo.toml" for member in root["workspace"]["members"]]
+    assert [str(m) for m in members if "profile" in _toml(m)] == []
 
 
 def test_no_shipped_build_is_tuned_for_the_build_machines_cpu():
@@ -171,6 +192,19 @@ def test_the_sdist_carries_the_rust_source():
     assert "include rust/pgwire/Cargo.toml" in manifest
     assert "recursive-include rust/pgwire/src *.rs" in manifest
     assert "graft rust/pgwire/third_party" in manifest
+    assert "include rust/connectors/Cargo.toml" in manifest
+    assert "recursive-include rust/connectors/src *.rs" in manifest
+
+
+def test_the_images_build_and_carry_the_connectors_worker():
+    for name in ("Dockerfile", "Dockerfile.dev"):
+        text = (REPO / name).read_text()
+        copied = text.index("COPY rust/connectors/ ./rust/connectors/\n")
+        assert copied < text.index("python -m build --wheel"), name
+        assert "site-packages/provisa/provisa-connectors /encoders/" in text, name
+        assert "test -x provisa/provisa-connectors" in text, name
+    ignored = (REPO / ".dockerignore").read_text().splitlines()
+    assert "provisa/provisa-connectors" in ignored
 
 
 # ── licence notices ───────────────────────────────────────────────────────────
@@ -200,7 +234,9 @@ def test_every_noticed_crate_is_in_the_lock_and_the_main_ones_are_noticed():
     names = {name for name, _ in noticed}
     assert {"arrow", "pyo3", "itoa", "ryu-pg", "chrono-tz"} <= names
     # Provisa's own crates carry Provisa's licence, not a third party's.
-    assert not names & {"provisa_encoders", "pgwire_encoder"}
+    assert not names & {"provisa_encoders", "pgwire_encoder", "provisa_connectors"}
+    # What the connectors' worker alone links.
+    assert {"ruzstd", "encoding_rs", "idna"} <= names
 
 
 def test_the_notices_ship_beside_the_module():
@@ -226,7 +262,10 @@ def _wheel(tmp_path: Path, name: str, members: list[str]) -> Path:
     path = tmp_path / name
     with zipfile.ZipFile(path, "w") as zf:
         for member in members:
-            zf.writestr(member, b"")
+            info = zipfile.ZipInfo(member)
+            mode = 0o755 if member.endswith("/provisa-connectors") else 0o644
+            info.external_attr = mode << 16
+            zf.writestr(info, b"")
     return path
 
 
@@ -234,6 +273,7 @@ _GOOD = [
     "provisa/__init__.py",
     "provisa/_encoders.cpython-312-darwin.so",
     "provisa/_encoders.THIRD_PARTY_NOTICES",
+    "provisa/provisa-connectors",
 ]
 
 
@@ -242,12 +282,20 @@ def test_the_wheel_check_takes_a_platform_wheel_with_the_module(tmp_path):
     wheel = _wheel(tmp_path, "provisa-1.2.3-cp312-cp312-macosx_11_0_arm64.whl", _GOOD)
     assert check(wheel, None) == []
     assert check(wheel, r"macosx_\d+_\d+_arm64") == []
-    windows = ["provisa/_encoders.cp312-win_amd64.pyd", "provisa/_encoders.THIRD_PARTY_NOTICES"]
+    windows = [
+        "provisa/_encoders.cp312-win_amd64.pyd",
+        "provisa/_encoders.THIRD_PARTY_NOTICES",
+        "provisa/provisa-connectors.exe",
+    ]
     assert (
         check(_wheel(tmp_path, "provisa-1.2.3-cp312-cp312-win_amd64.whl", windows), "win_amd64")
         == []
     )
-    cross = ["provisa/_encoders.so", "provisa/_encoders.THIRD_PARTY_NOTICES"]
+    cross = [
+        "provisa/_encoders.so",
+        "provisa/_encoders.THIRD_PARTY_NOTICES",
+        "provisa/provisa-connectors",
+    ]
     linux = _wheel(tmp_path, "provisa-1.2.3-cp312-cp312-manylinux_2_28_aarch64.whl", cross)
     assert check(linux, "manylinux_2_28_aarch64") == []
 
@@ -267,11 +315,24 @@ def test_the_wheel_check_takes_a_platform_wheel_with_the_module(tmp_path):
             _GOOD[:2],
             "THIRD_PARTY_NOTICES is missing",
         ),
+        (
+            "provisa-1.2.3-cp312-cp312-macosx_11_0_arm64.whl",
+            _GOOD[:3],
+            "expected one provisa/provisa-connectors program, found []",
+        ),
     ],
 )
 def test_the_wheel_check_refuses_a_wheel_without_the_module(tmp_path, name, members, problem):
     problems = _checker().check(_wheel(tmp_path, name, members), None)
     assert any(problem in p for p in problems), problems
+
+
+def test_the_wheel_check_refuses_a_worker_that_cannot_be_run(tmp_path):
+    path = tmp_path / "provisa-1.2.3-cp312-cp312-macosx_11_0_arm64.whl"
+    with zipfile.ZipFile(path, "w") as zf:
+        for member in _GOOD:
+            zf.writestr(zipfile.ZipInfo(member), b"")
+    assert _checker().check(path, None) == ["provisa/provisa-connectors is not executable"]
 
 
 def test_the_wheel_check_refuses_another_platform(tmp_path):
@@ -424,7 +485,8 @@ def test_every_installer_builds_provisa_with_its_encoders_and_fails_without_them
     assert "check-provisa-wheel.py" in appimage
     assert "--tag manylinux_2_28_x86_64 --import" in appimage
     first_launch = (REPO / "packaging/linux/first-launch.sh").read_text()
-    assert '-c "import provisa._encoders.pgwire"' in first_launch
+    assert '-I -c "import os, provisa._encoders.pgwire; ' in first_launch
+    assert "assert os.access(PROGRAM, os.X_OK)" in first_launch
     sfx = (REPO / "packaging/windows/build-sfx.ps1").read_text()
     assert "provisa._encoders.pgwire" in sfx and "_encoders.THIRD_PARTY_NOTICES" in sfx
     for text in (dmg, appimage, first_launch, sfx):

@@ -16,7 +16,8 @@ description: >-
 
   main holds the cache entry every branch restores (GitHub gives a run the caches of its own ref and
   of the default branch, never a sibling's). `phase: keep` is the job that holds it there
-  (.github/workflows/pgwire-bundle-cache.yml): `prime` without the run's artifact. Off main a miss
+  (.github/workflows/pgwire-bundle-cache.yml), and that of a matrix job that uses the jars itself
+  (conformance-functions.yml's Trino shards): `prime` without the run's artifact. Off main a miss
   is saved only when this checkout's pins differ from main's: seven branches each saved their own
   780 MiB copy of one pin into the 10 GB cache store, main had none, and the next new branch asked
   Maven Central and was refused (Integration suite run 48912189432: HTTP 429 before any test).

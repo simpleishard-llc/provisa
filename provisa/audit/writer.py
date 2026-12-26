@@ -314,45 +314,25 @@ class AuditRecord:
             )
         )
 
-    def with_event(
+    def answered_age(
         self,
-        user_id: str,
-        status_code: int,
-        duration_ms: int,
-        logged_at: datetime,
-        trace_id: str | None,
-        row_count: int | None,
-        region: str | None,
         cache_age: int | None,
         cache_reads: str | None,
         replicas: "Sequence[tuple[Sequence[str], int, bool]]",
-    ) -> "AuditRecord":
-        """This record, made before its request's outcome was known, with that outcome. Called by
-        the queue on the writer's thread. ``region`` None: the region this record names.
-        ``cache_age``: how old the rows are, in seconds, when the response cache answered it
-        (``provenance.data_age``); None: what this record says. ``cache_reads``: what each
-        statement the record is of was read from for that answer, a list, as the JSON its entry
-        keeps (``cache.store.CachedResult.reads``). ``replicas``: those the request was answered
-        from (``provenance.answered_from``), in place of this record's; none: it reads none."""
+    ) -> dict[str, Any] | None:
+        """The ``data_age`` of a later request of this record's, answered from the response cache or
+        from replicas. Called by the queue on the writer's thread, which makes that request's record
+        of this one and its event. ``cache_age``: how old the rows are, in seconds, when the
+        response cache answered it (``provenance.data_age``). ``cache_reads``: what each statement
+        the record is of was read from for that answer, a list, as the JSON its entry keeps
+        (``cache.store.CachedResult.reads``). ``replicas``: those the request was answered from
+        (``provenance.answered_from``), in place of this record's."""
         from provisa.audit.provenance import answered_from, cached_age
 
-        data_age = self.data_age
         if cache_age is not None:
             assert cache_reads is not None  # the adapter gives both, or neither (hit.rs)
-            data_age = cached_age(cache_age, json.loads(cache_reads))
-        elif replicas:
-            data_age = answered_from(data_age, replicas)
-        return replace(
-            self,
-            user_id=user_id,
-            status_code=status_code,
-            duration_ms=duration_ms,
-            logged_at=logged_at,
-            trace_id=trace_id,
-            row_count=row_count,
-            region=self.region if region is None else region,
-            data_age=data_age,
-        )
+            return cached_age(cache_age, json.loads(cache_reads))
+        return answered_from(self.data_age, replicas)
 
     @property
     def name(self) -> str:

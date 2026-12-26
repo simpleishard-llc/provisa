@@ -134,7 +134,7 @@ def g(dbs, ended, monkeypatch) -> Graph:  # noqa: F811
     state.tracked_functions = {
         f["name"]: {**f, "visible_to": ["analyst"]}
         for f in declared()
-        if f["name"].startswith("gds_")
+        if f["name"].startswith(("gds_", "apoc_"))
     }
     state.tracked_webhooks, state.undefined_commands, state.ruled_columns = {}, {}, {}
     state.meta_roles, state.role_chains, state.rls_contexts = {}, {}, {}
@@ -326,3 +326,48 @@ async def test_past_the_sessions_bounds_it_is_refused_by_name(g, monkeypatch):
     with pytest.raises(ApiError) as caught:
         await g.run(_SCORE)
     assert caught.value.code == "gds.write_refused"
+
+
+async def _paths(g: Graph, call: str, **params) -> dict[str, list[int]]:
+    """The paths ``call`` answers, each by its nodes' names: the ids of its relationships."""
+    rows = await g.run(f"{call} YIELD path", **params)
+    return {
+        "-".join(n["properties"]["name"] for n in r["path"]["nodes"]): [
+            e["identity"] for e in r["path"]["edges"]
+        ]
+        for r in rows
+    }
+
+
+async def test_a_path_takes_the_sessions_own_relationships(g):
+    """apoc's paths run over the graph the caller has now: its session's nodes, whatever labels
+    they carry, the relationships it made between them and to the model's, and the model's."""
+    await g.run(
+        "MATCH (v:Vet {name: 'ada'}), (o:Vet {name: 'bo'}) "
+        "CREATE (v)-[:NEAR {km: 2.0}]->(:Stop:Shelter {name: 'yard'})-[:NEAR {km: 0.5}]->"
+        "({name: 'gate'})-[:NEAR {km: 1.0}]->(o)"
+    )
+    ((rex, bo),) = [
+        tuple(r.values())
+        for r in await g.run(
+            "MATCH (p:Pet {name: 'rex'}), (o:Vet {name: 'bo'}) RETURN id(p), id(o)"
+        )
+    ]
+    near = await _paths(g, "CALL apoc.path.spanningTree($n, {relationshipFilter: '>'})", n=rex)
+    assert list(near) == [
+        "rex",
+        "rex-ada",
+        "rex-ada-yard",
+        "rex-ada-yard-gate",
+        "rex-ada-yard-gate-bo",
+    ]
+    # A relationship of the model has its positive id, one of the session its negative one.
+    first, *own = near["rex-ada-yard-gate-bo"]
+    assert first > 0 and all(i < 0 for i in own) and len(set(own)) == 3
+    back = await _paths(
+        g, "CALL apoc.algo.allSimplePaths($n, $m, '<NEAR|<TREATED_BY', 4)", n=bo, m=rex
+    )
+    assert back == {"bo-gate-yard-ada-rex": [*reversed(own), first]}
+    # Either of a node's labels finds it, and no node of either is passed.
+    kept = "CALL apoc.path.spanningTree($n, {relationshipFilter: '>', labelFilter: '-Shelter'})"
+    assert list(await _paths(g, kept, n=rex)) == ["rex", "rex-ada"]

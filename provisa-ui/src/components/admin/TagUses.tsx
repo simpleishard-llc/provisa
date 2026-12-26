@@ -56,8 +56,8 @@ function TablesBySource({ places, testId }: { places: ContextPlace[]; testId: st
   );
 }
 
-/** The panel's Where applied: tables grouped by source, then columns by table, each table with its
- * source; those the viewer does not read are counted. */
+/** The panel's Where applied: domains, tables grouped by source, then columns by table, each table
+ * with its source; those the viewer does not read are counted. */
 export function TagWhereApplied({ tagId, use }: { tagId: string; use: ContextTagUse }) {
   const { t } = useTranslation();
   const testId = `tags-where-${tagId}`;
@@ -68,13 +68,31 @@ export function TagWhereApplied({ tagId, use }: { tagId: string; use: ContextTag
       <Text size="sm" fw={500} c="dimmed">
         {t("contextViews.colWhereApplied")}
       </Text>
-      {use.usages.length === 0 && use.hiddenUsages === 0 && (
+      {use.usages.length + use.domains.length + use.hiddenUsages === 0 && (
         <Text size="sm" c="dimmed">
           {t("contextViews.nowhere")}
         </Text>
       )}
-      {use.usages.length > 0 && (
+      {use.usages.length + use.domains.length > 0 && (
         <Collapsibles id="context-tags.where">
+          {use.domains.length > 0 && (
+            <CollapsibleItem
+              value="domains"
+              title={t("contextViews.groupDomains", { count: use.domains.length })}
+              controlTestId={`${testId}-domains-toggle`}
+              testId={`${testId}-domains`}
+            >
+              <Group gap={8}>
+                {use.domains.map((d) => (
+                  <Text size="sm" component="span" key={d}>
+                    <EntityLink kind="domain" id={d} testId={`${testId}-domain-${d}`}>
+                      {d}
+                    </EntityLink>
+                  </Text>
+                ))}
+              </Group>
+            </CollapsibleItem>
+          )}
           {tables.length > 0 && (
             <CollapsibleItem
               value="tables"

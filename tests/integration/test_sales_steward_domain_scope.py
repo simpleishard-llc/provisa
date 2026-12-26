@@ -32,7 +32,7 @@ from provisa.core.db import STANDARD_ROLE_RIGHTS
 from sqlalchemy import insert, select
 
 import provisa.api.app as appmod
-from provisa.api.admin import schema_helpers, schema_mutation
+from provisa.api.admin import schema_mutation
 from provisa.core.database import Database, create_engine_from_url
 from provisa.core.db import init_schema
 from provisa.core.schema_org import domains, roles, sources
@@ -139,14 +139,9 @@ async def plane(monkeypatch):
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
 
-    async def _pool():
-        return db
-
-    async def _noop() -> None:
+    async def _noop(*, if_stale: bool = False) -> None:
         return None
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
-    monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _noop)
     monkeypatch.setattr(appmod, "_rebuild_schemas", _noop)
     yield types.SimpleNamespace(db=db, ids=ids)

@@ -96,13 +96,14 @@
     "withdrawnTitle": "מחוץ לייצור: אף תפקיד לא קורא אותה עד שתוחזר",
     "sourceWithdrawnTitle": "המקור שלה {{source}} נמשך: אף תפקיד לא קורא אותה עד שהמקור יוחזר",
     "suggestProduct": "הצעת מוצר",
-    "tagFilter": "תג נגזר",
+    "tagFilter": "תג",
     "tagName": {
       "fact": "עובדה",
       "dimension": "ממד",
       "data_quality": "איכות נתונים",
       "entity_links": "קישורי ישויות",
       "library": "ספרייה",
+      "parameterized": "עם פרמטרים",
       "not_generated": "לא נוצרו אוטומטית"
     },
     "generatedTitle": {

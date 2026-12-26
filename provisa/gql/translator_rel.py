@@ -1220,7 +1220,7 @@ class _RelJoinMixin:  # mixin for _Translator
         via = combined.via
         assert via is not None and via.type_column is not None
         column = via_column(
-            via_alias_for(combined, self._hop_name(rel, tgt_alias)), via.type_column
+            via_alias_for(combined, self._hop_name(rel, tgt_alias)), via.read_as(via.type_column)
         )
         whole = via.type_value is None and not via.type_values
         named = exp.Case(

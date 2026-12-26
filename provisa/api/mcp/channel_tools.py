@@ -32,8 +32,7 @@ from provisa.channels import service
 READ_CHANNEL = (
     "New posts in your Provisa channels since you last read them (or after post id `after`), "
     "each run now under your own access and labelled live; in one channel, or all of yours. "
-    "Check it at the start of a conversation and when channels come up. Returns almost nothing "
-    "when nothing is new."
+    "Check it at the start of a conversation and when channels come up."
 )
 
 

@@ -66,6 +66,7 @@ from provisa.core.paging import stored_paging
 from provisa.security.sensitive import SENSITIVE_DATA
 from provisa.core.view_builds import view_build_id
 from provisa.api.org_runtime import saved_to_its_end
+from provisa.entities.model import EntityRefused
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
@@ -1884,10 +1885,13 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
     """
 
     kind = req["request_type"]
-    from provisa.api.admin import access_requests
+    from provisa.api.admin import access_requests, improvement_requests
 
     if access_requests.is_access_request(req):  # REQ-2340
         return await access_requests.carry_out(info, req)
+    if improvement_requests.is_improvement(req):
+        # REQ-2467: it changes nothing. Whoever accepts it made the change, with their own rights.
+        return _request_executed(req["id"])
     if kind == "document_domains":  # REQ-2282: an org admin approved a document's new domains
         from provisa.api.admin.reference_library_router import carry_out_domains_request
 
@@ -2052,6 +2056,7 @@ def _assignment_target_problem(model) -> "MutationResult | None":  # REQ-1377
         "rls_rule": model.rls_rule_id,  # REQ-2208
         "role": model.role_id,
         "metric": model.metric_name,
+        "agent": model.agent_name,  # REQ-2465
         "domain": model.domain_id,  # REQ-1375 (amended 2026-12-08)
     }
     if model.object_type not in TAG_OBJECT_TYPES:
@@ -2081,6 +2086,7 @@ _CURATING_RIGHT = {
     "section": "glossary_rw",
     "rls_rule": "masking_config",
     "role": "user_management",
+    "agent": "agent_rw",  # REQ-2465
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain's editor tags it.
     "domain": "org_settings",
 }
@@ -2168,6 +2174,12 @@ async def _require_tag_assignment_right(  # REQ-1943, REQ-1944
         assert product is not None  # tag_target_domains refused a product that is not there
         require_right_in_domains(info, "data_product_rw", {product["domain_id"]})
         return
+    if object_type == "agent":  # REQ-2465: the agent's owner, in the agent's domain
+        from provisa.api.admin.domain_guard import tag_target_domains
+
+        assert command is not None  # the assignment itself, which names the agent
+        require_right_in_domains(info, "agent_rw", await tag_target_domains(conn, command))
+        return
     if object_type in ("document", "section"):
         # REQ-2208: the library's curator; tag_target_domains placed it in the document's domains.
         # A sensitive tag hides nothing on a document: no value of it is served by a column.
@@ -2215,6 +2227,7 @@ def _assignment_model(input: TagAssignmentInput) -> Any:
         rls_rule_id=input.rls_rule_id,
         role_id=input.role_id,
         metric_name=input.metric_name,
+        agent_name=input.agent_name,  # REQ-2465
         domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
     )
 
@@ -2719,6 +2732,7 @@ async def _refresh_config_tags() -> None:  # REQ-1373/1377
             rls_rule=r["rls_rule"],
             role_id=r["role_id"],
             metric_name=r["metric_name"],
+            agent_name=r["agent_name"],  # REQ-2465
             domain_id=r["domain_id"],  # REQ-1375 (amended 2026-12-08)
             reason=r["reason"],
             expires_on=r["expires_on"],
@@ -2831,7 +2845,10 @@ def _validate_source_load_management(input: SourceInput) -> "MutationResult | No
             "max_live_concurrency must be 1 or more (leave it empty for no cap; to stop live "
             "reads use replicate 0 (always) or load_protected)",
         )
-    if input.type == "postgresql" and _engine_name() == "duckdb":
+    from provisa.federation.connector_duckdb import PG_FORK_TYPES
+
+    # REQ-2488: a fork read through the postgres scanner has its pool sized as PostgreSQL's.
+    if (input.type == "postgresql" or input.type in PG_FORK_TYPES) and _engine_name() == "duckdb":
         # REQ-1909: the DuckDB engine divides the cap over the workers' connection pools, so a cap
         # below the worker count is refused here, at save, rather than at the next attach.
         from provisa.federation.connector_duckdb import PoolCapBelowWorkers, pg_pool_max_connections
@@ -3132,8 +3149,10 @@ async def _delete_source_row(id: str, reader: "DependentsReader", pool) -> Mutat
         # REQ-1730: was never called here at all — see _drop_source_on_engine's own comment for
         # the exact orphaned-catalog accumulation this closes. It blocks this request's own
         # thread (REQ-1882) while a server stops; no other request waits on it.
+        # Its catalog name stays until the rebuild takes the source's rows and tables with it
+        # (model_reload.reconcile_sources): until then the model in force still lists them, and an
+        # engine's walk of that model, made for a build of any other table, names each by it.
         _drop_source_on_engine(state, id)
-        state.source_catalogs.pop(id, None)
         from provisa.core import source_uploads
 
         if _existing["type"] in source_uploads.UPLOAD_TYPES:  # REQ-1997: its upload goes too
@@ -5168,6 +5187,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             rls_rule_id=input.rls_rule_id,  # REQ-2208
             role_id=input.role_id,
             metric_name=input.metric_name,
+            agent_name=input.agent_name,  # REQ-2465
             domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
             reason=(input.reason or "").strip() or None,
             expires_on=(input.expires_on or "").strip() or None,
@@ -5290,6 +5310,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             rls_rule_id=input.rls_rule_id,  # REQ-2208
             role_id=input.role_id,
             metric_name=input.metric_name,
+            agent_name=input.agent_name,  # REQ-2465
             domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
         )
         problem = _assignment_target_problem(model)
@@ -6115,6 +6136,17 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 params={"term": _class.term, "tables": _tables},
                             )
                         )
+                    except EntityRefused as _shape:
+                        # REQ-2281: a table marked as an MDM mapping without the canonical MDM crosswalk
+                        # table's columns is not saved; the missing column is named.
+                        raise TableSaveRefused(
+                            MutationResult(
+                                success=False,
+                                message=str(_shape),
+                                code=_shape.code,
+                                params=dict(_shape.params),
+                            )
+                        )
                     except table_repo.ViewLoopRefused as _loop:
                         # REQ-1918: a view that would read itself through other views is refused at save.
                         raise TableSaveRefused(
@@ -6307,7 +6339,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return MutationResult(success=False, message=str(_det_err))
         elif not input.materialize:
             _remove_view_mv(model.schema_name, input.table_name)
-        await _rebuild_schemas()
+        # REQ-1914: a Save of the table as it is stored changed nothing the build reads. A
+        # materialized view's always builds: its build was registered again above with the SQL as
+        # written, and the refresh below runs what the model's build compiles it to.
+        await _rebuild_schemas(if_stale=not (input.view_sql and input.materialize))
         # Materialize + wire a (re)materialized view immediately — FRESH now, not STALE-until-restart.
         if input.view_sql and input.materialize and not _stored_withdrawn:
             from provisa.api.admin.schema_common import activate_view_mv
@@ -7828,8 +7863,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 },
             )
         # The operator floor routing reads (REQ-030) is keyed on the schema generation; bump it so
-        # the next read routes under the new setting instead of a cached decision.
-        await _rebuild_schemas()
+        # the next read routes under the new setting instead of a cached decision. A save of
+        # the setting the source already has changes no routing and builds nothing (REQ-1914).
+        await _rebuild_schemas(if_stale=True)
         return MutationResult(
             success=True,
             message=f"load protection set for source {source_id!r}",
@@ -8060,7 +8096,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             state.source_allowed_domains[source_id] = list(allowed_domains)
         else:
             state.source_allowed_domains.pop(source_id, None)
-        await _rebuild_schemas()
+        # REQ-1914: a register route's source form sends the domains the source was just stored
+        # and built with; a save that changed nothing the build reads builds nothing.
+        await _rebuild_schemas(if_stale=True)
         return MutationResult(
             success=True,
             message=f"Allowed domains updated for source {source_id!r}",

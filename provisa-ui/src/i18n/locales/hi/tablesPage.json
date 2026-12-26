@@ -96,13 +96,14 @@
     "withdrawnTitle": "उत्पादन से बाहर: इसे फिर से लागू किए जाने तक कोई भी भूमिका इसे नहीं पढ़ती",
     "sourceWithdrawnTitle": "इसका स्रोत {{source}} वापस लिया गया है: स्रोत को फिर से लागू किए जाने तक कोई भी भूमिका इसे नहीं पढ़ती",
     "suggestProduct": "प्रोडक्ट सुझाएँ",
-    "tagFilter": "व्युत्पन्न टैग",
+    "tagFilter": "टैग",
     "tagName": {
       "fact": "फ़ैक्ट",
       "dimension": "डाइमेंशन",
       "data_quality": "डेटा क्वालिटी",
       "entity_links": "एंटिटी लिंक",
       "library": "लाइब्रेरी",
+      "parameterized": "पैरामीटरयुक्त",
       "not_generated": "जनरेट नहीं किए गए"
     },
     "generatedTitle": {

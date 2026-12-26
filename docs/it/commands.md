@@ -803,6 +803,7 @@ Gli strumenti Cypher e i framework per agenti chiamano APOC prima di scrivere Cy
 | Introspezione | `apoc.meta.data`, `apoc.meta.schema`, `apoc.schema.nodes` | Un comando `builtin`, risposto dalla mappa delle etichette del ruolo che agisce |
 | Funzioni | `apoc.text.join`, `capitalize`, `decapitalize`, `lpad`, `rpad`, `indexOf`; `apoc.coll.sum`, `max`, `min`, `contains`, `toSet`, `union`, `flatten`; `apoc.map.fromLists`; `apoc.date.currentTimestamp`; `apoc.convert.toString`, `toInteger`, `toFloat`, `toBoolean`, `toJson` | Una funzione `sql_expression`, spinta in basso con la query |
 | Attraversamento | `apoc.path.expand`, `apoc.path.subgraphNodes` | Compilate nel pattern a lunghezza variabile che percorrono, lo stesso SQL ricorsivo |
+| Percorsi | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | Un comando `builtin`, che legge le relazioni un passo alla volta con il ruolo che agisce |
 
 Un comando `builtin` esegue codice fornito con Provisa, nominato nel suo binding:
 

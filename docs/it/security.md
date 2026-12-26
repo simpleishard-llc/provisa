@@ -651,7 +651,11 @@ Togliere un'assegnazione di ruolo, un'appartenenza, un account o un token di acc
 
 La definizione stessa di un ruolo e i suoi filtri di riga fanno parte del modello. Una loro modifica si applica quando ogni worker carica il modello, entro l'[intervallo di ricaricamento delle impostazioni](environments.md#changing-the-model-of-a-running-server).
 
-Gli account presso un provider di identità esterno appartengono a quel provider. Disattivarne uno lì blocca l'accesso successivo. Una connessione pgwire o Bolt già aperta prosegue finché non scade il token con cui ha effettuato l'accesso o, se ha usato una password, finché non si disconnette. Un token di sessione funziona finché non scade. Per fermare l'uno o l'altro prima, rimuovete in Provisa l'appartenenza o le assegnazioni dell'utente.
+Gli account presso un provider di identità esterno appartengono a quel provider. Disattivarne uno lì blocca l'accesso successivo. Che cosa accade a una connessione pgwire o Bolt già aperta dipende dal fatto che Provisa possa interrogare di nuovo il provider:
+
+- **Gli account LDAP e Firebase, e i gruppi da `auth.directory`,** vengono riletti dalla prima istruzione una volta trascorsi 5 secondi dall'ultima lettura. La connessione detiene allora ciò che riceverebbe un nuovo accesso: i suoi ruoli, le liste di entitlement e gli attributi. Se l'account è stato rimosso o disattivato, la connessione viene chiusa. Per LDAP, Provisa legge dalla voce dell'account se è disattivato: `userAccountControl` in Active Directory (`msDS-UserAccountDisabled` nei suoi Lightweight Directory Services), `nsAccountLock` in 389 Directory Server e FreeIPA, `pwdAccountLockedTime` impostato a `000001010000Z` in OpenLDAP, e `loginDisabled` in eDirectory. L'account di servizio deve poter leggere quell'attributo; in Active Directory, finché non può leggere `userAccountControl`, le istruzioni di una connessione vengono rifiutate, e così ogni richiesta di una sessione del browser (HTTP 503). Un account scaduto, o bloccato per un certo tempo dopo password errate, viene rifiutato al suo accesso successivo e mantiene le connessioni che ha.
+- **Un token Firebase con un claim che l'account non ha, o ha con un altro valore,** chiude la connessione, e l'errore dice di effettuare di nuovo l'accesso. Questo vale per i claim personalizzati e per il profilo: nome, indirizzo email e se è verificato, immagine e numero di telefono. Modificare un claim dell'account, o cambiare il proprio nome o indirizzo, richiede quindi di effettuare di nuovo l'accesso. Mettete ruoli, liste e attributi nei [claim personalizzati dell'account](sources.md#authentication).
+- **Gli altri accessi OIDC, OAuth e SAML** non possono essere verificati di nuovo presso il provider. Una connessione o un token di sessione funziona finché non scade il suo token. Per fermare l'uno o l'altro prima, rimuovete in Provisa l'appartenenza o le assegnazioni dell'utente.
 
 ### Superfici e credenziali {: #surfaces-and-credentials }
 
@@ -682,6 +686,10 @@ In rete è `provisa_pat_` seguito da 43 caratteri base64 sicuri per URL. Il pref
 Si conserva solo lo SHA-256 del segreto. Il segreto si vede una volta, quando viene creato, e poi non si può recuperare; l'elenco dei propri token mostra un prefisso visualizzato e le date, mai una credenziale funzionante. I propri token si creano, elencano e revocano con `POST /auth/tokens`, `GET /auth/tokens` e `DELETE /auth/tokens/{token_hash}`, oppure nella sezione token del proprio profilo nell'interfaccia di amministrazione.
 
 Un token valido si risolve nell'account del suo proprietario, con id utente, email e nome visualizzato, quindi una riga di audit o un report di utilizzo scritti con un token indicano la persona e non la credenziale. Quale dei suoi token abbia agito si registra a parte, in `raw_claims["token_name"]`. Un token può avere una scadenza, dopo la quale viene rifiutato, e rimuovere l'appartenenza di un utente ne revoca anche i token.
+
+Con un provider di identità esterno, un token segue anche l'accesso del suo proprietario. Con LDAP e Firebase, Provisa rilegge l'account quando il token viene usato. Con Firebase, se le liste di entitlement dell'account hanno acquisito una voce dopo l'ultimo accesso, il token viene rifiutato finché il suo proprietario non effettua di nuovo l'accesso. OIDC, OAuth, Keycloak e SAML non possono essere interrogati, quindi il token usa i ruoli e le liste di entitlement dell'ultimo accesso del suo proprietario. Quando quell'accesso scade, il token viene rifiutato finché il proprietario non effettua di nuovo l'accesso, il che può fermare uno script non presidiato. Per evitarlo, fate conservare i ruoli a Provisa (`assignments_source: provisa`), non includete liste di entitlement nell'accesso e verificate che il token del provider porti la sua ora di emissione (`iat`). Il token funziona allora finché non scade o non viene revocato, o finché il suo proprietario non perde il ruolo.
+
+**Aggiornamento da 0.1.0-alpha.521 o versioni precedenti.** Quelle versioni non registravano gli accessi. Dopo l'aggiornamento, un token il cui proprietario ha l'account presso un provider di identità esterno viene rifiutato finché quel proprietario non effettua l'accesso una volta. Chiedete ai proprietari dei token di effettuare l'accesso prima della prossima esecuzione dei loro script.
 
 ### SCRAM-SHA-256 su pgwire {: #scram-sha-256-on-pgwire }
 
@@ -1037,7 +1045,9 @@ Due rifiuti, entrambi 403:
 
 ### Approvazioni ricordate {: #remembered-approvals }
 
-Potete fare in modo che Provisa ricordi le risposte del servizio per un breve tempo, così che per la stessa query della stessa persona non si chieda di nuovo entro quel tempo. È disattivato per impostazione predefinita. Attivatelo in **Admin > Security > Approval Hook**, oppure impostate `remember_s` nel blocco dell'hook. Attivato dalla pagina, parte da 5 secondi; si può impostare da 1 a 60. L'impostazione ha effetto dopo un riavvio.
+Potete fare in modo che Provisa ricordi le risposte del servizio per un breve tempo, così che per la stessa query della stessa persona non si chieda di nuovo entro quel tempo. È disattivato per impostazione predefinita. Attivatelo in **Admin > Security > Approval Hook**, dove parte da 5 secondi.
+
+Il tempo è l'impostazione `auth.approval_hook.remember_s`, in secondi interi. A 0 è disattivato; si può impostare da 1 a 60. Si trova anche nella scheda Sicurezza della pagina delle impostazioni. Per una distribuzione senza un valore salvato, impostate la variabile d'ambiente `PROVISA_APPROVAL_HOOK_REMEMBER_S` o inserite `remember_s` nel blocco dell'hook. Un valore salvato prevale sulla variabile d'ambiente, che prevale sul file di configurazione.
 
 ```yaml
 auth:
@@ -1046,6 +1056,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+Una modifica salvata non richiede un riavvio. Il processo server che la salva la usa dalla query successiva, e gli altri la recepiscono entro pochi secondi.
 
 Con questa opzione attiva, il vostro servizio di approvazione non vede più ogni query, e una modifica apportata al servizio impiega fino a `remember_s` secondi per avere effetto. La pagina lo indica accanto all'impostazione.
 
@@ -1056,7 +1068,7 @@ Che cosa viene ricordato, e per cosa:
 - Un diniego viene ricordato per lo stesso tempo di un'approvazione.
 - Il `additional_filter` di un'approvazione viene ricordato con essa e applicato ogni volta che l'approvazione viene usata.
 - Una risposta che il servizio non ha dato non viene mai ricordata: la risposta di `fallback` per un servizio non raggiungibile, troppo lento o dietro un circuit breaker aperto vale solo per quella richiesta.
-- Le risposte sono tenute nella memoria di ogni processo Provisa. Una modifica alla configurazione dell'hook riparte senza risposte ricordate.
+- Le risposte sono tenute nella memoria di ogni processo Provisa. Una modifica alla configurazione dell'hook riparte senza risposte ricordate, e così una modifica a `remember_s`.
 
 Il log di audit delle query indica quando un'istruzione è stata lasciata passare, o rifiutata, in base a una risposta ricordata: la sua colonna `enforced` contiene `"approval": "remembered"`.
 

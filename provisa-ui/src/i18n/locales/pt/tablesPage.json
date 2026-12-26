@@ -96,13 +96,14 @@
     "withdrawnTitle": "Fora de produção: nenhum papel a lê até que seja restabelecida",
     "sourceWithdrawnTitle": "Sua fonte {{source}} está retirada: nenhum papel a lê até que a fonte seja restabelecida",
     "suggestProduct": "Sugerir um produto",
-    "tagFilter": "Tag derivada",
+    "tagFilter": "Tag",
     "tagName": {
       "fact": "fato",
       "dimension": "dimensão",
       "data_quality": "qualidade de dados",
       "entity_links": "vínculos de entidade",
       "library": "biblioteca",
+      "parameterized": "parametrizada",
       "not_generated": "Não geradas"
     },
     "generatedTitle": {

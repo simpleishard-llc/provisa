@@ -651,7 +651,11 @@ roles:
 
 角色本身的定義及其列篩選器屬於模型。對它們的變更會在每個 worker 載入模型時生效，即在[設定重新載入間隔](environments.md#changing-the-model-of-a-running-server)之內。
 
-外部身分識別提供者中的帳戶屬於該提供者。在那裏停用一個帳戶會阻止下一次登入。已經開啟的 pgwire 或 Bolt 連線會繼續，直至其登入所用的權杖到期；如以密碼登入，則直至它中斷連線。工作階段權杖在到期前一直有效。要更早停止它們，請在 Provisa 中移除該使用者的成員資格或授予。
+外部身分識別提供者中的帳戶屬於該提供者。在那裏停用一個帳戶會阻止下一次登入。已經開啟的 pgwire 或 Bolt 連線會怎樣，取決於 Provisa 能否再次查詢該提供者：
+
+- **LDAP 和 Firebase 帳戶，以及來自 `auth.directory` 的群組**，會在距離上次讀取滿 5 秒後由第一條陳述式重新讀取。此後連線持有的就是新登入會得到的內容：其角色、權益清單和屬性。如果帳戶已被移除或停用，連線會關閉。對於 LDAP，Provisa 從帳戶的條目讀取它是否已停用：Active Directory 中為 `userAccountControl`（其 Lightweight Directory Services 中為 `msDS-UserAccountDisabled`），389 Directory Server 和 FreeIPA 中為 `nsAccountLock`，OpenLDAP 中為設為 `000001010000Z` 的 `pwdAccountLockedTime`，eDirectory 中為 `loginDisabled`。服務帳戶必須能夠讀取該屬性；在 Active Directory 中，當它無法讀取 `userAccountControl` 時，連線的陳述式會被拒絕，瀏覽器工作階段的每個請求也會被拒絕（HTTP 503）。已到期的帳戶，或因密碼錯誤而被暫時鎖定的帳戶，會在下一次登入時被拒絕，並保留其現有的連線。
+- **Firebase 權杖攜帶的 claim 若在帳戶上不存在，或值不同**，連線會關閉，錯誤會說明需要重新登入。這適用於自訂 claim，也適用於個人檔案：姓名、電郵地址及其是否已驗證、相片和電話號碼。因此，變更帳戶上的 claim，或變更你的姓名或地址，都需要重新登入。請將角色、清單和屬性放在[帳戶的自訂 claim](sources.md#authentication) 中。
+- **其他 OIDC、OAuth 和 SAML 登入**無法再次查詢。連線或工作階段權杖在其權杖到期前一直有效。要更早停止它們，請在 Provisa 中移除該使用者的成員資格或授予。
 
 ### 各介面與憑證 {: #surfaces-and-credentials }
 
@@ -682,6 +686,10 @@ DuckDB 的 `airport` 擴充只能傳送其機密中的 bearer `auth_token`。Duc
 只保存機密的 SHA-256。您只在建立時看到一次機密，之後無法取回；您的權杖清單只顯示展示用前綴及時間，絕不顯示可用的憑證。以 `POST /auth/tokens`、`GET /auth/tokens` 及 `DELETE /auth/tokens/{token_hash}`，或在管理介面中您個人檔案的權杖部分，建立、列出及撤銷您自己的權杖。
 
 有效權杖會解析到其擁有者的帳戶，帶有使用者 ID、電郵及顯示名稱，因此以權杖寫下的稽核列或用量報告指名的是人，而不是憑證。具體是該使用者的哪個權杖在行事，另外記錄在 `raw_claims["token_name"]` 中。權杖可以帶有到期時間，到期後會被拒絕；移除使用者的成員身分亦會一併撤銷其權杖。
+
+使用外部身分提供者時，權杖還取決於其擁有者的登入。對於 LDAP 和 Firebase，Provisa 會在使用權杖時重新讀取帳戶。對於 Firebase，如果帳戶的權益清單自上次登入後增加了項目，權杖會被拒絕，直到其擁有者重新登入。OIDC、OAuth、Keycloak 和 SAML 無法查詢，因此權杖使用其擁有者最近一次登入的角色和權益清單。該登入到期後，權杖會被拒絕，直到擁有者重新登入，這可能會令無人看管的指令碼停止執行。要避免這種情況，請由 Provisa 保存角色（`assignments_source: provisa`），不要在登入中包含權益清單，並確認提供者的權杖帶有簽發時間（`iat`）。這樣，權杖會一直有效，直到它到期或被撤銷，或其擁有者失去該角色。
+
+**從 0.1.0-alpha.521 或更早版本升級。** 這些版本不記錄登入。升級後，如果權杖擁有者的帳戶位於外部身分提供者，該權杖會被拒絕，直到該擁有者登入一次。請讓權杖擁有者在其指令碼下次執行前登入。
 
 ### pgwire 上的 SCRAM-SHA-256 {: #scram-sha-256-on-pgwire }
 
@@ -1037,7 +1045,9 @@ Provisa 從不使用空的 `user` 詢問。既不指明某個人亦不指明系�
 
 ### 記住審批 {: #remembered-approvals }
 
-您可以讓 Provisa 在短時間內記住服務的答覆，這樣同一個人的同一查詢在這段時間內不會再次詢問。預設關閉。在 **Admin > Security > Approval Hook** 下開啟，或在掛鉤的設定區塊中設定 `remember_s`。在頁面中開啟時，初始為 5 秒；可設定為 1 至 60。該設定在重新啟動後生效。
+您可以讓 Provisa 在短時間內記住服務的答覆，這樣同一個人的同一查詢在這段時間內不會再次詢問。預設關閉。在 **Admin > Security > Approval Hook** 下開啟，初始為 5 秒。
+
+該時間由設定 `auth.approval_hook.remember_s` 決定，以整秒為單位。為 0 時關閉；可設定為 1 至 60。它亦位於設定頁面的「安全」卡片中。對於沒有已儲存值的部署，請設定環境變數 `PROVISA_APPROVAL_HOOK_REMEMBER_S`，或在掛鉤的設定區塊中寫入 `remember_s`。已儲存的值優先於環境變數，環境變數優先於設定檔。
 
 ```yaml
 auth:
@@ -1046,6 +1056,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+儲存的更改無需重新啟動。儲存更改的伺服器程序從下一次查詢起使用它，其他程序會在幾秒內取得它。
 
 開啟後，您的審批服務將不再看到每一次查詢，您在服務端所作的更改最多需要 `remember_s` 秒才會生效。頁面會在該設定旁說明這一點。
 
@@ -1056,7 +1068,7 @@ auth:
 - 拒絕與批准記住的時間相同。
 - 批准的 `additional_filter` 會隨批准一起記住，並在每次使用該批准時套用。
 - 服務未給出的答覆永遠不會被記住：服務停機、過慢或處於斷路器開啟狀態時的 `fallback` 答覆只用於該次請求。
-- 答覆保存在每個 Provisa 程序的記憶體中。掛鉤設定更改後，從沒有任何記住的答覆開始。
+- 答覆保存在每個 Provisa 程序的記憶體中。掛鉤設定更改後，從沒有任何記住的答覆開始；更改 `remember_s` 後亦是如此。
 
 查詢稽核記錄會說明陳述式何時依據記住的答覆被放行或拒絕：其 `enforced` 欄包含 `"approval": "remembered"`。
 

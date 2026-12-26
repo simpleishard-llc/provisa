@@ -18,10 +18,11 @@ export function placeSource(p: ContextPlace): string {
   return p.tableRef.slice(0, p.tableRef.indexOf("."));
 }
 
-/** The list cell's "6 objects in 3 sources": the places the viewer reads, then those it does not,
- * counted (their sources are not named, so not counted). */
+/** The list cell's "6 objects in 3 sources · 1 domain": the places the viewer reads, then those it
+ * does not, counted (their sources are not named, so not counted). */
 export function whereAppliedSummary(use: ContextTagUse, t: TFunction): string {
-  if (use.usages.length === 0 && use.hiddenUsages === 0) return t("contextViews.nowhere");
+  if (use.usages.length + use.domains.length + use.hiddenUsages === 0)
+    return t("contextViews.nowhere");
   const parts: string[] = [];
   if (use.usages.length > 0) {
     const sources = new Set(use.usages.map(placeSource)).size;
@@ -32,6 +33,8 @@ export function whereAppliedSummary(use: ContextTagUse, t: TFunction): string {
       }),
     );
   }
+  if (use.domains.length > 0)
+    parts.push(t("contextViews.domainCount", { count: use.domains.length }));
   if (use.hiddenUsages > 0) parts.push(t("contextViews.hiddenPlaces", { count: use.hiddenUsages }));
   return parts.join(" · ");
 }

@@ -30,8 +30,12 @@ A nested field is read per row of its parent only where the child's key is index
   (``core.config_watch``).
 
 Each process holds them on its org's runtime and replaces them only when they changed, which makes
-every plan they decided again (:func:`turn`; ``core.model_epochs``). No request reads or waits for
-any of it. A source whose indexes cannot be read has none, and :func:`unread` says why.
+every plan they decided again (:func:`turn`; ``core.model_epochs``), and no plan of another source
+(:func:`turns`). No request reads or waits for
+any of it. A source whose indexes cannot be read has none, and :func:`unread` says why. A read the
+source did not answer -- its pool's connections were all in use, or the statement was cancelled
+(``DirectDriver.unanswered``) -- learned nothing of it: what was known before stands, and the next
+scheduled read asks again. Where nothing was known, its next query asks again, as a quiet one's does.
 
 Beside its indexes, each table of a PostgreSQL source is read for what states a nested list as rows
 (:class:`TableValues`): which of its columns the encoder reads as PostgreSQL sends them, and which
@@ -63,12 +67,12 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import takewhile
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
-from provisa.core import config_stamp
+from provisa.core import config_stamp, model_epochs
 from provisa.core.connection_loop import spawn_background
 from provisa.core.environments import PROD
 from provisa.core.request_context import (
@@ -86,6 +90,8 @@ if TYPE_CHECKING:
     from provisa.transpiler.sqlite_direct import Declared, FileDeclared
 
 log = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -416,7 +422,8 @@ class _Use:
     answered: set[str] = field(default_factory=set)
     #: Those read at least once.
     read: set[str] = field(default_factory=set)
-    #: Those whose facts were dropped for want of a query; the next query reads them again.
+    #: Those whose facts were dropped for want of a query, or that did not answer when nothing was
+    #: held of them; the next query reads them again.
     quiet: set[str] = field(default_factory=set)
     #: The quiet ones a query has started a read of.
     reading: set[str] = field(default_factory=set)
@@ -500,6 +507,12 @@ def turn(state: Any, source_id: str | None) -> int:
         return held.turns.get(_COPIES, 0)
     answered(state, source_id)
     return held.turns.get(source_id, 0)
+
+
+def turns(state: Any) -> Mapping[str, int]:
+    """Each source's :func:`turn` as it stands, none of them counted as in use: what a plan kept
+    whole is of (``pgwire.served_plan``)."""
+    return _held(state).turns
 
 
 def answered(state: Any, source_id: str) -> None:
@@ -672,6 +685,23 @@ async def read_answered(state: Any) -> None:
     await _read_chosen(state, runtime, chosen, quieted=idle)
 
 
+class _Unanswered(Exception):
+    """The source did not answer what was asked of it (``DirectDriver.unanswered``)."""
+
+
+async def _asked(driver: DirectDriver, reading: Callable[[DirectDriver], Awaitable[_T]]) -> _T:
+    try:
+        return await reading(driver)
+    except Exception as error:
+        if isinstance(error, driver.unanswered):
+            raise _Unanswered(str(error) or type(error).__name__) from error
+        raise
+
+
+async def _facts(driver: DirectDriver) -> tuple[Indexes, Values]:
+    return await driver.fetch_indexes(), await driver.fetch_values()  # pyright: ignore[reportAttributeAccessIssue]
+
+
 async def _read_chosen(
     state: Any,
     runtime: OrgRuntime,
@@ -689,6 +719,24 @@ async def _read_chosen(
     failed: dict[str, str] = {}
     required: dict[str, Required] = {}
     required_failed: dict[str, str] = {}
+    unasked: set[str] = set()
+
+    def stands(source_id: str, what: str, held: Mapping[str, Any], error: Exception) -> bool:
+        """Whether what is ``held`` of the source stands after ``error``: it was asked and did not
+        answer. It is in use still, so the next scheduled read asks it again; with nothing held,
+        its next query does."""
+        if not isinstance(error, _Unanswered):
+            return False
+        use.answered.add(source_id)
+        if source_id not in held:
+            unasked.add(source_id)
+            return False
+        taken.discard(source_id)
+        log.warning(
+            "%s of source %s could not be read; those read before stand: %s", what, source_id, error
+        )
+        return True
+
     for source_id, dialect in list(runtime.source_dialects.items()):
         # One with no connection of its own is answered by the engine, in the engine's dialect.
         if dialect not in _REQUIRED or not state.source_pools.has(source_id):
@@ -699,8 +747,12 @@ async def _read_chosen(
         taken.add(source_id)
         use.answered.discard(source_id)
         try:
-            required[source_id] = await read_required(handles.get(source_id), dialect)
+            required[source_id] = await _asked(
+                handles.get(source_id), lambda driver, told=dialect: read_required(driver, told)
+            )
         except Exception as error:  # allow-ble: REQ-2404 keeps the nulls' key for such a source, with the reason logged
+            if stands(source_id, "the NOT NULL columns", runtime.source_indexes.required, error):
+                continue
             required_failed[source_id] = str(error) or type(error).__name__
             if runtime.source_indexes.required_unread.get(source_id) != required_failed[source_id]:
                 log.warning(
@@ -718,12 +770,10 @@ async def _read_chosen(
         taken.add(source_id)
         use.answered.discard(source_id)
         try:
-            driver = handles.get(source_id)
-            found[source_id], values[source_id] = (
-                await driver.fetch_indexes(),
-                await driver.fetch_values(),
-            )
+            found[source_id], values[source_id] = await _asked(handles.get(source_id), _facts)
         except Exception as error:  # allow-ble: REQ-2404 counts such a source as having no index, with the reason shown
+            if stands(source_id, "the indexes", runtime.source_indexes.sources, error):
+                continue
             failed[source_id] = str(error) or type(error).__name__
             if runtime.source_indexes.unread.get(source_id) != failed[source_id]:
                 log.warning("the indexes of source %s could not be read", source_id, exc_info=True)
@@ -745,7 +795,7 @@ async def _read_chosen(
     def merged(held: SourceIndexes) -> dict[str, Any]:
         use.read |= taken
         use.quiet -= taken
-        use.quiet |= set(quieted)
+        use.quiet |= quieted | unasked
         out: dict[str, Any] = {}
         for name, read in fresh.items():
             kept = getattr(held, name)
@@ -828,6 +878,13 @@ def _put_from(runtime: OrgRuntime, reading: Callable[[SourceIndexes], dict[str, 
         if "copies" in changed:
             turns[_COPIES] = turns.get(_COPIES, 0) + 1
         runtime.source_indexes = replace(held, **changed, turns=turns)
+    # REQ-2404: once in force. The copies' indexes state the engine's reads, whatever their source,
+    # and what a file declares decides its reads' route; the rest, its own source's direct reads.
+    # A runtime no request reads yet has decided nothing (``OrgRuntime.__setattr__``).
+    if runtime.served and (declares or "copies" in changed):
+        model_epochs.moved()
+    elif runtime.served and moved and runtime.env == PROD:
+        model_epochs.sources_moved(runtime.org_id, moved)
     if declares:
         # REQ-1660: a route rests on what the file declares, and is kept by the model's version.
         from provisa.api.app import next_schema_version

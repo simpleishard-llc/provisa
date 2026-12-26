@@ -380,6 +380,7 @@ class TagAssignmentType:  # REQ-1377
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465
     domain_id: str | None = None  # REQ-1375 (amended 2026-12-08): a "domain" assignment's
     # REQ-2208 (CITATIONS PER ASSIGNMENT): the assignment's canonical key, its own citations, whether
     # one of them changed or is gone, and whether it lacks the citation its tag requires.
@@ -683,6 +684,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     enable_aggregates: bool = False
     enable_group_by: bool = False
     approval_hook: bool = False  # REQ-204: the approval hook is asked for it
+    mdm_mapping: bool = False  # REQ-2281: entity builds read it as an MDM's crosswalk
     can_deploy_to_db: bool = False
     live: LiveDeliveryConfigType | None = None
     delta: DeltaConfigType | None = None  # REQ-874: incremental-reload declaration
@@ -1167,8 +1169,9 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     target_function_name: str | None
     function_arg: str | None
     # REQ-2371: identity, lookup, hierarchical or related -- the suggested kind until
-    # relation_kind_confirmed says a steward confirmed or changed it.
-    relation_kind: str
+    # relation_kind_confirmed says a steward confirmed or changed it. A generated entity
+    # relationship carries none.
+    relation_kind: str | None
     relation_kind_confirmed: bool
     # REQ-1531, REQ-020: the stored edge waits for a review: it reaches a domain that has not
     # reviewed it, or a column it joins on changed since it was last saved.
@@ -1204,6 +1207,9 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     # REQ-1921: withdrawn while an end (or its junction) is withdrawn or retired -- derived, in no
     # compiled graph. Listed only when asked for, to a caller who may preview those ends.
     withdrawn: bool = False
+    # REQ-2281: made by the schema build from the entities' groundings, stored nowhere: read here,
+    # never edited or deleted.
+    generated: bool = False
 
     @strawberry.field
     def auto_suggested(self) -> bool:
@@ -1554,6 +1560,7 @@ class TagAssignmentInput:  # REQ-1377
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465
     domain_id: str | None = None  # REQ-1375 (amended 2026-12-08): a "domain" assignment's
     # REQ-2145: on a column, put the tag on the column's term instead, so it covers every column
     # with the same meaning, those to come included.
@@ -1579,6 +1586,7 @@ class TagTargetInput:  # REQ-2208
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465
     domain_id: str | None = None  # REQ-1375 (amended 2026-12-08)
 
 
@@ -1864,6 +1872,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     root_fields: RootFieldsInput | None = strawberry.UNSET  # REQ-194, REQ-627: the whole set
     log: JsonScalar | None = strawberry.UNSET  # REQ-2451: {kind, describes, mapping}; null = none
     approval_hook: bool | None = strawberry.UNSET  # REQ-204: the approval hook is asked for it
+    mdm_mapping: bool | None = strawberry.UNSET  # REQ-2281: entity builds read its crosswalk rows
     replicate: int | None = strawberry.UNSET  # REQ-826: null inherits the source's value
     write_grants: list[WriteGrantInput] | None = strawberry.UNSET  # REQ-2074: the whole set
     # REQ-1934, REQ-2109: row rules of this table (table_id is the table being saved), saved with
@@ -2235,6 +2244,35 @@ class DqDryRunCheckType:  # REQ-1443
 
 
 @strawberry.type
+class MetricExpressionPartType:  # REQ-1317, REQ-2259
+    """A run of a metric's expression text. ``table_id`` is the table it names, with ``column``
+    the registered column when it names one; both null for text that names neither, or names one
+    the caller is not answered."""
+
+    text: str
+    table_id: int | None = None
+    column: str | None = None
+
+
+@strawberry.type
+class MetricDimensionType:  # REQ-1319, REQ-2259
+    """A dimension of the metric by what it is a column of. ``path`` holds the foreign-key columns
+    naming a role-playing dimension's path (``order_date``), and is empty for any other."""
+
+    name: str
+    table_id: int
+    table: str
+    column: str
+    path: list[str] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class MetricViewType:  # REQ-1318, REQ-2259: a view composed from the metric
+    table_id: int
+    name: str
+
+
+@strawberry.type
 class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bound at query time)
     name: str
     expression: str
@@ -2255,6 +2293,16 @@ class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bou
     owners: list[str] = strawberry.field(default_factory=list)
     # REQ-2319: listed in every domain, not only the domains it reads.
     public: bool = False
+    # REQ-2259: what its panel links to (api/admin/_metric_links.py), narrowed to what the caller
+    # is answered: the term's id and the fact's table id, null where it is not; the domains of
+    # ``domains`` it is listed; the expression's text cut where it names a table or column; the
+    # dimensions by table and column; the views composed from it.
+    term_id: int | None = None
+    fact_table_id: int | None = None
+    listed_domains: list[str] = strawberry.field(default_factory=list)
+    expression_parts: list[MetricExpressionPartType] = strawberry.field(default_factory=list)
+    dimension_columns: list[MetricDimensionType] = strawberry.field(default_factory=list)
+    dependent_views: list[MetricViewType] = strawberry.field(default_factory=list)
 
 
 @strawberry.type

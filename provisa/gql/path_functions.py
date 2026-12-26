@@ -362,7 +362,7 @@ def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
                 fill_alias(rel.source_expr, src_ref)
                 if rel.source_expr is not None
                 else exp.Column(
-                    this=exp.Identifier(this=rel.join_source_column, quoted=True),
+                    this=exp.Identifier(this=rel.source_read, quoted=True),
                     table=exp.Identifier(this=src_ref),
                 )
             )
@@ -371,7 +371,7 @@ def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
             fill_alias(rel.target_expr, tgt_alias)
             if rel.target_expr is not None
             else exp.Column(
-                this=exp.Identifier(this=rel.join_target_column, quoted=True),
+                this=exp.Identifier(this=rel.target_read, quoted=True),
                 table=exp.Identifier(this=tgt_alias),
             )
         ),
@@ -388,6 +388,8 @@ def _reversed(rel: RelationshipMapping) -> RelationshipMapping:
         target_label=rel.source_label,
         join_source_column=rel.join_target_column,
         join_target_column=rel.join_source_column,
+        source_published=rel.target_published,
+        target_published=rel.source_published,
         source_expr=rel.target_expr,
         target_expr=rel.source_expr,
         via=None
@@ -454,13 +456,15 @@ def _hop_objects(
     from_nm: NodeMapping,
     to_nm: NodeMapping,
     backward: bool,
+    with_id: bool,
 ) -> tuple[Any, Any]:
     """The node a hop reaches (``_nxt``) and the relationship it takes, each its JSON object as a
-    flat path's are: the relationship as stored, the hop taking it ``backward`` or not."""
+    flat path's are: the relationship as stored, the hop taking it ``backward`` or not
+    (``with_id``: select_builder.path_edge_json)."""
     from provisa.gql.select_builder import node_json, path_edge_json
 
     via = None if rel.via is None else ("_nxt__via", rel.via)
-    edge = path_edge_json(rel.rel_type, from_alias, from_nm, "_nxt", to_nm, backward, via)
+    edge = path_edge_json(rel.rel_type, from_alias, from_nm, "_nxt", to_nm, backward, via, with_id)
     return node_json("_nxt", to_nm), edge
 
 
@@ -502,6 +506,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
     _recursive_ctes: list  # list[(cte_name, exp.Expression)]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _shortestpath_is_all: bool
+    _one_shape: bool
     _path_vars: dict  # path_var → (src_var, tgt_var, is_recursive)
     _cut_checks: list  # list[exp.Expression]: true when a walk was cut at the depth limit
 
@@ -1224,7 +1229,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                         fill_alias(rel_mapping.source_expr, prev_alias)
                         if rel_mapping.source_expr is not None
                         else exp.Column(
-                            this=exp.Identifier(this=rel_mapping.join_source_column, quoted=True),
+                            this=exp.Identifier(this=rel_mapping.source_read, quoted=True),
                             table=exp.Identifier(this=prev_alias),
                         )
                     )
@@ -1233,7 +1238,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     fill_alias(rel_mapping.target_expr, nxt_alias)
                     if rel_mapping.target_expr is not None
                     else exp.Column(
-                        this=exp.Identifier(this=rel_mapping.join_target_column, quoted=True),
+                        this=exp.Identifier(this=rel_mapping.target_read, quoted=True),
                         table=exp.Identifier(this=nxt_alias),
                     )
                 ),
@@ -1580,7 +1585,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             )
             if trail is not None:
                 b_node, edge_obj = _hop_objects(
-                    rel, "_cur", src_node_m, tgt_node_m, id(rel) in against_stored
+                    rel, "_cur", src_node_m, tgt_node_m, id(rel) in against_stored, self._one_shape
                 )
                 hop = hop.select(
                     exp.alias_(b_node, alias="b_node"), exp.alias_(edge_obj, alias="edge_obj")
@@ -1760,7 +1765,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 from provisa.gql.select_builder import node_json
 
                 b_node, edge_obj = _hop_objects(
-                    rel, "_seed", src_node_m, tgt_node_m, id(rel) in against_stored
+                    rel, "_seed", src_node_m, tgt_node_m, id(rel) in against_stored, self._one_shape
                 )
                 branch = branch.select(
                     exp.alias_(
@@ -1884,7 +1889,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             )
             if trail is not None:
                 b_node, edge_obj = _hop_objects(
-                    rel, "_cur", src_node_m, tgt_node_m, id(rel) in against_stored
+                    rel, "_cur", src_node_m, tgt_node_m, id(rel) in against_stored, self._one_shape
                 )
                 branch = branch.select(
                     exp.alias_(

@@ -410,12 +410,20 @@ function searchFor(el: HTMLElement, text: string) {
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-/** Whether pressing `el` changes something, so the user is asked first. */
+/** The run buttons a library draws, which take no mark of ours: GraphiQL's Execute, and the MCP
+ * explorer's Send. runButtonGuard.test.ts holds each to a class its library draws. */
+export const LIBRARY_RUN_BUTTONS = [".graphiql-execute-button", ".cs-button--send"] as const;
+
+/** Whether pressing `el` changes something, so the user is asked first. The screen's own mark
+ * decides first: a press is declared a change only for what the screen does not mark (a page
+ * whose presses all wait for a yes declares each, and a results grid's sort is still no change
+ * there, REQ-2430). */
 function changes(el: HTMLElement, declared: boolean | undefined): boolean {
-  if (declared) return true;
   const marked = el.closest("[data-changes]")?.getAttribute("data-changes");
   if (marked === "false") return false;
   if (marked === "true") return true;
+  if (declared) return true;
+  if (LIBRARY_RUN_BUTTONS.some((button) => el.closest(button) !== null)) return true;
   if (el instanceof HTMLButtonElement && el.type === "submit") return true;
   return el.closest(".form-footer") !== null;
 }

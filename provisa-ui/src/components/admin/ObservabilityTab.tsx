@@ -226,6 +226,7 @@ function TraceFeed() {
         <Tip text={paused ? t("observabilityTab.resume") : t("observabilityTab.pause")} named>
           <ActionIcon
             className="trace-pause-btn"
+            data-changes="false"
             style={{ marginInlineStart: "0.5rem" }}
             onClick={() => setPaused((p) => !p)}
             aria-label={paused ? t("observabilityTab.resume") : t("observabilityTab.pause")}

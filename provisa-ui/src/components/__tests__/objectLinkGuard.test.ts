@@ -30,6 +30,8 @@ const SHOWN: readonly RegExp[] = [
   /<Table\.Td\b[^>]*>\s*\{\s*([\w.?!]+)\s*(?:\|\||\?\?)[^{}]*\}\s*<\/Table\.Td>/g,
   /<Badge\b[^>]*>\s*\{\s*([\w.?!]+)\s*\}\s*<\/Badge>/g,
   /<Text\b[^>]*>\s*\{\s*([\w.?!]+)\s*\}\s*<\/Text>/g,
+  // One of two values by a condition: either may be the name shown.
+  /<(?:Table\.Td|Badge|Text)\b[^>]*>\s*\{[^{}?]*\?\s*([\w.!]+)\s*:\s*([\w.!]+)\s*\}\s*<\/(?:Table\.Td|Badge|Text)>/g,
   // A detail field ({ label, value }): a select's options put the value first, and are not names.
   /\blabel:\s*[^,{}\n]+,\s*value:\s*([\w.?!]+)\s*[,}]/g,
 ];
@@ -59,8 +61,6 @@ const NOT_YET_SWEPT: ReadonlySet<string> = new Set([
   // Context pages (context-pages-standard is rewriting them).
   "pages/library/LibraryDetail.tsx: c.term",
   "pages/library/LibraryPage.tsx: d.source",
-  // A metric names its term by name; the term's panel is opened by its id.
-  "pages/metrics/MetricDetailPanel.tsx: m.term",
   "pages/LineagePage.tsx: c.classification",
   // Data products (product-consumer-view is rewriting them).
   "pages/data-products/offers/OfferCard.tsx: offer.role_id",
@@ -94,7 +94,7 @@ function plainNames(text: string): string[] {
   const body = code(text);
   return SHOWN.flatMap((pattern) =>
     [...body.matchAll(pattern)]
-      .map((m) => m[1])
+      .flatMap((m) => m.slice(1).filter((group): group is string => group !== undefined))
       .filter((expr) =>
         OBJECT_FIELD.test(
           expr
@@ -114,6 +114,9 @@ describe("every object name is a link (REQ-2277 rule 6)", () => {
     expect(plainNames("{ label: t('x.domain'), value: table.domainId },")).toEqual([
       "table.domainId",
     ]);
+    expect(
+      plainNames("<Text span>{label === undefined ? ct.tableName : label}</Text>"),
+    ).toEqual(["ct.tableName"]);
     // Linked, the name is not plain text; a select's option is not a name shown.
     expect(
       plainNames('<Table.Td><EntityLink kind="source" id={r.sourceId}>{r.sourceId}</EntityLink>'),

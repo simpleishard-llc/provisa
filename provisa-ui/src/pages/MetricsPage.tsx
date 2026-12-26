@@ -11,7 +11,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Alert, Badge, Group, Switch, Table, Text, Textarea, TextInput } from "@mantine/core";
+import { Alert, Badge, Stack, Switch, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { Select } from "../components/Select";
 import {
   FormChecks,
@@ -68,6 +68,10 @@ import { EmptyState } from "../components/list/EmptyState";
 import { undoNarrowingAction } from "../components/list/emptyStateAction";
 import { hasCapability } from "../lib/capabilities";
 import { CreateButton } from "../components/CreateButton";
+
+/** The list's wrapped text narrows further than another list's, so beside an open panel at 1280 the
+ * description wraps inside the list. */
+const NARROW_DESCRIPTION = { "--list-wrap-min": "16ch" } as React.CSSProperties;
 
 interface MetricForm {
   name: string;
@@ -402,9 +406,6 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
   // REQ-1320: facts are the metric sources — the builder's source picker.
   const factTables = tables.filter((tbl) => tbl.modelingRole === "fact");
 
-  const dependentViews = (name: string) =>
-    tables.filter((tbl) => tbl.viewMetrics?.metrics.includes(name)).map((tbl) => tbl.tableName);
-
   const openCreate = () => {
     // One thing in the panel at a time: the form replaces whatever metric was open.
     setExpanded(null);
@@ -584,7 +585,6 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
         readOnly={readOnly}
         m={selectedMetric}
         actingRole={actingRoles}
-        dependentViews={dependentViews(selectedMetric.name)}
         outOfReach={domainsOutOfReach(domainAccess, selectedMetric.domains)}
         onEdit={() => openEdit(selectedMetric)}
         onDuplicate={() => openDuplicate(selectedMetric)}
@@ -677,15 +677,20 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
                   testId="metrics-bulk"
                 />
               )}
-              <ListTable testId="metrics-table" selection={readOnly ? undefined : selection}>
+              <ListTable
+                testId="metrics-table"
+                selection={readOnly ? undefined : selection}
+                style={NARROW_DESCRIPTION}
+              >
                 <ListHead
                   sortGroup={sortGroup}
                   columns={[
                     { col: "name" },
-                    { col: "expression" },
-                    { col: "datatype" },
+                    // Beside an open panel these give way, so the description is read whole.
+                    { col: "expression", hide: 3 },
+                    { col: "datatype", hide: 2 },
                     { col: "description" },
-                    { col: "aiContext" },
+                    { col: "aiContext", hide: 1 },
                   ]}
                 />
                 <Table.Tbody>
@@ -746,7 +751,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
                             }}
                           >
                             <Table.Td>
-                              <Group gap="0.35rem" wrap="nowrap">
+                              <Stack gap={2} align="flex-start">
                                 <Text size="sm" fw={600} ff="monospace">
                                   {m.name}
                                 </Text>
@@ -759,7 +764,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
                                     {t("metricsPage.fromFact")}
                                   </Badge>
                                 )}
-                              </Group>
+                              </Stack>
                             </Table.Td>
                             <Table.Td>
                               <Text size="xs" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>

@@ -51,6 +51,7 @@ CARRIED: frozenset[str] = frozenset(
         "erd_layout_domains",
         "erd_layout_tables",
         "metrics",
+        "agents",  # REQ-2465: an agent travels with the domains, roles and commands it names
         # ``roles`` and ``user_role_assignments`` are additionally SEEDED_AT_CREATION: CARRIED,
         # but only by a creation. See that class for why no later copy touches them.
         "roles",
@@ -212,6 +213,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "access_review_rows",
         # REQ-2425: each person's favorites in this environment, naming its own tables and metrics.
         "favorites",
+        # REQ-2465: each person's own values for the settings of this environment's agents.
+        "agent_setting_values",
         # REQ-2411: this environment's shared channels: members, invitations and posts.
         "channels",
         "channel_members",
@@ -328,6 +331,9 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # the environment whose data produced them.
         "entity_exclusions",
         "entity_edge_exclusions",
+        # REQ-2394: its own hub rows' keys, which those name, and its linked rows'.
+        "entity_hub_keys",
+        "entity_row_keys",
         # REQ-2281: its own stewards' bulk accepts, undone where they were made (term ids are the
         # environment's own).
         "term_edge_change_sets",

@@ -26,7 +26,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { Copy, KeyRound } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { PlatformRequired } from "./PlatformRequired";
 import { isForbidden } from "./isForbidden";
@@ -50,7 +50,7 @@ import {
 import { ListRow } from "../list/ListTable";
 import { SortGroupTable } from "../list/SortGroupTable";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
-import { Tip } from "../Tip";
+import { CopyButton } from "../CopyButton";
 import { PageTitle } from "../PageTitle";
 import { DetailFields } from "../detail/DetailFields";
 import { PanelDelete } from "../list/PanelDelete";
@@ -462,16 +462,11 @@ function SecretsVault({ vault, title, header }: VaultProps) {
             value: (
               <Group gap="xs">
                 <Code>{s.reference}</Code>
-                <Tip text={t("secretsTab.copyReference")} named>
-                  <Button
-                    variant="subtle"
-                    size="compact-xs"
-                    aria-label={t("secretsTab.copyReference")}
-                    onClick={() => navigator.clipboard?.writeText(s.reference)}
-                  >
-                    <Copy size={14} />
-                  </Button>
-                </Tip>
+                <CopyButton
+                  text={s.reference}
+                  hint={t("secretsTab.copyReference")}
+                  testId={`secret-copy-${s.name}`}
+                />
               </Group>
             ),
           },

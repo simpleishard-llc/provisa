@@ -14,6 +14,7 @@ the orgs' plan set, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import ctypes
 import logging
@@ -27,16 +28,41 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import build_after_answer, http_graphql, otel_setup
+from provisa.api import build_after_answer, http_cypher, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
+from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire import _pipeline, served_plan
 from tests.settled_main import WithRoutes, epoch_moves, settled
 
-# Why a read was not kept, in the server's log.
-for _front in ("http_graphql", "http_sql"):
+#: Why the last read that was not kept was not.
+_last: list[str] = [""]
+
+
+class _Last(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        _last[0] = record.getMessage()
+
+
+# Why a read was not kept, in the server's log and in its state.
+for _front in ("http_graphql", "http_sql", "http_cypher"):
     _why = logging.getLogger(f"provisa.api.{_front}")
     _why.setLevel(logging.DEBUG)
     _why.addHandler(logging.StreamHandler())
+    _why.addHandler(_Last())
+
+_begun_cypher = http_cypher.begun
+
+
+async def _begun_where_kept(raw_request: Request, path: str, kind: Any) -> Any:
+    """No Cypher read is kept, nor looked at to be kept, of a request that carries ``baggage``, nor
+    any at all where KEPT_READS_NO_CYPHER is set: those are answered as if there were no adapter, so
+    that what keeping a read does to its answer is seen beside them."""
+    if os.environ.get("KEPT_READS_NO_CYPHER") == "1" or "baggage" in raw_request.headers:
+        return None
+    return await _begun_cypher(raw_request, path, kind)
+
+
+http_cypher.begun = _begun_where_kept  # type: ignore[assignment]
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep
@@ -56,6 +82,23 @@ def _counted_served(*args: Any) -> Any:
 served_plan.served = _counted_served
 
 
+#: The statements the DuckDB engine has begun to run (``run_sync``), whoever asked, and those whose
+#: first rows it has found, or that have ended.
+_duckdb_runs: collections.Counter[str] = collections.Counter()
+_run_sync = DuckDBFederationRuntime.run_sync
+
+
+def _counted_run(self: DuckDBFederationRuntime, statement: Any) -> Any:
+    _duckdb_runs["begun"] += 1
+    try:
+        return _run_sync(self, statement)
+    finally:
+        _duckdb_runs["opened"] += 1
+
+
+DuckDBFederationRuntime.run_sync = _counted_run  # type: ignore[method-assign]
+
+
 async def _state(_request: Request) -> JSONResponse:
     from provisa.api.app import state
     from provisa.auth.wiring import resolve_default_org_id
@@ -71,10 +114,14 @@ async def _state(_request: Request) -> JSONResponse:
             "pid": os.getpid(),
             "served": http_graphql.served(),
             "pgwire_served": _pgwire["served"],
+            "duckdb_runs": _duckdb_runs["begun"],
+            "duckdb_running": _duckdb_runs["begun"] - _duckdb_runs["opened"],
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
             "refused": len(serving._refused),
             "passes": build_after_answer.pending(),
+            "why": _last[0],
+            "passed": http_graphql.passed(),
         }
     )
 
@@ -224,8 +271,18 @@ async def _egress(_request: Request) -> JSONResponse:
     return JSONResponse(_metered)
 
 
+async def _recorded(_request: Request) -> JSONResponse:
+    """Wait until every audit record this process has accepted is written: a request's, by either
+    path, are accepted before its answer ends."""
+    from provisa.audit import writer
+
+    written = await asyncio.to_thread(writer.flush_audit, 30.0)
+    return JSONResponse({"written": written, "status": writer.audit_writer_status()})
+
+
 _OWN = Router(
     [
+        Route("/test/recorded", _recorded),
         Route("/test/state", _state),
         Route("/test/settled", settled),
         Route("/test/hold", _hold),

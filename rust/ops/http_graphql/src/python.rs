@@ -58,6 +58,35 @@ fn clock() -> PyResult<f64> {
 #[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
 pub struct PyAdapter;
 
+/// The graph sessions that hold nothing (sessions.rs), as this worker's copies of them say
+/// (provisa/api/graph_session_cache.py).
+#[pyclass(name = "Sessions", module = "provisa._encoders.http_graphql", frozen)]
+pub struct PySessions(pub std::sync::Arc<crate::sessions::Sessions>);
+
+#[pymethods]
+impl PySessions {
+    #[new]
+    fn new() -> Self {
+        Self(std::sync::Arc::default())
+    }
+
+    /// The session of `user_id` in `schema` holds nothing, and its last-use mark is fresh until
+    /// `until`, in seconds since 1970.
+    fn empty(&self, schema: &str, user_id: &str, until: f64) {
+        self.0.empty(schema, user_id, until);
+    }
+
+    /// Nothing is known of that session any more.
+    fn forget(&self, schema: &str, user_id: &str) {
+        self.0.forget(schema, user_id);
+    }
+
+    /// Nor of any.
+    fn clear(&self) {
+        self.0.clear();
+    }
+}
+
 #[cfg(unix)]
 mod here {
     use std::collections::{HashMap, VecDeque};
@@ -67,6 +96,7 @@ mod here {
     use std::sync::{Arc, Condvar, Mutex, PoisonError};
     use std::time::{Duration, Instant, UNIX_EPOCH};
 
+    use json_encoder::graph::{Holds, Numbers};
     use json_encoder::kept::{KeptField, KeptWriter, Kind, Plain};
     use ops_audit::python::{haste, PyQueue};
     use ops_audit::{Bounded, Event, Haste, Queue};
@@ -74,7 +104,7 @@ mod here {
     use ops_bind::Value;
     use ops_freshness::python::{PyRule, PyTable};
     use ops_freshness::{Copied, Read as FactsRead, Verdict};
-    use ops_pgexec::lender::{Grant, Place};
+    use ops_pgexec::lender::{Grant, Place, Refused};
     use ops_pgexec::python::{Owner, PyLender};
     use ops_pgexec::{After, Cancelled, Failure, Lent, RawResult};
     use ops_plans::python::PyEpochs;
@@ -88,11 +118,12 @@ mod here {
     use pyo3::types::{PyBytes, PyList};
     use tokio::sync::mpsc;
 
-    use super::PyRates;
+    use super::{PyRates, PySessions};
+    use crate::core::Stopped;
     use crate::{
         json, Adapter, Answers, Ask, Cached, Cancel, CellEncoder, CellWriting, Connection, Connections, Encoded, Encoder, Fault, Field,
         FieldStats, FileRead, Front, Judges, Org, Piece, Part, Pending, Rate, Reads, Recorder, Replica, Run, Said, Secured, Seen, Served,
-        Started, Statement, Statements, StatsPiece, Surface, Tracer, Unwritten, Writing,
+        Started, Statement, Statements, StatsPiece, Surface, Teller, Thrown, Tracer, Untold, Unwritten, Why, Writing,
     };
 
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
@@ -127,6 +158,7 @@ mod here {
     struct Lends {
         lender: Py<PyLender>,
         returned: Arc<Returned>,
+        cancels: Arc<Cancels>,
     }
 
     impl Lends {
@@ -167,32 +199,83 @@ mod here {
         fn lend(self: Arc<Self>) -> crate::core::Lending {
             Box::pin(async move {
                 let lender = &self.lender.get().0;
-                let grant = match lender.line_up().ok()? {
-                    Ok(grant) => grant,
-                    Err(place) => {
-                        let waiting = Waiting { lends: &self, place };
-                        poll_fn(|cx| lender.poll(&waiting.place, cx)).await.ok()?
-                    }
+                let failure = Arc::new(Mutex::new(None));
+                let refused = |why| match why {
+                    // Kept by the time the place is told (`PyOpening::failed`).
+                    Refused::Unopened => match locked(&failure).take() {
+                        Some((said, error)) => Stopped::Raised(said, error),
+                        None => unreachable!("a read told of no failure"),
+                    },
+                    Refused::NoConnection | Refused::Closed => Stopped::Python(Why::Closed),
                 };
-                match grant {
-                    Grant::Lent(lent) => {
-                        let session = lent.owner.session.get().0.clone();
-                        let lends = self.clone();
-                        Some(Connection::new(session, Box::new(move |after| lends.give_back(lent, after))))
-                    }
-                    open @ Grant::Open => {
-                        self.undo(open);
-                        None
+                let mut turn = lender.line_up().map_err(refused)?;
+                loop {
+                    let grant = match turn {
+                        Ok(grant) => grant,
+                        Err(place) => {
+                            let waiting = Waiting { lends: &self, place };
+                            poll_fn(|cx| lender.poll(&waiting.place, cx)).await.map_err(refused)?
+                        }
+                    };
+                    match grant {
+                        Grant::Lent(lent) => {
+                            let session = lent.owner.session.get().0.clone();
+                            let lends = self.clone();
+                            return Ok(Connection::new(session, Box::new(move |after| lends.give_back(lent, after))));
+                        }
+                        // Only psycopg opens one, and Python calls it: a thread of its own does,
+                        // while the read waits for that one or for any given back sooner.
+                        open @ Grant::Open => {
+                            let place = match lender.line_up_for_opened() {
+                                Ok(place) => place,
+                                Err(why) => {
+                                    self.undo(open);
+                                    return Err(refused(why));
+                                }
+                            };
+                            let (lends, place_told, failure) = (self.clone(), place.clone(), failure.clone());
+                            self.cancels.open(PyOpening { lends, place: place_told, failure });
+                            turn = Err(place);
+                        }
                     }
                 }
             })
         }
     }
 
+    fn locked<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        of.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A connection a read waits for in its lender's line, that psycopg's pool is to open.
+    #[pyclass(frozen, name = "Opening")]
+    pub struct PyOpening {
+        lends: Arc<Lends>,
+        place: Place<Owner>,
+        failure: Arc<Mutex<Option<(String, Thrown)>>>,
+    }
+
+    #[pymethods]
+    impl PyOpening {
+        /// Who is to lend it, once it is given one (`give_back`).
+        #[getter]
+        fn lender(&self, py: Python<'_>) -> Py<PyLender> {
+            self.lends.lender.clone_ref(py)
+        }
+
+        /// None was opened: the read raises `error`, as Python's own does. False when it waits no
+        /// more, and nobody is told.
+        fn failed(&self, said: String, error: Py<PyAny>) -> bool {
+            *locked(&self.failure) = Some((said, Box::new(error)));
+            self.lends.lender.get().0.unopened(&self.place)
+        }
+    }
+
     /// What Python's cancelling thread does for the adapter: end the deadlines of Python's runs
     /// whose clients left (`take_cancelled`), and tell each run no thread took in time what the
     /// source's pool says to a borrower that waited as long (`take_untaken`), with the seconds it
-    /// waited. Neither is done on the listener's thread, which never takes the GIL.
+    /// waited; and have the connections a read waits for opened (`take_openings`). None is done on
+    /// the listener's thread, which never takes the GIL.
     #[derive(Default)]
     struct Cancels {
         held: Mutex<Ended>,
@@ -203,6 +286,7 @@ mod here {
     struct Ended {
         deadlines: Vec<Py<PyAny>>,
         untaken: Vec<(Job, f64)>,
+        openings: Vec<PyOpening>,
     }
 
     impl Cancels {
@@ -220,15 +304,27 @@ mod here {
             self.any.notify_one();
         }
 
-        /// The deadlines to end, waiting at most `timeout` for one or a run to tell.
+        fn open(&self, opening: PyOpening) {
+            self.held().openings.push(opening);
+            self.any.notify_one();
+        }
+
+        /// The deadlines to end, waiting at most `timeout` for one, a run to tell or a connection
+        /// to open.
         fn take(&self, timeout: Duration) -> Vec<Py<PyAny>> {
             let held = self.held();
-            let waited = self.any.wait_timeout_while(held, timeout, |held| held.deadlines.is_empty() && held.untaken.is_empty());
+            let waited = self.any.wait_timeout_while(held, timeout, |held| {
+                held.deadlines.is_empty() && held.untaken.is_empty() && held.openings.is_empty()
+            });
             mem::take(&mut waited.unwrap_or_else(PoisonError::into_inner).0.deadlines)
         }
 
         fn take_untaken(&self) -> Vec<(Job, f64)> {
             mem::take(&mut self.held().untaken)
+        }
+
+        fn take_openings(&self) -> Vec<PyOpening> {
+            mem::take(&mut self.held().openings)
         }
     }
 
@@ -861,6 +957,35 @@ mod here {
             Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, replicas, record, stats: None }
         }
 
+        /// The rows of a Cypher statement, each column by its name and what it holds
+        /// (`json_encoder::graph::Holds`); None when one is of a type only Python writes.
+        #[staticmethod]
+        #[pyo3(signature = (open, template, lender, columns, read, *, exact, numbers, cut_at, list_limit, replicas, record))]
+        #[allow(clippy::too_many_arguments)]
+        fn of_cypher(
+            open: Vec<u8>,
+            template: Py<PyTemplate>,
+            lender: Py<PyLender>,
+            columns: Vec<(String, String)>,
+            read: Vec<(u32, Kind)>,
+            exact: bool,
+            numbers: &PyNumbers,
+            cut_at: Option<u64>,
+            list_limit: Option<usize>,
+            replicas: Vec<ReplicaParts>,
+            record: Option<Py<PyAny>>,
+        ) -> PyResult<Option<Self>> {
+            let held = |(name, holds): (String, String)| match Holds::named(&holds) {
+                Some(holds) => Ok((name, holds)),
+                None => Err(PyValueError::new_err(format!("a column holds no {holds:?}"))),
+            };
+            let columns = columns.into_iter().map(held).collect::<PyResult<Vec<_>>>()?;
+            let Some(field) = KeptField::of_graph(columns, exact, read, numbers.0.clone(), list_limit) else { return Ok(None) };
+            let encoder = Arc::new(Written { field: Arc::new(field), to_one: Arc::default() });
+            let replicas = self::replicas(replicas);
+            Ok(Some(Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, replicas, record, stats: None }))
+        }
+
         /// A root field read from a SQLite `file` (REQ-2444) with `sql`, whose values are `$1`,
         /// `$2` ... as `template` holds them; the rest as the constructor's.
         #[staticmethod]
@@ -912,6 +1037,31 @@ mod here {
         }
     }
 
+    /// The numbers one org's nodes and relationships are registered by (REQ-394), as Python has
+    /// read them.
+    #[pyclass(name = "Numbers", module = "provisa._encoders.http_graphql", frozen)]
+    pub struct PyNumbers(Arc<Numbers>);
+
+    #[pymethods]
+    impl PyNumbers {
+        #[new]
+        fn new() -> Self {
+            Self(Arc::default())
+        }
+
+        /// Holds each of `nodes`' and `edges`' numbers, by its identity.
+        fn learn(&self, nodes: HashMap<String, i64>, edges: HashMap<String, i64>) {
+            self.0.learn(nodes, edges);
+        }
+    }
+
+    /// The graph sessions that are empty, and the org schema a read's are kept in.
+    type SessionParts = (Py<PySessions>, String);
+
+    fn sessions(parts: Option<SessionParts>) -> Option<(Arc<crate::sessions::Sessions>, Box<str>)> {
+        parts.map(|(sessions, schema)| (sessions.get().0.clone(), schema.into()))
+    }
+
     /// The role's requests a second: the bucket it is counted in, and its limit.
     fn rated(rate: Option<(String, u32)>) -> Option<Rate> {
         rate.map(|(bucket, limit)| Rate { bucket: bucket.into(), limit })
@@ -933,6 +1083,11 @@ mod here {
             self.0.publish(&epochs.0);
         }
 
+        /// What decided the reads run on `source_ids` has changed: they are served no more.
+        fn end_sources(&self, source_ids: Vec<String>) {
+            self.0.end_sources(&source_ids);
+        }
+
         /// Whether the request of `headers` and `body` has a plan here that can be served.
         #[pyo3(signature = (path, headers, body, role))]
         fn holds(&self, path: &str, headers: Vec<(String, String)>, body: &[u8], role: Option<&str>) -> bool {
@@ -944,7 +1099,7 @@ mod here {
 
         /// `valid_until`: seconds since the epoch at which the plan is not served any more (a
         /// stored view's window opens, REQ-2066); None: never.
-        #[pyo3(signature = (adapter, path, headers, body, role, bound, fields, *, statement=None, epochs, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
+        #[pyo3(signature = (adapter, path, headers, body, role, bound, fields, *, statement=None, session=None, epochs, source_id, pool, valid_until, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep(
             &self,
@@ -957,6 +1112,7 @@ mod here {
             bound: Vec<String>,
             fields: Vec<Py<PyField>>,
             statement: Option<StatementParts>,
+            session: Option<SessionParts>,
             epochs: &PyEpochs,
             source_id: &str,
             pool: &str,
@@ -978,7 +1134,11 @@ mod here {
                     let field = field.get();
                     let run = match &field.runs {
                         Runner::Pg { lender, encoder } => Run::Pg {
-                            connections: Arc::new(Lends { lender: lender.clone_ref(py), returned: adapter.1.clone() }),
+                            connections: Arc::new(Lends {
+                                lender: lender.clone_ref(py),
+                                returned: adapter.1.clone(),
+                                cancels: adapter.3.clone(),
+                            }),
                             encoder: encoder.clone(),
                         },
                         Runner::Python { line, reader, list } => Run::Python {
@@ -1000,12 +1160,12 @@ mod here {
                 .collect::<PyResult<Vec<_>>>()?;
             let reads = match statement {
                 None => Reads::Fields(fields),
-                Some((columns, constants)) => {
+                Some((tail, constants, says_warnings)) => {
                     let (Some(read), true) = (fields.pop(), fields.is_empty()) else {
-                        return Err(PyValueError::new_err("a SQL read is one statement's"));
+                        return Err(PyValueError::new_err("a SQL or Cypher read is one statement's"));
                     };
                     let constants = constants.into_iter().map(|(name, text)| (name.into(), text.into())).collect();
-                    Reads::Statement(Box::new(Statement { read, columns: columns.into(), constants }))
+                    Reads::Statement(Box::new(Statement { read, tail: tail.into(), says_warnings, constants }))
                 }
             };
             let valid_until = valid_until
@@ -1021,6 +1181,7 @@ mod here {
                     rate: rated(rate),
                     recorder: recorder(py, queue, record)?,
                     tracer: tracer(adapter, trace),
+                    sessions: sessions(session),
                 },
                 bytes,
             };
@@ -1061,13 +1222,14 @@ mod here {
                 recorders: records.into_iter().map(|record| recorder(py, queue, record)).collect::<PyResult<_>>()?,
                 stats,
             });
-            let served = Served { reads, rate: rated(rate), recorder: recorder(py, queue, record)?, tracer: tracer(adapter, trace) };
+            let (recorder, tracer) = (recorder(py, queue, record)?, tracer(adapter, trace));
+            let served = Served { reads, rate: rated(rate), recorder, tracer, sessions: None };
             Ok(self.keep_answer((path, headers, body, role), epochs, role_limit_ms, served))
         }
 
-        /// Keeps a SQL read the response cache answers: from `answers`, encoded as `field` beside
-        /// the entry `entry`.
-        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, field, *, epochs, role_limit_ms, rate, record, queue, trace))]
+        /// Keeps a SQL or Cypher read the response cache answers: from `answers`, encoded as `field`
+        /// beside the entry `entry`, its parts written between the texts `around`.
+        #[pyo3(signature = (adapter, path, headers, body, role, answers, entry, field, *, around, session=None, epochs, role_limit_ms, rate, record, queue, trace))]
         #[allow(clippy::too_many_arguments)]
         fn keep_encoded(
             &self,
@@ -1080,6 +1242,8 @@ mod here {
             answers: &PyStore,
             entry: &str,
             field: &str,
+            around: Vec<Vec<u8>>,
+            session: Option<SessionParts>,
             epochs: &PyEpochs,
             role_limit_ms: Option<u64>,
             rate: Option<(String, u32)>,
@@ -1093,8 +1257,10 @@ mod here {
                 meta: format!("{entry}:meta").into(),
                 beside: format!("{entry}:enc").into(),
                 field: field.into(),
+                around: around.into_iter().map(Into::into).collect(),
             });
-            let served = Served { reads, rate: rated(rate), recorder: recorder(py, queue, record)?, tracer: tracer(adapter, trace) };
+            let (recorder, tracer) = (recorder(py, queue, record)?, tracer(adapter, trace));
+            let served = Served { reads, rate: rated(rate), recorder, tracer, sessions: sessions(session) };
             Ok(self.keep_answer((path, headers, body, role), epochs, role_limit_ms, served))
         }
 
@@ -1135,8 +1301,9 @@ mod here {
         }
     }
 
-    /// What follows a SQL read's rows, and the role's own values of the session variables it reads.
-    type StatementParts = (Vec<u8>, Vec<(String, String)>);
+    /// What follows a SQL or Cypher read's rows, the role's own values of the session variables it
+    /// reads, and whether its document says its warnings.
+    type StatementParts = (Vec<u8>, Vec<(String, String)>, bool);
 
     /// An answer's headers after its Date, each stretch of them as it is sent, or the name of the
     /// value that stands there.
@@ -1188,7 +1355,7 @@ mod here {
         home: Arc<str>,
         secured: Option<(Py<PyPrincipals>, Py<PyWatch>, u64)>,
         anonymous: Arc<str>,
-        answers: [Answers; 2],
+        answers: [Answers; 3],
         batch_rows: u64,
         dated: bool,
         access_log: bool,
@@ -1198,7 +1365,7 @@ mod here {
     #[pymethods]
     impl PyFront {
         #[new]
-        #[pyo3(signature = (orgs, *, home, secured, anonymous, graphql, sql, batch_rows, dated, access_log, rates))]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, graphql, sql, cypher, batch_rows, dated, access_log, rates))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
@@ -1207,6 +1374,7 @@ mod here {
             anonymous: &str,
             graphql: &PyAnswers,
             sql: &PyAnswers,
+            cypher: &PyAnswers,
             batch_rows: u64,
             dated: bool,
             access_log: bool,
@@ -1218,7 +1386,7 @@ mod here {
                 home,
                 secured,
                 anonymous,
-                answers: [graphql.0.clone(), sql.0.clone()],
+                answers: [graphql.0.clone(), sql.0.clone(), cypher.0.clone()],
                 batch_rows,
                 dated,
                 access_log,
@@ -1248,6 +1416,35 @@ mod here {
     type FailureParts<'py> =
         (usize, &'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>, Option<Py<PyAny>>);
 
+    /// What each driver of Python's tells of a statement of its source's that failed.
+    struct Tells;
+
+    impl Teller for Tells {
+        fn told(&self, failure: Untold) -> Option<String> {
+            Python::with_gil(|py| {
+                let error = match failure {
+                    Untold::Pg(failure) => {
+                        let (sqlstate, message, fields) = match failure {
+                            Failure::Server(e) => (Some(e.sqlstate), e.message.into(), e.fields),
+                            lost => (None, lost.to_string(), Vec::new()),
+                        };
+                        let fields: Vec<_> =
+                            fields.iter().map(|(code, text)| (*code, PyBytes::new(py, text.as_bytes()))).collect();
+                        let driver = py.import("provisa.executor.drivers.postgresql")?;
+                        driver.call_method1("failed_statement", (sqlstate.as_deref(), message, fields))?
+                    }
+                    Untold::File(failure) => {
+                        let driver = py.import("provisa.executor.drivers.sqlite_file")?;
+                        driver.call_method1("failed_file_statement", (failure.said,))?
+                    }
+                };
+                error.str()?.extract()
+            })
+            .map_err(|e: PyErr| Python::with_gil(|py| e.write_unraisable(py, None)))
+            .ok()
+        }
+    }
+
     /// One worker's adapter.
     #[pyclass(name = "Adapter", module = "provisa._encoders.http_graphql", frozen)]
     pub struct PyAdapter(pub Arc<Adapter>, Arc<Returned>, Arc<Traces>, Arc<Cancels>);
@@ -1256,7 +1453,7 @@ mod here {
     impl PyAdapter {
         #[new]
         fn new(secret: &str) -> Self {
-            Self(Arc::new(Adapter::new(secret)), Arc::default(), Arc::default(), Arc::default())
+            Self(Arc::new(Adapter::new(secret, Arc::new(Tells))), Arc::default(), Arc::default(), Arc::default())
         }
 
         #[pyo3(signature = (front))]
@@ -1309,13 +1506,15 @@ mod here {
                     let fields = e.fields.iter().map(|(code, text)| (*code, PyBytes::new(py, text.as_bytes()))).collect();
                     (field, "server", e.sqlstate.into(), e.message.into(), fields, None)
                 }
-                Failure::Deadline | Failure::ClientGone => (field, "deadline", String::new(), said, Vec::new(), None),
+                Failure::Deadline => (field, "deadline", String::new(), said, Vec::new(), None),
+                Failure::ClientGone => (field, "left", String::new(), said, Vec::new(), None),
                 Failure::Lost(_) | Failure::NoConnection => (field, "lost", String::new(), said, Vec::new(), None),
             }))
         }
 
         /// The deadlines of the runs of Python's whose clients left, for Python to end: waiting at
-        /// most `timeout_s` for one, or for a run to tell (`take_untaken`).
+        /// most `timeout_s` for one, for a run to tell (`take_untaken`), or for a connection to
+        /// open (`take_openings`).
         fn take_cancelled(&self, py: Python<'_>, timeout_s: f64) -> PyResult<Vec<Py<PyAny>>> {
             let timeout = seconds("timeout_s", timeout_s)?;
             let cancels = self.3.clone();
@@ -1329,6 +1528,11 @@ mod here {
             self.3.take_untaken().into_iter().map(|(job, wait_s)| (PyJob(Mutex::new(Some(job))), wait_s)).collect()
         }
 
+        /// Each connection a read waits for, that psycopg's pool is to open.
+        fn take_openings(&self) -> Vec<PyOpening> {
+            self.3.take_openings()
+        }
+
         /// The connections to give back to psycopg's pool, waiting at most `timeout_s` for one.
         fn take_returned(&self, py: Python<'_>, timeout_s: f64) -> PyResult<Vec<Py<PyAny>>> {
             let timeout = seconds("timeout_s", timeout_s)?;
@@ -1338,6 +1542,11 @@ mod here {
         fn take_log(&self) -> Vec<(String, u16, &'static str, u16)> {
             let lines = self.0.take_log().into_iter();
             lines.map(|line| (line.client.ip().to_string(), line.client.port(), line.path, line.status)).collect()
+        }
+
+        /// How many requests were Python's since the last call, by why.
+        fn take_passes(&self) -> Vec<(&'static str, u64)> {
+            self.0.take_passes()
         }
 
         fn take_cut(&self) -> Vec<(String, String)> {
@@ -1583,11 +1792,14 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
     let m = PyModule::new(py, name)?;
     m.add_class::<PyAdapter>()?;
     m.add_class::<PyRates>()?;
+    m.add_class::<PySessions>()?;
     #[cfg(unix)]
     {
         m.add_class::<here::PyField>()?;
         m.add_class::<here::PyLine>()?;
+        m.add_class::<here::PyNumbers>()?;
         m.add_class::<here::PyJob>()?;
+        m.add_class::<here::PyOpening>()?;
         m.add_class::<here::PyOrg>()?;
         m.add_class::<here::PyFront>()?;
         m.add_class::<here::PyAnswers>()?;

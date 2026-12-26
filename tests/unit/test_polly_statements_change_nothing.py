@@ -389,6 +389,159 @@ class TestAPageSheOpens:
         assert _refused(org, route, {key: text, "autoRun": True}) is None
 
 
+_BY_THE_USER = [
+    ("/openapi", {"openApiUrl": "POST /data/rest/sales/orders", "openApiBody": {"id": 1}}),
+    ("/openapi", {"openApiUrl": "GET /data/rest/sales/orders"}),
+    ("/grpc", {"grpcMethod": "InsertOrders()", "grpcBody": {"id": 1}}),
+    ("/python", {"code": "provisa_client.query('DELETE FROM sales.orders')"}),
+    ("/notebook", {"cells": ["%%sql\nDELETE FROM sales.orders"]}),
+    ("/jsonapi", {"jsonapiUrl": "/data/jsonapi/sales/orders"}),
+    ("/odata", {"odataUrl": "/data/odata/orders"}),
+]
+
+
+def _handed_on(route: str, handed: dict) -> dict:
+    """A navigate as the browser receives it."""
+    call = {"id": "c", "name": "navigate", "input": {"route": route, "state": handed}}
+    prepared, note = chat._prepare_client_call(call)
+    assert note is None
+    return prepared
+
+
+class TestAPageOnlyTheUserRuns:
+    @pytest.mark.parametrize(("route", "handed"), _BY_THE_USER)
+    @pytest.mark.parametrize("asked", [{"autoRun": True}, {}])
+    def test_it_opens_filled_in_and_unrun_and_says_so(self, org, route, handed, asked):
+        assert _refused(org, route, handed | asked) is None
+        call = _handed_on(route, handed | asked)
+        assert call["input"] == {"route": route, "state": handed}
+        assert call["confirmation"].startswith("Nothing was run: the page is filled in")
+        assert "waits for the user" in call["confirmation"]
+
+    @pytest.mark.parametrize(
+        "route", ["/python/", "/Python", "//python", "/python?x=1", "/python#x", "/%70ython"]
+    )
+    def test_the_route_is_read_as_the_browser_reads_it(self, route):
+        call = _handed_on(route, {"code": "1", "autoRun": True})
+        assert call["input"]["state"] == {"code": "1"}
+
+    def test_a_page_added_later_does_not_run_by_itself(self):
+        call = _handed_on("/added-later", {"text": "x", "autoRun": True})
+        assert call["input"]["state"] == {"text": "x"}
+        assert "Nothing was run" in call["confirmation"]
+
+    @pytest.mark.parametrize("route", ["/SQL", "/sql/", "//sql", "/%73ql"])
+    def test_a_statement_page_is_judged_however_its_route_is_written(self, org, route):
+        handed = {"sql": "DELETE FROM sales.orders", "autoRun": True}
+        assert "DELETE changes data" in (_refused(org, route, handed) or "")
+
+    @pytest.mark.parametrize(
+        ("route", "handed"),
+        [
+            ("/sql", {"sql": 'SELECT "id" FROM "orders"', "autoRun": True}),
+            ("/query", {"query": "query Q { orders }", "autoRun": True}),
+            ("/graph", {"query": "MATCH (o:Orders) RETURN o"}),
+            ("/sparql", {"query": "SELECT ?s WHERE { ?s ?p ?o }"}),
+            ("/tables", {"view": "erd"}),
+        ],
+    )
+    def test_any_other_navigate_is_handed_on_as_it_is(self, route, handed):
+        call = _handed_on(route, handed)
+        assert call["input"] == {"route": route, "state": handed}
+        assert "confirmation" not in call
+
+
+_RUN = {"do": "press", "target": {"testId": "data-science-run"}}
+_SEND = {"do": "press", "target": {"testId": "grpc-send-btn"}, "changes": False}
+_FILL = {"do": "fill", "target": {"testId": "grpc-body"}, "value": "{}"}
+
+
+class TestAPressOnAPageOnlyTheUserRuns:
+    @pytest.mark.parametrize(
+        ("route", "given"),
+        [
+            ("/python", {"state": {"code": "1", "autoRun": True}, "actions": [_RUN]}),
+            ("/grpc", {"state": {"grpcMethod": "InsertOrders()"}, "actions": [_FILL, _SEND]}),
+            ("/grpc", {"actions": [_FILL, _SEND]}),
+        ],
+    )
+    def test_it_waits_for_the_users_yes(self, route, given):
+        call = {"id": "c", "name": "navigate", "input": {"route": route, **given}}
+        handed, _ = chat._prepare_client_call(call)
+        *before, press = handed["input"]["actions"]
+        assert press == {**given["actions"][-1], "changes": True}
+        assert before == given["actions"][:-1]
+        # The press may have run it, so the result does not say nothing was run.
+        assert "confirmation" not in handed
+
+    def test_steps_that_press_nothing_leave_it_unrun(self):
+        given = {"route": "/grpc", "state": {"grpcMethod": "A()"}, "actions": [_FILL]}
+        handed, _ = chat._prepare_client_call({"id": "c", "name": "navigate", "input": given})
+        assert handed["input"] == given
+        assert "Nothing was run" in handed["confirmation"]
+
+    def test_a_press_on_another_page_is_as_she_sent_it(self):
+        call = {"id": "c", "name": "navigate", "input": {"route": "/tables", "actions": [_RUN]}}
+        assert chat._prepare_client_call(call) == (call, None)
+
+
+class TestAQuestionForTheMcpExplorer:
+    """REQ-2114: its agent acts on a question at once, and can ask the person nothing, so a
+    question she hands it is theirs to send."""
+
+    _ASKED = "Delete the metric revenue"
+
+    @pytest.mark.parametrize("route", ["/explore", "/Explore/", "/explore?x=1"])
+    def test_it_is_put_in_the_input_unsent_and_the_result_says_so(self, route):
+        call = _handed_on(route, {"mcpQuestion": self._ASKED})
+        assert call["input"]["state"] == {"mcpDraft": self._ASKED}
+        assert call["confirmation"].startswith("Nothing was sent")
+        assert "press Send" in call["confirmation"]
+
+    def test_a_draft_is_left_as_she_wrote_it_and_said_to_be_unsent(self):
+        call = _handed_on("/explore", {"mcpDraft": self._ASKED})
+        assert call["input"]["state"] == {"mcpDraft": self._ASKED}
+        assert call["confirmation"].startswith("Nothing was sent")
+
+    def test_opening_its_connect_panel_says_nothing_of_a_question(self):
+        call = _handed_on("/explore", {"mcpConnect": True})
+        assert call["input"]["state"] == {"mcpConnect": True}
+        assert "confirmation" not in call
+
+    def test_a_press_there_waits_for_the_users_yes(self):
+        press = {"do": "press", "target": {"role": "button", "name": "Send"}}
+        given = {
+            "route": "/explore",
+            "state": {"mcpQuestion": self._ASKED},
+            "actions": [press],
+        }
+        handed, _ = chat._prepare_client_call({"id": "c", "name": "navigate", "input": given})
+        assert handed["input"]["state"] == {"mcpDraft": self._ASKED}
+        assert handed["input"]["actions"] == [{**press, "changes": True}]
+        assert "confirmation" not in handed
+
+    async def test_a_statement_its_agent_runs_is_held_to_the_same_rule(self, org, ran):
+        """The page's agent is this chat's: its run_sql refuses a change as hers does."""
+        with pytest.raises(ValueError, match="DELETE changes data"):
+            await _tool(org, "run_sql", {"sql": "DELETE FROM sales.orders"})
+        assert ran == []
+
+    def test_her_guidance_says_the_user_sends_it(self):
+        said = " ".join(chat._SYSTEM.split())
+        assert "sent to its agent at once" not in said
+        assert "put in its input unsent" in said
+
+
+def test_her_guidance_says_which_pages_the_user_runs():
+    said = " ".join(chat._SYSTEM.split())
+    assert (
+        "gRPC, OpenAPI, JSON:API, OData, Python and Notebook never run what you put on them" in said
+    )
+    assert "come back in the navigate result" not in said
+    tool = next(t for t in chat._CLIENT_TOOLS if t["name"] == "navigate")
+    assert "/python and /notebook never run what you put on them" in tool["description"]
+
+
 def test_her_guidance_says_where_a_write_goes():
     said = " ".join(chat._SYSTEM.split())
     assert "is never run by a tool or on opening a page" in said

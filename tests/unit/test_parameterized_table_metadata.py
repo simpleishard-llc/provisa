@@ -24,6 +24,7 @@ import pytest
 
 from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.core import schema_org
+from provisa.core.derived_tags import parameterized_tag
 from provisa.core.parameters import (
     ParameterFact,
     RequiresParameters,
@@ -401,12 +402,15 @@ def test_the_views_and_the_one_place_agree_on_every_table(live):
 def test_the_pg_catalog_comment_states_the_limits_as_every_catalog_does(live):
     comments = dict(_rows(live, "SELECT id, comment FROM table_details"))
     for table_id, columns in _COLUMNS.items():
-        assert comments[table_id] == describe_limits(_DESCRIPTIONS.get(table_id), columns)
-    assert comments[ORDER_BY_ID] == f"One order {_ORDER_LIMITS}"
+        stated = describe_limits(_DESCRIPTIONS.get(table_id), columns)
+        # REQ-1443: the tag of a table that requires a parameter follows, as every tag does.
+        tag = parameterized_tag(columns)
+        assert comments[table_id] == (stated if tag is None else f"{stated} [{tag}]")
+    assert comments[ORDER_BY_ID] == f"One order {_ORDER_LIMITS} [parameterized]"
     assert comments[ORDERS] == "The orders"
     assert comments[EVENTS] == (
         "Requires parameters: tenant (text, real column). "
-        "Gives no row count, profile or sample without them."
+        "Gives no row count, profile or sample without them. [parameterized]"
     )
 
 

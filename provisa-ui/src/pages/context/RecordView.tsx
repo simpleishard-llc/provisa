@@ -12,13 +12,14 @@
 // source records matched to it with what matched each, its lineage from those rows through the hub
 // to each adopting domain's golden record, the records of other entities it is connected to, and,
 // closed until asked for, the hub row's own fields. Every search for a record opens this one view:
-// the entity panel's Records tab and the Map tab.
+// the entity panel's Records tab. (Amended 2026-12-24) The golden record and the
+// source records are each a table, which scrolls inside its section and cuts no text.
 
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useNavigate } from "react-router-dom";
-import { Alert, List, Loader, Paper, Stack, Text } from "@mantine/core";
+import { Alert, Group, List, Loader, Table, Text } from "@mantine/core";
 import type { HubGraph, HubRow } from "../../api/entityInstances";
 import type {
   ColumnPlace,
@@ -29,11 +30,23 @@ import type {
 } from "../../api/entityRecord";
 import { EntityLink } from "../../components/EntityLink";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
+import { RowToggle } from "../../components/collapsible/RowToggle";
 import { DetailFields, type DetailField } from "../../components/detail/DetailFields";
 import { EntityInstanceGraph } from "../../components/entities/EntityInstanceGraph";
 import { rowId } from "../../components/entities/instanceGraph";
 import { recordLineage } from "../../components/entities/recordLineage";
+import { BreakableName } from "../../components/list/BreakableName";
+import { LIST_CUT_MIN_CHARS } from "../../components/list/listCellLimits";
+import {
+  ListDetail,
+  ListExpandRow,
+  ListHead,
+  ListPager,
+  ListRow,
+  ListTable,
+} from "../../components/list/ListTable";
 import { PanelBody, PanelSection } from "../../components/list/PanelBody";
+import { useListPage } from "../../components/list/useListSortGroup";
 import { ProvisaGraph } from "../../components/provisa-graph/ProvisaGraph";
 import { useAuth } from "../../context/AuthContext";
 import { entityLink } from "../../lib/entityHref";
@@ -56,10 +69,30 @@ function Places({ places }: { places: ColumnPlace[] }) {
     <span key={`${p.table_id}.${p.column_name}`}>
       {i > 0 && ", "}
       <EntityLink kind="column" id={p.column_name} table={p.table_id}>
-        {servedColumn(p)}
+        <BreakableName name={servedColumn(p)} />
       </EntityLink>
     </span>
   ));
+}
+
+/** The narrowest either table is drawn: in a panel narrower than this it scrolls sideways. */
+const TABLE_MIN_WIDTH = 480;
+
+/** A cell shown whole, on as many lines as its column needs, but never one word to a line. The list
+ * cuts a cell that holds plain text alone, which this is not. */
+function Lines({ children }: { children: ReactNode }) {
+  return <div style={{ minWidth: "var(--list-cut-min)" }}>{children}</div>;
+}
+
+/** A value shown whole. A long one may break anywhere, so one with no space in it does not hold its
+ * column wide; a short one keeps its words. */
+function Whole({ text }: { text: string }) {
+  if (text.length <= LIST_CUT_MIN_CHARS) return <div>{text}</div>;
+  return (
+    <Lines>
+      <span style={{ overflowWrap: "anywhere" }}>{text}</span>
+    </Lines>
+  );
 }
 
 /** What a golden value is called: an identifier's kind, an attribute's name, else what it is. */
@@ -78,20 +111,13 @@ function GoldenRecord({
   // The golden columns in order, each with every value kept in it (a record's aliases).
   const byColumn = new Map<string, GoldenValue[]>();
   for (const v of golden.values) byColumn.set(v.column, [...(byColumn.get(v.column) ?? []), v]);
-  const fields = [...byColumn].map(([column, values]): DetailField => ({
-    label: goldenLabel(t, values[0]),
-    testId: `entity-record-golden-${column}`,
-    value: values.map((v) => (
-      <div key={v.value}>
-        {v.value}
-        <Text fz="xs" c="dimmed">
-          <Places places={v.sources} />
-          {v.sources.length > 0 && v.reason !== null && " · "}
-          {v.reason !== null && ruleText(t, v.reason)}
-        </Text>
-      </div>
-    )),
-  }));
+  // REQ-2367: a line per kept value, drawn a page at a time.
+  const lines = [...byColumn.values()].flatMap((values) =>
+    values.map((v, i) => ({ v, leads: i === 0 })),
+  );
+  const page = useListPage(lines, "entity-record-golden", {
+    of: `${record.entity}.${record.hub_key}`,
+  });
   return (
     <PanelSection
       title={t("entityRecord.golden")}
@@ -103,7 +129,49 @@ function GoldenRecord({
           {t(golden.name_withheld ? "entityRecord.nameWithheld" : "entityRecord.noName")}
         </Text>
       )}
-      <DetailFields fields={fields} />
+      {golden.values.length > 0 && (
+        <div>
+          <div className="card-table-scroll">
+            <ListTable testId="entity-record-golden-table" minWidth={TABLE_MIN_WIDTH}>
+              <ListHead
+                columns={[
+                  t("entityRecord.value.attribute"),
+                  t("entityRecord.keptValue"),
+                  t("entityRecord.source"),
+                  t("entityRecord.whyKept"),
+                ]}
+              />
+              <Table.Tbody>
+                {page.rows.map(({ v, leads }, at) => (
+                  <ListRow
+                    key={`${v.column}.${v.value}`}
+                    testId={`entity-record-golden-${v.column}`}
+                  >
+                    {/* An attribute with several kept values names itself on its first line, and
+                        on the first line of a page it runs on to. */}
+                    <Table.Td>{(leads || at === 0) && <Whole text={goldenLabel(t, v)} />}</Table.Td>
+                    {/* A long value asks for no more width than the list's cap, and wraps in it. */}
+                    <Table.Td className="list-capped">
+                      <Whole text={v.value} />
+                    </Table.Td>
+                    <Table.Td>
+                      <Lines>
+                        <Places places={v.sources} />
+                      </Lines>
+                    </Table.Td>
+                    <Table.Td>
+                      <Lines>
+                        {v.reason === null ? t("detailFields.empty") : ruleText(t, v.reason)}
+                      </Lines>
+                    </Table.Td>
+                  </ListRow>
+                ))}
+              </Table.Tbody>
+            </ListTable>
+          </div>
+          <ListPager state={page.state} />
+        </div>
+      )}
       {golden.views.length > 0 && (
         <Text fz="sm" data-testid="entity-record-adopted">
           {t("entityRecord.adoptedIn")}{" "}
@@ -159,9 +227,8 @@ function Evidence({ evidence }: { evidence: MatchEvidence }) {
       {reference !== null && (
         <Text fz="xs" c="dimmed" data-testid="entity-record-reference">
           {t("entityRecord.reference", {
-            golden: reference.golden_id,
-            system: reference.system,
-            key: reference.key_text,
+            master: reference.master_id,
+            keys: reference.keys,
           })}{" "}
           <EntityLink kind="table" id={reference.table_id}>
             {servedTable(reference)}
@@ -172,47 +239,101 @@ function Evidence({ evidence }: { evidence: MatchEvidence }) {
   );
 }
 
-function SourceRecord({ row }: { row: SourceRow }) {
+/** One source record's line, and under it, once opened, the record's own values. */
+function SourceRecord({ row, only }: { row: SourceRow; only: boolean }) {
   const { t } = useTranslation();
-  const keyed = new Set((row.key ?? []).map((k) => k.column_name));
-  const fields: DetailField[] = [
-    {
-      label: t("entityRecord.system"),
-      value: (
-        <EntityLink kind="source" id={row.source_id}>
-          {row.source_id}
-        </EntityLink>
-      ),
-    },
-    {
-      label: t("entityRecord.table"),
-      value: (
-        <EntityLink kind="table" id={row.table_id}>
-          {servedTable(row)}
-        </EntityLink>
-      ),
-    },
-    {
-      label: t("entityRecord.key"),
-      testId: "entity-record-source-key",
-      value:
-        row.key === null
-          ? t("entityRecord.keyUnavailable")
-          : row.key.map((k) => `${servedColumnName(k)} ${k.value}`).join(", "),
-    },
-    ...row.values
-      .filter((v) => !keyed.has(v.column_name))
-      .map((v) => ({ label: servedColumnName(v), value: v.value })),
-    {
-      label: t("entityRecord.matchedBy"),
-      testId: "entity-record-source-match",
-      value: <Evidence evidence={row.evidence} />,
-    },
-  ];
+  const [open, setOpen] = useState(only);
+  const key =
+    row.key === null
+      ? t("entityRecord.keyUnavailable")
+      : row.key.map((k) => `${servedColumnName(k)} ${k.value}`).join(", ");
+  const toggle = () => setOpen((was) => !was);
   return (
-    <Paper withBorder p="xs" data-testid={`entity-record-source-${row.row}`}>
-      <DetailFields fields={fields} />
-    </Paper>
+    <>
+      <ListRow testId={`entity-record-source-${row.row}`} onClick={toggle}>
+        <Table.Td>
+          <Group gap={4} wrap="nowrap">
+            {/* The chevron's press is its own, not the line's too. */}
+            <span role="presentation" onClick={(e) => e.stopPropagation()}>
+              <RowToggle
+                open={open}
+                label={t("entityRecord.valuesOf", { table: servedTable(row), key })}
+                onToggle={toggle}
+                testId={`entity-record-source-toggle-${row.row}`}
+              />
+            </span>
+            <div>
+              <EntityLink kind="source" id={row.source_id}>
+                {row.source_id}
+              </EntityLink>
+            </div>
+          </Group>
+        </Table.Td>
+        <Table.Td>
+          <Lines>
+            <EntityLink kind="table" id={row.table_id}>
+              <BreakableName name={servedTable(row)} />
+            </EntityLink>
+          </Lines>
+        </Table.Td>
+        <Table.Td data-testid="entity-record-source-key">
+          <Whole text={key} />
+        </Table.Td>
+        <Table.Td data-testid="entity-record-source-match">
+          <Lines>
+            <Evidence evidence={row.evidence} />
+          </Lines>
+        </Table.Td>
+      </ListRow>
+      {open && (
+        <ListExpandRow colSpan={4} contained testId={`entity-record-source-values-${row.row}`}>
+          <ListDetail>
+            <DetailFields
+              fields={row.values.map((v) => ({ label: servedColumnName(v), value: v.value }))}
+            />
+          </ListDetail>
+        </ListExpandRow>
+      )}
+    </>
+  );
+}
+
+function SourceRecords({ record }: { record: EntityRecord }) {
+  const { t } = useTranslation();
+  const { sources } = record;
+  // REQ-2367: a record matched from many source records draws one page of them.
+  const page = useListPage(sources, "entity-record-sources", {
+    of: `${record.entity}.${record.hub_key}`,
+  });
+  return (
+    <PanelSection title={t("entityRecord.sources")} data-testid="entity-record-sources">
+      {sources.length === 0 ? (
+        <Text fz="sm" c="dimmed">
+          {t("entityRecord.noSources")}
+        </Text>
+      ) : (
+        <div>
+          <div className="card-table-scroll">
+            <ListTable testId="entity-record-sources-table" minWidth={TABLE_MIN_WIDTH}>
+              <ListHead
+                columns={[
+                  t("entityRecord.system"),
+                  t("entityRecord.table"),
+                  t("entityRecord.key"),
+                  t("entityRecord.matchedBy"),
+                ]}
+              />
+              <Table.Tbody>
+                {page.rows.map((r) => (
+                  <SourceRecord key={r.row} row={r} only={sources.length === 1} />
+                ))}
+              </Table.Tbody>
+            </ListTable>
+          </div>
+          <ListPager state={page.state} />
+        </div>
+      )}
+    </PanelSection>
   );
 }
 
@@ -348,19 +469,7 @@ export function RecordView({
   return (
     <PanelBody data-testid="entity-record">
       <GoldenRecord record={record} onAdopted={reload} />
-      <PanelSection title={t("entityRecord.sources")} data-testid="entity-record-sources">
-        {record.sources.length === 0 ? (
-          <Text fz="sm" c="dimmed">
-            {t("entityRecord.noSources")}
-          </Text>
-        ) : (
-          <Stack gap="xs">
-            {record.sources.map((r) => (
-              <SourceRecord key={r.row} row={r} />
-            ))}
-          </Stack>
-        )}
-      </PanelSection>
+      <SourceRecords record={record} />
       <Lineage record={record} />
       <PanelSection title={t("entityRecord.related")} data-testid="entity-record-related">
         {related}

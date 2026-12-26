@@ -27,6 +27,7 @@ from provisa.api.mcp.polly_person import person_of, profile
 from provisa.api.mcp.prompt_guide import CUT, Guide, about
 from provisa.core.db import STANDARD_ROLE_RIGHTS
 from provisa.security.rights import Capability
+from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
 from tests.polly_people import standard_role
 from tests.role_state import RoleState
 from tests.system_commands import grant_system_commands
@@ -260,7 +261,9 @@ async def test_the_prompt_names_no_tool_or_action_the_person_is_not_given(
     assert ("REGISTERING TABLES:" in prompt) is (role == "org_admin")
     assert ("Manage the glossary with" in prompt) is (role != "viewer")
     # What everyone does stays.
-    assert "THE QUERY SURFACES:" in prompt and "THE PAGE-FIRST RULE:" in prompt
+    assert "THE PAGE-FIRST RULE:" in prompt
+    # REQ-2469: the Explore pages are told of to who may open them.
+    assert ("THE QUERY SURFACES:" in prompt) is ("query_development" in rights)
 
 
 @pytest.mark.parametrize("right", sorted(c.value for c in Capability))
@@ -484,4 +487,5 @@ async def test_what_a_page_says_of_an_action_goes_with_the_right_to_it(monkeypat
         for words, roles in action.items():
             assert (words in prompt) is (role in roles), (role, words)
         for route in polly_pages.PAGES:
-            assert f"\n- {route}: " in prompt
+            closed = role == "viewer" and route in polly_pages.EXPLORE_PAGES  # REQ-2469
+            assert (f"\n- {route}: " in prompt) is not closed, (role, route)

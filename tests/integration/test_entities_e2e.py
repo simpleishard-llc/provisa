@@ -39,6 +39,7 @@ import bcrypt
 import pytest
 import sqlalchemy as sa
 
+from provisa.entities.served import GOLDEN, stored_name
 from tests.integration.worker_boot_harness import WorkerBoot
 
 pytestmark = [pytest.mark.integration]
@@ -302,13 +303,28 @@ def test_each_domains_link_table_maps_its_row_to_that_key_with_score_one(party):
 
 def test_a_query_reaches_both_sources_through_the_hub_with_no_registered_relationship(party):
     # The server registers its own ontology edges; the scenario's claim is about its tables.
-    registered = [
+    listed = [
         r
-        for r in _admin_graphql(party, "{ relationships { id sourceTableName targetTableName } }")[
-            "relationships"
-        ]
+        for r in _admin_graphql(
+            party, "{ relationships { id sourceTableName targetTableName generated } }"
+        )["relationships"]
         if {r["sourceTableName"], r["targetTableName"]} & {"customers", "accounts"}
     ]
+    # The entity's own relationships are listed as generated: each source to the hub and back,
+    # and (REQ-2281, amended 2026-12-25, THE GOLDEN RECORD IS SERVED) each source to the
+    # entity's served golden record and back.
+    golden = stored_name(GOLDEN, "party")
+    assert {r["id"] for r in listed if r["generated"]} == {
+        "entity:party:customers",
+        "entity-source:party:crm:customers",
+        "entity:party:accounts",
+        "entity-source:party:billing:accounts",
+        f"entity-golden:party:{golden}:crm:customers",
+        f"entity-golden-source:party:{golden}:crm:customers",
+        f"entity-golden:party:{golden}:billing:accounts",
+        f"entity-golden-source:party:{golden}:billing:accounts",
+    }, listed
+    registered = [r for r in listed if not r["generated"]]
     assert registered == [], registered
     rows = _sql(
         party,

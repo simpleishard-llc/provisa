@@ -23,7 +23,9 @@ every read that references it is refused by name (``model.json_column_drift``), 
 and metric that reads it. A check never records over a recorded type: a finding holds until the
 table is registered or saved again, whose own build reads the column.
 
-The check is detached: no build or startup waits on a source. A source that does not answer says
+The check is detached: no build or startup waits on a source. It starts once a build's
+after-answer pass has run, and one runtime runs one check at a time: builds published while it
+runs are followed by one more check, not one each. A source that does not answer says
 nothing of its columns, and what was last found of them stands."""
 
 # Requirements: REQ-2320
@@ -32,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, NamedTuple
@@ -102,7 +105,21 @@ async def _found_of(
     held: Drifts,
     recorded: Mapping[ColumnKey, Listed],
 ) -> Found:
-    """:func:`found` of one source's ``tables``."""
+    """:func:`found` of one source's ``tables``, listed one after another through one attach of
+    it: a check follows every save, and an engine instance opened for each of a large source's
+    tables took every core from the requests beside it."""
+    from provisa.federation.listing_attach import one_attach
+
+    async with one_attach():
+        return await _found_through(tables, listing, held, recorded)
+
+
+async def _found_through(
+    tables: list[Mapping[str, Any]],
+    listing: Lister,
+    held: Drifts,
+    recorded: Mapping[ColumnKey, Listed],
+) -> Found:
     from provisa.api.admin.introspect import SourceNotListable
 
     out = Found({}, {})
@@ -233,12 +250,40 @@ async def _check_logged(state: Any) -> None:
         log.exception("the columns' types could not be checked against their sources")
 
 
+_guard = threading.Lock()
+#: The runtimes whose columns are being checked (by identity; the check holds the runtime), each
+#: with whether another check was asked for since the running one began.
+_checking: dict[int, bool] = {}
+
+
+async def _check_one_at_a_time(state: Any) -> None:
+    """Check the bound runtime, or have the check it is running run once more after."""
+    runtime = state._active_runtime()
+    with _guard:
+        if id(runtime) in _checking:
+            _checking[id(runtime)] = True
+            return
+        _checking[id(runtime)] = False
+    try:
+        while True:
+            await _check_logged(state)
+            with _guard:
+                if not _checking[id(runtime)]:
+                    del _checking[id(runtime)]
+                    return
+                _checking[id(runtime)] = False
+    except BaseException:
+        with _guard:
+            del _checking[id(runtime)]
+        raise
+
+
 def start(state: Any) -> None:
     """Check the bound runtime's columns after a build of its model, detached: no one waits."""
     from provisa.core.connection_loop import spawn_background
 
     if _asked(state):
-        spawn_background(_check_logged(state), name="column-drift")
+        spawn_background(_check_one_at_a_time(state), name="column-drift")
 
 
 async def check_every_runtime() -> None:
@@ -258,7 +303,7 @@ async def check_every_runtime() -> None:
         org = set_current_org(runtime.org_id)
         env = set_current_env(None if runtime.env == PROD else runtime.env)
         try:
-            await _check_logged(state)
+            await _check_one_at_a_time(state)
         finally:
             reset_current_env(env)
             reset_current_org(org)

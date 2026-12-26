@@ -20,6 +20,7 @@
     "scope_rls_rule": "行規則",
     "scope_role": "角色",
     "scope_metric": "指標",
+    "scope_agent": "代理",
     "scope_document": "文件",
     "scope_section": "文件章節",
     "idLabel": "標籤 ID",
@@ -64,13 +65,14 @@
     "derivedTag": "衍生",
     "derivedTagHelp": "由每個物件本身的註冊衍生，從不手動指派",
     "purposeTitle": "標籤的用途",
-    "purposeBody": "標籤是組織範圍內具固定含義的標記，可套用於數據來源、資料表、欄位、關係或命令。標籤會改變行為：technical 會將欄位排除於數據產品匯出之外，entity 會將欄位的值作為檢索詞彙，deprecated 會提示使用者遷移。",
+    "purposeBody": "標籤是組織範圍內具固定含義的標記，可套用於數據來源、域、資料表、欄位、關係或命令。標籤會改變行為：technical 會將欄位排除於數據產品匯出之外，entity 會將欄位的值作為檢索詞彙，deprecated 會提示使用者遷移。",
     "purposeAdd": "適用於多種物件類型的標籤仍是同一個標籤，因此在任何一個限定範圍的清單中編輯它，所有清單都會同步變更。",
     "purposeAria": "關於標籤",
     "outsideTitle": "允許的網域以外的指派",
     "outsideBody": "儲存後保留了這些指派。請從不再適用的物件上移除此標籤。",
     "outsideItem": "{{kind}} {{name}}，位於 {{domains}}",
     "templateSection": "範本",
-    "noMatch": "沒有符合篩選條件的標籤"
+    "noMatch": "沒有符合篩選條件的標籤",
+    "scope_domain": "域"
   }
 }

@@ -50,6 +50,7 @@ from provisa.core.env_classes import IDENTITY_ONLY, SEEDED_AT_CREATION
 from provisa.core.env_conflicts import Conflict
 from provisa.core.env_copy import TableDelta, _copy_settings
 from provisa.core.env_deploy import (
+    AgentChangeRight,
     PROJECTED,
     DeployDelta,
     _domain_id_of,
@@ -134,11 +135,22 @@ async def plan_merge(
     *,
     removals: bool = False,
     selection: list[str] | None = None,
+    agent_right: AgentChangeRight | None = None,
 ) -> MergeReport:
     """What :func:`merge_model` would do, without doing any of it. Validation runs in full, so a
-    plan that returns is a plan that can be applied."""
+    plan that returns is a plan that can be applied. ``agent_right``, when given, is told every
+    agent the merge would change in the target (REQ-2465)."""
     async with db.acquire() as conn:
-        return await _merge(conn, org_id, source_env, target_env, removals, selection, apply=False)
+        return await _merge(
+            conn,
+            org_id,
+            source_env,
+            target_env,
+            removals,
+            selection,
+            apply=False,
+            agent_right=agent_right,
+        )
 
 
 async def merge_model(
@@ -149,10 +161,21 @@ async def merge_model(
     *,
     removals: bool = False,
     selection: list[str] | None = None,
+    agent_right: AgentChangeRight | None = None,
 ) -> MergeReport:
-    """Merge ``source_env``'s model into ``target_env``. One transaction: whole or not at all."""
+    """Merge ``source_env``'s model into ``target_env``. One transaction: whole or not at all.
+    ``agent_right`` is asked for every agent the merge changes in the target (REQ-2465)."""
     async with db.acquire() as conn, conn.transaction():
-        return await _merge(conn, org_id, source_env, target_env, removals, selection, apply=True)
+        return await _merge(
+            conn,
+            org_id,
+            source_env,
+            target_env,
+            removals,
+            selection,
+            apply=True,
+            agent_right=agent_right,
+        )
 
 
 async def _merge(
@@ -164,6 +187,7 @@ async def _merge(
     selection: list[str] | None,
     *,
     apply: bool,
+    agent_right: AgentChangeRight | None = None,
 ) -> MergeReport:
     src_schema = org_schema(org_id, source_env)
     dst_schema = org_schema(org_id, target_env)
@@ -198,6 +222,7 @@ async def _merge(
         False,
         _base(org_id, source_env, target_env),
         apply=apply,
+        agent_right=agent_right,
     )
     # The settings are the model's too, and a scoped merge carries the objects it named alone.
     settings = (
@@ -272,7 +297,7 @@ _TERM_RETIRED: dict[str, Any] = {"approved": False, "deprecation_asserted": Fals
 #: The keys under which a file names a domain by its id, as one value or as a list of them: the
 #: columns :func:`provisa.core.repositories.integrity.rekey` re-points when a domain is retired.
 _DOMAIN_KEYS: frozenset[str] = frozenset({"domain_id", "parent_domain_id"})
-_DOMAIN_LISTS: frozenset[str] = frozenset({"allowed_domains", "domain_access"})
+_DOMAIN_LISTS: frozenset[str] = frozenset({"allowed_domains", "domain_access", "other_domains"})
 
 
 def merged_tree(
@@ -529,6 +554,9 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         needs.update(
             kind_path(COMMANDS_DIR, member["command_name"]) for member in body.get("commands") or []
         )
+    elif kind == "agents":  # REQ-2465: the domains and commands it names
+        needs.update(domain_path(d) for d in (body["domain_id"], *body.get("other_domains", [])))
+        needs.update(kind_path(COMMANDS_DIR, name) for name in body.get("commands", []))
     elif kind == "glossary_terms":
         needs.update(edge["to"] for edge in body.get("edges") or [])
         # REQ-2281 (amended 2026-12-03): its entity block's canonical sources' tables.

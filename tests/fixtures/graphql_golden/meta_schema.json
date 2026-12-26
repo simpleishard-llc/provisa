@@ -1767,6 +1767,13 @@
        }
       },
       {
+       "name": "domainId",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
        "name": "expiresOn",
        "type": {
         "kind": "SCALAR",
@@ -1877,6 +1884,13 @@
        "type": {
         "kind": "OBJECT",
         "name": "M__DataProducts"
+       }
+      },
+      {
+       "name": "domain",
+       "type": {
+        "kind": "OBJECT",
+        "name": "M__Domains"
        }
       },
       {
@@ -2416,6 +2430,21 @@
          "ofType": {
           "kind": "OBJECT",
           "name": "M__DomainStewards"
+         }
+        }
+       }
+      },
+      {
+       "name": "tags",
+       "type": {
+        "kind": "LIST",
+        "name": null,
+        "ofType": {
+         "kind": "NON_NULL",
+         "name": null,
+         "ofType": {
+          "kind": "OBJECT",
+          "name": "M__TagAssignments"
          }
         }
        }
@@ -5048,13 +5077,6 @@
     },
     {
      "fields": [
-      {
-       "name": "alias",
-       "type": {
-        "kind": "SCALAR",
-        "name": "String"
-       }
-      },
       {
        "name": "fromTerm",
        "type": {

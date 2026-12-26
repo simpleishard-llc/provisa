@@ -285,7 +285,13 @@ async def test_the_schema_build_names_a_builtin_source_with_its_code(
 
     async def _prepare(source_id, kind, mapping, ctx):
         asked.append((source_id, kind, ctx))
-        return SimpleNamespace(org_id="acme", source_id=source_id, content_hash=saved, remote=None)
+        return SimpleNamespace(
+            org_id="acme",
+            source_id=source_id,
+            content_hash=saved,
+            reads_with="account-a",
+            remote=None,
+        )
 
     async def _no_identity(*_a):
         raise AssertionError("a built-in source is never built: no identity is written for it")

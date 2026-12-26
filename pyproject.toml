@@ -407,6 +407,15 @@ binding = "PyO3"
 debug = false
 args = ["--locked"]
 
+# REQ-2267: the built-in connectors' worker, a program of its own from the same workspace and lock:
+# provisa/provisa-connectors (provisa/codesource/connectors.py starts it).
+[[tool.setuptools-rust.ext-modules]]
+target = "provisa.provisa-connectors"
+path = "rust/connectors/Cargo.toml"
+binding = "Exec"
+debug = false
+args = ["--locked"]
+
 # REQ-2071: in this repository provisa-notebook is the sibling directory, built in place
 # (`python -m provisa_notebook.build`); a release publishes it to PyPI with provisa.
 [tool.uv.sources]
@@ -436,6 +445,9 @@ cache-keys = [
     # REQ-2404: the compiled operations.
     { file = "rust/ops/*/Cargo.toml" },
     { file = "rust/ops/*/src/**/*.rs" },
+    # REQ-2267: the built-in connectors' worker.
+    { file = "rust/connectors/Cargo.toml" },
+    { file = "rust/connectors/src/**/*.rs" },
 ]
 # CVE-2026-150312 (GHSA-vxwm-8m4v-3m2w): pypdf below 7.2.0 spends unbounded memory on crafted
 # CMap entries. neo4j-graphrag (every release to 1.24.0), pulled in by the dev extra's
@@ -460,7 +472,7 @@ include = ["provisa", "provisa.*", "buenavista", "buenavista.*"]
 [tool.setuptools.package-data]
 "*" = ["*.sql", "*.proto"]
 # REQ-2194: _encoders.THIRD_PARTY_NOTICES is the licence notice of every Rust crate linked into
-# provisa._encoders (scripts/rust-third-party-notices.sh); _encoders/*.pyi are its type stubs.
+# provisa._encoders or provisa-connectors (scripts/rust-third-party-notices.sh); _encoders/*.pyi are its type stubs.
 # REQ-1127: the precompiled React UI (vite build output, staged into provisa/_ui/ by
 # scripts/build-wheel.sh) and the runtime config/ files (staged into provisa/_config/) ship in
 # the wheel so the delivery is self-contained on a Python-only, npm/Node-free host.
@@ -495,7 +507,7 @@ testpaths = ["tests", "tests/steps"]
 # cluster are likewise their own lanes (manual/live-minikube). scripts/test-all
 # runs every lane and combines coverage. These are documented process-isolation
 # lanes, not silent skips.
-addopts = "-m 'not packaging and not cluster and not isolated and not demo_walk and not leak and not bench' --ignore=tests/e2e"
+addopts = "-m 'not packaging and not cluster and not isolated and not demo_walk and not leak and not measure and not bench' --ignore=tests/e2e"
 python_files = ["test_*.py", "*_test.py", "steps_*.py"]
 asyncio_mode = "auto"
 log_level = "DEBUG"
@@ -571,6 +583,7 @@ markers = [
     "cluster: helm/minikube deployment test; own run lane (pytest -m cluster) against a live minikube, deselected by default",
     "demo_walk: walks a published demo's bundle as a sandbox visitor, one demo per run; its own lane (scripts/ci/run_lane.py demo_walk), run by demo-bundles.yml on the bundle it built, deselected by default",
     "leak: one server under a long mixed request loop and an org churn, its growth measured (REQ-2149); its own lane (scripts/ci/run_lane.py leak), on demand and before a release, deselected by default",
+    "measure: takes measurements and writes their tables; its own lane (scripts/ci/run_lane.py measure), only when named, deselected by default",
     "bench: every benchmark feature end to end over the bench's own four-source compose project; its own lane (scripts/ci/run_lane.py bench) (REQ-1911)",
     "isolated: needs its own pytest process (shared module-singleton state or a non-restartable JVM); own lane in scripts/test-all, deselected by default",
     "group_sources: tests/integration split — federated source connectors (auto-assigned, see tests/integration/conftest.py)",

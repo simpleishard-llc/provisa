@@ -11,7 +11,6 @@
     "tabTerm": "Term",
     "tabEntity": "Entity",
     "kind_resolved": "Resolved entity",
-    "kind_keyed": "Keyed entity",
-    "openMap": "Open the entity map"
+    "kind_keyed": "Keyed entity"
   }
 }

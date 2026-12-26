@@ -5,8 +5,11 @@
 # missing, attaches the run's assets -- one artifact at a time, only the files the undraft requires
 # and not yet attached -- then copies each required file still missing from the newest published
 # release holding a file of that name (unchanged code is never rebuilt: the pg-ext wheels carry
-# their own version in the name), and checks the draft holds every one. An expired artifact (a dry run
-# keeps them a day) fails here, publishing nothing. Everything happens inside GitHub: no build is
+# their own version in the name), and checks the draft holds every one. A pg-ext wheel counts only
+# at the version packaging/pg-ext/pyproject.toml holds at the tag: a bumped version never goes out
+# with the previous release's wheels (build-dmg.yml's attach-extensions attaches the wheels its
+# dry run built before this runs). An expired artifact (a dry run keeps the files a release takes
+# five days, for a release that waits on its known issues) fails here, publishing nothing. Everything happens inside GitHub: no build is
 # made locally and transferred (maintainer 2026-12-17).
 #
 # Called by build-dmg.yml (attach-from-run, publish false: the orchestrator's own publish jobs and
@@ -87,6 +90,17 @@ jobs:
         with:
           tag: ${{ inputs.version }}
 
+      # The pg-ext wheels carry their own version: packaging/pg-ext/pyproject.toml's at the tag, not
+      # at the ref a dispatch by hand runs on.
+      - name: The provisa-pg-ext version the tag holds
+        id: pg-ext
+        env:
+          TAG: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          git fetch -q --depth=1 origin "+refs/tags/$TAG:refs/tags/$TAG"
+          git show "refs/tags/$TAG:packaging/pg-ext/pyproject.toml" | python3 -c 'import sys, tomllib; print("version=" + tomllib.loads(sys.stdin.read())["project"]["version"])' >> "$GITHUB_OUTPUT"
+
       - name: Attach each leg's assets from its run, then check the draft has every one
         id: attach
         env:
@@ -94,6 +108,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.version }}
           RUNS: ${{ inputs.run_id }}
+          PG_EXT_VERSION: ${{ steps.pg-ext.outputs.version }}
           ARTIFACTS: |
             prebuilt plugins-tarball
             prebuilt docker-images-trino
@@ -205,10 +220,17 @@ jobs:
           done <<< "$ARTIFACTS"
 
           # REQ-1989 (amended 2026-12-17: never rebuild unchanged code). A required file the run
-          # did not attach (the pg-ext wheels: build-pg-extensions.yml builds them, only when
-          # pg-ext changes) is copied, here in the runner, from the newest published release
-          # holding a file of that name. These packages carry their own version in the name, so
-          # the same name is the same build.
+          # did not attach is copied, here in the runner, from the newest published release
+          # holding a file of that name. The pg-ext wheels carry their own version in the name, so
+          # the same name is the same build; one is wanted only at the tag's pg-ext version
+          # (exact): a release that bumped it never takes the previous release's wheels.
+          exact() {
+            if [[ "$1" == provisa_pg_ext* ]]; then
+              echo "${1/-\*-/-$PG_EXT_VERSION-}"
+            else
+              echo "$1"
+            fi
+          }
           on_draft() {
             local have
             while IFS= read -r have; do
@@ -221,6 +243,7 @@ jobs:
           absent=()
           while IFS= read -r want; do
             [ -z "$want" ] && continue
+            want="$(exact "$want")"
             on_draft "$want" || absent+=("$want")
           done <<< "$REQUIRED"
           if [ "${#absent[@]}" -gt 0 ]; then
@@ -252,6 +275,7 @@ jobs:
           missing=()
           while IFS= read -r want; do
             [ -z "$want" ] && continue
+            want="$(exact "$want")"
             found=0
             while IFS= read -r have; do
               # shellcheck disable=SC2053 # a required name may be a glob

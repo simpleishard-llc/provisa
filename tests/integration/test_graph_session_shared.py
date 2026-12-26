@@ -653,6 +653,90 @@ def test_the_nodes_a_list_of_ids_is(server, rows):
         assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
 
 
+def _walked(path) -> tuple[list[str], list[tuple[str, str]]]:
+    """A path's nodes, and the ends of each relationship as the graph holds it, by name: HTTP's
+    ``{nodes, edges}`` or the driver's Path."""
+    if isinstance(path, dict):
+        nodes = [n["properties"]["name"] for n in path["nodes"]]
+        ends = [
+            (e["startNode"]["properties"]["name"], e["endNode"]["properties"]["name"])
+            for e in path["edges"]
+        ]
+        return nodes, ends
+    nodes = [n["name"] for n in path.nodes]
+    return nodes, [(r.start_node["name"], r.end_node["name"]) for r in path.relationships]
+
+
+@pytest.mark.parametrize("values", [_http_values, _bolt_values], ids=["http", "bolt"])
+def test_a_path_column_is_a_path(server, values):
+    """REQ-2448: over a graph of the session's own, and over the tables' relationships, each path
+    a procedure answers is one to the client, also where it is walked against a relationship."""
+    ends = "MATCH (a:Stop {name: 'a'}), (c:Stop {name: 'c'}) "
+    try:
+        values(
+            server,
+            "CREATE (a:Stop {name: 'a'})-[:ROAD {dist: 1.5}]->(b:Stop {name: 'b'}), "
+            "(b)-[:ROAD {dist: 2.0}]->(c:Stop {name: 'c'}), (a)-[:ROAD {dist: 9.0}]->(c)",
+        )
+        values(
+            server,
+            "CALL gds.graph.project.cypher('stops', 'MATCH (n:Stop) RETURN id(n) AS id', "
+            "'MATCH (a:Stop)-[:ROAD]->(b:Stop) RETURN id(a) AS source, id(b) AS target')",
+        )
+        ((path, cost),) = [
+            tuple(r.values())
+            for r in values(
+                server,
+                f"{ends} CALL gds.shortestPath.dijkstra.stream('stops', "
+                "{sourceNode: a, targetNodes: c}) YIELD path, totalCost RETURN path, totalCost",
+            )
+        ]
+        assert (_walked(path), cost) == ((["a", "c"], [("a", "c")]), 1.0)
+        ((path, weight),) = [
+            tuple(r.values())
+            for r in values(
+                server,
+                f"{ends} CALL apoc.algo.dijkstra(c, a, '<ROAD', 'dist') YIELD path, weight "
+                "RETURN path, weight",
+            )
+        ]
+        assert (_walked(path), weight) == ((["c", "b", "a"], [("b", "c"), ("a", "b")]), 3.5)
+        # The nodes a WITH lists as the targets, and the nodes of the ids the answer names.
+        ((names, path),) = [
+            tuple(r.values())
+            for r in values(
+                server,
+                "MATCH (a:Stop {name: 'a'}), (b:Stop {name: 'b'}), (c:Stop {name: 'c'}) "
+                "WITH a, [b, c] AS targets CALL gds.bfs.stream('stops', "
+                "{sourceNode: a, targetNodes: targets, maxDepth: 1}) YIELD nodeIds, path "
+                "RETURN [i IN nodeIds | gds.util.asNode(i).name] AS names, path",
+            )
+        ]
+        # The search ends at the first of its targets, b or c as the projection holds them.
+        assert names == _walked(path)[0] == ["a", names[-1]] and names[-1] in ("b", "c")
+        # A call that is the whole statement, given the node by its id.
+        ((start,),) = [
+            tuple(r.values()) for r in values(server, "MATCH (b:Stop {name: 'b'}) RETURN id(b)")
+        ]
+        ((path,),) = [
+            tuple(r.values())
+            for r in values(
+                server, f"CALL gds.dfs.stream('stops', {{sourceNode: {start}}}) YIELD path"
+            )
+        ]
+        assert _walked(path) == (["b", "c"], [("b", "c")])
+        # bo's boss is ann: the relationship a foreign key gives, from either end.
+        for source, other in (("bo", "ann"), ("ann", "bo")):
+            read = (
+                f"MATCH (p:People {{name: '{source}'}}) CALL apoc.path.spanningTree(p, "
+                "{minLevel: 1}) YIELD path RETURN path"
+            )
+            ((path,),) = [tuple(r.values()) for r in values(server, read)]
+            assert _walked(path) == ([source, other], [("bo", "ann")])
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
 def _script(boot) -> str:
     """The graph session's downloaded script (REQ-2446)."""
     req = urllib.request.Request(
@@ -794,3 +878,117 @@ def test_a_node_an_independent_call_block_returns_has_the_id_it_gives(server):
         row["c"]
         == _rows(server, "MATCH (c:Codes) WHERE c.name = 'first' RETURN id(c) AS i")[0]["i"]
     )
+
+
+def _node_ids(boot, statement: str) -> dict[str, int]:
+    """Each node ``statement`` returns as ``n``, by its name: the number a canvas holds it by."""
+    return {r["n"]["properties"]["name"]: r["n"]["id"] for r in _rows(boot, statement)}
+
+
+def _http_imputed(boot, shown: list[dict]) -> list[dict]:
+    """What the Cypher page's auto-impute answers for the nodes ``shown`` (REQ-345)."""
+    status, answer = _call(boot, "POST", "/data/impute-relationships", {"nodes": shown})
+    assert status == 200, answer
+    assert answer["unread"] == []
+    return [r["node"] for r in answer["rows"] if "startNode" in r["node"]]
+
+
+def _bolt_imputed(boot, shown: list[dict]) -> list[dict]:
+    """What Neo4j Browser's own probe answers for them."""
+    from neo4j import GraphDatabase
+
+    probe = "MATCH (a)-[r]->(b) WHERE id(a) IN $existingNodeIds AND id(b) IN $newNodeIds RETURN r"
+    ids = [n["id"] for n in shown]
+    with GraphDatabase.driver(f"bolt://127.0.0.1:{boot.ports['bolt']}", auth=(_ROLE, "")) as driver:
+        with driver.session() as session:
+            found = list(session.run(probe, existingNodeIds=[], newNodeIds=ids))
+    return [
+        {
+            "type": r["r"].type,
+            "start": r["r"].start_node.id,
+            "end": r["r"].end_node.id,
+            "properties": dict(r["r"].items()),
+        }
+        for r in found
+    ]
+
+
+def _edges(found: list[dict]) -> list[tuple]:
+    return sorted((e["type"], e["start"], e["end"], e["properties"].get("since")) for e in found)
+
+
+@pytest.mark.parametrize("imputed", [_http_imputed, _bolt_imputed], ids=["http", "bolt"])
+def test_the_sessions_relationships_are_imputed_among_the_nodes_shown(server, imputed):
+    """REQ-345, REQ-2176: between two of the session's nodes, one of them and a model row, and two
+    model rows, each once and with its properties, beside the model's own."""
+    people = _node_ids(server, "MATCH (n:People) RETURN n")
+    ann, bo = people["ann"], people["bo"]
+    model = [{"label": "Sales:People", "id": i} for i in (ann, bo)]
+    of_model = _edges(imputed(server, model))
+    assert [e[1:3] for e in of_model] == [(bo, ann)]
+    try:
+        for statement in (
+            "CREATE (:Chum {name: 'x'})-[:KNOWS {since: 1}]->(:Chum {name: 'y'})",
+            "CREATE ({name: 'u'})-[:KNOWS {since: 5}]->({name: 'v'})",
+            "MATCH (x:Chum {name: 'x'}), (p:People {id: 1}) CREATE (x)-[:KNOWS {since: 2}]->(p)",
+            # Two rows are found together along a relationship of the model (REQ-603).
+            "MATCH (b:People {id: 2})-[:IS_BOSS]->(a:People {id: 1}) "
+            "CREATE (a)-[:KNOWS {since: 3}]->(b)",
+            # A type the model holds too.
+            "MATCH (x:Chum {name: 'x'}), (p:People {id: 2}) CREATE (x)-[:IS_BOSS {since: 4}]->(p)",
+        ):
+            status, made = _cypher(server, statement)
+            assert status == 200, made
+        own = _node_ids(server, "MATCH (n:Chum) RETURN n")
+        x, y = own["x"], own["y"]
+        shown = [{"label": "Chum", "id": i} for i in (x, y)]
+        assert _edges(imputed(server, shown)) == [("KNOWS", x, y, 1)]
+        assert _edges(imputed(server, model)) == sorted([*of_model, ("KNOWS", ann, bo, 3)])
+        assert _edges(imputed(server, shown + model)) == sorted(
+            [
+                *of_model,
+                ("KNOWS", x, y, 1),
+                ("KNOWS", x, ann, 2),
+                ("KNOWS", ann, bo, 3),
+                ("IS_BOSS", x, bo, 4),
+            ]
+        )
+        # One end shown alone draws nothing.
+        assert imputed(server, shown[:1]) == []
+        # Nodes of no label.
+        bare = _node_ids(server, "MATCH (n) WHERE n.name IN ['u', 'v'] RETURN n")
+        u, v = bare["u"], bare["v"]
+        found = imputed(server, [{"label": "", "id": i} for i in (u, v)])
+        assert _edges(found) == [("KNOWS", u, v, 5)]
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session")[0] == 200
+    assert _edges(imputed(server, model)) == of_model
+
+
+def test_an_imputed_relationship_ends_at_the_nodes_as_they_are_shown(server):
+    """The canvas holds a node by the label it was read by and its id: a relationship naming its
+    end by another of the node's labels would be drawn to a second copy of it."""
+    try:
+        for statement in (
+            "CREATE (:Alpha:Beta {name: 'x'})",
+            "MATCH (p:People {id: 1}) SET p:Star",
+            "MATCH (x:Alpha), (p:People {id: 1}) CREATE (x)-[:KNOWS]->(p)",
+        ):
+            status, made = _cypher(server, statement)
+            assert status == 200, made
+        for own in ("Alpha", "Beta"):
+            for row in ("Star", "People"):
+                shown = [
+                    {"label": r["n"]["label"], "id": r["n"]["id"]}
+                    for label in (own, row)
+                    for r in _rows(server, f"MATCH (n:{label}) RETURN n")
+                ]
+                (edge,) = [e for e in _http_imputed(server, shown) if e["type"] == "KNOWS"]
+                ends = {(edge[e]["label"], edge[e]["id"]) for e in ("startNode", "endNode")}
+                assert ends <= {(n["label"], n["id"]) for n in shown}, (own, row)
+                assert (edge["start"], edge["end"]) == (
+                    edge["startNode"]["id"],
+                    edge["endNode"]["id"],
+                )
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session")[0] == 200

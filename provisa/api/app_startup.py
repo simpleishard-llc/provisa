@@ -620,8 +620,8 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
 
     state._temp_keeper_task = spawn_long_lived(_keep_temp_tables(state), name="temp-tables")
     # REQ-2404: and re-reads the records of the replicas it has read recently, so its replica
-    # facts follow every completion and failure, and an old copy is served only while its
-    # refresh is still asked for.
+    # facts follow every completion and failure, and asks for the refresh of each one read past
+    # its freshness: an old copy is served at once only while this runs.
     from provisa.federation.replica_state_view import keep as _keep_replica_facts
 
     state._replica_facts_task = spawn_long_lived(_keep_replica_facts(state), name="replica-facts")

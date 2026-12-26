@@ -228,6 +228,7 @@ export function RelationshipDetail({
       {!editingRel ? (
         <RelationshipRead
           rel={r}
+          junction={tables.find((tb) => tb.id === r.viaTableId)}
           tableDomainById={tableDomainById}
           domainsEnabled={domainsEnabled}
         />

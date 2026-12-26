@@ -13,6 +13,7 @@ import type { Metric, ListedTable } from "../../types/admin";
 import type { MaskEntry } from "../../lib/masks";
 import type { StatementResult } from "./statementResults";
 import type { ResultRedirect } from "../../types/resultRedirect";
+import type { ScreenSample } from "../../mcp/screenState";
 
 export type ResultTab = "results" | "profile" | "errors" | "history" | "stats" | "analyze";
 export type TopTab = "sql" | "canvas";
@@ -26,20 +27,6 @@ export interface HistoryEntry {
   error: string;
 }
 
-// Canvas types
-export interface CanvasTable {
-  tableName: string;
-  x: number;
-  y: number;
-}
-export interface CanvasJoin {
-  id: string;
-  fromTable: string;
-  fromCol: string;
-  toTable: string;
-  toCol: string;
-  cardinality: "many-to-one" | "one-to-many";
-}
 // REQ-1322: a metric dropped on the canvas.
 export interface CanvasMetric {
   name: string;
@@ -49,7 +36,11 @@ export interface CanvasMetric {
 export interface JoinCanvasProps {
   tables: ListedTable[];
   metrics: Metric[];
-  onGenerateSql: (sql: string) => void;
+  /** REQ-2429: the statement the Canvas shows; each Canvas edit writes it back. */
+  sql: string;
+  onSqlChange: (sql: string) => void;
+  /** Whether the Canvas is on screen: it reads the statement only then. */
+  active: boolean;
 }
 export const HISTORY_KEY = "sql_modeling_history";
 export const HISTORY_MAX = 50;
@@ -74,6 +65,8 @@ export interface SqlResults {
   error: string;
   /** REQ-1937: the rows are part of a longer answer (cut at a row limit). */
   partial?: boolean;
+  /** REQ-2430: the rows are the run's sample of a longer answer. */
+  sample?: ScreenSample | null;
   /** A batch's results, one per statement; the fields above are the one shown. */
   statements?: StatementResult[];
   statementIndex?: number;
@@ -88,6 +81,8 @@ export interface SqlTab {
   resultRows: Record<string, unknown>[];
   /** REQ-1937: the rows held are part of a longer answer; absent on a tab that has not run. */
   resultPartial?: boolean;
+  /** REQ-2430: the rows held are the run's sample; absent on a tab that has not run. */
+  resultSample?: ScreenSample | null;
   resultError: string;
   /** REQ-1937: the columns' SQL types from the tab's last run; absent on a tab restored from storage. */
   resultColumnTypes?: Record<string, string | null>;

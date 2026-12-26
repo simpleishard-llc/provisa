@@ -56,6 +56,7 @@ from provisa.api.data.redirect_unwrap import router as redirect_unwrap_router
 from provisa.api.data.endpoint_dev import router as dev_router
 from provisa.api.data.text_search_stream import router as text_search_stream_router
 from provisa.api.data.endpoint_explain import router as explain_router
+from provisa.api.data.endpoint_canvas import router as canvas_router
 from provisa.api.data.endpoint_convert import router as convert_router
 from provisa.api.data.endpoint_grpc_proxy import router as grpc_proxy_router
 from provisa.api.data.sdl import router as sdl_router
@@ -1107,6 +1108,15 @@ class AppState:
     @data_product_refs.setter
     def data_product_refs(self, value: tuple[tuple[str, str], ...]) -> None:
         self._active_runtime().data_product_refs = value
+
+    @property
+    def agent_refs(self) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+        """(name, domain id, the roles granted it) of every agent, for agents lists (REQ-2465)."""
+        return self._active_runtime().agent_refs
+
+    @agent_refs.setter
+    def agent_refs(self, value: tuple[tuple[str, str, tuple[str, ...]], ...]) -> None:
+        self._active_runtime().agent_refs = value
 
     @property
     def glossary_term_refs(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
@@ -3553,7 +3563,10 @@ def _rebuild_lock() -> CrossLoopLock:
     """The rebuild lock of the runtime the current work is bound to: keyed by the org and the
     environment bound, as the runtime is registered (``runtime_key``). Asking whether a rebuild is
     in progress needs no runtime built -- a reader bound to an org asks before its runtime is."""
-    key = runtime_key(require_current_org(), current_env.get())
+    return _rebuild_lock_of(runtime_key(require_current_org(), current_env.get()))
+
+
+def _rebuild_lock_of(key: str) -> CrossLoopLock:
     with _rebuild_locks_guard:
         lock = _rebuild_locks.get(key)
         if lock is None:
@@ -3564,6 +3577,24 @@ def _rebuild_lock() -> CrossLoopLock:
 def rebuild_in_progress() -> bool:
     """Whether the bound runtime's model is being rebuilt now (REQ-1877: no plan is kept then)."""
     return _rebuild_lock().locked()
+
+
+async def builds_due() -> list[str]:
+    """The served runtimes, as org/env, whose model is not the stored one yet: a save is answered
+    before the rebuild it asks for begins (REQ-1914). A build publishes its after-answer pass
+    before it lets its lock go, so of a runtime not named here that pass is published."""
+    from provisa.core import config_stamp
+
+    due = []
+    for runtime in state.org_registry.every_runtime():
+        if runtime.model_db is None:
+            continue  # it has no stored model to be behind
+        stored = (await config_stamp.read(runtime.model_db))[config_stamp.BUILD]
+        # The stamp first: a build sets it, and then has more to do under its lock.
+        behind = runtime.build_stamp != stored
+        if behind or _rebuild_lock_of(runtime_key(runtime.org_id, runtime.env)).locked():
+            due.append(f"{runtime.org_id}/{runtime.env}")
+    return due
 
 
 async def _built_current() -> bool:
@@ -4500,8 +4531,9 @@ async def _rebuild_schemas_impl(
 
         _stamped_runtime.reads_saved_parts()
         state.user_attributes = await _attr_repo.org_by_user(conn)
-        # REQ-2219: what Provisa holds of its members' entitlements, and the products, glossary
-        # terms and judgment bases a list can name, so a request's mask reads nothing.
+        # REQ-2219: what Provisa holds of its members' entitlements, and the products, agents,
+        # glossary terms and judgment bases a list can name, so a request's mask reads nothing.
+        from provisa.core.repositories import agent as _agent_repo
         from provisa.core.repositories import data_product as _product_repo
         from provisa.core.repositories import glossary as _glossary_repo
         from provisa.entitlements import store as _entitlement_store
@@ -4511,6 +4543,7 @@ async def _rebuild_schemas_impl(
         state.role_owner_rows = await _entitlement_store.load_role_owner_rows(conn)
         state.idp_entitlements = await _entitlement_store.load_idp(conn)
         state.data_product_refs = await _product_repo.refs(conn)
+        state.agent_refs = await _agent_repo.refs(conn)
         state.glossary_term_refs = await _glossary_repo.term_refs(conn)
         state.judgment_basis_ids = await _bases.basis_ids(conn)
         await _check_fakes(conn)  # REQ-1494
@@ -4815,8 +4848,6 @@ async def _rebuild_schemas_impl(
     # itself (``converge=False``), once its template's seed is adopted.
     if converge:
         start_replica_convergence()
-    # REQ-2320: on every worker, each of which refuses the reads of a column that has drifted.
-    column_drift.start(state)
     source_indexes.start(state)  # REQ-2404
 
     # REQ-1914: the compiled model is published and a request reads it. What this build derives
@@ -4884,7 +4915,9 @@ def _after_answer_steps(
     * the stored views' rebuilds -- a view whose kept rule inputs a rule change changed is built
       again from the pass; until that build publishes, a reader whose rule reads a column it adds
       is refused by name;
-    * the warm-up -- a role's surface is built by the first request that reads it.
+    * the warm-up -- a role's surface is built by the first request that reads it;
+    * the check of the sources' column types, started after it (REQ-2320) -- a column that has
+      drifted is refused once the check has found it.
     """
     from provisa.core.repositories import model_names as _model_names
 
@@ -5040,13 +5073,20 @@ def _after_answer_steps(
             return
         await warm_role_surfaces(runtime, warm_inputs, build=build, serving=lambda: state.is_warm)
 
+    async def warm_up_then_check() -> None:
+        await warm_up()
+        # REQ-2320: on every worker, each of which refuses the reads of a column that has drifted.
+        # Last, and detached: listing every source's columns is work beside which the save that
+        # made this build was answered in twice its time. A newer build's pass starts its own.
+        column_drift.start(state)
+
     return {
         rebuild_trace.DERIVED_WRITES: functools.partial(_as_the_system, derived_writes),
         rebuild_trace.NAMES_TABLE: functools.partial(_as_the_system, names_table),
         rebuild_trace.ANNOUNCE: functools.partial(_as_the_system, announce_change),
         rebuild_trace.LIFECYCLE: functools.partial(_as_the_system, lifecycle),
         rebuild_trace.VIEW_REBUILDS: functools.partial(_as_the_system, view_rebuilds),
-        rebuild_trace.WARM_UP: functools.partial(_as_the_system, warm_up),
+        rebuild_trace.WARM_UP: functools.partial(_as_the_system, warm_up_then_check),
     }
 
 
@@ -5481,8 +5521,11 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
         await unregister_worker(state.admin_db, _launch)
 
-    from provisa.core import source_watch
+    # REQ-1914, REQ-2006: no refresh starts from here on, and those under way end, while this worker
+    # still knows its sources: one started later is refused what it reads and recorded as failed.
+    from provisa.core import refresh_gate, source_watch
 
+    await asyncio.to_thread(refresh_gate.close)
     await asyncio.to_thread(source_watch.stop)  # REQ-1914: no worker waits for this one
 
     _node_heartbeat.cancel()
@@ -5729,6 +5772,7 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     from provisa.core.connection_loop import reopen_background
 
     reopen_background()
+    refresh_gate.reopen()
     reset_current_org(_boot_org_token)
 
 
@@ -6195,6 +6239,25 @@ def create_app() -> FastAPI:
             },
         )
 
+    from provisa.compiler.served_statements import StatementNotServed as _StatementNotServed
+
+    @app.exception_handler(_StatementNotServed)
+    async def _statement_not_served_handler(_req: _Request, exc: _StatementNotServed):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        # Neither a query nor a data write (provisa/compiler/served_statements.py): a client error,
+        # in the one message every surface gives.
+        return _JSONResponse(
+            status_code=400,
+            content={"detail": str(exc), "code": "data.statement_not_served", "params": {}},
+        )
+
+    from provisa.compiler.definitions import NotAvailableHere as _NotAvailableHere
+
+    @app.exception_handler(_NotAvailableHere)
+    async def _not_available_here_handler(_req: _Request, exc: _NotAvailableHere):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        # A statement this surface does not carry (one on a session's temporary table, say), told in
+        # its own words: a client error. A refusal with its own handler above keeps its own answer.
+        return _JSONResponse(status_code=400, content={"detail": str(exc)})
+
     from provisa.vector.registry import VectorModelError as _VectorModelError
 
     @app.exception_handler(_VectorModelError)
@@ -6528,6 +6591,7 @@ def create_app() -> FastAPI:
     app.include_router(dev_router)
     app.include_router(text_search_stream_router)  # REQ-2282
     app.include_router(explain_router)  # REQ-2222
+    app.include_router(canvas_router)  # REQ-2429
     app.include_router(convert_router)  # REQ-2377
     app.include_router(grpc_proxy_router)
     app.include_router(sdl_router)
@@ -6808,6 +6872,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.erd_layouts_router import router as erd_layouts_router  # REQ-2189
 
     app.include_router(erd_layouts_router)
+    from provisa.api.admin.agents_admin import router as agents_admin_router  # REQ-2465
+
+    app.include_router(agents_admin_router)
     from provisa.api.admin.synthetic_router import router as synthetic_router  # REQ-1939
 
     app.include_router(synthetic_router)
@@ -6928,6 +6995,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.access_requests_router import router as access_requests_router
 
     app.include_router(access_requests_router)  # REQ-2340
+    from provisa.api.admin.improvement_requests_router import router as improvement_requests_router
+
+    app.include_router(improvement_requests_router)  # REQ-2467
     from provisa.api.admin.channels_router import router as channels_router
 
     app.include_router(channels_router)  # REQ-2411

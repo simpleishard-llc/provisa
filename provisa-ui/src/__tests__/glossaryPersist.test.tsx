@@ -14,7 +14,7 @@
 // The graph's own menus are saved by graphSettings (graphSettings.test.ts).
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "../test-utils/render";
+import { render, screen, fireEvent, within } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
 import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
@@ -25,6 +25,11 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   listGlossaryTerms: vi.fn(),
   fetchGlossaryTerm: vi.fn(),
   fetchGlossaryFindings: vi.fn(async () => []),
+}));
+
+vi.mock("../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/favorites")>()),
+  fetchFavorite: vi.fn(),
 }));
 
 vi.mock("@mantine/notifications", () => ({ notifications: { show: vi.fn() } }));
@@ -40,6 +45,7 @@ const filter = {
   checkedDomains: new Set<string>(),
   toggleDomain: () => {},
   ensureDomainChecked: () => {},
+  selectDomains: vi.fn(),
   domainsEnabled: false,
 };
 vi.mock("../context/DomainFilterContext", () => ({ useDomainFilter: () => filter }));
@@ -55,6 +61,8 @@ vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
 }));
 
 import { fetchGlossaryTerm, listGlossaryTerms } from "../api/glossary";
+import { fetchFavorite, type GraphDiagramState } from "../api/favorites";
+import { ONTOLOGY_SETTINGS, savedGraphSettings } from "../pages/tables/profile3d/graphSettings";
 
 const mockList = vi.mocked(listGlossaryTerms);
 const mockFetch = vi.mocked(fetchGlossaryTerm);
@@ -93,6 +101,7 @@ const LIVE_DETAIL: GlossaryTermDetail = {
   edges_out: [],
   edges_in: [],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   experts: [],
   tags: [],
@@ -108,6 +117,9 @@ const LIVE_DETAIL: GlossaryTermDetail = {
 const search = () =>
   screen.getByTestId("glossary-search").querySelector("input") ??
   (screen.getByTestId("glossary-search") as HTMLInputElement);
+
+const toReviewPill = () =>
+  within(screen.getByTestId("glossary-counts-to-review")).getByRole("checkbox");
 
 describe("the Ontology page remembers how it was left", () => {
   beforeEach(() => {
@@ -158,13 +170,13 @@ describe("the Ontology page remembers how it was left", () => {
   it("restores To review", async () => {
     const { unmount } = render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-1");
-    fireEvent.click(screen.getByTestId("glossary-to-review-only"));
+    fireEvent.click(toReviewPill());
     expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
     unmount();
 
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-2");
-    expect(screen.getByTestId("glossary-to-review-only")).toBeChecked();
+    expect(toReviewPill()).toBeChecked();
     expect(screen.queryByTestId("glossary-item-1")).not.toBeInTheDocument();
   });
 
@@ -198,5 +210,33 @@ describe("the Ontology page remembers how it was left", () => {
 
     render(<GlossaryTab />);
     expect(search()).toHaveValue("revenue");
+  });
+
+  it("a favorite of its graph opens it on the search and settings kept, and stays so (REQ-2425)", async () => {
+    const settings = { flat: false, layout: "layered" } as GraphDiagramState["settings"];
+    vi.mocked(fetchFavorite).mockResolvedValue({
+      id: 9,
+      kind: "diagram",
+      label: "Money",
+      language: null,
+      text: null,
+      objectId: "ontology",
+      createdAt: "2026-12-25T00:00:00Z",
+      available: true,
+      target: null,
+      state: { settings, focus: [], search: "revenue", tickedDomains: ["sales"] },
+    });
+    const { unmount } = render(<GlossaryTab />, {
+      initialEntries: [
+        { pathname: "/context/ontology", search: "?favorite=9", state: { favoriteOpened: 1 } },
+      ],
+    });
+    expect(await screen.findByTestId("ontology-view")).toHaveAttribute("data-search", "revenue");
+    expect(savedGraphSettings(ONTOLOGY_SETTINGS)).toEqual(settings);
+    expect(filter.selectDomains).toHaveBeenCalledWith(["sales"]);
+    unmount();
+
+    render(<GlossaryTab />);
+    expect(screen.getByTestId("ontology-view")).toHaveAttribute("data-search", "revenue");
   });
 });

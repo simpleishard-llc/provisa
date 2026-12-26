@@ -180,8 +180,6 @@ export interface GraphEdge {
   b: string;
   kind: EdgeKind;
   label?: string;
-  /** A term edge's optional name in the glossary. */
-  alias?: string;
   /** How many paths the edge stands for (REQ-2126's path count). */
   paths?: number;
   /** The layers that draw this edge, where its kind's own layer is not the whole answer (see
@@ -670,6 +668,21 @@ export function withoutViews(
   return {
     graph: leftOut(g, out, keep),
     hidden: lost.size,
+  };
+}
+
+/** REQ-2174 (amended 2026-12-24, AN OPTION WITH NOTHING TO SHOW IS NOT DRAWN): whether ``drawn``,
+ * what a graph draws of ``data`` with nothing left out, has a parameterized table and a view, as
+ * itself or as a column drawn without its table. */
+export function kindsHeld(
+  data: GraphData,
+  drawn: GraphData,
+): { parameterized: boolean; views: boolean } {
+  const ids = new Set(drawn.nodes.map((n) => (n.type === "column" ? n.parent : n.id)));
+  const tables = data.nodes.filter((n) => n.type === "table" && ids.has(n.id));
+  return {
+    parameterized: tables.some((n) => n.parameterized),
+    views: tables.some((n) => n.view !== undefined),
   };
 }
 

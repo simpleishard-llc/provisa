@@ -32,13 +32,14 @@ import { NavBarDomainList } from "../components/NavBarDomainList";
 import { Menu } from "@mantine/core";
 import { useEffect } from "react";
 
-vi.mock("../context/AuthContext", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../context/AuthContext")>()),
+// Whole, never spread over the original: loading the original here loads DomainFilterContext,
+// which would then be bound to the original's useAuth.
+vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
     role: "admin",
     selectedRoles: [{ id: "admin", domain_access: ["*"] }],
     actingRoles: ["admin"],
-    capabilities: ["admin", "table_registration"],
+    capabilities: ["chat", "query_development", "admin", "table_registration"],
     domainAccess: ["*"],
   }),
 }));
@@ -114,6 +115,7 @@ function view(
     mvConsistency: "shared",
     mvPreprocess: null,
     mvHoldOnFailingChecks: false,
+    mdmMapping: false,
     businessKey: [],
     validTime: null,
     recordedTime: null,

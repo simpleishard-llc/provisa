@@ -127,6 +127,36 @@ def pg_pool_size(source_id: str, cap: int | None, pool_max: int) -> int:  # REQ-
     return pool_max if share is None else min(pool_max, share)
 
 
+#: REQ-2488: the PostgreSQL-wire forks the PostgreSQL connectors (DuckDB's scanner, postgres_fdw)
+#: read live as they read PostgreSQL. CockroachDB is not one of them.
+PG_FORK_TYPES: frozenset[str] = frozenset({"yugabytedb", "greenplum"})
+
+
+def _pg_connector_type(connector: str, source_type: str) -> str:
+    """``source_type`` when ``connector`` (a PostgreSQL connector) reads it: PostgreSQL or one of
+    :data:`PG_FORK_TYPES`; any other type is refused by name."""
+    if source_type != "postgresql" and source_type not in PG_FORK_TYPES:
+        raise ValueError(f"{connector} does not attach {source_type!r} sources")
+    return source_type
+
+
+def _pg_capability(source_type: str, base: Capability) -> Capability:
+    """REQ-2488: a fork's capability on a PostgreSQL connector -- PostgreSQL's ``base``, with what
+    the fork does not support turned off. Both connectors update and delete a remote row by its
+    ctid (DuckDB's ``WHERE ctid IN (...)``, postgres_fdw's ``WHERE ctid = $1`` when the statement
+    is not pushed whole): YugabyteDB has no ctid, and a Greenplum ctid names a row only within one
+    segment, so neither writes a fork upstream -- a fork's writes take its native driver, as
+    PostgreSQL's do (executor.writable.resolve_write_path). ``key_range`` is claimed only where
+    measured (REQ-1934), on PostgreSQL alone."""
+    if source_type == "postgresql":
+        return base
+    return Capability(
+        predicate_pushdown=base.predicate_pushdown,
+        join_pushdown=base.join_pushdown,
+        aggregate_pushdown=base.aggregate_pushdown,
+    )
+
+
 class DuckDBPostgresConnector(Connector):
     engine = "duckdb"
     source_type = "postgresql"
@@ -136,13 +166,19 @@ class DuckDBPostgresConnector(Connector):
     # names the extensions provisa-duckdb-ext mirrors (postgres is a core wheel's).
     staged_needs = ("postgres",)
 
+    def __init__(self, source_type: str = "postgresql") -> None:
+        # REQ-2488: one instance per type read through the scanner (an engine keys its connectors
+        # by type); a fork is attached exactly as PostgreSQL is.
+        self.source_type = _pg_connector_type("the DuckDB postgres scanner", source_type)
+        self.materialized_store = source_type == "postgresql"
+
     def capability(self) -> Capability:
         # REQ-1934: no key_range. Measured: a BETWEEN on the key is pushed to Postgres and read
         # through its index, but the scanner splits the table into 1000-page ctid tasks and runs the
         # range once per task, so a key-range sample fetches f x rows x pages/1000 tuples (27x on a
         # 27k-page table: 108,108 index fetches for 4,002 rows; 4,004 with pg_use_ctid_scan=false)
         # -- more than the whole table once pages exceed 1000/f.
-        return Capability(predicate_pushdown=True, write=True)
+        return _pg_capability(self.source_type, Capability(predicate_pushdown=True, write=True))
 
     def details(self, source: Source) -> dict:
         # Each value is written for libpq, which reads the string again, and the string as a
@@ -1017,6 +1053,14 @@ class PostgresFdwConnector(Connector):  # REQ-893
     mechanism = Mechanism.ATTACH_RW
     key = "postgres_fdw"
 
+    def __init__(self, source_type: str = "postgresql") -> None:
+        # REQ-2488: one instance per type read through postgres_fdw; a fork is attached exactly as
+        # PostgreSQL is. Its own key: the probe report and the disabled-connector list key on it.
+        self.source_type = _pg_connector_type("postgres_fdw", source_type)
+        self.materialized_store = source_type == "postgresql"
+        if source_type != "postgresql":
+            self.key = f"postgres_fdw_{source_type}"
+
     async def probe(
         self, fetch
     ) -> ProbeResult:  # REQ-904 — engine creates it on attach, so installable is enough
@@ -1028,12 +1072,15 @@ class PostgresFdwConnector(Connector):  # REQ-893
         # writable (INSERT/UPDATE/DELETE on foreign tables since PG9.3).
         # REQ-1934 key_range: measured -- a key range reaches the remote as Remote SQL and is read
         # through its index. No block_sample: Postgres refuses TABLESAMPLE on a foreign table.
-        return Capability(
-            predicate_pushdown=True,
-            join_pushdown=True,
-            aggregate_pushdown=True,
-            write=True,
-            key_range=True,
+        return _pg_capability(
+            self.source_type,
+            Capability(
+                predicate_pushdown=True,
+                join_pushdown=True,
+                aggregate_pushdown=True,
+                write=True,
+                key_range=True,
+            ),
         )
 
     def details(self, source: Source) -> dict:
@@ -1057,7 +1104,7 @@ class PostgresFdwConnector(Connector):  # REQ-893
         # Remote schema override rides on federation_hints (Source has no `schema` field — and
         # ``source.schema`` would resolve to pydantic's BaseModel.schema method, never the default).
         remote_schema = source.federation_hints.get("schema") or "public"
-        return {
+        details: dict[str, Any] = {
             "attach_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
                 fdw_server_ddl(
@@ -1090,6 +1137,14 @@ class PostgresFdwConnector(Connector):  # REQ-893
             "server": server,
             "remote_schema": remote_schema,
         }
+        if self.source_type == "yugabytedb":
+            # REQ-2488: YugabyteDB refuses TABLESAMPLE ("'TABLESAMPLE' clause is not yet supported
+            # by YugaByte", the integration run), which postgres_fdw 16 samples a remote table
+            # with when the engine ANALYZEs the foreign table at attach. That sampling is turned
+            # off for the type: random() sampling, which YugabyteDB answers, in its place
+            # (PgFederationRuntime._hold_analyze_sampling).
+            details["analyze_sampling"] = "random"
+        return details
 
 
 class PgClickHouseFdwConnector(Connector):  # REQ-1870

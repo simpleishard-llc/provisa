@@ -256,7 +256,9 @@ async def test_a_first_check_before_the_sources_driver_is_up_records_nothing(pla
     assert _refused(worker) == {"amount": "numeric(12,4)"}
 
 
-async def test_the_first_record_is_no_edit_of_the_table_and_is_made_once(plane) -> None:
+async def test_the_first_record_is_no_edit_of_the_table_no_reason_to_build_and_is_made_once(
+    plane,
+) -> None:
     async def version() -> tuple[int, int]:
         from sqlalchemy import select
 
@@ -269,16 +271,20 @@ async def test_the_first_record_is_no_edit_of_the_table_and_is_made_once(plane) 
         return row[0], row[1]
 
     table_id, read_at = await version()
-    build = (await config_stamp.read(plane.db))[config_stamp.BUILD]
+    before = await config_stamp.read(plane.db)
     worker = await plane.worker()
     await plane.check(worker)
     assert await plane.recorded()
-    # Every worker's model takes it up; the check of the build that does writes nothing more.
-    recorded = (await config_stamp.read(plane.db))[config_stamp.BUILD]
-    assert recorded > build
+    # A change of the model no worker builds again for (REQ-2403): a build reads a recorded type
+    # only beside a drift, which has the worker that finds it build. The next check, and that of a
+    # build made since, writes nothing more.
+    recorded = await config_stamp.read(plane.db)
+    assert recorded[config_stamp.MODEL] > before[config_stamp.MODEL]
+    assert recorded[config_stamp.BUILD] == before[config_stamp.BUILD]
+    await plane.check(worker)
     await plane.build(worker)
     await plane.check(worker)
-    assert (await config_stamp.read(plane.db))[config_stamp.BUILD] == recorded
+    assert await config_stamp.read(plane.db) == recorded
     async with plane.db.acquire() as conn:
         await require_current(conn, TABLE, table_id, read_at)
 

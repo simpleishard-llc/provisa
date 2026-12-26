@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import json
 import zlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -42,7 +44,8 @@ ALL_RELATIONSHIPS = "__ALL__"
 @dataclass
 class Projection:
     """One named projection: its graph (each node by its id, carrying ``labels`` and
-    ``properties``; each relationship carrying ``type``), how it was projected, and when."""
+    ``properties``; each relationship carrying ``type``, and ``properties`` where a mutate mode
+    set one), how it was projected, and when."""
 
     name: str
     graph: nx.MultiDiGraph
@@ -58,7 +61,10 @@ class Projection:
 def _packed(graph: nx.MultiDiGraph) -> bytes:
     held = {
         "nodes": [[n, d["labels"], d["properties"]] for n, d in graph.nodes(data=True)],
-        "relationships": [[s, t, d["type"]] for s, t, d in graph.edges(data=True)],
+        "relationships": [
+            [s, t, d["type"], *([d["properties"]] if "properties" in d else [])]
+            for s, t, d in graph.edges(data=True)
+        ],
     }
     return zlib.compress(json.dumps(held).encode())
 
@@ -70,7 +76,10 @@ def _unpacked(data: bytes) -> nx.MultiDiGraph:
         (n, {"labels": tuple(labels), "properties": properties})
         for n, labels, properties in held["nodes"]
     )
-    graph.add_edges_from((s, t, {"type": kind}) for s, t, kind in held["relationships"])
+    graph.add_edges_from(
+        (s, t, {"type": kind, **({"properties": properties[0]} if properties else {})})
+        for s, t, kind, *properties in held["relationships"]
+    )
     return graph
 
 
@@ -187,11 +196,10 @@ async def add(state: Any, projection: Projection) -> None:
             raise _exists(projection.name)
 
 
-async def mutate(
-    state: Any, procedure: str, held: Projection, prop: str, values: dict[int, Any]
-) -> int:
-    """Each of ``values`` set as node property ``prop`` of the projection ``held`` was read from;
-    refused by name when the projection holds that property already, as Neo4j refuses it."""
+@asynccontextmanager
+async def _changing(state: Any, held: Projection) -> AsyncIterator[tuple[Any, Any]]:
+    """The row of the projection ``held`` was read from, locked for a change of it, and the
+    connection the change is made on; refused by name when it is no longer the one held."""
     async with state.tenant_db.acquire() as conn, conn.transaction():
         row = (
             await conn.execute_core(select(rows).where(_named(held.name)).with_for_update())
@@ -199,6 +207,15 @@ async def mutate(
         if row is None or row.created_at != held.created:
             # Dropped, or projected anew, since its nodes were read.
             raise _not_found(held.name)
+        yield conn, row
+
+
+async def mutate(
+    state: Any, procedure: str, held: Projection, prop: str, values: dict[int, Any]
+) -> int:
+    """Each of ``values`` set as node property ``prop`` of the projection ``held`` was read from;
+    refused by name when the projection holds that property already, as Neo4j refuses it."""
+    async with _changing(state, held) as (conn, row):
         graph = _unpacked(row.graph)
         if any(prop in properties for _, properties in graph.nodes(data="properties")):
             raise ApiError(
@@ -216,6 +233,46 @@ async def mutate(
             .values(graph=_packed(graph), modified_at=datetime.now(UTC))
         )
     return len(values)
+
+
+async def mutate_relationships(
+    state: Any,
+    procedure: str,
+    held: Projection,
+    kind: str,
+    prop: str | None,
+    found: list[tuple[int, int, float | None]],
+) -> int:
+    """Each of ``found`` (its two nodes and its value) added as a relationship of type ``kind``,
+    its value property ``prop``, to the projection ``held`` was read from; refused by name when
+    the projection holds that type already, as Neo4j refuses it."""
+    async with _changing(state, held) as (conn, row):
+        described = row.described
+        if kind in described["orientations"]:
+            raise ApiError(
+                409,
+                "gds.relationship_type_exists",
+                f"{procedure}: Relationship type `{kind}` already exists in the in-memory graph.",
+                procedure=procedure,
+                type=kind,
+            )
+        graph = _unpacked(row.graph)
+        graph.add_edges_from(
+            (s, t, {"type": kind, **({} if prop is None else {"properties": {prop: value}})})
+            for s, t, value in found
+        )
+        # Always directed, whatever it was computed over, as Neo4j adds it.
+        oriented = {**described["orientations"], kind: "NATURAL"}
+        await conn.execute_core(
+            update(rows)
+            .where(_named(held.name))
+            .values(
+                described={**described, "orientations": oriented},
+                graph=_packed(graph),
+                modified_at=datetime.now(UTC),
+            )
+        )
+    return len(found)
 
 
 async def drop(state: Any, name: str) -> Projection | None:

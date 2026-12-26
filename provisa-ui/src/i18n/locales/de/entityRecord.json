@@ -35,7 +35,7 @@
     "match": "{{rule}}, Bewertung {{score}}",
     "stewardsAlias": "„{{alias}}“ ist ein vom Steward festgelegter Alias von „{{canonical}}“",
     "alias": "„{{alias}}“ ist ein Alias von „{{canonical}}“",
-    "reference": "Golden-ID {{golden}}, System {{system}}, Schlüssel {{key}} in",
+    "reference": "Master-ID {{master}}, Schlüssel {{keys}} in",
     "lineage": "Lineage",
     "columnLineage": "Spalten-Lineage von {{view}}:",
     "related": "Verbundene Datensätze",
@@ -50,6 +50,10 @@
     "no": "Nein",
     "records": "Datensätze",
     "sourceRows": "Quellzeilen",
-    "needReview": "Zu prüfende Aliasse"
+    "needReview": "Zu prüfende Aliasse",
+    "keptValue": "Wert",
+    "source": "Quelle",
+    "whyKept": "Grund für die Übernahme",
+    "valuesOf": "Werte von {{table}}, {{key}}"
   }
 }

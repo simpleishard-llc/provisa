@@ -17,8 +17,9 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { useNavigate } from "react-router-dom";
 import { render } from "../test-utils/render";
 
+const held = vi.hoisted(() => ({ capabilities: [] as string[] }));
 vi.mock("../context/AuthContext", () => ({
-  useAuth: () => ({ actingRoles: "support_west" }),
+  useAuth: () => ({ actingRoles: "support_west", ...held }),
 }));
 
 import { McpExplorePage } from "../pages/McpExplorePage";
@@ -42,6 +43,7 @@ function Handoff({ label, state }: { label: string; state: object }) {
 describe("McpExplorePage -- what the agent's calls ran", () => {
   beforeEach(() => {
     explained.length = 0;
+    held.capabilities = ["chat", "query_development"];
     sessionStorage.clear();
     vi.stubGlobal(
       "fetch",
@@ -49,10 +51,10 @@ describe("McpExplorePage -- what the agent's calls ran", () => {
         const path = String(url);
         if (path.endsWith("/admin/mcp/chat")) {
           return sse([
-            { type: "tool_use", name: "list_tables", input: { schema: "shop" } },
-            { type: "tool_result", name: "list_tables", is_error: false },
-            { type: "tool_use", name: "run_sql", input: { sql: SENT } },
-            { type: "tool_result", name: "run_sql", is_error: false },
+            { type: "tool_use", id: "e1", name: "list_tables", input: { schema: "shop" } },
+            { type: "tool_result", id: "e1", name: "list_tables", is_error: false },
+            { type: "tool_use", id: "e2", name: "run_sql", input: { sql: SENT } },
+            { type: "tool_result", id: "e2", name: "run_sql", is_error: false },
             { type: "text", text: "Two West customers ordered." },
           ]);
         }
@@ -96,6 +98,23 @@ describe("McpExplorePage -- what the agent's calls ran", () => {
     expect(await screen.findByTestId("mcp-explain-sent")).toHaveTextContent(SENT);
     expect(await screen.findByTestId("mcp-explain-ran")).toHaveTextContent("region = 'West'");
     expect(explained).toEqual([{ sql: SENT, role: "support_west" }]);
+  });
+
+  it("offers no explain of a call to who holds chat alone (REQ-2469)", async () => {
+    held.capabilities = ["chat"];
+    render(
+      <>
+        <Handoff label="ask" state={{ mcpQuestion: "Which West customers ordered?" }} />
+        <McpExplorePage />
+      </>,
+      { initialEntries: ["/explore"] },
+    );
+    act(() => screen.getByText("ask").click());
+    expect(await screen.findByText("Two West customers ordered.")).toBeInTheDocument();
+    const calls = screen.getAllByTestId("mcp-chat-tool");
+    expect(calls.map((c) => c.textContent)).toEqual(["list_tables", "run_sql"]);
+    expect(calls.filter((c) => c.tagName === "BUTTON")).toEqual([]);
+    expect(document.querySelector("[data-mcp-explain-last]")).toBeNull();
   });
 
   it("puts a handed draft (a command that writes, REQ-1159) in the input without sending it", async () => {

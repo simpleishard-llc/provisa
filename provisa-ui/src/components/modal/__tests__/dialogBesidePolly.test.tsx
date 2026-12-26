@@ -17,7 +17,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Text } from "@mantine/core";
-import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
+import { act, fireEvent, render, screen, waitFor } from "../../../test-utils/render";
 import { ChatPanel } from "../../ChatPanel";
 import { SourceTypePicker } from "../../SourceTypePicker";
 import { ModalLayout } from "../ModalLayout";
@@ -104,5 +104,81 @@ describe("a dialog beside Polly (REQ-2277, amended 2026-12-21)", () => {
     const values = [...tokens.matchAll(/--bg:\s*([^;]+);/g)].map((m) => m[1]);
     expect(values).toHaveLength(2);
     for (const v of values) expect(v).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+});
+
+/** What must be left beside her, and her least and most (ChatPanel). */
+const LEFT_FREE = 480;
+const LEAST = 320;
+const MOST = 900;
+
+const ownWindow = window.innerWidth;
+function resizeWindow(width: number): void {
+  window.innerWidth = width;
+  act(() => void window.dispatchEvent(new Event("resize")));
+}
+
+/** Drags her left edge to `x`; jsdom lays nothing out, so her right edge is put at the window's. */
+function dragEdgeTo(x: number): void {
+  vi.spyOn(screen.getByTestId("chat-panel"), "getBoundingClientRect").mockReturnValue(
+    new DOMRect(window.innerWidth - panelWidth(), 0, panelWidth(), 800),
+  );
+  fireEvent.pointerDown(screen.getByTestId("chat-panel-resize-handle"));
+  fireEvent(window, new MouseEvent("pointermove", { clientX: x }));
+  fireEvent(window, new MouseEvent("pointerup"));
+}
+
+const room = (): string => document.documentElement.style.getPropertyValue("--polly-room");
+
+describe("Polly's width leaves room for the page and its dialogs (REQ-2277)", () => {
+  afterEach(() => {
+    window.innerWidth = ownWindow;
+  });
+
+  async function openAt(width: number) {
+    window.innerWidth = width;
+    const view = render(<ChatPanel />);
+    fireEvent.click(screen.getByTestId("chat-panel-toggle"));
+    await screen.findByTestId("chat-panel");
+    return view;
+  }
+  const expectWidth = (width: number) => {
+    expect(panelWidth()).toBe(width);
+    expect(room()).toBe(`${width}px`);
+  };
+
+  it("a drag stops where 480px are left, and at her most in a wide window", async () => {
+    await openAt(1280);
+    dragEdgeTo(10);
+    expectWidth(1280 - LEFT_FREE);
+    resizeWindow(1900);
+    // The drag kept what it reached: a wider window alone does not widen her past it.
+    expectWidth(1280 - LEFT_FREE);
+    dragEdgeTo(10);
+    expectWidth(MOST);
+  });
+
+  it("a kept width over the cap is drawn at the cap and grows back with the window", async () => {
+    const view = await openAt(1900);
+    dragEdgeTo(10);
+    expectWidth(MOST);
+    resizeWindow(1280);
+    expectWidth(1280 - LEFT_FREE);
+    resizeWindow(1900);
+    expectWidth(MOST);
+
+    // The same for a width kept by an earlier visit: right from the first drawing.
+    view.unmount();
+    await openAt(1280);
+    expectWidth(1280 - LEFT_FREE);
+    resizeWindow(1900);
+    expectWidth(MOST);
+  });
+
+  it("keeps her least width in a window too narrow for both", async () => {
+    await openAt(1900);
+    dragEdgeTo(10);
+    resizeWindow(700);
+    expectWidth(LEAST);
   });
 });

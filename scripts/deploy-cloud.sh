@@ -195,7 +195,9 @@ build_api() {
   # which the Dockerfile's provisa-wheel stage builds from this checkout for both architectures.
   # Each module file is given its architecture's name (_encoders.cpython-312-<arch>-linux-gnu.so),
   # so the one pushed tree imports on an amd64 node and an arm64 one alike. A checkout's own
-  # (macOS) module stays out.
+  # (macOS) module stays out. The built-in connectors' worker (provisa-connectors, REQ-2267) is one
+  # program with no such name to be found by: each architecture's travels under the architecture
+  # `uname -m` answers, and push_api keeps the node's own.
   echo "== compiling provisa's encoders (linux/amd64, linux/arm64)"
   rm -rf "$STAGE/encoders"
   local platform arch wheel
@@ -205,15 +207,20 @@ build_api() {
       --output "type=local,dest=$STAGE/encoders/$arch" "$REPO" >/dev/null
     wheel="$(ls "$STAGE/encoders/$arch"/provisa-*-manylinux_2_28_"$arch".whl)"
     unzip -q -o "$wheel" 'provisa/_encoders*.so' -d "$STAGE/encoders/$arch/tree"
+    unzip -q -o "$wheel" 'provisa/provisa-connectors' -d "$STAGE/encoders/$arch/tree"
     mkdir -p "$STAGE/encoders/tree/provisa"
     mv "$STAGE/encoders/$arch"/tree/provisa/_encoders*.so \
       "$STAGE/encoders/tree/provisa/_encoders.cpython-312-$arch-linux-gnu.so"
+    mv "$STAGE/encoders/$arch/tree/provisa/provisa-connectors" \
+      "$STAGE/encoders/tree/provisa/provisa-connectors.$arch"
   done
   tar czf "$STAGE/api.tgz" -C "$REPO" --exclude='__pycache__' --exclude='*.pyc' \
-    --exclude='provisa/_graph_render' --exclude='provisa/_encoders*-darwin.so' provisa \
+    --exclude='provisa/_graph_render' --exclude='provisa/_encoders*-darwin.so' \
+    --exclude='provisa/provisa-connectors' provisa \
     -C "$REPO/vendor/buenavista" buenavista \
     -C "$STAGE/encoders/tree" provisa/_encoders.cpython-312-x86_64-linux-gnu.so \
-    provisa/_encoders.cpython-312-aarch64-linux-gnu.so
+    provisa/_encoders.cpython-312-aarch64-linux-gnu.so \
+    provisa/provisa-connectors.x86_64 provisa/provisa-connectors.aarch64
 }
 
 push_api() {
@@ -227,6 +234,8 @@ push_api() {
   ssh_node "sudo find $OVERLAY_NEXT/provisa -mindepth 1 -maxdepth 1 ! -name _graph_render -exec rm -rf {} + \
     && sudo rm -rf $OVERLAY_NEXT/buenavista \
     && sudo tar xzf /tmp/provisa-api-deploy.tgz -C $OVERLAY_NEXT \
+    && sudo mv $OVERLAY_NEXT/provisa/provisa-connectors.\$(uname -m) $OVERLAY_NEXT/provisa/provisa-connectors \
+    && sudo find $OVERLAY_NEXT/provisa -maxdepth 1 -name 'provisa-connectors.*' -delete \
     && echo \"host provisa=\$(sudo ls $OVERLAY_NEXT/provisa | wc -l)\""
 }
 
@@ -2124,6 +2133,11 @@ RELEASE_STATE="$RELEASE_DIR/state"
 RELEASE_KEYS="TAG SLOT OLD_SLOT CTL_COPY OBJ_COPY HAS_SANDBOX PHASE CUTOVER_AT TIER_RESET"
 # The phases, in order. rolled-back ends a release as finished does, once release-finish has run.
 RELEASE_PHASES="created configured verified closed switched live recorded finished"
+# A rollback's phases from the front door's close on, in order, recorded in PHASE as the release's
+# are, so a rollback stopped at any of them is run again from there (release_rollback): the front
+# door closed for it, switched back to the old pair, the site verified on it through the front
+# door, and rolled-back once the old slot is recorded active, the state release-finish takes.
+ROLLBACK_PHASES="back-closed back-switched back-live rolled-back"
 TAG="" SLOT="" OLD_SLOT="" CTL_COPY="" OBJ_COPY="" HAS_SANDBOX="" PHASE="" CUTOVER_AT="" TIER_RESET=""
 
 # The local clock time of epoch second $1.
@@ -2178,6 +2192,17 @@ phase_reached() {
   local at
   at="$(phase_index "$PHASE")"
   [ "$at" -gt 0 ] && [ "$at" -ge "$(phase_index "$1")" ]
+}
+
+# Whether the rollback in flight has reached its phase $1 (ROLLBACK_PHASES).
+rollback_reached() {
+  local i=0 at=0 want=0 p
+  for p in $ROLLBACK_PHASES; do
+    i=$((i + 1))
+    [ "$p" != "$PHASE" ] || at=$i
+    [ "$p" != "$1" ] || want=$i
+  done
+  [ "$at" -gt 0 ] && [ "$at" -ge "$want" ]
 }
 
 # var.coordinator_slots and var.active_slot in SLOTS_FILE: `active` prints the active slot, `add SLOT
@@ -2457,8 +2482,8 @@ release_deployment_ready() {
   release_terraform_ready || failed="$failed terraform"
   gce_exists instances "$FRONT_DOOR" --zone "$ZONE" \
     || { echo "release: no front door $FRONT_DOOR" >&2; failed="$failed front-door"; }
-  # The release in flight goes on only as the same tag, and not once it was rolled back.
-  if [ -n "$PHASE" ] && [ "$PHASE" != finished ] && { [ "$TAG" != "$RELEASE_TAG" ] || [ "$PHASE" = rolled-back ]; }; then
+  # The release in flight goes on only as the same tag, and not once a rollback has begun.
+  if [ -n "$PHASE" ] && [ "$PHASE" != finished ] && { [ "$TAG" != "$RELEASE_TAG" ] || rollback_reached back-closed; }; then
     echo "release: $TAG is in flight at phase $PHASE: run release-finish (or release-rollback) first" >&2
     failed="$failed in-flight"
   fi
@@ -2873,11 +2898,13 @@ release_verify_live() {
 }
 
 # The active slot recorded, and the front door's metadata made to say what the switch wrote, for its
-# next boot: only the front door may change.
+# next boot: only the front door may change. The running front door is brought to that metadata
+# (front_door_refresh): the tag's proxy.py serves from the record on, not from its next boot.
 release_record() {
   phase_reached recorded && return 0
   slots_json activate "$SLOT"
   release_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
+  front_door_refresh "$TF_MODULE_DIR/front-door/proxy.py"
   release_set PHASE recorded
 }
 
@@ -2954,7 +2981,9 @@ release_finish() {
 # Within the window: the front door closed, the disks moved back to the old coordinator with every
 # write the new one made, the old pair started, and the front door switched back. Before the close
 # nothing has moved, and the release is only ended. After release-finish there is nothing to go back
-# to.
+# to. Each step from the close on records its phase (ROLLBACK_PHASES), and a rerun goes on from the
+# one that stopped it: from back-closed the close and the move run again (each move reads where its
+# disk is), from back-switched the front door stays as it is.
 release_rollback() {
   local old_c new_c old_s new_s address
   case "$PHASE" in
@@ -2963,32 +2992,39 @@ release_rollback() {
       release_set PHASE rolled-back
       echo "== release-rollback: $TAG never took the front door; release-finish deletes its instances"
       return 0 ;;
-    closed | switched | live | recorded) ;;
+    closed | switched | live | recorded | back-closed | back-switched | back-live) ;;
     *) echo "release-rollback: release ${TAG:-none} is at phase $PHASE: nothing to roll back" >&2; exit 1 ;;
   esac
   old_c="$(slot_coordinator "$OLD_SLOT")" new_c="$(slot_coordinator "$SLOT")"
   old_s="$(slot_sandbox "$OLD_SLOT")" new_s="$(slot_sandbox "$SLOT")"
-  # Before anything moves: a rollback recorded as done is not run again for its last apply.
-  { release_module "$TAG" && release_variables_set; } || { echo "release-rollback: nothing was moved" >&2; exit 1; }
-  echo "== release-rollback: $new_c -> $old_c"
+  # Before this run moves anything: its last apply needs the module and every variable.
+  { release_module "$TAG" && release_variables_set; } || { echo "release-rollback: nothing was moved by this run" >&2; exit 1; }
+  echo "== release-rollback: $new_c -> $old_c${PHASE:+ (from phase $PHASE)}"
   release_awake
-  close_private_site
-  front_door_close
-  [ -z "$HAS_SANDBOX" ] || gce_zonal instances stop "$new_s"
-  coordinator_disks_back "$new_c" "$old_c"
-  [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$old_s"
-  wake_vm "$old_c"
-  address="$(slot_address "$(slot_coordinator_address "$OLD_SLOT")")" || exit 1
-  open_private_site "$old_c" "$address"
-  verify_api
-  close_private_site
-  front_door_switch "$old_c" "$address" "${HAS_SANDBOX:+$old_s}"
-  release_set PHASE rolled-back
+  if ! rollback_reached back-switched; then
+    close_private_site
+    front_door_close
+    release_set PHASE back-closed
+    [ -z "$HAS_SANDBOX" ] || gce_zonal instances stop "$new_s"
+    coordinator_disks_back "$new_c" "$old_c"
+    [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$old_s"
+    wake_vm "$old_c"
+    address="$(slot_address "$(slot_coordinator_address "$OLD_SLOT")")" || exit 1
+    open_private_site "$old_c" "$address"
+    verify_api
+    close_private_site
+    front_door_switch "$old_c" "$address" "${HAS_SANDBOX:+$old_s}"
+    release_set PHASE back-switched
+  fi
   if [ -n "$HAS_SANDBOX" ]; then wake_and_hold "$old_c" "$old_s"; else wake_and_hold "$old_c"; fi
-  verify
-  verify_api
+  if ! rollback_reached back-live; then
+    verify
+    verify_api
+    release_set PHASE back-live
+  fi
   slots_json activate "$OLD_SLOT"
   release_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
+  release_set PHASE rolled-back
   echo "== release-rollback: $SITE runs on $old_c again; release-finish deletes $new_c"
 }
 

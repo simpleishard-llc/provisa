@@ -71,6 +71,7 @@
     "failed": "扫描已停止：{{error}}",
     "summary": "已读取 {{passages}} 个段落，{{mentions}} 次提及，{{candidates}} 个候选术语。",
     "leftOut": "已排除：{{count}} 个不是本体概念（如具名的个人或公司），{{misquoted}} 个未从其段落引用，{{unresolved}} 个未归入术语。",
+    "leftOutEveryday": "仅使用而未解释的日常词语：{{n}}。",
     "filterToReview": "待审核",
     "filterAll": "全部",
     "selectAll": "选择所有待审核草稿",

@@ -233,12 +233,26 @@ Cypher достигает того же управляемого конвейе�
 | [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Считает треугольники, в которые входит каждый узел |
 | [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Возвращает долю соседей узла, которые соседствуют друг с другом |
 | [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Возвращает для каждого узла его значение ядра: наибольшее k, при котором он входит в группу, где у каждого узла k связей |
+| [`gds.nodeSimilarity`](https://neo4j.com/docs/graph-data-science/current/algorithms/node-similarity/) | Находит самые похожие узлы по узлам, к которым ведут их связи |
+| [`gds.knn`](https://neo4j.com/docs/graph-data-science/current/algorithms/knn/) | Находит ближайших соседей каждого узла по значениям указанных свойств узлов |
+| [`gds.shortestPath.dijkstra`](https://neo4j.com/docs/graph-data-science/current/algorithms/dijkstra-source-target/) | Находит кратчайший путь от одного узла к одному или нескольким другим |
+| [`gds.allShortestPaths`](https://neo4j.com/docs/graph-data-science/current/algorithms/all-pairs-shortest-path/) | Возвращает расстояние между каждыми двумя узлами, которые соединяет путь |
+| [`gds.bfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/bfs/) | Обходит узлы, достижимые из исходного узла, начиная с ближайших |
+| [`gds.dfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/dfs/) | Обходит узлы, достижимые из исходного узла, сначала проходя каждую ветвь до конца |
+| [`gds.spanningTree`](https://neo4j.com/docs/graph-data-science/current/algorithms/minimum-weight-spanning-tree/) | Находит дерево, соединяющее исходный узел с каждым достижимым узлом |
+| [`apoc.path.spanningTree`](https://neo4j.com/docs/apoc/current/overview/apoc.path/apoc.path.spanningTree/) | Возвращает один путь к каждому узлу, достижимому из начального, с отбором по типу связи, метке и глубине |
+| [`apoc.algo.dijkstra`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.dijkstra/) | Находит самый дешёвый путь между двумя узлами по указанному свойству связи |
+| [`apoc.algo.allSimplePaths`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.allSimplePaths/) | Возвращает все пути между двумя узлами, не проходящие ни один узел дважды, до указанной длины |
 | [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Выполняет `gds.pageRank` и записывает оценку каждого узла как свойство узла в вашем сеансе графа |
 | [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Выполняет `gds.wcc` и записывает компоненту каждого узла как свойство узла в вашем сеансе графа |
 | `gds.util.asNode` | Возвращает узел, который обозначает `nodeId` |
 | `gds.util.asNodes` | Возвращает узлы, которые обозначает список значений `nodeId`, в порядке списка |
 
-У каждого алгоритма есть эти три режима. `gds.pageRank.stream` возвращает по строке на узел, `gds.pageRank.stats` возвращает сводку о выполнении, а `gds.pageRank.mutate` записывает результат как свойство в спроецированный граф. У `gds.pageRank` и `gds.wcc` есть четвёртый: `gds.pageRank.write` и `gds.wcc.write` записывают результат как свойство самих узлов, в вашем [сеансе графа](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient` и `gds.kcore` работают только с ненаправленными связями, как в Neo4j: проецируйте их с помощью `gds.graph.project` и `{orientation: 'UNDIRECTED'}`. Процедура GDS, которой нет в таблице, отклоняется по имени.
+У каждого алгоритма есть эти три режима. `gds.pageRank.stream` возвращает по строке на узел, `gds.pageRank.stats` возвращает сводку о выполнении, а `gds.pageRank.mutate` записывает результат как свойство в спроецированный граф. У `gds.pageRank` и `gds.wcc` есть четвёртый: `gds.pageRank.write` и `gds.wcc.write` записывают результат как свойство самих узлов, в вашем [сеансе графа](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` и `gds.spanningTree` работают только с ненаправленными связями, как в Neo4j: проецируйте их с помощью `gds.graph.project` и `{orientation: 'UNDIRECTED'}`. Процедура GDS, которой нет в таблице, отклоняется по имени.
+
+Процедуры сходства и путей отличаются от этого в четырёх отношениях. У `gds.shortestPath.dijkstra` и `gds.dfs` нет режима `stats`, а у `gds.allShortestPaths` есть только `stream`. Их `mutate` добавляет в спроецированный граф связи типа, который задаёт `mutateRelationshipType`. `gds.knn` сравнивает свойства узлов, записанные предыдущим `mutate`: других свойств проекция не содержит. Каждая связь считается расстоянием 1. Трём процедурам `apoc` проекция не нужна: они идут по связям, которые может видеть ваша роль.
+
+Аргумент-узел, например `sourceNode`, `targetNodes` или начальный узел процедуры `apoc`, принимает узел, найденный вашим запросом, или идентификатор узла. Столбец `path` — это путь: драйвер Bolt читает его как путь, страница Graph рисует его, а `nodes(path)`, `relationships(path)` и `length(path)` его читают.
 
 Этот пример ранжирует питомцев из демо по их компаньонам. Отправляйте каждую инструкцию отдельно. Сначала спроецируйте граф:
 

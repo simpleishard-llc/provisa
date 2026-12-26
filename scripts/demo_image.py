@@ -24,6 +24,12 @@
     named on stderr; with ``--release``, as a release build stages, it fails the staging
     (:func:`changed_since`).
 
+``stale --commit SHA``
+    the published demos (every one under demo/named, offered by a tier or not) whose newest bundle
+    at SHA is older than the demo, or that have none, one name a line: what demo-bundles.yml
+    builds beside the demos a push changed, so a run that was cancelled or failed is made good by
+    the next one (:func:`stale_demos`).
+
 ``prepare --staged DIR --image APP_IMAGE --work WORK --out TEMPLATES``
     every demo template the sandbox tier serves prepared and exported (REQ-2006, HOW THE DEMO
     IMAGE IS PREPARED): the staged bundles are copied into ``WORK/data/demo-bundles``, their stores
@@ -37,8 +43,9 @@
 ``open --prepared-work WORK --image DEMO_IMAGE --work OPEN``
     a sandbox of every demo opened in the built demo image, on a fresh control plane: each
     template is imported at the tier's start, never prepared. The stores ``prepare`` left up are
-    started again at other ports first, as a node's are, and each demo that runs stores is read as
-    its visitor reads it: a template that kept the build's addresses fails here. Then every demo
+    started again at other ports first, as a node's are, and each demo's tour is walked as the
+    cloud deploy walks it (provisa/api/demo_walk.py): a template that kept the build's addresses
+    fails here. Then every demo
     the regions tier offers, opened and read as that tier serves it: one node of the demo's visitor
     region, a PostgreSQL store per region, its template landed from its bundle's region seeds
     (``python -m provisa.api.demo_template_prepare open-regions``). Until 2026-12-13 those were
@@ -123,9 +130,8 @@ def built_before(version: str, commit: str) -> bool:
     return done.returncode == 0
 
 
-def versions_for(names: list[str], commit: str, registry: bundles.Registry) -> dict[str, str]:
-    """For each demo of ``names``, the newest version published from ``commit`` or a commit
-    before it. Refused by name when any demo has none."""
+def _check_history(commit: str) -> None:
+    """Refuse a checkout in whose history a bundle's commit cannot be placed."""
     shallow = _git("rev-parse", "--is-shallow-repository")
     if shallow.returncode != 0 or shallow.stdout.strip() != "false":
         raise StageError(
@@ -133,12 +139,22 @@ def versions_for(names: list[str], commit: str, registry: bundles.Registry) -> d
         )
     if _git("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
         raise StageError(f"{commit} is not a commit of {_REPO}")
+
+
+def newest_version(name: str, commit: str, registry: bundles.Registry) -> str | None:
+    """The newest version of demo ``name`` published from ``commit`` or a commit before it; None
+    when there is none."""
+    return next((v for v in reversed(registry.versions(name)) if built_before(v, commit)), None)
+
+
+def versions_for(names: list[str], commit: str, registry: bundles.Registry) -> dict[str, str]:
+    """For each demo of ``names``, the newest version published from ``commit`` or a commit
+    before it. Refused by name when any demo has none."""
+    _check_history(commit)
     chosen: dict[str, str] = {}
     missing: list[str] = []
     for name in names:
-        version = next(
-            (v for v in reversed(registry.versions(name)) if built_before(v, commit)), None
-        )
+        version = newest_version(name, commit, registry)
         if version is None:
             missing.append(name)
         else:
@@ -163,6 +179,28 @@ def changed_since(version: str, name: str, commit: str) -> str | None:
     if last.returncode != 0:
         raise StageError(f"git log {commit} -- {home}: {last.stderr.strip()}")
     return last.stdout.strip()
+
+
+def stale_demos(commit: str, registry: bundles.Registry, named: Path = _NAMED) -> list[str]:
+    """The published demos of ``named`` whose bundle must be built at ``commit``: the newest one
+    published at or before it is older than the demo's last change, or there is none. Each is
+    named on stderr with why."""
+    _check_history(commit)
+    stale: list[str] = []
+    for spec in sorted(named.glob("*/demo.yaml")):
+        if (yaml.safe_load(spec.read_text()) or {}).get("published") is not True:
+            continue
+        name = spec.parent.name
+        version = newest_version(name, commit, registry)
+        if version is None:
+            why = "no bundle"
+        elif (change := changed_since(version, name, commit)) is not None:
+            why = f"{version} is older than its last change, {change}"
+        else:
+            continue
+        print(f"demo {name}: {why}", file=sys.stderr)
+        stale.append(name)
+    return stale
 
 
 def misnamed_views(home: Path) -> str | None:
@@ -578,6 +616,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument(
         "--release", action="store_true", help="refuse a bundle older than its demo's last change"
     )
+    d = sub.add_parser("stale", help="name the published demos whose bundle must be built")
+    d.add_argument("--commit", required=True)
+    d.add_argument(
+        "--registry", default=os.environ.get("PROVISA_DEMO_REGISTRY", bundles.PUBLISHED_AT)
+    )
     p = sub.add_parser("prepare", help="prepare and export every template for the demo image")
     p.add_argument("--staged", type=Path, required=True)
     p.add_argument("--image", required=True, help="the app image the demo image is built from")
@@ -618,6 +661,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR: {refused}", file=sys.stderr)
             return 2
         print(f"prepared {len(demos)} templates into {args.out}")
+        return 0
+    if args.command == "stale":
+        try:
+            names = stale_demos(args.commit, bundles.Registry(args.registry))
+        except (StageError, bundles.BundleError) as refused:
+            print(f"ERROR: {refused}", file=sys.stderr)
+            return 2
+        for name in names:
+            print(name)
         return 0
     try:
         registry = bundles.Registry(args.registry)

@@ -23,7 +23,9 @@ import { SqlEditorPanel } from "../SqlEditorPanel";
 import type { SqlTab } from "../types";
 
 // REQ-2425: the editor's pin control is shown to a signed-in person.
-vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ authEnabled: true }) }));
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development"], authEnabled: true }),
+}));
 vi.mock("../../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/admin")>()),
   convertSql: vi.fn(),
@@ -245,12 +247,16 @@ describe("the Convert to API button", () => {
     onOpenViewModal: noop,
   };
 
-  it("is an icon in the editor's control bar, idle with no statement", () => {
+  it("is an icon in the editor's control bar, and checks an empty statement on the press", () => {
     renderWithProviders(<SqlEditorPanel {...props} sqlText="" />);
     const button = screen.getByTestId("sql-convert-api");
     expect(button).toHaveAttribute("aria-label", "Convert to API");
-    expect(button).toBeDisabled();
     expect(screen.getByTestId("sql-editor-canvas-bar")).toContainElement(button);
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(screen.getByText("Required")).toBeInTheDocument();
+    expect(screen.queryByTestId("sql-convert-modal")).toBeNull();
+    expect(convertSql).not.toHaveBeenCalled();
   });
 
   it("converts the editor's statement as the acting role", async () => {

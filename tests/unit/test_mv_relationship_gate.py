@@ -593,7 +593,7 @@ def _gate_env(monkeypatch):
 
     rec: dict = {"created": [], "queued": []}
 
-    monkeypatch.setattr(ops, "_get_pool", lambda: _async(_FakePool(object())))
+    monkeypatch.setattr("provisa.api.app.state.model_db", _FakePool(object()))
     monkeypatch.setattr(rel_repo, "list_all", lambda conn: _async([]))
     monkeypatch.setattr(
         table_repo, "find_by_table_name", lambda conn, name: _async({"id": table_id(name)})
@@ -698,6 +698,7 @@ async def test_a_view_over_an_entitys_values_and_hub_joins_over_the_generated_re
     import provisa.entities.groundings as groundings
     import provisa.entities.mention_edges as mention_edges
     import provisa.entities.store as entity_store
+    from provisa.api import _entity_tables
     from provisa.core.models import DERIVED_SOURCE_ID
     from provisa.entities.golden import record_sql
     from provisa.entities.served import hub_table, values_table
@@ -734,8 +735,10 @@ async def test_a_view_over_an_entitys_values_and_hub_joins_over_the_generated_re
     )
     monkeypatch.setattr(table_repo, "naming_rules", lambda conn: _async([]))
     monkeypatch.setattr(entity_store, "list_entities", lambda conn: _async([{"name": "party"}]))
+    monkeypatch.setattr(_entity_tables, "_adopted", lambda conn, tables: _async([]))
     monkeypatch.setattr(groundings, "entity_sources", lambda conn: _async([]))
     monkeypatch.setattr(mention_edges, "stating", lambda conn: _async([]))
+    monkeypatch.setattr(mention_edges, "text_mentions", lambda conn: _async([]))
 
     golden = SimpleNamespace(
         view_sql=record_sql("party", []),

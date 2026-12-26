@@ -684,6 +684,7 @@ class _SyncedStore:
 
         from provisa.federation.replica_indexes import DuplicateKey
         from provisa.federation.sql_nodes import columns as column_nodes
+        from provisa.security.source_errors import told
 
         replica = _store_table(schema, table)
         keys = column_nodes(columns)
@@ -721,7 +722,8 @@ class _SyncedStore:
                     try:
                         con.execute(_duck(add_key))
                     except duckdb.ConstraintException as exc:
-                        raise DuplicateKey(columns, str(exc).splitlines()[0]) from exc
+                        said = told(exc)  # REQ-2087: without the key's values
+                        raise DuplicateKey(columns, str(said).splitlines()[0]) from said
                     finally:
                         if standing:
                             # The catalog's own DDL names the table without its database.
@@ -825,6 +827,10 @@ class _SyncedStore:
         if params is None:
             return self._run(lambda con: con.execute(sql).fetchall())
         return self._run(lambda con: con.execute(sql, params).fetchall())
+
+    def read_arrow(self, sql: str) -> Any:
+        """The rows of ``sql``, a SELECT of the store alone, as an Arrow table (REQ-990)."""
+        return self._run(lambda con: con.sql(sql).to_arrow_table())
 
     def execute_all(self, sqls: list[str]) -> None:
         """Run ``sqls`` against the store in order under ONE lock hold and in one transaction: a

@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from provisa.core import model_change
+from provisa.api.engine_error_names import client_value
 from provisa.api.env_routing import SWITCH_CAPABILITY
 from provisa.api.errors import ApiError
 from provisa.core import env_approvals, env_ci, env_remote
@@ -44,6 +45,7 @@ from provisa.core.env_authority import owns_environment
 from provisa.core.env_data import environment_statuses
 from provisa.core.env_merge import MergeSelectionError, merge_model, plan_merge
 from provisa.core.env_deploy import (
+    AgentChangeRight,
     DeployError,
     deploy_tree,
     plan_deploy,
@@ -74,6 +76,7 @@ from provisa.core.env_store import (
 from provisa.core.environments import PROD, EnvironmentNameError, EnvironmentNameTaken
 from provisa.core.schema_admin import user_org_memberships, user_profiles
 from provisa.api.admin._platform_guard import require_deployment_settings
+from provisa.api.admin.agents_admin import AGENT_RW, agent_change_right
 
 log = logging.getLogger(__name__)
 
@@ -908,6 +911,7 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
     protected = await env_approvals.is_protected(
         _admin_pool(), org_id, name, await _member_count(org_id)
     )
+    note_agent, agent_notes = _agent_notes(request, protected)
     try:
         if protected and not body.dry_run:
             merge_request = await env_approvals.request_merge(
@@ -943,10 +947,26 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
         # REQ-1548: the landing half of a merge is the ONE apply. ``merge_model`` decides what the
         # target's model becomes and hands that tree to the same validation and the same write a
         # deploy goes through; a row new to the target arrives unbound (REQ-1942).
-        run = plan_merge if body.dry_run else merge_model
-        report = await run(
-            db, org_id, body.from_env, name, removals=body.removals, selection=body.selection
-        )
+        if body.dry_run:
+            report = await plan_merge(
+                db,
+                org_id,
+                body.from_env,
+                name,
+                removals=body.removals,
+                selection=body.selection,
+                agent_right=note_agent,
+            )
+        else:
+            report = await merge_model(
+                db,
+                org_id,
+                body.from_env,
+                name,
+                removals=body.removals,
+                selection=body.selection,
+                agent_right=agent_change_right(request),
+            )
     except (MergeSelectionError, DeployError) as exc:
         raise _unmergeable(org_id, name, body.from_env, exc) from exc
     retired = None
@@ -964,10 +984,46 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
         "report": report.as_dict(),
         "applied": not body.dry_run,
         "requires_approval": protected,
+        "agent_rights_needed": agent_notes,
         "retired": retired,
         "refreshed": refreshed,
         "squashed": squashed,
     }
+
+
+def _agent_notes(
+    request: Request, protected: bool
+) -> tuple[AgentChangeRight, list[dict]]:  # REQ-2465
+    """What a preview says of the agents it would change, refusing nothing: the right to hand the
+    plan, and the notes it fills. The caller applies the change to an open environment, so an agent
+    they may not change is noted in the words the apply refuses them with. Another person approves
+    one to a protected environment and is the one asked, so every changed agent is noted.
+    A note is told through client_value, as the refusal's own body is (REQ-2087)."""
+    notes: list[dict] = []
+    apply_right = agent_change_right(request)
+
+    def _note(name: str, domains: frozenset[str]) -> None:
+        if protected:
+            within = ", ".join(sorted(domains))
+            message = (
+                f"This would change the agent {name!r}: "
+                f"the person who approves it needs {AGENT_RW!r} in {within}"
+            )
+            params = {"name": name, "right": AGENT_RW, "domains": within}
+            notes.append(
+                client_value({"needed_by": "approver", "message": message, "params": params})
+            )
+            return
+        try:
+            apply_right(name, domains)
+        except ApiError as refusal:
+            notes.append(
+                client_value(
+                    {"needed_by": "caller", "message": refusal.detail, "params": refusal.params}
+                )
+            )
+
+    return _note, notes
 
 
 def _unmergeable(org_id: str, name: str, source: str, exc: Exception) -> ApiError:
@@ -1223,6 +1279,7 @@ async def deploy_into_environment(
     protected = body.dry_run and await env_approvals.is_protected(
         _admin_pool(), org_id, name, await _member_count(org_id)
     )
+    note_agent, agent_notes = _agent_notes(request, protected)
     try:
         if not body.dry_run:
             proposed = await _proposed_load(
@@ -1230,8 +1287,12 @@ async def deploy_into_environment(
             )
             if proposed is not None:
                 return proposed
-        run = plan_deploy if body.dry_run else deploy_tree
-        report = await run(db, org_id, name, tree, ref=sha)
+        if body.dry_run:
+            report = await plan_deploy(db, org_id, name, tree, ref=sha, agent_right=note_agent)
+        else:
+            report = await deploy_tree(
+                db, org_id, name, tree, ref=sha, agent_right=agent_change_right(request)
+            )
     except DeployError as exc:
         # REQ-1496: a tree that does not hold is refused WHOLE. Nothing partial has landed -- the
         # decomposition raises before a statement is issued -- so the environment is untouched.
@@ -1259,6 +1320,7 @@ async def deploy_into_environment(
         "report": report.as_dict(),
         "applied": not body.dry_run,
         "requires_approval": protected,
+        "agent_rights_needed": agent_notes,
         "refreshed": refreshed,
     }
 
@@ -1349,15 +1411,18 @@ async def _move(
         if dry_run:
             # REQ-1496: the removals a revert would perform are named BEFORE it applies. A dry
             # run plans the step, writes nothing and moves no cursor.
-            planned = await plan_deploy(db, org_id, name, tree, ref=target)
+            protected = await env_approvals.is_protected(
+                _admin_pool(), org_id, name, await _member_count(org_id)
+            )
+            note_agent, agent_notes = _agent_notes(request, protected)
+            planned = await plan_deploy(db, org_id, name, tree, ref=target, agent_right=note_agent)
             return {
                 "report": planned.as_dict(),
                 "applied": False,
                 "deployed_sha": here,
                 "would_deploy": target,
-                "requires_approval": await env_approvals.is_protected(
-                    _admin_pool(), org_id, name, await _member_count(org_id)
-                ),
+                "requires_approval": protected,
+                "agent_rights_needed": agent_notes,
             }
         # REQ-1496/REQ-1504: a step along the history is a load, so a protected environment is
         # proposed to exactly as a deploy proposes to it.
@@ -1373,7 +1438,9 @@ async def _move(
         )
         if proposed is not None:
             return proposed
-        report = await deploy_tree(db, org_id, name, tree, ref=target)
+        report = await deploy_tree(
+            db, org_id, name, tree, ref=target, agent_right=agent_change_right(request)
+        )
     except DeployError as exc:
         raise ApiError(
             422,
@@ -1505,6 +1572,7 @@ async def _decide_merge_request(
             approve=body.approve,
             decided_by=actor or "anonymous",
             note=body.note,
+            agent_right=agent_change_right(request),
         )
     except env_approvals.MergeRequestError as exc:
         raise ApiError(
@@ -1617,17 +1685,28 @@ async def preview_merge(
             env=name,
         )
     db = await _org_model_db(org_id)
+    protected = await env_approvals.is_protected(
+        _admin_pool(), org_id, name, await _member_count(org_id)
+    )
+    note_agent, agent_notes = _agent_notes(request, protected)
     try:
         # REQ-1506: ``select`` repeats, one path per object the merge is scoped to.
-        report = await plan_merge(db, org_id, from_env, name, removals=removals, selection=select)
+        report = await plan_merge(
+            db,
+            org_id,
+            from_env,
+            name,
+            removals=removals,
+            selection=select,
+            agent_right=note_agent,
+        )
     except (MergeSelectionError, DeployError) as exc:
         raise _unmergeable(org_id, name, from_env, exc) from exc
     return {
         "report": report.as_dict(),
         "applied": False,
-        "requires_approval": await env_approvals.is_protected(
-            _admin_pool(), org_id, name, await _member_count(org_id)
-        ),
+        "requires_approval": protected,
+        "agent_rights_needed": agent_notes,
     }
 
 
@@ -2135,7 +2214,15 @@ async def pull_environment(request: Request, org_id: str, name: str) -> dict:
         )
         if proposed is not None:
             return {**proposed, "sync": state}
-        report = await deploy_tree(db, org_id, name, tree, ref=sha, base_sha=base_sha)
+        report = await deploy_tree(
+            db,
+            org_id,
+            name,
+            tree,
+            ref=sha,
+            base_sha=base_sha,
+            agent_right=agent_change_right(request),
+        )
     except DeployError as exc:
         raise ApiError(
             422,
@@ -2266,11 +2353,28 @@ async def list_repo_branches(request: Request, org_id: str) -> dict:
 
 @router.get("/-/repo/history")
 async def repo_history(request: Request, org_id: str, ref: str, limit: int = 100) -> dict:
-    """``ref``'s commits, newest first — the list DEPLOY picks a sha out of (REQ-1524)."""
+    """``ref``'s commits, newest first — the list DEPLOY picks a sha out of (REQ-1524). Each names
+    the improvement requests it was made for (REQ-2467)."""
     from provisa.core.env_repo import history
 
     await _browse(request, org_id, ref)
-    return {"ref": ref, "commits": _readable(org_id, ref, lambda: history(org_id, ref, limit))}
+    commits = _readable(org_id, ref, lambda: history(org_id, ref, limit))
+    asked = await _requests_of(org_id, ref, [c["sha"] for c in commits])
+    return {"ref": ref, "commits": [{**c, "requests": asked.get(c["sha"], [])} for c in commits]}
+
+
+async def _requests_of(org_id: str, ref: str, shas: list[str]) -> dict[str, list[int]]:
+    """The improvement requests each commit was made for (REQ-2467). They are the environment's own
+    record (env_classes.NEVER_RUNTIME), so a ref that is a bare commit has none to name."""
+    from provisa.api.admin.improvement_requests import requests_of
+    from provisa.api.admin.orgs_router import _org_model_db
+    from provisa.core.environments import org_schema
+
+    if await get_env(_admin_pool(), org_id, ref) is None:
+        return {}
+    async with (await _org_model_db(org_id)).acquire() as conn:
+        async with conn.transaction(), conn.in_schema(org_schema(org_id, ref)):
+            return await requests_of(conn, shas)
 
 
 @router.get("/-/repo/files")

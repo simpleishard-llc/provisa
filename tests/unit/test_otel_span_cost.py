@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pyarrow.parquet as pq
@@ -116,6 +117,22 @@ class _Collector:
         return True
 
 
+@contextmanager
+def _recorder_lent(switch, exports):
+    """The process's span recorder hands on to ``switch``; what it handed on to is put back after.
+    When nothing had started it yet, its thread, which goes on, is left ``exports``, emptied."""
+    records = otel_setup._span_records
+    previous = records._exports, records._buffer, records._resource
+    switch.record_spans(Resource.create({"service.name": "recorded"}))
+    try:
+        yield
+    finally:
+        switch.handed_on(10)
+        exports.clear()
+        if previous[0] is not None:
+            records.start(previous[2], previous[0], previous[1])
+
+
 @pytest.fixture
 def recorded(monkeypatch):
     """The span recorder in use, handing on to a channel of the test's own, the native lane and a
@@ -129,22 +146,29 @@ def recorded(monkeypatch):
     exports.set("native", _Collector())
     buffer = otel_setup.SpanBuffer()
     switch = otel_setup._span_switch(exports, buffer)
-    previous = otel_setup._span_records._exports, otel_setup._span_records._buffer
-    resource = Resource.create({"service.name": "recorded"})
-    switch.record_spans(resource)
-    sample = otel_compat._recorded_sample
-    otel_compat.use_span_recorder(1.0)
-    # A debug stage's child span is the SDK's: it reaches the test's channel through the switch on
-    # the process's provider (installed here when nothing has installed one yet).
-    if not isinstance(trace.get_tracer_provider(), TracerProvider):
-        trace.set_tracer_provider(TracerProvider())
-    trace.get_tracer_provider().add_span_processor(switch)
-    try:
-        yield switch, collector, buffer
-    finally:
-        switch.handed_on(10)
-        otel_compat._recorded_sample = sample
-        otel_setup._span_records._exports, otel_setup._span_records._buffer = previous
+    with _recorder_lent(switch, exports):
+        sample = otel_compat._recorded_sample
+        otel_compat.use_span_recorder(1.0)
+        # A debug stage's child span is the SDK's: it reaches the test's channel through the switch
+        # on the process's provider (installed here when nothing has installed one yet).
+        if not isinstance(trace.get_tracer_provider(), TracerProvider):
+            trace.set_tracer_provider(TracerProvider())
+        trace.get_tracer_provider().add_span_processor(switch)
+        try:
+            yield switch, collector, buffer
+        finally:
+            otel_compat._recorded_sample = sample
+
+
+def test_the_recorders_thread_goes_on_once_a_test_has_given_the_recorder_back(caplog):
+    """The recorder's thread outlives the test that started it. Left with no exports, it logged an
+    error a second into whatever test ran next (unit run 51812048481: between the two lines
+    test_sandbox_open_stages reads)."""
+    exports = otel_setup._SpanExports()
+    with _recorder_lent(otel_setup._span_switch(exports), exports):
+        pass
+    assert otel_setup._span_records.flush(10)
+    assert [r.getMessage() for r in caplog.records if r.name == otel_setup.__name__] == []
 
 
 def _rows() -> list[dict]:
@@ -323,15 +347,6 @@ def test_a_process_with_the_drain_running_exits_cleanly():
         timeout=300,
     )
     assert done.returncode == 0, (done.stdout[-1500:], done.stderr[-1500:])
-
-
-@pytest.fixture
-def recorder_left_on():
-    """The recorder in use, as setup_otel leaves it for every later test in the process."""
-    sample = otel_compat._recorded_sample
-    otel_compat.use_span_recorder(1.0)
-    yield
-    otel_compat._recorded_sample = sample
 
 
 def test_a_test_reading_its_own_providers_request_spans_reads_them_with_the_recorder_left_on(

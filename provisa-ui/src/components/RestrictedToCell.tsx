@@ -46,7 +46,7 @@ export const RESTRICTED_CELL_MAX_HEIGHT = `calc(3 * ${CHIP_HEIGHT} + ${2 * CHIP_
 const chipStyle = { textTransform: "none" as const };
 
 /** REQ-2277 rule 6: an entry's roles, each a link to its role; a composite's joined by "and". */
-function EntryRoles({ entry }: { entry: string }) {
+export function EntryRoles({ entry }: { entry: string }) {
   const { t } = useTranslation();
   return grantParts(entry).map((role, i) => (
     <Fragment key={role}>

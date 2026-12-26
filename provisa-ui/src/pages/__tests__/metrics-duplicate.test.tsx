@@ -13,6 +13,7 @@
 // the selected metric under a new name: its definition (rule:
 // components/list/__tests__/panelDuplicateGuard.test.ts).
 
+import { noMetricLinks } from "../../test-utils/metricLinks";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
@@ -35,11 +36,12 @@ const METRICS: Metric[] = [
     domains: ["sales"],
     owners: [],
     public: false,
+    ...noMetricLinks("SUM(orders.amount)"),
   },
 ];
 
 vi.mock("../../context/AuthContext", () => ({
-  useAuth: () => ({ role: { id: "analyst" }, domainAccess: ["*"] }),
+  useAuth: () => ({ role: { id: "analyst" }, domainAccess: ["*"], capabilities: [] }),
 }));
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useAdminQueries")>()),

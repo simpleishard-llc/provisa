@@ -13,15 +13,18 @@ pub enum Surface {
     GraphQl,
     /// SQL over HTTP: one statement and the values of its placeholders.
     Sql,
+    /// Cypher over HTTP: one statement and its parameters.
+    Cypher,
 }
 
 impl Surface {
-    pub const ALL: [Self; 2] = [Self::GraphQl, Self::Sql];
+    pub const ALL: [Self; 3] = [Self::GraphQl, Self::Sql, Self::Cypher];
 
     pub fn path(self) -> &'static str {
         match self {
             Self::GraphQl => "/data/graphql",
             Self::Sql => "/data/sql",
+            Self::Cypher => "/data/cypher",
         }
     }
 
@@ -232,11 +235,10 @@ impl<'a> Ask<'a> {
         let headers = Headers::of(sent, plain_json)?;
         let body = match surface {
             Surface::GraphQl => json::body(body)?,
+            // The stats of these are Python's to collect.
+            Surface::Sql | Surface::Cypher if !says_json(sent) || headers.stats.is_some() => return None,
+            Surface::Cypher => json::cypher(body)?,
             Surface::Sql => {
-                // The stats of a SQL request are Python's to collect.
-                if !says_json(sent) || headers.stats.is_some() {
-                    return None;
-                }
                 let (body, role) = json::sql(body)?;
                 // The body's role is the header's, in the header's words, or Python's to judge
                 // (api/acting_role.py).

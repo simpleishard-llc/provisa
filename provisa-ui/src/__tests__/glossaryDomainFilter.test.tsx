@@ -19,7 +19,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 import i18n from "../i18n";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
-import type { ListedGlossaryTerm } from "../api/glossary";
+import type { GlossaryTermDetail, ListedGlossaryTerm } from "../api/glossary";
 
 const t = i18n.getFixedT("en");
 
@@ -61,10 +61,11 @@ const filter = {
 };
 vi.mock("../context/DomainFilterContext", () => ({ useDomainFilter: () => filter }));
 
-import { createGlossaryTerm, listGlossaryTerms } from "../api/glossary";
+import { createGlossaryTerm, fetchGlossaryTerm, listGlossaryTerms } from "../api/glossary";
 
 const mockList = vi.mocked(listGlossaryTerms);
 const mockCreate = vi.mocked(createGlossaryTerm);
+const mockFetch = vi.mocked(fetchGlossaryTerm);
 
 const ORDER: ListedGlossaryTerm = {
   id: 1,
@@ -93,12 +94,38 @@ const ORDER: ListedGlossaryTerm = {
   domains: ["sales", "petstore"],
 };
 
+// The term a create answers with (id 9), as the glossary answers for it when it opens.
+const CREATED: GlossaryTermDetail = {
+  ...ORDER,
+  id: 9,
+  name: "cargo hold",
+  definition: null,
+  refs: [],
+  command_refs: [],
+  edges_out: [],
+  edges_in: [],
+  uncovered: [],
+  table_relationships: [],
+  edges_rejected: [],
+  experts: [],
+  tags: [],
+  pending_on: [],
+  grounding_metrics: [],
+  iri: null,
+  entity: null,
+  can_make_entity: false,
+  measured_by: [],
+  curatable: true,
+};
+
 describe("glossary domain filter", () => {
   beforeEach(() => {
     mockList.mockReset();
     mockCreate.mockReset();
     mockList.mockResolvedValue([ORDER]);
     mockCreate.mockResolvedValue({ id: 9 });
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValue(CREATED);
     filter.domains = ["sales", "hr"];
     filter.checkedDomains = new Set(["sales", "hr"]);
     filter.domainsEnabled = true;
@@ -170,6 +197,45 @@ describe("glossary domain filter", () => {
     await waitFor(() =>
       expect(mockCreate).toHaveBeenCalledWith({ name: "Customer", domains: ["sales"] }),
     );
+  });
+
+  // REQ-2281 (amended 2026-12-24): + Entity on the Entities page leads here when no term fits.
+  it("opens the new-term form on the name a link gives, and drops it from the address", async () => {
+    render(<GlossaryTab />, {
+      initialEntries: ["/context/ontology?panel=terms&newTerm=cargo+hold"],
+    });
+    expect(await screen.findByTestId("glossary-add-name-input")).toHaveValue("cargo hold");
+    fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
+    await waitFor(() => expect(screen.queryByTestId("glossary-add-name-input")).toBeNull());
+  });
+
+  it("creates the term a link names, and does not open the form again", async () => {
+    render(<GlossaryTab />, {
+      initialEntries: ["/context/ontology?panel=terms&newTerm=cargo+hold"],
+    });
+    const input = await screen.findByTestId("glossary-add-domains-input");
+    fireEvent.click(input);
+    const listbox = document.getElementById(
+      input.getAttribute("aria-controls") as string,
+    ) as HTMLElement;
+    fireEvent.click(within_(listbox, "sales"));
+    // Created, it is in the list read next.
+    mockList.mockResolvedValue([ORDER, { ...ORDER, id: 9, name: "cargo hold" }]);
+    fireEvent.click(screen.getByTestId("glossary-add-save-btn"));
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith({ name: "cargo hold", domains: ["sales"] }),
+    );
+    // The new term opens, with the form gone.
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledWith(9));
+    expect(await screen.findByTestId("glossary-edit-btn")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("glossary-add-name-input")).toBeNull());
+  });
+
+  it("opens no new-term form from a link for a reader who may not add a term", async () => {
+    auth.capabilities = ["glossary_read"];
+    render(<GlossaryTab />, { initialEntries: ["/context/ontology?newTerm=cargo"] });
+    await screen.findByTestId("glossary-item-1");
+    expect(screen.queryByTestId("glossary-add-name-input")).toBeNull();
   });
 
   // REQ-1592: "*" is the whole org, and it is the org's glossary owner who admits a term to it.

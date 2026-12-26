@@ -14,10 +14,10 @@
     "requiredBySource": "Обязателен для источника",
     "requiredAria": "{{name}} обязателен",
     "description": "Описание",
-    "badge": "с параметрами",
-    "badgeTitle": "С параметрами: при чтении можно указать {{parameters}}",
-    "needsBadge": "нужны параметры",
+    "badge": "необязательные параметры",
+    "badgeTitle": "Необязательные параметры: при чтении можно указать {{parameters}}",
     "needsBadgeTitle": "Нужны параметры: при чтении необходимо указать {{parameters}}",
+    "needsBadgeTitleOptional": "Нужны параметры: при чтении необходимо указать {{parameters}} и можно указать {{optional}}",
     "kind": {
       "path_param": "Параметр пути",
       "query_param": "Параметр запроса",

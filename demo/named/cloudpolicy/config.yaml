@@ -43,13 +43,13 @@ roles:
 - id: auditor
   parents: [analyst]
   description: "The security lead: reads every account's resources and incidents, and the policy."
-  capabilities: [data_product_read, glossary_read, query_development]
+  capabilities: [data_product_read, glossary_read, chat, query_development]
   domain_access:
   - cloudpolicy
 - id: app_payments
   parents: [analyst]
   description: "The payments team: reads its own resources and incidents only, and the policy."
-  capabilities: [data_product_read, glossary_read, query_development]
+  capabilities: [data_product_read, glossary_read, chat, query_development]
   domain_access:
   - cloudpolicy
 server:

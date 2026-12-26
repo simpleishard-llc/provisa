@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "テーブルマッピング: {{sourceType}}",
-    "close": "閉じる",
-    "tableName": "テーブル名",
-    "tableNamePlaceholder": "例: user_sessions",
     "keyPattern": "キーパターン",
     "keyPatternPlaceholder": "例: user:*",
     "keyColumn": "キー列名",
@@ -13,31 +9,12 @@
     "valueTypeString": "文字列",
     "valueTypeZset": "ソート済みセット",
     "valueTypeList": "リスト",
-    "collection": "コレクション",
-    "collectionPlaceholder": "例: users",
-    "autoDiscoverSchema": "スキーマの自動検出",
     "indexPattern": "インデックスパターン",
     "indexPatternPlaceholder": "例: nginx-access-*",
     "metricName": "メトリクス名",
     "metricNamePlaceholder": "例: http_request_duration_seconds",
     "valueColumnName": "値の列名",
     "defaultTimeRange": "デフォルト時間範囲",
-    "defaultTimeRangePlaceholder": "例: 1h、24h、7d",
-    "labelsAsColumns": "ラベルを列として扱う",
-    "labelPlaceholder": "例: method",
-    "removeLabel": "ラベル {{label}} を削除",
-    "addLabel": "ラベルを追加",
-    "columns": "列",
-    "addColumn": "列",
-    "columnName": "名前",
-    "columnType": "型",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "列 {{index}} を削除",
-    "fieldRedis": "Redisフィールド",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "ドットパス",
-    "fieldDefault": "フィールド"
+    "defaultTimeRangePlaceholder": "例: 1h、24h、7d"
   }
 }

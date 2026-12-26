@@ -15,7 +15,7 @@ from a term to itself unless it is PART_OF, a hierarchy among the term's own mem
 rule 3, amended 2026-12-06; repositories.glossary.add_edge: "a term cannot relate to itself"); a
 refused edge fails the server's start. A term and an edge's target are the same term when their
 names are, trimmed and lowercased, as the load looks them up. The opioids demo shipped a refused
-one; realcustomers ships customer PART_OF customer (CHILD_OF)."""
+one; realcustomers ships customer PART_OF customer."""
 
 from __future__ import annotations
 
@@ -57,10 +57,10 @@ def test_no_glossary_term_relates_to_itself_but_by_part_of(path):
 
 
 def test_realcustomers_states_the_customer_hierarchy_on_customer():
-    # REQ-2281 (amended 2026-12-06): GLEIF's parents walk customer CHILD_OF customer.
+    # REQ-2281 (amended 2026-12-06): a customer may be part of another customer.
     config = yaml.safe_load((_REPO / "demo/named/realcustomers/config.yaml").read_text())
     [customer] = [t for t in config["glossary_terms"] if _name(t["name"]) == "customer"]
-    assert {"to": "customer", "rel_type": "PART_OF", "alias": "CHILD_OF"} in customer["edges"]
+    assert {"to": "customer", "rel_type": "PART_OF"} in customer["edges"]
 
 
 # REQ-1387 (A CONCEPT'S PROPERTIES ARE ITS PARTS): the shipped seed links a concept to the property

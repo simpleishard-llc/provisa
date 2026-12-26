@@ -36,7 +36,7 @@ domains:
     SQLite files federated into one virtual database
   id: pet-store
 roles:
-- capabilities: [data_product_read, glossary_read, query_development, usage]
+- capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access:
   - pet-store
   id: pet_analyst
@@ -700,8 +700,16 @@ glossary_terms:
   entity:
     groundings:
     - {table: users, column: name, role: name}
+    - {table: users, column: email, role: identifier, key_space: email_address, term: customer email}
     canonical:
     - {table: users, column: name}
+# REQ-2141: the customer term grounds the users table, so it is a Class and owns no column ref; the
+# email address identifying a customer is a Property of the customer, its own term.
+- name: customer email
+  approve: true
+  definition: "The email address a customer gave the store; one address, one customer."
+  domains:
+  - pet-store
 - name: referral
   approve: true
   definition: The act of sending a pet to an outside veterinary practice for care beyond in-house capability.

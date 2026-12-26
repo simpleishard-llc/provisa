@@ -19,7 +19,7 @@ import pytest
 from dateutil.relativedelta import relativedelta
 
 from provisa.core.ir_types import infinity_of
-from provisa.core.pg_error import PostgresError
+from provisa.core.pg_error import END, MARK, PostgresError
 from provisa.executor.drivers.duckdb_driver import DuckDBDriver
 from provisa.executor.result import ArrowResult
 from provisa.transpiler.bind_style import DOLLAR
@@ -115,8 +115,8 @@ def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver):
     # reader, so at 400,000 rows about one read in thirteen under load met it before the first.
     late = 2_000_000
     sql = (
-        f"SELECT CASE WHEN range = {late} THEN error('postgresql-error 22003: integer out of "
-        f"range<end of postgresql-error>') ELSE range END AS id FROM range({late + 1})"
+        f"SELECT CASE WHEN range = {late} THEN error('{MARK} 22003: integer out of "
+        f"range{END}') ELSE range END AS id FROM range({late + 1})"
     )
 
     async def run():
@@ -130,5 +130,7 @@ def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver):
 
     first, error, after = asyncio.run(run())
     assert len(first) == FETCH_CHUNK_ROWS
-    assert (error.sqlstate, str(error)) == ("22003", "integer out of range")
+    # Over a row, a sentence that names a type is told by its condition (raised_sentences).
+    told = "numeric value out of range (SQLSTATE 22003)"
+    assert (error.sqlstate, str(error)) == ("22003", told)
     assert after.rows == [(42,)]

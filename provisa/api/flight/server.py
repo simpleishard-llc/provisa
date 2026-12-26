@@ -40,6 +40,7 @@ import pyarrow as pa
 import pyarrow.flight as flight
 
 from provisa.auth import bearer
+from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable
 from provisa.api.flight import flightsql, flightsql_catalog, sessions
 from provisa.api.flight.compression import generator_stream, record_batch_stream
 from provisa.api.flight.catalog import (
@@ -97,6 +98,14 @@ _ticket_identity: contextvars.ContextVar[Any] = contextvars.ContextVar("flight_t
 _SQL_PREFIX = re.compile(r"\s*SELECT\b", re.IGNORECASE)
 _CYPHER_PREFIX = re.compile(
     r"\s*(MATCH|OPTIONAL\s+MATCH|CALL|MERGE|CREATE|RETURN)\b", re.IGNORECASE
+)
+# A ticket's text is a GraphQL document, or a data write (a Flight SQL update carries those, REQ-2175)
+# when it opens as one; what opens as no language here is answered by the SQL pipeline, whose refusal
+# is then the one every surface gives (provisa/compiler/served_statements.py).
+_NOT_SQL_PREFIX = re.compile(
+    r"(?:[\s,\ufeff]|#[^\n]*(?:\n|$))*"
+    r"(?:\{|\"|(?:query|mutation|subscription|fragment|INSERT|UPDATE|DELETE|TRUNCATE)\b|$)",
+    re.IGNORECASE,
 )
 # Leading comments a statement may carry before its first keyword — e.g. the REQ-544 response-cache
 # opt-in `-- @provisa cache=true` (SQL) or a `// @provisa ...` hint (Cypher) — skipped when the
@@ -826,6 +835,10 @@ class ProvisaFlightServer(
         except bearer.CREDENTIAL_ERRORS as e:
             raise flight.FlightUnauthenticatedError(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
                 bearer.credential_refusal(e)
+            ) from e
+        except DirectoryUnreachable as e:  # REQ-2440: what the caller holds is unknown
+            raise flight.FlightUnavailableError(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+                DIRECTORY_NOT_ASKED
             ) from e
 
     def _as_catalog_role(
@@ -2355,7 +2368,9 @@ class ProvisaFlightServer(
             return self._do_get_sparql(request)
         if _is_cypher(query_text):
             return self._do_get_cypher(request)
-        if _is_sql(query_text):
+        if _is_sql(query_text) or not _NOT_SQL_PREFIX.match(
+            query_text, _after_leading_comments(_SQL_LEADING_COMMENTS, query_text)
+        ):
             return self._do_get_sql_governed(request)
         return self._do_get_graphql(request)
 

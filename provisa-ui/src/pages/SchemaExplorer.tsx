@@ -8,25 +8,15 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Box, Group, Loader, SegmentedControl, Stack, Text } from "@mantine/core";
 import { AlertCircle } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useDomainFilter } from "../context/DomainFilterContext";
-import { useTables, useAllRelationships, useDomains } from "../hooks/useAdminQueries";
-import { ErdPanel } from "../components/erd/ErdPanel";
-import { useShowWithdrawn } from "../components/erd/useShowWithdrawn";
-import { ErdLayoutMenu } from "../components/erd/ErdLayoutMenu";
-import { ErdNewTray } from "../components/erd/ErdNewTray";
-import { useErdSavedLayouts } from "../components/erd/useErdSavedLayouts";
-import { useErdOpens } from "../components/erd/useErdOpens";
-import { useErdView } from "../components/erd/useErdView";
+import { ErdView } from "../components/erd/ErdView";
+import { useFavoriteOpening } from "../hooks/useOpenedFavorite";
 import { useRememberedChoice } from "../hooks/useRememberedChoice";
-import { resolveErdFocus } from "../components/erd/erd-focus";
-import { erdViewHref } from "../lib/entityHref";
-import type { ListedTable } from "../types/admin";
 import { VOYAGER_THEME_CSS, VOYAGER_VARS_ID, voyagerThemeVars } from "./schemaExplorerTheme";
 
 /**
@@ -34,18 +24,15 @@ import { VOYAGER_THEME_CSS, VOYAGER_VARS_ID, voyagerThemeVars } from "./schemaEx
  * Pre-fetches introspection from the parent window, then passes it
  * as static data to Voyager inside the iframe, avoiding CDN/CORS issues.
  * When a domain is selected, filters to that domain + relationship-reachable tables.
- * ERD sub-tab embeds the same ErdPanel component the Tables and Relationships
- * pages host in their ERD view — one diagram implementation — with the same Layout menu.
+ * ERD sub-tab hosts the ERD the Tables, Relationships and Entities pages host, with everything it
+ * does there (REQ-2459, ONE ERD SHOWN IN MANY PLACES).
  */
-/** The schema ERD has no filter of its own: every table placed is drawn. */
-const ALL_PLACED = (placed: ListedTable[]) => placed;
 /** REQ-1976 (amended 2026-12-22): the page opens on the ERD; the viewer's last choice is kept. */
 const VIEWS = ["sdl", "erd"] as const;
 type SchemaView = (typeof VIEWS)[number];
 
 export function SchemaExplorer() {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { role, actingRoles } = useAuth();
   // REQ-1620: under "Role: All" the schema shown is the active set's (their meta-role's).
   const roleHeader = actingRoles;
@@ -76,35 +63,15 @@ export function SchemaExplorer() {
     return () => watch.disconnect();
   }, [applyTheme]);
 
-  const withdrawn = useShowWithdrawn();
-  const { tables, loading: tablesLoading } = useTables({ includeWithdrawn: withdrawn.include });
-  const { relationships } = useAllRelationships({ includeWithdrawn: withdrawn.include });
-  const { domains: allDomains } = useDomains();
-
   const domainFiltered = checkedDomains.size > 0 && checkedDomains.size < domains.length;
   const domainParam = domainFiltered
     ? `?domain=${encodeURIComponent([...checkedDomains].sort().join(","))}`
     : "";
-  const erdCheckedDomains = domainFiltered ? checkedDomains : null;
-  // REQ-2189: the saved layouts, as the Tables and Relationships ERDs offer them; a layout's
-  // selection is highlighted.
-  const saved = useErdSavedLayouts({
-    tables,
-    tablesLoading,
-    shownDomains: erdCheckedDomains,
-    filter: ALL_PLACED,
-  });
-  const { focus } = useErdView();
-  const opens = useErdOpens();
-  const highlightTableIds = useMemo(
-    () =>
-      resolveErdFocus(
-        focus,
-        tables,
-        allDomains.map((d) => d.id),
-      ).highlighted,
-    [focus, tables, allDomains],
-  );
+  // REQ-2425: a favorite opened is a diagram: the page turns to its ERD.
+  const opening = useFavoriteOpening();
+  useEffect(() => {
+    if (opening !== null) setView("erd");
+  }, [opening, setView]);
 
   useEffect(() => {
     if (!role || roleHeader === null) return;
@@ -202,43 +169,7 @@ setTimeout(function() {
         />
       </Group>
       <div className="schema-explorer-page">
-        {view === "sdl" ? (
-          sdlContent
-        ) : (
-          <ErdPanel
-            tables={saved.drawn}
-            relationships={relationships}
-            domains={allDomains}
-            checkedDomains={erdCheckedDomains}
-            highlightTableIds={highlightTableIds}
-            savedLayout={saved.shown}
-            onArrange={saved.arrange}
-            placesRef={saved.placesRef}
-            layoutMenu={
-              <>
-                <ErdLayoutMenu {...saved.menu} />
-                {saved.layoutError !== null && (
-                  <Text size="sm" c="red" data-testid="erd-layout-error">
-                    {saved.layoutError}
-                  </Text>
-                )}
-              </>
-            }
-            overlay={
-              saved.waiting.length > 0 && (
-                <ErdNewTray tables={saved.waiting} onPlace={saved.place} />
-              )
-            }
-            withdrawn={withdrawn.control}
-            opens={opens}
-            // The item's panel, over the target page's ERD: its list's search and filters could
-            // leave the item out, and a focus carried along could hide it.
-            onTableClick={(id) => navigate(erdViewHref("tables", { table: id }))}
-            onRelationshipClick={(id) =>
-              navigate(erdViewHref("relationships", { relationship: id }))
-            }
-          />
-        )}
+        {view === "sdl" ? sdlContent : <ErdView page="schema" />}
       </div>
     </Stack>
   );

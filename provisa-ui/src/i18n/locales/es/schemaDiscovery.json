@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "Descubrimiento de esquemas: {{sourceId}}",
-    "close": "Cerrar",
     "collection": "Colección",
     "collectionPlaceholder": "p. ej. users",
-    "indexPattern": "Patrón de índice",
-    "indexPatternPlaceholder": "p. ej. nginx-access-*",
     "keyspace": "Keyspace",
     "keyspacePlaceholder": "p. ej. analytics",
     "table": "Tabla",
     "tablePlaceholder": "p. ej. user_events",
-    "metricName": "Nombre de la métrica",
-    "metricNamePlaceholder": "p. ej. http_request_duration_seconds",
     "kafkaTopic": "Topic",
     "kafkaTopicPlaceholder": "p. ej. orders",
     "kafkaSchemaRegistryUrl": "URL de Schema Registry (opcional)",
@@ -20,13 +14,10 @@
     "kafkaBootstrapServers": "Servidores bootstrap (opcional)",
     "kafkaBootstrapServersPlaceholder": "p. ej. localhost:9092",
     "kafkaBootstrapServersDescription": "Se usa solo al muestrear (URL de Schema Registry en blanco); por defecto, el host:puerto del propio origen",
-    "discover": "Descubrir esquema",
-    "discovering": "Descubriendo...",
     "addColumn": "+ Agregar columna",
     "noColumnsDiscovered": "No se descubrieron columnas. Es posible que el origen necesite datos de una conexión activa, o puede agregar columnas manualmente.",
-    "selectColumnRequired": "Seleccione al menos una columna con nombre",
-    "domainTableRequired": "El ID de dominio y el nombre de tabla son obligatorios",
     "selectAllColumns": "Seleccionar todas las columnas",
+    "selectedOfAll": "{{selected}} de {{total}} columnas seleccionadas, en todas las páginas",
     "selectColumn": "Seleccionar columna {{name}}",
     "colName": "Nombre",
     "colType": "Tipo",
@@ -41,13 +32,7 @@
     "aliasOptional": "opcional",
     "descriptionOptional": "opcional",
     "removeColumn": "Quitar columna {{name}}",
-    "registerTableHeading": "Registrar tabla",
-    "domainId": "ID de dominio",
-    "domainIdPlaceholder": "p. ej. analytics",
-    "schema": "Esquema",
-    "tableName": "Nombre de tabla",
-    "tableNamePlaceholder": "p. ej. user_events",
-    "register": "Registrar tabla",
-    "registering": "Registrando..."
+    "rowColumns": "Cada fila tiene además: {{columns}}.",
+    "readColumns": "Leer columnas"
   }
 }

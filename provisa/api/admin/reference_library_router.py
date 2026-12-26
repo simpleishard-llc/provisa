@@ -424,6 +424,32 @@ async def cited_by(
     }
 
 
+@router.get("/documents/{document_id}/terms")
+async def document_terms(document_id: int, request: Request) -> dict:
+    """What came of the document's last search for terms (REQ-2185, amended 2026-12-24): looking,
+    found and how many wait for review, or why it failed or was not run; and the terms the last
+    finished search found, each with its state. Only the scans, and only the ontology terms, the
+    caller may read."""
+    from provisa.api.engine_error_names import client_value
+    from provisa.core.glossary import readable_term
+    from provisa.term_finding import queue
+
+    scope = _read_scope(request)
+    async with _pool().acquire() as conn:
+        found = await _read_document(conn, document_id, scope)
+        scans = [
+            s
+            for s in await queue.scans(conn, document_id=document_id)
+            if readable_term(scope, frozenset(s.domains))
+        ]
+        finished = next((s for s in scans if s.status == queue.DONE), None)
+        drafts = [] if finished is None else await queue.drafts(conn, finished.id)
+        named = {t for t in map(queue.term_of, drafts) if t is not None}
+        names = await queue.term_names(conn, await _readable_terms(conn, scope, named))
+    came = queue.outcome(found.terms_note, scans[0] if scans else None, drafts, names)
+    return {**asdict(came), "reason": client_value(came.reason)}
+
+
 def _citation(c: citations.Citation) -> dict:
     return {
         "section_heading": c.section_heading,

@@ -176,7 +176,8 @@
       "parameter_required": "表 '{{table}}' 需要参数 {{parameters}}：为每个参数提供一个值（在 SQL 中是对其列的 WHERE 条件，在 GraphQL 中是一个参数）。",
       "parameter_wrong_type": "参数 {{parameter}} 接受 {{type}} 类型的值；'{{value}}' 不是该类型。",
       "statement_failed": "语句在服务器内失败（{{kind}}）：{{error}}",
-      "view_being_rebuilt": "视图 {{view}} 正在重新构建：自其行构建以来，该视图或其读取的视图已被重新定义。重新构建完成后即可读取。"
+      "view_being_rebuilt": "视图 {{view}} 正在重新构建：自其行构建以来，该视图或其读取的视图已被重新定义。重新构建完成后即可读取。",
+      "statement_not_served": "不支持此语句：仅支持查询、数据写入（INSERT, UPDATE, DELETE, MERGE, TRUNCATE）以及会话自身的临时表。"
     },
     "discovery": {
       "adapter_missing_discover_schema": "'{{source_type}}' 的适配器未实现 discover_schema",
@@ -208,7 +209,13 @@
       "vendor_unknown": "{{vendor}} 在此处不列出模型；请输入模型名称。",
       "answer_unreadable": "模型的回答中没有可读取的列表。",
       "source_tables_outside_domains": "所选源表不在域筛选器中选定的域内：{{names}}。",
-      "target_tables_outside_domains": "所选目标表不在域筛选器中选定的域内：{{names}}。"
+      "target_tables_outside_domains": "所选目标表不在域筛选器中选定的域内：{{names}}。",
+      "defined_table_field_required": "{{field}} 为必填项。",
+      "defined_table_key_pattern_unreadable": "此引擎只从键 {{expected}} 读取 Redis 表 {{table}},不从 {{pattern}} 读取。请用键前缀为该表命名。",
+      "defined_table_value_type_unreadable": "此引擎无法读取 {{value_type}} 类型的 Redis 值;可以读取 hash 和 string。",
+      "defined_table_range_invalid": "时间范围 {{range}} 不是数字后接 s、m、h 或 d 的形式,例如 1h。",
+      "defined_table_engine_reads_live": "此引擎通过自己的连接器读取 {{source_type}},不支持定义的表。请从列表中选择表。",
+      "defined_table_registered": "此数据源的表 {{table}} 已注册。"
     },
     "llm": {
       "request_failed": "对模型的请求失败：{{reason}}",
@@ -221,7 +228,8 @@
     },
     "front_door": {
       "coordinator_waking": "环境正在启动，大约五分钟后就绪。",
-      "coordinator_updating": "环境正在更新，很快就会恢复。"
+      "coordinator_updating": "环境正在更新，很快就会恢复。",
+      "coordinator_out_of_hours": "此环境每天的运行时长有限，今天的时长已用完。预计重新开放时间：{{opens_at, localTime}}。"
     },
     "functions": {
       "approval_denied": "'{{name}}' 的审批被拒绝：{{reason}}",
@@ -1132,23 +1140,9 @@
       "record_not_found": "没有 {{name}} 记录 {{key}}，或者您无权读取它。",
       "library_table_source": "表 {{table}} 是资料库表，因此列 {{column}} 不能作为实体来源：它不包含该术语的记录。",
       "library_grounding_only": "术语 {{term}} 仅关联到资料库表（{{tables}}）：这些表不包含它的记录，因此它不能成为实体。请先将它关联到包含其记录的表。",
-      "bad_crosswalks": "交叉引用适配器需指定其表、黄金 ID 列、源系统列和源键列，以及至少一个映射。",
-      "crosswalk_table_not_found": "没有您可读取的表 {{address}}：交叉引用适配器以 domain.table 形式指定表。",
-      "crosswalk_requires_parameters": "表 {{table}} 带有参数（{{parameters}}），因此交叉引用适配器无法完整读取它。",
-      "crosswalk_column_not_found": "表 {{table}} 没有列 {{column}}。",
-      "crosswalk_source_table_value": "仅当适配器有源表列时，映射才指定源表值（系统 {{system}}）。",
-      "crosswalk_table_without_key": "表 {{table}} 没有声明或推断的键，因此任何键文本都无法定位其行。",
-      "crosswalk_key_columns": "表 {{table}} 的键是 {{key}}：映射按各部分在键文本中出现的顺序，将其每一列列出一次。",
-      "crosswalk_bad_separator": "分隔符是非空文本。",
-      "crosswalk_separator_needed": "表 {{table}} 的键有多个列：其键文本需要分隔符。",
-      "crosswalk_key_type_unsupported": "{{table}} 的键列 {{column}} 为 {{dataType}}：键文本只能解码为整数列或文本列。",
-      "crosswalk_columns_repeat": "{{table}} 的黄金 ID 列、源系统列、源表列和源键列必须是不同的列。",
-      "crosswalk_mapping_repeated": "源系统 {{system}} 被映射了两次。",
-      "crosswalk_not_held": "实体 {{entity}} 没有这样的交叉引用适配器；请按其表指定新的适配器。",
-      "crosswalk_repeated": "实体 {{entity}} 被两次指定同一交叉引用表。",
-      "crosswalk_unreadable": "实体 {{entity}} 的交叉引用适配器读取的表 {{tableId}} 无法被构建读取（已不再注册、已撤回或带有参数）；请将其删除。",
-      "crosswalk_table_not_a_source": "实体 {{entity}} 将源系统映射到表 {{table}}，但该表不是它的来源：请先为其行关联名称或标识符。",
-      "crosswalk_key_changed": "自实体 {{entity}} 将源系统映射到表 {{table}} 以来，该表的键已更改；请重新映射。"
+      "mdm_mapping_missing_column": "{{table}} 不能作为 MDM 映射：缺少列 {{missing}}。规范 MDM 对照表的列为 {{columns}}。",
+      "mdm_mapping_parameterized": "{{table}} 不能作为 MDM 映射：读取它需要提供 {{parameters}}。",
+      "mdm_mapping_withdrawn": "{{table}} 已标记为 MDM 映射，但已撤回。请恢复它或清除标记。"
     },
     "channel": {
       "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀请",
@@ -1187,6 +1181,33 @@
     "model": {
       "metric_not_compiled": "未保存：以下指标无法编译。{{reasons}}",
       "metric_unread": "未保存：您权限之外的某个指标使用了此次保存所更改的内容。"
+    },
+    "agents": {
+      "database_unavailable": "无法连接控制平面",
+      "not_found": "没有名为 {{name}} 的代理",
+      "invalid": "代理无效：{{reason}}",
+      "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
+      "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
+      "setting_refused": "设置 {{setting}} 未保存：{{reason}}",
+      "no_chat_page": "代理 {{name}} 没有聊天页面"
+    },
+    "improvement_request": {
+      "sign_in_required": "请登录以请求修复。",
+      "text_required": "请说明哪里有误或缺失。",
+      "kind_unknown": "请求不能将 {{kind}} 指定为需要更改的内容。",
+      "object_type_unknown": "请求不能针对 {{type}}。",
+      "object_not_found": "没有您可以看到的 {{name}}。",
+      "agent_required": "请指明所涉及的指令、技能或模板属于哪个代理。",
+      "object_required": "请指明所涉及的对象，或数据所属的域。",
+      "no_steward": "域 {{domain}} 及其上级域没有可裁定该请求的数据管家。",
+      "not_found": "没有您可以处理的请求 #{{id}}。",
+      "not_pending": "请求 #{{id}} 已发送或已裁定。",
+      "note_required": "请在备注中说明为何归属该域。",
+      "domain_not_found": "没有域 {{domain}}。",
+      "change_unknown": "{{changes}} 不是您在请求发送之后所做的更改。"
+    },
+    "nl": {
+      "examples_not_written": "语言模型未能写出示例问题"
     }
   }
 }

@@ -13,6 +13,7 @@
 // SQL mode; mode changes only through the explicit control; Metrics mode hands on a
 // registration with viewMetrics and NO viewSql, whose settings follow (REQ-2109).
 
+import { noMetricLinks } from "../../test-utils/metricLinks";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, within } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
@@ -44,6 +45,7 @@ const METRICS: Metric[] = [
     domains: ["sales"],
     owners: [],
     public: false,
+    ...noMetricLinks("SUM(orders.amount)"),
   },
 ];
 
@@ -106,6 +108,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     mvConsistency: "shared",
     mvPreprocess: null,
     mvHoldOnFailingChecks: false,
+    mdmMapping: false,
     businessKey: [],
     validTime: null,
     recordedTime: null,

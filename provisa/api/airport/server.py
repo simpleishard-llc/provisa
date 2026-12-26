@@ -271,6 +271,7 @@ class ProvisaAirportServer(
             credential_refusal,
             validate_bearer_credential,
         )
+        from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable
 
         if not credential:
             raise flight.FlightUnauthenticatedError(  # pyright: ignore[reportPrivateImportUsage]
@@ -283,6 +284,10 @@ class ProvisaAirportServer(
         except CREDENTIAL_ERRORS as exc:
             raise flight.FlightUnauthenticatedError(  # pyright: ignore[reportPrivateImportUsage]
                 f"airport: {credential_refusal(exc)}"
+            ) from exc
+        except DirectoryUnreachable as exc:  # REQ-2440: what the caller holds is unknown
+            raise flight.FlightUnavailableError(  # pyright: ignore[reportPrivateImportUsage]
+                f"airport: {DIRECTORY_NOT_ASKED}"
             ) from exc
         try:
             role_id = authorize_role_or_probe(

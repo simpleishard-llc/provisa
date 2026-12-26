@@ -651,7 +651,11 @@ Retirer une attribution de rôle, une adhésion, un compte ou un jeton d'accès 
 
 La définition propre d'un rôle et ses filtres de lignes font partie du modèle. Une modification de ceux-ci s'applique quand chaque worker charge le modèle, dans l'[intervalle de rechargement des paramètres](environments.md#changing-the-model-of-a-running-server).
 
-Les comptes d'un fournisseur d'identité externe appartiennent à ce fournisseur. En désactiver un chez lui bloque la connexion suivante. Une connexion pgwire ou Bolt déjà ouverte continue jusqu'à l'expiration du jeton avec lequel elle s'est connectée ou, connectée avec un mot de passe, jusqu'à sa déconnexion. Un jeton de session fonctionne jusqu'à son expiration. Pour arrêter l'un ou l'autre plus tôt, retirez dans Provisa l'adhésion ou les attributions de l'utilisateur.
+Les comptes d'un fournisseur d'identité externe appartiennent à ce fournisseur. En désactiver un chez lui bloque la connexion suivante. Ce qu'il advient d'une connexion pgwire ou Bolt déjà ouverte dépend de la possibilité pour Provisa d'interroger à nouveau le fournisseur :
+
+- **Les comptes LDAP et Firebase, et les groupes issus de `auth.directory`,** sont relus par la première instruction dès que 5 secondes se sont écoulées depuis la dernière lecture. La connexion détient alors ce qu'une nouvelle connexion de l'utilisateur recevrait : ses rôles, ses listes de droits et ses attributs. Si le compte a été supprimé ou désactivé, la connexion est fermée. Pour LDAP, Provisa lit dans l'entrée du compte s'il est désactivé : `userAccountControl` dans Active Directory (`msDS-UserAccountDisabled` dans ses Lightweight Directory Services), `nsAccountLock` dans 389 Directory Server et FreeIPA, `pwdAccountLockedTime` valant `000001010000Z` dans OpenLDAP, et `loginDisabled` dans eDirectory. Le compte de service doit pouvoir lire cet attribut ; dans Active Directory, tant qu'il ne peut pas lire `userAccountControl`, les instructions d'une connexion sont refusées, de même que toute requête d'une session de navigateur (HTTP 503). Un compte qui a expiré, ou qui est verrouillé pour un temps après des mots de passe erronés, est refusé à sa prochaine authentification et garde les connexions qu'il a.
+- **Un jeton Firebase portant un claim que le compte n'a pas, ou a avec une autre valeur,** ferme la connexion, et l'erreur dit de se connecter à nouveau. Cela vaut pour les claims personnalisés et pour le profil : nom, adresse e-mail et si elle est vérifiée, photo et numéro de téléphone. Modifier un claim du compte, ou changer son nom ou son adresse, oblige donc à se connecter à nouveau. Placez les rôles, les listes et les attributs dans les [claims personnalisés du compte](sources.md#authentication).
+- **Les autres connexions OIDC, OAuth et SAML** ne peuvent pas être revérifiées auprès du fournisseur. Une connexion ou un jeton de session fonctionne jusqu'à l'expiration de son jeton. Pour arrêter l'un ou l'autre plus tôt, retirez dans Provisa l'adhésion ou les attributions de l'utilisateur.
 
 ### Surfaces et identifiants {: #surfaces-and-credentials }
 
@@ -682,6 +686,10 @@ Sur le réseau, il s'écrit `provisa_pat_` suivi de 43 caractères base64 sûrs 
 Seul le SHA-256 du secret est conservé. Vous voyez le secret une fois, à sa création, et il ne peut plus être récupéré ensuite ; la liste de vos jetons montre un préfixe d'affichage et des dates, jamais un identifiant utilisable. Vous créez, listez et révoquez vos propres jetons avec `POST /auth/tokens`, `GET /auth/tokens` et `DELETE /auth/tokens/{token_hash}`, ou dans la section des jetons de votre profil dans l'interface d'administration.
 
 Un jeton valide se résout vers le compte de son propriétaire, avec identifiant, e-mail et nom affiché : une ligne d'audit ou un rapport d'utilisation écrit sous un jeton nomme la personne et non l'identifiant. Lequel de ses jetons a agi est consigné à part, dans `raw_claims["token_name"]`. Un jeton peut porter une expiration, après laquelle il est refusé, et retirer l'appartenance d'un utilisateur révoque ses jetons avec elle.
+
+Avec un fournisseur d'identité externe, un jeton suit aussi l'authentification de son propriétaire. Avec LDAP et Firebase, Provisa relit le compte lorsque le jeton est utilisé. Avec Firebase, si les listes de droits du compte ont gagné une entrée depuis la dernière authentification, le jeton est refusé jusqu'à ce que son propriétaire se connecte à nouveau. OIDC, OAuth, Keycloak et SAML ne peuvent pas être interrogés : le jeton utilise donc les rôles et les listes de droits de la dernière authentification de son propriétaire. Une fois celle-ci expirée, le jeton est refusé jusqu'à ce que le propriétaire se connecte à nouveau, ce qui peut arrêter un script sans surveillance. Pour l'éviter, faites détenir les rôles par Provisa (`assignments_source: provisa`), n'incluez pas de listes de droits dans l'authentification et vérifiez que le jeton du fournisseur porte son heure d'émission (`iat`). Le jeton fonctionne alors jusqu'à son expiration ou sa révocation, ou jusqu'à ce que son propriétaire perde le rôle.
+
+**Mise à niveau depuis 0.1.0-alpha.521 ou une version antérieure.** Ces versions n'enregistraient pas les authentifications. Après la mise à niveau, un jeton dont le propriétaire a son compte chez un fournisseur d'identité externe est refusé jusqu'à ce que ce propriétaire se connecte une fois. Demandez aux propriétaires de jetons de se connecter avant la prochaine exécution de leurs scripts.
 
 ### SCRAM-SHA-256 sur pgwire {: #scram-sha-256-on-pgwire }
 
@@ -1037,7 +1045,9 @@ Deux refus, tous deux 403 :
 
 ### Approbations mémorisées {: #remembered-approvals }
 
-Vous pouvez faire mémoriser par Provisa les réponses du service pendant un court instant, afin que la même requête de la même personne ne soit pas redemandée pendant ce délai. C'est désactivé par défaut. Activez-le sous **Admin > Security > Approval Hook**, ou définissez `remember_s` dans le bloc du hook. Activé depuis la page, il commence à 5 secondes ; il peut être réglé de 1 à 60. Le réglage prend effet après un redémarrage.
+Vous pouvez faire mémoriser par Provisa les réponses du service pendant un court instant, afin que la même requête de la même personne ne soit pas redemandée pendant ce délai. C'est désactivé par défaut. Activez-le sous **Admin > Security > Approval Hook**, où il commence à 5 secondes.
+
+La durée est le paramètre `auth.approval_hook.remember_s`, en secondes entières. À 0, c'est désactivé ; elle peut être réglée de 1 à 60. Elle se trouve aussi dans la carte Sécurité de la page des paramètres. Pour un déploiement sans valeur enregistrée, définissez la variable d'environnement `PROVISA_APPROVAL_HOOK_REMEMBER_S` ou mettez `remember_s` dans le bloc du hook. Une valeur enregistrée l'emporte sur la variable d'environnement, qui l'emporte sur le fichier de configuration.
 
 ```yaml
 auth:
@@ -1046,6 +1056,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+Une modification enregistrée ne demande pas de redémarrage. Le processus serveur qui l'enregistre l'utilise dès la requête suivante, et les autres la prennent en compte en quelques secondes.
 
 Lorsqu'il est activé, votre service d'approbation ne voit plus chaque requête, et une modification que vous apportez au service peut mettre jusqu'à `remember_s` secondes à prendre effet. La page l'indique à côté du réglage.
 
@@ -1056,7 +1068,7 @@ Ce qui est mémorisé, et pour quoi :
 - Un refus est mémorisé aussi longtemps qu'une approbation.
 - Le `additional_filter` d'une approbation est mémorisé avec elle et appliqué chaque fois que l'approbation est utilisée.
 - Une réponse que le service n'a pas donnée n'est jamais mémorisée : la réponse `fallback` pour un service indisponible, trop lent ou derrière un disjoncteur ouvert ne sert que pour cette requête.
-- Les réponses sont conservées dans la mémoire de chaque processus Provisa. Une modification de la configuration du hook repart sans aucune réponse mémorisée.
+- Les réponses sont conservées dans la mémoire de chaque processus Provisa. Une modification de la configuration du hook repart sans aucune réponse mémorisée, de même qu'une modification de `remember_s`.
 
 Le journal d'audit des requêtes indique quand une instruction a été laissée passer, ou refusée, sur une réponse mémorisée : sa colonne `enforced` contient `"approval": "remembered"`.
 

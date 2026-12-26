@@ -44,6 +44,7 @@ import { OnboardGate } from "./components/OnboardGate";
 import { ServerUnavailableModal } from "./components/ServerUnavailableModal";
 import { OrgSelectionPrompt } from "./components/OrgSelectionPrompt";
 import { EngineWakingBanner } from "./components/EngineWakingBanner";
+import { ServerStartingBanner } from "./components/ServerStartingBanner";
 import { TitleTooltips } from "./components/TitleTooltips";
 import { PlatformAdminWelcomeModal } from "./components/PlatformAdminWelcomeModal";
 import { MaintenanceBanner } from "./components/MaintenanceBanner"; // REQ-1466
@@ -166,6 +167,12 @@ const OpenApiPage = lazyPage(() =>
 );
 const DataScienceHost = lazyPage(() =>
   import("./pages/DataSciencePage").then((m) => ({ default: m.DataScienceHost })),
+);
+const AgentsPage = lazyPage(() =>
+  import("./pages/AgentsPage").then((m) => ({ default: m.AgentsPage })),
+);
+const AgentPage = lazyPage(() =>
+  import("./pages/AgentPage").then((m) => ({ default: m.AgentPage })),
 );
 const McpExplorePage = lazyPage(() =>
   import("./pages/McpExplorePage").then((m) => ({ default: m.McpExplorePage })),
@@ -308,6 +315,7 @@ function App() {
           {/* REQ-1514: outside every gate below — a server that is not answering is what breaks
             setup, sign-in and the app alike, and the notice must not depend on any of them. */}
           <ServerUnavailableModal />
+          <ServerStartingBanner />
           <DemoOpenRoute>
             {/* REQ-1291: authVersion also reaches AuthProvider, so a sign-in refetches /auth/me.
             Without it the identity resolved at mount (unauthenticated) stood forever, and
@@ -594,11 +602,24 @@ function App() {
                                           path="/science"
                                           element={<Navigate to="/python" replace />}
                                         />
+                                        {/* REQ-2465: every member's page; an agent's chat asks for the chat right. */}
+                                        <Route path="/agents" element={<AgentsPage />} />
+                                        <Route
+                                          path="/agents/:name"
+                                          element={
+                                            <CapabilityGate
+                                              capability="chat"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <AgentPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
                                         <Route
                                           path="/explore"
                                           element={
                                             <CapabilityGate
-                                              capability="query_development"
+                                              capability="chat"
                                               fallback={<NotAuthorized />}
                                             >
                                               <McpExplorePage />
@@ -767,6 +788,7 @@ function App() {
                                             <CapabilityGate
                                               capability="table_registration"
                                               orCapability="command_execution"
+                                              anyOf={["agent_rw"]}
                                               fallback={<NotAuthorized />}
                                             >
                                               <CommandsPage />
@@ -980,7 +1002,10 @@ function App() {
                                     <DataScienceHost />
                                   </Suspense>
                                 </main>
-                                <ChatPanel />
+                                {/* REQ-2469: Polly's panel, for who holds the chat right. */}
+                                <CapabilityGate capability="chat">
+                                  <ChatPanel />
+                                </CapabilityGate>
                               </div>
                               <TraceDetailsHost />
                               {/* Persistent "Unregistered" indicator, distinct from REQ-1137's post-trial

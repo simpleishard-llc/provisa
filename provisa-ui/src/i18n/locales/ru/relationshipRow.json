@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "Из FK",
     "fkBadgeTitle": "Создано из внешнего ключа в источнике",
+    "generatedBadge": "Сгенерировано",
+    "generatedBadgeTitle": "Создано Provisa на основе модели. Здесь не редактируется и не удаляется.",
     "yes": "Да",
     "no": "Нет",
     "none": "—",
@@ -18,6 +20,7 @@
     "graphqlAliasLabel": "Псевдоним GQL (camelCase)",
     "domainLabel": "Домен",
     "domainAll": "Все",
+    "junctionColumns": "Столбцы связующей таблицы",
     "tableLabel": "Таблица",
     "columnLabel": "Столбец",
     "selectPlaceholder": "Выберите...",

@@ -85,6 +85,7 @@ MODEL_SECTIONS: tuple[str, ...] = (
     "tables",
     "relationships",
     "metrics",
+    "agents",  # REQ-2465
     "tags",
     "tag_assignments",
     "rls_rules",
@@ -374,7 +375,6 @@ async def _glossary_terms(conn: "Connection", name_of: dict[int, str]) -> list[d
                 glossary_term_edges.c.from_term_id,
                 glossary_term_edges.c.to_term_id,
                 glossary_term_edges.c.rel_type,
-                glossary_term_edges.c.alias,
             )
             # REQ-2281 rule 2: a proposed edge is not configuration; the kinds propose it again.
             .where(glossary_term_edges.c.status == "confirmed")
@@ -382,7 +382,7 @@ async def _glossary_terms(conn: "Connection", name_of: dict[int, str]) -> list[d
         )
     ).fetchall():
         edges.setdefault(r.from_term_id, []).append(
-            GlossaryTermEdgeConfig(to=names[r.to_term_id], rel_type=r.rel_type, alias=r.alias)
+            GlossaryTermEdgeConfig(to=names[r.to_term_id], rel_type=r.rel_type)
         )
     rows = (
         await conn.execute_core(
@@ -532,7 +532,8 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     """Every model section the store holds, as a configuration writes it, and the naming rules
     (``naming_rules``). Sections are complete lists; an empty one is an empty list."""
     from provisa.core.db import BUILT_IN_SOURCE_IDS, SEEDED_SOURCE_IDS
-    from provisa.core.models import DERIVED_TAG_IDS, SYSTEM_TAG_IDS
+    from provisa.core.models import DERIVED_TAG_IDS, SYSTEM_TAG_IDS, Agent
+    from provisa.core.repositories import agent as agent_repo
     from provisa.core.repositories import calendar as calendar_repo
     from provisa.core.repositories import column_rule as column_rule_repo
     from provisa.core.repositories import connector as connector_repo
@@ -701,6 +702,10 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
             _written(Metric.model_validate(_fields(Metric, row)))
             for row in await metric_repo.list_all(conn)
             if row.get("from_fact") is None
+        ],
+        "agents": [  # REQ-2465
+            _written(Agent.model_validate(_fields(Agent, row)))
+            for row in await agent_repo.list_all(conn)
         ],
         "calendars": [  # REQ-2120: every version, each under its name
             _written(CalendarConfig.model_validate(_fields(CalendarConfig, row)))

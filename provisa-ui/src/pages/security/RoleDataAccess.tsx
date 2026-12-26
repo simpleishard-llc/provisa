@@ -17,9 +17,40 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Badge, Group, Loader, Table, Text } from "@mantine/core";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
+import { ListPager } from "../../components/list/ListTable";
+import { useListPage } from "../../components/list/useListSortGroup";
 import { useDomainFilter } from "../../context/DomainFilterContext";
 import { fetchRoleEffective, type RoleTableAccess } from "../../api/roleRights";
 import { AccessCells, AccessHeads } from "./AccessCells";
+
+/** One table's columns, a page at a time (REQ-2367). */
+function RoleTableColumns({ tb }: { tb: RoleTableAccess }) {
+  const { t } = useTranslation();
+  const page = useListPage(tb.columns, `role-data-columns-${tb.table_id}`);
+  return (
+    <>
+      <Table data-testid={`role-data-columns-${tb.table_id}`}>
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th>{t("roleRights.column")}</Table.Th>
+            <Table.Th>{t("roleRights.scope")}</Table.Th>
+            <AccessHeads />
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {page.rows.map((c) => (
+            <Table.Tr key={c.name} data-testid={`role-data-column-${tb.table_id}-${c.name}`}>
+              <Table.Td ff="monospace">{c.name}</Table.Td>
+              <Table.Td>{t(`roleRights.scope_${c.scope}`)}</Table.Td>
+              <AccessCells access={c} />
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+      <ListPager state={page.state} />
+    </>
+  );
+}
 
 export function RoleDataAccess({ roleId }: { roleId: string }) {
   const { t } = useTranslation();
@@ -39,6 +70,11 @@ export function RoleDataAccess({ roleId }: { roleId: string }) {
       live = false;
     };
   }, [roleId]);
+  const tables = (read.data ?? []).filter(
+    (tb) => checkedDomains.size === 0 || checkedDomains.has(tb.domain),
+  );
+  // REQ-2367: a role reaching many tables draws one page of them.
+  const page = useListPage(tables, "role-data", { of: roleId });
   if (read.error) {
     return (
       <Alert color="red" data-testid="role-data-error">
@@ -47,9 +83,6 @@ export function RoleDataAccess({ roleId }: { roleId: string }) {
     );
   }
   if (!read.data) return <Loader size="sm" data-testid="role-data-loading" />;
-  const tables = read.data.filter(
-    (tb) => checkedDomains.size === 0 || checkedDomains.has(tb.domain),
-  );
   if (tables.length === 0) {
     return (
       <Text size="sm" c="dimmed" data-testid="role-data-empty">
@@ -63,7 +96,7 @@ export function RoleDataAccess({ roleId }: { roleId: string }) {
         {t("roleRights.dataHint")}
       </Text>
       <Collapsibles id="security.role-data">
-        {tables.map((tb) => (
+        {page.rows.map((tb) => (
           <CollapsibleItem
             key={tb.table_id}
             value={String(tb.table_id)}
@@ -85,27 +118,11 @@ export function RoleDataAccess({ roleId }: { roleId: string }) {
               </Group>
             }
           >
-            <Table data-testid={`role-data-columns-${tb.table_id}`}>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>{t("roleRights.column")}</Table.Th>
-                  <Table.Th>{t("roleRights.scope")}</Table.Th>
-                  <AccessHeads />
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {tb.columns.map((c) => (
-                  <Table.Tr key={c.name} data-testid={`role-data-column-${tb.table_id}-${c.name}`}>
-                    <Table.Td ff="monospace">{c.name}</Table.Td>
-                    <Table.Td>{t(`roleRights.scope_${c.scope}`)}</Table.Td>
-                    <AccessCells access={c} />
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
+            <RoleTableColumns tb={tb} />
           </CollapsibleItem>
         ))}
       </Collapsibles>
+      <ListPager state={page.state} />
     </div>
   );
 }

@@ -329,7 +329,7 @@ def test_the_build_keeps_the_inputs_every_roles_row_rules_read():
     kept = kept_inputs(DEFINITION, _gov().table_map, roles_rules(state))
     # A column of a subquery in a rule is the subquery's, not the input's.
     assert kept == [("suppliers", 1, "id"), ("suppliers", 1, "region")]
-    built = with_rule_inputs(DEFINITION, kept)
+    built = with_rule_inputs(DEFINITION, kept, lambda _table_id, column: column)
     assert built == (
         'SELECT id, clean_address(raw_address), "suppliers"."id" AS "__rule_input_suppliers__id", '
         '"suppliers"."region" AS "__rule_input_suppliers__region" FROM fx.suppliers'
@@ -658,6 +658,21 @@ def test_a_key_output_is_masked_only_by_a_mask_on_its_key_column():
     assert items == {"id": '"clean_suppliers"."id"', "score": "CAST(NULL AS DOUBLE PRECISION)"}
     items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("id",))))
     assert items == {"id": "CAST(NULL AS INT)", "score": "CAST(NULL AS DOUBLE PRECISION)"}
+
+
+def test_a_key_output_is_masked_as_what_is_read_beside_the_command():
+    """What the definition itself reads into the key's output is no part of what the command was
+    given: a mask on it holds."""
+    definition = (
+        "SELECT CASE WHEN s.region = 'east' THEN r.supplier_id END AS id, r.score "
+        "FROM rank_suppliers('fx.suppliers') AS r JOIN fx.suppliers AS s ON s.id = r.supplier_id"
+    )
+    state = _state(MVStatus.FRESH, definition=definition)
+    state.relationships = [SUPPLIER_TO_VIEW]
+    items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("region",))))
+    assert items["id"] == "CAST(NULL AS INT)"
+    items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("raw_address",))))
+    assert items["id"] == '"clean_suppliers"."id"'
 
 
 #: suppliers to suppliers through the view, keyed on the view's id at each end: a code resolver

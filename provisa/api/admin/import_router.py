@@ -35,6 +35,9 @@ import yaml
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from provisa.agents.contract import AgentContract, AgentSetting, LayoutBlock
+from provisa.agents.skills import Skill
+from provisa.api.admin.agents_admin import require_agents_importable
 from provisa.api.admin._platform_guard import is_anonymous, platform_rights
 from provisa.api.admin.capabilities import has_capability_request
 from provisa.api.admin.roles_router import require_roles_definable
@@ -69,6 +72,7 @@ SECTION_RIGHTS: dict[str, tuple[str, ...]] = {
     "tables": (_C.TABLE_REGISTRATION.value,),
     "relationships": (_C.CREATE_RELATIONSHIP.value,),
     "metrics": (_C.TABLE_REGISTRATION.value,),
+    "agents": (_C.AGENT_RW.value,),  # REQ-2465
     "tags": (_C.TABLE_REGISTRATION.value,),
     "tag_assignments": (_C.TABLE_REGISTRATION.value,),
     "rls_rules": (_C.MASKING_CONFIG.value,),
@@ -255,6 +259,23 @@ class ImportSectionChanges(BaseModel):  # REQ-2222
     remove: list[str]
 
 
+class ImportAgentText(BaseModel):  # REQ-2465
+    """The text of an agent an import carries, all of which reaches a model or the person
+    chatting: shown in full before the import saves it."""
+
+    name: str
+    domain_id: str
+    purpose: str | None
+    instructions: str | None
+    update_when: str | None
+    skills: list[Skill]  # each file's text
+    opening_message: str | None
+    suggested_questions: list[str]
+    contract: AgentContract | None
+    settings: list[AgentSetting]  # their defaults
+    layout: list[LayoutBlock]  # its page's text
+
+
 class ImportDryRunReport(BaseModel):  # REQ-2222
     """What an apply of this config would do, read from the store before the rollback."""
 
@@ -262,6 +283,7 @@ class ImportDryRunReport(BaseModel):  # REQ-2222
     unchanged: int
     sections: dict[str, ImportSectionChanges]
     unreachable_change_feeds: list[str]
+    agents: list[ImportAgentText]  # REQ-2465
     # What an apply does beyond the model build that a dry run does not exercise.
     not_run: list[str]
 
@@ -489,6 +511,10 @@ async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2
     return ImportDryRunReport(
         **outcome.changes,
         unreachable_change_feeds=outcome.unreachable_change_feeds,
+        agents=[
+            ImportAgentText(**a.model_dump(include=set(ImportAgentText.model_fields)))
+            for a in config.agents
+        ],
         not_run=list(NOT_RUN),
     )
 
@@ -597,6 +623,7 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         # rights its importer holds.
         await require_roles_definable(conn, request, config)
         await _require_residency_of_import(request, conn, config)  # REQ-1921
+        await require_agents_importable(conn, request, config)  # REQ-2465
     if req.dry_run:  # REQ-2222
         return ImportApplyResponse(
             summary=_summarize(config), dry_run=await _dry_run_report(config)

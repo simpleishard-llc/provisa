@@ -36,7 +36,7 @@ export interface GoldenValue {
 
 /** A domain's golden record view, with the columns the reader is served and the id each has in
  * column lineage. */
-export interface AdoptedView extends GoldenRecordView {
+export interface AdoptedView extends Omit<GoldenRecordView, "relationships"> {
   columns: { name: string; lineage: string }[];
 }
 
@@ -54,8 +54,8 @@ export interface MatchEvidence {
     stewards: boolean;
     sources: ColumnPlace[];
   } | null;
-  /** The cross-reference row that matched it. */
-  reference: (ColumnPlace & { system: string; golden_id: string; key_text: string }) | null;
+  /** The row of an MDM crosswalk table that matched it. */
+  reference: (ColumnPlace & { master_id: string; keys: string }) | null;
 }
 
 export interface SourceRow extends TableRowNames {

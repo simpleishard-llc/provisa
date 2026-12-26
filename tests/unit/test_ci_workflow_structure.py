@@ -23,6 +23,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import fnmatch
@@ -278,15 +279,22 @@ def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_buil
         for s in extensions["jobs"]["wheel"]["steps"]
         if s.get("uses", "").startswith("actions/upload-artifact")
     ]
-    # REQ-1989 (amended 2026-12-08): the wheels, and their recorded SHA-256 beside them.
-    assert uploads == ["provisa-duckdb-ext-wheels-sha256", "provisa-duckdb-ext-wheels"]
+    # REQ-1989 (amended 2026-12-08): the wheels, and their recorded SHA-256 beside them; and the
+    # reports, which a release publishing its dry run attaches from it.
+    assert uploads == [
+        "provisa-duckdb-ext-sbom",
+        "provisa-duckdb-ext-wheels-sha256",
+        "provisa-duckdb-ext-wheels",
+    ]
 
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "release-prebuilt.yml").read_text())[
         "jobs"
     ]
     leg = jobs["duckdb-extensions"]
     assert leg["uses"] == "./.github/workflows/build-duckdb-extensions.yml"
-    assert leg["with"] == {"publish": False}  # "Release: cut" dispatches the attaching run
+    # Attaches only on a release that builds on its tag; one publishing its dry run attaches that
+    # run's files (attach-from-run, attach-extensions), and no extension build runs on the tag.
+    assert leg["with"] == {"publish": "${{ inputs.publish }}"}
     for job in ("pull-images-core", "pull-images-core-amd64"):
         body = jobs[job]
         assert "duckdb-extensions" in body["needs"], job
@@ -875,6 +883,9 @@ def _warehouse_ui_args(tmp_path: Path, ui_specs: str) -> list[str]:
     npx.chmod(0o755)
     # A glob in a spec name stays the name: the job splits on spaces only.
     (tmp_path / "x.spec.ts").write_text("")
+    scripts = tmp_path.parent / "scripts"
+    if not scripts.exists():
+        scripts.symlink_to(REPO / "scripts")
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PROVISA_UI_SPECS": ui_specs}
     done = subprocess.run(  # noqa: S603 — the job's own command
         ["bash", "-eo", "pipefail", "-c", job["with"]["run"]],  # noqa: S607
@@ -1080,6 +1091,10 @@ _RELEASE_ATTACH = "attach-from-run"
 #: What the packages leg does only on a release, for a dry run's packages: the reports and source
 #: distributions on the draft and the JDBC driver's attestation (test_release_integrity.py).
 _RELEASE_RECORDS = "attach-records"
+#: REQ-1989: the extension packages' files the dry runs built (the prebuilt leg's DuckDB extensions,
+#: build-pg-extensions.yml's dry run), on the draft before attach-from-run checks it
+#: (test_release_extensions_from_dry_run.py).
+_RELEASE_EXTENSIONS = "attach-extensions"
 #: Every orchestrator job that is not a leg.
 _RELEASE_OWN = (
     *_RELEASE_PYPI,
@@ -1090,6 +1105,7 @@ _RELEASE_OWN = (
     _RELEASE_LEG_INPUTS,
     _RELEASE_ATTACH,
     _RELEASE_RECORDS,
+    _RELEASE_EXTENSIONS,
 )
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
@@ -1336,6 +1352,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     jobs.pop(_RELEASE_LEG_INPUTS)
     jobs.pop(_RELEASE_ATTACH)
     jobs.pop(_RELEASE_RECORDS)
+    jobs.pop(_RELEASE_EXTENSIONS)
     assert full_set["if"] == (
         _RELEASE_PUBLISH.removesuffix(" }}")
         + f" && needs.{_RELEASE_VERSION_CHECK}.outputs.partial != 'true' }}}}"
@@ -1417,7 +1434,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
         | gates
         | set(pypi)
         | set(_RELEASE_IMAGE_PUSHES)
-        | {_RELEASE_SOURCE, _RELEASE_ATTACH, _RELEASE_RECORDS}
+        | {_RELEASE_SOURCE, _RELEASE_EXTENSIONS, _RELEASE_ATTACH, _RELEASE_RECORDS}
     )
     # The undraft and the leg's image pushes: never on a release whose full set is not green.
     assert jobs["publish"]["if"] == (
@@ -1466,6 +1483,8 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
         **{leg: f"${{{{ steps.source.outputs.{leg} }}}}" for leg in _RELEASE_ATTACHED_LEGS},
         # Whether those packages come from a dry run, which attached and signed nothing.
         "packages_dry_run": "${{ steps.source.outputs.packages_dry_run }}",
+        # build-pg-extensions.yml's run, whose files attach-extensions puts on the draft.
+        "pg_ext": "${{ steps.source.outputs.pg_ext }}",
     }
     assert "packaging/spacy-model/repack.py" in runs
     assert "stage_local_registries.py record" in runs
@@ -1806,14 +1825,17 @@ def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anyt
     workflow = yaml.safe_load(_RELEASE.read_text())
     jobs = workflow["jobs"]
     caller = jobs[_RELEASE_ATTACH]
+    # After the extension packages' files are on the draft (attach-extensions), which its check
+    # counts (REQ-1989: a bumped pg-ext version never goes out with the previous release's wheels).
     assert caller["if"] == (
         _RELEASE_PUBLISH_JOB
         + " && inputs.publish_from_run != ''"
         + _RELEASE_GATE_GREEN
         + _RELEASE_SOURCE_GREEN
+        + f" && needs.{_RELEASE_EXTENSIONS}.result == 'success'"
         + " }}"
     )
-    assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE}
+    assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE, _RELEASE_EXTENSIONS}
     assert caller["permissions"] == {"contents": "write", "actions": "read", "packages": "write"}
     assert caller["secrets"] == {"GHCR": "${{ secrets.GHCR }}"}
     assert caller["uses"] == "./.github/workflows/release-attach-from-run.yml"
@@ -1937,7 +1959,13 @@ def _fake_gh(tmp: Path) -> Path:
     return bin_dir
 
 
-def _run_attach(tmp: Path, required: list[str], runs: dict[str, str] | str, artifacts: str):
+def _run_attach(
+    tmp: Path,
+    required: list[str],
+    runs: dict[str, str] | str,
+    artifacts: str,
+    pg_ext_version: str = "0.3.0",
+):
     step = _attach_step()
     if isinstance(runs, dict):
         runs = "\n".join(f"{leg}={run}" for leg, run in runs.items())
@@ -1953,6 +1981,7 @@ def _run_attach(tmp: Path, required: list[str], runs: dict[str, str] | str, arti
             "RUNS": runs,
             "ARTIFACTS": artifacts,
             "REQUIRED": "\n".join(required),
+            "PG_EXT_VERSION": pg_ext_version,
         },
         capture_output=True,
         text=True,
@@ -2127,7 +2156,8 @@ def test_the_attach_step_fails_when_no_published_release_holds_the_missing_file(
         "linux linux-dist\n",
     )
     assert result.returncode != 0
-    assert "lacks provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl" in result.stdout
+    # Named at the tag's pg-ext version, the only one it takes (REQ-1989).
+    assert "lacks provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl" in result.stdout
     assert "release download" not in (tmp_path / "log").read_text()
 
 
@@ -2884,6 +2914,107 @@ def test_a_ui_lane_can_be_run_for_named_specs_only(workflow):
         assert run.endswith("$PROVISA_E2E_SPECS ${PROVISA_E2E_SPECS:+--pass-with-no-tests}"), job
 
 
+_CORE_SELECTION = ["--project=core", "--project=core-provisioning"]
+# Each job that hands Playwright a dispatch's named specs: its workflow, the variable they come
+# in, and the selection a line target is looked for in -- every project of the lane, no shard.
+_TARGETED_UI_JOBS = [
+    ("ui-e2e-core.yml", "playwright", "PROVISA_E2E_SPECS", _CORE_SELECTION),
+    ("ui-e2e-core.yml", "provisioning", "PROVISA_E2E_SPECS", _CORE_SELECTION),
+    ("ui-e2e-trino.yml", "playwright", "PROVISA_E2E_SPECS", ["--project=trino"]),
+    (
+        "ui-e2e-swap-amd64.yml",
+        "playwright",
+        "PROVISA_E2E_SPECS",
+        ["--project=swap", "-g", "exasol|saphana"],
+    ),
+    (
+        "integration-suite-lanes.yml",
+        "warehouse-ui",
+        "PROVISA_UI_SPECS",
+        ["--project=warehouse"],
+    ),
+]
+
+
+def _targeted_ui_run(
+    tmp_path: Path, workflow: str, job: str, variable: str, targets: str
+) -> tuple[subprocess.CompletedProcess, list[list[str]], list[list[str]]]:
+    """Runs a UI job's own command with `npx` standing in for Playwright, whose `--list` finds a
+    test at every line but 266. Returns the outcome, the listings and the test runs."""
+    body = yaml.safe_load((REPO / ".github" / "workflows" / workflow).read_text())
+    ui = tmp_path / "provisa-ui"
+    (ui / "e2e").mkdir(parents=True)
+    for name in ("a", "b"):
+        (ui / "e2e" / f"{name}.spec.ts").write_text("")
+    (tmp_path / "scripts").symlink_to(REPO / "scripts")
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "python").symlink_to(sys.executable)
+    calls = tmp_path / "calls"
+    calls.write_text("")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    npx = bin_dir / "npx"
+    npx.write_text(
+        "#!/usr/bin/env bash\n"
+        f"(IFS=$'\\t'; echo \"$*\") >> '{calls}'\n"
+        '[[ " $* " != *" --list "* || "${!#}" != *:266 ]]\n'
+    )
+    npx.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        variable: targets,
+        "PROVISA_E2E_SHARD": "1/2",
+        "PROVISA_PYSPY": "",
+    }
+    done = subprocess.run(  # noqa: S603 — the job's own command
+        ["bash", "-eo", "pipefail", "-c", body["jobs"][job]["with"]["run"]],  # noqa: S607
+        cwd=ui,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    made = [line.split("\t") for line in calls.read_text().splitlines()]
+    listed = [c for c in made if "--list" in c]
+    return done, listed, [c for c in made if "--list" not in c]
+
+
+@pytest.mark.parametrize(("workflow", "job", "variable", "selection"), _TARGETED_UI_JOBS)
+def test_a_line_target_no_test_starts_at_fails_the_ui_lane(
+    tmp_path, workflow, job, variable, selection
+):
+    """A file:line target whose test moved ran nothing and passed (run 50815826758:
+    e2e/demo-tour-walk.spec.ts:266, the test at :285). It fails the job, by name, before
+    Playwright runs, also beside targets that match."""
+    for case, targets in enumerate(
+        ("e2e/a.spec.ts:266", "e2e/a.spec.ts:285 e2e/b.spec.ts:266 e2e/b.spec.ts")
+    ):
+        done, _, ran = _targeted_ui_run(tmp_path / str(case), workflow, job, variable, targets)
+        assert done.returncode != 0, targets
+        assert ran == [], targets
+        stale = next(t for t in targets.split() if t.endswith(":266"))
+        assert f"::error::{stale} selects no test in this lane" in done.stdout
+
+
+@pytest.mark.parametrize(("workflow", "job", "variable", "selection"), _TARGETED_UI_JOBS)
+def test_only_line_targets_are_looked_for_and_in_the_whole_lane(
+    tmp_path, workflow, job, variable, selection
+):
+    """Each line target is listed on its own, in every project of the lane and in no shard: a job
+    or a shard that holds none of the named tests still passes. A whole file is never listed, so
+    one with no test in a shard stays allowed; so does a run that names nothing."""
+    named = "e2e/a.spec.ts:285 e2e/b.spec.ts"
+    done, listed, ran = _targeted_ui_run(tmp_path / "line", workflow, job, variable, named)
+    assert done.returncode == 0, done.stderr
+    assert listed == [
+        ["playwright", "test", "--list", "--reporter=list", *selection, "e2e/a.spec.ts:285"]
+    ]
+    assert len(ran) == 1 and [a for a in ran[0] if ".spec.ts" in a] == named.split()
+    for case, targets in (("file", "e2e/a.spec.ts e2e/b.spec.ts"), ("whole", "")):
+        done, listed, ran = _targeted_ui_run(tmp_path / case, workflow, job, variable, targets)
+        assert (done.returncode, listed, len(ran)) == (0, [], 1), done.stderr
+
+
 def _refusal_step():
     job = yaml.safe_load((REPO / ".github/workflows/focused-tests.yml").read_text())["jobs"][
         "python"
@@ -3413,7 +3544,11 @@ def test_every_plugin_restore_waits_for_a_job_that_primed_the_cache():
             if path.name == "pgwire-bundle-cache.yml":
                 assert set(phases) <= {"keep"}, f"{path.name}:{job}: {phases}"
                 continue
-            assert set(phases) <= {"prime", "restore"}, f"{path.name}:{job}: {phases}"
+            # A matrix job that uses the jars itself keeps them: its legs' primes would replace
+            # one another's artifact.
+            matrix = "matrix" in (body.get("strategy") or {})
+            allowed = {"keep", "restore"} if matrix else {"prime", "restore"}
+            assert set(phases) <= allowed, f"{path.name}:{job}: {phases}"
             if "restore" in phases and "prime" not in phases:
                 restoring.append(f"{path.name}:{job}")
                 assert _needed(jobs, job) & primers, (
@@ -4979,6 +5114,11 @@ def test_a_cache_prune_workflow_runs_on_branch_delete_and_a_schedule_with_action
     assert "-X DELETE" in run
     sweep = jobs["sweep"]
     assert "github.event_name == 'schedule'" in sweep["if"]
+    # One run waits in the concurrency group at a time, so a deletion's run cancels a waiting
+    # sweep: it does the sweep's work itself, after its own branch's.
+    assert "github.event_name == 'delete'" in sweep["if"]
+    assert "!cancelled()" in sweep["if"]
+    assert sweep["needs"] == "deleted-branch"
     run = "\n".join(s.get("run", "") for s in sweep["steps"])
     assert "repos/$REPO/branches" in run
     assert "images-*" in run
@@ -4991,57 +5131,179 @@ def _prune_script(job: str) -> str:
     return "\n".join(s["run"] for s in doc["jobs"][job]["steps"] if "run" in s)
 
 
-def _run_with_fake_gh(tmp_path, script: str, env: dict[str, str]) -> list[str]:
+def _cache(id_: int, ref: str, key: str, size: int = 1, used: str = "2026-12-25T00:00:00Z"):
+    return {"id": id_, "ref": ref, "key": key, "size_in_bytes": size, "last_accessed_at": used}
+
+
+_SMALL_STORE = [
+    _cache(1, "refs/heads/main", "images-core-1of6-x"),
+    _cache(2, "refs/heads/release/v1", "images-app-x"),
+    _cache(3, "refs/heads/feat/live", "images-core-1of6-x"),
+    _cache(4, "refs/heads/feat/live", "trino-plugins-abc"),
+    _cache(5, "refs/heads/gone", "trino-plugins-abc"),
+    _cache(6, "refs/heads/main", "trino-plugins-abc"),
+    _cache(7, "refs/heads/gone", "images-core-1of6-x"),
+    _cache(9, "refs/pull/12/merge", "images-app-x"),
+]
+
+
+def _run_prune(
+    tmp_path,
+    job: str,
+    caches: list[dict],
+    *,
+    branches: tuple[str, ...] = ("main", "release/v1", "feat/live"),
+    runs: tuple[dict, ...] = (),
+    env: dict[str, str] | None = None,
+) -> tuple[list[int], str]:
+    """Run a cache-prune job's script against a `gh` that answers from recorded API objects
+    through the script's own --jq filter. Returns the ids deleted, in order, and the output."""
     log = tmp_path / "deletes"
+    store = tmp_path / "store.json"
+    store.write_text(
+        json.dumps({"caches": caches, "branches": [{"name": b} for b in branches], "runs": runs})
+    )
     fake = tmp_path / "bin" / "gh"
     fake.parent.mkdir()
     fake.write_text(
         "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
         'if [ "$2" = "-X" ]; then echo "$4" >> "$GH_LOG"; exit 0; fi\n'
+        '[ "$1 $2 $4" = "api --paginate --jq" ] || { echo "unexpected: $*" >&2; exit 1; }\n'
         'case "$3" in\n'
-        '  *branches*) printf "main\\nrelease/v1\\nfeat/live\\n" ;;\n'
-        '  *"ref=refs/heads/gone"*) printf "7 trino-plugins-abc\\n8 images-core-1of6-x\\n" ;;\n'
-        '  *actions/caches*) printf "%s\\n" '
-        '"1 refs/heads/main images-core-1of6-x" '
-        '"2 refs/heads/release/v1 images-app-x" '
-        '"3 refs/heads/feat/live images-core-1of6-x" '
-        '"4 refs/heads/feat/live trino-plugins-abc" '
-        '"5 refs/heads/gone trino-plugins-abc" '
-        '"6 refs/heads/main trino-plugins-abc" '
-        '"9 refs/pull/12/merge images-app-x" ;;\n'
+        "  repos/o/r/branches[?]*) pick=.branches ;;\n"
+        "  repos/o/r/actions/caches[?]*)\n"
+        '    ref=""\n'
+        '    case "$3" in *[?]ref=*) ref="${3#*[?]ref=}"; ref="${ref%%&*}" ;; esac\n'
+        "    pick='{actions_caches: [.caches[] | select($v == \"\" or .ref == $v)]}'\n"
+        '    set -- "$1" "$2" "$ref" "$4" "$5" ;;\n'
+        "  repos/o/r/actions/runs[?]status=*)\n"
+        '    status="${3#*status=}"; status="${status%%&*}"\n'
+        "    pick='{workflow_runs: [.runs[] | select(.status == $v)]}'\n"
+        '    set -- "$1" "$2" "$status" "$4" "$5" ;;\n'
+        '  *) echo "unexpected: $*" >&2; exit 1 ;;\n'
         "esac\n"
+        'jq --arg v "$3" "$pick" "$GH_STORE" | jq -r "$5"\n'
     )
     fake.chmod(0o755)
-    subprocess.run(
-        ["bash", "-c", script],
-        check=True,
+    done = subprocess.run(
+        ["bash", "-c", _prune_script(job)],
+        capture_output=True,
+        text=True,
         env={
             **os.environ,
             "PATH": f"{fake.parent}:{os.environ['PATH']}",
             "GH_LOG": str(log),
+            "GH_STORE": str(store),
             "REPO": "o/r",
-            **env,
+            **(env or {}),
         },
     )
-    return log.read_text().split() if log.exists() else []
+    assert done.returncode == 0, done.stdout + done.stderr
+    deleted = log.read_text().split() if log.exists() else []
+    prefix = "repos/o/r/actions/caches/"
+    assert all(d.startswith(prefix) for d in deleted), deleted
+    return [int(d.removeprefix(prefix)) for d in deleted], done.stdout
 
 
 def test_the_sweep_deletes_gone_branches_caches_and_every_image_cache(tmp_path):
     """An images-* entry saved by a release branch cut before lane.yml stopped saving them is
     swept on main's schedule too, so a release branch's old lane.yml cannot keep filling the quota."""
-    deleted = _run_with_fake_gh(tmp_path, _prune_script("sweep"), {})
-    assert deleted == [
-        "repos/o/r/actions/caches/1",
-        "repos/o/r/actions/caches/2",
-        "repos/o/r/actions/caches/3",
-        "repos/o/r/actions/caches/5",
-        "repos/o/r/actions/caches/9",
-    ]
+    deleted, _ = _run_prune(tmp_path, "sweep", _SMALL_STORE)
+    assert sorted(deleted) == [1, 2, 3, 5, 7, 9]
 
 
 def test_a_deleted_branch_loses_every_cache_it_saved(tmp_path):
-    deleted = _run_with_fake_gh(tmp_path, _prune_script("deleted-branch"), {"BRANCH": "gone"})
-    assert deleted == ["repos/o/r/actions/caches/7", "repos/o/r/actions/caches/8"]
+    deleted, _ = _run_prune(tmp_path, "deleted-branch", _SMALL_STORE, env={"BRANCH": "gone"})
+    assert deleted == [5, 7]
+
+
+_REL_REF = "refs/heads/release/v0.1.0-alpha.522"
+_RELEASE_TAG = "refs/tags/v0.1.0-alpha.520"
+_FIX = "refs/heads/fix/otel-batch-drop"
+
+# The repository's store on 2026-12-25 (10.6 GB in 95 entries), its largest entries. No tag held
+# any that day: 101 and 102 are alpha.520's extension builds as of 2026-12-23, sizes rounded.
+_RECORDED_STORE = [
+    _cache(12724805310, _REL_REF, "buildkit-blob-1-a", 1945884039, "2026-12-25T03:28:11.930576Z"),
+    _cache(12557268519, "refs/heads/main", "pgwire-X64", 1364469292, "2026-12-25T08:28:09.379860Z"),
+    _cache(12690064619, "refs/heads/main", "pgwire-ARM", 1287013820, "2026-12-25T07:01:39.234953Z"),
+    _cache(12559632916, "refs/heads/main", "trino-jars", 818277578, "2026-12-25T08:28:01.037067Z"),
+    _cache(12724644814, _REL_REF, "buildkit-blob-1-b", 781314654, "2026-12-25T03:21:18.708299Z"),
+    _cache(12724609730, _REL_REF, "buildkit-blob-1-c", 441591509, "2026-12-25T03:19:35.393330Z"),
+    _cache(12723260706, _REL_REF, "pgjdbc-gradle-f", 325407162, "2026-12-25T02:34:17.000507Z"),
+    _cache(12728178125, _FIX, "cargo-registry-4", 26093891, "2026-12-25T05:15:29.749343Z"),
+    _cache(101, _RELEASE_TAG, "pgext-v2-Linux-X64", 4000000000, "2026-12-23T04:00:00.000000Z"),
+    _cache(102, _RELEASE_TAG, "vcpkg-Linux-X64", 3000000000, "2026-12-23T04:00:00.000000Z"),
+]
+_RECORDED_BRANCHES = ("main", "release/v0.1.0-alpha.522", "fix/otel-batch-drop")
+_FILLER = 2_000_000_000
+
+
+def _ci_run(branch: str, status: str, event: str = "workflow_dispatch") -> dict:
+    return {"head_branch": branch, "status": status, "event": event}
+
+
+def test_a_finished_tags_caches_go_and_a_live_release_keeps_its_own(tmp_path):
+    """With the tag's 7 GB gone the store is under the limit, so the release keeps every build."""
+    runs = (_ci_run("v0.1.0-alpha.520", "completed"),)
+    deleted, _ = _run_prune(
+        tmp_path, "sweep", _RECORDED_STORE, branches=_RECORDED_BRANCHES, runs=runs
+    )
+    assert sorted(deleted) == [101, 102]
+
+
+@pytest.mark.parametrize("status", ["requested", "waiting", "pending", "queued", "in_progress"])
+def test_a_tag_a_run_is_using_keeps_its_caches(tmp_path, status):
+    runs = (_ci_run("v0.1.0-alpha.520", status),)
+    deleted, _ = _run_prune(
+        tmp_path, "sweep", _RECORDED_STORE, branches=_RECORDED_BRANCHES, runs=runs
+    )
+    assert not {101, 102} & set(deleted)
+
+
+def test_a_finished_releases_deleted_branch_loses_its_caches(tmp_path):
+    deleted, _ = _run_prune(
+        tmp_path, "sweep", _RECORDED_STORE, branches=("main", "fix/otel-batch-drop")
+    )
+    assert sorted(deleted) == [101, 102, 12723260706, 12724609730, 12724644814, 12724805310]
+
+
+def test_a_store_over_the_limit_loses_its_least_recently_used_entries_until_it_fits(tmp_path):
+    """8.99 GB with the filler: the oldest three outside main go (325, 442 and 781 MB), which leaves
+    7.44 GB, and the newer ones stay."""
+    store = [c for c in _RECORDED_STORE if c["ref"] != _RELEASE_TAG] + [
+        _cache(103, "refs/heads/main", "filler", _FILLER, "2026-12-20T00:00:00.000000Z")
+    ]
+    deleted, _ = _run_prune(tmp_path, "sweep", store, branches=_RECORDED_BRANCHES)
+    assert deleted == [12723260706, 12724609730, 12724644814]
+
+
+def test_a_store_over_the_limit_never_loses_an_entry_of_main_or_of_a_ref_in_use(tmp_path):
+    """The two oldest entries are main's and the running release's; only the idle branch's goes,
+    and a store still over the limit says so without failing."""
+    store = [c for c in _RECORDED_STORE if c["ref"] != _RELEASE_TAG] + [
+        _cache(103, "refs/heads/main", "filler", _FILLER, "2026-12-20T00:00:00.000000Z")
+    ]
+    runs = (_ci_run("release/v0.1.0-alpha.522", "queued", "push"),)
+    deleted, out = _run_prune(tmp_path, "sweep", store, branches=_RECORDED_BRANCHES, runs=runs)
+    assert deleted == [12728178125]
+    assert "still over" in out
+
+
+@pytest.mark.parametrize(("status", "expected"), [("in_progress", []), ("completed", [104])])
+def test_a_pull_requests_entry_stays_while_any_pull_request_run_is_active(
+    tmp_path, status, expected
+):
+    """A run names its pull request's source branch, not refs/pull/N/merge, so any active
+    pull request run holds every pull request's entries."""
+    store = [
+        _cache(103, "refs/heads/main", "filler", 7_000_000_000),
+        _cache(104, "refs/pull/12/merge", "pgext-v2", _FILLER),
+    ]
+    runs = (_ci_run("fix/from-a-fork", status, "pull_request"),)
+    deleted, _ = _run_prune(tmp_path, "sweep", store, runs=runs)
+    assert deleted == expected
 
 
 # REQ-1989 (CI caches): no test image floats. A floating CosmosDB emulator tag broke release 512's
@@ -5140,13 +5402,14 @@ def test_the_nixos_ci_host_has_what_the_ubuntu_lanes_install_for_the_suites():
     assert "envfs" not in (REPO / "packaging" / "nixos" / "preinstall.nix").read_text()
 
 
-def test_the_unit_suite_runs_in_eighteen_shards():
+def test_the_unit_suite_runs_in_twenty_shards():
     """At twelve shards the slowest took 20:29 of tests, over the 20-minute budget (unit_shard.py
     BUDGET_SECONDS), in run 51506489200, and 19:53 in run 51501351673; at sixteen it took 15:24,
-    over the 15-minute target, in run 51517750032. The other workflows that split tests/unit take
-    the same list (their own tests compare it with this one)."""
+    over the 15-minute target, in run 51517750032; at eighteen it took 20:47 in run
+    51672629491. The other workflows that split tests/unit take the same list (their own tests
+    compare it with this one)."""
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "unit-tests.yml").read_text())["jobs"]
-    assert jobs["shard"]["strategy"]["matrix"]["shard"] == list(range(1, 19))
+    assert jobs["shard"]["strategy"]["matrix"]["shard"] == list(range(1, 21))
 
 
 def test_the_unit_shards_keep_the_logs_of_the_servers_their_tests_launch():
@@ -5372,17 +5635,41 @@ def test_every_lane_that_starts_the_trino_stack_loads_the_primed_zaychik_image()
     assert seen >= 4
 
 
-def test_a_job_that_runs_the_trino_stack_script_restores_the_zaychik_image_first():
-    def order(steps):
-        return [
-            ("restore" if _action_phase(s) == "restore" else "run")
-            for s in steps
-            if _action_phase(s) == "restore" or "trino-stack-prepare.sh" in (s.get("run") or "")
-        ]
+def test_a_job_that_runs_the_trino_stack_script_has_the_zaychik_image_first():
+    """Conformance (functions) run 51707165734: the trino.shard-3-of-3 leg uploaded the image it had
+    just pulled as the run's artifact and downloaded it 0.6 s later, which GitHub answered with "No
+    artifacts found for ID"; the leg measured nothing. `keep` leaves the image on the runner that
+    uses it, with no artifact between."""
+    steps = _workflow("conformance-functions.yml")["jobs"]["probe"]["steps"]
+    order = [
+        _action_phase(s) or "run"
+        for s in steps
+        if _action_phase(s) or "trino-stack-prepare.sh" in (s.get("run") or "")
+    ]
+    assert order == ["keep", "run"]
 
-    jobs = _workflow("conformance-functions.yml")["jobs"]["probe"]["steps"]
-    assert order(jobs) == ["restore", "run"]
-    assert [_action_phase(s) for s in jobs if _action_phase(s)] == ["prime", "restore"]
+
+def test_no_job_reads_back_the_run_artifact_it_primed_and_no_matrix_job_primes_one():
+    """A prime uploads one artifact for the other jobs of the run. A job that restores what it
+    primed waits on GitHub listing its own upload (run 51707165734), and each leg of a matrix that
+    primes deletes the artifact another leg uploaded (the same run's three trino shards). Both
+    want `keep`. ci-leaf-check.yml proves the round trip itself, so it alone does it in one job."""
+    primed = 0
+    for path in WORKFLOWS:
+        for job, body in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            phases: dict[str, set[str]] = {}
+            for step in body.get("steps") or []:
+                if step.get("uses") in _PRIMED_ARTIFACT:
+                    phases.setdefault(step["uses"], set()).add((step.get("with") or {})["phase"])
+            for action, ran in phases.items():
+                if "prime" not in ran:
+                    continue
+                primed += 1
+                where = f"{path.name}:{job} {action}"
+                assert "matrix" not in (body.get("strategy") or {}), f"{where}: a matrix job primes"
+                if path.name != "ci-leaf-check.yml":
+                    assert "restore" not in ran, f"{where}: restores what it primed"
+    assert primed, "no job primes an artifact"
 
 
 def test_the_nixos_lane_loads_the_primed_zaychik_image_into_the_guest():
@@ -5985,6 +6272,39 @@ def test_a_rust_crate_with_tests_that_is_in_no_job_is_named(tmp_path):
         "  set -- a\n"
     )
     assert _rust_crates_with_tests(tmp_path) - _rust_crates_tested(tmp_path) == {"a/inner", "ops/c"}
+
+
+@pytest.mark.parametrize(
+    ("source", "manifests", "ci", "failed"),
+    [
+        ("pub fn f() {}", "", True, ""),
+        ("pub fn f() { let unread = 1; }", "", True, "workspace module chrono-tz"),
+        ("pub fn f() {}", "warning: profiles for the non root package", True, "manifests"),
+        ("pub fn f() { let unread = 1; }", "warning: profiles for the non root", False, ""),
+    ],
+)
+def test_a_rust_warning_fails_the_ci_run_and_only_prints_in_a_local_one(
+    tmp_path, source, manifests, ci, failed
+):
+    """rust/test.sh itself, with a cargo that compiles one source file as cargo has rustc do."""
+    (tmp_path / "rust" / "encoders").mkdir(parents=True)
+    script = tmp_path / "rust" / "test.sh"
+    shutil.copy(REPO / "rust" / "test.sh", script)
+    (tmp_path / "lib.rs").write_text(source + "\n")
+    (tmp_path / "bin").mkdir()
+    cargo = tmp_path / "bin" / "cargo"
+    cargo.write_text(
+        "#!/bin/bash\n"
+        f'[ "$1" != metadata ] || {{ echo "{manifests}" >&2; exit 0; }}\n'
+        f'exec rustc $RUSTFLAGS --crate-type lib --emit metadata --out-dir "{tmp_path}" "{tmp_path}/lib.rs"\n'
+    )
+    cargo.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "CI"} | ({"CI": "true"} if ci else {})
+    env |= {"PATH": f"{cargo.parent}{os.pathsep}{env['PATH']}", "PYO3_PYTHON": sys.executable}
+    done = subprocess.run([str(script)], env=env, capture_output=True, text=True)
+    assert done.returncode == (1 if failed else 0), done.stderr
+    assert ("unused variable: `unread`" in done.stderr) == ("unread" in source)
+    assert re.findall(r"^rust tests failed in: (.*)$", done.stderr, re.M) == [failed] * bool(failed)
 
 
 def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():

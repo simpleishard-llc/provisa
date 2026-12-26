@@ -18,7 +18,7 @@
 // Ontology page's graph opens whole. Its data is read from the ontology schema as the
 // user (ontologyData.ts) once the graph is in view; three.js loads then too.
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Loader } from "@mantine/core";
 import { Network } from "lucide-react";
@@ -26,19 +26,12 @@ import { FitModal } from "../../pages/tables/profile3d/Expandable3D";
 import { ONTOLOGY_SETTINGS, type GraphKey } from "../../pages/tables/profile3d/graphSettings";
 import { useViewDomains } from "../../lib/viewDomains";
 import { GraphExplorer } from "./GraphExplorer";
+import { PRODUCT_MAP_GRAPH, expandedGraph } from "./expandedGraph";
 import type { LayerId } from "./graphModel";
-import { entityLinks } from "./laneDiagram";
-import { fetchStatingRelationships, type StatingRelationship } from "../../api/entityGraph";
 import {
-  PRODUCT_GRAPH_LAYERS,
-  PRODUCT_MAP,
-  PRODUCT_MAP_LAYERS,
-  TERM_GRAPH_DEPTH,
   WHOLE,
-  productGraph,
   scopeOf,
   snippetLayers,
-  termGraph,
   type OntologyPreset,
   type SnippetPreset,
 } from "./ontologyPresets";
@@ -47,8 +40,6 @@ import { useFocusCatalog } from "./useFocusCatalog";
 import { useInView } from "./useInView";
 import "../../pages/tables/profile3d/profile3d.css";
 import "./graph3d.css";
-
-const PRODUCT_MAP_SETTINGS: GraphKey = { kind: "product-map", subject: null };
 
 /** A read not yet answered, failed, or the role's to make: said in place of the graph. */
 function ReadState({ read, testId }: { read: Read; testId: string }) {
@@ -81,6 +72,7 @@ export function OntologyModal({
   within,
   preset = WHOLE,
   home,
+  foci,
   layers,
   settingsKey = ONTOLOGY_SETTINGS,
 }: {
@@ -92,6 +84,9 @@ export function OntologyModal({
   within?: ReadonlySet<string> | null;
   preset?: OntologyPreset;
   home?: SnippetPreset;
+  /** The terms and products it opens focused on, where a favorite says (REQ-2425); ``home`` alone
+   * otherwise. */
+  foci?: string[];
   /** The layers it opens with, where they are not its preset's (the Product map's products). */
   layers?: LayerId[];
   /** Its remembered settings: the whole ontology's, unless it is a view of its own. */
@@ -103,6 +98,7 @@ export function OntologyModal({
         <WholeOntology
           preset={preset}
           home={home}
+          foci={foci}
           selected={selected}
           search={search}
           within={within}
@@ -117,6 +113,7 @@ export function OntologyModal({
 function WholeOntology({
   preset,
   home,
+  foci,
   selected,
   search,
   within,
@@ -125,6 +122,7 @@ function WholeOntology({
 }: {
   preset: OntologyPreset;
   home?: SnippetPreset;
+  foci?: string[];
   selected: string | null;
   search?: string;
   within?: ReadonlySet<string> | null;
@@ -132,7 +130,9 @@ function WholeOntology({
   settingsKey: GraphKey;
 }) {
   // A term's or a product's graph reads its focus until the reader asks for the rest of the model.
-  const [rest, setRest] = useState(false);
+  const [rest, setRest] = useState(
+    () => foci !== undefined && !(foci.length === 1 && foci[0] === home?.focus),
+  );
   const { read, drawn, query } = useOntology(home && !rest ? home : preset, true);
   // The Focus filter is offered where the page's search does not focus the graph.
   const catalog = useFocusCatalog(search === undefined);
@@ -146,6 +146,7 @@ function WholeOntology({
       scope={scopeOf(home ?? preset)}
       preset="ontology"
       focus={home?.focus ?? null}
+      foci={foci}
       home={home?.focus}
       onRest={setRest}
       selected={selected}
@@ -247,16 +248,13 @@ export function OntologySnippet({
   const within = useViewDomains();
   const [open, setOpen] = useState(false);
   // Each snippet remembers its own settings, apart from the whole ontology's; its options (hops,
-  // Include parameterized tables, Include views, 2D/3D) are its expanded graph's. Both are kept
-  // for the one term or product the graph is of (REQ-2174, amended 2026-12-21).
+  // Include parameterized tables, Include views, Related tables, 2D/3D) are its expanded graph's.
+  // Both are kept for the one term or product the graph is of (REQ-2174, amended 2026-12-21).
   const settingsKey = useMemo(
     () => ({ kind: "ontology-snippet", subject: preset.focus }),
     [preset.focus],
   );
-  const expandedKey = useMemo(
-    () => ({ kind: preset.products ? "product-graph" : "term-graph", subject: preset.focus }),
-    [preset.products, preset.focus],
-  );
+  const expanded = useMemo(() => expandedGraph(preset, within), [preset, within]);
   return (
     <div ref={ref} data-testid={`${testId}-snippet`}>
       {seen && !read.error && read.all !== null ? (
@@ -274,7 +272,8 @@ export function OntologySnippet({
           snippet
           onExpand={() => setOpen(true)}
           settingsKey={settingsKey}
-          optionsKey={expandedKey}
+          optionsKey={expanded.settingsKey}
+          optionsLayers={expanded.layers}
           exportName={name}
           testId={testId}
         />
@@ -289,28 +288,13 @@ export function OntologySnippet({
           </div>
         </div>
       )}
-      {/* Expanded, its focus alone at a product graph's depth, the rest on asking: a term's, the
-          rest of the ontology; a product's, the Product map. */}
       <OntologyModal
         key={`expanded-${preset.focus}`}
         opened={open}
         onClose={() => setOpen(false)}
         title={t("graph3d.expandTitle", { product: name })}
         selected={preset.focus}
-        {...(preset.products
-          ? {
-              preset: PRODUCT_MAP,
-              home: productGraph(preset),
-              layers: PRODUCT_GRAPH_LAYERS,
-              settingsKey: expandedKey,
-            }
-          : {
-              preset: WHOLE,
-              home: termGraph(preset),
-              within,
-              layers: snippetLayers(preset),
-              settingsKey: expandedKey,
-            })}
+        {...expanded}
       />
     </div>
   );
@@ -340,107 +324,8 @@ export function ProductMapButton() {
         onClose={() => setOpen(false)}
         title={t("graph3d.productMap")}
         selected={null}
-        preset={PRODUCT_MAP}
-        layers={PRODUCT_MAP_LAYERS}
-        settingsKey={PRODUCT_MAP_SETTINGS}
+        {...PRODUCT_MAP_GRAPH}
       />
     </>
-  );
-}
-
-/** The Entities map's remembered settings, apart from the whole ontology's. */
-const ENTITY_MAP_SETTINGS: GraphKey = { kind: "entity-map", subject: null };
-
-/** The table relationships that are entity edges (REQ-2281, amended 2026-12-23), as the user reads
- * them; null until they are read. */
-function useEntityRelationships() {
-  const [relationships, setRelationships] = useState<StatingRelationship[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    fetchStatingRelationships().then(
-      (r) => {
-        if (live) setRelationships(r.relationships);
-      },
-      (e: unknown) => {
-        if (live) setError(e instanceof Error ? e.message : String(e));
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, []);
-  return { relationships, error };
-}
-
-/** REQ-2281 (amended 2026-12-03, THE ENTITY MAP IS THE ONTOLOGY GRAPH FLIPPED): the Entities page's
- * map -- the one ontology graph, read as the Ontology page's is, drawn with its lanes reversed and
- * filtered (GraphExplorer's ``entityMap``): the terms that have an entity block first, joined by the
- * table relationships between them, each by its name (amended 2026-12-23); focusing one, with the same hop control, draws its grounded
- * and related terms, then their columns, then their tables. ``focus`` names the entity it opens
- * on (its term's name), none for every entity. It is the entity model, not its records:
- * ``onEntity`` is told each entity picked on it, whose records the instance graph shows. */
-export function EntityMap({
-  focus,
-  entity,
-  asked,
-  onEntity,
-  recordsOf,
-}: {
-  focus: string | null;
-  /** The entity whose detail it opens with (REQ-2450), by its term's name; none for no detail. */
-  entity: string | null;
-  /** Counts the entities chosen outside the map, each opening it afresh. */
-  asked: number;
-  onEntity: (name: string) => void;
-  /** The search for a record of the entity picked, drawn in its detail (REQ-2450). */
-  recordsOf: (name: string) => ReactNode;
-}) {
-  // REQ-1723: the navbar's checked domains bound the map, as they do the ontology's.
-  const within = useViewDomains();
-  const { read, drawn, query } = useOntology(WHOLE, true);
-  const catalog = useFocusCatalog(true);
-  const { relationships, error } = useEntityRelationships();
-  const all = read.all;
-  const links = useMemo(
-    () => (all === null || relationships === null ? null : entityLinks(all, relationships)),
-    [all, relationships],
-  );
-  const problem = catalog.error ?? error;
-  if (problem)
-    return <ReadState read={{ all: null, error: problem, done: true }} testId="entity-map" />;
-  if (read.error || all === null) return <ReadState read={read} testId="entity-map" />;
-  if (links === null) return <ReadState read={{ ...read, done: false }} testId="entity-map" />;
-  const nodeOf = (name: string | null) =>
-    name === null
-      ? null
-      : (all.nodes.find((n) => n.type === "term" && n.entity && n.label === name)?.id ?? null);
-  const focused = nodeOf(focus);
-  return (
-    <div
-      data-testid="entity-map-view"
-      style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
-    >
-      <GraphExplorer
-        // A new focus is a new opening: the graph opens on it.
-        key={`${asked}:${focused ?? ""}`}
-        data={drawn}
-        query={{ ...query(all), catalog: catalog.options }}
-        scope={scopeOf(WHOLE)}
-        preset="ontology"
-        focus={focused}
-        selected={nodeOf(entity)}
-        depth={focused === null ? WHOLE.depth : TERM_GRAPH_DEPTH}
-        settingsKey={ENTITY_MAP_SETTINGS}
-        exportName="entities"
-        within={within}
-        entityMap={links}
-        onPick={(n) => {
-          if (n.type === "term" && n.entity) onEntity(n.label);
-        }}
-        actionsOf={(n) => (n.type === "term" && n.entity ? recordsOf(n.label) : null)}
-        testId="entity-map"
-      />
-    </div>
   );
 }

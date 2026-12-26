@@ -10,7 +10,7 @@
 # (pgwire, grpc, json), the compiled operations (rust/ops) and the module's threads (rust/ops/runtime).
 # One lock, this one, for every crate's build and tests (rust/test.sh); each crate still builds
 # and tests on its own (`cargo test -p <crate>`).
-members = ["../pgwire", "grpc", "json", "../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener", "../ops/mysqlexec", "../ops/sqliteexec", "../ops/freshness", "../ops/runtime", "../ops/trace"]
+members = ["../pgwire", "grpc", "json", "../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener", "../ops/mysqlexec", "../ops/sqliteexec", "../ops/freshness", "../ops/runtime", "../ops/trace", "../connectors"]
 # pgwire's vendored crates (rust/pgwire/third_party: chrono-tz, chrono-tz-build, ryu-pg) are
 # members through it, on this lock too.
 
@@ -26,7 +26,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pyo3 = { version = "0.25", features = ["extension-module"] }
-pgwire_encoder = { path = "../pgwire" }
+pgwire_encoder = { path = "../pgwire", features = ["python"] }
 grpc_encoder = { path = "grpc" }
 # REQ-2194: the JSON encoders, provisa._encoders.json (graphql, rest, jsonapi, odata).
 json_encoder = { path = "json" }

@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "表映射：{{sourceType}}",
-    "close": "关闭",
-    "tableName": "表名",
-    "tableNamePlaceholder": "例如 user_sessions",
     "keyPattern": "键模式",
     "keyPatternPlaceholder": "例如 user:*",
     "keyColumn": "键列名",
@@ -13,31 +9,12 @@
     "valueTypeString": "字符串",
     "valueTypeZset": "有序集合",
     "valueTypeList": "列表",
-    "collection": "集合",
-    "collectionPlaceholder": "例如 users",
-    "autoDiscoverSchema": "自动发现架构",
     "indexPattern": "索引模式",
     "indexPatternPlaceholder": "例如 nginx-access-*",
     "metricName": "指标名称",
     "metricNamePlaceholder": "例如 http_request_duration_seconds",
     "valueColumnName": "值列名",
     "defaultTimeRange": "默认时间范围",
-    "defaultTimeRangePlaceholder": "例如 1h、24h、7d",
-    "labelsAsColumns": "标签转为列",
-    "labelPlaceholder": "例如 method",
-    "removeLabel": "移除标签 {{label}}",
-    "addLabel": "添加标签",
-    "columns": "列",
-    "addColumn": "列",
-    "columnName": "名称",
-    "columnType": "类型",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "移除第 {{index}} 列",
-    "fieldRedis": "Redis 字段",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "点路径",
-    "fieldDefault": "字段"
+    "defaultTimeRangePlaceholder": "例如 1h、24h、7d"
   }
 }

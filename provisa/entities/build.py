@@ -14,10 +14,11 @@ engine's dialect, so they are the same on every engine.
 
 SOURCES (amended 2026-12-01). An entity's sources are the groundings of its term and of every term
 that is a kind of it, each with a role (:mod:`provisa.entities.model`). A source row is located by
-its table's key, declared or inferred (amended 2026-12-02, REQ-2141): ``row_key`` is the entity,
-the table and the row's key values hashed (:func:`provisa.entities.sql_tree.row_key_expr`), so two rows holding the same
-values are still two rows, and a foreign key holding a row's key locates that row. A table with no
-key is unresolvable and never reaches a build (``groundings.unresolvable_tables``).
+its table's key, declared or inferred (amended 2026-12-02, REQ-2141): inside a build ``row_key`` is
+the row's locator, the entity, the table and the row's key values hashed
+(:func:`provisa.entities.sql_tree.row_key_expr`), so two rows holding the same values are still two
+rows, and a foreign key holding a row's key locates that row; a link served has the row's random
+key in its place (KEYS, below). A table with no key is unresolvable and never reaches a build (``groundings.unresolvable_tables``).
 
 OBSERVATIONS. Each source domain keeps the observations of every entity its tables feed: one row
 per grounded value of each source row, with its role, key space and normalized value. A domain's
@@ -37,9 +38,10 @@ label propagation (:class:`Resolution`) over its own nodes: each row takes the l
 reaches until no label moves. Two rows sharing a rung's node are one hub row; a row a rung resolves
 keeps its hub row on every later rung, which may add rows to it but never merge it with another, and
 only a row no rung resolves is ever a probabilistic candidate. A component reached only through row
-locators is no hub row: a locator only joins rows, whose names or identifiers give the hub row. A hub key is the
-entity and the component's least name or identifier node hashed, nothing the engine mints, so it
-is the same on every refresh and every engine while that value stands. A closed entity's hub rows
+locators is no hub row: a locator only joins rows, whose names or identifiers give the hub row. A
+hub row's identity is its component's least name or identifier node, and its key is the one held
+against that identity (KEYS, below), so it is the same on every refresh, every engine and in every
+region while that value stands. A closed entity's hub rows
 are the components of its canonical sources' rows alone; every other row links to the hub row it
 shares a node with, by the earliest rung, or is listed as unmatched with its best candidate and
 score.
@@ -115,10 +117,33 @@ observed with the role ``key`` in its table's space, the node ``a|<table>|<key>`
 before every other node. Its table is the entity's one canonical source, so only its rows mint hub
 rows, as a closed entity's canonical rows do, and each of them is pinned to its key from the first
 pass, so two authoritative rows never share a hub row, whatever names or identifiers they share:
-one hub row per authoritative row, keyed by the entity and its key hashed, with no matching step.
+one hub row per authoritative row, whose identity is its key's node, with no matching step.
 Every other row links to the authoritative row it shares a node with (an identity relationship's
 row locator, or a name or identifier), or is listed as unmatched. No other source observes the key
 role, so a key is compared with no other source's value.
+
+KEYS (REQ-2394). A hub key and a link's row key are random v4 UUIDs, each held against what it is
+the key of, derived from no value. Inside a build a hub row goes by its identity (:func:`identity_expr`: a digest
+of the entity and the component's least node) and a source row by its locator
+(``sql_tree.row_key_expr``); both stay in tables no reader is served.
+
+* Both are minted by the org's model store (:mod:`provisa.entities.hub_keys`), so every region's
+  build, a store built again from nothing and the text scanner give one hub row one key, and a
+  linked row one. The store keeps the entity's (:data:`HUB_KEYS`, :data:`ROW_KEYS`).
+* A row key is asked for once a row holds a value that may link it, and written in place of its
+  locator as the links are put in place (:meth:`Resolution.placed`).
+* NO IDENTITY IN A STATEMENT. What is asked is numbered in a stage table (:meth:`Resolution.asked`),
+  read as rows, and the answer written back by its number (:meth:`Resolution.given`), so no
+  statement, trace or error of an engine holds an identity or a locator.
+* NONE IS LOST. An identity or a locator with no key once they are given fails the build
+  (:meth:`Resolution.keyless`), before a row a reader is served is written.
+* WHEN LABELS MOVE. A key belongs to its identity, never to the rows. Two hub rows that become one
+  keep the key of the least node, and the other is retired; of the parts of a hub row that splits,
+  the one holding its least node keeps its key, and each other part has its own identity's; a hub
+  row whose least node changes has the new identity's key, and its old row is retired. A retired
+  key is given to no other identity: only the same identity, returning, has it again.
+* A source row that is gone keeps its row key, in the org's store and in the region's: one that
+  returns has it again, whichever regions refreshed in between.
 
 HUB AND VALUES. One hub table per entity, one row per resolved instance, refreshed in place: a key
 present is kept or added (first seen when added, last seen now), a key absent is retired and never
@@ -143,9 +168,12 @@ from sqlglot import exp
 
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.crosswalk import (
+    DISAGREE,
     REFUSED_ROLE,
     Crosswalk,
+    ResolvedCrosswalk,
     crosswalk_observations,
+    refusal_key,
     refused_observations,
 )
 from provisa.entities.blocking import effective_keys
@@ -209,6 +237,7 @@ from provisa.entities.sql_tree import (
     select,
     string_agg,
     table_as,
+    union,
     union_all,
     update,
     matched_name,
@@ -330,7 +359,38 @@ class BuildTargets:
     values_table: Callable[[str], exp.Table]
     weights_table: Callable[[str], exp.Table]
     blocks_table: Callable[[str], exp.Table]
+    hub_keys_table: Callable[[str], exp.Table]
+    row_keys_table: Callable[[str], exp.Table]
 
+
+@dataclass(frozen=True)
+class KeyKind:
+    """REQ-2394: one kind of random key: ``name`` as the org's model store knows it
+    (``hub_keys.HUB``, ``hub_keys.ROW``) and the two columns of its table in an entity's store:
+    what a key is the key of, and the key."""
+
+    name: str
+    columns: tuple[tuple[str, str], tuple[str, str]]
+
+    @property
+    def of(self) -> str:
+        return self.columns[0][0]
+
+    @property
+    def key(self) -> str:
+        return self.columns[1][0]
+
+
+#: REQ-2394: an entity's hub keys as its store holds them: each identity (:func:`identity_expr`)
+#: and its key. Never served.
+HUB_KEY_COLUMNS = (("identity", "TEXT"), ("hub_key", "TEXT"))
+#: REQ-2394: an entity's row keys: each linked source row's locator (``sql_tree.row_key_expr``)
+#: and its key. Never served.
+ROW_KEY_COLUMNS = (("locator", "TEXT"), ("row_key", "TEXT"))
+HUB_KEYS = KeyKind("hub", HUB_KEY_COLUMNS)
+ROW_KEYS = KeyKind("row", ROW_KEY_COLUMNS)
+#: The keys given to what a build asked for (:meth:`Resolution.asked`), by its number.
+GIVEN_COLUMNS = (("place", "BIGINT"), ("given", "TEXT"))
 
 OBS_COLUMNS: tuple[tuple[str, str], ...] = (
     ("entity", "TEXT"),
@@ -865,13 +925,13 @@ def observation_select(
     groundings: list[Grounding],
     domain_id: str,
     alias_lists: Iterable[AliasList] = (),
-    crosswalks: Iterable[Crosswalk] = (),
+    crosswalks: Iterable[ResolvedCrosswalk] = (),
 ) -> exp.Select | None:
     """The SELECT computing domain ``domain_id``'s observations of ``entity`` from its sources
     and (REQ-2281 amended 2026-12-08) its alias lists in the domain; None when the domain holds
-    neither. It reads the sources and the lists' tables only. REQ-2281 (amended 2026-12-20, THE
-    MDM ADAPTER IS BACK IN SCOPE): each cross-reference adapter's row locators of the domain's
-    mapped tables, and the refusals of its cross-reference tables in the domain
+    neither. It reads the sources and the lists' tables only. REQ-2281 (amended 2026-12-24,
+    ONE CANONICAL MDM TABLE): each MDM crosswalk table's row locators of the domain's tables, and
+    the rows of the domain's crosswalk tables that are not applied
     (:mod:`provisa.entities.crosswalk`)."""
     by_table: dict[tuple[str, exp.Table], list[Grounding]] = {}
     for g in groundings:
@@ -882,10 +942,12 @@ def observation_select(
         key=lambda a: (a.table_name, a.alias_column, a.canonical_column),
     )
     walks = list(crosswalks)
-    crossed = [
+    crossed: list[exp.Query] = [
         *crosswalk_observations(entity, walks, domain_id),
         *refused_observations(entity, walks, domain_id),
     ]
+    for statement in crossed:
+        _named(statement)
     if not by_table and not lists and not crossed:
         return None
     ordered = sorted(by_table.items(), key=lambda item: (item[0][0], _table_order(item[0][1])))
@@ -1064,8 +1126,10 @@ def _node(alias: str) -> exp.Expr:
     )
 
 
-def hub_key_expr(entity_name: str, value: exp.Expr) -> exp.Expr:
-    """The hub key of entity ``entity_name`` whose least node is ``value``."""
+def identity_expr(entity_name: str, value: exp.Expr) -> exp.Expr:
+    """The identity of the hub row of entity ``entity_name`` whose least node is ``value``: what
+    its key is held against (REQ-2394). A digest of a value, so it is written to no table a reader
+    is served."""
     return func("md5", concat([lit(entity_name + "|"), value]))
 
 
@@ -1098,7 +1162,7 @@ def found_observations(
             query(
                 [
                     aliased(lit(entity.name), "entity"),
-                    aliased(hub_key_expr(entity.name + "|" + FOUND_SOURCE, lit(value)), "row_key"),
+                    aliased(identity_expr(entity.name + "|" + FOUND_SOURCE, lit(value)), "row_key"),
                     aliased(lit(FOUND_UNTOLD if norm in untold else FOUND_SOURCE), "source_ref"),
                     aliased(null_of("TEXT"), "source_table"),
                     aliased(null_of("TEXT"), "source_column"),
@@ -1203,15 +1267,23 @@ class Resolution:
         "lab2",
         "nl",
         "pair",
+        "idn",
         "row",
         "link",
         "hub",
         "blk",
         "cand",
         "placed",
+        "asked_hub",
+        "given_hub",
+        "asked_row",
+        "given_row",
     )
     #: The stage table of suggested identity values, written only where a grounding has one.
     SUGGESTED_STAGE = "sug"
+    #: REQ-2281 (amended 2026-12-24): the stage tables written only where two MDMs are mapped:
+    #: each row's master ids, and the rows two MDMs disagree about.
+    MDM_STAGES: tuple[str, ...] = ("mdm", "mdx")
 
     def __init__(
         self,
@@ -1224,6 +1296,7 @@ class Resolution:
         now: str,
         found: Iterable[tuple[str, str]] = (),
         untold: Iterable[str] = (),
+        crosswalks: Iterable[Crosswalk] = (),
     ) -> None:
         self.entity = entity
         self.groundings = groundings
@@ -1235,6 +1308,7 @@ class Resolution:
         self.untold = frozenset(untold)
         self._attributes = attribute_rules(groundings, entity.name)
         self._suggests = any(g.suggested for g in groundings)
+        self.crosswalks = list(crosswalks)
         # REQ-2373: the first pass finds the components, the second resolves them with the
         # vetoed rows pinned (:meth:`next_stage`). Each pass climbs the ladder, one stage a rung.
         self._pass = 1
@@ -1247,7 +1321,119 @@ class Resolution:
 
     def stages(self) -> list[exp.Table]:
         parts = (*self.STAGES, self.SUGGESTED_STAGE) if self._suggests else self.STAGES
+        if len(self.crosswalks) > 1:
+            parts = (*parts, *self.MDM_STAGES)
         return [self._t(p) for p in parts]
+
+    def _disagreements(self, obs: exp.Query) -> list[exp.Expr]:
+        """REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): the rows two mapped MDMs
+        disagree about (``mdx``: row, key space): both MDMs know two rows, one gives them one
+        master id and the other never does. Neither MDM is applied to them, and each MDM's master
+        ids of such a row are kept with the refusals of its crosswalk table, for review. An MDM
+        that does not know one of the rows says nothing of them, and two that tie the same rows by
+        master ids of their own agree."""
+        spaces = [w.space for w in self.crosswalks]
+        known = query(
+            _cs("o.key_space", "o.row_key", "o.norm_value", "o.canonical"),
+            derived(obs, "o"),
+            where=and_all([_is("o.role", LOCATOR), in_list(c("o.key_space"), spaces)]),
+            distinct=True,
+        )
+        # The master id ties the rows ``a`` and ``b`` in the space of ``a``.
+        same = _by(("b.key_space", "a.key_space"), ("b.norm_value", "a.norm_value"))
+        tied = query(
+            [c("a.key_space"), _as(c("a.row_key"), "x"), _as(c("b.row_key"), "y")],
+            self._t("mdm", "a"),
+            joins=[join(self._t("mdm", "b"), same)],
+            where=neq(c("b.row_key"), c("a.row_key")),
+            distinct=True,
+        )
+        apart = query(
+            [
+                _as(c("t.x"), "row_key"),
+                _as(c("t.key_space"), "tying"),
+                _as(c("p.key_space"), "parting"),
+            ],
+            derived(tied, "t"),
+            joins=[
+                join(
+                    self._t("mdm", "p"),
+                    and_all(
+                        [eq(c("p.row_key"), c("t.x")), neq(c("p.key_space"), c("t.key_space"))]
+                    ),
+                ),
+                join(
+                    self._t("mdm", "q"), _by(("q.row_key", "t.y"), ("q.key_space", "p.key_space"))
+                ),
+                join(
+                    derived(tied.copy(), "s"),
+                    _by(("s.key_space", "p.key_space"), ("s.x", "t.x"), ("s.y", "t.y")),
+                    side="LEFT",
+                ),
+            ],
+            where=is_null(c("s.x")),
+            distinct=True,
+        )
+        out: list[exp.Expr] = [
+            create_as(self._t("mdm"), known),
+            create_as(
+                self._t("mdx"),
+                union(
+                    [
+                        query([c("d.row_key"), _as(c(f"d.{side}"), "key_space")], derived(q, "d"))
+                        for side, q in (("tying", apart), ("parting", apart.copy()))
+                    ]
+                ),
+            ),
+        ]
+        for w in self.crosswalks:
+            table = self.targets.obs_ref(w.domain_id)
+            master = w.column("master_id")
+            out.append(
+                delete(
+                    table.copy(),
+                    and_all(
+                        [
+                            _is("entity", self.entity.name),
+                            _is("role", REFUSED_ROLE),
+                            _is("key_space", DISAGREE),
+                            _is("source_table", w.table_name),
+                        ]
+                    ),
+                )
+            )
+            said: dict[str, exp.Expr] = {
+                "entity": lit(self.entity.name),
+                "row_key": refusal_key(
+                    self.entity, w.table_name, lit(DISAGREE), [c("k.norm_value"), c("k.canonical")]
+                ),
+                "source_ref": lit(f"{w.table_name}.{master}"),
+                "source_table": lit(w.table_name),
+                "source_column": lit(master),
+                "role": lit(REFUSED_ROLE),
+                "key_space": lit(DISAGREE),
+                "raw_value": c("k.canonical"),
+                "norm_value": c("k.canonical"),
+                "canonical": c("k.norm_value"),
+            }
+            out.append(
+                insert(
+                    table.copy(),
+                    OBS_COLUMNS,
+                    query(
+                        [_as(said.get(name, null_of(kind)), name) for name, kind in OBS_COLUMNS],
+                        self._t("mdm", "k"),
+                        joins=[
+                            join(
+                                self._t("mdx", "m"),
+                                _by(("m.row_key", "k.row_key"), ("m.key_space", "k.key_space")),
+                            )
+                        ],
+                        where=_is("k.key_space", w.space),
+                    ),
+                )
+            )
+        return out
 
     @_all_named
     def setup(self) -> list[exp.Expr]:
@@ -1292,9 +1478,26 @@ class Resolution:
                 )
             )
             obs = query([c("o.*")], derived(obs, "o"), where=neq(c("o.role"), lit(SUGGESTED_ROLE)))
-        # REQ-2281 (amended 2026-12-20): a refused cross-reference row is no row of the entity;
+        disagreed: list[exp.Join] = []
+        kept = neq(c("o.role"), lit(REFUSED_ROLE))
+        if len(self.crosswalks) > 1:
+            out.extend(self._disagreements(obs.copy()))
+            disagreed.append(
+                join(
+                    self._t("mdx", "m"),
+                    and_all(
+                        [
+                            _is("o.role", LOCATOR),
+                            _by(("m.row_key", "o.row_key"), ("m.key_space", "o.key_space")),
+                        ]
+                    ),
+                    side="LEFT",
+                )
+            )
+            kept = and_all([kept, is_null(c("m.row_key"))])
+        # REQ-2281 (amended 2026-12-24): a crosswalk row not applied is no row of the entity;
         # Context Health reads it from the observation table (provisa.entities.crosswalk).
-        obs = query([c("o.*")], derived(obs, "o"), where=neq(c("o.role"), lit(REFUSED_ROLE)))
+        obs = query([c("o.*")], derived(obs, "o"), joins=disagreed, where=kept)
         rank = _canon_rank(self.entity, c("o.source_table"))
         # A name a steward's alias names is matched as the name it stands for, its own value beside
         # it (``own_norm``).
@@ -1433,7 +1636,7 @@ class Resolution:
         label is "1" and a node, "0" and a pinned row's values (an authoritative key or a vetoed
         row's identifiers), or ``LADDER_PIN`` and the label a rung resolved its hub row under: a
         pin sorts before every node, so a row a later rung reaches a resolved hub row through joins
-        it, and a resolved row keeps its label. A hub key hashes the final label without that
+        it, and a resolved row keeps its label. An identity is of the final label without that
         first character (:meth:`_final_labels`)."""
         label = func("coalesce", c("p.label"), concat([lit("1"), func("min", c("r.node"))]))
         return [
@@ -1912,9 +2115,35 @@ class Resolution:
 
     # -- after the labels settle -----------------------------------------------------------------
 
-    def _conflicts(self, a: exp.Expr, b: exp.Expr) -> exp.Expr:
-        """REQ-2373: whether rows ``a`` and ``b`` (row key columns) conflict: of one domain,
-        holding values of one identifier kind and sharing none of them."""
+    def _unconflicted(self, listed: exp.Query, table: str, row: str) -> exp.Expr:
+        """``NOT EXISTS`` a row of stage table ``table`` with candidate ``c``'s hub row (``row``:
+        the column naming it) that conflicts with the candidate's row (REQ-2373): of one domain,
+        holding values of one identifier kind and sharing none of them. ``c`` is a row of
+        ``listed``. The conflicts are listed from the candidates and matched to ``c`` by equality:
+        each subquery names only the query right around it, for ClickHouse plans none that reaches
+        past it (NOT_FOUND_COLUMN_IN_BLOCK)."""
+        # Each candidate's identifier kinds that a row of its hub row holds too, in its domain.
+        both = query(
+            [
+                *_cs("k.row_key", f"k.{row}"),
+                _as(c("m.row_key"), "other_key"),
+                c("x.key_space"),
+            ],
+            derived(query(_cs("row_key", row), derived(listed.copy(), "e"), distinct=True), "k"),
+            joins=[
+                join(self._t(table, "m"), _by((f"m.{row}", f"k.{row}"))),
+                join(self._t("ids", "x"), _by(("x.row_key", "k.row_key"))),
+                join(
+                    self._t("ids", "y"),
+                    _by(
+                        ("y.row_key", "m.row_key"),
+                        ("y.domain_id", "x.domain_id"),
+                        ("y.key_space", "x.key_space"),
+                    ),
+                ),
+            ],
+            distinct=True,
+        )
         sharing = exists(
             query(
                 [num(1)],
@@ -1925,51 +2154,28 @@ class Resolution:
                         _by(("y2.key_space", "x2.key_space"), ("y2.norm_value", "x2.norm_value")),
                     )
                 ],
-                where=and_all(
-                    [
-                        eq(c("x2.row_key"), a.copy()),
-                        eq(c("y2.row_key"), b.copy()),
-                        eq(c("x2.key_space"), c("x.key_space")),
-                    ]
+                where=_by(
+                    ("x2.row_key", "s.row_key"),
+                    ("y2.row_key", "s.other_key"),
+                    ("x2.key_space", "s.key_space"),
                 ),
             )
         )
-        return exists(
-            query(
-                [num(1)],
-                self._t("ids", "x"),
-                joins=[
-                    join(
-                        self._t("ids", "y"),
-                        _by(("y.domain_id", "x.domain_id"), ("y.key_space", "x.key_space")),
-                    )
-                ],
-                where=and_all(
-                    [eq(c("x.row_key"), a.copy()), eq(c("y.row_key"), b.copy()), not_(sharing)]
-                ),
-            )
+        conflicts = query(
+            _cs("s.row_key", f"s.{row}"), derived(both, "s"), where=not_(sharing), distinct=True
         )
-
-    def _unconflicted(self, table: str, row: str) -> exp.Expr:
-        """``NOT EXISTS`` a row ``m`` of stage table ``table`` with candidate ``c``'s hub row
-        (``row``: the column naming it) that conflicts with the candidate's row (REQ-2373)."""
         return not_(
             exists(
                 query(
                     [num(1)],
-                    self._t(table, "m"),
-                    where=and_all(
-                        [
-                            eq(c(f"m.{row}"), c(f"c.{row}")),
-                            self._conflicts(c("c.row_key"), c("m.row_key")),
-                        ]
-                    ),
+                    derived(conflicts, "v"),
+                    where=_by(("v.row_key", "c.row_key"), (f"v.{row}", f"c.{row}")),
                 )
             )
         )
 
     def _rows(self) -> exp.Query:
-        """Each resolved row's hub key, score and match."""
+        """Each resolved row's hub row (by its identity), score and match."""
         e = self.entity
         shared = gt(c("c.n"), num(1))
         # REQ-2372: a row reached through a name scores the best name it shares.
@@ -2026,7 +2232,7 @@ class Resolution:
         minted = query(
             [
                 c("l.row_key"),
-                _as(hub_key_expr(e.name, _tail(c("l.label"))), "hub_key"),
+                _as(identity_expr(e.name, _tail(c("l.label"))), "identity"),
                 _as(cast(score, "DOUBLE PRECISION"), "score"),
                 _as(match, "match"),
                 _as(resolved, "resolved"),
@@ -2082,7 +2288,9 @@ class Resolution:
             distinct=True,
         )
         allowed = query(
-            [c("c.*")], derived(candidates, "c"), where=self._unconflicted("lab", "label")
+            [c("c.*")],
+            derived(candidates, "c"),
+            where=self._unconflicted(candidates, "lab", "label"),
         )
         ranked = query(
             [
@@ -2106,7 +2314,7 @@ class Resolution:
         linked = query(
             [
                 c("row_key"),
-                _as(hub_key_expr(e.name, _tail(c("label"))), "hub_key"),
+                _as(identity_expr(e.name, _tail(c("label"))), "identity"),
                 _as(
                     cast(case([(strong_one, num(1.0))], c("name_score")), "DOUBLE PRECISION"),
                     "score",
@@ -2161,10 +2369,128 @@ class Resolution:
                 LINK_COLUMNS,
                 "entity",
                 self.entity.name,
-                query(names(LINK_COLUMNS), self._t("placed"), where=_is("domain_id", d)),
+                self._keyed_links(d),
             )
             for d in self.domains
         ]
+
+    def _keyed_links(self, domain_id: str) -> exp.Select:
+        """The new links of domain ``domain_id``, each with its row's key in place of the locator
+        the build knows the row by (REQ-2394)."""
+        return query(
+            [
+                _as(c("k.row_key" if name == "row_key" else f"p.{name}"), name)
+                for name, _ in LINK_COLUMNS
+            ],
+            self._t("placed", "p"),
+            joins=[
+                join(
+                    derived(self._one_key_each(ROW_KEYS), "k"),
+                    _by(("k.locator", "p.row_key")),
+                    side="LEFT",
+                )
+            ],
+            where=_is("p.domain_id", domain_id),
+        )
+
+    def _held(self, kind: KeyKind) -> exp.Table:
+        """The store's table of the entity's keys of ``kind``."""
+        table = self.targets.hub_keys_table if kind is HUB_KEYS else self.targets.row_keys_table
+        return table(self.entity.name).copy()
+
+    def _one_key_each(self, kind: KeyKind) -> exp.Select:
+        """One key for each identity or locator the store holds one for, whatever wrote it twice."""
+        columns = [c(kind.of), _as(func("min", c(kind.key)), kind.key)]
+        return query(columns, self._held(kind), group=[c(kind.of)])
+
+    def _unkeyed(self, kind: KeyKind, *, linked: bool = False) -> exp.Select:
+        """What needs a key of ``kind`` the store does not hold (REQ-2394): each resolved row's hub
+        row; each source row with a value that may link it, or (``linked``) of the links written
+        aside."""
+        if kind is HUB_KEYS:
+            needing, column = self._t("idn", "i"), "i.identity"
+        else:
+            needing = self._t("placed", "i") if linked else derived(self._linkable(), "i")
+            column = "i.row_key"
+        keyed = query(
+            [num(1)], table_as(self._held(kind), "k"), where=_by((f"k.{kind.of}", column))
+        )
+        return query([_as(c(column), kind.of)], needing, where=not_(exists(keyed)), distinct=True)
+
+    def _linkable(self) -> exp.Query:
+        """The source rows with a value that may link them, known once the observations are staged:
+        an attribute's value is never a link (REQ-2281 amended 2026-12-07), and a suggested identity
+        relationship's is a candidate one, staged apart (:meth:`_suggested`)."""
+        rows: list[exp.Query] = [
+            query([c("row_key")], self._t("obs"), where=neq(c("role"), lit("attribute")))
+        ]
+        if self._suggests:
+            rows.append(query([c("row_key")], self._t(self.SUGGESTED_STAGE)))
+        return union_all(rows)
+
+    @_all_named
+    def asked(self, kind: KeyKind, *, every: bool) -> list[exp.Expr]:
+        """What the org is asked the keys of ``kind`` of, each with a number (``place``) and the
+        key the store holds for it: what the store holds none for, and with ``every`` all it holds
+        too, which may be another org's (a store copied)."""
+        wanted: exp.Query = query(
+            [c(f"w.{kind.of}"), _as(null_of("TEXT"), "held")], derived(self._unkeyed(kind), "w")
+        )
+        if every:
+            standing = query(
+                [c(f"s.{kind.of}"), _as(c(f"s.{kind.key}"), "held")],
+                derived(self._one_key_each(kind), "s"),
+            )
+            wanted = union_all([wanted, standing])
+        place = cast(row_number([], [asc(c(f"a.{kind.of}"))]), "BIGINT")
+        return [
+            create_table(self._held(kind), kind.columns),
+            create_as(
+                self._t(f"asked_{kind.name}"),
+                query([_as(place, "place"), *_cs(f"a.{kind.of}", "a.held")], derived(wanted, "a")),
+            ),
+            create_table(self._t(f"given_{kind.name}"), GIVEN_COLUMNS),
+        ]
+
+    def asking(self, kind: KeyKind) -> exp.Select:
+        """The rows of :meth:`asked`: the number, the identity or locator, and the key held."""
+        return query(_cs("place", kind.of, "held"), self._t(f"asked_{kind.name}"))
+
+    def given_table(self, kind: KeyKind) -> exp.Table:
+        """Where the answers are written, each by its number (:data:`GIVEN_COLUMNS`)."""
+        return self._t(f"given_{kind.name}")
+
+    def given(self, kind: KeyKind, *, replaces: bool) -> list[exp.Expr]:
+        """The keys given (:meth:`given_table`) added to the store's, each against what it was
+        asked for, in place of those the store held for them where one ``replaces`` another."""
+        held = self._held(kind)
+        answered = join(self._t(f"given_{kind.name}", "g"), _by(("g.place", "a.place")))
+        asked = self._t(f"asked_{kind.name}", "a")
+        out: list[exp.Expr] = []
+        if replaces:
+            moved = query([c(f"a.{kind.of}")], asked.copy(), joins=[answered.copy()])
+            out.append(delete(held.copy(), in_query(col(kind.of), moved)))
+        rows = query(_cs(f"a.{kind.of}", "g.given"), asked, joins=[answered])
+        out.append(insert(held, kind.columns, rows))
+        return out
+
+    def keyless(self, kind: KeyKind) -> exp.Select:
+        """How many rows still need a key of ``kind`` once they are given: any would be left out of
+        the hub, or linked under none (REQ-2394). A resolved row is counted by what the hub rows
+        were staged from (stage table ``row``)."""
+        if kind is ROW_KEYS:
+            return query([count()], derived(self._unkeyed(kind, linked=True), "u"))
+        staged = query([num(1)], self._t("row", "r"), where=_by(("r.row_key", "i.row_key")))
+        return query([count()], self._t("idn", "i"), where=not_(exists(staged)))
+
+    def replaced_hub_keys(self) -> exp.Select:
+        """The hub keys the store held for identities the org has others for (:meth:`given`)."""
+        return query(
+            [_as(c("a.held"), "hub_key")],
+            self._t(f"asked_{HUB_KEYS.name}", "a"),
+            joins=[join(self._t(f"given_{HUB_KEYS.name}", "g"), _by(("g.place", "a.place")))],
+            where=is_not_null(c("a.held")),
+        )
 
     def cleared(self) -> list[exp.Expr]:
         """The stage tables dropped, once the links are in place."""
@@ -2184,19 +2510,33 @@ class Resolution:
         ]
 
     @_all_named
+    def identified(self) -> list[exp.Expr]:
+        """The statements after the last round: the labels settled, and each resolved row with the
+        identity of its hub row. Each is given a key (:meth:`asked`) before :meth:`aside`."""
+        # The second pass's last rung settles here (:meth:`next_stage`).
+        return [
+            *self._settle(),
+            *self._final_labels(),
+            create_as(self._t("idn"), self._rows()),
+        ]
+
+    @_all_named
     def aside(self) -> list[exp.Expr]:
-        """The statements after the labels settle that write no row a reader is served: the links,
-        the hub rows and the blocks staged, then the entity's new links written aside -- each
+        """The statements after every hub row has its key (:meth:`identified`) that write no row a
+        reader is served: the links, the hub rows and the blocks staged, then the entity's new links written aside -- each
         row's own, the candidates of names too common to merge and of suggested identity
         relationships, then (for a closed entity) the unmatched rows and (with a threshold) the
         fuzzy candidates."""
         e = self.entity
-        # The second pass's last rung settles here (:meth:`next_stage`).
-        out: list[exp.Expr] = [
-            *self._settle(),
-            *self._final_labels(),
-            create_as(self._t("row"), self._rows()),
-        ]
+        keyed = query(
+            _cs("i.row_key", "k.hub_key", "i.score", "i.match")
+            + _cs("i.resolved", "i.rung", "i.rung_key_space"),
+            self._t("idn", "i"),
+            joins=[
+                join(derived(self._one_key_each(HUB_KEYS), "k"), _by(("k.identity", "i.identity")))
+            ],
+        )
+        out: list[exp.Expr] = [create_as(self._t("row"), keyed)]
         # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a locator source's row is
         # linked by its foreign identifier, the one value it observes (billing's customer_id).
         located = [
@@ -2551,7 +2891,7 @@ class Resolution:
             ],
             where=and_all([_is("l.role", "name"), not_(c("l.resolved"))]),
         )
-        where = [self._unconflicted("link", "hub_key"), *_not_withheld(self.exclusions)]
+        where = [self._unconflicted(scored, "link", "hub_key"), *_not_withheld(self.exclusions)]
         return self._aside(scored, distinct=True, where=where)
 
     def _suggested(self) -> exp.Expr:
@@ -2630,7 +2970,7 @@ class Resolution:
             ),
             group=[*(g.copy() for g in carried), c("s.score")],
         )
-        where = [self._unconflicted("link", "hub_key"), *_not_withheld(self.exclusions)]
+        where = [self._unconflicted(scored, "link", "hub_key"), *_not_withheld(self.exclusions)]
         return self._aside(scored, where=where)
 
     def _in_service(self) -> exp.Select:
@@ -2756,7 +3096,7 @@ class Resolution:
         where = [
             gte(c("sim"), num(float(e.fuzzy_threshold))),
             lt(c("sim"), num(1)),
-            self._unconflicted("link", "hub_key"),
+            self._unconflicted(scored, "link", "hub_key"),
             *_not_withheld(self.exclusions),
         ]
         return self._aside(scored, distinct=True, where=where)
@@ -2782,7 +3122,9 @@ class Resolution:
                 # display_source names; what it is matched as is the stage's alone.
                 _as(c("own_norm"), "norm_name"),
                 _as(c("norm_value"), "match_name"),
-                _as(reason, "display_reason"),
+                # Cast: a case of literals is never NULL to ClickHouse, whose left join below then
+                # reads a hub row of no name as an empty reason.
+                _as(cast(reason, "TEXT"), "display_reason"),
                 _as(row_number([c("hub_key")], [*_canon_first(), *_ranking(e.survivorship)]), "rn"),
             ],
             self._t("link"),
@@ -2812,27 +3154,22 @@ class Resolution:
         hub = self.targets.hub_table(e.name)
         ts = cast(lit(self.now), "TIMESTAMP")
 
-        def staged() -> exp.Select:
-            return query([c("hub_key")], self._t("hub"))
+        def unheld_by(table: exp.Table) -> exp.Not:
+            """No row of ``table`` has the hub row's key. NOT EXISTS, never NOT IN, which
+            PostgreSQL reads once per hub row where the keys outgrow its memory for hashing."""
+            same = eq(c("k.hub_key"), col_of(hub, "hub_key"))
+            return not_(exists(query([num(1)], table_as(table, "k"), where=same)))
 
         shown = ("display_name", "display_source", "display_reason", "norm_name")
         sets: list[tuple[str, exp.Expr]] = [
             ("last_seen", ts),
             ("retired", boolean(False)),
-            *(
-                (
-                    name,
-                    exp.Subquery(
-                        this=query(
-                            [c(f"s.{name}")],
-                            self._t("hub", "s"),
-                            where=eq(c("s.hub_key"), col_of(hub, "hub_key")),
-                        )
-                    ),
-                )
-                for name in shown
-            ),
+            *((name, c(f"s.{name}")) for name in shown),
         ]
+        # One joined update: each staged row brought to its hub row by the join, never by a
+        # subquery a hub row, which PostgreSQL runs once per hub row over the whole stage.
+        restaged = update(hub.copy(), sets, eq(c("s.hub_key"), col_of(hub, "hub_key")))
+        restaged.set("from_", exp.From(this=self._t("hub", "s")))
         added = query(
             [
                 *_cs(*(f"s.{name}" for name in ("hub_key", *shown))),
@@ -2850,14 +3187,17 @@ class Resolution:
         flag: exp.Expr = in_list(col("hub_key"), whole) if whole else boolean(False)
         return [
             create_table(hub.copy(), HUB_COLUMNS),
-            update(hub.copy(), sets, in_query(col("hub_key"), staged())),
+            # REQ-2394: a row under a key no identity holds is of no build that keys hub rows as
+            # this one does: a derived row, replaced, never served under that key again.
+            delete(hub.copy(), unheld_by(self._held(HUB_KEYS))),
+            restaged,
             update(
                 hub.copy(),
                 [("retired", boolean(True))],
                 and_all(
                     [
                         eq(col("retired"), boolean(False)),
-                        not_(in_query(col("hub_key"), staged())),
+                        unheld_by(self._t("hub")),
                     ]
                 ),
             ),

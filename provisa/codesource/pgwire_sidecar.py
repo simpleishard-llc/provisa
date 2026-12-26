@@ -25,8 +25,9 @@ as the worker gives them, no more than the call's ``window`` ahead of the sideca
 same call, on the same worker, as every other read of the source.
 
 LIFECYCLE. :func:`ensure_sidecar` starts a source's sidecar once (again after it has ended, or when
-the source's code has changed) and returns where it listens; :func:`stop_sidecar` stops it, which
-``source.forget`` does when the source is edited, switched to built, or deleted -- that org's alone:
+the source's code, or what the code reads with, has changed) and returns where it listens;
+:func:`stop_sidecar` stops it, which ``source.forget`` does when the source is edited, switched to
+built, or deleted -- that org's alone:
 another org's source of the same id is another source, its sidecar left to its readers;
 :func:`stop_all_sidecars` stops every one at shutdown. A built source has no sidecar: its host is
 its PostgreSQL face.
@@ -35,8 +36,9 @@ THE ENGINES. Each federation engine attaches a dev-mode source's sidecar as a Po
 (provisa/federation/codehost_connectors.py), which starts it through :func:`ensure_sidecar` --
 registered there at import, since that module keeps out of this one's imports. An engine keeps
 what it read of a catalog (its tables, their columns) while the catalog stands, so when a sidecar
-stops for good -- its source forgotten (:func:`stop_sidecar`), or its code changed, which keeps
-its port (:func:`retire_changed`, the schema build's) -- each engine's catalog of it is dropped
+stops for good -- its source forgotten (:func:`stop_sidecar`), or its code or the credential the
+code reads with changed, which keeps its port (:func:`retire_changed`, the schema build's) --
+each engine's catalog of it is dropped
 through the listeners given to :func:`on_stop`, and the next attach reads the new code's catalog.
 The catalogs go first, then the sidecar: an engine drops one once the statements reading it have
 ended, so no statement loses its connection to a sidecar stopped under it.
@@ -50,7 +52,8 @@ start, and the sidecar asks for them again before each statement it answers, as 
 (:class:`_Bridge`), as Provisa gives a built host's with every call.
 
 THE FETCH CACHE. An attached OpenAPI or remote GraphQL read's answer is kept for its table's
-``cache_ttl``, keyed by the source and the pushed request, and a call within the TTL is answered
+``cache_ttl``, keyed by the source, its code, its credential and the pushed request, and a call
+within the TTL is answered
 from it with no call to the code (REQ-2267, amended 2026-12-07; codesource/fetch_cache.py).
 """
 
@@ -312,6 +315,7 @@ class Sidecar:
         source_id: str,
         source_type: str,
         content_hash: str,
+        reads_with: str,
         names: dict,
         worker: Callable[[], Worker],
         ports: PortPair,
@@ -320,7 +324,8 @@ class Sidecar:
     ) -> None:
         self.source_id = source_id
         self.content_hash = content_hash
-        self._fetches = FetchCache(org_id, source_id, source_type, content_hash)
+        self.reads_with = reads_with
+        self._fetches = FetchCache(org_id, source_id, source_type, content_hash, reads_with)
         self._names = names
         self._worker = worker
         self._ports = ports
@@ -343,6 +348,10 @@ class Sidecar:
         return Endpoint(
             self._ports.pgwire_host, self._ports.pgwire_port, engine_visible_host(self._ports)
         )
+
+    def serves(self, prepared: Prepared) -> bool:
+        """Whether it serves ``prepared``: its code, reading with what that code reads with now."""
+        return (self.content_hash, self.reads_with) == (prepared.content_hash, prepared.reads_with)
 
     def command(self, connections: str) -> list[str]:
         return [
@@ -567,7 +576,8 @@ def _spill_dir(org_id: str, source_id: str) -> Path:
 
 def ensure_sidecar(prepared: Prepared, source_type: str) -> Endpoint:
     """The dev-mode source's sidecar (a ``source_type`` source), started once -- again when it has ended or the source's code
-    has changed -- and listening; where it listens. A built source is refused: its host is its
+    or credential has changed -- and listening; where it listens. A built source is refused: its
+    host is its
     PostgreSQL face."""
     if prepared.remote is not None:
         raise ValueError(
@@ -576,7 +586,7 @@ def ensure_sidecar(prepared: Prepared, source_type: str) -> Endpoint:
     key = (prepared.org_id, prepared.source_id)
     with _lock:
         held = _sidecars.get(key)
-        if held is not None and held.alive() and held.content_hash == prepared.content_hash:
+        if held is not None and held.alive() and held.serves(prepared):
             return held.endpoint
         if held is not None:
             held.stop()
@@ -590,6 +600,7 @@ def ensure_sidecar(prepared: Prepared, source_type: str) -> Endpoint:
             source_id=prepared.source_id,
             source_type=source_type,
             content_hash=prepared.content_hash,
+            reads_with=prepared.reads_with,
             names=name_tables(prepared.manifest),
             worker=prepared.worker,
             ports=ports,
@@ -632,13 +643,13 @@ def on_stop(key: str, listener: Callable[[str, str], None]) -> None:
         _listeners[key] = listener
 
 
-def _let_go(key: tuple[str, str], other_than: str | None) -> bool:
-    """Stop the sidecar under ``key`` for good, unless it serves the code ``other_than`` (its
-    content hash); whether one was stopped. The engines' catalogs of it go first
+def _let_go(key: tuple[str, str], other_than: Prepared | None) -> bool:
+    """Stop the sidecar under ``key`` for good, unless it serves ``other_than``
+    (:meth:`Sidecar.serves`); whether one was stopped. The engines' catalogs of it go first
     (:func:`_stopped`), so it ends with no statement reading through it."""
     with _lock:
         held = _sidecars.get(key)
-        if held is None or held.content_hash == other_than:
+        if held is None or (other_than is not None and held.serves(other_than)):
             return False
         del _sidecars[key]
         _ending[key] = held
@@ -663,11 +674,12 @@ def _stopped(keys: list[tuple[str, str]]) -> None:
 
 
 def retire_changed(prepared: Prepared) -> bool:
-    """Stop the source's sidecar when it serves other code than ``prepared``'s, and tell the
-    listeners (the engines' catalogs of it go): the schema build, before it names the new code to
+    """Stop the source's sidecar when it serves other code than ``prepared``'s, or reads with
+    another credential, and tell the listeners (the engines' catalogs of it go): the schema build,
+    before it names the new code to
     the engines. Whether one was stopped. The next :func:`ensure_sidecar` starts the new code's on
     the same port."""
-    return _let_go((prepared.org_id, prepared.source_id), prepared.content_hash)
+    return _let_go((prepared.org_id, prepared.source_id), prepared)
 
 
 def stop_sidecar(org_id: str, source_id: str) -> None:

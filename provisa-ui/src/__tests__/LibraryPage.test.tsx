@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
   fetchLibrary: vi.fn(),
   fetchLibraryDocument: vi.fn(),
   fetchCitedBy: vi.fn(),
+  fetchDocumentTerms: vi.fn(),
   retryLibraryDocument: vi.fn(),
   addLibraryDocument: vi.fn(),
   setLibraryDomains: vi.fn(),
@@ -112,6 +113,17 @@ beforeEach(() => {
   rights.canEdit = true;
   api.fetchWritableDomains.mockResolvedValue({ domains: ["sales", "finance"], whole_org: true });
   api.fetchCitedBy.mockResolvedValue({ terms: [], drifted: 0, tags: [], tag_assignments: [] });
+  api.fetchDocumentTerms.mockResolvedValue({
+    state: "done",
+    reason: null,
+    step: null,
+    batch: null,
+    batches: null,
+    scan_id: null,
+    found: 0,
+    waiting: 0,
+    terms: [],
+  });
   api.fetchLibrary.mockResolvedValue([URL_DOC, PROPOSED]);
   api.fetchCollections.mockResolvedValue({ collections: [], defaults: DEFAULTS });
   api.fetchLibraryDocument.mockImplementation(async (id: number) => ({
@@ -490,12 +502,15 @@ describe("LibraryPage", () => {
   });
 
   it("says why a ready document's terms were not looked for", async () => {
-    const noted = { ...URL_DOC, terms_note: "no model is named for term finding" };
-    api.fetchLibrary.mockResolvedValue([noted]);
+    api.fetchDocumentTerms.mockResolvedValue({
+      ...(await api.fetchDocumentTerms()),
+      state: "not_run",
+      reason: "no model is named for term finding",
+    });
     render(<LibraryPage />);
     fireEvent.click(await screen.findByTestId("reflib-row-3"));
-    expect(await screen.findByTestId("reflib-read-3")).toHaveTextContent(
-      "no model is named for term finding",
+    expect(await screen.findByTestId("reflib-terms")).toHaveTextContent(
+      "Terms not looked for: no model is named for term finding",
     );
   });
 

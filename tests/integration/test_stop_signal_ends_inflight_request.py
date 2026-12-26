@@ -33,6 +33,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from tests.launched_server import launch_server
 from tests.python_listener import listener_env
 
 pytestmark = [
@@ -58,7 +59,7 @@ class _Worker:
         env.update(listener_env(listener))
         if not stop_expiry:
             env["PROVISA_TEST_NO_STOP_EXPIRY"] = "1"
-        self.proc = subprocess.Popen(
+        self.proc = launch_server(
             [
                 sys.executable,
                 "-m",

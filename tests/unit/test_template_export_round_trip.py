@@ -22,6 +22,7 @@ is an import over a template already there."""
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import duckdb
@@ -256,3 +257,125 @@ def test_pg_dump_output_runs_inside_one_transaction():
         "SELECT pg_catalog.set_config('search_path', '', true);\n"
         "CREATE TABLE x.y (a int);\n"
     )
+
+
+async def _record_view(tenant: Database, **record) -> None:
+    """The template's record of order_margins as ``record`` alone; none of it when empty."""
+    schema = org_schema(ORG)
+    builds = org_metadata.tables["mv_build_state"].to_metadata(type(org_metadata)(), schema=schema)
+    async with tenant.acquire() as conn:
+        await conn.execute_core(builds.delete())
+        if not record:
+            return
+        await conn.execute_core(
+            insert(builds).values(mv_id="view-views.view_order_margins", region="default", **record)
+        )
+
+
+_UNCONFIRMED = "SourcesUnconfirmed: the server cannot confirm its sources"
+_HELD_UNTIL = datetime.now(UTC) + timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("record", "why"),
+    [
+        ({"status": "stale", "last_error": _UNCONFIRMED}, _UNCONFIRMED),
+        ({"status": "refreshing", "lease_until": _HELD_UNTIL}, "being refreshed"),
+        ({"status": "refreshing", "lease_until": None}, "its refresh ended unfinished"),
+    ],
+    ids=["failed", "under-way", "abandoned"],
+)
+def test_a_template_holding_a_view_not_refreshed_is_not_exported(
+    control_plane, tmp_path, record, why
+):
+    """The 521 demo image carried the provisioning demo's template with a view whose last refresh
+    had failed, and every sandbox of it on the cloud was refused that view (2026-12-24)."""
+    platform, tenant = _planes(control_plane)
+    folder = tmp_path / "built" / ORG
+    _run(_prepared(platform, tenant, folder))
+    _run(_record_view(tenant, **record))
+    out = tmp_path / "export" / "tiny"
+    with pytest.raises(TemplateExportError) as refused:
+        _run(export_template(platform, tenant, ORG, folder, out))
+    assert ORG in str(refused.value)
+    assert "view-views.view_order_margins" in str(refused.value) and why in str(refused.value)
+    assert not out.exists()
+
+    _run(_record_view(tenant, status="fresh"))  # refreshed since
+    _run(export_template(platform, tenant, ORG, folder, out))
+
+
+@pytest.fixture
+def staged(control_plane, tmp_path, monkeypatch):
+    """Template ORG prepared, as the build's own steps find it: its tier's data directory, the
+    control plane's URL, and a configuration keeping order_margins as a bitemporal view."""
+    from provisa.api import demo_replicas, demo_templates
+    from provisa.core.demo_image import StagedDemos
+
+    platform, tenant = _planes(control_plane)
+    data = tmp_path / "data"
+    _run(_prepared(platform, tenant, data / "orgs" / ORG))
+    (data / "demo-bundles" / "tiny" / "1-abc").mkdir(parents=True)
+    StagedDemos("c" * 40, {"tiny": "1-abc"}).write(data / "demo-bundles")
+    engine = control_plane.engine()
+    monkeypatch.setattr("provisa.core.database.create_engine_from_url", lambda _url: engine)
+    monkeypatch.setattr(demo_templates, "portable_seed", lambda _org, _directory: object())
+    monkeypatch.setattr(
+        demo_replicas,
+        "bitemporal_view_builds",
+        lambda _config: {"view-views.view_order_margins": "mv_views__view_order_margins"},
+    )
+    return tenant, data
+
+
+@pytest.mark.parametrize(
+    "left",
+    [
+        {"status": "stale", "last_error": _UNCONFIRMED},
+        {"status": "stale"},  # its row seeded, and no build of it ended
+        None,
+    ],
+    ids=["failed", "never-built", "no-record"],
+)
+def test_the_preparation_waits_for_a_views_refresh_before_it_stops_the_tier(staged, left):
+    """A log its bundle carries, no build of it recorded, is refused in every sandbox as one whose
+    record names no definition is; the stopping tier starts no refresh of it."""
+    from provisa.api import demo_template_prepare as prepare
+
+    tenant, data = staged
+
+    async def _leave() -> None:
+        await _record_view(tenant, **(left or {}))
+
+    _run(_leave())
+    waits = []
+
+    async def refreshed(seconds: float) -> None:
+        waits.append(seconds)
+        await _record_view(tenant, status="fresh")
+
+    _run(prepare.settle_views("url", ["tiny"], data, 60, sleep=refreshed))
+    assert len(waits) == 1
+
+    _run(_leave())
+    now = [0.0]
+
+    async def never(seconds: float) -> None:
+        now[0] += seconds
+
+    with pytest.raises(prepare.PrepareError, match="tiny: view-views.view_order_margins"):
+        _run(prepare.settle_views("url", ["tiny"], data, 60, clock=lambda: now[0], sleep=never))
+    # And should the tier have stopped so, its template is not exported.
+    out = data.parent / "out"
+    with pytest.raises(prepare.PrepareError, match="tiny: .*view-views.view_order_margins"):
+        _run(prepare.export_all("url", ["tiny"], data, out))
+    assert not (out / "tiny").exists()
+
+
+def test_a_view_a_later_refresh_left_as_built_is_settled(staged):
+    """Its record names the finished build its rows are of, and says no refresh failed."""
+    from provisa.api import demo_template_prepare as prepare
+
+    tenant, data = staged
+    _run(_record_view(tenant, status="stale", materialized_definition_version="sha256:d"))
+    _run(prepare.settle_views("url", ["tiny"], data, 0))

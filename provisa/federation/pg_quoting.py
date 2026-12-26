@@ -114,6 +114,16 @@ def server_fetch_size_ddl(server: str, rows: int, held: bool) -> str:
     return f"ALTER SERVER {pg_ident(server)} OPTIONS (ADD fetch_size {pg_lit(str(rows))})"
 
 
+def server_analyze_sampling_ddl(server: str, sampling: str, held: bool) -> str:
+    """``ALTER SERVER "server" OPTIONS (ADD|SET analyze_sampling '<sampling>')`` (REQ-2488): SET
+    when the server ``held`` the option already, ADD when it did not."""
+    if held:
+        # REQ-913: writer, SQLGlot reads ALTER SERVER only as a command; name and value quoted here.
+        return f"ALTER SERVER {pg_ident(server)} OPTIONS (SET analyze_sampling {pg_lit(sampling)})"
+    # REQ-913: writer, SQLGlot reads ALTER SERVER only as a command; name and value quoted here.
+    return f"ALTER SERVER {pg_ident(server)} OPTIONS (ADD analyze_sampling {pg_lit(sampling)})"
+
+
 def drop_server_ddl(server: str) -> str:
     """``DROP SERVER IF EXISTS "server" CASCADE``: with it go its foreign tables and the live
     views over them."""

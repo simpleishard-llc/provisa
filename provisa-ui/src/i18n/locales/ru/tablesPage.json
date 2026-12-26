@@ -96,13 +96,14 @@
     "withdrawnTitle": "Выведена из эксплуатации: ни одна роль не читает её, пока её не вернут",
     "sourceWithdrawnTitle": "Её источник {{source}} отозван: ни одна роль не читает её, пока источник не вернут",
     "suggestProduct": "Предложить продукт",
-    "tagFilter": "Производный тег",
+    "tagFilter": "Тег",
     "tagName": {
       "fact": "факт",
       "dimension": "измерение",
       "data_quality": "качество данных",
       "entity_links": "связи сущностей",
       "library": "библиотека",
+      "parameterized": "с параметрами",
       "not_generated": "Не созданные Provisa"
     },
     "generatedTitle": {

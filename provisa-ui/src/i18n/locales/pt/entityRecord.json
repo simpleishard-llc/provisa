@@ -35,7 +35,7 @@
     "match": "{{rule}}, pontuação {{score}}",
     "stewardsAlias": "“{{alias}}” é um alias de “{{canonical}}” definido por um steward",
     "alias": "“{{alias}}” é um alias de “{{canonical}}”",
-    "reference": "Id mestre {{golden}}, sistema {{system}}, chave {{key}} em",
+    "reference": "ID mestre {{master}}, chaves {{keys}} em",
     "lineage": "Linhagem",
     "columnLineage": "Linhagem de colunas de {{view}}:",
     "related": "Registros relacionados",
@@ -50,6 +50,10 @@
     "no": "Não",
     "records": "Registros",
     "sourceRows": "Linhas de origem",
-    "needReview": "Aliases a revisar"
+    "needReview": "Aliases a revisar",
+    "keptValue": "Valor",
+    "source": "Origem",
+    "whyKept": "Motivo da manutenção",
+    "valuesOf": "Valores de {{table}}, {{key}}"
   }
 }

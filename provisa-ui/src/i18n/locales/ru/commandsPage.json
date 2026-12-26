@@ -73,6 +73,7 @@
     "editGrantAria": "Изменить роли, которым назначена {{name}}",
     "grantDefault": "Роли по умолчанию: {{roles}}",
     "useDefaultGrant": "Использовать роли по умолчанию",
-    "grantResetMessage": "«{{name}}» назначена ролям по умолчанию"
+    "grantResetMessage": "«{{name}}» назначена ролям по умолчанию",
+    "typeAgent": "Агент"
   }
 }

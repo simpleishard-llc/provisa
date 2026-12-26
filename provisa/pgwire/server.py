@@ -70,6 +70,7 @@ from provisa.core import request_deadline
 from provisa.core.egress import CountingWriter
 from provisa.core.environments import PROD
 from provisa.core.pg_error import (
+    END,
     MARK,
     PostgresError,
     driver_sqlstate,
@@ -479,14 +480,16 @@ _CANNOT_CONNECT_NOW = "57P03"
 
 
 class _ResultEnded(Exception):
-    """A portal or cursor whose rows were read as roles the connection no longer acts as
-    (REQ-2404): it is told so, and never starts again from its first row."""
+    """A portal or cursor whose rows were read as roles the connection no longer acts as, or under
+    entitlement lists or attributes that are others now (REQ-2404, REQ-2219, REQ-1382): it is told
+    so, and never starts again from its first row."""
 
     sqlstate = "55000"  # object_not_in_prerequisite_state
 
     def __init__(self, kind: str, name: str) -> None:
         super().__init__(
-            f'{kind} "{name}" ended when the roles this connection acts as changed; '
+            f'{kind} "{name}" ended when the roles, lists or attributes this connection acts under '
+            "changed; "
             "run its statement again"
         )
 
@@ -2206,7 +2209,7 @@ class _SessionReads:  # REQ-2167
     def _cursor(self, name: str) -> "_CursorState":
         found = self._session.cursors.get(name)
         if found is None:
-            raise ValueError(f'{MARK} 34000: cursor "{name}" does not exist')
+            raise ValueError(f'{MARK} 34000: cursor "{name}" does not exist{END}')
         return found
 
     def cursor_rows(self, name: str, count: int) -> tuple[list[xml_mapping.Column], list[Any]]:
@@ -2291,9 +2294,13 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         self.held_roles: tuple[str, ...] = ()
         # REQ-1862: named SQL cursors DECLAREd on this connection, keyed by normalized name.
         self.cursors: dict[str, _CursorState] = {}
+        # REQ-2219: the lists and attributes its person acted under at its last admitted message.
+        from provisa.auth.standing import ReachInForce
+
+        self.reach = ReachInForce()
         # REQ-2404: the portals bound, described or fetched from in the protocol cycle in flight,
         # whose rows are that one request's; and the portals and cursors whose result ended when
-        # the roles acted as changed, until their name is bound, declared or closed again.
+        # the roles or reach acted under changed, until their name is bound, declared or closed again.
         self.cycle_portals: set[str] = set()
         self.ended_portals: set[str] = set()
         self.ended_cursors: set[str] = set()
@@ -3504,6 +3511,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         try:
             if not session.standing.holds():
                 self._sign_in_again(ctx, session)
+            self._hold_to_reach(ctx, session)
             self._admit_in_env(session)
         except (Unconfirmed, TimeoutError) as exc:
             # REQ-1905: a control plane slower than the request's timeout refuses it as one that
@@ -3519,6 +3527,33 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             self._send_pg_error("FATAL", exc.sqlstate, str(exc))
             raise _SignedOut from exc
         return True
+
+    def _hold_to_reach(self, ctx: BVContext, session: "ProvisaSession") -> None:
+        """Let go of what the session holds open once a list its person acts under, or an attribute
+        of theirs, is another (REQ-2219, REQ-1382): it was read under the one before."""
+        from provisa.core.request_context import serving
+
+        served = session.serving()
+        if served is None or session.acting is None or session.identity is None:
+            return  # not signed in yet, or a minted call's: no person's lists are read for it
+        _role, members, qualifiers = session.acting
+        with serving(*served):
+            moved = session.reach.moved(
+                self._app_state(), session.identity, (*members, *qualifiers)
+            )
+        if moved:
+            self._let_go(ctx, session)
+
+    @staticmethod
+    def _let_go(ctx: BVContext, session: "ProvisaSession") -> None:
+        """End what the session described and opened: a portal or cursor with rows still to send
+        is refused by name from now on (:class:`_ResultEnded`)."""
+        session.ended_portals.update(ctx.result_cache)
+        session.ended_cursors.update(session.cursors)
+        ctx.release_results()
+        for cursor in session.cursors.values():
+            cursor.query_result.close()
+        session.cursors.clear()
 
     def _admit_in_env(self, session: "ProvisaSession") -> None:
         """Admit the statement in the environment the session is served by, as HTTP admits a
@@ -3571,12 +3606,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             raise standing.SignInEnded from gone
         session.held_roles = tuple(now.sign_in.may_name)
         if acting != session.acting:
-            session.ended_portals.update(ctx.result_cache)
-            session.ended_cursors.update(session.cursors)
-            ctx.release_results()
-            for cursor in session.cursors.values():
-                cursor.query_result.close()
-            session.cursors.clear()
+            self._let_go(ctx, session)
             session.act_as(*acting)
         session.identity = now.identity
         session.standing = now.standing
@@ -4073,6 +4103,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         assert auth_config is not None  # not trust mode ⇒ a provider is configured
         provider = auth_config["provider"]
 
+        from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable, OwnerListsUnread
         from provisa.auth.throttle import LockedOut
 
         try:
@@ -4093,6 +4124,12 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             # REQ-1393: a distinct answer from a wrong password. 28000 is invalid_authorization_
             # specification — the attempt was refused before the credential was examined at all.
             self._send_pg_error("FATAL", "28000", str(locked))
+            return
+        except OwnerListsUnread as unread:  # REQ-1263
+            self._send_pg_error("FATAL", "28000", str(unread))
+            return
+        except DirectoryUnreachable:
+            self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, DIRECTORY_NOT_ASKED)  # REQ-2440
             return
         if identity is None:
             self._send_pg_error(
@@ -4643,6 +4680,8 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         """DECLARE name [...] CURSOR [...] FOR <select> — runs the SELECT through the normal
         governed pipeline (``ctx.execute_sql``, same as any SELECT), and stores its lazy row
         generator on the session for FETCH/MOVE/CLOSE to consume."""
+        from provisa.compiler.definitions import definition_refusal
+
         # REQ-913: client-utility -- a cursor command (DECLARE, FETCH, MOVE, CLOSE) read once as text
         m = _DECLARE_CURSOR_RE.match(stmt)
         assert m is not None  # caller only dispatches here on a match
@@ -4684,7 +4723,11 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             self._send_pg_error("ERROR", "42501", str(exc))
             ctx.mark_error()
         except Exception as exc:
-            self._send_pg_error("ERROR", "42601", str(exc))
+            refusal = definition_refusal(exc)
+            if refusal is not None:
+                self._send_pg_error("ERROR", "0A000", str(refusal))
+            else:
+                self._send_pg_error("ERROR", "42601", str(exc))
             ctx.mark_error()
 
     def _handle_fetch_move(self, ctx: BVContext, stmt: str) -> None:  # REQ-1862

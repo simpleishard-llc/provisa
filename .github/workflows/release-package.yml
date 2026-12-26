@@ -17,7 +17,8 @@
 #      or removed stops it as well (--written).
 #   4. The notes -- the UI's releaseNotes.json, docs/releases/<version>.md, mkdocs.yml and
 #      CHANGELOG.md -- are committed and pushed to the release branch. Nothing else may have changed.
-#   5. build-dmg.yml is started on the branch with publish=false.
+#   5. build-dmg.yml and build-pg-extensions.yml are started on the branch with publish=false: the
+#      whole release build and the pg-ext wheels, whose packages the cut publishes.
 #
 # A leg that failed for a reason needing no commit is built again alone on the same commit
 # (build-dmg.yml, legs): packaging again would build every leg of a new commit.
@@ -93,7 +94,10 @@ jobs:
           git push origin "HEAD:refs/heads/release/$VERSION"
 
       # A push by this workflow's token starts nothing.
-      - name: Start the dry run on the notes commit
+      - name: Start the dry runs on the notes commit
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run build-dmg.yml --ref "release/$VERSION" -f version="$VERSION" -f publish=false
+        run: |
+          set -euo pipefail
+          gh workflow run build-dmg.yml --ref "release/$VERSION" -f version="$VERSION" -f publish=false
+          gh workflow run build-pg-extensions.yml --ref "release/$VERSION" -f publish=false

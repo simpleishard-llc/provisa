@@ -1,9 +1,10 @@
 // REQ-2404: the HTTP GraphQL adapter (docs/arch/compiled-operations.md, sections 7 and 8).
 //
-// What does not depend on GraphQL, SQL or HTTP is one core (core/), which each front uses: GraphQL
-// over HTTP (answer.rs) is the first, SQL over HTTP (sql.rs) the second.
+// What does not depend on GraphQL, SQL, Cypher or HTTP is one core (core/), which each front uses:
+// GraphQL over HTTP (answer.rs) is the first, SQL over HTTP (sql.rs) the second, and Cypher over
+// HTTP the third: SQL's, with a document and an encoder of its own (json_encoder's graph.rs).
 //
-// It answers a `POST /data/graphql` or `POST /data/sql` whose plan is kept, on the listener's thread, without the GIL:
+// It answers a `POST` to `/data/graphql`, `/data/sql` or `/data/cypher` whose plan is kept, on the listener's thread, without the GIL:
 // the principal (ops_token), the plan (ops_plans), each root field's values (ops_bind), its
 // statement (ops_pgexec), its rows as JSON (json_encoder) and its audit records (ops_audit). A read
 // that opted into the response cache is answered by the answer kept there (ops_redis). It
@@ -34,13 +35,15 @@ mod stats;
 mod written;
 // Python's own path counts in it too, wherever it runs.
 pub mod rate;
+// Python keeps it wherever it runs.
+pub mod sessions;
 
 #[cfg(unix)]
 pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use crate::core::{
     param, Cancel, CellEncoder, CellWriting, Client, Connection, Connections, Encoder, Fault, FileRead, Judges, Part, Pending, Recorder, Replica, Run, Said, Started, Statements,
-    Thrown, Unwritten, Writing,
+    Teller, Thrown, Untold, Unwritten, Why, Writing,
 };
 #[cfg(unix)]
 pub use front::{

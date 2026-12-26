@@ -19,12 +19,16 @@ import asyncio
 import logging
 import random
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from provisa.executor.pool import SourceHandles
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
+
+if TYPE_CHECKING:
+    from provisa.compiler.sql_types import CompilationContext
 
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
@@ -128,17 +132,20 @@ async def load_direct(  # REQ-586
     table: str,
     columns: Sequence[str],
     rows: Sequence[Sequence[object]],  # object-ok: the rows' values
+    *,
+    served: CompilationContext | None = None,
 ) -> None:
-    """Write ``rows`` into a source's table in bulk through its driver (:meth:`SourceHandles.load`).
-    Never tried again: a write is sent once."""
+    """Write ``rows`` into a source's table in bulk through its driver (:meth:`SourceHandles.load`,
+    which says what ``served`` is). Never tried again: a write is sent once."""
     with _stage(_tracer, "direct.load", name="execute") as span:
         span.set_attribute("db.source_id", source_id)
+        span.set_attribute("db.system", pool.dialect_for(source_id))
         span.set_attribute("db.row_count", len(rows))
         log.info(
             "[LOAD DIRECT] source=%s | table=%s.%s | rows=%d", source_id, schema, table, len(rows)
         )
         try:
-            await pool.load(source_id, schema, table, columns, rows)
+            await pool.load(source_id, schema, table, columns, rows, served=served)
         except Exception as exc:
             span.set_attribute("error", True)
             span.set_attribute("error.message", str(exc)[:500])

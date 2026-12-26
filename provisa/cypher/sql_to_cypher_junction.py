@@ -15,6 +15,7 @@ over a junction, which is no node of the graph."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import sqlglot.expressions as exp
@@ -24,9 +25,13 @@ from provisa.cypher.sql_to_cypher_helpers import (
     CypherText,
     _resolve_label,
     cypher_expr,
+    cypher_name,
     is_true,
 )
-from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
+from provisa.compiler.sql_types import key_list
+from provisa.cypher.sql_to_cypher_joins import conjuncts as _conjuncts
+from provisa.cypher.sql_to_cypher_joins import key_equality
+from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 
 
 @dataclass
@@ -142,8 +147,6 @@ def junction_hop(
     whose condition does not keep only types the graph declares, or that is not tied to the near
     row by one of its keys, has no Cypher form (UntranslatableSubquery): a row of another type is
     no relationship, and a shorter answer is a wrong one."""
-    from provisa.compiler.sql_types import key_list
-
     type_name = junction_type_name(table, ctx, domain_to_sql_name)
     rels = junction_rels(label_map, type_name) if type_name is not None else []
     if not rels:
@@ -166,13 +169,9 @@ def junction_hop(
         own, outer = (c.this, c.expression) if _own(c.this) else (c.expression, c.this)
         if not _own(own) or outer.table != near_alias:
             continue
-        if (own.name,) == tuple(
-            first.via.source_columns
-        ) and outer.name == first.join_source_column:
+        if (own.name,) == tuple(first.via.source_reads) and outer.name == first.source_read:
             near_is_source, correlation = True, c
-        elif (own.name,) == tuple(
-            first.via.target_columns
-        ) and outer.name == first.join_target_column:
+        elif (own.name,) == tuple(first.via.target_reads) and outer.name == first.target_read:
             near_is_source, correlation = False, c
         if correlation is not None:
             break
@@ -180,7 +179,7 @@ def junction_hop(
         raise UntranslatableSubquery(f"junction {alias} tied to no key of its row")
     rest = [c for c in conjuncts if c is not correlation]
 
-    type_columns = {r.via.type_column for r in rels if r.via is not None}
+    type_columns = {r.via.type_read for r in rels if r.via is not None}
     if type_columns != {None}:
         (type_column,) = type_columns if len(type_columns) == 1 else (None,)
         if type_column is None:
@@ -213,13 +212,13 @@ def junction_hop(
     columns: dict[str, tuple[str, str]] = {}
     via = first.via
     sides = (
-        ("near", near_nm, via.source_columns, key_list(first.join_source_column)),
-        ("far", far_nm, via.target_columns, key_list(first.join_target_column)),
+        ("near", near_nm, via.source_reads, key_list(first.source_read)),
+        ("far", far_nm, via.target_reads, key_list(first.target_read)),
     )
     if not near_is_source:
         sides = (
-            ("near", near_nm, via.target_columns, key_list(first.join_target_column)),
-            ("far", far_nm, via.source_columns, key_list(first.join_source_column)),
+            ("near", near_nm, via.target_reads, key_list(first.target_read)),
+            ("far", far_nm, via.source_reads, key_list(first.source_read)),
         )
     keys: dict[str, str] = {}
     props: dict[str, dict[str, str]] = {}
@@ -231,9 +230,9 @@ def junction_hop(
             columns[junction_col] = (role, by_column.get(key, key))
             keys[role] = by_column.get(key, key)
     for prop, col in via.attributes.items():
-        columns[col] = ("rel", prop)
-    if via.type_column is not None:
-        columns[via.type_column] = ("type", "")
+        columns[via.read_as(col)] = ("rel", prop)
+    if via.type_read is not None:
+        columns[via.type_read] = ("type", "")
     return JunctionHop(
         rels=rels,
         near_is_source=near_is_source,
@@ -245,14 +244,6 @@ def junction_hop(
         rest=rest,
         props=props,
     )
-
-
-def _conjuncts(node: exp.Expression) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    if isinstance(node, exp.And):
-        return [*_conjuncts(node.this), *_conjuncts(node.expression)]
-    if isinstance(node, exp.Paren):
-        return _conjuncts(node.this)
-    return [node]
 
 
 def junction_fields(tree: exp.Select, hop_of) -> list[tuple[str, JunctionHop]] | None:
@@ -396,35 +387,48 @@ def _cypher_in(node: exp.In, render) -> str:
 
 
 def _junction_columns(
-    columns: dict[str, tuple[str, str]], type_column: str | None, type_value: str, table_alias: str
-):
-    """A transform reading a junction's columns as one relationship type's: each key column its
-    end node's key, the discriminator the type's value, every other column an attribute of r."""
+    columns: dict[str, tuple[str, str]],
+    type_column: str | None,
+    type_value: str,
+    table_alias: str,
+    bound: dict[str, tuple[str, dict[str, str]]],
+) -> Callable[[exp.Expression], str]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """What writes an expression over a junction's columns as one relationship type's Cypher: each
+    key column its end node's key, the discriminator the type's value, every other column an
+    attribute of r, and a column of a joined end (``bound``) that node's property."""
 
     def _cypher(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        if isinstance(node, exp.Column) and (not node.table or node.table == table_alias):
-            if type_column is not None and node.name == type_column:
-                return exp.Literal.string(type_value)
-            if node.name not in columns:
-                raise UntranslatableSubquery(f"junction column {node.name}")
-            variable, prop = columns[node.name]
-            return exp.column(prop, table=variable)
-        return node
+        if isinstance(node, exp.In):
+            return CypherText(this=_cypher_in(node, _read))
+        if not isinstance(node, exp.Column):
+            return node
+        if node.table and node.table != table_alias:
+            variable, props = bound.get(node.table, ("", {}))
+            if node.name not in props:
+                raise UntranslatableSubquery(f"column {node.sql()}")
+            return exp.column(props[node.name], table=variable)
+        if type_column is not None and node.name == type_column:
+            return exp.Literal.string(type_value)
+        if node.name not in columns:
+            raise UntranslatableSubquery(f"junction column {node.name}")
+        variable, prop = columns[node.name]
+        return exp.column(prop, table=variable)
 
-    return _cypher
+    def _read(node: exp.Expression) -> str:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        return cypher_expr(node.transform(_cypher))
+
+    return _read
 
 
 def _discriminator_values(
-    where: exp.Expression | None,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    conditions: list[exp.Expression],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     column: str,
     table_alias: str,
 ) -> tuple[set[str], exp.Expression] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The discriminator values a junction root's own condition keeps, from a top-level
     ``column = 'v'`` or ``column IN ('v', ...)``, with that conjunct; None when its condition
     keeps no such set."""
-    if where is None:
-        return None
-    for c in _conjuncts(where.this):
+    for c in conditions:
         target = c.this
         if not (
             isinstance(target, exp.Column)
@@ -447,37 +451,122 @@ def _discriminator_values(
     return None
 
 
+def junction_reads(rels: list[RelationshipMapping]) -> set[str]:
+    """The columns a statement reads of the junction ``rels`` go through."""
+    reads: set[str] = set()
+    for rel in rels:
+        via = rel.via
+        assert via is not None
+        reads |= {*via.source_reads, *via.target_reads, *map(via.read_as, via.attributes.values())}
+        if via.type_read is not None:
+            reads.add(via.type_read)
+    return reads
+
+
+def _inner_conditions(tree: exp.Select) -> list[exp.Expression] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Every condition ``tree``'s rows meet, its joins' and its WHERE's alike; None when a join is
+    no inner join of a table, whose condition is no condition on the rows."""
+    found: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    for join in tree.args.get("joins") or []:
+        inner = not join.side and (join.kind or "").upper() in ("", "INNER", "CROSS")
+        if not inner or not isinstance(join.this, exp.Table):
+            return None
+        if join.args.get("on") is not None:
+            found += _conjuncts(join.args["on"])
+    where = tree.args.get("where")
+    return found + (_conjuncts(where.this) if where is not None else [])
+
+
+def _joined_ends(
+    joined: list[exp.Table],
+    conditions: list[exp.Expression],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    ends: list[tuple[str, NodeMapping, tuple[str, ...], tuple[str, ...]]],
+    table_alias: str,
+    label_map: CypherLabelMap,
+    domain_to_label: dict[tuple[str, str], str],
+) -> tuple[dict[str, tuple[str, dict[str, str]]], list[exp.Expression]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Each joined table's alias as the end node of the relationship it is -- its Cypher variable
+    and its columns' properties -- by the junction key its condition equates, and the conditions
+    left. Refused (UntranslatableSubquery) for a table that is neither end, or an end joined
+    twice."""
+    bound: dict[str, tuple[str, dict[str, str]]] = {}
+    left = list(conditions)
+    free = list(ends)
+    for tbl in joined:
+        alias = tbl.alias or tbl.name
+        for end in free:
+            variable, nm, junction_cols, keys = end
+            if _resolve_label(tbl, domain_to_label) != label_map.display_label(nm):
+                continue
+            tied = []
+            for junction_col, key in zip(junction_cols, keys, strict=True):
+                wanted = {(table_alias, junction_col), (alias, key)}
+                tied.append(
+                    next(
+                        (
+                            c
+                            for c in left
+                            if (sides := key_equality(c)) is not None
+                            and {(side.table, side.name) for side in sides} == wanted
+                        ),
+                        None,
+                    )
+                )
+            if None in tied:
+                continue
+            left = [c for c in left if not any(c is t for t in tied)]
+            free.remove(end)
+            by_column = {col: prop for prop, col in nm.properties.items()}
+            bound[alias] = (variable, {**{k: k for k in key_list(nm.id_column)}, **by_column})
+            break
+        else:
+            raise UntranslatableSubquery(f"{alias} is no end of junction {table_alias}")
+    return bound, left
+
+
+def _output_names(select_exprs: list[exp.Expression]) -> list[str]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Each selection's name, "" where it has none, a repeated one numbered: a RETURN's names are
+    each their own."""
+    names: list[str] = []
+    for e in select_exprs:
+        name = e.alias_or_name
+        n = 2
+        taken = name
+        while taken and taken in names:
+            taken, n = f"{name}_{n}", n + 1
+        names.append(taken)
+    return names
+
+
 def _junction_root_cypher(
     tree: exp.Select,
     from_tbl: exp.Table,
-    ctx: object,  # object-ok: circular-import boundary -- CompilationContext lives in provisa.compiler
+    joined: list[exp.Table],
+    rels: list[RelationshipMapping],
     label_map: CypherLabelMap,
-    domain_to_sql_name,
+    domain_to_label: dict[tuple[str, str], str],
     override_limit: int | None,
 ) -> str | None:
-    """A root over a junction table (REQ-1586) as the relationships it holds (REQ-2136): one
+    """A read of a junction table (REQ-1586) as the relationships ``rels`` it holds (REQ-2136): one
     ``MATCH (a)-[r:TYPE]->(b)`` per relationship type the junction carries, put together with
     UNION ALL. Its two foreign keys are the end nodes' keys, its discriminator the type's own
-    value, and every other column an attribute of ``r``. None when the table is no junction, when
-    its condition does not keep only types the role's graph declares (a row of another type is
-    no relationship), or when an ORDER BY or LIMIT would have to apply across several types."""
-    from provisa.compiler.sql_types import key_list
-
-    type_name = junction_type_name(from_tbl, ctx, domain_to_sql_name)
-    if type_name is None:
-        return None
-    every = [
-        *label_map.relationships.values(),
-        *(r for rs in label_map.aliases.values() for r in rs),
-    ]
-    rels: list[RelationshipMapping] = []
-    for rel in every:
-        if rel.via is not None and rel.via.type_name == type_name and rel not in rels:
-            rels.append(rel)
-    if not rels:
-        return None
+    value, and every other column an attribute of ``r``. A table joined to one of those keys
+    (``joined``) is that end node, its columns read off it (REQ-2377). None when a join is any
+    other, when the statement's condition does not keep only types the role's graph declares (a
+    row of another type is no relationship), or when an ORDER BY, LIMIT, DISTINCT or aggregate
+    would have to apply across several types."""
     table_alias = from_tbl.alias or from_tbl.name
-    type_columns = {rel.via.type_column for rel in rels if rel.via is not None}
+    select_exprs = tree.args.get("expressions") or []
+    conditions = _inner_conditions(tree)
+    if conditions is None:
+        return None
+    if any(e.is_star for e in select_exprs):
+        return None  # RETURN * is the nodes and the relationship, not the tables' columns
+    if any(e.find(exp.Select) for e in [*select_exprs, *conditions]):
+        return None
+    if tree.args.get("offset") is not None:
+        return None
+    type_columns = {rel.via.type_read for rel in rels if rel.via is not None}
     if type_columns != {None}:
         # A junction carrying several types is every relationship only for the rows whose type
         # is one the role's graph declares: a row of another type is a row of the SQL answer and
@@ -486,29 +575,27 @@ def _junction_root_cypher(
         type_column = next(iter(type_columns))
         if len(type_columns) != 1 or type_column is None:
             return None
-        found = _discriminator_values(tree.args.get("where"), type_column, table_alias)
+        found = _discriminator_values(conditions, type_column, table_alias)
         if found is None:
             return None
         kept, pinned = found
         # Each branch is of one kept type, so the condition that kept it holds there already.
-        rest = [c for c in _conjuncts(tree.args["where"].this) if c is not pinned]
-        where_rest = None
-        for c in rest:
-            where_rest = c if where_rest is None else exp.And(this=where_rest, expression=c)
-        tree = tree.copy()
-        tree.set("where", exp.Where(this=where_rest) if where_rest is not None else None)
-        declared = {
-            (rel.via.type_value if rel.via.type_value is not None else rel.rel_type): rel
-            for rel in rels
-            if rel.via is not None
-        }
+        conditions = [c for c in conditions if c is not pinned]
+        declared = {_stored(rel): rel for rel in rels}
         if not kept <= set(declared):
             return None
         rels = [declared[v] for v in sorted(kept)]
-    if len(rels) > 1 and (tree.args.get("order") or tree.args.get("limit") or override_limit):
+    order = tree.args.get("order")
+    distinct = tree.args.get("distinct")
+    if distinct is not None and distinct.args.get("on") is not None:
         return None
-    select_exprs = tree.args.get("expressions") or []
+    grouped = tree.args.get("group") or any(e.find(exp.AggFunc) for e in select_exprs)
+    across = order or distinct or grouped or tree.args.get("limit") or override_limit
+    if len(rels) > 1 and across:
+        return None
+    names = _output_names(select_exprs)
     branches = []
+    order_keys: list[str] = []
     for rel in rels:
         via = rel.via
         assert via is not None
@@ -516,55 +603,65 @@ def _junction_root_cypher(
         tgt = label_map.nodes.get(rel.target_label)
         if src is None or tgt is None:
             return None
+        ends = [
+            ("a", src, via.source_reads, key_list(rel.source_read)),
+            ("b", tgt, via.target_reads, key_list(rel.target_read)),
+        ]
         columns: dict[str, tuple[str, str]] = {}
-        for end, nm, junction_cols, keys in (
-            ("a", src, via.source_columns, key_list(rel.join_source_column)),
-            ("b", tgt, via.target_columns, key_list(rel.join_target_column)),
-        ):
+        for end, nm, junction_cols, keys in ends:
             by_column = {col: prop for prop, col in nm.properties.items()}
             for junction_col, key in zip(junction_cols, keys, strict=True):
                 columns[junction_col] = (end, by_column.get(key, key))
         for prop, col in via.attributes.items():
-            columns[col] = ("r", prop)
-        type_value = via.type_value if via.type_value is not None else rel.rel_type
-
-        _cypher = _junction_columns(columns, via.type_column, type_value, table_alias)
+            columns[via.read_as(col)] = ("r", prop)
 
         try:
+            bound, rest = _joined_ends(
+                joined, conditions, ends, table_alias, label_map, domain_to_label
+            )
+            read = _junction_columns(columns, via.type_read, _stored(rel), table_alias, bound)
             items = []
-            for e in select_exprs:
-                col = e.this if isinstance(e, exp.Alias) else e
-                name = e.alias_or_name
-                items.append(f"{cypher_expr(col.transform(_cypher))} AS {name}")
-            where = tree.args.get("where")
-            condition = cypher_expr(where.this.transform(_cypher)) if where is not None else None
+            for e, name in zip(select_exprs, names, strict=True):
+                text = read(e.this if isinstance(e, exp.Alias) else e)
+                items.append(f"{text} AS {cypher_name(name)}" if name else text)
+            condition = " AND ".join(
+                f"({read(c)})" if isinstance(c, exp.Or) and len(rest) > 1 else read(c) for c in rest
+            )
+            outputs = {e.alias for e in select_exprs if isinstance(e, exp.Alias)}
+            order_keys = []
+            for o in order.expressions if order is not None else []:
+                desc = bool(o.args.get("desc"))
+                if bool(o.args.get("nulls_first")) != desc:
+                    return None  # Cypher places nulls last ascending, first descending
+                key = o.this
+                if isinstance(key, exp.Column) and not key.table and key.name in outputs:
+                    text = cypher_name(key.name)
+                elif key in select_exprs and names[select_exprs.index(key)]:
+                    text = cypher_name(names[select_exprs.index(key)])
+                else:
+                    text = read(key)
+                order_keys.append(f"{text}{' DESC' if desc else ''}")
         except UntranslatableSubquery:
             return None
         lines = [
             f"MATCH (a:{label_map.display_label(src)})-[r:{rel.rel_type}]->"
             f"(b:{label_map.display_label(tgt)})"
         ]
-        if condition is not None:
+        if condition:
             lines.append(f"WHERE {condition}")
-        lines.append(f"RETURN {', '.join(items)}")
+        lines.append(f"RETURN {'DISTINCT ' if distinct else ''}{', '.join(items)}")
         branches.append("\n".join(lines))
     statement = "\nUNION ALL\n".join(branches)
-    if len(rels) == 1:
-        order = tree.args.get("order")
-        if order is not None:
-            keys = ", ".join(
-                f"{o.this.alias_or_name}{' DESC' if o.args.get('desc') else ''}"
-                for o in order.expressions
-            )
-            statement += f"\nORDER BY {keys}"
-        limit = override_limit
-        if limit is None and tree.args.get("limit") is not None:
-            limit_value = tree.args["limit"].expression
-            if not isinstance(limit_value, exp.Literal):
-                return None
-            limit = int(limit_value.this)
-        if limit is not None:
-            statement += f"\nLIMIT {limit}"
+    if order_keys:
+        statement += f"\nORDER BY {', '.join(order_keys)}"
+    limit = override_limit
+    if limit is None and tree.args.get("limit") is not None:
+        limit_value = tree.args["limit"].expression
+        if not isinstance(limit_value, exp.Literal):
+            return None
+        limit = int(limit_value.this)
+    if limit is not None:
+        statement += f"\nLIMIT {limit}"
     return statement
 
 

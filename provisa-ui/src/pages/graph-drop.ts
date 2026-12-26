@@ -31,8 +31,19 @@ import {
   shortestSchemaPaths,
   type SchemaStep,
 } from "../components/graph/schemaPath";
-import { dropPath, noDropPath, pathThrough, type PathScope } from "../components/graph/dropPath";
-import { labelEndpoints } from "../components/graph/cypherEndpoints";
+import {
+  dropPath,
+  labelsRead,
+  noDropPath,
+  pathThrough,
+  type PathScope,
+} from "../components/graph/dropPath";
+import {
+  branchesOf,
+  labelEndpoints,
+  lastReturn,
+  patternsOf,
+} from "../components/graph/cypherEndpoints";
 
 export interface DropExpansion {
   /** The rewritten query, before any native-filter WHERE clause is spliced in. */
@@ -65,18 +76,11 @@ export function withExpansion(
   extraReturn: string,
   projection: string,
 ): string {
-  const q = query.trim();
-  const last = [...q.matchAll(/\bRETURN\b/gi)].pop();
-  if (!last || last.index === undefined)
-    return `${q}${matchBlock ? `\n${matchBlock}` : ""}\nRETURN ${projection}`;
-  const before = q.slice(0, last.index).trimEnd();
-  const clause = q.slice(last.index + "RETURN".length).trim();
-  // The projection ends where the paging begins: ORDER BY, SKIP or LIMIT as a clause, preceded by
-  // whitespace (a property spelled n.limit is not one).
-  const paging = clause.search(/\s(ORDER\s+BY|SKIP|LIMIT)\s/i);
-  const own = paging < 0 ? clause : clause.slice(0, paging).trimEnd();
-  const tail = paging < 0 ? "" : `\n${clause.slice(paging).trim()}`;
-  return `${before}${matchBlock ? `\n${matchBlock}` : ""}\nRETURN ${own}${extraReturn}${tail}`;
+  const last = lastReturn(query);
+  const added = matchBlock && `\n${matchBlock}`;
+  if (last === null) return `${query.trim()}${added}\nRETURN ${projection}`;
+  const { before, own, paging } = last;
+  return `${before.trim()}${added}\nRETURN ${own}${extraReturn}${paging && `\n${paging}`}`;
 }
 
 /** Each label ``query`` declares, as written (a compound label whole), to every variable bound to
@@ -84,7 +88,7 @@ export function withExpansion(
  * returned no rows still declares its label and must remain matchable. */
 function variablesByLabel(query: string): Map<string, string[]> {
   const held = new Map<string, string[]>();
-  for (const m of query.matchAll(/\(\s*(\w+)\s*:([\w:]+)\s*(?:\{[^}]*\}\s*)?\)/g)) {
+  for (const m of patternsOf(query).matchAll(/\(\s*(\w+)\s*:([\w:]+)\s*(?:\{[^}]*\}\s*)?\)/g)) {
     const [, variable, label] = m;
     const vars = held.get(label) ?? [];
     if (!vars.includes(variable)) vars.push(variable);
@@ -93,13 +97,31 @@ function variablesByLabel(query: string): Map<string, string[]> {
   return held;
 }
 
-/** ``query``'s UNION branches and the words joining them; one branch for a query with none. */
-function branchesOf(query: string): { branches: string[]; joins: string[] } {
-  const parts = query.trim().split(/\s*\b(UNION(?:\s+ALL)?)\b\s*/i);
-  return {
-    branches: parts.filter((_, i) => i % 2 === 0),
-    joins: parts.filter((_, i) => i % 2 === 1),
-  };
+/** ``written`` (each label as the query writes it, to its variables) by the one label the server
+ * reads each as (``labelsRead``); and those it reads as several, which no path starts from: the
+ * path's own pattern would keep the rows of one of them alone. */
+function variablesRead(
+  written: ReadonlyMap<string, string[]>,
+  scope: PathScope,
+): { vars: Map<string, string[]>; several: string[] } {
+  const vars = new Map<string, string[]>();
+  const several: string[] = [];
+  for (const [label, variables] of written) {
+    const read = labelsRead(label, scope.nodeLabels);
+    if (read.length > 1) several.push(label);
+    else vars.set(read[0], [...(vars.get(read[0]) ?? []), ...variables]);
+  }
+  return { vars, several };
+}
+
+/** The refusal of a drop or a drag onto a virtual node, which the query made (REQ-2168): the model
+ * has no relationship of it, whatever label it was given. */
+const VIRTUAL: DropRefused = { refused: { key: "graphFrame.cypherVirtualNoRel" } };
+
+/** Why nothing joins a result that draws ``nodes``, where every one of them is virtual. */
+export function virtualResult(nodes: Iterable<GNode>): DropRefused | null {
+  const drawn = [...nodes];
+  return drawn.length > 0 && drawn.every((n) => n.virtual) ? VIRTUAL : null;
 }
 
 /**
@@ -131,17 +153,18 @@ export function buildDropExpansion(
       if ("refused" in labelled) return labelled;
       branches = labelled.branches;
       joins = branches.slice(1).map(() => "UNION ALL");
-      notices.push(labelled.notice);
+      notices.push(...labelled.notices);
     }
   }
 
   // Each branch's path from the labels it holds, anchored on the first variable of its start.
   const routes = branches.map((branch) => {
-    const vars = variablesByLabel(branch);
+    const written = variablesByLabel(branch);
+    const { vars, several } = variablesRead(written, scope);
     const found = dropPath(schemaRels, [...vars.keys()], reachable, parameterized, scope);
-    return { vars, found };
+    return { written, vars, several, found };
   });
-  const held = [...new Set(routes.flatMap((r) => [...r.vars.keys()]))];
+  const held = [...new Set(routes.flatMap((r) => [...r.written.keys()]))];
   if (held.length === 0) return { refused: { key: "graphFrame.cypherDropNoLabel" } };
   const joined = routes.flatMap(({ vars, found }) =>
     "paths" in found
@@ -149,6 +172,9 @@ export function buildDropExpansion(
       : [],
   );
   if (joined.length === 0) {
+    const several = routes.flatMap((r) => r.several);
+    if (several.length > 0)
+      return { refused: { key: "graphFrame.cypherDropManyDomains", values: { name: several[0] } } };
     const hops = routes
       .map(({ found }) => ("hops" in found ? found.hops : null))
       .filter((h): h is number => h !== null);
@@ -240,7 +266,7 @@ const NODE_PATH_ROWS = 25;
  * two, within MAX_SCHEMA_HOPS. Its pattern names the relationship types it may take: each one whose
  * every relationship joins labels a path may pass through (``pathThrough``) or the two ends, and
  * none from a constant, so the walk stays in the selected domains and out of a system domain
- * neither node is of. Refused by name
+ * neither node is of. Refused for a virtual node, and by name
  * where a node's key is not known (``key`` is a label's key column), and where no such path joins
  * the two labels.
  */
@@ -252,6 +278,7 @@ export function nodePathQuery(
   parameterized: ReadonlySet<string>,
   scope: PathScope,
 ): { query: string } | DropRefused {
+  if (from.virtual || to.virtual) return VIRTUAL;
   const keyed = ([variable, node]: [string, GNode]) => {
     const column = key(node.label);
     const value = column === undefined ? undefined : node.properties[column];

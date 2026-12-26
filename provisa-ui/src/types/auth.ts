@@ -15,6 +15,7 @@ export type Capability =
   | "create_relationship"
   | "access_config"
   | "query_development"
+  | "chat"
   | "approve_view"
   | "full_results"
   | "usage"
@@ -70,6 +71,7 @@ export type Capability =
   // comes with being named in a product's Owner field, held to that product by a row rule.
   | "data_product_read"
   | "data_product_rw"
+  | "agent_rw" // REQ-2465: define agents, held by the stewards of a domain
   // REQ-2219: owning is a capability of its own, each scoped by the kind it owns: a data product, a
   // relationship, a domain (its steward), a glossary term (domain.term) and a judgment basis.
   | "data_product_owner"

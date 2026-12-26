@@ -35,7 +35,7 @@
     "match": "{{rule}}、スコア {{score}}",
     "stewardsAlias": "「{{alias}}」はスチュワードが定めた「{{canonical}}」の別名です",
     "alias": "「{{alias}}」は「{{canonical}}」の別名です",
-    "reference": "ゴールデン ID {{golden}}、システム {{system}}、キー {{key}}、テーブル",
+    "reference": "マスター ID {{master}}、キー {{keys}}、テーブル",
     "lineage": "リネージ",
     "columnLineage": "{{view}} の列リネージ：",
     "related": "関連レコード",
@@ -50,6 +50,10 @@
     "no": "いいえ",
     "records": "レコード",
     "sourceRows": "ソース行",
-    "needReview": "確認待ちの別名"
+    "needReview": "確認待ちの別名",
+    "keptValue": "値",
+    "source": "ソース",
+    "whyKept": "残した理由",
+    "valuesOf": "{{table}}、{{key}} の値"
   }
 }

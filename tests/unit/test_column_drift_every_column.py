@@ -167,6 +167,92 @@ async def test_a_source_that_is_down_delays_no_other() -> None:
     assert ("shop", "public", "orders", "amount") in await check
 
 
+@pytest.fixture
+def attached(tmp_path, monkeypatch):
+    """A file database the bound engine lists by attaching it: a lister of its tables, and what
+    became of each engine instance opened to list them."""
+    import sqlite3
+
+    from provisa.core.models import SourceType
+    from provisa.federation import duckdb_runtime
+    from provisa.federation.backend import EngineBackend
+    from provisa.federation.engine import build_engine
+
+    path = tmp_path / "shop.sqlite"
+    db = sqlite3.connect(path)
+    for name in ("orders", "items", "customers"):
+        db.execute(f"CREATE TABLE {name} (id INTEGER, amount TEXT)")
+    db.commit()
+    db.close()
+    source = SimpleNamespace(
+        id="shop",
+        type=SourceType.sqlite,
+        path=str(path),
+        max_live_concurrency=None,
+        pool_max=10,
+        download_from=None,
+    )
+    instances = []
+
+    class Counted(duckdb_runtime.DuckDBFederationRuntime):
+        def __init__(self, **kwargs) -> None:
+            super().__init__(**kwargs)
+            instances.append("open")
+            self._nth = len(instances) - 1
+
+        def close(self) -> None:
+            super().close()
+            instances[self._nth] = "closed"
+
+    monkeypatch.setattr(duckdb_runtime, "DuckDBFederationRuntime", Counted)
+    backend = EngineBackend(build_engine())
+
+    async def listing(_source_id, schema, table):
+        described = await asyncio.to_thread(backend.introspect_columns, None, source, schema, table)
+        return _listed(**{name: (kind, "duckdb") for name, kind in described.items()})
+
+    return SimpleNamespace(listing=listing, instances=instances)
+
+
+async def test_a_sources_tables_are_listed_through_one_attach_of_it(attached) -> None:
+    """An engine instance opened for each table made a check of 300 tables after every save tens
+    of seconds of every core, beside the requests (run 51752690473)."""
+    tables = [
+        _table(name, _column("id", "BIGINT", "duckdb"), _column("amount", "BIGINT", "duckdb"))
+        for name in ("orders", "gone", "items", "customers")
+    ]
+    found = await drifts(tables, attached.listing, {})
+    # A table the source holds no more says nothing, and the ones after it are listed.
+    assert {key[2] for key in found} == {"orders", "items", "customers"}
+    assert attached.instances == ["closed"]
+
+
+async def test_each_check_attaches_its_sources_again(attached) -> None:
+    """An attach kept between checks would list the columns it first saw."""
+    tables = [_table("orders", _column("id", "BIGINT", "duckdb"))]
+    await drifts(tables, attached.listing, {})
+    await drifts(tables, attached.listing, {})
+    assert attached.instances == ["closed", "closed"]
+
+
+async def test_an_attach_is_let_go_when_the_check_is_ended(attached) -> None:
+    listed, never = asyncio.Event(), asyncio.Event()
+
+    async def listing(source_id, schema, table):
+        if table == "items":
+            listed.set()
+            await never.wait()
+        return await attached.listing(source_id, schema, table)
+
+    tables = [_table(name, _column("id", "BIGINT", "duckdb")) for name in ("orders", "items")]
+    check = asyncio.create_task(drifts(tables, listing, {}))
+    await asyncio.wait_for(listed.wait(), 30)
+    check.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await check
+    assert attached.instances == ["closed"]
+
+
 def test_a_build_starts_the_check_and_waits_for_nothing(monkeypatch) -> None:
     from provisa.core import connection_loop
 
@@ -181,6 +267,55 @@ def test_a_build_starts_the_check_and_waits_for_nothing(monkeypatch) -> None:
     state = SimpleNamespace(_active_runtime=lambda: runtime, source_types={"shop": "postgresql"})
     column_drift.start(state)
     assert spawned == ["column-drift"]
+
+
+async def test_builds_published_while_a_check_runs_are_followed_by_one_more(monkeypatch) -> None:
+    runtime = SimpleNamespace(tables=[])
+    state = SimpleNamespace(_active_runtime=lambda: runtime)
+    began, release = asyncio.Event(), asyncio.Event()
+    checks = []
+
+    async def check(_state) -> None:
+        checks.append(len(checks))
+        began.set()
+        await release.wait()
+
+    monkeypatch.setattr(column_drift, "_check_logged", check)
+    first = asyncio.create_task(column_drift._check_one_at_a_time(state))
+    await asyncio.wait_for(began.wait(), 5)
+    for _build in range(3):
+        await asyncio.wait_for(column_drift._check_one_at_a_time(state), 5)
+    assert checks == [0]
+    release.set()
+    await asyncio.wait_for(first, 5)
+    assert checks == [0, 1]
+    await asyncio.wait_for(column_drift._check_one_at_a_time(state), 5)
+    assert checks == [0, 1, 2]
+
+
+async def test_the_check_starts_once_the_builds_pass_has_warmed_the_roles(monkeypatch) -> None:
+    """Started with the build, it ran beside the save that made it, which was answered in twice
+    its time (UI e2e run 51580639898)."""
+    from provisa.api import app, app_loaders, rebuild_trace
+
+    order = []
+
+    async def warm(*_args, **_kwargs) -> None:
+        order.append("warmed")
+
+    monkeypatch.setattr(app_loaders, "warm_role_surfaces", warm)
+    monkeypatch.setattr(column_drift, "start", lambda _state: order.append("check"))
+    steps = app._after_answer_steps(
+        runtime=SimpleNamespace(role_build_inputs=None, org_id="org-column-check"),
+        env="prod",
+        announce=False,
+        checked={},
+        names=None,
+        build=None,
+    )
+    assert list(steps)[-1] == rebuild_trace.WARM_UP
+    await steps[rebuild_trace.WARM_UP]()
+    assert order == ["warmed", "check"]
 
 
 @pytest.mark.parametrize(

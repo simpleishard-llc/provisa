@@ -11,8 +11,9 @@
 """REQ-2281 HUB AND LINKS (amended 2026-12-01): each entity's hub and values table and each
 domain's link and entity edge table is a registered materialized view.
 
-* :func:`sync` -- the registrations, a set declared from the model: a hub and a values view for
-  each entity in service (and each built-in text entity holding a name), a link view for each
+* :func:`sync` -- the registrations, a set declared from the model: a hub, a values view and a
+  golden record for each entity in service (and each built-in text entity holding a name), a link
+  view for each
   domain grounding an entity or holding a scanned text column, an edge view for each domain
   stating an entity relationship or holding an entity's document texts. A view the model no
   longer declares is removed; a changed definition registers the view again. Each is a
@@ -24,7 +25,8 @@ domain's link and entity edge table is a registered materialized view.
   over its grounded tables (and its scanned text columns); a hub's reads its entity's link views,
   a values view its hub, an edge view its domain's edge observation SELECT. The materialized view
   machinery reads its inputs (signals, the event graph's edges, the readable-input check) from it
-  and never runs it: its build is :func:`build` (``mv.refresh.refresh_mv`` and the event loop's
+  and never runs it (but a golden record's, a plain view over its hub and values view that is
+  never built: amended 2026-12-25): its build is :func:`build` (``mv.refresh.refresh_mv`` and the event loop's
   generate handler both hand a view whose build names an entity view to it).
 * :func:`build` -- one view's build: a link view rebuilds its domain's observations of each entity
   it grounds, where its inputs moved; a hub view resolves its entity from every feeding domain's
@@ -45,7 +47,8 @@ import asyncio
 import concurrent.futures
 import logging
 import threading
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+import traceback
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -55,15 +58,19 @@ from sqlalchemy import select as sa_select
 from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.entities.failures import failure_text, holds_driver_text
 from provisa.entities.served import (
     EDGES,
+    GOLDEN,
     HUB,
+    KINDS,
     LINKS,
     VALUES,
     VIEW_SCHEMA,
     ServedTable,
     edge_table,
     entity_view,
+    golden_table,
     hub_table,
     link_table,
     registered_type,
@@ -88,7 +95,9 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.core.repositories.integrity import ObjectRef
     from provisa.entities.plans import EdgePlan, EntityPlan
-    from provisa.entities.runner import EntityStore
+    import pyarrow as pa
+
+    from provisa.entities.runner import EntityStore, OrgKeys
     from provisa.entities.text.scope import ScanTarget
     from provisa.mv.models import MVDefinition
 
@@ -164,19 +173,21 @@ def link_definition(
     text: Iterable[tuple["ScanTarget", exp.Table]],
 ) -> exp.Query:
     """Domain ``domain_id``'s link view: its observations of each entity it grounds, read from its
-    grounded tables and alias lists, and its scanned text columns."""
+    grounded tables and alias lists, its scanned text columns, and the MDM crosswalk tables whose
+    rows its links or refusals come of (REQ-2281 amended 2026-12-24)."""
     from provisa.entities.build import OBS_COLUMNS, observation_select
+    from provisa.entities.crosswalk import input_select
+
+    plans = list(plans)
 
     parts: list[exp.Query] = [
         found
         for plan in plans
-        if (
-            found := observation_select(
-                plan.entity, plan.groundings, domain_id, plan.alias_lists, plan.crosswalks
-            )
-        )
+        if (found := observation_select(plan.entity, plan.groundings, domain_id, plan.alias_lists))
         is not None
     ]
+    walks = {w.space: w for plan in plans for w in plan.crosswalks if domain_id in w.domains}
+    parts += [input_select(w, OBS_COLUMNS) for _, w in sorted(walks.items())]
     parts += [_text_input(t, node) for t, node in text if t.domain_id == domain_id]
     return union_all(parts) if parts else _none(OBS_COLUMNS)
 
@@ -223,8 +234,26 @@ def _sql(tree: exp.Query) -> str:
     return tree.sql(dialect="postgres")
 
 
+def golden_declared(name: str, sources: Iterable[Mapping[str, Any]]) -> Declared | None:
+    """REQ-2281 (amended 2026-12-25, THE GOLDEN RECORD IS SERVED): entity ``name``'s golden record,
+    its columns those its ``sources`` give it now. None for an entity two of whose values would
+    take one column, reported by name: it is refused where a domain adopts it, and no other view
+    of the org waits on it."""
+    from provisa.entities.golden import column_names, record_columns, record_sql
+    from provisa.entities.model import EntityRefused
+
+    try:
+        columns = record_columns(name, sources)
+    except EntityRefused as taken:
+        log.error("entity %r is served no golden record: %s", name, taken)
+        return None
+    view = golden_table(name, tuple((c, "TEXT") for c in column_names(columns)))
+    return Declared(view, record_sql(name, columns))
+
+
 async def declared(conn: "Connection") -> list[Declared]:
     """Every entity view the model declares now (see :func:`sync`)."""
+    from provisa.entities.groundings import entity_sources
     from provisa.entities.plans import load_edge_plan, load_plans
     from provisa.entities.reading import one_reading
     from provisa.entities.text.scope import load_targets
@@ -233,6 +262,7 @@ async def declared(conn: "Connection") -> list[Declared]:
         plans = await load_plans(conn, semantic_node)
         targets = await load_targets(conn)
         edge_plan = await load_edge_plan(conn, semantic_node)
+        sources = await entity_sources(conn)
     text = [
         (
             t,
@@ -251,6 +281,9 @@ async def declared(conn: "Connection") -> list[Declared]:
         name = plan.entity.name
         out.append(Declared(hub_table(name), _sql(hub_definition(plan))))
         out.append(Declared(values_table(name), _sql(values_definition(name))))
+        golden = golden_declared(name, [s for s in sources if s["entity"] == name])
+        if golden is not None:
+            out.append(golden)
     domains = {d for p in plans for d in p.domains} | {t.domain_id for t in targets}
     for domain_id in sorted(domains):
         mine = [p for p in plans if domain_id in p.domains]
@@ -272,23 +305,30 @@ async def _role_ids(conn: "Connection") -> list[str]:
     return sorted(r.id for r in rows if Capability.CROSS_ORG.value not in (r.capabilities or []))
 
 
-async def _granted_roles(conn: "Connection", table_id: int) -> list[str]:
-    """The roles view ``table_id`` was granted at its last sync. Every entity view's registration
-    records them (``table_repo.record_granted_roles``), so a view without the record is a defect,
-    raised."""
+async def _granted_roles(conn: "Connection", table_id: int) -> list[str] | None:
+    """The roles view ``table_id`` was granted at its last sync, which records them
+    (``table_repo.record_granted_roles``). None for a view registered by a release before the
+    record (alpha.521 and earlier) and not synced since."""
     from provisa.core.schema_org import registered_tables as rt
 
     record = (
         await conn.execute_core(sa_select(rt.c.granted_roles).where(rt.c.id == table_id))
     ).scalar_one()
-    if record is None:
-        raise RuntimeError(f"entity view {table_id} has no record of the roles it was granted")
-    return list(record)
+    return None if record is None else list(record)
 
 
-async def _removed(conn: "Connection", table_id: int) -> set[str]:
-    """The roles a steward took off every column of view ``table_id``: granted at its last sync
-    (its record) and named by none of its columns now."""
+def _known_roles(recorded: list[str] | None, role_ids: list[str]) -> set[str]:
+    """The roles a sync does not treat as new to the org: the view's record. For a view registered
+    before the record, a role none of its columns names may be one a steward took off or one
+    created since, and nothing stored tells which. REQ-2281 (amended 2026-12-19) keeps a removed
+    role off, so every role of the org is known: that first sync grants nothing new, and records
+    the role set the next one compares with."""
+    return set(role_ids if recorded is None else recorded)
+
+
+async def _removed(conn: "Connection", table_id: int, role_ids: list[str]) -> set[str]:
+    """The roles a steward took off every column of view ``table_id``: known at its last sync
+    (:func:`_known_roles`) and named by none of its columns now."""
     from provisa.core.schema_org import table_columns
 
     rows = (
@@ -297,7 +337,7 @@ async def _removed(conn: "Connection", table_id: int) -> set[str]:
         )
     ).fetchall()
     named = {role for r in rows for role in (r.visible_to or [])}
-    return set(await _granted_roles(conn, table_id)) - named
+    return _known_roles(await _granted_roles(conn, table_id), role_ids) - named
 
 
 async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bool:
@@ -317,15 +357,16 @@ async def _regrant(conn: "Connection", table_id: int, role_ids: list[str]) -> bo
         )
     ).fetchall()
     wanted = set(role_ids)
-    recorded = set(await _granted_roles(conn, table_id))
-    new = wanted - recorded
+    recorded = await _granted_roles(conn, table_id)
+    new = wanted - _known_roles(recorded, role_ids)
     readers = {r.id: sorted((set(r.visible_to or []) & wanted) | new) for r in rows}
     grants_changed = any(readers[r.id] != sorted(r.visible_to or []) for r in rows)
     if grants_changed:
         await table_repo.set_column_readers(conn, readers)
-    if recorded != wanted:
+    record_changed = recorded is None or set(recorded) != wanted
+    if record_changed:
         await table_repo.record_granted_roles(conn, table_id, role_ids)
-    return grants_changed or recorded != wanted
+    return grants_changed or record_changed
 
 
 async def _recorded_tags(conn: "Connection", table_id: int) -> Any:
@@ -352,7 +393,7 @@ async def _technical(
     from provisa.entities.served import technical_columns
 
     held = recorded(source_tags)
-    wanted = technical_columns(view)
+    wanted = technical_columns(name for name, _ in view.columns)
     missing = {
         column: tags
         for column, tags in wanted.columns.items()
@@ -381,6 +422,7 @@ _GENERATED_AS = {
     VALUES: "entity_values",
     LINKS: "entity_links",
     EDGES: "entity_edges",
+    GOLDEN: "entity_golden",
 }
 
 
@@ -396,6 +438,40 @@ async def _record_generated(
         return False
     await table_repo.record_generated_kind(conn, table_id, kind)
     return True
+
+
+#: What a steward sets on a view's column that a new definition of the view leaves as it is, beside
+#: its readers.
+_STEWARDED = ("alias", "description", "encrypted", "required_by_steward", "scope")
+
+
+async def _as_governed(
+    conn: "Connection", table_id: int, registration: Any, role_ids: list[str]
+) -> Any:
+    """``registration``, the new definition of the registered view ``table_id``, governed as the
+    view is (REQ-2281): a column it already has keeps its readers -- less a role gone from the
+    org, with one new to it -- its masks and what else a steward set on it; a column it gains is
+    granted to every role but one a steward took off every column."""
+    from provisa.core.models import MaskEntry
+    from provisa.core.repositories import table as table_repo
+
+    new = set(role_ids) - _known_roles(await _granted_roles(conn, table_id), role_ids)
+    removed = await _removed(conn, table_id, role_ids)
+    held = {c["column_name"]: c for c in await table_repo.load_columns(conn, table_id)}
+    columns = []
+    for column in registration.columns:
+        kept = held.get(column.name)
+        if kept is None:
+            changes: dict[str, Any] = {"visible_to": [r for r in role_ids if r not in removed]}
+        else:
+            readers = set(kept["visible_to"] or []) | new
+            changes = {
+                "visible_to": [r for r in role_ids if r in readers],
+                "masks": [MaskEntry.model_validate(m) for m in kept["masks"] or []],
+                **{name: kept[name] for name in _STEWARDED},
+            }
+        columns.append(column.model_copy(update=changes))
+    return registration.model_copy(update={"columns": columns})
 
 
 def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
@@ -419,7 +495,7 @@ def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
             for name, kind in view.columns
         ],
         view_sql=sql,
-        materialize=True,
+        materialize=view.stored,
     )
 
 
@@ -461,6 +537,12 @@ async def generated(conn: "Connection", refs: Iterable["ObjectRef"]) -> set["Obj
     return {ref for ref in refs if (ref.kind, ref.id) in ids}
 
 
+def _order(table_name: str) -> tuple[int, str]:
+    """A view's place among the registrations: after the views it reads."""
+    kind = next(i for i, k in enumerate(KINDS) if table_name.startswith(f"entity_{k}__"))
+    return kind, table_name
+
+
 async def sync(conn: "Connection") -> bool:
     """Register each entity view the model declares, and remove each it no longer declares. A
     view registered with the same definition, alias and domain keeps its registration, its grants
@@ -472,7 +554,7 @@ async def sync(conn: "Connection") -> bool:
     held = await registered(conn)
     role_ids = await _role_ids(conn)
     changed = False
-    for name in sorted(wanted):
+    for name in sorted(wanted, key=_order):
         d = wanted[name]
         row = held.get(name)
         if row is not None and row["retired"]:
@@ -490,11 +572,10 @@ async def sync(conn: "Connection") -> bool:
                 await _record_generated(conn, row["id"], d.view, row["generated_kind"]) or changed
             )
             continue
-        # A role a steward took off every column of the view stays off its new registration.
-        removed = await _removed(conn, row["id"]) if row is not None else set()
-        table_id = await table_repo.upsert(
-            conn, _registration(d.view, d.sql, [r for r in role_ids if r not in removed])
-        )
+        registration = _registration(d.view, d.sql, role_ids)
+        if row is not None:
+            registration = await _as_governed(conn, row["id"], registration, role_ids)
+        table_id = await table_repo.upsert(conn, registration)
         if table_id is None:
             raise RuntimeError(f"entity view {name} was not registered")
         await table_repo.record_granted_roles(conn, table_id, role_ids)
@@ -503,7 +584,7 @@ async def sync(conn: "Connection") -> bool:
             conn, table_id, d.view, None if row is None else row["generated_kind"]
         )
         changed = True
-    for name in sorted(set(held) - set(wanted)):
+    for name in sorted(set(held) - set(wanted), key=_order, reverse=True):
         await table_repo.discard(conn, held[name]["id"])
         changed = True
     # REQ-2281 (amended 2026-12-14): the columns each reads values from, recorded with its views: a
@@ -513,6 +594,9 @@ async def sync(conn: "Connection") -> bool:
     for d in wanted.values():
         if d.view.kind == HUB:
             await record_value_sources(conn, d.view.key, ())
+    from provisa.entities.hub_keys import remove_former
+
+    await remove_former(conn)
     return changed
 
 
@@ -619,12 +703,34 @@ async def _checked(state: Any, plan: "EntityPlan", book: Any) -> "EntityPlan":
 
 
 def _record_failure(book: Any, names: Sequence[str], now: str, exc: BaseException) -> None:
-    """Each of entities ``names``' scan status: this refresh, failed with ``exc``; the last
-    build's time stands."""
+    """Each of entities ``names``' scan status: this refresh, failed with ``exc``
+    (``failures.failure_text``); the last build's time stands."""
     from provisa.entities.runner import ScanStatus
 
     for name in names:
-        book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
+        error = failure_text(f"entity {name!r}", exc)
+        book.statuses[name] = ScanStatus("failed", now, (), error, book.status(name).built_at)
+
+
+def _told(view: ServedTable, exc: Exception) -> Exception:
+    """REQ-2394: ``exc`` as ``view``'s build raises it: as it is, or, where it is or was raised from
+    a driver's error, whose text may hold a row's values, the failure by its kind alone. The
+    machinery logs, traces and records what a build raises. Where it was raised is logged here:
+    the frames, and no value."""
+    from provisa.entities.runner import EdgesRefreshFailed, EntityRefreshFailed
+
+    if not holds_driver_text(exc):
+        return exc
+    if isinstance(exc, EntityRefreshFailed):
+        # Its error is told by its kind already, where it was raised.
+        told: Exception = EntityRefreshFailed(exc.entity_name, exc.error)
+    elif view.kind == EDGES:
+        told = EdgesRefreshFailed(view.key, failure_text("entity graph", exc))
+    else:
+        told = EntityRefreshFailed(view.key, failure_text(f"entity {view.key!r}", exc))
+    frames = "".join(traceback.format_tb(exc.__traceback__))
+    log.error("%s failed at:\n%s", told, frames)
+    return told
 
 
 async def build(state: Any, kind: str, key: str) -> None:
@@ -642,8 +748,11 @@ async def build(state: Any, kind: str, key: str) -> None:
     try:
         await _build(state, kind, key, view, book)
     except Exception as exc:
-        book.raised[view.mv_id] = exc
-        raise
+        told = _told(view, exc)
+        book.raised[view.mv_id] = told
+        if told is exc:
+            raise
+        raise told from None
     book.raised.pop(view.mv_id, None)
 
 
@@ -658,6 +767,26 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
         except Exception as exc:
             _record_failure(book, failing, _now(), exc)
             raise
+
+
+def _org_keys(state: Any) -> "OrgKeys":
+    """REQ-2394: the org's keys, kept once in its model store for every region's build."""
+
+    async def keys(kind: str, entity: str, of: "pa.Array", held: "pa.Array") -> "pa.Array":
+        from provisa.entities import hub_keys
+
+        async with state.model_db.acquire() as conn:
+            return await hub_keys.settle(conn, kind, entity, of, held)
+
+    return keys
+
+
+def _feeding(state: Any, plans: Iterable["EntityPlan"]) -> dict[str, set[str]]:
+    """The entities feeding each domain whose link view is registered: none, for one the text
+    scans alone write to."""
+    linked = [view.key for view, _mv in _registered_builds(state) if view.kind == LINKS]
+    plans = list(plans)
+    return {d: {p.entity.name for p in plans if d in p.domains} for d in linked}
 
 
 async def _record_sources(state: Any, name: str, held: Iterable[str]) -> None:
@@ -677,6 +806,8 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
     from provisa.entities.model import EntityRefused
     from provisa.entities.runner import (
         EntityRefreshFailed,
+        clear_former_links,
+        clear_former_mentions,
         held_sources,
         map_broader,
         refresh_observations,
@@ -691,7 +822,12 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
     now = _now()
     if kind == LINKS:
         await _ensure(store, view)
-        for plan in await _plans(state, book, ()):
+        # The mentions of an entity no longer built go with its domain's, as no hub's build is.
+        await clear_former_mentions(store, [key], book=book)
+        plans = await _plans(state, book, ())
+        fed = {plan.entity.name for plan in plans if key in plan.domains}
+        await clear_former_links(store, {key: fed}, book=book)
+        for plan in plans:
             if key not in plan.domains:
                 continue
             name = plan.entity.name
@@ -707,7 +843,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
                         raise
                     # REQ-2281: raised by the entity whose observations failed, never by the
                     # domain the link view is keyed by.
-                    raise EntityRefreshFailed(name, str(exc)) from exc
+                    raise EntityRefreshFailed(name, failure_text(f"entity {name!r}", exc)) from exc
         return
     await _ensure(store, view)
     if kind == VALUES:
@@ -728,7 +864,19 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
             # REQ-2281 (amended 2026-12-14): the columns it reads values from, recorded before
             # they are read, where they moved since the views were registered (:func:`sync`).
             await _record_sources(state, key, ())
-            await refresh_plan(plan, store, book=book, now=now, signals=signals)
+            feeding = _feeding(state, plans)
+            # Every served domain's: a refresh of every entity builds no link view of a domain that
+            # nothing feeds.
+            await clear_former_links(store, feeding, book=book)
+            await refresh_plan(
+                plan,
+                store,
+                book=book,
+                now=now,
+                signals=signals,
+                keys=_org_keys(state),
+                scanned=feeding,
+            )
             # And every source its rows name, a retired row's included, that none of those is.
             await _record_sources(state, key, await held_sources(store, key))
         except Exception as exc:
@@ -765,7 +913,8 @@ async def _build_edges(state: Any, domain_id: str, store: "EntityStore", book: A
                 state, [d for d in plan.signalled if d.domain_id == domain_id]
             )
         except WatermarkReadError as unread:
-            book.edges = ScanStatus("failed", now, (), str(unread), book.edges.built_at)
+            error = failure_text("entity graph", unread)
+            book.edges = ScanStatus("failed", now, (), error, book.edges.built_at)
             raise
         # A hierarchical type's cycle fails it with EdgeCycle, answered by name (:func:`_answer`).
         await refresh_edges(plan, store, book=book, now=now, signals=signals, only=domain_id)
@@ -933,7 +1082,8 @@ async def first_builds(state: Any) -> list[str]:
 
     One run at a time per org environment in this process: a run that finds another under way
     waits for it, then builds only what still does not stand -- a view that run built is not
-    built again."""
+    built again. A view whose refresh built nothing (the machinery refused it) is not among the
+    ids, and is tried again by the next run."""
     if not _registered_builds(state):
         return []
     key = id(state.mv_registry)
@@ -979,8 +1129,8 @@ async def _first_builds(state: Any) -> list[str]:
         again = mv.last_error is None and (mv.built_for_another or mv.status == MVStatus.STALE)
         if mv.id in completed and await store.exists(view) and not again:
             continue
-        await _refresh(state, mv)
-        ran.append(mv.id)
+        if await _refresh(state, mv):
+            ran.append(mv.id)
     return ran
 
 
@@ -1048,7 +1198,12 @@ async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str
             _record_failure(book, failing, _now(), exc)
             if isinstance(exc, EntityRefused):
                 raise
-            raise EntityRefreshFailed(", ".join(failing), str(exc)) from exc
+            told = EntityRefreshFailed(
+                ", ".join(failing), failure_text(f"entities {', '.join(failing)}", exc)
+            )
+            if holds_driver_text(exc):
+                raise told from None  # REQ-2394: a driver's text may hold a row's values
+            raise told from exc
     chosen = [p for p in plans if names is None or p.entity.name in names]
     entities = {p.entity.name for p in chosen}
     domains = {d for p in chosen for d in p.domains}

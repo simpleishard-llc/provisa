@@ -48,10 +48,14 @@ export function useAutoImpute(
 
   // Run imputation whenever the frame result changes or autoImpute toggles on
   useEffect(() => {
-    if (!autoImpute || frame.status !== "done" || frame.nodes.size === 0) return;
-    let cancelled = false;
+    if (!autoImpute || frame.status !== "done") return;
     const nodes = frame.nodes;
-    const nodeList = [...frame.nodes.values()].map((n) => ({ label: n.label, id: n.id }));
+    // REQ-2168: a virtual node is the query's own, related to nothing in the model.
+    const nodeList = [...nodes.values()]
+      .filter((n) => !n.virtual)
+      .map((n) => ({ label: n.label, id: n.id }));
+    if (nodeList.length === 0) return;
+    let cancelled = false;
     (async () => {
       const res = await fetch("/data/impute-relationships", {
         method: "POST",

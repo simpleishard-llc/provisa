@@ -35,7 +35,7 @@
     "match": "{{rule}}, ציון {{score}}",
     "stewardsAlias": "\"{{alias}}\" הוא כינוי של \"{{canonical}}\" שקבע Steward",
     "alias": "\"{{alias}}\" הוא כינוי של \"{{canonical}}\"",
-    "reference": "מזהה זהב {{golden}}, מערכת {{system}}, מפתח {{key}} בטבלה",
+    "reference": "מזהה מאסטר {{master}}, מפתחות {{keys}} בטבלה",
     "lineage": "Data Lineage",
     "columnLineage": "Data Lineage של העמודות של {{view}}:",
     "related": "רשומות קשורות",
@@ -50,6 +50,10 @@
     "no": "לא",
     "records": "רשומות",
     "sourceRows": "שורות מקור",
-    "needReview": "כינויים לבדיקה"
+    "needReview": "כינויים לבדיקה",
+    "keptValue": "ערך",
+    "source": "מקור",
+    "whyKept": "סיבת השמירה",
+    "valuesOf": "הערכים של {{table}}, {{key}}"
   }
 }

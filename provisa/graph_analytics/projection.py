@@ -94,13 +94,38 @@ def quoted(value: str) -> str:
 
 
 async def read(state: Any, role: str, cypher: str, params: dict) -> list[dict[str, Any]]:
-    """The rows ``cypher`` answers, run as ``role`` through the pipeline every Cypher read takes."""
-    from provisa.bolt import session
+    """The rows ``cypher`` answers, run as ``role`` through the pipeline every Cypher read takes.
 
-    columns, rows, _redirect = await session._execute_cypher(  # pyright: ignore[reportPrivateUsage]
-        cypher, params, role, roles=[role]
-    )
+    A projection holds every row the role may read, or none: a read the role's row cap cut, or
+    one that fills it where whether it was cut could not be checked (REQ-1949), is refused by
+    name, as a command's relation argument is (REQ-1159), never projected from its first rows."""
+    from provisa.bolt import session
+    from provisa.core.statement_warnings import collecting_apart, tell
+
+    # The read's own warnings, apart from the request's, so a cut is seen even where the request
+    # already holds the same warning; each is then the request's too.
+    with collecting_apart() as found:
+        columns, rows, _redirect = await session._execute_cypher(  # pyright: ignore[reportPrivateUsage]
+            cypher, params, role, roles=[role]
+        )
+    for warning in found:
+        tell(warning, [])
+    cut = next((w for w in found if w.code in _CUT), None)
+    if cut is not None:
+        raise ApiError(
+            400,
+            "gds.projection_over_row_cap",
+            f"A projection is read whole, and its read {cypher!r} is held to "
+            f"{cut.params['limit']} rows: {cut.message} Narrow the projection or raise the cap.",
+            query=cypher,
+            cap=cut.params["limit"],
+            outcome="cut" if cut.code == "statement.rows_cut" else "unchecked",
+        )
     return [dict(zip(columns, row)) for row in rows]
+
+
+#: The warnings of a read its row limit cut, or may have (compiler/row_limit).
+_CUT = frozenset({"statement.rows_cut", "statement.rows_cut_unchecked"})
 
 
 def caller_graph(state: Any, role: str) -> Any:

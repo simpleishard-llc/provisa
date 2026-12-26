@@ -23,6 +23,7 @@ import collections
 import os
 import time
 import traceback
+from collections.abc import Collection
 from typing import Any
 
 from starlette.requests import Request
@@ -45,6 +46,17 @@ def _recorded_move() -> None:
 
 model_epochs.moved = _recorded_move
 
+_sources_moved = model_epochs.sources_moved
+
+
+def _recorded_sources_move(org_id: str, source_ids: Collection[str]) -> None:
+    """A change of what is known of some sources, which ends the kept reads run on them."""
+    _moves.append((time.time(), "".join(traceback.format_stack(limit=8)[:-1])))
+    _sources_moved(org_id, source_ids)
+
+
+model_epochs.sources_moved = _recorded_sources_move
+
 
 async def epoch_moves(_request: Request) -> JSONResponse:
     """When each of the latest moves of the epochs was, and where it came from, oldest first."""
@@ -54,7 +66,7 @@ async def epoch_moves(_request: Request) -> JSONResponse:
 #: The checks of the columns' types against their sources (REQ-2320): how many were asked for since
 #: this worker's start, and how many of them have ended.
 _checks: collections.Counter[str] = collections.Counter()
-_check = column_drift._check_logged
+_check = column_drift._check_one_at_a_time
 
 
 def _counted_check(state: Any) -> Any:
@@ -69,7 +81,7 @@ def _counted_check(state: Any) -> Any:
     return _run()
 
 
-column_drift._check_logged = _counted_check
+column_drift._check_one_at_a_time = _counted_check
 
 
 async def settled(_request: Request) -> JSONResponse:

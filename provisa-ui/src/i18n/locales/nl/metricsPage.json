@@ -68,6 +68,34 @@
   "sqlJoinCanvas": {
     "removeMetric": "Metric {{metricName}} verwijderen",
     "dimensionsHeading": "Dimensies",
-    "noDimensions": "Geen gerelateerde dimensiekolommen gevonden"
+    "noDimensions": "Geen gerelateerde dimensiekolommen gevonden",
+    "count": "Tabellen: {{tables}} · Joins: {{joins}}",
+    "dropHint": "Sleep tabellen vanuit de zijbalk naar dit canvas",
+    "sqlError": "De SQL bevat een fout op regel {{line}}, kolom {{col}}: {{message}}. Het canvas toont de query zoals die het laatst is gelezen.",
+    "sqlErrorNoPosition": "De SQL bevat een fout: {{message}}. Het canvas toont de query zoals die het laatst is gelezen.",
+    "readFailed": "Het canvas kon de SQL niet lezen: {{reason}}",
+    "editRefused": "Niet gewijzigd: {{reason}}",
+    "readOnly": "Het canvas toont deze query alleen-lezen; bewerk hem in de SQL.",
+    "metricNeedsEmpty": "Een metric begint een eigen query: maak eerst de SQL leeg.",
+    "notApproved": "Geen goedgekeurde relatie",
+    "removeJoin": "Deze join verwijderen",
+    "changeJoinType": "Jointype: {{type}}. Wijzigen",
+    "joinKeeps": {
+      "inner": "Alleen overeenkomende rijen",
+      "left": "Ook rijen zonder overeenkomst in {{table}}",
+      "right": "Alle rijen van {{table}}, met of zonder overeenkomst",
+      "full": "Alle rijen van beide kanten, met of zonder overeenkomst"
+    },
+    "alsoInSql": "Ook in de SQL (alleen-lezen)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Subquery of andere bron",
+      "select": "Expressie",
+      "on": "Join-voorwaarde",
+      "using": "USING-join",
+      "union": "UNION-tak",
+      "statement": "Statement",
+      "statements": "Verdere statements"
+    }
   }
 }

@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-10, ONLY COLUMNS THAT TAKE A ROLE): a foreign-key column is not a
-// grounding of its entity: the entity's page shows it under Referenced by, with the relationship it
+// grounding of its entity: the entity's page shows it under Refers to this entity, with the relationship it
 // references the entity through (playgroup_members.pet_id references pets through
 // pets-in-playgroups), laid out at 1280 and 1900 wide with nothing pushing the page wider than the
 // window.
@@ -104,12 +104,11 @@ const DETAIL = {
   kinds: [],
   aliases: [],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 
 for (const width of [1280, 1900]) {
-  test(`the entity's page lists a foreign key under Referenced by at ${width}px`, async ({
+  test(`the entity's page lists a foreign key under Refers to this entity at ${width}px`, async ({
     page,
   }, testInfo) => {
     await page.route(
@@ -138,7 +137,7 @@ for (const width of [1280, 1900]) {
     const referencedBy = panel.getByTestId("entity-referenced-by");
     await expect(referencedBy).toBeVisible();
     await expect(referencedBy.getByTestId("entity-referenced-by-3.pet_id")).toContainText(
-      "pets.playgroup_members.pet_id via pets-in-playgroups (pets.id)",
+      "refers to pets.id, by pets-in-playgroups",
     );
     await expect(panel.getByTestId("entity-grounding-3.pet_id")).toHaveCount(0);
     await expect(panel.getByTestId("entity-grounding-1.name")).toBeVisible();

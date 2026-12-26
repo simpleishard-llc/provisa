@@ -68,6 +68,34 @@
   "sqlJoinCanvas": {
     "removeMetric": "メトリクス {{metricName}} を削除",
     "dimensionsHeading": "ディメンション",
-    "noDimensions": "関連するディメンション列が見つかりません"
+    "noDimensions": "関連するディメンション列が見つかりません",
+    "count": "テーブル: {{tables}} · 結合: {{joins}}",
+    "dropHint": "サイドバーからこのキャンバスにテーブルをドラッグします",
+    "sqlError": "SQL の {{line}} 行 {{col}} 列にエラーがあります: {{message}}。キャンバスは最後に読み取れたクエリを表示しています。",
+    "sqlErrorNoPosition": "SQL にエラーがあります: {{message}}。キャンバスは最後に読み取れたクエリを表示しています。",
+    "readFailed": "キャンバスは SQL を読み取れませんでした: {{reason}}",
+    "editRefused": "変更されていません: {{reason}}",
+    "readOnly": "キャンバスはこのクエリを読み取り専用で表示します。SQL で編集してください。",
+    "metricNeedsEmpty": "メトリクスは独自のクエリを開始します。先に SQL を空にしてください。",
+    "notApproved": "承認されたリレーションシップではありません",
+    "removeJoin": "この結合を削除",
+    "changeJoinType": "結合の種類: {{type}}。変更",
+    "joinKeeps": {
+      "inner": "一致する行のみ",
+      "left": "{{table}} に一致がない行も含む",
+      "right": "一致の有無にかかわらず {{table}} のすべての行",
+      "full": "一致の有無にかかわらず両側のすべての行"
+    },
+    "alsoInSql": "SQL 内のその他の部分 (読み取り専用)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "サブクエリまたは他のソース",
+      "select": "式",
+      "on": "結合条件",
+      "using": "USING 結合",
+      "union": "UNION 分岐",
+      "statement": "ステートメント",
+      "statements": "その他のステートメント"
+    }
   }
 }

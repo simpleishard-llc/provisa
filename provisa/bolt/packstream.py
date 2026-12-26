@@ -348,8 +348,9 @@ def _pack_path_dict(d: dict) -> bytes:
     # Path struct: (nodes: [Node], rels: [UnboundRelationship], sequence: [Integer])
     # Sequence encodes alternating rel-index (1-based, negative = reversed) and node-index.
     sequence = []
-    for i, _ in enumerate(edges):
-        sequence.append(i + 1)  # rel index (1-based)
+    for i, edge in enumerate(edges):
+        forward = edge["startNode"]["id"] == nodes[i]["id"]
+        sequence.append(i + 1 if forward else -(i + 1))  # rel index (1-based)
         sequence.append(i + 1)  # next node index
     packed_nodes = _list_header(len(nodes)) + b"".join(_pack_value(n) for n in nodes)
     # Edges inside a Path must be UnboundRelationship (tag 0x72, 4 fields), not full Relationship.

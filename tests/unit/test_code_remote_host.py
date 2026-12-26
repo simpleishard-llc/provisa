@@ -31,6 +31,7 @@ from provisa.codesource import remote
 from provisa.codesource.arrow_rows import schema_text
 from provisa.codesource.worker import WorkerFailed
 from provisa.python.source import HOST
+from tests.launched_server import launch_server
 
 pytestmark = pytest.mark.unit
 
@@ -81,7 +82,7 @@ def host(tmp_path):
     names = tmp_path / "names.json"
     names.write_text("{}")
     worker = [sys.executable, "-I", str(HOST), "{fd}", str(code), "shop"]
-    process = subprocess.Popen(  # noqa: S603 -- the test's own interpreter and Provisa's front end
+    process = launch_server(
         [
             sys.executable,
             FRONT,

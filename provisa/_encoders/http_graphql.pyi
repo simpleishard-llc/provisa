@@ -7,8 +7,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-# REQ-2404: provisa._encoders.http_graphql (rust/ops/http_graphql), the HTTP adapter of GraphQL and SQL. All
-# but Adapter are missing on Windows, where there is no listener for one to answer on.
+# REQ-2404: provisa._encoders.http_graphql (rust/ops/http_graphql), the HTTP adapter of GraphQL, SQL and Cypher.
+# All but Adapter, Rates and Sessions are missing on Windows, where there is no listener for one to answer on.
 
 from typing import Any, Literal, final
 
@@ -81,6 +81,28 @@ class Field:
         """The rows of a SQL statement, as the data route's response writes them. ``columns``: each
         one's name and whether its values are written as integers; ``exact``: a decimal is the
         string of its digits (REQ-2171)."""
+
+    @staticmethod
+    def of_cypher(
+        open: bytes,
+        template: Template,
+        lender: Lender[Any],
+        columns: list[tuple[str, str]],
+        read: list[tuple[int, int]],
+        *,
+        exact: bool,
+        numbers: Numbers,
+        cut_at: int | None,
+        list_limit: int | None,
+        replicas: list[_Replica],
+        record: object | None,
+    ) -> Field | None:
+        """The rows of a Cypher statement, as the graph route's response writes them, or None when
+        a column is of a type only Python writes. ``columns``: each one's name and what it holds:
+        ``value``, ``money``, ``numbers`` (nodes' ids), ``node``, ``edge``, ``path``, ``either``
+        a node or a relationship, ``json`` (a value read from it) or ``properties``. ``numbers``: what each is registered by (REQ-394): an answer with
+        one it does not hold is Python's, and so is one with a list of ``list_limit`` entries, which
+        may have been cut (REQ-005)."""
 
     @staticmethod
     def by_python(
@@ -191,6 +213,30 @@ class Line:
     def closed(self) -> bool: ...
 
 @final
+class Numbers:
+    """The numbers an org's nodes and relationships are registered by (REQ-394), as Python has read
+    them: at most 100,000 of each, learned again past that."""
+
+    def __new__(cls) -> Numbers: ...
+    def learn(self, nodes: dict[str, int], edges: dict[str, int]) -> None:
+        """Holds each one's number, by its identity."""
+
+@final
+class Sessions:
+    """The graph sessions that hold nothing (REQ-2176), as this worker's copies of them say."""
+
+    def __new__(cls) -> Sessions: ...
+    def empty(self, schema: str, user_id: str, until: float) -> None:
+        """``user_id``'s session in the org ``schema`` holds nothing; its last-use mark is fresh
+        ``until``, in seconds since 1970, and past that it is Python's to read."""
+
+    def forget(self, schema: str, user_id: str) -> None:
+        """Nothing is known of that session."""
+
+    def clear(self) -> None:
+        """Nor of any."""
+
+@final
 class Org:
     """One org's kept reads: at most ``entries`` in at most ``bytes``, the least recently used
     going first."""
@@ -198,6 +244,9 @@ class Org:
     def __new__(cls, org_id: str, entries: int, bytes: int) -> Org: ...
     def publish(self, epochs: Epochs) -> None:
         """The versions in force from now on. A read kept under any other is served no more."""
+
+    def end_sources(self, source_ids: list[str]) -> None:
+        """What decided the reads run on ``source_ids`` has changed: they are served no more."""
 
     def holds(self, path: str, headers: _Headers, body: bytes, role: str | None) -> bool:
         """Whether the ``POST`` to ``path`` of ``headers`` and ``body`` has a read here that can be
@@ -215,7 +264,8 @@ class Org:
         bound: list[str],
         fields: list[Field],
         *,
-        statement: tuple[bytes, list[tuple[str, str]]] | None = None,
+        statement: tuple[bytes, list[tuple[str, str]], bool] | None = None,
+        session: tuple[Sessions, str] | None = None,
         epochs: Epochs,
         source_id: str,
         pool: str,
@@ -227,9 +277,12 @@ class Org:
         trace: object | None,
     ) -> bool:
         """Keep a read for this request and those that differ in the variables ``bound`` alone (a
-        SQL request's: its placeholders', ``$1`` on). ``statement``: of a SQL read, whose one field
-        is its statement: what of the document follows the rows, and the role's own value of each
-        session variable the statement reads, for a caller whose session holds none.
+        SQL request's: its placeholders', ``$1`` on). ``statement``: of a SQL or Cypher read, whose
+        one field is its statement and whose ``open`` is all of the document before the rows: what
+        follows them but its last brace; the role's own value of each session variable the
+        statement reads, for a caller whose session holds none; and whether the document says its
+        warnings. ``session``: of a Cypher read, served only to a caller whose graph session, kept
+        in that org schema, is known to hold nothing.
         ``valid_until``: seconds since the epoch at which it is served no more (None: never).
         ``record``: the AuditRecord of the whole request; ``trace``: what its server span is
         written from (``Adapter.take_traces``). False when ``epochs`` are no longer in force, or
@@ -272,6 +325,8 @@ class Org:
         entry: str,
         field: str,
         *,
+        around: list[bytes],
+        session: tuple[Sessions, str] | None = None,
         epochs: Epochs,
         role_limit_ms: int | None,
         rate: tuple[str, int] | None,
@@ -279,8 +334,9 @@ class Org:
         queue: Queue,
         trace: object | None,
     ) -> bool:
-        """``keep_cached`` for a SQL read: its answer is the one kept encoded as ``field`` beside
-        ``entry`` (provisa/cache/encoded.py), its rows, columns and types with the fact ``rows``."""
+        """``keep_cached`` for a SQL or Cypher read: its answer is the one kept encoded as ``field``
+        beside ``entry`` (provisa/cache/encoded.py), with the fact ``rows``; ``around``: what of the
+        document stands before each of its parts, and after the last. ``session``: as ``keep``'s."""
 
     def __len__(self) -> int: ...
 
@@ -322,8 +378,9 @@ class Front:
     the model stamp its runtime was loaded at. ``secured``: the kept principals, the access stamps
     this worker reads and the authentication settings' generation; None when every caller is
     ``anonymous`` in ``home``. ``batch_rows``: the rows Python reads of a statement before it
-    answers; nothing of an answer is sent before they are read. ``graphql`` and ``sql``: how the
-    requests to ``/data/graphql`` and to ``/data/sql`` are answered."""
+    answers; nothing of an answer is sent before they are read. ``graphql``, ``sql`` and
+    ``cypher``: how the requests to ``/data/graphql``, ``/data/sql`` and ``/data/cypher`` are
+    answered."""
 
     def __new__(
         cls,
@@ -334,6 +391,7 @@ class Front:
         anonymous: str,
         graphql: Answers,
         sql: Answers,
+        cypher: Answers,
         batch_rows: int,
         dated: bool,
         access_log: bool,
@@ -341,6 +399,17 @@ class Front:
     ) -> Front: ...
 
 @final
+class Opening:
+    """A connection a read waits for in its lender's line, that psycopg's pool is to open."""
+
+    @property
+    def lender(self) -> Lender[Any]:
+        """Who is to lend it, once it is given one (``give_back``)."""
+
+    def failed(self, said: str, error: BaseException) -> bool:
+        """None was opened: the read raises ``error``, as Python's own does. False when it waits no
+        more, and nobody is told."""
+
 class Adapter:
     """One worker's adapter. ``secret`` begins the name of each failure it hands to Python."""
 
@@ -380,6 +449,9 @@ class Adapter:
         wait, with the seconds it waited: Python tells it what the pool says to such a borrower
         (:meth:`Job.raised`)."""
 
+    def take_openings(self) -> list[Opening]:
+        """Each connection a read waits for, that psycopg's pool is to open."""
+
     def take_returned(self, timeout_s: float) -> list[Any]:
         """The connections to give back to psycopg's pool, waiting at most ``timeout_s`` for
         one."""
@@ -409,6 +481,9 @@ class Adapter:
         how long it took in nanoseconds, how long each root field's read did, the rows its audit
         record counts, and for an answer the response cache gave how long finding it and writing
         it took, without the time it was being sent."""
+
+    def take_passes(self) -> list[tuple[str, int]]:
+        """How many requests were left to Python since the last call, by why."""
 
     def take_cut(self) -> list[tuple[str, str]]:
         """Each root field whose rows failed part way since the last call, and why."""

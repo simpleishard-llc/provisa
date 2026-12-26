@@ -37,9 +37,10 @@ from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.executor.drivers.base import RegistryDriver
-from provisa.executor.result import QueryResult
+from provisa.executor.result import ArrowResult, QueryResult
 
 if TYPE_CHECKING:
+    from provisa.codesource.worker import CodeFailed
     from provisa.executor.pool import SourceVersions
 
 #: The dialect the router gives a code source: its statement is DuckDB's, run over the rows.
@@ -133,8 +134,13 @@ class CodeDriver(RegistryDriver):  # REQ-2100
         assert self._source_id is not None  # bound when the pool was built (SourcePool.add)
         tree, values = statement.read_tree(self.bind_style)
         answer = await read(state, self._source_id, with_values(tree, values or []), self._versions)
-        columns = [c.to_pylist() for c in answer.columns]
-        return QueryResult(rows=list(zip(*columns)), column_names=answer.column_names)
+        # REQ-2194: the answer's Arrow, its rows built only for a reader that takes rows.
+        return ArrowResult(answer, to_rows=code_rows)
+
+
+def code_rows(data: Any) -> list[tuple]:  # a pyarrow Table or RecordBatch
+    """The rows of a code source's answer, each value as pyarrow reads it."""
+    return list(zip(*(c.to_pylist() for c in data.columns)))
 
 
 def with_values(tree: Any, values: list[object]) -> Any:  # object-ok: the bound values
@@ -219,6 +225,17 @@ async def read(state: Any, source_id: str, tree: Any, versions: SourceVersions |
     return await asyncio.to_thread(_run)
 
 
+def _of_the_statement(failed: CodeFailed) -> Exception:
+    """DuckDB's own error where ``failed`` carries it from the image, which applied the statement to
+    the function's rows and has no stack to send: the error it is here when this process applies
+    it (REQ-2087). The function's own failure is ``failed``."""
+    from provisa.codehost.duckdb_sql import engine_error
+
+    said = OSError(failed.said)
+    raised = said if failed.stack else engine_error(said)
+    return failed if raised is said else raised
+
+
 class _Read:
     """One table of a direct statement: its function, the arguments the statement gives it, and
     the schema of its rows."""
@@ -287,6 +304,7 @@ class _Read:
         from provisa.codesource.arrow_rows import schema_text
 
         from provisa.codehost import residual
+        from provisa.codesource.worker import CodeFailed
 
         schema = schema_text(self._schema(prepared))
         answered = residual.batches(
@@ -310,8 +328,13 @@ class _Read:
                 },
             )
         )
-        # The front end sends at least one batch, empty when the answer is: it names the columns.
-        return pa.Table.from_batches(list(answered))
+        try:
+            # The front end sends at least one batch, empty when the answer is: it names the
+            # columns.
+            return pa.Table.from_batches(list(answered))
+        except CodeFailed as failed:
+            raised = _of_the_statement(failed)
+        raise raised
 
     def call(self, prepared: Any) -> Any:  # a worker.Pulled
         """The function's call: its batches as its host sends them, pulled on one thread of their

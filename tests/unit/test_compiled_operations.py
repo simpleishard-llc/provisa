@@ -22,6 +22,7 @@ import fnmatch
 import importlib
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -302,13 +303,26 @@ def test_the_crates_own_tests_pass(tmp_path):
     cores link no Python, so the test binaries need none."""
     crates = sorted(path.parent.name for path in OPS.glob("*/Cargo.toml"))
     done = subprocess.run(
-        ["cargo", "test", "--locked", *(a for n in crates for a in ("-p", f"ops_{n}"))],
+        [
+            "cargo",
+            "test",
+            "--color=never",
+            "--locked",
+            *(a for n in crates for a in ("-p", f"ops_{n}")),
+        ],
         cwd=REPO / "rust" / "encoders",
         env={**os.environ, "CARGO_TARGET_DIR": str(tmp_path / "target")},
-        capture_output=True,
+        # One stream: cargo names each test binary on stderr, and the binary's result is on stdout.
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
     )
-    assert done.returncode == 0, done.stdout + done.stderr
-    # Every crate ran tests of its own.
-    ran = [line for line in done.stdout.splitlines() if line.startswith("test result: ok.")]
-    assert len([line for line in ran if " 0 passed" not in line]) == len(crates), done.stdout
+    assert done.returncode == 0, done.stdout
+    # Every crate ran tests of its own, whatever test binaries it has besides (rust/ops/*/tests).
+    ran = re.findall(
+        r"Running unittests \S+ \(\S*[/\\]ops_(\w+)-[0-9a-f]+(?:\.exe)?\)"
+        r"(?:(?!Running |Doc-tests ).)*?^test result: ok\. [1-9]\d* passed",
+        done.stdout,
+        flags=re.DOTALL | re.MULTILINE,
+    )
+    assert sorted(ran) == crates, done.stdout

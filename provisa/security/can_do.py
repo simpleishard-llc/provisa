@@ -72,6 +72,7 @@ SAID: dict[str, Said] = {
     "org_glossary_rw": Said("edit any glossary term in the organization"),
     "data_product_read": Said("see data products"),
     "data_product_rw": Said("create, edit and delete data products", True),
+    "agent_rw": Said("create, edit and delete agents", True),
     "data_product_owner": Said("own data products and approve access to them", True),
     "relationship_owner": Said("own relationships and approve access to them", True),
     "metric_owner": Said("own metrics", True),
@@ -84,6 +85,7 @@ SAID: dict[str, Said] = {
     "write": Said("write data where a table's write grant names the role", True),
     "command_execution": Said("run the commands assigned to the role", True),
     "data_residency": Said("set the region data is kept in"),
+    "chat": Said("use Provisa's chats"),
 }
 _ABOUT_DATA = frozenset(
     {"full_results", "view_governance", "catalog_read", "no_aggregations", "ignore_relationships"}

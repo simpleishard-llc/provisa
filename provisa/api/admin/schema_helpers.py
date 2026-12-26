@@ -171,13 +171,14 @@ async def _ensure_openapi_spec(source_id: str) -> bool:
 
 
 @passes_on
-def _rebuild_schemas() -> Coroutine[Any, Any, bool]:
+def _rebuild_schemas(*, if_stale: bool = False) -> Coroutine[Any, Any, bool]:
     """The schema build (``app._rebuild_schemas``), for the mutations that import it from here.
     The build's recorded cause is the mutation calling this, not this pass-through (REQ-1914): a
-    plain function, so the caller's frame is under it when the build is called."""
+    plain function, so the caller's frame is under it when the build is called. ``if_stale`` is
+    the build's own: a model already built at the stored ``build`` stamp is not built again."""
     from provisa.api.app import _rebuild_schemas as rebuild
 
-    return rebuild()
+    return rebuild(if_stale=True) if if_stale else rebuild()
 
 
 def _compute_can_deploy_to_db(
@@ -614,11 +615,12 @@ async def _fetch_table_with_columns(
         mv_business_day_grain=bool(row.get("mv_business_day_grain", False)),  # REQ-962
         modeling_role=row.get("modeling_role"),  # REQ-1320
         modeling_history=row.get("modeling_history"),  # REQ-1320
-        derived_tags=list(derived_tags_for_table(row, _source_type)),  # REQ-1443
+        derived_tags=list(derived_tags_for_table(row, _source_type, col_rows)),  # REQ-1443
         stored_product_ids=listing.products.get(row["id"], []),  # REQ-1634
         enable_aggregates=bool(row.get("enable_aggregates", False)),
         enable_group_by=bool(row.get("enable_group_by", False)),
         approval_hook=row["approval_hook"],  # REQ-204
+        mdm_mapping=row["mdm_mapping"],  # REQ-2281
         can_deploy_to_db=can_deploy,
         live=_live_type_from_row(row.get("live")),
         delta=_delta_type_from_row(row.get("delta")),  # REQ-874

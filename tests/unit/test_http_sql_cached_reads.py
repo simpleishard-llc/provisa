@@ -24,6 +24,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import pytest
 import redis
@@ -120,21 +121,21 @@ def _cached(sql: str, ttl: int | None = None) -> str:
     return f"-- @provisa {asked}\n{sql}"
 
 
-def _hit(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _hit(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     """The adapter's answer to a request, once the cache has given Python one like it."""
     before = _state(boot)["served"]
     answer = None
     for _ in range(5):
-        answer = _ask(boot, *asked, **how)
+        answer = ask(boot, *asked, **how)
         assert answer.status == 200, answer
         if _state(boot)["served"] > before:
             return answer
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
-def _is_pythons(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _is_pythons(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     served = _state(boot)["served"]
-    answer = _ask(boot, *asked, **how)
+    answer = ask(boot, *asked, **how)
     assert _state(boot)["served"] == served, answer.headers
     return answer
 
@@ -385,14 +386,16 @@ def secured_pair(postgres, store):  # noqa: F811
         yield boot
 
 
-_callers: dict[str, dict[str, dict[str, str]]] = {}
+#: By the server itself, not its database's name: a worker that comes back to this file starts another
+#: server on the same name, and a sign-in to the first is none of the second's.
+_callers: WeakKeyDictionary[WorkerBoot, dict[str, dict[str, str]]] = WeakKeyDictionary()
 
 
 def _owners(boot: WorkerBoot) -> list[tuple[dict[str, str], list[int]]]:
     """Two callers of one role, each with the ids of its own rows of ``kinds``."""
-    if boot.database not in _callers:
-        _callers[boot.database] = {n: _signed_in(boot, n, "owner") for n in ("alice", "bob")}
-    held = _callers[boot.database]
+    if boot not in _callers:
+        _callers[boot] = {n: _signed_in(boot, n, "owner") for n in ("alice", "bob")}
+    held = _callers[boot]
     return [(held["alice"], [1, 3]), (held["bob"], [2])]
 
 

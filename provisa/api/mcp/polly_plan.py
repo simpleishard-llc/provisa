@@ -12,12 +12,19 @@
 the list as each one ends. The words are the model's own, given through one tool, ``show_plan``,
 which runs nothing: each call streams to the browser as a ``plan`` event of its own and is never
 among the tools the chat panel's strip names. A call carries the whole list, so a step added or
-dropped is a list that differs, and no plan is held on the server between requests."""
+dropped is a list that differs, and no plan is held on the server between requests.
 
-# Requirements: REQ-2455
+Parts of a request that do not need each other run at once, and there the server says how each
+stands (REQ-2470): the model speaks only between its replies, so it cannot tell when one ended. A
+part is a step of the plan the model names where it asks for the work, in ``part`` of a lookup or
+of run_helpers (``polly_helpers``); the :class:`Board` keeps the turn's plan and each part's state,
+time and result on it."""
+
+# Requirements: REQ-2455, REQ-2470
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 SHOW_PLAN = "show_plan"
@@ -65,8 +72,25 @@ SYSTEM_SECTION = (
     "that step done or failed and the next one running, in the same reply as the next step's tool "
     "call. Keep a step's words the same from call to call; add or drop steps when the work "
     "changes. Close the plan in your last reply: show_plan with every step done or failed, beside "
-    "your full answer as text. A simple question gets no plan, however many lookups it takes."
+    "your full answer as text. A simple question gets no plan, however many lookups it takes, "
+    "except a result reshaped on screen from a sample (RESHAPING A RESULT ON SCREEN).\n"
+    "PARTS AT ONCE: when the user asks for two or more things that do not need each other's "
+    "results, and one statement answers each, joined or grouped as it may be (show pets, vets and "
+    "users; compare sales, returns and complaints), they are parts, each on its own: never joined or folded into one statement. Ask for all of them in ONE reply, "
+    "each run_sql with its `part`: what it is called, in a few plain words of the user's language "
+    "(Pets). The user sees the parts running side by side, each with its state, its time and its "
+    "rows, so state no show_plan for them. Then answer with one section for each part, headed "
+    "with that name, its own result under it."
 )
+
+#: The argument of a lookup that names the part of the request it answers.
+PART_ARGUMENT: dict[str, Any] = {
+    "type": "string",
+    "description": (
+        "Only when this reply asks for two or more independent parts: this part's name, in a few "
+        "plain words"
+    ),
+}
 
 
 def _step(step: Any) -> dict[str, str]:
@@ -83,6 +107,51 @@ def _step(step: Any) -> dict[str, str]:
     if status in _ENDED and not (result and result.strip()):
         raise ValueError(f"step {text!r} is {status} and needs a result: what it gave, or why not")
     return {"text": text, "status": status, **({"result": result} if result else {})}
+
+
+class Board:
+    """The turn's plan as the browser last had it. The model's list replaces it; a part's state,
+    time and result are the server's, and a step the model restates keeps the time it took."""
+
+    def __init__(self) -> None:
+        self._steps: list[dict[str, Any]] = []
+
+    def __contains__(self, name: str) -> bool:
+        return any(s["text"] == name for s in self._steps)
+
+    def _event(self) -> dict:
+        return {"type": "plan", "steps": [dict(s) for s in self._steps]}
+
+    def stated(self, event: dict) -> dict:
+        """The model's own ``plan`` event, taken on: what is sent for it."""
+        measured = {
+            s["text"]: {k: s[k] for k in ("seconds", "rows") if k in s} for s in self._steps
+        }
+        self._steps = [
+            {**step, **(measured.get(step["text"], {}) if step["status"] in _ENDED else {})}
+            for step in event["steps"]
+        ]
+        return self._event()
+
+    def add(self, names: Iterable[str]) -> None:
+        """Parts about to be worked on: steps already listed stay where they are."""
+        for name in names:
+            if name not in self:
+                self._steps.append({"text": name, "status": "pending"})
+
+    def running(self, name: str) -> dict:
+        """``seconds`` 0: the server times it, so the browser counts while it runs."""
+        return self._set(name, {"status": "running", "seconds": 0})
+
+    def ended(self, name: str, *, failed: bool, seconds: float, **result: Any) -> dict:
+        """``result``: ``result``, in words, or ``rows``, how many a lookup read."""
+        status = "failed" if failed else "done"
+        return self._set(name, {"status": status, "seconds": round(seconds, 2), **result})
+
+    def _set(self, name: str, state: dict[str, Any]) -> dict:
+        at = next(i for i, s in enumerate(self._steps) if s["text"] == name)
+        self._steps[at] = {"text": name, **state}
+        return self._event()
 
 
 def _event(args: dict) -> dict:

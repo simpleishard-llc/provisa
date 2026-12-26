@@ -68,6 +68,10 @@ KIND_DIRS: dict[str, str] = {
     "data_products": "data-products",  # REQ-1526
     "erd_layouts": "erd-layouts",  # REQ-2189
     "column_rules": "column-rules",  # REQ-2278
+    "agents": "agents",  # REQ-2465
+    # REQ-1003: a trigger is a definition of the model, so it travels in the tree: a load clears
+    # every table of its scope and writes back what the tree holds.
+    "scheduled_triggers": "triggers",
 }
 
 #: REQ-2278: what a column rule is keyed on, as the second segment of its path names it.
@@ -195,6 +199,7 @@ OWNER_KEYS = (
     "owner_term_id",
     "owner_role_id",
     "owner_metric_name",
+    "owner_agent_name",
     "owner_domain_id",
     "owner_rule_tag_id",
     "at",
@@ -237,6 +242,7 @@ def _assignments_for(
         # REQ-2208: a ROLE tag's file is the role's, a METRIC tag's the metric's.
         carried["owner_role_id"] = row["role_id"]
         carried["owner_metric_name"] = row["metric_name"]
+        carried["owner_agent_name"] = row["agent_name"]  # REQ-2465: an AGENT tag's, the agent's
         carried["owner_domain_id"] = None
         carried["owner_rule_tag_id"] = None
         if row["rls_rule_id"] is not None:
@@ -446,22 +452,6 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             {"table": paths[int(a["table_id"])], **{k: v for k, v in a.items() if k != "table_id"}}
             for a in row["alias_lists"]
         ]
-        # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): a cross-reference
-        # adapter names its table and each mapped table by its path.
-        block["crosswalks"] = [
-            {
-                "table": paths[int(w["table_id"])],
-                **{k: v for k, v in w.items() if k not in ("table_id", "mappings")},
-                "mappings": [
-                    {
-                        "table": paths[int(m["table_id"])],
-                        **{k: v for k, v in m.items() if k != "table_id"},
-                    }
-                    for m in w["mappings"]
-                ],
-            }
-            for w in row["crosswalks"]
-        ]
         block["aliases"] = [
             {k: v for k, v in entity("entity_aliases", a).items() if k != "entity"}
             for a in sorted(aliases_by_entity.get(row["name"], []), key=lambda a: a["alias"])
@@ -480,8 +470,6 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                     {
                         "rel_type": e["rel_type"],
                         "to": term_paths[e["to_term_id"]],
-                        # REQ-2281 rule 3: its optional entity edge name, written only when set.
-                        **({"alias": e["alias"]} if e["alias"] is not None else {}),
                     }
                     for e in edges
                     if e["from_term_id"] == row["id"]
@@ -604,8 +592,9 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             ),
         )
 
-    for table, key, owner in (  # REQ-2208: a metric's and a role's tags in its file
+    for table, key, owner in (  # REQ-2208: a metric's, a role's and an agent's tags in its file
         (org.metrics, "name", "owner_metric_name"),
+        (org.agents, "name", "owner_agent_name"),  # REQ-2465
         (org.roles, "id", "owner_role_id"),
     ):
         for row in await _rows(conn, table, schema):
@@ -629,6 +618,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
         (org.materialized_views, "id"),
         (org.stores, "id"),  # REQ-1922: one file per store (its URL stays behind, a binding)
         (org.org_regions, "id"),  # REQ-1921: one file per region the org selects
+        (org.scheduled_triggers, "id"),  # REQ-1003: one file per trigger
     ):
         for row in await _rows(conn, table, schema):
             tree[kind_path(KIND_DIRS[table.name], row[key])] = entity(table.name, row)

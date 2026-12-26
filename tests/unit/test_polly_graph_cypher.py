@@ -18,7 +18,7 @@ checked first, by the steps the Cypher endpoint runs before executing anything: 
 run never reaches the page, and Polly is answered with the real error.
 """
 
-# Requirements: REQ-1848, REQ-1795, REQ-2376
+# Requirements: REQ-1848, REQ-1795, REQ-2376, REQ-2168
 
 from __future__ import annotations
 
@@ -171,6 +171,25 @@ async def test_a_path_returning_only_its_nodes_is_refused(state):
     problem = await cypher_read_problem(state, _ROLE, query)
     assert problem is not None
     assert "OF_PRODUCT, ON_ORDER" in problem and "return it" in problem
+
+
+async def test_a_path_collapsed_to_a_virtual_relationship_is_drawn(state):
+    """REQ-2168, REQ-2472: asked to see a path as one edge, Polly answers with a virtual
+    relationship: her instructions name the function, and the statement is a read that runs."""
+    from provisa.api.mcp import chat
+    from provisa.cypher.parser import writes_in
+
+    assert "apoc.create.vRelationship(p, 'SHIPS_TO', {}, t) AS r" in chat._SYSTEM
+    label = await _labels(state)
+    query = (
+        f"MATCH (i:{label['order_items']})-[:ON_ORDER]->(:{label['orders']})-[:PLACED_BY]->"
+        f"(c:{label['customers']}) "
+        "RETURN i, c, apoc.create.vRelationship(i, 'BOUGHT_BY', {}, c) AS r LIMIT 25"
+    )
+    assert not writes_in(query)
+    read = await check_graph_read(state, _ROLE, query)
+    assert read.problem is None
+    assert read.columns == {"i": "node", "c": "node", "r": "edge"}
 
 
 async def test_a_bound_path_returned_whole_draws_its_relationships(state):

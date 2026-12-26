@@ -40,11 +40,12 @@ from provisa.transpiler.bind_style import NAMED, BindStyle, BoundStatement
 from provisa.transpiler.sqlite_direct import answered_types
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
+from provisa.executor.drivers.sqlite_file import SQLiteFile
 from provisa.executor.result import QueryResult
 from provisa.executor.statement_cancel import sqlalchemy_cancel
+from provisa.federation.file_locks import being_written
 
 if TYPE_CHECKING:
-    from provisa.executor.drivers.sqlite_file import SQLiteFile
     from provisa.transpiler.sqlite_direct import Declared
 
 
@@ -276,6 +277,10 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         return bool(engine.url.database) and engine.url.database != ":memory:"
 
     @property
+    def adapter_reads_file(self) -> bool:
+        return self.reads_sqlite_file
+
+    @property
     def reads_local_file(self) -> bool:
         """Whether the source is a SQLite database file on this server's own disk (REQ-1660),
         rather than one at a remote location, which the engine reads (REQ-1997)."""
@@ -329,9 +334,6 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
     def sqlite_file(self) -> SQLiteFile | None:
         """The file as the compiled adapter reads it, until the source is closed. None for one in
         WAL mode, whose readers must all share one SQLite, and while a write has the file."""
-        from provisa.executor.drivers.sqlite_file import SQLiteFile
-        from provisa.federation.file_locks import being_written
-
         with self._file_lock:
             engine = self._engine
             if self._file is not None or engine is None:

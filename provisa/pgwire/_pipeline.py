@@ -521,14 +521,15 @@ class _Plan:
         style = pools.bind_style(self.source_id)
         analyze = self.direct_explain
         if analyze is None:
-            return self.direct.bound(style, given or ())
+            return dataclasses.replace(self.direct.bound(style, given or ()), served=self.ctx)
         from provisa.executor.explain import explain_prefix
         from provisa.transpiler.bind_style import explained
 
         prefix = explain_prefix(self.dialect, analyze=analyze)
-        return self.direct.bound(
+        bound = self.direct.bound(
             style, given or (), wrap=lambda t: explained(t, prefix, analyze=analyze)
         )
+        return dataclasses.replace(bound, served=self.ctx)
 
     def with_physical(self, engine: Any, tree: Any) -> "_Plan":
         """This ENGINE plan with ``tree`` as its physical statement: :attr:`physical_sql` its
@@ -556,15 +557,16 @@ def engine_statement(
         given = []
     assert plan.physical_tree is not None  # an ENGINE plan always carries its tree
     if plan.engine_explain is None:
-        return engine.bound(plan.physical_tree, given)
+        return dataclasses.replace(engine.bound(plan.physical_tree, given), served=plan.ctx)
     from provisa.executor.explain import explain_prefix
     from provisa.transpiler.bind_style import explained
 
     prefix = explain_prefix(engine.dialect, analyze=plan.engine_explain)
     analyze = plan.engine_explain
-    return engine.bound(
+    bound = engine.bound(
         plan.physical_tree, given, wrap=lambda t: explained(t, prefix, analyze=analyze)
     )
+    return dataclasses.replace(bound, served=plan.ctx)
 
 
 # --------------------------------------------------------------------------- #
@@ -1055,9 +1057,11 @@ def file_keeps(
     if declared is None:
         # A remote file (REQ-1997), one not read yet since the server started, or one gone.
         return f"what the file of {source_id!r} declares is not read on this node"
+    # Only what the statement reads: the source's every column was typed for each new statement.
+    named = {table.name.lower() for table in physical.find_all(sqlglot.exp.Table)}
     registered = {
         table: columns
-        for schemas in source_column_types(state, source_id).values()
+        for schemas in source_column_types(state, source_id, named).values()
         for tables in schemas.values()
         for table, columns in tables.items()
     }
@@ -2085,9 +2089,15 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
         return False
 
     _refuse_composed_mutators(tree, commands)
+    from provisa.api.data.action_governance import capped_by_its_statement
+
+    # REQ-005: the role's row cap bounds the statement's answer, after it orders and limits the
+    # command's rows, where the statement is one that cap bounds as it does a table read. A
+    # catalog statement is answered uncapped (REQ-2190), so the command's rows stay capped there.
+    capped = current_catalog_request.get() is not None or not capped_by_its_statement(tree)
 
     async def _run(name: str, args: dict) -> list[dict]:
-        return await invoke_tracked_function(name, args, state, role_id)
+        return await invoke_tracked_function(name, args, state, role_id, capped=capped)
 
     # normalized_sql is postgres downstream (then transpiled per route), so build the inline
     # relations in the postgres dialect for a faithful round-trip.
@@ -2815,6 +2825,11 @@ class _Governed:
     relation_argument: bool = False
     # The session variables its caller gave out of band, of this use alone: never kept.
     session_vars: dict[str, str] | None = None
+    # The session values it holds, by name: those ``settings_read`` names, as _bound_to_session
+    # wrote them into ``tree``; and, of a write, every one, for it was admitted on them (None: a
+    # read). One held from its Describe is governed again under others.
+    values_written: Mapping[str, str | None] = field(default_factory=dict)
+    admitted_on: Mapping[str, str] | None = None
     # The statement with the commands it names localized: they ran once, as it was prepared, and
     # are not run again when it is governed again. None: it names none.
     front: Any = None
@@ -2846,13 +2861,33 @@ def governed_statement_is_current(
     governed: _Governed, state: Any, *, as_of: str | None = None
 ) -> bool:
     """Whether ``governed`` may still be routed: minted by this process's ``govern_statement``,
-    governed under the schema generation that is still live and under the time travel ``as_of``
-    the caller now reads at (REQ-2110). A caller holding a stale one governs the statement again."""
+    governed under the schema generation that is still live, under the time travel ``as_of`` the
+    caller now reads at (REQ-2110), to the reach the person bound to the call has now (REQ-2219)
+    and on the session values bound to it (REQ-1382). A caller holding a stale one governs the
+    statement again."""
+    from provisa.entitlements.runtime import current_mask_hash
+
+    mask = governed.gov_ctx.entitlement_mask  # None: nothing narrowed the role
     return (
         stamp_is_valid(governed.stamp)
         and governed.schema_generation == (state.schema_boot_id, state.schema_version)
         and governed.as_of == as_of
+        and ("" if mask is None else mask.hash) == current_mask_hash(state, governed.role_id)
+        and _holds_the_session_values(governed)
     )
+
+
+def _holds_the_session_values(governed: _Governed) -> bool:
+    """Whether the session values ``governed`` holds are the ones bound to the call now."""
+    from provisa.core.request_context import session_vars_for
+
+    if not governed.values_written and governed.admitted_on is None:
+        return True  # a read of no session value: the same for every caller
+    given = governed.session_vars
+    now = given if given is not None else session_vars_for(governed.role)
+    if governed.admitted_on is not None and governed.admitted_on != now:
+        return False
+    return all(now.get(name) == value for name, value in governed.values_written.items())
 
 
 def _entitlement_statement(tree: Any, gov_ctx: Any, state: Any) -> Any:
@@ -3260,7 +3295,7 @@ async def _govern_anew(
         view_command,
         view_command_inputs,
     )
-    from provisa.compiler.stage2 import govern, governed_tree
+    from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
     from provisa.pgwire.governed_plan import role_governance
     from provisa.security.selected_domains import refuse_outside
 
@@ -3277,6 +3312,8 @@ async def _govern_anew(
     def _governance() -> Any:
         if not built:
             governance = role_governance(state, surface, role_id, view.statement)
+            # REQ-039: this is the path of SQL a role wrote; a surface's is _govern_compiled.
+            governance = dataclasses.replace(governance, role_wrote=True)
             built.append(governance if narrow is None else narrow(governance))
         return built[0]
 
@@ -3289,6 +3326,8 @@ async def _govern_anew(
     from provisa.compiler.prepared import prepare_front_end
 
     from provisa.compiler.definitions import DefinitionNotAvailable
+    from provisa.compiler.served_statements import StatementNotServed
+    from provisa.compiler.write_admission import WritePartNotCarried
     from provisa.core.json_refusal import JsonColumnDrift
 
     try:
@@ -3297,6 +3336,10 @@ async def _govern_anew(
         )
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
+        raise
+    except (StatementNotServed, WritePartNotCarried):
+        # Nor is a statement that is neither a query nor a data write, or a write holding a part
+        # that is not carried to its source.
         raise
     except JsonColumnDrift:
         # Nor is a metric over a column whose type at its source has changed (REQ-2320).
@@ -3549,6 +3592,7 @@ async def _govern_anew(
     _writes = is_write(_parsed_input)
     _admission_vars = session_vars() if _writes else None
     with write_refusals_recorded(sql, role_id, _parsed_input, gov_ctx, state):  # REQ-1386
+        refuse_row_bounds(_parsed_input, gov_ctx)
         if _expanded:
             # The marked statement is governed in place: nothing reads it after.
             governed_statement = await _off_loop(
@@ -3574,7 +3618,7 @@ async def _govern_anew(
     # governed statement as a row rule is (mv/view_read.py).
     from provisa.mv.view_read import read_stored_view_tree
 
-    _read_on_tree = await read_stored_view_tree(governed_statement, state, gov_ctx)
+    _read_on_tree = await read_stored_view_tree(governed_statement, state, gov_ctx, _travel)
     # REQ-1893: after the stored views, whose rules read tables of versions too.
     if read_versions(governed_statement, state, gov_ctx, _travel) or _read_on_tree:
         governed_semantic = governed_statement.sql(dialect="postgres")
@@ -3646,6 +3690,7 @@ async def _govern_anew(
         governed_semantic=governed_semantic,
         tree=governed_statement,
         settings_read=_settings_read(governed_statement, governed_semantic),
+        admitted_on=_admission_vars,
         stages_columns=_staging,
         schema_generation=view.generation,
         surface=surface,
@@ -3691,7 +3736,10 @@ async def _bound_to_session(
             state.column_transforms,
             lambda command, name: admit_command(command, state, governed.role_id, name),
         )
-    return dataclasses.replace(governed, tree=tree, governed_semantic=text, memo=memo)
+    written = {name: session_vars.get(name) for name in governed.settings_read}
+    return dataclasses.replace(
+        governed, tree=tree, governed_semantic=text, memo=memo, values_written=written
+    )
 
 
 async def _route_bounded(
@@ -7491,11 +7539,13 @@ async def _org_secrets_bound(plan: _Plan, state: Any) -> AsyncIterator[None]:
 
 
 async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
+    from provisa.core.request_deadline import RequestTimedOut
     from provisa.federation.engine_wake import ensure_engine_awake
     from provisa.federation.live_concurrency import acquire_plan_permits
     from provisa.federation.query_residency import prepare_engine_residency
 
     engine = state.federation_engine
+    ended: RequestTimedOut | None = None
     try:
         if wakes_engine(state):
             await ensure_engine_awake(state)  # REQ-1448
@@ -7505,6 +7555,11 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             return await _lent_plan_rows(plan, state, statement)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
         try:
+            try:
+                handed_failure.raise_for_read()  # REQ-2404
+            except RequestTimedOut as exc:
+                ended = exc
+                raise
             async with _org_secrets_bound(plan, state):
                 stream = await asyncio.to_thread(
                     engine.execute_engine_sync,
@@ -7515,8 +7570,11 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
         except BaseException:
             permits.release()
             raise
-    except Exception:
-        await finalize_audit(plan, 500, state)
+    except Exception as exc:
+        # REQ-2404: the deadline cancels this wait for the engine, which records no failed read, so
+        # neither does a kept read the deadline ended: the request's own record tells the timeout.
+        if exc is not ended:
+            await finalize_audit(plan, 500, state)
         raise
     stream = permits.wrap_stream(stream)
     return PlanRows(
@@ -7917,30 +7975,43 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
                     _span.set_attribute(_k, _v)
             _span.set_attribute("db.system", "postgres")
             _span.set_attribute("db.statement", plan.sql[:1000])
-            async with tenant_db.acquire() as _conn:
-                # Column names come from the result itself, so an empty result still has them.
-                # The statement's bound values, as the client gave them: its ANY($2) list is an
-                # array, not the control plane's jsonb. exec_params is None when it has none.
-                col_oids: list[int] | None = None
-                # REQ-2190: every client statement here runs as the role that reaches no more than
-                # a client may, whatever it reads, and any settings last as long as its transaction.
-                # The client's statement is its own text, run once: neither prepared nor JIT
-                # compiled on the control plane (database._unprepared, WITHOUT_JIT).
-                async with _conn.transaction():
-                    if plan.catalog_settings is not None:
-                        _setting, _values = set_statement(plan.catalog_settings)
-                        await _conn.fetch(_setting, *_values)
-                    await _conn.execute(WITHOUT_JIT)
-                    await _conn.execute(enter_client_role())
-                    if plan.catalog_settings is None:
-                        col_names, _rows = await _conn.fetch_with_columns(
-                            plan.sql, *(plan.exec_params or ()), bind_as_given=True, prepared=False
-                        )
-                    else:
-                        col_names, col_oids, _rows = await _conn.fetch_described(
-                            plan.sql, *(plan.exec_params or ()), bind_as_given=True, prepared=False
-                        )
-                rows = [tuple(r) for r in _rows]
+            from provisa.security.source_errors import source_errors
+            from provisa.transpiler.bind_style import BoundStatement
+
+            client_statement = BoundStatement(
+                plan.sql, (), None, lowered=plan.governed_tree, served=plan.ctx
+            )
+            with source_errors(client_statement):
+                async with tenant_db.acquire() as _conn:
+                    # Column names come from the result itself, so an empty result still has them.
+                    # The statement's bound values, as the client gave them: its ANY($2) list is an
+                    # array, not the control plane's jsonb. exec_params is None when it has none.
+                    col_oids: list[int] | None = None
+                    # REQ-2190: every client statement here runs as the role that reaches no more than
+                    # a client may, whatever it reads, and any settings last as long as its transaction.
+                    # The client's statement is its own text, run once: neither prepared nor JIT
+                    # compiled on the control plane (database._unprepared, WITHOUT_JIT).
+                    async with _conn.transaction():
+                        if plan.catalog_settings is not None:
+                            _setting, _values = set_statement(plan.catalog_settings)
+                            await _conn.fetch(_setting, *_values)
+                        await _conn.execute(WITHOUT_JIT)
+                        await _conn.execute(enter_client_role())
+                        if plan.catalog_settings is None:
+                            col_names, _rows = await _conn.fetch_with_columns(
+                                plan.sql,
+                                *(plan.exec_params or ()),
+                                bind_as_given=True,
+                                prepared=False,
+                            )
+                        else:
+                            col_names, col_oids, _rows = await _conn.fetch_described(
+                                plan.sql,
+                                *(plan.exec_params or ()),
+                                bind_as_given=True,
+                                prepared=False,
+                            )
+            rows = [tuple(r) for r in _rows]
             _span.set_attribute("db.row_count", len(rows))
         result = QueryResult(rows=rows, column_names=col_names, column_type_oids=col_oids)
     elif not state.source_pools.has(plan.source_id):
@@ -8691,6 +8762,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             )
         plan.scratch = tuple(_scratch)
         plan.reads_session = _reads_session
+        plan.session_read = _governed.settings_read  # REQ-2404
         plan.shared = _shared  # REQ-2404
         plan.approval_remembered = _remembered  # REQ-203
         if explain is None:  # an EXPLAIN of the statement is no read of its rows and carries none
@@ -9125,7 +9197,7 @@ async def _govern_compiled(
         as_postgres,
         built_as_read,
     )
-    from provisa.compiler.stage2 import govern, governed_tree
+    from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
 
     state, role_id = view.state, view.role_id
     exec_params = statement.exec_params
@@ -9144,8 +9216,10 @@ async def _govern_compiled(
     # Cypher, GraphQL, REST) meet the same refusal the raw-SQL path's do, at the same point —
     # parsed, not yet governed (provisa/compiler/definitions.py).
     from provisa.compiler.definitions import refuse_definition
+    from provisa.compiler.served_statements import refuse_unserved
 
     refuse_definition(_compiled_tree)
+    refuse_unserved(_compiled_tree)
 
     # REQ-1319: the compiled path serves Flight and the gRPC proxy — a metric ask arriving
     # as semantic SQL (metrics.<name>) must expand through the SAME single expansion the
@@ -9303,6 +9377,7 @@ async def _govern_compiled(
 
     _admission_vars = session_vars if is_write(_compiled_tree) else None
     with write_refusals_recorded(sql, role_id, _compiled_tree, gov_ctx, state):  # REQ-1386
+        refuse_row_bounds(_compiled_tree, gov_ctx)
         if _views_expanded:
             # The marked statement is governed in place: nothing reads it after.
             governed_statement = await _off_loop(
@@ -9320,7 +9395,7 @@ async def _govern_compiled(
     # stage.
     from provisa.mv.view_read import read_stored_view_tree
 
-    await read_stored_view_tree(governed_statement, state, gov_ctx)
+    await read_stored_view_tree(governed_statement, state, gov_ctx, _travel)
     # REQ-1893: after the stored views, whose rules read tables of versions too.
     read_versions(governed_statement, state, gov_ctx, _travel)
     governed_sql = governed_statement.sql(dialect="postgres")

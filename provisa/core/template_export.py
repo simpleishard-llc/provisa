@@ -49,11 +49,13 @@ from __future__ import annotations
 import json
 import tarfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from provisa.core.db import _validate_org_id
 from provisa.core.org_files import NODES
+from provisa.core.statement_cache import addressed
 
 if TYPE_CHECKING:
     from provisa.core.database import Database
@@ -261,12 +263,60 @@ async def org_schemas(platform: Database, tenant: Database, org_id: str) -> list
     return [schema for schema in wanted if schema in found]
 
 
+async def views_unsettled(
+    platform: Database, tenant: Database, org_id: str
+) -> tuple[list[str], list[str]]:
+    """The materialized views of ``org_id``, in any of its environments, whose build record
+    (``mv_build_state``) says their last refresh failed, each with its error, and those a refresh
+    holds now: what a template is not exported with. Every sandbox opened from it is copied from
+    those records and rows."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import mv_build_state
+
+    failed: list[str] = []
+    under_way: list[str] = []
+    schemas = await org_schemas(platform, tenant, org_id)
+    if not schemas:
+        return failed, under_way
+    async with tenant.acquire() as conn:
+        recording = [
+            row[0]
+            for row in await _rows(
+                conn,
+                "SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname IN :names AND c.relkind = 'r' AND c.relname = :record "
+                "ORDER BY n.nspname",
+                names=schemas,
+                record=mv_build_state.name,
+            )
+        ]
+        now = datetime.now(UTC)
+        for schema in recording:
+            held = addressed(mv_build_state, schema)
+            for r in (
+                await conn.execute_core(
+                    select(held.c.mv_id, held.c.status, held.c.last_error, held.c.lease_until)
+                    .where((held.c.last_error.is_not(None)) | (held.c.status == "refreshing"))
+                    .order_by(held.c.mv_id)
+                )
+            ).fetchall():
+                if r.status != "refreshing":
+                    failed.append(f"{r.mv_id} ({schema}): {r.last_error}")
+                elif r.lease_until is not None and r.lease_until > now:
+                    under_way.append(f"{r.mv_id} ({schema}): being refreshed")
+                else:
+                    failed.append(f"{r.mv_id} ({schema}): its refresh ended unfinished")
+    return failed, under_way
+
+
 async def export_template(
     platform: Database, tenant: Database, org_id: str, folder: Path, out: Path
 ) -> TemplateExport:
     """Export prepared template ``org_id`` -- its control-plane rows and its folder ``folder`` --
     into ``out``, a new directory. Refused by name when the org is not ready, was never recorded
-    ready, or ``out`` exists. Run with the org's runtime stopped: its DuckDB store is copied as a
+    ready, holds a view whose last refresh failed or has not ended (:func:`views_unsettled`), or
+    ``out`` exists. Run with the org's runtime stopped: its DuckDB store is copied as a
     file."""
     from provisa.core.schema_admin import demo_template_readiness, orgs
     from sqlalchemy import select
@@ -293,6 +343,11 @@ async def export_template(
         raise TemplateExportError(f"template {org_id} was never recorded ready")
     if not folder.is_dir():
         raise TemplateExportError(f"template {org_id} has no folder at {folder}")
+    failed, under_way = await views_unsettled(platform, tenant, org_id)
+    if failed or under_way:
+        raise TemplateExportError(
+            f"template {org_id} holds views not refreshed: {'; '.join([*failed, *under_way])}"
+        )
     schemas = await org_schemas(platform, tenant, org_id)
     out.mkdir(parents=True)
     (out / DATA).mkdir()

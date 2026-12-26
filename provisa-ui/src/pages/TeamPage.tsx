@@ -14,6 +14,7 @@ import { FilterInput } from "../components/admin/FilterInput";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
 import { useUrlFilter } from "../components/list/useUrlFilter";
+import { CopySymbolButton } from "../components/CopyButton";
 import { PageTitle } from "../components/PageTitle";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -150,7 +151,6 @@ export function TeamPage() {
   // fixed week was cutting off links that were meant to outlive it.
   const [expiresInDays, setExpiresInDays] = useState<number | string>(7);
   const [error, setError] = useState<string | null>(null);
-  const [copiedToken, setCopiedToken] = useState<string | null>(null);
   // REQ-1300: deletion is unrecoverable, so it is gated behind an explicit modal in which the
   // org_admin retypes the org id. Nothing about it is reachable by a single mis-click.
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -417,12 +417,6 @@ export function TeamPage() {
     }
   };
 
-  const handleCopy = async (orgId: string, token: string) => {
-    await navigator.clipboard.writeText(inviteUrl(orgId, token));
-    setCopiedToken(token);
-    setTimeout(() => setCopiedToken(null), 2000);
-  };
-
   const handleRevoke = async (token: string) => {
     await revokeInvite(token);
     setInvites((prev) => prev.filter((i) => i.token !== token));
@@ -520,6 +514,7 @@ export function TeamPage() {
           <Button
             onClick={handleCreate}
             disabled={!activeOrgId || !roleId || !(Number(expiresInDays) >= 1)}
+            data-changes="true"
             data-testid="team-invite-create"
           >
             {inviteEmail.trim() === "" ? t("teamPage.generateInvite") : t("teamPage.sendInvite")}
@@ -775,15 +770,11 @@ export function TeamPage() {
                         <Table.Td>
                           <Group gap="xs">
                             {!isSpent(inv) && (
-                              <Button
-                                size="compact-xs"
-                                variant="default"
-                                onClick={() => handleCopy(inv.org_id, inv.token)}
-                              >
-                                {copiedToken === inv.token
-                                  ? t("teamPage.copiedButton")
-                                  : t("teamPage.copyButton")}
-                              </Button>
+                              <CopySymbolButton
+                                text={inviteUrl(inv.org_id, inv.token)}
+                                title={t("teamPage.copyButton")}
+                                testId={`team-invite-copy-${inv.token}`}
+                              />
                             )}
                             {!isSpent(inv) && (
                               <Button

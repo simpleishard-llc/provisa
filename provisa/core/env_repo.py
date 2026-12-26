@@ -45,7 +45,7 @@ needs libgit2 built.
 """
 
 # Requirements: REQ-294, REQ-1487, REQ-1488, REQ-1489, REQ-1496, REQ-1502, REQ-1505, REQ-1524,
-# REQ-1526, REQ-1543, REQ-1555, REQ-2006
+# REQ-1526, REQ-1543, REQ-1555, REQ-2006, REQ-2467
 
 from __future__ import annotations
 
@@ -58,6 +58,9 @@ import tempfile
 import threading
 import time
 import zlib
+from collections.abc import Iterator
+from datetime import datetime
+from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -68,6 +71,7 @@ from dulwich.refs import Ref
 from dulwich.repo import Repo
 
 from provisa.core import env_files, step_clock
+from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.env_files import Rendered, dump_reusing, fingerprint
 from provisa.core.env_project import project
 from provisa.core.environments import org_schema
@@ -483,8 +487,79 @@ async def write_through(
     commit must not fail the change it observes, and a projection can fail for reasons that have
     nothing to do with the model -- a full disk, a repository someone deleted, a permission change.
     Narrowing it would let one of those reach the caller and undo an edit that succeeded.
+
+    One environment's write-throughs run one at a time, from the model's first read to the
+    position recorded (:func:`_write_lock`); each is announced after, outside the lock, as the
+    announcement pushes to the org's remote.
     """
     from provisa.core.env_ci import announce
+
+    lock = _write_lock(org_id, env)
+    try:
+        await lock.acquire()
+    except Exception:  # noqa: BLE001 — REQ-1524: a request's deadline met while waiting for it
+        sha, landed = await _not_landed(admin_db, org_id, env)
+    else:
+        try:
+            sha, landed = await _write_through(
+                conn, admin_db, org_id, env, schema, message, actor, onto, merged_from, like
+            )
+        finally:
+            lock.release()
+    if not landed:
+        await announce(admin_db, org_id, env, None, True)
+    elif sha is not None:
+        # REQ-1527: an unchanged model is not an event. ``sha is None`` here means the tree matched
+        # what the branch already held, so there is nothing for a pipeline to run against and
+        # nothing to mirror -- announcing it would make the status stream noise.
+        await announce(admin_db, org_id, env, sha, False)
+    return sha
+
+
+async def _not_landed(admin_db: "Database", org_id: str, env: str) -> tuple[None, bool]:
+    """The projection did not land: logged, and the environment marked drifted."""
+    import logging
+
+    from provisa.core.env_store import set_drifted
+
+    logging.getLogger(__name__).exception(
+        "projection of %s/%s did not land; marking the environment drifted", org_id, env
+    )
+    await set_drifted(admin_db, org_id, env, True)
+    return None, False
+
+
+#: See :func:`_write_lock`.
+_WRITE_LOCKS = tuple(CrossLoopLock() for _ in range(64))
+
+
+def _write_lock(org_id: str, env: str) -> CrossLoopLock:
+    """The lock one environment's write-throughs take in turn (REQ-1524, REQ-1543). At a first
+    boot the baseline (on the boot loop) and the commit of the types the sources give their
+    columns (detached, on a background worker's loop, REQ-2320) ran at once: the one that read the
+    older model committed its tree over the newer one, or recorded its position last, and the
+    environment then stood at a commit or a stamp that is not its model's, so no statement's audit
+    row named a commit until the next model change. Held across the awaits from the model's first
+    read to the position recorded, so the second writer reads the model as the first left it; a
+    lock of any loop's, since the two writers' loops differ. From a fixed set, as
+    :func:`_commit_lock`'s are, so an org that is gone leaves nothing behind."""
+    return _WRITE_LOCKS[zlib.crc32(f"{org_id}\0{env}".encode()) % len(_WRITE_LOCKS)]
+
+
+async def _write_through(
+    conn: "Connection",
+    admin_db: "Database",
+    org_id: str,
+    env: str,
+    schema: str,
+    message: str,
+    actor: str | None,
+    onto: str | None,
+    merged_from: str | None,
+    like: tuple[str, str] | None,
+) -> tuple[str | None, bool]:
+    """:func:`write_through` under its lock, but for the announcement: the sha, and whether the
+    projection landed."""
     from provisa.core.env_store import set_drifted, set_position
 
     from provisa.core.env_project import model_stamp
@@ -516,14 +591,7 @@ async def write_through(
             if held_at is not None:
                 _record_projection(repo, env, rendered, held_at)
     except Exception:  # noqa: BLE001 — REQ-1524: the projection never fails the change it observes
-        import logging
-
-        logging.getLogger(__name__).exception(
-            "projection of %s/%s did not land; marking the environment drifted", org_id, env
-        )
-        await set_drifted(admin_db, org_id, env, True)
-        await announce(admin_db, org_id, env, None, True)
-        return None
+        return await _not_landed(admin_db, org_id, env)
     recording = time.monotonic()
     await set_drifted(admin_db, org_id, env, False)
     if sha is not None:
@@ -533,10 +601,6 @@ async def write_through(
         await set_position(
             admin_db, org_id, env, deployed_sha=sha, deployed_stamp=exact_stamp, redo_sha=None
         )
-        # REQ-1527: an unchanged model is not an event. ``sha is None`` here means the tree matched
-        # what the branch already held, so there is nothing for a pipeline to run against and
-        # nothing to mirror -- announcing it would make the status stream noise.
-        await announce(admin_db, org_id, env, sha, False)
     elif exact_stamp is not None:
         # Unchanged: the model at this stamp is the tree the branch already holds. If that tip is
         # where the environment stands, the stamp now names it too.
@@ -547,7 +611,7 @@ async def write_through(
         if row is not None and at is not None and row["deployed_sha"] == at:
             await set_deployed_stamp(admin_db, org_id, env, exact_stamp)
     step_clock.took(f"{stepped}: its position recorded", time.monotonic() - recording)
-    return sha
+    return sha, True
 
 
 async def rebuild(
@@ -706,21 +770,39 @@ def resolve_sha(org_id: str, ref: str) -> str:
 
 def history(org_id: str, ref: str, limit: int = 100) -> list[dict[str, Any]]:
     """``ref``'s commits, newest first: what BROWSE shows and what LOAD picks from."""
+    return list(islice(_commits(org_id, ref), limit))
+
+
+def _commits(org_id: str, ref: str) -> Iterator[dict[str, Any]]:
+    """``ref``'s commits, newest first, each read as it is asked for."""
     repo = ensure_repo(org_id)
-    out: list[dict[str, Any]] = []
     sha: ObjectID | None = _resolve(repo, ref)
-    while sha is not None and len(out) < limit:
+    while sha is not None:
         commit = _object(repo, sha, Commit)
-        out.append(
-            {
-                "sha": sha.decode(),
-                "author": commit.author.decode(),
-                "message": commit.message.decode(),
-                "committed_at": commit.commit_time,
-            }
-        )
+        yield {
+            "sha": sha.decode(),
+            "author": commit.author.decode(),
+            "message": commit.message.decode(),
+            "committed_at": commit.commit_time,
+        }
         sha = commit.parents[0] if commit.parents else None
-    return out
+
+
+def commits_by(
+    org_id: str, env: str, actor: str | None, since: datetime
+) -> list[dict[str, Any]]:  # REQ-2467
+    """The commits ``actor`` made to ``env``'s branch since ``since``, newest first (None: the
+    system's). A commit is dated to the second, so one made in ``since``'s own second counts."""
+    if not has_branch(ensure_repo(org_id), env):
+        return []
+    author, start = _author(actor).decode(), int(since.timestamp())
+    made: list[dict[str, Any]] = []
+    for commit in _commits(org_id, env):
+        if commit["committed_at"] < start:
+            break
+        if commit["author"] == author:
+            made.append(commit)
+    return made
 
 
 def tip(org_id: str, env: str) -> str | None:

@@ -61,8 +61,8 @@ _META: dict[str, str] = {
     "on every surface (SQL, GraphQL, Cypher, proto, pg constraint) with the naming problems "
     "found in it",
     "derived_tags": "Tags computed from a table's own registration rather than assigned — its "
-    "star-schema role, whether it holds data-quality scan results, and whether Provisa generated it "
-    "for a domain, as its entity links or its library",
+    "star-schema role, whether it holds data-quality scan results, whether Provisa generated it "
+    "for a domain, as its entity links or its library, and whether a read must give it a parameter",
     # REQ-1443
     "sources": "Every registered source -- its identifier and its type",
     "dq_rules": "Each data-quality table's rules -- one row per check its contract declares, "
@@ -235,8 +235,8 @@ _OPS_OWN = (
 # REQ-2208 (THE TAGS REPORT): the meta table tag_instances and the report over it.
 _TAG_INSTANCE_COLUMNS: dict[str, str] = {
     "id": "Identity of the row: how the tag got there, the tag, the object and the assignment",
-    "object_kind": "Kind of object: source, table, column, relationship, command, product, term, "
-    "rls_rule, role, metric, document or section",
+    "object_kind": "Kind of object: source, domain, table, column, relationship, command, product, "
+    "term, rls_rule, role, metric, agent, document or section",
     "object_key": "The object's identity across kinds (kind:id)",
     "object_id": "The object's identity within its kind",
     "object_name": "How the names table of the last model build names the object; empty for a kind "
@@ -274,7 +274,7 @@ _TAG_INSTANCE_COLUMNS: dict[str, str] = {
     "source's allowed domains)",
     "read_term_domains": "The domains the row is read in as a glossary term is (a term's, or a "
     "library document's)",
-    "read_roles": "The roles a metric is granted to, whose tags they read",
+    "read_roles": "The roles a metric or an agent is granted to, whose tags they read",
 }
 
 # REQ-2208 (decision 2026-11-13): the library views. What each says of the object it names is
@@ -750,7 +750,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "id": "Assignment identifier",
         "tag_id": "Tag attached, with its parameter when it has one (e.g. entity:customer)",
         "base_tag_id": "Tag attached, parameter stripped — the registry id",
-        "object_type": "Kind of object tagged (table, column, relationship, command)",
+        "object_type": "Kind of object tagged (source, domain, table, column, relationship, "
+        "command, command_column, product, term, rls_rule, role, metric)",
         "source_id": "Source of the tagged object",
         "table_id": "Tagged table, or the table owning the tagged column",
         "column_name": "Tagged column, when the object is a column",
@@ -765,6 +766,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "tenant_id": _TENANT,
         "product_id": "Tagged data product, when the object is a data product",  # REQ-2125
         "term_id": "Tagged glossary term, when the object is a term",  # REQ-2145
+        "domain_id": "Tagged domain, when the object is a domain",  # REQ-1375
     },
     # REQ-2208
     "tag_instances": _TAG_INSTANCE_COLUMNS,
@@ -814,7 +816,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "tag_expiry": {
         "id": "Assignment identifier",
         "tag_id": "Tag attached",
-        "object_type": "Kind of object tagged (table, column, relationship, command)",
+        "object_type": "Kind of object tagged (source, domain, table, column, relationship, "
+        "command, command_column, product, term, rls_rule, role, metric)",
         "source_id": "Source of the tagged object",
         "table_id": "Tagged table, or the table owning the tagged column",
         "column_name": "Tagged column, when the object is a column",
@@ -857,7 +860,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "tenant_id": _TENANT,
     },
     "derived_tags": {
-        "tag_id": "Computed tag (fact, dimension, data_quality, entity_links, library)",
+        "tag_id": "Computed tag (fact, dimension, data_quality, entity_links, library, "
+        "parameterized)",
         "object_type": "Kind of object tagged; always table — derivation is a table-level fact",
         "source_id": "Source the table belongs to",
         "table_id": "Table the tag was derived for",
@@ -935,7 +939,6 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "from_term_id": "Term the edge starts at",
         "to_term_id": "Term the edge ends at",
         "rel_type": "How the two relate (KIND_OF, RELATED_TO, PART_OF, SYNONYM_OF, …)",
-        "alias": "A PART_OF or RELATED_TO edge's optional name for its entity edges (upper snake case)",
         "from_term": "Name of the starting term",
         "to_term": "Name of the ending term",
         "tenant_id": _TENANT,

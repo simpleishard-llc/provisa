@@ -34,8 +34,8 @@ Lands on the TEST instance only: one isolated server over a database the harness
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import sqlite3
+import uuid
 
 import httpx
 import pytest
@@ -350,17 +350,17 @@ async def _links(srv, domain: str, role: str = _ADMIN) -> list[dict]:
 async def test_widget_pro_in_a_sales_note_is_a_scored_link_to_its_hub_row(scanned):
     srv, _ids = scanned
     [link] = await _links(srv, "sales")
+    # REQ-2394: the scan and the build give the hub row one key, a random one.
+    [key] = [r["hub_key"] for r in await _sql(srv, "SELECT hub_key FROM entities.product")]
+    assert uuid.UUID(key).version == 4
     assert link == {
         "entity": "text:entity:product",
-        # REQ-2281: the hub key is the entity and the hub row's least node, here the name node.
-        "hub_key": hashlib.md5(b"product|n||widget pro").hexdigest(),
+        "hub_key": key,
         "source_ref": "sales_notes.body",
         "raw_value": _NOTE,
         "norm_value": "widget pro",
         "score": 1.0,
     }
-    hub = await _sql(srv, "SELECT hub_key FROM entities.product")
-    assert [r["hub_key"] for r in hub] == [link["hub_key"]]
 
 
 async def test_the_date_in_the_note_produces_no_link(scanned):
@@ -396,12 +396,16 @@ async def test_a_manual_naming_widget_pro_has_a_mentions_edge_to_its_hub_row(sca
         "SELECT from_key, type, to_key, origin, span, spelling, score, source_ref "
         "FROM catalog.catalog_entity_edges",
     )
+    [manual] = await _sql(
+        srv, "SELECT hub_key FROM entities.manual WHERE display_name = 'Charging handbook'"
+    )
+    [product] = await _sql(srv, "SELECT hub_key FROM entities.product")
     at = _MANUAL.index("Widget Pro")
     assert edges == [
         {
-            "from_key": hashlib.md5(b"manual|n||charging handbook").hexdigest(),
+            "from_key": manual["hub_key"],
             "type": "MENTIONS",
-            "to_key": hashlib.md5(b"product|n||widget pro").hexdigest(),
+            "to_key": product["hub_key"],
             "origin": "found",
             "span": f"{at}-{at + len('Widget Pro')}",
             "spelling": "Widget Pro",

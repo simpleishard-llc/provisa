@@ -47,6 +47,20 @@ export interface RelationshipQueryTable {
   alias: string | null;
 }
 
+/** A table listed with its columns, each by the name SQL serves it by. */
+export interface RelationshipQueryListed extends RelationshipQueryTable {
+  columns: readonly { computedSqlAlias: string }[];
+}
+
+/** REQ-2281 (amended 2026-12-25): what the query of a source table's relationship to its entity
+ * reads: the source row, how it matched, the golden record and the hub row, each table with its
+ * columns; the hub or the golden record null where it is not listed. */
+export interface RecordQuery {
+  source: RelationshipQueryListed;
+  hub: RelationshipQueryListed | null;
+  golden: RelationshipQueryListed | null;
+}
+
 /** A relationship as its queries are built from it. Columns are stored key lists: comma-separated,
  * paired in order (provisa/compiler/sql_types.py key_list). */
 export interface RelationshipQueryRef {
@@ -58,6 +72,9 @@ export interface RelationshipQueryRef {
    * with the source's and the target's; null on an FK/PK-backed edge. */
   via: {
     table: RelationshipQueryTable;
+    /** The name the graph schema knows it by: its registered name, but a domain's entity link or
+     * edge view by its kind's (entity_links), never its stored name (REQ-2281). */
+    junctionName: string | null;
     sourceColumn: string;
     targetColumn: string;
     typeColumn: string | null;
@@ -70,6 +87,8 @@ export interface RelationshipQueryRef {
   graphqlField: string | null;
   /** REQ-1417: its API name, which REST and JSON:API ?include= take; null when none. */
   physicalName: string | null;
+  /** Set on a source table's generated relationship to an entity's hub or golden record. */
+  record: RecordQuery | null;
 }
 
 /** The role's graph schema as /data/graph-schema serves it: the parts a query is named by. */
@@ -136,6 +155,8 @@ export function sqlMcpLink(sql: string, mcpAsk: McpAsk, hold: ExplorerHold | nul
   return { to: "/explore", state: hold === null ? { mcpQuestion: ask } : { mcpDraft: ask } };
 }
 
+const sqlText = (value: string): string => `'${value.replace(/'/g, "''")}'`;
+
 /** ``a`` joined to ``b`` on their paired columns; null when the lists do not pair. */
 function joinOn(a: string, aCols: string, b: string, bCols: string): string | null {
   const left = keyColumns(aCols);
@@ -158,12 +179,78 @@ export function relationshipSql(rel: RelationshipQueryRef): string | null {
   if (toVia === null || fromVia === null) return null;
   const typed =
     v.typeColumn && v.typeValue !== null
-      ? ` and j.${quoteIdent(v.typeColumn)} = '${v.typeValue.replace(/'/g, "''")}'`
+      ? ` and j.${quoteIdent(v.typeColumn)} = ${sqlText(v.typeValue)}`
       : "";
   return (
     `select * from ${tableSqlRef(rel.source)} as s` +
     ` join ${tableSqlRef(v.table)} as j on ${toVia}${typed}` +
     ` join ${tableSqlRef(rel.target)} as t on ${fromVia} ${limit}`
+  );
+}
+
+/** How a source row matched, off its link, and the hub row's dates and state. */
+const MATCH_COLUMNS = ["rung", "match", "score", "seen_at"];
+const HUB_COLUMNS = ["first_seen", "last_seen", "retired"];
+
+/** REQ-2281 (amended 2026-12-25): SQL of a source table's relationship to its entity, its columns
+ * named: the source row's, how it matched, the golden values each as golden_COLUMN, and the hub
+ * row's dates and state. The golden record and the hub are left joined, so a source row is shown
+ * whatever is kept of it, and one the role is not served is left out with its columns. No two
+ * result columns share a name: one a source column already has is named for its part too. */
+export function recordSql(rel: RelationshipQueryRef, reader: MetaReader): string | null {
+  const { record, via } = rel;
+  if (record === null || via === null) return null;
+  const toLink = joinOn("s", rel.sourceColumn, "j", via.sourceColumn);
+  if (toLink === null) return null;
+  const typeOf = (tb: RelationshipQueryTable) => {
+    const root = reader.roots.get(rootKey(tb.domainId, tb.tableName));
+    return root ? reader.schema.rootType(root) : null;
+  };
+  const served = (tb: RelationshipQueryListed | null): string[] => {
+    const type = tb === null ? null : typeOf(tb);
+    if (tb === null || type === null) return [];
+    return tb.columns
+      .map((c) => c.computedSqlAlias)
+      .filter((c) => reader.schema.column(type, c) !== null);
+  };
+  const linkType = typeOf(via.table);
+  if (linkType === null) return null;
+  const taken = new Set<string>();
+  const named = (table: string, column: string, as: string, part: string) => {
+    let name = as;
+    while (taken.has(name.toLowerCase())) name = `${part}_${name}`;
+    taken.add(name.toLowerCase());
+    const read = `${table}.${quoteIdent(column)}`;
+    return name === column ? read : `${read} as ${quoteIdent(name)}`;
+  };
+  const hubColumns = served(record.hub);
+  const goldenColumns = served(record.golden);
+  const columns = [
+    ...served(record.source).map((c) => named("s", c, c, "source")),
+    ...MATCH_COLUMNS.filter((c) => reader.schema.column(linkType, c) !== null).map((c) =>
+      named("j", c, c, "link"),
+    ),
+    ...goldenColumns
+      .filter((c) => c !== rel.targetColumn)
+      .map((c) => named("g", c, `golden_${c}`, "record")),
+    ...HUB_COLUMNS.filter((c) => hubColumns.includes(c)).map((c) => named("h", c, c, "hub")),
+  ];
+  if (columns.length === 0) return null;
+  const typed =
+    via.typeColumn && via.typeValue !== null
+      ? ` and j.${quoteIdent(via.typeColumn)} = ${sqlText(via.typeValue)}`
+      : "";
+  const onKey = (t: string) => joinOn("j", via.targetColumn, t, rel.targetColumn);
+  const left = (tb: RelationshipQueryListed | null, columnsRead: string[], t: string) =>
+    tb === null || columnsRead.length === 0
+      ? ""
+      : ` left join ${tableSqlRef(tb)} as ${t} on ${onKey(t)}`;
+  return (
+    `select ${columns.join(", ")} from ${tableSqlRef(record.source)} as s` +
+    ` join ${tableSqlRef(via.table)} as j on ${toLink}${typed}` +
+    left(record.golden, goldenColumns, "g") +
+    left(record.hub, hubColumns, "h") +
+    ` limit ${RELATIONSHIP_QUERY_LIMIT}`
   );
 }
 
@@ -191,7 +278,7 @@ function isEdgeOf(
   edge: GraphSchemaDoc["relationship_types"][number],
 ): boolean {
   if (rel.via !== null) {
-    return edge.junction_table_name === rel.via.table.tableName && edge.type === rel.cypherType;
+    return edge.junction_table_name === rel.via.junctionName && edge.type === rel.cypherType;
   }
   if (edge.junction_table_name !== null) return false;
   const joined = joinedColumns(edge.join);
@@ -401,7 +488,12 @@ export function relationshipQueryLinks(
   const { reader, graph, vocabulary, odata } = surfaces;
   const run = (to: string, key: string, text: string | null): QueryLink | null =>
     text === null ? null : { to, state: explorerHandoff(to, { [key]: text }, null) };
-  const sql = reader && readsTables(rel, reader) ? relationshipSql(rel) : null;
+  const sql =
+    reader && readsTables(rel, reader)
+      ? rel.record === null
+        ? relationshipSql(rel)
+        : recordSql(rel, reader)
+      : null;
   const built: Record<RelationshipSurface, QueryLink | null> = {
     cypher: graph ? run("/graph", "query", relationshipCypher(rel, graph)) : null,
     sql: run("/sql", "sql", sql),
@@ -423,15 +515,45 @@ export function relationshipQueryLinks(
   });
 }
 
+/** The suffix of an entity's golden record's name (provisa/entities/served.py GOLDEN_SUFFIX). */
+const GOLDEN_SUFFIX = "__golden";
+const ENTITIES_DOMAIN = "entities";
+
+/** What the query of the relationship ``id`` reads of its entity, where it is one a source table's
+ * grounding generates: to the hub, or to a view of the entity's golden records (the served one, or
+ * one a domain adopted). Told by its id, written for its entity, its target and its source table
+ * (provisa/entities/relationships.py relationship_id, served.py golden_relationship_id). */
+function recordQuery(
+  id: string,
+  source: RelationshipQueryListed,
+  target: RelationshipQueryListed,
+  tables: readonly RelationshipQueryListed[],
+): RecordQuery | null {
+  const entities = tables.filter((tb) => tb.domainId === ENTITIES_DOMAIN && tb.alias !== null);
+  if (entities.includes(target) && id === `entity:${target.alias}:${source.tableName}`) {
+    const golden = entities.find((tb) => tb.alias === `${target.alias}${GOLDEN_SUFFIX}`);
+    return { source, hub: target, golden: golden ?? null };
+  }
+  if (!id.startsWith("entity-golden:")) return null;
+  const hub = entities.find(
+    (tb) =>
+      id === `entity-golden:${tb.alias}:${target.tableName}:${source.domainId}:${source.tableName}`,
+  );
+  // A hub the caller is not listed leaves its columns out; the golden record is still read.
+  return { source, hub: hub ?? null, golden: target };
+}
+
 /** An admin-listed relationship as its queries are built, its tables found in ``tables`` by id;
  * null for one that reaches a function, or whose tables are not listed. */
 export function relationshipQueryRef(
   r: {
+    id: number | string;
     sourceTableId: number;
     targetTableId: number | null;
     sourceColumn: string;
     targetColumn: string | null;
     viaTableId: number | null;
+    viaTableName: string | null;
     viaSourceColumn: string | null;
     viaTargetColumn: string | null;
     viaTypeColumn: string | null;
@@ -441,7 +563,7 @@ export function relationshipQueryRef(
     graphqlAlias: string | null;
     physicalName: string | null;
   },
-  tables: readonly RelationshipQueryTable[],
+  tables: readonly RelationshipQueryListed[],
 ): RelationshipQueryRef | null {
   const byId = (id: number | null) => (id === null ? undefined : tables.find((tb) => tb.id === id));
   const pick = (tb: RelationshipQueryTable): RelationshipQueryTable => ({
@@ -459,6 +581,7 @@ export function relationshipQueryRef(
     if (!table || r.viaSourceColumn === null || r.viaTargetColumn === null) return null;
     via = {
       table: pick(table),
+      junctionName: r.viaTableName,
       sourceColumn: r.viaSourceColumn,
       targetColumn: r.viaTargetColumn,
       typeColumn: r.viaTypeColumn,
@@ -478,5 +601,6 @@ export function relationshipQueryRef(
     // field the same way (provisa/compiler/naming.py junction_field_name).
     graphqlField: r.graphqlAlias,
     physicalName: r.physicalName,
+    record: via === null ? null : recordQuery(String(r.id), source, target, tables),
   };
 }

@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 import sqlglot.expressions as exp
 
 from provisa.compiler.definitions import NotAvailableHere
+from provisa.compiler.served_statements import StatementNotServed
 from provisa.core.session_time_zone import bind_zone, reset_zone
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.session_zone import refuse_other_zone
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
     from provisa.executor.result import QueryResult
     from provisa.compiler.sql_gen import TableMeta
+    from provisa.compiler.sql_types import CompilationContext
     from provisa.pgwire.server import ProvisaSession
     from provisa.pgwire._pipeline import _Plan
 
@@ -109,6 +111,9 @@ _PARSE_FROM_RE = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+
+#: A COPY whose rows go to or come from the client: the only ones served.
+_WITH_THE_CLIENT_RE = re.compile(r"\b(?:TO\s+STDOUT|FROM\s+STDIN)\b", re.IGNORECASE)
 
 # PG COPY wire message codes (appended to ServerResponse in postgres.py)
 _COPY_OUT_RESPONSE = b"H"
@@ -320,6 +325,8 @@ async def _insert_rows(
     col_names: list[str],
     rows: list[list],
     versions: SourcesRead | None,
+    *,
+    served: CompilationContext | None = None,
 ) -> int:
     """Write *rows* into a table of a writable source in bulk (REQ-586): by the source's own COPY
     where it has one, by INSERTs of many rows elsewhere, whole or not at all where the source can
@@ -348,6 +355,7 @@ async def _insert_rows(
         table,
         col_names,
         whole,
+        served=served,
     )
     return len(whole)
 
@@ -402,6 +410,10 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
                 )
             return self._handle_copy_from(ctx, sql, schema, table, explicit_cols, fmt, role_id)
 
+        # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
+        if _WITH_THE_CLIENT_RE.search(sql) is None:
+            # A file or a program of the server's: refused with the message every surface gives.
+            raise StatementNotServed
         raise ValueError(f"Cannot parse COPY statement: {sql!r}")
 
     # ------------------------------------------------------------------
@@ -603,7 +615,15 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
 
         try:
             inserted = run_on_connection_loop(
-                _insert_rows(tm.source_id, target_schema, target_table, use_cols, rows, versions),
+                _insert_rows(
+                    tm.source_id,
+                    target_schema,
+                    target_table,
+                    use_cols,
+                    rows,
+                    versions,
+                    served=_state.contexts[role_id],
+                ),
                 timeout=request_timeout_for("pgwire"),
             )
         except RowsMayRemain:

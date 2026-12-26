@@ -12,12 +12,14 @@
 
 from __future__ import annotations
 
+import functools
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
-from provisa.core.sync_pool import SOURCE_POOL_MAX
+from provisa.core.sync_pool import SOURCE_POOL_MAX, PoolTimeout
 from provisa.executor.result import QueryResult
+from provisa.security.source_errors import source_errors
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
 if TYPE_CHECKING:
@@ -28,6 +30,58 @@ if TYPE_CHECKING:
     from provisa.executor.pool import SourceVersions
 
 # Requirements: REQ-027, REQ-052, REQ-586
+
+
+#: The methods of a driver and of its streams that run a statement on the source or read its rows.
+_RUNS_STATEMENT = (
+    "execute",
+    "execute_as",
+    "execute_reporting_generated",
+    "execute_in_one_transaction",
+    "execute_ddl",
+    "load",
+    "open_stream",
+)
+_READS_ROWS = ("fetch", "fetch_arrow", "fetch_raw")
+
+
+def _running(method: Callable[..., Any]) -> Callable[..., Any]:
+    """``method`` of a driver, the source's error told as ``security.source_errors`` tells it, and
+    the stream it opens told the statement its rows are read for."""
+
+    @functools.wraps(method)
+    async def _run(self: Any, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        run = statement if isinstance(statement, BoundStatement) else None
+        if isinstance(statement, RowLoad):
+            run = statement.standing_for
+        # Else many statements, a role's command run on the source as it is written.
+        with source_errors(run, of_a_role=run is None):
+            result = await method(self, statement, *args, **kwargs)
+        if run is not None and isinstance(result, DirectResultStream):
+            result.statement_read = run
+        return result
+
+    return _run
+
+
+def _reading(method: Callable[..., Any]) -> Callable[..., Any]:
+    """``method`` of a driver's stream, its error told as the statement's opening's is."""
+
+    @functools.wraps(method)
+    async def _read(self: Any, *args: Any, **kwargs: Any) -> Any:
+        with source_errors(self.statement_read):
+            return await method(self, *args, **kwargs)
+
+    return _read
+
+
+def _told(cls: type, names: tuple[str, ...], wrap: Callable[..., Any]) -> None:
+    """Every method of ``names`` that ``cls`` itself writes, wrapped (REQ-2087): one place for
+    every driver, so that a new one has it by being one."""
+    for name in names:
+        method = cls.__dict__.get(name)
+        if method is not None and not getattr(method, "__isabstractmethod__", False):
+            setattr(cls, name, wrap(method))
 
 
 class DirectResultStream(ABC):  # REQ-1190
@@ -44,6 +98,12 @@ class DirectResultStream(ABC):  # REQ-1190
     #: Each column's PostgreSQL type oid and its kind for the libpq reader (``PgRows.kinds``), when
     #: the driver's result is read there: what a kept read is encoded by (REQ-2404).
     libpq_columns: list[tuple[int, Any]] | None = None
+    #: The statement whose rows are read, set as the driver opens the stream.
+    statement_read: BoundStatement | None = None
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        _told(cls, _READS_ROWS, _reading)
 
     @abstractmethod
     async def fetch(self, size: int) -> list[tuple]:
@@ -122,14 +182,29 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
     #: deadline, or None: it registers one.
     no_cancel: str | None = None
 
+    #: REQ-2404: what a statement raises that the source did not answer: none of the pool's
+    #: connections was returned in time; of PostgreSQL, a cancelled statement too. It tells nothing of the
+    #: source (``core.source_indexes``).
+    unanswered: tuple[type[Exception], ...] = (PoolTimeout,)
+
     #: REQ-2404: whether the driver runs a kept read's statement for the compiled adapter
     #: (``kept_reads.run_by_python``): its call was measured to leave room under a request's budget.
+    #: Said by the class, so asking a driver imports no other source's client library (REQ-2403).
     runs_kept_reads: bool = False
+
+    @property
+    def adapter_reads_file(self) -> bool:
+        """REQ-2444: whether the source is a SQLite file the compiled adapter reads itself."""
+        return False
 
     #: REQ-586: what one INSERT of a bulk load holds at most (:meth:`load`).
     load_limits = BatchLimits()
     #: REQ-586: the style a bulk load's values are bound in, where it is not :attr:`bind_style`.
     load_style: BindStyle | None = None
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        _told(cls, _RUNS_STATEMENT, _running)
 
     async def generated_columns(
         self, schema: str | None, table: str

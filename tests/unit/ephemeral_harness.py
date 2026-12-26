@@ -20,6 +20,8 @@ from typing import Any
 
 import duckdb
 
+from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
+from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import parse_cypher
 from provisa.cypher.write_translator import WriteTranslator, parse_cypher_write, written
@@ -200,6 +202,30 @@ class Session:
             settings_registry, "value", lambda key: limits[key] if key in limits else real(key)
         )
 
+    def _lowered(self, ast: Any) -> Any:
+        """``ast`` as the pipeline lowers it before an engine reads it: a model table's column,
+        read by the name it is published under (REQ-040), by the name it is stored by."""
+        ctx = CompilationContext(
+            tables={
+                label: TableMeta(
+                    table_id=nm.table_id,
+                    field_name=nm.table_name,
+                    type_name=label,
+                    source_id=nm.source_id,
+                    catalog_name=nm.catalog_name,
+                    schema_name=nm.schema_name,
+                    table_name=nm.table_name,
+                )
+                for label, nm in self.model.nodes.items()
+            },
+            physical_to_sql={
+                (nm.table_id, stored): nm.properties[prop]
+                for nm in self.model.nodes.values()
+                for prop, stored in nm.physical_properties.items()
+            },
+        )
+        return lowered_to_catalog_physical(ast, ctx)
+
     def sql(self, query: str, params: dict[str, Any] | None = None) -> str:
         params = params or {}
         lm = seam.label_map(self.model, self.session)
@@ -213,7 +239,7 @@ class Session:
         ast = apply_graph_rewrites(ast, graph_vars, lm)
         ast = seam.expand(ast, lm, self.model, self.session)
         result = self.duck.execute(
-            transpile_to_duckdb(ast.sql(dialect="postgres"), generated=True),
+            transpile_to_duckdb(self._lowered(ast).sql(dialect="postgres"), generated=True),
             [bindable(params[n]) for n in ordered],
         )
         columns = [d[0] for d in result.description]

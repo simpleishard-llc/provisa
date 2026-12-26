@@ -347,6 +347,8 @@ class Records:
     _ITS_OWN = ("id", "duration_ms", "executed_at", "created_at", "query_text_enc", "logged_at")
 
     def __init__(self, boot: WorkerBoot) -> None:
+        assert boot.workers == 1, "each worker writes its own records, and one is asked for them"
+        self._boot = boot
         self._engine = sa.create_engine(boot.url)
         with self._engine.connect() as conn:
             self._table = conn.execute(
@@ -383,8 +385,11 @@ class Records:
         self._seen = rows[-1]["id"] if rows else self._seen
 
     def rest(self) -> list[dict[str, Any]]:
-        """The rows not yet taken, once the writer has had the time to write them."""
-        time.sleep(1.5)
+        """The rows not yet taken, once the writer has written those of every request answered. One
+        whose client left is recorded when the server sees it gone: ``take`` waits for its rows."""
+        with _connect(self._boot) as sock:
+            said = json.loads(_send(sock, "GET", "/test/recorded", b"", {}).body)
+        assert said["written"], said
         return self._new()
 
 
@@ -461,6 +466,22 @@ def _stays_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
             since = time.monotonic()
         assert time.monotonic() < deadline, _state(boot)
         time.sleep(0.05)
+
+
+@pytest.mark.parametrize("headers", [{}, _PYTHONS], ids=["kept", "python"])
+def test_an_answered_requests_records_are_there_without_a_fixed_wait(server, records, headers):
+    """Each look at the log waits for the writer and no longer: at 1.5 s a look, the tests that look
+    took over half of a unit shard's last nine minutes."""
+    query, variables, fields = READS["rows"]
+    _query_log(server, True)
+    _kept(server, query, variables)
+    records.settled()
+    start, looks = time.monotonic(), 10
+    for _ in range(looks):
+        assert _ask(server, query, variables, **headers).status == 200
+        assert len(records.rest()) == fields + 1
+        records.settled()
+    assert time.monotonic() - start < looks
 
 
 @pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
@@ -1125,6 +1146,7 @@ def _until(holds: Callable[[], bool]) -> None:
 
 def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, records):
     query, *_ = READS["rows"]
+    _query_log(server, True)
     _set(server, limits__request_timeout=2)
     try:
         _kept(server, query)
@@ -1133,13 +1155,12 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, rec
             start = time.monotonic()
             late = _ask(server, query)
             assert 1.5 < time.monotonic() - start < 10
-            kept = records.rest()
-            records.settled()
+            kept = records.take(2)
             pythons = _ask(server, query, **_PYTHONS)
             _until(lambda: waiting() == 0)
         assert late.status == 504
         assert late == pythons
-        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.rest()]
+        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.take(2)]
         assert _ask(server, query).status == 200
     finally:
         _set(server, limits__request_timeout=None)

@@ -305,6 +305,7 @@ query TagAssignmentsQuery {
     rlsRuleId
     roleId
     metricName
+    agentName
     tableRef
     reason
     expiresOn
@@ -508,6 +509,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     enableAggregates
     enableGroupBy
     approvalHook
+    mdmMapping
     canDeployToDb
     writeOps
     modelingRole
@@ -788,6 +790,25 @@ query MetricsQuery {
     domains
     owners
     public
+    termId
+    factTableId
+    listedDomains
+    expressionParts {
+      text
+      tableId
+      column
+    }
+    dimensionColumns {
+      name
+      tableId
+      table
+      column
+      path
+    }
+    dependentViews {
+      tableId
+      name
+    }
   }
 }
 
@@ -844,6 +865,7 @@ query RelationshipsQuery {
     }
     codeResolver
     withdrawn
+    generated
   }
 }
 
@@ -912,6 +934,7 @@ query AllRelationshipsQuery($includeWithdrawn: Boolean! = false) {
     shape
     properties
     withdrawn
+    generated
     parameters {
       parameter
       sourceColumn

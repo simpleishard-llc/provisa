@@ -80,6 +80,9 @@ _LEG_INPUTS = "leg-inputs"
 _ATTACH_FROM_RUN = "attach-from-run"
 #: What the packages leg attaches and signs only on a release, for a release of a dry run's packages.
 _ATTACH_RECORDS = "attach-records"
+#: REQ-1989: the extension packages' files the dry runs built, attached before attach-from-run
+#: checks the draft (test_release_extensions_from_dry_run.py).
+_ATTACH_EXTENSIONS = "attach-extensions"
 #: The workflow it calls, which is also dispatched by hand for a release whose tag holds a
 #: build-dmg.yml that attaches nothing (518, REQ-1989 amended 2026-12-17).
 _ATTACH_WORKFLOW = {_ATTACH_FROM_RUN: "release-attach-from-run.yml"}
@@ -138,6 +141,7 @@ def test_build_dmg_publish_job_exists():
     }
     assert set(orchestrator) == (
         {_VERSION_CHECK, _SOURCE, _LEG_INPUTS, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
+        | {_ATTACH_EXTENSIONS}
         | set(_LEGS)
         | _PUBLISH_GATES
         | set(_PYPI)
@@ -198,7 +202,7 @@ def test_build_dmg_publish_job_depends_on_all_builds():
         | _PUBLISH_GATES
         | set(_PYPI)
         | set(_IMAGE_PUSHES)
-        | {_SOURCE, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
+        | {_SOURCE, _ATTACH_EXTENSIONS, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
     )
     for push in _IMAGE_PUSHES:
         assert set(orchestrator[push]["needs"]) == (
@@ -579,7 +583,7 @@ def test_no_publication_is_reachable_without_every_build():
         | _PUBLISH_GATES
         | set(_PYPI)
         | set(_IMAGE_PUSHES)
-        | {_SOURCE, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
+        | {_SOURCE, _ATTACH_EXTENSIONS, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
     )
     # The image push is gated as the PyPI uploads are: never on a dry run.
     for push in _IMAGE_PUSHES:
@@ -758,7 +762,9 @@ def test_pypi_is_published_from_the_orchestrator_never_a_reusable_workflow():
                 # The OIDC token, and the checkout of the digest check (REQ-1989); the release's
                 # also a read of the earlier run whose builds it publishes (publish_from_run).
                 held = {"contents": "read", "id-token": "write"}
-                if path.name == "build-dmg.yml":
+                # Each downloads the files of the run it publishes, another run's on a release
+                # publishing its dry run (REQ-1989).
+                if path.name in ("build-dmg.yml", "build-pg-extensions.yml"):
                     held["actions"] = "read"
                 assert body["permissions"] == held, f"{path.name}:{job}"
                 uploads = [s for s in steps if "pypi-publish" in str(s.get("uses", ""))]
@@ -859,10 +865,15 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
             assert "pypi-publish" not in line, line
     assert "workflow_call" in _load("build-duckdb-extensions.yml")[True]
     assert "provisa-duckdb-ext-wheels" in str(_load("build-dmg.yml")["jobs"]["publish-pypi"])
+    # REQ-1989: built once, in the dry run. The cut starts no DuckDB extension build on the tag,
+    # and build-pg-extensions.yml there publishes its dry run's wheels, building nothing
+    # (test_release_extensions_from_dry_run.py).
     cut = (_WORKFLOWS / "release-cut.yml").read_text()
-    for name in ("build-duckdb-extensions.yml", "build-pg-extensions.yml"):
-        assert name in cut
-    assert 'gh workflow run "$workflow" --ref "$VERSION" -f publish=true' in cut
+    assert "build-duckdb-extensions.yml" not in cut
+    assert (
+        'gh workflow run build-pg-extensions.yml --ref "$VERSION" -f publish=true'
+        ' -f publish_from_run="$PG_EXT_RUN"'
+    ) in cut
     step = next(s for s in _publish_job()["steps"] if "Publish release" in s.get("name", ""))
     required = step["env"]["REQUIRED"]
     assert required.count("provisa_duckdb_ext-") == 4
@@ -1159,11 +1170,15 @@ def test_the_install_tests_check_the_files_the_publish_jobs_upload():
     [sums] = [s for s in downloads if "if" not in s]
     assert sums["with"]["name"] == "provisa-pg-ext-wheels-sha256"
     # A dry run attaches nothing: it proves the run's own wheel artifact, checked against the
-    # same recorded SHA-256 (run 48704291557 found the verify failure only on publish).
+    # same recorded SHA-256 (run 48704291557 found the verify failure only on publish). A release
+    # publishing its dry run proves that run's (REQ-1989: built once).
     [dry] = [s for s in downloads if "if" in s]
-    assert dry["if"] == "${{ !inputs.publish }}"
+    assert dry["if"] == "${{ !inputs.publish || inputs.publish_from_run != '' }}"
     assert dry["with"]["name"] == "provisa-pg-ext-wheels"
-    assert "if" not in verify
+    assert verify["if"] == (
+        "${{ !cancelled() && (needs.wheel.result == 'success'"
+        " || needs.from-run.result == 'success') }}"
+    )
     [install_step] = [s for s in steps if "gh release download" in str(s.get("run", ""))]
     lines = str(install_step["run"]).splitlines()
     fetched = next(i for i, line in enumerate(lines) if "gh release download" in line)

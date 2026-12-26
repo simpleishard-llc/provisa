@@ -79,6 +79,7 @@ def _state(model_db):
         idp_entitlements={},
         names_table=_names(),
         data_product_refs=(),
+        agent_refs=(),
         glossary_term_refs=(),
         judgment_basis_ids=(),
         entitlement_masks=MaskCache(),

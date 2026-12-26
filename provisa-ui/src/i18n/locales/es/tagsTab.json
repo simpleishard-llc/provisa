@@ -20,6 +20,7 @@
     "scope_rls_rule": "Regla de fila",
     "scope_role": "Rol",
     "scope_metric": "Métrica",
+    "scope_agent": "Agente",
     "scope_document": "Documento",
     "scope_section": "Sección del documento",
     "idLabel": "ID de etiqueta",
@@ -64,13 +65,14 @@
     "derivedTag": "derivada",
     "derivedTagHelp": "Derivada del propio registro de cada objeto y nunca asignada",
     "purposeTitle": "Para qué sirven las etiquetas",
-    "purposeBody": "Una etiqueta es un rótulo único de toda la organización con un significado fijo, aplicado a orígenes, tablas, columnas, relaciones o comandos. Las etiquetas cambian el comportamiento: technical excluye una columna de la exportación del producto de datos, entity convierte los valores de una columna en vocabulario de recuperación, deprecated indica a los consumidores que migren.",
+    "purposeBody": "Una etiqueta es un rótulo único de toda la organización con un significado fijo, aplicado a orígenes, dominios, tablas, columnas, relaciones o comandos. Las etiquetas cambian el comportamiento: technical excluye una columna de la exportación del producto de datos, entity convierte los valores de una columna en vocabulario de recuperación, deprecated indica a los consumidores que migren.",
     "purposeAdd": "Una etiqueta que se aplica a varios tipos de objeto es una sola etiqueta, así que editarla en cualquiera de las listas con ámbito la edita en todas.",
     "purposeAria": "Acerca de las etiquetas",
     "outsideTitle": "Asignaciones fuera de los dominios permitidos",
     "outsideBody": "Al guardar se conservaron estas asignaciones. Quite la etiqueta de un objeto al que ya no corresponda.",
     "outsideItem": "{{kind}} {{name}}, en {{domains}}",
     "templateSection": "Plantilla",
-    "noMatch": "Ninguna etiqueta coincide con el filtro"
+    "noMatch": "Ninguna etiqueta coincide con el filtro",
+    "scope_domain": "Dominio"
   }
 }

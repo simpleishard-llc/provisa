@@ -653,7 +653,11 @@ Das Entziehen einer Rollenzuweisung, einer Mitgliedschaft, eines Kontos oder ein
 
 Die Definition einer Rolle selbst und ihre Zeilenfilter gehören zum Modell. Eine Änderung daran gilt, wenn jeder Worker das Modell lädt, innerhalb des [Neuladeintervalls für Einstellungen](environments.md#changing-the-model-of-a-running-server).
 
-Konten bei einem externen Identitätsanbieter gehören diesem Anbieter. Wird eines dort deaktiviert, scheitert die nächste Anmeldung. Eine bereits offene pgwire- oder Bolt-Verbindung läuft weiter, bis das Token abläuft, mit dem sie sich angemeldet hat, oder, bei Anmeldung mit Passwort, bis sie getrennt wird. Ein Sitzungstoken funktioniert, bis es abläuft. Um beides früher zu beenden, entfernen Sie in Provisa die Mitgliedschaft oder die Zuweisungen des Benutzers.
+Konten bei einem externen Identitätsanbieter gehören diesem Anbieter. Wird eines dort deaktiviert, scheitert die nächste Anmeldung. Was mit einer bereits offenen pgwire- oder Bolt-Verbindung geschieht, hängt davon ab, ob Provisa den Anbieter erneut fragen kann:
+
+- **LDAP- und Firebase-Konten sowie Gruppen aus `auth.directory`** werden von der ersten Anweisung erneut gelesen, sobald seit dem letzten Lesen 5 Sekunden vergangen sind. Die Verbindung hält dann, was eine neue Anmeldung erhalten würde: ihre Rollen, Berechtigungslisten und Attribute. Wurde das Konto entfernt oder deaktiviert, wird die Verbindung geschlossen. Bei LDAP liest Provisa aus dem Eintrag des Kontos, ob es deaktiviert ist: `userAccountControl` in Active Directory (`msDS-UserAccountDisabled` in dessen Lightweight Directory Services), `nsAccountLock` in 389 Directory Server und FreeIPA, `pwdAccountLockedTime` mit dem Wert `000001010000Z` in OpenLDAP und `loginDisabled` in eDirectory. Das Service-Konto muss dieses Attribut lesen können; solange es in Active Directory `userAccountControl` nicht lesen kann, werden die Anweisungen einer Verbindung abgelehnt, ebenso jede Anfrage einer Browsersitzung (HTTP 503). Ein Konto, das abgelaufen ist oder nach falschen Passwörtern für eine Zeit gesperrt ist, wird bei seiner nächsten Anmeldung abgelehnt und behält die Verbindungen, die es hat.
+- **Ein Firebase-Token mit einem Claim, den das Konto nicht oder mit einem anderen Wert hat,** schließt die Verbindung, und der Fehler sagt, dass man sich erneut anmelden soll. Das gilt für benutzerdefinierte Claims und für das Profil: Name, E-Mail-Adresse und ob sie verifiziert ist, Bild und Telefonnummer. Wer einen Claim am Konto oder den eigenen Namen oder die eigene Adresse ändert, muss sich daher erneut anmelden. Legen Sie Rollen, Listen und Attribute in den [benutzerdefinierten Claims des Kontos](sources.md#authentication) ab.
+- **Andere OIDC-, OAuth- und SAML-Anmeldungen** können nicht erneut abgefragt werden. Eine Verbindung oder ein Sitzungstoken funktioniert, bis das zugehörige Token abläuft. Um beides früher zu beenden, entfernen Sie in Provisa die Mitgliedschaft oder die Zuweisungen des Benutzers.
 
 ### Oberflächen und Anmeldedaten {: #surfaces-and-credentials }
 
@@ -684,6 +688,10 @@ Auf der Leitung ist es `provisa_pat_`, gefolgt von 43 URL-sicheren Base64-Zeiche
 Gespeichert wird nur der SHA-256 des Secrets. Sie sehen das Secret einmal, beim Erstellen, und danach lässt es sich nicht wiederherstellen; die Liste Ihrer Tokens zeigt ein Anzeigepräfix und Zeitpunkte, nie ein funktionierendes Credential. Ihre eigenen Tokens erstellen, auflisten und widerrufen Sie mit `POST /auth/tokens`, `GET /auth/tokens` und `DELETE /auth/tokens/{token_hash}` oder im Token-Bereich Ihres Profils in der Admin-Oberfläche.
 
 Ein gültiges Token wird zum Konto seines Besitzers aufgelöst, mit Benutzer-ID, E-Mail und Anzeigename, sodass ein Audit-Eintrag oder Nutzungsbericht unter einem Token die Person nennt und nicht das Credential. Welches ihrer Tokens gehandelt hat, wird getrennt festgehalten, in `raw_claims["token_name"]`. Ein Token kann ein Ablaufdatum tragen, nach dem es abgelehnt wird, und das Entfernen der Mitgliedschaft eines Benutzers widerruft seine Tokens mit.
+
+Mit einem externen Identitätsanbieter richtet sich ein Token auch nach der Anmeldung seines Besitzers. Bei LDAP und Firebase liest Provisa das Konto erneut, wenn das Token verwendet wird. Ist bei Firebase seit der letzten Anmeldung ein Eintrag zu den Berechtigungslisten des Kontos hinzugekommen, wird das Token abgelehnt, bis sich sein Besitzer erneut anmeldet. OIDC, OAuth, Keycloak und SAML können nicht abgefragt werden, daher verwendet das Token die Rollen und Berechtigungslisten der letzten Anmeldung seines Besitzers. Sobald diese Anmeldung abläuft, wird das Token abgelehnt, bis sich der Besitzer erneut anmeldet, was ein unbeaufsichtigtes Skript anhalten kann. Um das zu vermeiden, lassen Sie Provisa die Rollen halten (`assignments_source: provisa`), lassen Sie Berechtigungslisten aus der Anmeldung weg und prüfen Sie, dass das Token des Anbieters seinen Ausstellungszeitpunkt trägt (`iat`). Das Token funktioniert dann, bis es abläuft oder widerrufen wird oder sein Besitzer die Rolle verliert.
+
+**Upgrade von 0.1.0-alpha.521 oder früher.** Diese Versionen haben Anmeldungen nicht aufgezeichnet. Nach dem Upgrade wird ein Token, dessen Besitzer sein Konto bei einem externen Identitätsanbieter hat, abgelehnt, bis dieser Besitzer sich einmal anmeldet. Bitten Sie die Besitzer von Tokens, sich anzumelden, bevor ihre Skripte das nächste Mal laufen.
 
 ### SCRAM-SHA-256 auf pgwire {: #scram-sha-256-on-pgwire }
 
@@ -1039,7 +1047,9 @@ Zwei Ablehnungen, beide 403:
 
 ### Gemerkte Genehmigungen {: #remembered-approvals }
 
-Sie können Provisa die Antworten des Dienstes für kurze Zeit merken lassen, damit für dieselbe Abfrage derselben Person innerhalb dieser Zeit nicht erneut gefragt wird. Standardmäßig ist dies aus. Schalten Sie es unter **Admin > Security > Approval Hook** ein, oder setzen Sie `remember_s` im Block des Hooks. In der Seite eingeschaltet, beginnt es bei 5 Sekunden; einstellbar ist es von 1 bis 60. Die Einstellung wirkt nach einem Neustart.
+Sie können Provisa die Antworten des Dienstes für kurze Zeit merken lassen, damit für dieselbe Abfrage derselben Person innerhalb dieser Zeit nicht erneut gefragt wird. Standardmäßig ist dies aus. Schalten Sie es unter **Admin > Security > Approval Hook** ein; dort beginnt es bei 5 Sekunden.
+
+Die Dauer ist die Einstellung `auth.approval_hook.remember_s`, in ganzen Sekunden. Bei 0 ist es aus; einstellbar ist sie von 1 bis 60. Sie steht auch auf der Einstellungsseite in der Karte „Sicherheit“. Für eine Bereitstellung ohne gespeicherten Wert setzen Sie die Umgebungsvariable `PROVISA_APPROVAL_HOOK_REMEMBER_S`, oder Sie tragen `remember_s` im Block des Hooks ein. Ein gespeicherter Wert hat Vorrang vor der Umgebungsvariable, und diese hat Vorrang vor der Konfigurationsdatei.
 
 ```yaml
 auth:
@@ -1048,6 +1058,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+Eine gespeicherte Änderung braucht keinen Neustart. Der Serverprozess, der sie speichert, verwendet sie ab der nächsten Abfrage, und die übrigen übernehmen sie innerhalb weniger Sekunden.
 
 Ist es eingeschaltet, sieht Ihr Genehmigungsdienst nicht mehr jede Abfrage, und eine Änderung, die Sie am Dienst vornehmen, wird erst nach bis zu `remember_s` Sekunden wirksam. Die Seite sagt das neben der Einstellung.
 
@@ -1058,7 +1070,7 @@ Was gemerkt wird, und wofür:
 - Eine Ablehnung wird genauso lange gemerkt wie eine Genehmigung.
 - Der `additional_filter` einer Genehmigung wird mit ihr gemerkt und jedes Mal angewendet, wenn die Genehmigung verwendet wird.
 - Eine Antwort, die der Dienst nicht gegeben hat, wird nie gemerkt: Die `fallback`-Antwort für einen Dienst, der nicht erreichbar, zu langsam oder hinter einem offenen Circuit Breaker ist, gilt nur für diese Anfrage.
-- Antworten werden im Speicher jedes Provisa-Prozesses gehalten. Eine Änderung an der Konfiguration des Hooks beginnt ohne gemerkte Antworten.
+- Antworten werden im Speicher jedes Provisa-Prozesses gehalten. Eine Änderung an der Konfiguration des Hooks beginnt ohne gemerkte Antworten, ebenso eine Änderung an `remember_s`.
 
 Das Abfrage-Audit-Log zeigt, wann eine Anweisung aufgrund einer gemerkten Antwort durchgelassen oder abgelehnt wurde: Seine Spalte `enforced` enthält `"approval": "remembered"`.
 

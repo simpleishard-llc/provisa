@@ -68,12 +68,71 @@ export function artifactFromEvent(ev: { type: string }): ChatArtifact {
   return artifact as ChatArtifact;
 }
 
+/** A result of an agent as it stands (REQ-2465), and what made it. */
+export type AgentResultValue = {
+  made_by?: {
+    tool: string;
+    statement: string | null;
+    command: string | null;
+    total_rows: number;
+    truncated: boolean;
+  };
+} & (
+  | { type: "rows"; value: Record<string, unknown>[]; columns: string[] }
+  | { type: "estimates"; value: AgentEstimate[] }
+  | { type: "text"; value: string }
+);
+
+export interface AgentEstimate {
+  name: string;
+  value: number;
+  unit: string;
+  low: number | null;
+  high: number | null;
+  basis: string | null;
+}
+
+/** All the results of an agent, made together for one message (the server's `results` event). */
+export interface ResultsVersion {
+  /** What they show, with every condition they were made under. */
+  shows: string;
+  /** What this update changed. */
+  changed: string;
+  at: string;
+  results: Record<string, AgentResultValue>;
+  /** What the server is told the results show, with the next message. */
+  now: unknown;
+}
+
+/** The agent a chat is with. Its server keeps nothing between requests, so each says what the
+ *  results show at that moment. */
+export interface ChatAgent {
+  name: string;
+  /** The domains the person chose for the question; undefined, every domain of the agent. */
+  domains: () => string[] | undefined;
+  showing: () => ResultsVersion | null;
+  onResults: (version: ResultsVersion) => void;
+}
+
 /** One step of Polly's plan (REQ-2455), in her words. `result` is what an ended step gave, or why
- *  it failed. */
+ *  it failed. A part of the request worked on beside others (REQ-2470) is timed by the server:
+ *  `seconds` is 0 while it runs and what it took once it ended, and `rows` how many a lookup read. */
 export interface ChatPlanStep {
   text: string;
   status: "pending" | "running" | "done" | "failed";
   result?: string;
+  seconds?: number;
+  rows?: number;
+}
+
+/** `steps`, restated after the turn went through the browser, with what the server measured of each
+ *  ended one before it did: it keeps no plan between requests. */
+function withMeasures(steps: ChatPlanStep[], before: ChatPlanStep[]): ChatPlanStep[] {
+  return steps.map((step) => {
+    const was = before.find((s) => s.text === step.text);
+    if (step.status !== "done" && step.status !== "failed") return step;
+    return { seconds: was?.seconds, rows: was?.rows, ...step };
+  });
 }
 
 /** The plan Polly states and updates herself (the server's `plan` event). `live` while the turn
@@ -123,6 +182,8 @@ export interface ChatMsg {
   rounds?: RawTurn[];
   /** What this turn was sent as; none on a message no request sent (pushMessage). */
   acting?: ActingAs;
+  /** The results this reply made (REQ-2465), the last where it made them twice. */
+  version?: ResultsVersion;
 }
 
 /** The conversation as a request acting as `now` sends it. A reply is its tool rounds, then its
@@ -166,13 +227,23 @@ interface AssistantTurn {
   artifact: (artifact: ChatArtifact) => void;
   plan: (plan: ChatPlan) => void;
   rounds: (rounds: RawTurn[]) => void;
+  version: (version: ResultsVersion) => void;
 }
 
 export interface ToolEvent {
+  /** The call's own id, which its end names (REQ-2470): two calls of one tool may run at once. */
+  id: string;
   name: string;
   input?: unknown;
   running?: boolean;
   error?: boolean;
+}
+
+/** `tools` with the running call `id` ended. */
+export function withToolEnded(tools: ToolEvent[], id: string, isError: boolean): ToolEvent[] {
+  return tools.map((tool) =>
+    tool.id === id && tool.running ? { ...tool, running: false, error: isError } : tool,
+  );
 }
 
 export interface ChatError {
@@ -196,6 +267,8 @@ export function useMcpChat(
   // mutation never went through Apollo. Callers use it to refetch whatever page is showing the
   // thing that just changed (e.g. the Sources admin page's own query), which nothing did before.
   onServerToolResult?: (name: string, isError: boolean) => void,
+  /** REQ-2465: the agent the chat is with; none, it is Polly's. */
+  agent?: ChatAgent,
 ) {
   // REQ-2253: the chat works only within the navbar's selected domains; null sends none. They are
   // taken as a turn is sent: where the domain mode could not be read, that failure is the turn's.
@@ -210,18 +283,8 @@ export function useMcpChat(
   // REQ-1815: the in-flight fetch a "Stop" click aborts.
   const abortRef = useRef<AbortController | null>(null);
 
-  const markToolResolved = (name: string, isError: boolean) => {
-    setTools((prev) => {
-      const next = [...prev];
-      for (let i = next.length - 1; i >= 0; i--) {
-        if (next[i].name === name && next[i].running) {
-          next[i] = { ...next[i], running: false, error: isError };
-          break;
-        }
-      }
-      return next;
-    });
-  };
+  const markToolResolved = (id: string, isError: boolean) =>
+    setTools((prev) => withToolEnded(prev, id, isError));
 
   /** POST one turn of `convo` and consume its SSE stream. Returns the pending
    *  `awaiting_client_tools` event if the server paused, or null if the turn truly finished. */
@@ -231,13 +294,17 @@ export function useMcpChat(
     showPlan: (steps: ChatPlanStep[]) => void,
     signal: AbortSignal,
   ): Promise<Record<string, unknown> | null> => {
-    const viewDomains = readViewDomains();
+    // An agent has domains of its own, and its person's choice of them; the navbar's are Polly's.
+    const viewDomains = agent ? agent.domains() : readViewDomains();
+    const about = agent
+      ? { agent: agent.name, showing: agent.showing()?.now }
+      : { current_route: currentRoute };
     const resp = await fetch(`${API_BASE}/admin/mcp/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-provisa-role": roleId },
       body: JSON.stringify({
         messages: convo,
-        current_route: currentRoute,
+        ...about,
         domains: viewDomains ? [...viewDomains] : undefined,
         attachments: attachments.map(({ id, name, data }) => ({ id, name, data })),
       }),
@@ -249,9 +316,7 @@ export function useMcpChat(
         resp.headers.get("content-type")?.includes("application/json") === true
           ? ((await resp.json()) as { detail?: unknown }).detail
           : undefined;
-      throw new Error(
-        typeof refusal === "string" ? refusal : `chat failed: ${resp.status}`,
-      );
+      throw new Error(typeof refusal === "string" ? refusal : `chat failed: ${resp.status}`);
     }
     if (!resp.body) throw new Error(`chat failed: ${resp.status}`);
 
@@ -279,15 +344,16 @@ export function useMcpChat(
         if (ev.type === "text") turn.text(ev.text);
         else if (ev.type === "artifact") {
           turn.artifact(artifactFromEvent(ev));
-        }
-        else if (ev.type === "plan") showPlan(ev.steps);
+        } else if (ev.type === "results") {
+          turn.version(ev.version);
+          agent?.onResults(ev.version);
+        } else if (ev.type === "plan") showPlan(ev.steps);
         else if (ev.type === "tool_use")
-          setTools((p) => [...p, { name: ev.name, input: ev.input, running: true }]);
+          setTools((p) => [...p, { id: ev.id, name: ev.name, input: ev.input, running: true }]);
         else if (ev.type === "tool_result") {
-          markToolResolved(ev.name, ev.is_error);
+          markToolResolved(ev.id, ev.is_error);
           onServerToolResult?.(ev.name, ev.is_error);
-        }
-        else if (ev.type === "awaiting_client_tools") awaiting = ev;
+        } else if (ev.type === "awaiting_client_tools") awaiting = ev;
         else if (ev.type === "error") setError({ message: ev.error, action: ev.action });
       }
     }
@@ -331,7 +397,8 @@ export function useMcpChat(
       artifact: (artifact: ChatArtifact) =>
         update((msg) => {
           // An updater may run twice (React StrictMode): the artifact is added once.
-          if (!msg.artifacts?.includes(artifact)) msg.artifacts = [...(msg.artifacts ?? []), artifact];
+          if (!msg.artifacts?.includes(artifact))
+            msg.artifacts = [...(msg.artifacts ?? []), artifact];
         }),
       plan: (plan: ChatPlan) =>
         update((msg) => {
@@ -340,6 +407,10 @@ export function useMcpChat(
       rounds: (rounds: RawTurn[]) =>
         update((msg) => {
           msg.rounds = rounds;
+        }),
+      version: (version: ResultsVersion) =>
+        update((msg) => {
+          msg.version = version;
         }),
     };
   };
@@ -362,13 +433,16 @@ export function useMcpChat(
     // round the turn takes (each has a message of its own, above).
     let endPlan = () => {};
     let planHolder: AssistantTurn | null = null;
+    let planSteps: ChatPlanStep[] = [];
 
     try {
       for (;;) {
         // Read for each request: the person may switch while a client tool waits for them.
         const acting = actingNow(roleId);
         const turn = beginAssistantTurn(acting);
-        const showPlan = (steps: ChatPlanStep[]) => {
+        const showPlan = (stated: ChatPlanStep[]) => {
+          const steps = withMeasures(stated, planSteps);
+          planSteps = steps;
           const holder = (planHolder ??= turn);
           holder.plan({ steps, live: true });
           endPlan = () => holder.plan({ steps, live: false });
@@ -404,7 +478,7 @@ export function useMcpChat(
           if (result.success && p.confirmation) {
             result = { ...result, message: `${result.message}. ${p.confirmation}` };
           }
-          markToolResolved(p.name, !result.success);
+          markToolResolved(p.id, !result.success);
           clientResults.push({
             type: "tool_result",
             tool_use_id: p.id,
@@ -453,6 +527,7 @@ export function useMcpChat(
       setMessages([]);
       setTools([]);
       setAttachments([]);
+      setError(null);
     },
     attachments,
     /** Attach a file to the conversation, read into this browser session (REQ-2114). */

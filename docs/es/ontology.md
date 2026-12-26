@@ -113,9 +113,13 @@ Por muchas relaciones de tabla que expresen el mismo par, los dos términos comp
 
 #### Mapa de entidades {: #entity-map }
 
-La página Entidades empieza con un mapa de los términos marcados como entidades, unidos por las aristas `PART_OF` y `RELATED_TO` entre ellos. Cada arista muestra su alias cuando lo tiene. Al expandir una entidad se profundiza en sus términos anclados y, después, en sus columnas y tablas.
+El mapa de entidades es el ERD en su vista **Entidades**. **Ver ERD**, en la página Entidades, lo abre, limitado a la entidad abierta si hay una. El ERD de Tablas, Relaciones y Esquema tiene el mismo selector **Tablas** y **Entidades**, y cada página recuerda su propia elección.
 
-El mapa es el esquema de entidades. Los registros de entidad se abren desde el panel de una fila del hub o desde una consulta Cypher bajo la etiqueta `Entity`.
+Cada entidad es un cuadro que representa todas las tablas cuyas filas son esa entidad, sea cual sea su origen o dominio. El botón del cuadro lo expande a sus tablas y lo vuelve a contraer. Una tabla que solo hace referencia a una entidad, como un pedido con la clave de un cliente, sigue siendo una tabla, dibujada solo con contorno y unida al cuadro por una línea discontinua. Una tabla que no pertenece a ninguna entidad se dibuja como siempre.
+
+Las líneas son las relaciones entre tablas, dibujadas desde el cuadro y con el nombre de la relación. Varias con el mismo nombre entre los mismos dos cuadros son una sola línea con su número. Una tabla de unión se pliega en su línea, y al elegir la línea se muestran la tabla de unión y sus columnas. Una arista entre términos, por sí sola, no dibuja ninguna línea. Solo ve las tablas que puede leer.
+
+El mapa es el esquema de entidades. Para ver un registro, elija una entidad y use **Buscar un registro** en su panel.
 
 ## Cómo se derivan los términos {: #how-terms-are-derived }
 
@@ -268,14 +272,6 @@ Los términos se relacionan con otros términos mediante aristas tipadas.
 Las relaciones tienen dirección. La UI muestra tanto las aristas salientes (este término → otro) como las entrantes (otro término → este término), y etiqueta cada dirección con su propia frase en lenguaje llano.
 
 Las aristas viven en una tabla asociativa declarada como relación de unión. Su columna de tipo de relación es el discriminador, así que cada tipo de arriba es un tipo de relación Cypher distinto entre dos nodos de término. Nada de esto es propio de la ontología: se declara como declararía una unión sobre sus propias tablas, y el mismo código la lee.
-
-### Alias de arista de término {: #term-edge-alias }
-
-Una arista de término puede llevar un alias opcional: un nombre según la convención de Cypher, leído desde su término de origen hacia su término de destino. Por ejemplo, una arista `RELATED_TO` de `company` a `person` podría llevar el alias `EMPLOYS`. Las aristas de entidad entre filas del hub de esos dos términos se sirven entonces como `EMPLOYS` en lugar de `RELATED_TO`.
-
-El significado y la inferencia provienen solo del tipo de la arista. `PART_OF` es jerárquica tanto si su alias dice `SUBSIDIARY_OF` como cualquier otra cosa. El alias es un nombre que se muestra a quienes escriben consultas; no cambia nada en la forma en que Provisa recorre el grafo.
-
-Un steward añade un alias desde el formulario de edición del término. El mapa de entidades muestra cada arista por su alias cuando lo tiene.
 
 ## Construir un glosario que ancle {: #building-a-glossary-that-grounds }
 

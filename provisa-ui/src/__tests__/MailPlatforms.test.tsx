@@ -150,7 +150,7 @@ describe("the organisation's mail platforms", () => {
     const address = screen.getByTestId(tid("-redirect"));
     expect(address).toHaveValue(REDIRECT);
     expect(address).toHaveAttribute("readonly");
-    expect(screen.getByTestId(tid("-copy"))).toHaveTextContent(en.mailPlatforms.copy);
+    expect(screen.getByTestId(tid("-copy"))).toHaveAccessibleName(en.mailPlatforms.copy);
     // Where it goes is the field's help, behind its (?).
     expect(address.getAttribute("aria-description")).toMatch(
       /Google Cloud console, under Authorized redirect URIs/,

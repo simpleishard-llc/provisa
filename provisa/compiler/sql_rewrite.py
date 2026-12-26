@@ -745,6 +745,8 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             # REQ-1934: a TABLESAMPLE on the ref is part of what it reads; rebuilt without it, a
             # block-sampled profile statement became a whole-table read.
             sample=node.args.get("sample"),
+            # TRUNCATE ONLY t: without it PostgreSQL empties the tables that inherit from t too.
+            only=node.args.get("only") if truncated else None,
         )
         if isinstance(node.parent, exp.Join):
             # The JOINs written on a joined ref: ``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on
@@ -940,14 +942,14 @@ def _published_columns(ctx: CompilationContext) -> dict[int, dict[str, str]]:
     """Per table id, each published column name that is not the column's physical name,
     lowercased, to that physical name -- an ``alias``, or a SQL naming convention's rename
     (``CompilationContext.physical_to_sql``). A published name that is another physical column of
-    the same physical table is left out: it names that column. The one record of what a published
-    name reads: lowering renames by it (``_column_renames``) and governance decides by it
-    (``stage2.GovernanceContext.published``)."""
+    the same physical table, served to the role or not, is left out: it names that column. The
+    one record of what a published name reads: lowering renames by it (``_column_renames``) and
+    governance decides by it (``stage2.GovernanceContext.published``)."""
     by_id: dict[int, tuple[str, str]] = {
         m.table_id: (m.schema_name.lower(), m.table_name.lower()) for m in _all_table_metas(ctx)
     }
     physical: dict[tuple[str, str], set[str]] = {}
-    for (table_id, phys), _ in ctx.physical_to_sql.items():
+    for table_id, phys in (*ctx.physical_to_sql, *ctx.withheld_to_sql):
         if table_id in by_id:
             physical.setdefault(by_id[table_id], set()).add(phys.lower())
     out: dict[int, dict[str, str]] = {}
@@ -965,6 +967,16 @@ def _published_columns(ctx: CompilationContext) -> dict[int, dict[str, str]]:
     return out
 
 
+def materialized_tables(ctx: CompilationContext) -> frozenset[int]:
+    """The tables read from what they were materialized as (a hot VALUES CTE, an engine-cache
+    table), whose columns there are the SQL convention's names: an API's (REQ-301). The one rule
+    for the lowering and for what governance reads of a source (``stage2._source_column``)."""
+    from provisa.compiler.complexity import api_source_types
+
+    api_backed = api_source_types()
+    return frozenset(m.table_id for m in _all_table_metas(ctx) if m.source_type in api_backed)
+
+
 def _column_renames(ctx: CompilationContext) -> dict[tuple[str, str], dict[str, str]]:
     """:func:`_derived_column_renames`, derived once per context."""
     return context_derived(ctx, "column_renames", _derived_column_renames)
@@ -976,15 +988,10 @@ def _derived_column_renames(ctx: CompilationContext) -> dict[tuple[str, str], di
     safe on SQL that is already physical. An API-backed table has no physical spelling to lower
     to: it is read from what it was materialized as (a hot VALUES CTE, an engine-cache table),
     whose columns are the SQL names (REQ-301)."""
-    from provisa.compiler.complexity import api_source_types
-
-    api_backed = api_source_types()
-    by_id: dict[int, tuple[str, str]] = {}
-    materialized: set[int] = set()
-    for m in _all_table_metas(ctx):
-        by_id[m.table_id] = (m.schema_name.lower(), m.table_name.lower())
-        if m.source_type in api_backed:
-            materialized.add(m.table_id)
+    by_id = {
+        m.table_id: (m.schema_name.lower(), m.table_name.lower()) for m in _all_table_metas(ctx)
+    }
+    materialized = materialized_tables(ctx)
     out: dict[tuple[str, str], dict[str, str]] = {}
     for table_id, names in published_columns(ctx).items():
         if table_id not in materialized:
@@ -1049,7 +1056,8 @@ def _lower_column_aliases(tree: exp.Expression, ctx: CompilationContext) -> None
         for col in scope.columns:
             if col.meta.get(RULE_NAME_AS_JUDGED):
                 # REQ-263: a row rule's subquery is read as its guard judged it, by the names
-                # it writes (rls.qualified_filter).
+                # it writes (rls.qualified_filter); and governance reads each column of a table by
+                # the name the table holds it under (stage2._source_column).
                 continue
             published = col.name
             key = published.lower()
@@ -1119,6 +1127,8 @@ def rename_write_columns(
             continue
         if col.table and folded(col.table) not in names:
             continue
+        if col.meta.get(RULE_NAME_AS_JUDGED):
+            continue  # named as the table holds it already (stage2._source_column)
         physical = mapping.get(col.name.lower())
         if physical is None:
             continue

@@ -1,13 +1,17 @@
 // provisa._encoders.freshness: the replica facts of one org environment as Python's read backstop
 // (provisa/federation/replica_state_view.py) publishes and judges them. The record Python read is
-// kept beside its facts as the Python object it is. The table's lock is taken with the GIL held
-// and never waits for it.
+// kept beside its facts as the Python object it is. The table's lock is never held by who waits
+// for the GIL. The background reader's comparison of the rows it read runs without it.
 
 use std::sync::Arc;
 
+use std::ffi::{c_int, c_void};
+
+use ops_pgexec::libpq::{libpq, Libpq};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
-use crate::{Read, Entry, Facts, Key, Old, Rule, Table, Verdict};
+use crate::{Entry, Facts, Key, Listed, Old, Read, Row, Rule, Table, Verdict};
 
 /// The verdicts, as `Table.judge` gives them.
 const FRESH: u8 = 0;
@@ -40,12 +44,79 @@ impl PyRule {
         Self(Rule::Standing)
     }
 
+    /// Whether a usable copy current as of `current_at` is within the reader's tolerance at `now`.
+    #[pyo3(signature = (current_at, *, now))]
+    fn allows(&self, current_at: Option<f64>, now: f64) -> bool {
+        self.0.allows(current_at, now)
+    }
+
     fn __repr__(&self) -> String {
         format!("{:?}", self.0)
     }
 }
 
 type Record = Arc<Entry<PyObject>>;
+
+/// Replicas the background reader re-reads in one statement.
+#[pyclass(name = "Listed", module = "provisa._encoders.freshness", frozen)]
+pub struct PyListed(Vec<Listed>);
+
+#[pymethods]
+impl PyListed {
+    fn keys(&self) -> Vec<&Key> {
+        self.0.iter().map(|(key, _)| key).collect()
+    }
+
+    /// The `n`th part of each key, "" where a key has none.
+    fn part(&self, n: usize) -> Vec<&str> {
+        self.0.iter().map(|(key, _)| key.get(n).map_or("", |part| part)).collect()
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.len()
+    }
+}
+
+/// The address of a `PGresult` whose Python owner outlives its use.
+struct Rows(*const c_void);
+// SAFETY: a PGresult is not changed after it is made, and its accessors only read.
+unsafe impl Sync for Rows {}
+
+impl Rows {
+    /// Each of `n` listed replicas' row: the result's first column is its position, from 1; one
+    /// with no row in the result has an empty one.
+    ///
+    /// # Safety
+    /// A live `PGresult` of the libpq `pq` is of.
+    unsafe fn read(&self, pq: &Libpq, n: usize) -> Result<Vec<Row>, String> {
+        let mut rows = vec![Row::default(); n];
+        let columns = (pq.nfields)(self.0);
+        for i in 0..(pq.ntuples)(self.0) {
+            let at = std::str::from_utf8(self.value(pq, i, 0)).ok().and_then(|at| at.parse::<usize>().ok());
+            let Some(row) = at.and_then(|at| rows.get_mut(at.wrapping_sub(1))) else {
+                return Err("a row of no replica listed".into());
+            };
+            let mut whole = Vec::new();
+            for j in 1..columns {
+                // Its length first, which tells a value from its neighbours; NULL has none.
+                if (pq.getisnull)(self.0, i, j) != 0 {
+                    whole.extend((-1i64).to_ne_bytes());
+                } else {
+                    let value = self.value(pq, i, j);
+                    whole.extend((value.len() as i64).to_ne_bytes());
+                    whole.extend(value);
+                }
+            }
+            *row = whole.into();
+        }
+        Ok(rows)
+    }
+
+    unsafe fn value(&self, pq: &Libpq, i: c_int, j: c_int) -> &[u8] {
+        let length = (pq.getlength)(self.0, i, j) as usize;
+        std::slice::from_raw_parts((pq.getvalue)(self.0, i, j).cast(), length)
+    }
+}
 
 /// The replica facts of one org environment (`crate::Table`). `0` is what an adapter with no GIL
 /// asks (`Table::answers`).
@@ -63,11 +134,12 @@ impl PyTable {
         Self(Table::new())
     }
 
-    /// Put `record` and its facts in place of what `key` held, with the permission
-    /// `old_until`/`old_warn`/`old_state` (none when `old_until` is None). `if_seq`: only in place
+    /// Put `record` and its facts in place of what `key` held, with the permission to answer from
+    /// it once it is past its freshness: `old` says whether with the warning that its last refresh
+    /// failed; None gives none. `if_seq`: only in place
     /// of the entry the publish of that number put in place (`known`; None: whatever is held).
     /// Returns the record replaced and when it was read, or None when it replaced none.
-    #[pyo3(signature = (key, record, *, completed_at, current_at, built_store, fits, failed, read_at, judged_at, old_until, old_warn, old_state, if_seq))]
+    #[pyo3(signature = (key, record, *, completed_at, current_at, built_store, fits, failed, pending, read_at, judged_at, old, if_seq))]
     #[allow(clippy::too_many_arguments)]
     fn publish(
         &self,
@@ -79,37 +151,24 @@ impl PyTable {
         built_store: Option<String>,
         fits: bool,
         failed: bool,
+        pending: bool,
         read_at: f64,
         judged_at: Option<f64>,
-        old_until: Option<f64>,
-        old_warn: bool,
-        old_state: Option<String>,
+        old: Option<bool>,
         if_seq: Option<u64>,
-    ) -> PyResult<Option<(PyObject, f64)>> {
+    ) -> Option<(PyObject, f64)> {
         let facts = Facts {
             completed_at,
             current_at,
             built_store,
             fits,
             failed,
+            pending,
         };
-        let old = match (old_until, old_state) {
-            (None, None) => None,
-            (Some(until), Some(state)) => Some(Old {
-                until,
-                warn: old_warn,
-                state,
-            }),
-            _ => {
-                return Err(pyo3::exceptions::PyValueError::new_err(
-                    "a permission is published with both its end and its build state, or neither",
-                ))
-            }
-        };
-        Ok(self
-            .0
+        let old = old.map(|warn| Old { warn });
+        self.0
             .publish(key, Entry { facts, read_at, record }, old, judged_at, if_seq)
-            .map(|before| held(py, &before)))
+            .map(|before| held(py, &before))
     }
 
     /// The verdict on a read of `key` at `now`, under `rule`, by an engine reading the store
@@ -150,18 +209,70 @@ impl PyTable {
         })
     }
 
-    /// Let reads of `key` answer from its old copy until `until`, with the warning when `warn`,
-    /// given on a record of the build state `state`: only when the entry held is the one the
-    /// publish numbered `seq` put in place. False when it is not, and nothing is granted.
-    #[pyo3(signature = (key, *, seq, until, warn, state))]
-    fn grant_old(&self, key: Key, seq: u64, until: f64, warn: bool, state: String) -> bool {
-        self.0.grant_old(&key, seq, Old { until, warn, state })
+    /// When the record of `key` was last read; None when no entry is held.
+    fn read_at(&self, key: Key) -> Option<f64> {
+        self.0.read_at(&key)
     }
 
-    /// The permission held for `key` as (until, warn, state), lapsed or not; None when there is
-    /// none.
-    fn old(&self, key: Key) -> Option<(f64, bool, String)> {
-        self.0.old(&key).map(|old| (old.until, old.warn, old.state))
+    /// As `take_past`, without those whose refresh is asked for or running, and unless
+    /// `everything` those whose last refresh failed: they stay owed.
+    #[pyo3(signature = (*, everything))]
+    fn take_due(&self, everything: bool) -> Vec<(Key, PyRule)> {
+        self.0.take_due(everything).into_iter().map(|(key, rule)| (key, PyRule(rule))).collect()
+    }
+
+    /// The refresh of each of `keys` was just asked for.
+    fn asked(&self, keys: Vec<Key>) {
+        self.0.asked(&keys)
+    }
+
+    /// The replicas to re-read, at most `size` to a statement: `owed` first, then (`since`) the
+    /// others a read asked about at or after then.
+    #[pyo3(signature = (owed, *, since, size))]
+    fn listed(&self, py: Python<'_>, owed: Vec<Key>, since: Option<f64>, size: usize) -> Vec<PyListed> {
+        py.allow_threads(|| {
+            self.0.listed(owed, since).chunks(size).map(|part| PyListed(part.to_vec())).collect()
+        })
+    }
+
+    /// Which of `listed` have a record to read and publish, by psycopg's `PGresult` of their rows
+    /// read at `read_at`: the position of each in `listed`, from 1, then every column in text.
+    #[pyo3(signature = (listed, result, *, read_at))]
+    fn changed(
+        &self,
+        py: Python<'_>,
+        listed: &PyListed,
+        result: &Bound<'_, PyAny>,
+        read_at: f64,
+    ) -> PyResult<Vec<Key>> {
+        let pq = libpq().map_err(PyRuntimeError::new_err)?;
+        let address: Option<usize> = result.getattr("pgresult_ptr")?.extract()?;
+        let Some(address) = address.filter(|a| *a != 0) else {
+            return Err(PyValueError::new_err("the result is cleared"));
+        };
+        let rows = Rows(address as *const c_void);
+        py.allow_threads(|| {
+            // SAFETY: `result` holds psycopg's PGresult, of the libpq psycopg loaded, for this call.
+            let rows = unsafe { rows.read(pq, listed.0.len()) }?;
+            Ok(self.0.changed(&listed.0, rows, read_at))
+        })
+        .map_err(|why: String| PyValueError::new_err(why))
+    }
+
+    /// The model `key` is judged by has changed: its record is published again at the next pass.
+    fn unsettle(&self, key: Key) {
+        self.0.unsettle(&key)
+    }
+
+    /// The permission held for `key`, as `publish` takes it.
+    fn old(&self, key: Key) -> Option<bool> {
+        self.0.old(&key).map(|old| old.warn)
+    }
+
+    /// The replicas a read was answered the old copy of since this was last asked, each with the
+    /// tightest rule among those reads.
+    fn take_past(&self) -> Vec<(Key, PyRule)> {
+        self.0.take_past().into_iter().map(|(key, rule)| (key, PyRule(rule))).collect()
     }
 
     /// Drop the entry of `key`. True when one was held.
@@ -184,16 +295,6 @@ impl PyTable {
         self.0.is_retired()
     }
 
-    /// The keys a read asked about at or after `since`.
-    fn recent(&self, since: f64) -> Vec<Key> {
-        self.0.recent(since)
-    }
-
-    /// Of those, the ones holding a permission to serve the old copy that has not lapsed at `now`.
-    fn served_old(&self, since: f64, now: f64) -> Vec<Key> {
-        self.0.served_old(since, now)
-    }
-
     fn __len__(&self) -> usize {
         self.0.len()
     }
@@ -203,6 +304,7 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
     let m = PyModule::new(py, name)?;
     m.add_class::<PyRule>()?;
     m.add_class::<PyTable>()?;
+    m.add_class::<PyListed>()?;
     m.add("FRESH", FRESH)?;
     m.add("OLD", OLD)?;
     m.add("OLD_WARNED", OLD_WARNED)?;

@@ -424,6 +424,9 @@ async def get_term(request: Request, term_id: int) -> dict:
             raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
         await _require_term_readable(_conn, term_id, request)
         grounds = await glossary_repo.term_tables(_conn, term_id)
+        # REQ-2281 (THE TABLES SAY HOW THEY CONNECT): what its tables' relationships say.
+        table_relationships = await glossary_repo.table_relationships(_conn, term_id)
+        scopes = await glossary_repo.term_domains(_conn)
         # REQ-1327: whether every curation route would accept this caller on this term, so the UI
         # offers edit and delete only where they would succeed.
         term["curatable"] = (
@@ -456,7 +459,27 @@ async def get_term(request: Request, term_id: int) -> dict:
     # REQ-1387 (amended 2026-12-19): and the metrics grounding it that its caller may read.
     term["grounding_metrics"] = [m["name"] for m in grounding_metrics if reader.metric(m)]
     term["uncovered"] = _uncovered_rows(term_id, model, names, reader)
+    term["table_relationships"] = _table_relationships_read(table_relationships, scopes, reader)
     return _with_class_refusal(term)
+
+
+def _table_relationships_read(
+    rows: list[dict], scopes: dict[int, set[str]], reader: "DependentsReader"
+) -> list[dict]:
+    """REQ-2281 (THE TABLES SAY HOW THEY CONNECT): the ``rows`` (``glossary_repo.
+    table_relationships``) whose every table the caller reads, both ends and the junction; an end
+    grounding a term the caller does not read is named by its table alone."""
+
+    def end(e: dict) -> dict:
+        term = e["term"]
+        shown = term is not None and reader.term(scopes.get(term["id"], set()))
+        return e | {"term": term if shown else None}
+
+    return [
+        r | {"source": end(r["source"]), "target": end(r["target"])}
+        for r in rows
+        if all(reader.column(r[t]["table_id"], None) for t in ("source", "target", "from"))
+    ]
 
 
 def _uncovered_rows(
@@ -1451,39 +1474,10 @@ async def add_edge(request: Request, term_id: int) -> dict:
                 term_id,
                 int(body["to_term_id"]),
                 str(body["rel_type"]),
-                body.get("alias"),  # REQ-2281 rule 3: its optional entity edge name
             )
         except ValueError as exc:
             raise ApiError(400, "glossary.invalid", str(exc)) from exc
     await _notify(org_id, "ontology edge added")
-    return {"ok": True}
-
-
-@router.put("/terms/{term_id}/edges/alias")
-async def set_edge_alias(request: Request, term_id: int) -> dict:
-    """REQ-2281 rule 3 (amended 2026-12-03): name a PART_OF or RELATED_TO edge's entity edges
-    (``alias``, upper snake case), or with null serve them under the type's name again."""
-    _require_glossary_rw(request)
-    org_id = require_active_org_id(request)
-    body = await request.json()
-    alias = body.get("alias")
-    pool = await _pool()
-    async with pool.acquire() as conn:
-        _conn = cast("Connection", conn)
-        await _require_term_curatable(_conn, term_id, request)
-        try:
-            changed = await glossary_repo.set_edge_alias(
-                _conn,
-                term_id,
-                int(body["to_term_id"]),
-                str(body["rel_type"]),
-                None if alias is None else str(alias),
-            )
-        except ValueError as exc:
-            raise ApiError(400, "glossary.invalid", str(exc)) from exc
-    if not changed:
-        raise ApiError(404, "glossary.edge_not_found", "edge not found")
-    await _notify(org_id, "ontology edge alias set")
     return {"ok": True}
 
 

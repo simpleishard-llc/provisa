@@ -342,13 +342,31 @@ describe("the term graph's opening", () => {
 // opened again; an expanded graph opens with its inline graph's options, and a change in either
 // shows in the other.
 describe("the graph's options, per graph", () => {
+  // The term is a column of a parameterized table and of a view: both Include options have
+  // something to show.
+  const GROUNDED: GraphData = {
+    nodes: [
+      ...DATA.nodes,
+      { id: "t:8", type: "table", label: "recent", view: '"sales"."recent"' },
+      { id: "c:8", type: "column", label: "id", parent: "t:8" },
+      { id: "t:9", type: "table", label: "lookup", parameterized: true },
+      { id: "c:9", type: "column", label: "id", parent: "t:9" },
+    ],
+    edges: [
+      ...DATA.edges,
+      { id: "e5", a: "t:8", b: "c:8", kind: "has_column" },
+      { id: "e6", a: "term:1", b: "c:8", kind: "term_binding" },
+      { id: "e7", a: "t:9", b: "c:9", kind: "has_column" },
+      { id: "e8", a: "term:1", b: "c:9", kind: "term_binding" },
+    ],
+  };
   const surface = (
     testId: string,
     settingsKey: { kind: string; subject: string | null },
     optionsKey?: { kind: string; subject: string | null },
   ) => (
     <GraphExplorer
-      data={DATA}
+      data={GROUNDED}
       scope={ONTOLOGY_SCOPE}
       preset="ontology"
       depth={TERM_GRAPH_DEPTH}

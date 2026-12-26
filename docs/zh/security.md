@@ -653,7 +653,11 @@ roles:
 
 角色本身的定义及其行过滤器属于模型。对它们的更改会在每个 worker 加载模型时生效，即在[设置重新加载间隔](environments.md#changing-the-model-of-a-running-server)之内。
 
-外部标识提供程序中的账户归该提供程序所有。在那里禁用一个账户会阻止下一次登录。已经打开的 pgwire 或 Bolt 连接会继续，直到其登录所用的令牌到期；如果用密码登录，则直到它断开连接。会话令牌在到期前一直有效。要更早停止它们，请在 Provisa 中移除该用户的成员资格或授予。
+外部标识提供程序中的账户归该提供程序所有。在那里禁用一个账户会阻止下一次登录。已经打开的 pgwire 或 Bolt 连接会怎样，取决于 Provisa 能否再次询问该提供程序：
+
+- **LDAP 和 Firebase 账户，以及来自 `auth.directory` 的组**，会在距上次读取满 5 秒后由第一条语句重新读取。此后连接持有的就是新登录会得到的内容：其角色、权益列表和属性。如果账户已被移除或禁用，连接会关闭。对于 LDAP，Provisa 从账户的条目中读取它是否被禁用：Active Directory 中为 `userAccountControl`（其 Lightweight Directory Services 中为 `msDS-UserAccountDisabled`），389 Directory Server 和 FreeIPA 中为 `nsAccountLock`，OpenLDAP 中为设为 `000001010000Z` 的 `pwdAccountLockedTime`，eDirectory 中为 `loginDisabled`。服务账户必须能够读取该属性；在 Active Directory 中，当它无法读取 `userAccountControl` 时，连接的语句会被拒绝，浏览器会话的每个请求也会被拒绝（HTTP 503）。已过期的账户，或因密码错误而被暂时锁定的账户，会在下一次登录时被拒绝，并保留其已有的连接。
+- **Firebase 令牌携带的 claim 若在账户上不存在，或值不同**，连接会关闭，错误会说明需要重新登录。这适用于自定义 claim，也适用于个人资料：姓名、电子邮件地址及其是否已验证、头像和电话号码。因此，更改账户上的 claim，或更改您的姓名或地址，都需要重新登录。请将角色、列表和属性放在[账户的自定义 claim](sources.md#authentication) 中。
+- **其他 OIDC、OAuth 和 SAML 登录**无法再次询问。连接或会话令牌在其令牌到期前一直有效。要更早停止它们，请在 Provisa 中移除该用户的成员资格或授予。
 
 ### 接口与凭据 {: #surfaces-and-credentials }
 
@@ -684,6 +688,10 @@ DuckDB 的 `airport` 扩展只能发送其密钥中的 bearer `auth_token`。Duc
 只保存密钥的 SHA-256。您只在创建时看到一次密钥，之后无法找回；您的令牌列表只显示展示用前缀和时间，绝不显示可用的凭据。用 `POST /auth/tokens`、`GET /auth/tokens` 和 `DELETE /auth/tokens/{token_hash}`，或在管理界面中您个人资料的令牌部分，创建、列出和吊销您自己的令牌。
 
 有效令牌会解析到其所有者的账号，带有用户 ID、电子邮件和显示名称，因此以令牌写下的审计行或用量报告指名的是人，而不是凭据。具体是该用户的哪个令牌在行事，单独记录在 `raw_claims["token_name"]` 中。令牌可以带有过期时间，过期后会被拒绝；移除用户的成员身份也会一并吊销其令牌。
+
+使用外部身份提供方时，令牌还取决于其所有者的登录。对于 LDAP 和 Firebase，Provisa 会在使用令牌时重新读取账户。对于 Firebase，如果账户的权益列表自上次登录后增加了条目，令牌会被拒绝，直到其所有者重新登录。OIDC、OAuth、Keycloak 和 SAML 无法询问，因此令牌使用其所有者最近一次登录的角色和权益列表。该登录到期后，令牌会被拒绝，直到所有者重新登录，这可能会使无人值守的脚本停止运行。要避免这种情况，请由 Provisa 保存角色（`assignments_source: provisa`），不要在登录中包含权益列表，并确认提供方的令牌带有签发时间（`iat`）。这样，令牌会一直有效，直到它过期或被吊销，或其所有者失去该角色。
+
+**从 0.1.0-alpha.521 或更早版本升级。** 这些版本不记录登录。升级后，如果令牌所有者的账户位于外部身份提供方，该令牌会被拒绝，直到该所有者登录一次。请让令牌所有者在其脚本下次运行前登录。
 
 ### pgwire 上的 SCRAM-SHA-256 {: #scram-sha-256-on-pgwire }
 
@@ -1039,7 +1047,9 @@ Provisa 从不使用空的 `user` 询问。既不指明某个人也不指明系�
 
 ### 记住审批 {: #remembered-approvals }
 
-您可以让 Provisa 在短时间内记住服务的答复，这样同一个人的同一查询在这段时间内不会再次询问。默认关闭。在 **Admin > Security > Approval Hook** 下开启，或在钩子的配置块中设置 `remember_s`。在页面中开启时，初始为 5 秒；可设置为 1 到 60。该设置在重启后生效。
+您可以让 Provisa 在短时间内记住服务的答复，这样同一个人的同一查询在这段时间内不会再次询问。默认关闭。在 **Admin > Security > Approval Hook** 下开启，初始为 5 秒。
+
+该时间由设置 `auth.approval_hook.remember_s` 决定，以整秒为单位。为 0 时关闭；可设置为 1 到 60。它也位于设置页面的“安全”卡片中。对于没有已保存值的部署，请设置环境变量 `PROVISA_APPROVAL_HOOK_REMEMBER_S`，或在钩子的配置块中写入 `remember_s`。已保存的值优先于环境变量，环境变量优先于配置文件。
 
 ```yaml
 auth:
@@ -1048,6 +1058,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+保存的更改无需重启。保存更改的服务器进程从下一次查询起使用它，其他进程会在几秒内获取到它。
 
 开启后，您的审批服务将不再看到每一次查询，您在服务端所做的更改最多需要 `remember_s` 秒才能生效。页面会在该设置旁说明这一点。
 
@@ -1058,7 +1070,7 @@ auth:
 - 拒绝与批准记住的时间相同。
 - 批准的 `additional_filter` 会随批准一起记住，并在每次使用该批准时应用。
 - 服务未给出的答复永远不会被记住：服务宕机、过慢或处于断路器打开状态时的 `fallback` 答复只用于该次请求。
-- 答复保存在每个 Provisa 进程的内存中。钩子配置更改后，从没有任何记住的答复开始。
+- 答复保存在每个 Provisa 进程的内存中。钩子配置更改后，从没有任何记住的答复开始；更改 `remember_s` 后也是如此。
 
 查询审计日志会说明语句何时依据记住的答复被放行或拒绝：其 `enforced` 列包含 `"approval": "remembered"`。
 
