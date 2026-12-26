@@ -802,6 +802,43 @@ def test_a_score_is_written_on_the_nodes_of_the_session(server, rows):
         assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
 
 
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_every_algorithm_writes_as_page_rank_does(server, rows):
+    """REQ-2448: gds.degree.write, as each algorithm that answers a value for each node, sets it on
+    model nodes and the session's own: read back, in the script, and refused on a model column."""
+    read = "MATCH (p:People) RETURN p.name AS name, p.out AS out ORDER BY name"
+    try:
+        rows(server, "CREATE (:Scratch {n: 7})")
+        rows(
+            server,
+            "CALL gds.graph.project.cypher('ranked', "
+            "'MATCH (n:People) RETURN id(n) AS id UNION MATCH (n:Scratch) RETURN id(n) AS id', "
+            "'MATCH (a:People)-[:IS_BOSS]->(b:People) RETURN id(a) AS source, id(b) AS target')",
+        )
+        (row,) = rows(server, "CALL gds.degree.write('ranked', {writeProperty: 'out'})")
+        assert set(row) == {
+            "nodePropertiesWritten",
+            "preProcessingMillis",
+            "computeMillis",
+            "postProcessingMillis",
+            "writeMillis",
+            "centralityDistribution",
+            "configuration",
+        }
+        assert row["nodePropertiesWritten"] == 3
+        assert row["configuration"]["writeProperty"] == "out"
+        # bo's boss is ann: one relationship out of bo.
+        assert [(r["name"], r["out"]) for r in rows(server, read)] == [("ann", 0.0), ("bo", 1.0)]
+        assert rows(server, "MATCH (s:Scratch) RETURN s.out AS out") == [{"out": 0.0}]
+        assert "SET n.out" in _script(server)
+        status, refused = _cypher(
+            server, "CALL gds.degree.write('ranked', {writeProperty: 'name'})"
+        )
+        assert status == 400 and "`name`" in json.dumps(refused), refused
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
 @pytest.mark.parametrize("surface", ["http", "bolt"])
 def test_a_governed_write_finds_its_node_by_id(server, surface):
     """REQ-394: the WHERE of a SET and a DELETE takes id(n) as a read's does, under the role's own

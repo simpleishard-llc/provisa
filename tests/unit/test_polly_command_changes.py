@@ -218,7 +218,10 @@ class TestWhichAreChanges:
             asks = command_tools.change(state, "analyst", name) is not None
             (confirmed if asks else at_once).add(command["name"])
         mutations = {c["name"] for c in builtin_commands.declared() if c["kind"] == "mutation"}
-        own = {"provisa.graph_clear", "gds_page_rank_write", "gds_wcc_write"}
+        # Each algorithm's write mode sets its result in the caller's own graph session.
+        writes = {n for n in mutations if n.startswith("gds_") and n.endswith("_write")}
+        assert {"gds_page_rank_write", "gds_louvain_write", "gds_k_core_write"} <= writes
+        own = {"provisa.graph_clear", *writes}
         assert confirmed == mutations - own
         assert {"provisa.remove_table", "provisa.refresh_mv"} <= confirmed
         assert "gds_graph_project" in at_once

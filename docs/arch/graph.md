@@ -9,7 +9,7 @@ Each procedure is a built-in command, declared in `provisa/core/apoc_commands.ya
 | Module | Holds |
 | --- | --- |
 | `procedures.py` | The catalog's procedures: `gds.graph.project`, `gds.graph.project.cypher`, `gds.graph.list` and `gds.graph.drop` |
-| `modes.py` | Each algorithm's configuration map and the rows its stream, stats and mutate modes answer, and `gds.pageRank` and `gds.wcc` in write mode |
+| `modes.py` | Each algorithm's configuration map and the rows its stream, stats, mutate and write modes answer |
 | `write_back.py` | Setting a write mode's result on the nodes in the caller's graph session |
 | `projection.py` | Reading a graph from the model, for `gds.graph.project` and `gds.graph.project.cypher` |
 | `catalog.py` | The projections each principal holds |
@@ -88,7 +88,7 @@ An algorithm runs in a worker thread, so a long one does not hold up other reque
 
 `mutate` modes write their result into the projection: a property on its nodes, or relationships for similarity and paths. No mode writes to the model or to a source.
 
-**Write mode.** `gds.pageRank.write` and `gds.wcc.write` set `writeProperty` on the nodes in the caller's graph session. For each label they run a Cypher `UNWIND ... MATCH ... SET` as the calling role, in batches no larger than the role's row limit. The session records each batch as it records any write, so the session's script replays it. The recorded values are the ones that were computed: a replay sets them again on the nodes its runner may read, and does not run the algorithm. A `writeProperty` that names a column of a projected label is refused before anything is written, because setting it would write to the source.
+**Write mode.** Each algorithm that answers a value for each node, from `gds.pageRank.write` to `gds.kcore.write`, sets `writeProperty` on the nodes in the caller's graph session. For each label it runs a Cypher `UNWIND ... MATCH ... SET` as the calling role, in batches no larger than the role's row limit. The session records each batch as it records any write, so the session's script replays it. The recorded values are the ones that were computed: a replay sets them again on the nodes its runner may read, and does not run the algorithm. A `writeProperty` that names a column of a projected label is refused before anything is written, because setting it would write to the source.
 
 ## In the Graph Explorer
 

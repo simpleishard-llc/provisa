@@ -1331,6 +1331,55 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: gds_article_rank_write
+  description: 'ArticleRank of a projected graph, each node''s score set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_article_rank_write
+  returns: ''
+  output_columns:
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.articleRank.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.articleRank.write
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: gds_eigenvector_stream
   description: 'Eigenvector centrality of a projected graph: one row per node, its score.'
   domain_id: meta
@@ -1460,6 +1509,55 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: gds_eigenvector_write
+  description: 'Eigenvector centrality of a projected graph, each node''s score set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_eigenvector_write
+  returns: ''
+  output_columns:
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.eigenvector.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.eigenvector.write
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: gds_betweenness_stream
   description: 'Betweenness centrality of a projected graph: one row per node, its score.'
   domain_id: meta
@@ -1573,6 +1671,51 @@ functions:
   language_bindings:
     cypher:
       name: gds.betweenness.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_betweenness_write
+  description: 'Betweenness centrality of a projected graph, each node''s score set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_betweenness_write
+  returns: ''
+  output_columns:
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.betweenness.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.betweenness.write
     graphql:
       exclude: true
     rest:
@@ -1702,6 +1845,51 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: gds_closeness_write
+  description: 'Closeness centrality of a projected graph, each node''s score set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_closeness_write
+  returns: ''
+  output_columns:
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.closeness.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.closeness.write
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: gds_harmonic_stream
   description: 'Harmonic centrality of a projected graph: one row per node, its score.'
   domain_id: meta
@@ -1813,6 +2001,51 @@ functions:
   language_bindings:
     cypher:
       name: gds.closeness.harmonic.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_harmonic_write
+  description: 'Harmonic centrality of a projected graph, each node''s score set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_harmonic_write
+  returns: ''
+  output_columns:
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.closeness.harmonic.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.closeness.harmonic.write
     graphql:
       exclude: true
     rest:
@@ -1942,6 +2175,51 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: gds_degree_write
+  description: 'Degree centrality of a projected graph, each node''s score set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_degree_write
+  returns: ''
+  output_columns:
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: centralityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.degree.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.degree.write
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: gds_scc_stream
   description: 'Strongly connected components of a projected graph: one row per node, its component.'
   domain_id: meta
@@ -2059,6 +2337,53 @@ functions:
   language_bindings:
     cypher:
       name: gds.scc.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_scc_write
+  description: 'Strongly connected components of a projected graph, each node''s component set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_scc_write
+  returns: ''
+  output_columns:
+  - name: componentCount
+    type: bigint
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: componentDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.scc.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.scc.write
     graphql:
       exclude: true
     rest:
@@ -2200,6 +2525,57 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: gds_label_propagation_write
+  description: 'Label propagation communities of a projected graph, each node''s community set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_label_propagation_write
+  returns: ''
+  output_columns:
+  - name: communityCount
+    type: bigint
+  - name: ranIterations
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: communityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.labelPropagation.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.labelPropagation.write
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: gds_louvain_stream
   description: 'Louvain communities of a projected graph: one row per node, its community.'
   domain_id: meta
@@ -2331,6 +2707,59 @@ functions:
   language_bindings:
     cypher:
       name: gds.louvain.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_louvain_write
+  description: 'Louvain communities of a projected graph, each node''s community set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_louvain_write
+  returns: ''
+  output_columns:
+  - name: communityCount
+    type: bigint
+  - name: ranLevels
+    type: bigint
+  - name: modularity
+    type: double
+  - name: modularities
+    type: json
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: communityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.louvain.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.louvain.write
     graphql:
       exclude: true
     rest:
@@ -2486,6 +2915,63 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: gds_leiden_write
+  description: 'Leiden communities of a projected graph, each node''s community set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_leiden_write
+  returns: ''
+  output_columns:
+  - name: communityCount
+    type: bigint
+  - name: ranLevels
+    type: bigint
+  - name: modularity
+    type: double
+  - name: modularities
+    type: json
+  - name: nodeCount
+    type: bigint
+  - name: didConverge
+    type: boolean
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: communityDistribution
+    type: json
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.leiden.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.leiden.write
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: gds_triangle_count_stream
   description: 'Triangles of a projected graph: one row per node, how many it is in.'
   domain_id: meta
@@ -2603,6 +3089,53 @@ functions:
   language_bindings:
     cypher:
       name: gds.triangleCount.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_triangle_count_write
+  description: 'Triangles of a projected graph, each node''s triangle count set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_triangle_count_write
+  returns: ''
+  output_columns:
+  - name: globalTriangleCount
+    type: bigint
+  - name: nodeCount
+    type: bigint
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.triangleCount.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.triangleCount.write
     graphql:
       exclude: true
     rest:
@@ -2736,6 +3269,53 @@ functions:
       exclude: true
     sparql:
       exclude: true
+- name: gds_local_clustering_coefficient_write
+  description: 'Local clustering coefficient of a projected graph, each node''s coefficient set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_local_clustering_coefficient_write
+  returns: ''
+  output_columns:
+  - name: averageClusteringCoefficient
+    type: double
+  - name: nodeCount
+    type: bigint
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.localClusteringCoefficient.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.localClusteringCoefficient.write
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: gds_k_core_stream
   description: 'K-core decomposition of a projected graph: one row per node, its core value.'
   domain_id: meta
@@ -2849,6 +3429,51 @@ functions:
   language_bindings:
     cypher:
       name: gds.kcore.mutate
+    graphql:
+      exclude: true
+    rest:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: gds_k_core_write
+  description: 'K-core decomposition of a projected graph, each node''s core value set as writeProperty on the node, in the caller''s graph session.'
+  domain_id: meta
+  kind: mutation
+  impl_kind: builtin
+  source_id: ''
+  function_name: gds_k_core_write
+  returns: ''
+  output_columns:
+  - name: degeneracy
+    type: bigint
+  - name: nodePropertiesWritten
+    type: bigint
+  - name: preProcessingMillis
+    type: bigint
+  - name: computeMillis
+    type: bigint
+  - name: postProcessingMillis
+    type: bigint
+  - name: writeMillis
+    type: bigint
+  - name: configuration
+    type: json
+  binding:
+    callable: gds.kcore.write
+  arguments:
+  - name: graphName
+    type: text
+  - name: configuration
+    type: json
+    default: {}
+  caller_scoped: true
+  visible_to:
+  - viewer
+  language_bindings:
+    cypher:
+      name: gds.kcore.write
     graphql:
       exclude: true
     rest:
