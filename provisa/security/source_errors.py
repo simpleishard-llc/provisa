@@ -1277,20 +1277,52 @@ def _written_raise(exc: Exception, statement: BoundStatement | None) -> Exceptio
     say whether a row's value made it (review F1 of fix/r522-732922-1). None for any other error.
     A raise on the control plane is PL/pgSQL's provisa_raise's, whose message has no mark: it is
     known by its context, and by the marked SQLSTATE beside it."""
-    tree = None if statement is None else statement.lowered
-    if tree is None:
+    if statement is None or statement.lowered is None:
         return None
+    tree = statement.lowered
     raised = from_engine(exc) or _raised_by_provisa_raise(exc)
-    if raised is None:
+    if raised is None or _raised_by_a_udf(exc):
+        return None
+    if _marked_unwritten(statement.text, tree, raised.sqlstate):
         return None
     written = _raises_written(tree)
     if written is None or raised.sqlstate not in written:
         return None
     said = str(raised)
     constants, opens = written[raised.sqlstate]
-    if said not in constants or any(said.lstrip().startswith(lead) for lead in opens):
+    # Each side trimmed: an engine's message is read trimmed (pg_error.raised_in), so a row's
+    # raise whose value is blank writes its leading text trimmed.
+    if said not in constants or any(said.strip().startswith(lead) for lead in opens):
         return None
     return _told_as(exc, raised, said)
+
+
+#: What DuckDB's message says before the error where a Python UDF raised it
+#: (provisa.federation.duckdb_pg_scalars and its kin): the UDF writes its words from the values it
+#: is given, a row's among them, and the statement holds none of its raise (review 2, B).
+_RAISED_BY_A_UDF = "Python exception occurred while executing the UDF"
+
+
+def _raised_by_a_udf(exc: Exception) -> bool:
+    """Whether a Python UDF raised the marked error ``exc``."""
+    return _RAISED_BY_A_UDF in str(exc).partition(MARK)[0]
+
+
+def _marked_unwritten(text: str, tree: exp.Expr, sqlstate: str) -> bool:
+    """Whether the statement's ``text`` holds more marks of ``sqlstate`` than the lowered ``tree``
+    it was written from: a raise the generator wrote at emission
+    (semantic_dialect._duckdb_regexp_count), whose words are not read here (review 2, B)."""
+
+    def marks(texts: Iterable[str]) -> int:
+        return sum(
+            1
+            for each in texts
+            for mark in _MARKED_STATE.finditer(each)
+            if mark["sqlstate"] == sqlstate
+        )
+
+    literals = (literal.name for literal in tree.find_all(exp.Literal) if literal.is_string)
+    return marks([text]) > marks(literals)
 
 
 #: Where PostgreSQL places an error the control plane's provisa_raise raises, called by the
@@ -1317,7 +1349,7 @@ _MARKED_STATE = re.compile(rf"{re.escape(MARK)} (?P<sqlstate>[0-9A-Z]{{5}})")
 class _Raises(NamedTuple):
     """The raises of a statement under one SQLSTATE: the messages it writes whole, as constants,
     and the text each other raise's message starts with before its first part that is not a
-    string literal ('' where nothing of it is known), which a row's value could carry on."""
+    string literal, trimmed ('' where nothing of it is known), which a row's value could carry on."""
 
     constants: set[str]
     opens: set[str]
@@ -1356,7 +1388,7 @@ def _raises_written(tree: exp.Expr) -> dict[str, _Raises] | None:
             read.update(id(literal) for literal in call.expressions[1].find_all(exp.Literal))
         else:
             lead, literals = _leading_text(call.expressions[1])
-            under(state["sqlstate"]).opens.add(without_marks(lead).lstrip())
+            under(state["sqlstate"]).opens.add(without_marks(lead).strip())
             read.update(literals)
     for literal in tree.find_all(exp.Literal):
         if literal.is_string and id(literal) not in read:
@@ -1376,7 +1408,7 @@ def _read_open_raise(argument: exp.Expr, under: Callable[[str], _Raises], read: 
     rest = lead[marked.end() :]
     # A message no leading text of is known, such as one after a mark and a value, could be any.
     under(marked["sqlstate"]).opens.add(
-        without_marks(rest[2:]).lstrip() if rest.startswith(": ") else ""
+        without_marks(rest[2:]).strip() if rest.startswith(": ") else ""
     )
     read.update(literals)
 
