@@ -40,7 +40,7 @@ That separation keeps security rules short. One scope on a column covers every r
 
 The word "scope" here does not mean an OAuth scope. An OAuth scope is attached to a token. It limits what a client may do on a user's behalf, so it sits on the grant side. A Provisa column scope is attached to the column and limits how far the data reaches, so it sits on the resource side.
 
-The two do not interact. Provisa does not read OAuth scopes to decide what a role may read. A personal access token is narrowed by the role you issue it for. When you sign in to a source such as Microsoft 365, Provisa asks that provider for OAuth scopes. Those belong to the provider and are not touched by a column's scope.
+The two do not interact. Provisa does not read OAuth scopes to decide what a role may read. A personal access token is narrowed by the roles you issue it for. When you sign in to a source such as Microsoft 365, Provisa asks that provider for OAuth scopes. Those belong to the provider and are not touched by a column's scope.
 
 ## Domain hierarchy
 
@@ -180,6 +180,18 @@ On the Security page, every role's detail panel shows the composition. Its **Det
 A table's panel answers the same question from the other side. Choose a column and it lists every role that reads it, writes it, sees it masked or has a row rule on it. Each role comes with the chain behind its access: the role the column restriction names, any ancestor it inherits through, the column's scope and the role's reach. Only columns you can read can be chosen.
 
 Both views are capped by your own read rights. They list only tables and columns you can read.
+
+## Personal access tokens
+
+A personal access token acts only as the roles it is issued for, and only while its owner still holds them. It stops working when any of these happens:
+
+- It expires, or its owner revokes it. A revoked token is refused within 5 seconds.
+- Its owner loses the roles it acts as in Provisa. Removing the owner's membership in the org revokes all of their tokens for that org.
+- For an owner who signs in through OIDC, OAuth, Keycloak or SAML, the owner's last sign-in ends, if the provider supplies the owner's roles (`assignments_source: claims`), or that sign-in carried entitlement lists (an empty list counts), or it carried no issue time (`iat`). The token is refused until the owner signs in again.
+
+Until Provisa has recorded a sign-in, such an owner's token is refused, so the owner signs in once first. LDAP and Firebase accounts are read again at each use; [Security Model](security.md#personal-access-tokens) has the details.
+
+**Closing an account at the provider** does not stop a token by itself when Provisa holds the roles (`assignments_source: provisa`) and the owner's sign-in carried no entitlement lists. Provisa can't ask an OIDC, OAuth, Keycloak or SAML provider about the account. The token keeps working until it expires. So when someone leaves, revoke their tokens yourself, by removing their membership in the org.
 
 ## Limits
 
