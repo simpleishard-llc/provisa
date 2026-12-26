@@ -344,7 +344,7 @@ def test_a_rust_install_of_no_orgs_makes_its_scratch_where_it_is_told(tmp_path, 
     seen: list[Path] = []
     monkeypatch.setattr(install, "crate_dir", lambda root, entry: root)
     monkeypatch.setattr(
-        install, "check_lockfile", lambda crate, version: {"package": {"name": "orders"}}
+        install, "check_lockfile", lambda crate, version, code: {"package": {"name": "orders"}}
     )
     monkeypatch.setattr(install, "read_document", lambda *a: {})
     monkeypatch.setattr(install, "read_manifest", lambda document, rules: object())
