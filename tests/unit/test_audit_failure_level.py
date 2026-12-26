@@ -258,6 +258,47 @@ def test_what_a_compiled_adapter_dropped_reaches_the_gap_entry(small, store, gap
     assert [row["missing"] for row in gaps.rows] == [5]
 
 
+def test_what_a_compiled_adapter_dropped_is_said_before_the_writer_takes_it(
+    small, store, gaps, monkeypatch
+):
+    """The standing warning says what the adapter dropped as it drops it: the writer, held in a call
+    to a store that does not answer, has not taken the count yet (REQ-2410)."""
+    from provisa.audit.alerts import RECORDS_MISSING, audit_warnings
+
+    monkeypatch.setattr(writer_mod, "_writer", small)
+    record = _record(3)
+    dropped = [(record, "bob", True, 5, record.logged_at, record.logged_at)]
+
+    class Queue:
+        """The writer's queue, its adapter having dropped five records of one plan."""
+
+        def __init__(self, queue: Any) -> None:
+            self._real = queue
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._real, name)
+
+        @property
+        def dropped(self) -> int:
+            return sum(entry[3] for entry in dropped) + self._real.dropped
+
+        def take_dropped(self) -> list[Any]:
+            taken = [*dropped, *self._real.take_dropped()]
+            dropped.clear()
+            return taken
+
+    _fill(small, store)  # the writer waits in a store call; nothing was dropped in Python
+    assert small.records_missing == 0
+    held = small.store(_DB)
+    held._queue = Queue(held._queue)  # noqa: SLF001
+    assert small.records_missing == 5
+    assert [w["code"] for w in audit_warnings()] == [RECORDS_MISSING]
+    store.gate.set()
+    _until(lambda: gaps.rows)
+    _until(lambda: small.records_missing == 0)
+    assert [row["missing"] for row in gaps.rows] == [5]  # counted once, as it passed
+
+
 # -- Guaranteed -------------------------------------------------------------------------------------
 
 
