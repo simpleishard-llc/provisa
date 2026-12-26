@@ -191,6 +191,26 @@ class TestAiModels:
         assert field in r.text
         assert "vector_models" not in org_overrides
 
+    def test_a_vector_models_price_is_shown_unset_and_kept(self, client, org_overrides):
+        # REQ-2282 (ESTIMATE): no price unless one is set; 0 is a price, kept as one.
+        entry = {"id": "m", "provider": "openai", "dimensions": 8}
+        assert client.put("/admin/ai-models", json={"vector_models": [entry]}).status_code == 200
+        (shown,) = client.get("/admin/ai-models").json()["vector_models"]
+        assert shown["price_per_million_tokens"] is None
+        for price in (0.02, 0):
+            own = {**shown, "price_per_million_tokens": price}
+            assert client.put("/admin/ai-models", json={"vector_models": [own]}).status_code == 200
+            assert client.get("/admin/ai-models").json()["vector_models"] == [own]
+
+    @pytest.mark.parametrize("value", [-1, "cheap", True])
+    def test_a_vector_models_price_is_a_number_at_or_above_zero(self, client, org_overrides, value):
+        entry = {"id": "m", "provider": "openai", "dimensions": 8}
+        entry["price_per_million_tokens"] = value
+        r = client.put("/admin/ai-models", json={"vector_models": [entry]})
+        assert r.status_code == 400
+        assert "price_per_million_tokens" in r.text
+        assert "vector_models" not in org_overrides
+
     # REQ-2389 (amended 2026-12-19): the org setting that lets the model named for
     # library_pdf_structure read the structure of the PDFs the rules find none in.
     def test_the_pdf_reading_setting_is_off_and_names_no_model_by_default(

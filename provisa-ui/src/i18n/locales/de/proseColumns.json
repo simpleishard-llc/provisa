@@ -20,6 +20,23 @@
       "repeats": "nur {{different}} der Werte sind verschieden",
       "too_few": "zu wenige Werte für eine Beurteilung ({{values}})",
       "sensitive": "als sensibel klassifiziert ({{found}}): wird nie an den Embedding-Dienst gesendet"
+    },
+    "estimate": {
+      "reading": "Die Texte, die eingebettet würden, werden gezählt…",
+      "failed": "Die Texte, die eingebettet würden, konnten nicht gezählt werden. Der Grund: {{error}}",
+      "noModel": "Es ist kein Embedding-Modell festgelegt, daher wird nichts eingebettet. Fügen Sie eines unter KI-Modelle hinzu.",
+      "notRead": "Diese Quelle kann nicht gezählt werden, bevor die Tabelle registriert ist.",
+      "texts": "Einzubettende Texte: {{texts}}",
+      "textsEstimated": "Einzubettende Texte: etwa {{texts}}, nach der eigenen Schätzung der Quelle für ihre Zeilen, da das Zählen aller Zeilen langsam wäre",
+      "textsMoreThan": "Einzubettende Texte: mehr als {{texts}}. Die Tabelle hat mehr als {{bound}} Zeilen, und ihre Quelle führt keine Schätzung dafür",
+      "time": "Erster Lauf: etwa {{duration}} bei {{rate}}, {{basis}}",
+      "timeAtLeast": "Erster Lauf: mindestens {{duration}} bei {{rate}}, {{basis}}",
+      "rateMeasured": "die von früheren Läufen von {{model}} gemessene Rate",
+      "rateAssumed": "eine angenommene Rate, da noch kein Lauf von {{model}} eine gemessen hat",
+      "cost": "Kosten: etwa {{cost}} für etwa {{tokens}} Tokens zu {{price}} pro Million",
+      "costAtLeast": "Kosten: mindestens {{cost}} für mindestens {{tokens}} Tokens zu {{price}} pro Million",
+      "noPrice": "Kosten: Für {{model}} ist kein Preis festgelegt. Legen Sie einen unter KI-Modelle fest.",
+      "service": "Der Text wird an {{service}} gesendet"
     }
   }
 }

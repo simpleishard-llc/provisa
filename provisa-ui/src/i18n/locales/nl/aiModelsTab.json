@@ -64,6 +64,8 @@
     "limitsIncomplete": "Voer beide limieten voor {{model}} in als gehele getallen groter dan nul.",
     "role_library_pdf_structure": "Ongestructureerde pdf's en platte tekst lezen",
     "libraryPdfStructureLabel": "De structuur van ongestructureerde pdf's en platte tekst met dit model lezen",
-    "libraryPdfStructureHint": "Bij een pdf of een document met platte tekst zonder bladwijzers, zonder kopnummers en zonder duidelijke koppen bepaalt het model waar de inhoudsopgave, het register en de koppen staan, en de regels lezen het daarnaar. Uit, of zonder model, lezen alleen de regels het. Elk bestand wordt één keer verzonden."
+    "libraryPdfStructureHint": "Bij een pdf of een document met platte tekst zonder bladwijzers, zonder kopnummers en zonder duidelijke koppen bepaalt het model waar de inhoudsopgave, het register en de koppen staan, en de regels lezen het daarnaar. Uit, of zonder model, lezen alleen de regels het. Elk bestand wordt één keer verzonden.",
+    "vectorPrice": "Prijs (USD per miljoen tokens)",
+    "vectorPriceNone": "geen"
   }
 }

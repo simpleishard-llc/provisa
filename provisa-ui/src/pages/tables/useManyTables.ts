@@ -194,6 +194,8 @@ export function useManyTables(choice: ManyTablesChoice) {
     return {
       tables,
       reading: tables.some((x) => x.proposal === null),
+      // REQ-2282 (ESTIMATE): a table over several files is not counted file by file.
+      where: combined ? undefined : { sourceId, schemaName },
       onChange: (table: string, change: TextChange) =>
         setTextChanges((was) => ({
           ...was,

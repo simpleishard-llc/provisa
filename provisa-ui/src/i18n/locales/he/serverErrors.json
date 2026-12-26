@@ -23,7 +23,8 @@
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
       "embedding_library_missing": "מודל ההטמעה {{model}} משתמש בספק {{provider}}, שדורש את התוספת {{extra}} (המודול {{module}} אינו מותקן): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "מודל וקטורי {{model}}: {{field}} חייב להיות מספר שלם גדול מאפס",
-      "library_setting_invalid": "library.pdf_structure_by_model הוא true או false"
+      "library_setting_invalid": "library.pdf_structure_by_model הוא true או false",
+      "vector_model_price_invalid": "מודל וקטורי {{model}}: price_per_million_tokens חייב להיות מספר גדול מאפס או שווה לו"
     },
     "ai": {
       "key_required": "ל-{{vendor}} אין מפתח. הגדירו מפתח תחת ניהול, מודלי AI.",

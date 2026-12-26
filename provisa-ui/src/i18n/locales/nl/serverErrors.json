@@ -23,7 +23,8 @@
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",
       "embedding_library_missing": "Het embeddingmodel {{model}} gebruikt de provider {{provider}}, die de extra {{extra}} nodig heeft (de module {{module}} is niet geïnstalleerd): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Vectormodel {{model}}: {{field}} moet een geheel getal groter dan nul zijn",
-      "library_setting_invalid": "library.pdf_structure_by_model is true of false"
+      "library_setting_invalid": "library.pdf_structure_by_model is true of false",
+      "vector_model_price_invalid": "Vectormodel {{model}}: price_per_million_tokens moet een getal van nul of hoger zijn"
     },
     "ai": {
       "key_required": "{{vendor}} heeft geen sleutel. Stel er een in onder Beheer, AI-modellen.",

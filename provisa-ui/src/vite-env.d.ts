@@ -57,6 +57,7 @@ declare module "*.graphql" {
   export const AvailableColumns: DocumentNode;
   export const AvailableColumnsMetadata: DocumentNode;
   export const TextProposal: DocumentNode;
+  export const EmbeddingEstimate: DocumentNode;
   export const AvailableFunctions: DocumentNode;
   export const ColumnDependents: DocumentNode;
   export const GenerateColumnDescription: DocumentNode;

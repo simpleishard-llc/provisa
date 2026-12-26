@@ -23,7 +23,8 @@
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",
       "embedding_library_missing": "The embedding model {{model}} uses the {{provider}} provider, which needs the {{extra}} extra (module {{module}} is not installed): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Vector model {{model}}: {{field}} must be a whole number above zero",
-      "library_setting_invalid": "library.pdf_structure_by_model is true or false"
+      "library_setting_invalid": "library.pdf_structure_by_model is true or false",
+      "vector_model_price_invalid": "Vector model {{model}}: price_per_million_tokens must be a number at or above zero"
     },
     "ai": {
       "key_required": "{{vendor}} has no API key. Add one under Admin, AI Models.",

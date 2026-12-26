@@ -458,6 +458,7 @@ describe("AI models", () => {
         batch_texts: null,
         batch_tokens: null,
         concurrent_requests: 1,
+        price_per_million_tokens: null,
       })),
       ai_endpoints: many((i) => ({
         id: `e${i}`,

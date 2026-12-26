@@ -20,6 +20,23 @@
       "repeats": "異なる値は {{different}} しかありません",
       "too_few": "判定するには値が少なすぎます ({{values}})",
       "sensitive": "機密に分類されています ({{found}}): 埋め込みサービスには送信されません"
+    },
+    "estimate": {
+      "reading": "埋め込まれるテキストを数えています…",
+      "failed": "埋め込まれるテキストを数えられませんでした。理由: {{error}}",
+      "noModel": "埋め込みモデルが設定されていないため、何も埋め込まれません。AI モデルで追加してください。",
+      "notRead": "このソースはテーブルを登録する前には数えられません。",
+      "texts": "埋め込むテキスト: {{texts}}",
+      "textsEstimated": "埋め込むテキスト: 約 {{texts}}。すべての行を数えると遅くなるため、ソース自身の行数の推定によります",
+      "textsMoreThan": "埋め込むテキスト: {{texts}} 以上。テーブルには {{bound}} 行を超える行があり、ソースはその推定を保持していません",
+      "time": "初回実行: 約 {{duration}} ({{rate}}、{{basis}})",
+      "timeAtLeast": "初回実行: 少なくとも {{duration}} ({{rate}}、{{basis}})",
+      "rateMeasured": "{{model}} の過去の実行で測定された速度",
+      "rateAssumed": "{{model}} の実行でまだ速度が測定されていないため、想定の速度",
+      "cost": "コスト: 約 {{tokens}} トークンで約 {{cost}} (100 万あたり {{price}})",
+      "costAtLeast": "コスト: 少なくとも {{tokens}} トークンで少なくとも {{cost}} (100 万あたり {{price}})",
+      "noPrice": "コスト: {{model}} に価格が設定されていません。AI モデルで設定してください。",
+      "service": "テキストは {{service}} に送信されます"
     }
   }
 }

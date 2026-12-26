@@ -805,8 +805,9 @@ Each `vector_models` entry can say how its service is asked for embeddings:
 | `batch_texts` | The most texts one request holds | `null`, the provider's own limit |
 | `batch_tokens` | The most tokens one request holds | `null`, the provider's own limit |
 | `concurrent_requests` | How many requests run at a time | `4` |
+| `price_per_million_tokens` | What the service charges, in USD per million input tokens. The registration form prices a table's first embedding run with it | `null`, no price and no cost shown |
 
-A value that is not a whole number above zero is refused with a `400`.
+A batch or request value that is not a whole number above zero is refused with a `400`, and so is a price below zero or one that is not a number.
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 

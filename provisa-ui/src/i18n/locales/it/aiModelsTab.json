@@ -64,6 +64,8 @@
     "limitsIncomplete": "Inserisci entrambi i limiti di {{model}} come numeri interi maggiori di zero.",
     "role_library_pdf_structure": "Leggere i PDF e il testo semplice non strutturati",
     "libraryPdfStructureLabel": "Leggere la struttura dei PDF e del testo semplice non strutturati con questo modello",
-    "libraryPdfStructureHint": "Per un PDF o un documento di testo semplice senza segnalibri, senza numeri di titolo e senza titoli chiari, il modello decide dove si trovano il sommario, l'indice analitico e i titoli, e le regole lo leggono di conseguenza. Disattivato, o senza modello, lo leggono solo le regole. Ogni file viene inviato una volta."
+    "libraryPdfStructureHint": "Per un PDF o un documento di testo semplice senza segnalibri, senza numeri di titolo e senza titoli chiari, il modello decide dove si trovano il sommario, l'indice analitico e i titoli, e le regole lo leggono di conseguenza. Disattivato, o senza modello, lo leggono solo le regole. Ogni file viene inviato una volta.",
+    "vectorPrice": "Prezzo (USD per milione di token)",
+    "vectorPriceNone": "nessuno"
   }
 }

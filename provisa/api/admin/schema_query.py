@@ -134,6 +134,7 @@ from provisa.api.admin.types import (
     SystemHealthType,
     TableAccessType,
     TextProposalType,
+    EmbeddingEstimateType,
     LibraryCitationType,
     TagAssignmentType,
     TagParamValueType,
@@ -2094,6 +2095,24 @@ class Query:  # REQ-021, REQ-042
 
         require_source_readable(info, source_id)
         return await text_proposal(source_id, schema_name, table_name, key)
+
+    @strawberry.field
+    async def embedding_estimate(  # REQ-2282
+        self,
+        info: StrawberryInfo,
+        source_id: str,
+        schema_name: str,
+        table_name: str,
+        columns: list[str],
+    ) -> EmbeddingEstimateType:
+        """How many texts ``columns`` of a table would have embedded, at what rate and price, and
+        the embedding service they go to (amended 2026-12-12, ESTIMATE)."""
+        require_capability(info, "table_registration")
+        from provisa.api.admin._embedding_estimate import embedding_estimate
+        from provisa.api.admin.describe_subject import require_source_readable
+
+        require_source_readable(info, source_id)
+        return await embedding_estimate(source_id, schema_name, table_name, columns)
 
     @strawberry.field
     async def table_access(

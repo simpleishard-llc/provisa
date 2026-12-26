@@ -4427,6 +4427,9 @@ class VectorModelConfig(BaseModel):  # REQ-500
     batch_tokens: int | None = Field(default=None, ge=1)
     # REQ-2282: how many embedding requests run at a time.
     concurrent_requests: int = Field(default=4, ge=1)
+    # REQ-2282 (ESTIMATE): what the model's service charges, in USD a million input tokens; None:
+    # no price is set and the registration form shows no cost.
+    price_per_million_tokens: float | None = Field(default=None, ge=0)
 
 
 class AiEndpointConfig(BaseModel):  # REQ-1790

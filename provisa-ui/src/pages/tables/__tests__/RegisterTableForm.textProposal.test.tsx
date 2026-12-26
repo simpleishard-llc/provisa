@@ -63,6 +63,12 @@ vi.mock("../../../hooks/useReadTextProposal", () => ({
   useReadTextProposal: () => readTextProposal,
 }));
 
+// REQ-2282 (ESTIMATE): what embedding the ticked columns takes; its own tests read it in words.
+const readEstimate = vi.fn();
+vi.mock("../../../hooks/useReadEmbeddingEstimate", () => ({
+  useReadEmbeddingEstimate: () => readEstimate,
+}));
+
 const registerTables = vi.fn();
 vi.mock("../../../hooks/useTableQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../hooks/useTableQueries")>()),
@@ -144,6 +150,20 @@ beforeEach(() => {
   readTextProposal
     .mockReset()
     .mockImplementation(async (_source: string, _schema: string, table: string) => answers[table]);
+  readEstimate.mockReset().mockResolvedValue({
+    status: "counted",
+    columns: [
+      { name: "body", texts: 900, tokens: 90_000 },
+      { name: "title", texts: 1000, tokens: 2000 },
+    ],
+    bound: null,
+    perSecond: 100,
+    rateMeasured: false,
+    pricePerMillionTokens: null,
+    model: "m",
+    service: "openai",
+    serviceHost: null,
+  });
   registerTables
     .mockReset()
     .mockResolvedValue([
@@ -321,6 +341,16 @@ describe("the natural language columns a sample proposes", () => {
     expect(tagged.map((c: { name: string }) => c.name)).toEqual(["transcript"]);
   });
 
+  it("are estimated for the table they are read from, and the sums follow the ticks", async () => {
+    const user = await picked(["tickets"]);
+    const texts = () => screen.getByTestId("register-embed-estimate-tickets-texts");
+    await waitFor(() => expect(texts()).toHaveTextContent("Texts to embed: 900"));
+    expect(readEstimate.mock.calls).toEqual([["pg", "public", "tickets", ["body", "title"]]]);
+    await user.click(tick(/^title/));
+    expect(texts()).toHaveTextContent("Texts to embed: 1,900");
+    expect(readEstimate).toHaveBeenCalledTimes(1);
+  });
+
   it("of files combined into one table are one file's, with no key suggested", async () => {
     const user = await picked(["tickets", "calls"], "files");
     await waitFor(() => expect(tick(/^body/)).toBeChecked());
@@ -331,6 +361,8 @@ describe("the natural language columns a sample proposes", () => {
     expect(screen.getByTestId("register-prose-table-calls")).toHaveTextContent(
       "The sample suggests none",
     );
+    // A table over several files is not counted file by file: no estimate is shown for it.
+    expect(screen.queryByTestId("register-embed-estimate-calls")).toBeNull();
   });
 });
 

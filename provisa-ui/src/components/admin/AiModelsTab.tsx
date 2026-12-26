@@ -147,6 +147,7 @@ const EMPTY_VECTOR_MODEL: VectorModel = {
   batch_texts: null,
   batch_tokens: null,
   concurrent_requests: 4,
+  price_per_million_tokens: null,
 };
 
 const STYLE_OPTIONS = [
@@ -695,6 +696,7 @@ export function AiModelsTab() {
               <Table.Th>{t("aiModelsTab.vectorBatchTexts")}</Table.Th>
               <Table.Th>{t("aiModelsTab.vectorBatchTokens")}</Table.Th>
               <Table.Th>{t("aiModelsTab.vectorConcurrentRequests")}</Table.Th>
+              <Table.Th>{t("aiModelsTab.vectorPrice")}</Table.Th>
               <Table.Th>{t("aiModelsTab.vectorEnabled")}</Table.Th>
               <Table.Th />
             </Table.Tr>
@@ -786,6 +788,23 @@ export function AiModelsTab() {
                       allowNegative={false}
                       thousandSeparator={separator}
                       onChange={(val) => setVector(i, { concurrent_requests: Number(val) })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    {/* REQ-2282 (ESTIMATE): what the registration form prices a first run at. */}
+                    <NumberInput
+                      aria-label={t("aiModelsTab.vectorPrice")}
+                      placeholder={t("aiModelsTab.vectorPriceNone")}
+                      value={vm.price_per_million_tokens ?? ""}
+                      min={0}
+                      decimalScale={6}
+                      allowNegative={false}
+                      prefix="$"
+                      onChange={(val) =>
+                        setVector(i, {
+                          price_per_million_tokens: val === "" ? null : Number(val),
+                        })
+                      }
                     />
                   </Table.Td>
                   <Table.Td>

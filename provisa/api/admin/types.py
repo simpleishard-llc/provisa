@@ -1118,6 +1118,43 @@ class TextProposalType(ClientText):  # REQ-2282
 
 
 @strawberry.type
+class EmbeddingColumnEstimateType:  # REQ-2282
+    """What one column of a table would have embedded: its texts that hold a character, and about
+    how many input tokens they make (their characters over the estimate's characters a token)."""
+
+    name: str
+    texts: int
+    tokens: int
+
+
+@strawberry.type
+class EmbeddingEstimateType:  # REQ-2282
+    """What embedding a table's columns would take (amended 2026-12-12, ESTIMATE). The form sums
+    the columns left ticked: their texts at per_second make the first run's time, their tokens at
+    price_per_million_tokens its cost."""
+
+    # counted (every row was counted) | estimated (the counts are the source's own estimate of the
+    # table's rows, at the share of the rows counted that hold a text: counting them all would be
+    # slow) | more_than (the table holds more than bound rows and its source keeps no estimate: the
+    # counts are of its first bound rows) | not_read (no reader counts the table) | no_model (the
+    # org has no embedding model: nothing is embedded)
+    status: str
+    columns: list[EmbeddingColumnEstimateType] = strawberry.field(default_factory=list)
+    bound: int | None = None
+    # The texts the org's model embeds a second, and whether its refreshes measured it; false: the
+    # stated assumption before any has.
+    per_second: float | None = None
+    rate_measured: bool = False
+    # USD a million input tokens; null: the model has no price set and no cost is shown.
+    price_per_million_tokens: float | None = None
+    # The org's embedding model, its service (the provider) and the host the text is sent to (null
+    # for a provider's own address).
+    model: str | None = None
+    service: str | None = None
+    service_host: str | None = None
+
+
+@strawberry.type
 class AvailableColumnType:  # REQ-533
     name: str
     data_type: str

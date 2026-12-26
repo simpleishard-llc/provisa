@@ -20,6 +20,23 @@
       "repeats": "slechts {{different}} van de waarden verschilt",
       "too_few": "te weinig waarden om te beoordelen ({{values}})",
       "sensitive": "geclassificeerd als gevoelig ({{found}}): wordt nooit naar de embeddingservice gestuurd"
+    },
+    "estimate": {
+      "reading": "De teksten die worden ingebed, worden geteld…",
+      "failed": "De teksten die zouden worden ingebed, konden niet worden geteld. De reden: {{error}}",
+      "noModel": "Er is geen embeddingmodel ingesteld, dus er wordt niets ingebed. Voeg er een toe onder AI-modellen.",
+      "notRead": "Deze bron kan niet worden geteld voordat de tabel is geregistreerd.",
+      "texts": "In te bedden teksten: {{texts}}",
+      "textsEstimated": "In te bedden teksten: ongeveer {{texts}}, volgens de eigen schatting van de bron van haar rijen, omdat ze allemaal tellen traag zou zijn",
+      "textsMoreThan": "In te bedden teksten: meer dan {{texts}}. De tabel heeft meer dan {{bound}} rijen en de bron houdt er geen schatting van bij",
+      "time": "Eerste run: ongeveer {{duration}} bij {{rate}}, {{basis}}",
+      "timeAtLeast": "Eerste run: minstens {{duration}} bij {{rate}}, {{basis}}",
+      "rateMeasured": "de snelheid die eerdere runs van {{model}} hebben gemeten",
+      "rateAssumed": "een aangenomen snelheid, omdat nog geen run van {{model}} er een heeft gemeten",
+      "cost": "Kosten: ongeveer {{cost}} voor ongeveer {{tokens}} tokens tegen {{price}} per miljoen",
+      "costAtLeast": "Kosten: minstens {{cost}} voor minstens {{tokens}} tokens tegen {{price}} per miljoen",
+      "noPrice": "Kosten: er is geen prijs ingesteld voor {{model}}. Stel er een in onder AI-modellen.",
+      "service": "De tekst wordt verzonden naar {{service}}"
     }
   }
 }

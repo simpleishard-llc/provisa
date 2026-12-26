@@ -23,7 +23,8 @@
       "vector_model_fields_required": "每个 vector_models 条目都需要 id、provider 和 dimensions",
       "embedding_library_missing": "嵌入模型 {{model}} 使用 {{provider}} 提供方，需要 {{extra}} 扩展（模块 {{module}} 未安装）：pip install 'provisa[{{extra}}]'。",
       "vector_model_batch_invalid": "向量模型 {{model}}：{{field}} 必须是大于零的整数",
-      "library_setting_invalid": "library.pdf_structure_by_model 为 true 或 false"
+      "library_setting_invalid": "library.pdf_structure_by_model 为 true 或 false",
+      "vector_model_price_invalid": "向量模型 {{model}}：price_per_million_tokens 必须是大于或等于零的数字"
     },
     "ai": {
       "key_required": "{{vendor}} 没有密钥。请在 管理 > AI 模型 中设置。",

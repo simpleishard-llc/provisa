@@ -40,6 +40,8 @@ class VectorModel:  # REQ-419, REQ-429
     batch_texts: int | None = None
     batch_tokens: int | None = None
     concurrent_requests: int = 4
+    # REQ-2282 (ESTIMATE): USD a million input tokens; None: no price is set.
+    price_per_million_tokens: float | None = None
 
     @classmethod
     def from_entry(cls, entry: Mapping[str, Any]) -> VectorModel:  # REQ-419

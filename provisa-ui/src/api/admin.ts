@@ -682,6 +682,33 @@ export interface TextProposal {
   suggestedTimestamp: string | null;
 }
 
+/** REQ-2282 (amended 2026-12-12, ESTIMATE): what one column of a table would have embedded. */
+export interface EmbeddingColumnEstimate {
+  name: string;
+  /** Its texts that hold a character. */
+  texts: number;
+  /** About how many input tokens they make. */
+  tokens: number;
+}
+
+/** REQ-2282 (ESTIMATE): what embedding a table's columns would take with the org's model. */
+export interface EmbeddingEstimate {
+  /** counted: every row was; estimated: the source's own estimate of its rows, since counting them
+   * would be slow; more_than: more rows than `bound` and the source keeps no estimate; not_read:
+   * nothing counts the table; no_model: the org has no embedding model. */
+  status: "counted" | "estimated" | "more_than" | "not_read" | "no_model";
+  columns: EmbeddingColumnEstimate[];
+  bound: number | null;
+  /** Texts a second: measured by the model's refreshes, or the stated assumption before any. */
+  perSecond: number | null;
+  rateMeasured: boolean;
+  /** USD a million input tokens; null: no price is set. */
+  pricePerMillionTokens: number | null;
+  model: string | null;
+  service: string | null;
+  serviceHost: string | null;
+}
+
 export async function fetchSdl(roleId: string): Promise<string> {
   const resp = await fetch(`${API_BASE}/data/sdl`, {
     // X-Provisa-Role is the role header the server validates; X-Role names no role.

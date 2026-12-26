@@ -315,6 +315,12 @@ export function TableEditForm({
           <ProseColumnsField
             single
             tables={[textTable]}
+            // REQ-2282 (ESTIMATE): a table over several files is not counted file by file.
+            where={
+              editingTable.fileGlob
+                ? undefined
+                : { sourceId: editingTable.sourceId, schemaName: editingTable.schemaName }
+            }
             onChange={(_table, change) =>
               setEditingTable({
                 ...editingTable,

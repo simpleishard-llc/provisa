@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import type { TextColumnProposal } from "../../api/admin";
 import { FormChecks, FormField, LabelWithHelp } from "../../components/form/FormLayout";
 import { MultiSelect } from "../../components/MultiSelect";
+import { EmbeddingEstimateLine, type EstimateWhere } from "./EmbeddingEstimateLine";
 import {
   isProse,
   isTimestamp,
@@ -37,6 +38,20 @@ interface ProseColumnsFieldProps {
   reading?: boolean;
   /** One table's own form: its columns are not named with it. */
   single?: boolean;
+  /** Where the tables are read from, to estimate what embedding them takes; none: no estimate (a
+   * table over several files is not counted file by file). */
+  where?: EstimateWhere;
+}
+
+/** REQ-2282 (ESTIMATE): the columns of a table the person may tick, and those ticked now that
+ * would be embedded (a table with no key embeds nothing). */
+function embedded(table: TextTable): { candidates: string[]; ticked: string[] } {
+  const listed = listedColumns(table.proposal).filter((c) => c.reason !== "sensitive");
+  const ticked = lacksKey(table.columns, table.proposal)
+    ? []
+    : table.columns.filter(isProse).map((c) => c.name);
+  const names = [...listed.map((c) => c.name), ...pickedColumns(table).map((c) => c.name)];
+  return { candidates: [...new Set([...names, ...ticked])].sort(), ticked };
 }
 
 /** REQ-1923, REQ-2282 (amended 2026-12-12): the columns the registration tags natural_language. A
@@ -48,6 +63,7 @@ export function ProseColumnsField({
   onChange,
   reading = false,
   single = false,
+  where,
 }: ProseColumnsFieldProps) {
   const { t } = useTranslation();
   const shown = tables.filter(showsText);
@@ -115,6 +131,12 @@ export function ProseColumnsField({
         .map((x) => (
           <SampledColumns key={x.table} {...x} onChange={(change) => onChange(x.table, change)} />
         ))}
+      {where !== undefined &&
+        shown
+          .filter((x) => x.proposal !== null)
+          .map((x) => ({ table: x.table, ...embedded(x) }))
+          .filter((x) => x.ticked.length > 0)
+          .map((x) => <EmbeddingEstimateLine key={x.table} where={where} {...x} />)}
     </>
   );
 }

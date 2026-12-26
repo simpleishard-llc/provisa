@@ -1034,6 +1034,34 @@ query TextProposal($sourceId: String!, $schemaName: String!, $tableName: String!
   }
 }
 
+query EmbeddingEstimate(
+  $sourceId: String!
+  $schemaName: String!
+  $tableName: String!
+  $columns: [String!]!
+) {
+  embeddingEstimate(
+    sourceId: $sourceId
+    schemaName: $schemaName
+    tableName: $tableName
+    columns: $columns
+  ) {
+    status
+    columns {
+      name
+      texts
+      tokens
+    }
+    bound
+    perSecond
+    rateMeasured
+    pricePerMillionTokens
+    model
+    service
+    serviceHost
+  }
+}
+
 query AvailableFunctions($sourceId: String!, $schemaName: String!) {
   availableFunctions(sourceId: $sourceId, schemaName: $schemaName) {
     name

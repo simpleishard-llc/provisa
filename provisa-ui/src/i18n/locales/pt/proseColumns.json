@@ -20,6 +20,23 @@
       "repeats": "apenas {{different}} dos valores são diferentes",
       "too_few": "valores insuficientes para avaliar ({{values}})",
       "sensitive": "classificada como sensível ({{found}}): nunca é enviada ao serviço de embeddings"
+    },
+    "estimate": {
+      "reading": "Contando os textos que seriam incorporados…",
+      "failed": "Não foi possível contar os textos que seriam incorporados. O motivo: {{error}}",
+      "noModel": "Nenhum modelo de embedding está definido, então nada é incorporado. Adicione um em Modelos de IA.",
+      "notRead": "Esta fonte não pode ser contada antes de a tabela ser registrada.",
+      "texts": "Textos a incorporar: {{texts}}",
+      "textsEstimated": "Textos a incorporar: cerca de {{texts}}, pela estimativa da própria fonte para suas linhas, já que contar todas seria lento",
+      "textsMoreThan": "Textos a incorporar: mais de {{texts}}. A tabela tem mais de {{bound}} linhas e sua fonte não mantém uma estimativa delas",
+      "time": "Primeira execução: cerca de {{duration}} a {{rate}}, {{basis}}",
+      "timeAtLeast": "Primeira execução: pelo menos {{duration}} a {{rate}}, {{basis}}",
+      "rateMeasured": "a taxa medida por execuções anteriores de {{model}}",
+      "rateAssumed": "uma taxa presumida, já que nenhuma execução de {{model}} mediu uma ainda",
+      "cost": "Custo: cerca de {{cost}} por cerca de {{tokens}} tokens a {{price}} o milhão",
+      "costAtLeast": "Custo: pelo menos {{cost}} por pelo menos {{tokens}} tokens a {{price}} o milhão",
+      "noPrice": "Custo: nenhum preço está definido para {{model}}. Defina um em Modelos de IA.",
+      "service": "O texto é enviado para {{service}}"
     }
   }
 }

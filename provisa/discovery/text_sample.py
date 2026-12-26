@@ -26,6 +26,11 @@ The read goes, first that can:
 4. off the cursor of the source's own reader (a document store, a topic), closed after the rows.
 
 A source none of them reads is not sampled: :func:`read_sample` answers None.
+
+ESTIMATE (amended 2026-12-12): the texts a table's columns would have embedded are counted by one
+statement of the same reads (:func:`count_texts`), bounded at :data:`COUNT_BOUND` rows; a table
+with more is sized by its source's own statistic (:func:`row_statistic`), since counting it would
+itself be slow. A reader that only lands a whole table, a cursor's, counts nothing.
 """
 
 # Requirements: REQ-2282
@@ -35,6 +40,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Sequence
 from contextlib import aclosing
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -85,6 +91,43 @@ _LENGTHS: dict[str, str] = {
 }
 
 
+#: REQ-2282 (ESTIMATE): the most rows an estimate counts itself. A table with more is sized by its
+#: source's own statistic: counting it would itself be slow.
+COUNT_BOUND = 100_000
+
+#: Each source kind's own estimate of a table's rows, from its catalog, for a schema and a table.
+#: None, or below zero (a PostgreSQL table never analyzed), states none.
+_ROW_STATISTICS: dict[str, str] = {
+    **{
+        kind: (
+            "SELECT c.reltuples FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
+            "ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relname = $2"
+        )
+        for kind in ("postgresql", "yugabytedb")
+    },
+    **{
+        kind: (
+            "SELECT table_rows FROM information_schema.tables "
+            "WHERE table_schema = $1 AND table_name = $2"
+        )
+        for kind in ("mysql", "mariadb", "tidb", "singlestore")
+    },
+    "sqlserver": (
+        "SELECT SUM(p.rows) FROM sys.partitions p JOIN sys.tables t ON t.object_id = p.object_id "
+        "JOIN sys.schemas s ON s.schema_id = t.schema_id "
+        "WHERE s.name = $1 AND t.name = $2 AND p.index_id IN (0, 1)"
+    ),
+    "oracle": "SELECT num_rows FROM all_tables WHERE owner = $1 AND table_name = $2",
+    "snowflake": (
+        "SELECT row_count FROM information_schema.tables "
+        "WHERE table_schema = $1 AND table_name = $2"
+    ),
+    "duckdb": (
+        "SELECT estimated_size FROM duckdb_tables() WHERE schema_name = $1 AND table_name = $2"
+    ),
+}
+
+
 async def catalog_lengths(
     pools: SourceHandles, source_type: str, source_id: str, schema_name: str, table_name: str
 ) -> dict[str, int]:
@@ -125,21 +168,27 @@ def _by_column(columns: Sequence[SampledColumn], rows: Sequence[Sequence[object]
     return {c.name: [row[i] for row in rows] for i, c in enumerate(columns)}
 
 
-async def read_sample(
-    state: Any, source: Any, schema_name: str, table_name: str, columns: Sequence[SampledColumn]
-) -> Sample | None:
-    """The sampled values of each of ``columns`` of one table of ``source`` (a registered Source),
-    in row order; None when no reader takes a sample of it."""
+def _driven(pools: "SourceHandles", source_id: str) -> bool:
+    """Whether the source's own driver reads it."""
     from provisa.transpiler.bind_style import TREE
 
-    if not columns:
-        return {}
-    # REQ-2006: a sandbox org's source is read at the address its check resolved.
-    source = pinned_source(source)
+    return pools.has(source_id) and pools.bind_style(source_id) is not TREE
+
+
+async def _read_rows(
+    state: Any,
+    source: Any,
+    schema_name: str,
+    table_name: str,
+    read: Callable[[exp.Table], exp.Select],
+    why: str,
+) -> list[tuple] | None:
+    """The rows ``read`` takes of the table through the first of the source's driver, an attach
+    of it and a federating engine's catalog that reads it (``source`` already pinned); None when
+    none does."""
     engine = state.federation_engine
-    read = statement(columns)
-    pools = state.source_pools.now("registration samples a text column")
-    if pools.has(source.id) and pools.bind_style(source.id) is not TREE:
+    pools = state.source_pools.now(why)
+    if _driven(pools, source.id):
         from provisa.events.source_loader import direct_statement
 
         relation = (
@@ -150,10 +199,10 @@ async def read_sample(
         result = await engine.execute_native(
             pools, source.id, direct_statement(pools, source.id, read(relation))
         )
-        return _by_column(columns, result.rows)
+        return list(result.rows)
     rows = await asyncio.to_thread(engine.sample_attached, source, schema_name, table_name, read)
     if rows is not None:
-        return _by_column(columns, rows)
+        return rows
     from provisa.federation.replica_routing import has_live_attach
 
     if engine.engine.native_store is None and has_live_attach(source, engine.engine):
@@ -162,9 +211,109 @@ async def read_sample(
         relation = exp.table_(
             table_name, db=schema_name, catalog=state.catalog_for(source.id), quoted=True
         )
-        result = await run_as_system(engine, read(relation), "registration text sample")
-        return _by_column(columns, result.rows)
+        return list((await run_as_system(engine, read(relation), why)).rows)
+    return None
+
+
+async def read_sample(
+    state: Any, source: Any, schema_name: str, table_name: str, columns: Sequence[SampledColumn]
+) -> Sample | None:
+    """The sampled values of each of ``columns`` of one table of ``source`` (a registered Source),
+    in row order; None when no reader takes a sample of it."""
+    if not columns:
+        return {}
+    # REQ-2006: a sandbox org's source is read at the address its check resolved.
+    source = pinned_source(source)
+    rows = await _read_rows(
+        state, source, schema_name, table_name, statement(columns), "registration text sample"
+    )
+    if rows is not None:
+        return _by_column(columns, rows)
     return await _off_cursor(state, source, schema_name, table_name, columns)
+
+
+# -- ESTIMATE: how many texts the table's columns hold ---------------------------------------------
+
+
+@dataclass(frozen=True)
+class Counted:  # REQ-2282
+    """What one bounded count of a table found: the ``rows`` read, at most :data:`COUNT_BOUND`
+    and one more; and, of each column counted, the ``texts`` that hold a character (those a
+    refresh embeds, ``vector.text_rows``) and their ``characters`` all told."""
+
+    rows: int
+    texts: dict[str, int]
+    characters: dict[str, int]
+
+    @property
+    def bounded(self) -> bool:
+        """Whether the table holds more rows than were counted."""
+        return self.rows > COUNT_BOUND
+
+
+def counting(columns: Sequence[str]) -> Callable[[exp.Table], exp.Select]:
+    """The one count, of the relation it is given: over its first :data:`COUNT_BOUND` rows and one
+    more, the rows, and each column's texts that hold a character and their characters."""
+
+    def _read(relation: exp.Table) -> exp.Select:
+        first = (
+            exp.select(*(exp.column(c, quoted=True) for c in columns))
+            .from_(relation)
+            .limit(COUNT_BOUND + 1)
+        )
+        items: list[exp.Expr] = [exp.alias_(exp.Count(this=exp.Star()), "n")]
+        for i, name in enumerate(columns):
+            length = exp.Length(this=exp.column(name, quoted=True))
+            held = exp.GT(this=length, expression=exp.Literal.number(0))
+            one = exp.Case(ifs=[exp.If(this=held, true=exp.Literal.number(1))])
+            chars = exp.Case(ifs=[exp.If(this=held.copy(), true=length.copy())])
+            items.append(exp.alias_(exp.Count(this=one), f"t{i}"))
+            items.append(
+                exp.alias_(
+                    exp.Sum(this=exp.Cast(this=chars, to=exp.DataType.build("bigint"))), f"c{i}"
+                )
+            )
+        return exp.select(*items).from_(first.subquery("counted"))
+
+    return _read
+
+
+async def count_texts(
+    state: Any, source: Any, schema_name: str, table_name: str, columns: Sequence[str]
+) -> Counted | None:
+    """The texts of ``columns`` of one table of ``source``, counted over its first rows; None when
+    no reader counts it (a source read only off its own reader's cursor)."""
+    source = pinned_source(source)
+    rows = await _read_rows(
+        state, source, schema_name, table_name, counting(columns), "registration counts texts"
+    )
+    if rows is None:
+        return None
+    ((n, *sums),) = rows
+    return Counted(
+        rows=int(n),
+        texts={c: int(sums[2 * i] or 0) for i, c in enumerate(columns)},
+        characters={c: int(sums[2 * i + 1] or 0) for i, c in enumerate(columns)},
+    )
+
+
+async def row_statistic(state: Any, source: Any, schema_name: str, table_name: str) -> int | None:
+    """The source's own estimate of the table's rows, from its catalog through its driver; None
+    where its kind keeps none (:data:`_ROW_STATISTICS`), no driver reads it, or the table has none
+    recorded."""
+    read = _ROW_STATISTICS.get(source.type.value)
+    pools = state.source_pools.now("registration reads a row statistic")
+    if read is None or not _driven(pools, source.id):
+        return None
+    from provisa.transpiler.catalog_read import catalog_read
+
+    result = await pools.execute(
+        source.id, catalog_read(pools, source.id, read, (schema_name, table_name))
+    )
+    values = [row[0] for row in result.rows if row[0] is not None]
+    if not values or float(values[0]) < 0:
+        return None
+    return int(values[0])
 
 
 async def _off_cursor(

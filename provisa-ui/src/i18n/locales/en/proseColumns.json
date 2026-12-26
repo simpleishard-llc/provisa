@@ -20,6 +20,23 @@
       "repeats": "only {{different}} of its values differ",
       "too_few": "too few values to judge ({{values}})",
       "sensitive": "classified as sensitive ({{found}}): never sent to the embedding service"
+    },
+    "estimate": {
+      "reading": "Counting the texts that would be embedded…",
+      "failed": "The texts that would be embedded could not be counted. The reason: {{error}}",
+      "noModel": "No embedding model is set, so nothing is embedded. Add one under AI Models.",
+      "notRead": "This source cannot be counted before the table is registered.",
+      "texts": "Texts to embed: {{texts}}",
+      "textsEstimated": "Texts to embed: about {{texts}}, from the source's own estimate of its rows, since counting them all would be slow",
+      "textsMoreThan": "Texts to embed: more than {{texts}}. The table holds more than {{bound}} rows and its source keeps no estimate of them",
+      "time": "First run: about {{duration}} at {{rate}}, {{basis}}",
+      "timeAtLeast": "First run: at least {{duration}} at {{rate}}, {{basis}}",
+      "rateMeasured": "the rate earlier runs of {{model}} measured",
+      "rateAssumed": "an assumed rate, since no run of {{model}} has measured one yet",
+      "cost": "Cost: about {{cost}} for about {{tokens}} tokens at {{price}} a million",
+      "costAtLeast": "Cost: at least {{cost}} for at least {{tokens}} tokens at {{price}} a million",
+      "noPrice": "Cost: no price is set for {{model}}. Set one under AI Models.",
+      "service": "The text is sent to {{service}}"
     }
   }
 }

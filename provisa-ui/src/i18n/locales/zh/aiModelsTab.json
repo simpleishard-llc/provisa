@@ -64,6 +64,8 @@
     "limitsIncomplete": "请将 {{model}} 的两个上限都输入为大于零的整数。",
     "role_library_pdf_structure": "读取无结构的 PDF 和纯文本",
     "libraryPdfStructureLabel": "用此模型读取无结构 PDF 和纯文本的结构",
-    "libraryPdfStructureHint": "对于没有书签、没有标题编号、也没有明显标题的 PDF 或纯文本文档，由模型判断其目录、索引和标题所在的位置，再由规则据此读取。关闭时或未设置模型时，仅由规则读取。每个文件只发送一次。"
+    "libraryPdfStructureHint": "对于没有书签、没有标题编号、也没有明显标题的 PDF 或纯文本文档，由模型判断其目录、索引和标题所在的位置，再由规则据此读取。关闭时或未设置模型时，仅由规则读取。每个文件只发送一次。",
+    "vectorPrice": "价格（每百万 token 的美元）",
+    "vectorPriceNone": "无"
   }
 }

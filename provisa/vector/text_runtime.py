@@ -514,6 +514,44 @@ async def embedding_progress(  # REQ-2282
     return await progress(companion_store(state), only=only)
 
 
+#: REQ-2282 (ESTIMATE): a refresh that embedded fewer texts than this measures its reads of the
+#: source, not the service: it is left out of the measured rate.
+MEASURED_FROM = 100
+#: REQ-2282 (ESTIMATE): the rate a first run is estimated at before any refresh by the org's model
+#: has measured one. The requirement asks for a stated assumption there, shown as one
+#: (``EmbeddingRate.measured`` False); it is about what a hosted service and the store wrote at in
+#: the measurements of text-embed-batches.
+ASSUMED_TEXTS_PER_SECOND = 100.0
+
+
+@dataclass(frozen=True)
+class EmbeddingRate:  # REQ-2282
+    """The texts ``model`` embeds a second: as its refreshes measured it (``measured``), or the
+    stated assumption before any has."""
+
+    model: str
+    per_second: float
+    measured: bool
+
+
+async def embedding_rate(state: Any, model_id: str) -> EmbeddingRate:  # REQ-2282
+    """The rate the refreshes of the bound org's columns by ``model_id`` embedded at, taken
+    together: each refresh's texts made over the time it ran, to now for one under way. Refreshes
+    by another model, and those that made fewer than :data:`MEASURED_FROM`, are left out; with
+    none left the rate is :data:`ASSUMED_TEXTS_PER_SECOND`, said to be assumed."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    made, seconds = 0, 0.0
+    for p in await embedding_progress(state):
+        if p.model != model_id or p.made < MEASURED_FROM:
+            continue
+        ran = ((p.finished_at or now) - p.started_at).total_seconds()
+        if ran > 0:
+            made, seconds = made + p.made, seconds + ran
+    if made == 0:
+        return EmbeddingRate(model_id, ASSUMED_TEXTS_PER_SECOND, measured=False)
+    return EmbeddingRate(model_id, made / seconds, measured=True)
+
+
 async def scheduled_refresh(org_id: str) -> None:
     """``org_id``'s refresh, run by the scheduler."""
     from provisa.api.app import state

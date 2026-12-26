@@ -20,6 +20,23 @@
       "repeats": "solo {{different}} dei valori sono diversi",
       "too_few": "troppo pochi valori per giudicare ({{values}})",
       "sensitive": "classificata come sensibile ({{found}}): mai inviata al servizio di embedding"
+    },
+    "estimate": {
+      "reading": "Conteggio dei testi che verrebbero incorporati…",
+      "failed": "Non è stato possibile contare i testi che verrebbero incorporati. Il motivo: {{error}}",
+      "noModel": "Nessun modello di embedding è impostato, quindi non viene incorporato nulla. Aggiungine uno in Modelli IA.",
+      "notRead": "Questa origine non può essere contata prima della registrazione della tabella.",
+      "texts": "Testi da incorporare: {{texts}}",
+      "textsEstimated": "Testi da incorporare: circa {{texts}}, secondo la stima delle righe fatta dall'origine stessa, perché contarle tutte sarebbe lento",
+      "textsMoreThan": "Testi da incorporare: più di {{texts}}. La tabella contiene più di {{bound}} righe e la sua origine non ne tiene una stima",
+      "time": "Prima esecuzione: circa {{duration}} a {{rate}}, {{basis}}",
+      "timeAtLeast": "Prima esecuzione: almeno {{duration}} a {{rate}}, {{basis}}",
+      "rateMeasured": "la velocità misurata dalle esecuzioni precedenti di {{model}}",
+      "rateAssumed": "una velocità ipotizzata, perché nessuna esecuzione di {{model}} ne ha ancora misurata una",
+      "cost": "Costo: circa {{cost}} per circa {{tokens}} token a {{price}} al milione",
+      "costAtLeast": "Costo: almeno {{cost}} per almeno {{tokens}} token a {{price}} al milione",
+      "noPrice": "Costo: nessun prezzo impostato per {{model}}. Impostane uno in Modelli IA.",
+      "service": "Il testo viene inviato a {{service}}"
     }
   }
 }

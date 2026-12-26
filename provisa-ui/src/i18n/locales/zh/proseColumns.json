@@ -20,6 +20,23 @@
       "repeats": "只有 {{different}} 的值各不相同",
       "too_few": "值太少，无法判断（{{values}}）",
       "sensitive": "已归类为敏感（{{found}}）：绝不会发送到嵌入服务"
+    },
+    "estimate": {
+      "reading": "正在统计将被嵌入的文本…",
+      "failed": "无法统计将被嵌入的文本。原因：{{error}}",
+      "noModel": "未设置嵌入模型，因此不会嵌入任何内容。请在 AI 模型中添加一个。",
+      "notRead": "在表注册之前无法统计此数据源。",
+      "texts": "待嵌入文本：{{texts}}",
+      "textsEstimated": "待嵌入文本：约 {{texts}}，依据数据源自身对其行数的估计，因为逐行统计会很慢",
+      "textsMoreThan": "待嵌入文本：超过 {{texts}}。该表超过 {{bound}} 行，且其数据源没有保存行数估计",
+      "time": "首次运行：约 {{duration}}，速度 {{rate}}，{{basis}}",
+      "timeAtLeast": "首次运行：至少 {{duration}}，速度 {{rate}}，{{basis}}",
+      "rateMeasured": "{{model}} 以往运行测得的速度",
+      "rateAssumed": "假定的速度，因为 {{model}} 尚无运行测得速度",
+      "cost": "费用：约 {{tokens}} 个 token，约 {{cost}}，每百万 {{price}}",
+      "costAtLeast": "费用：至少 {{tokens}} 个 token，至少 {{cost}}，每百万 {{price}}",
+      "noPrice": "费用：{{model}} 未设置价格。请在 AI 模型中设置。",
+      "service": "文本将发送到 {{service}}"
     }
   }
 }

@@ -20,6 +20,23 @@
       "repeats": "solo {{different}} de sus valores son distintos",
       "too_few": "muy pocos valores para juzgar ({{values}})",
       "sensitive": "clasificada como confidencial ({{found}}): nunca se envía al servicio de embeddings"
+    },
+    "estimate": {
+      "reading": "Contando los textos que se incrustarían…",
+      "failed": "No se pudieron contar los textos que se incrustarían. El motivo: {{error}}",
+      "noModel": "No hay ningún modelo de embedding configurado, así que no se incrusta nada. Añada uno en Modelos de IA.",
+      "notRead": "Esta fuente no se puede contar antes de registrar la tabla.",
+      "texts": "Textos para incrustar: {{texts}}",
+      "textsEstimated": "Textos para incrustar: unos {{texts}}, según la estimación propia de la fuente sobre sus filas, ya que contarlas todas sería lento",
+      "textsMoreThan": "Textos para incrustar: más de {{texts}}. La tabla tiene más de {{bound}} filas y su fuente no guarda una estimación de ellas",
+      "time": "Primera ejecución: unos {{duration}} a {{rate}}, {{basis}}",
+      "timeAtLeast": "Primera ejecución: al menos {{duration}} a {{rate}}, {{basis}}",
+      "rateMeasured": "la velocidad medida por ejecuciones anteriores de {{model}}",
+      "rateAssumed": "una velocidad supuesta, ya que ninguna ejecución de {{model}} ha medido una todavía",
+      "cost": "Coste: unos {{cost}} por unos {{tokens}} tokens a {{price}} el millón",
+      "costAtLeast": "Coste: al menos {{cost}} por al menos {{tokens}} tokens a {{price}} el millón",
+      "noPrice": "Coste: no hay precio configurado para {{model}}. Configure uno en Modelos de IA.",
+      "service": "El texto se envía a {{service}}"
     }
   }
 }

@@ -172,6 +172,21 @@ def _check_batch_settings(vm: dict) -> None:  # REQ-2282
             )
 
 
+def _check_price(vm: dict) -> None:  # REQ-2282
+    """A ``vector_models`` entry's price, where it names one: a number of USD at or above zero a
+    million input tokens, or null (no price is set)."""
+    value = vm.get("price_per_million_tokens")
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise ApiError(
+            400,
+            "ai_models.vector_model_price_invalid",
+            f"vector model {vm['id']}: price_per_million_tokens must be a number at or above zero",
+            model=vm["id"],
+        )
+
+
 async def _run_model_listing(vendor: str, fetch) -> list[str]:
     """Run a list-models fetch, turning transport failures into the admin surface's own errors."""
     import httpx
@@ -306,6 +321,7 @@ async def set_ai_models(request: Request):  # REQ-464, REQ-419, REQ-500, REQ-370
                     "each vector_models entry requires id, provider, and dimensions",
                 )
             _check_batch_settings(vm)
+            _check_price(vm)
         updates["vector_models"] = vms or None
         updated.append("vector_models")
 
