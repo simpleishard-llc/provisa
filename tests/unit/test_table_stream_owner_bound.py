@@ -79,9 +79,11 @@ class _Feed:
 
     def __init__(self) -> None:
         self.changes: asyncio.Queue = asyncio.Queue()
+        self.opened = False
         self.closed = False
 
     async def watch(self, table):
+        self.opened = True
         while True:
             yield await self.changes.get()
 
@@ -223,7 +225,8 @@ async def test_a_change_after_the_role_is_lost_is_never_read(monkeypatch):
         last = await frames.__anext__()
     assert _stream_error(last)["code"] == "subscribe.owner_role_lost"
     assert [params for _sql, _key, params in reads] == [None]  # id 2 was never read back
-    assert feed.closed
+    # Nothing is left open: the check may end the stream before the feed is first asked.
+    assert feed.closed or not feed.opened
 
 
 async def test_a_table_streams_next_read_is_made_as_its_owner_reads_now(monkeypatch):
