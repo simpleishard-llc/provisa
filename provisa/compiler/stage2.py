@@ -143,6 +143,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     write_returns_rows: dict[int, bool] = field(default_factory=dict)
     # The statement forms a write to each table does not carry, from the same record.
     write_refused_forms: dict[int, frozenset[str]] = field(default_factory=dict)
+    # Which of ORDER BY ("order") and LIMIT ("limit") an UPDATE or DELETE of each table may hold:
+    # its source type's (write_row_bounds). A table with no entry takes neither.
+    write_row_bounds: dict[int, frozenset[str]] = field(default_factory=dict)
     # table_id -> the SQLGlot dialect of its source, which runs a write of it: what a name in the
     # write reads is that dialect's to say (_WriteReads). A table with no entry is judged by the
     # strictest of them.
@@ -1238,10 +1241,14 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         _and_rule(gov, tm.table_id, predicate)
 
     if source_types is not None:
-        from provisa.core.source_type_descriptor import dialects
+        from provisa.core.source_type_descriptor import declared, dialects
 
         for tbl in tables:
-            dialect = dialects().get(source_types.get(tbl.get("source_id") or "") or "")
+            source_type = source_types.get(tbl.get("source_id") or "") or ""
+            bounds = declared("write_row_bounds").get(source_type)
+            if bounds is not None:
+                gov.write_row_bounds[tbl["id"]] = bounds
+            dialect = dialects().get(source_type)
             if dialect is not None:
                 gov.dialects[tbl["id"]] = dialect
 
@@ -3514,8 +3521,25 @@ def _plain_write(write: exp.Expr, role_where: exp.Where | None) -> bool:  # pyri
     if write.args.get("with_") is not None:
         return False
     parts = [*(write.expressions if isinstance(write, exp.Update) else []), role_where]
-    parts.append(write.args.get("returning"))
+    parts += [write.args.get(part) for part in ("order", "limit", "returning")]
     return not any(p is not None and p.find(exp.Query) is not None for p in parts)
+
+
+def refuse_row_bounds(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    """Refuse by name the ORDER BY or LIMIT of an UPDATE or DELETE ``tree`` holds, unless its
+    table's source takes it (``write_row_bounds``) and the write is sent there whole, as one
+    statement: at the root, reading only its target (:func:`_plain_write`). Written by key, in
+    steps, a LIMIT would bound each step."""
+    from provisa.compiler.write_admission import refuse_row_bounds as refuse, the_write
+
+    write = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
+    if not isinstance(write, (exp.Update, exp.Delete)):
+        return
+    tid = _table_id_for_node(write.this, gov_ctx)
+    taken: frozenset[str] = frozenset()
+    if tid is not None and write is tree and _plain_write(write, write.args.get("where")):
+        taken = gov_ctx.write_row_bounds.get(tid, frozenset())
+    refuse(write, taken)
 
 
 def _govern_plain_write(reads: _WriteReads, role_where: exp.Where | None) -> None:
@@ -3526,7 +3550,8 @@ def _govern_plain_write(reads: _WriteReads, role_where: exp.Where | None) -> Non
     row rule unless the grant states its own, and its U or D rule)."""
     write = reads.write
     parts = [_value_set(e) for e in write.expressions] if isinstance(write, exp.Update) else []
-    for part in [*parts, role_where]:
+    # An ORDER BY chooses the rows a LIMIT leaves: it is read as the WHERE is.
+    for part in [*parts, role_where, write.args.get("order"), write.args.get("limit")]:
         if part is None:
             continue
         _refuse_unnamed_reads(write, part)

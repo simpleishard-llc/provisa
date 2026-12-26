@@ -261,3 +261,110 @@ def test_a_truncate_of_only_the_table_named_is_sent_as_one(fronts):  # noqa: F81
     tree = sqlglot.parse_one(f"TRUNCATE ONLY {_T}", read="postgres")
     sent = normalized_tables(tree, fronts.state.contexts["whole"])
     assert sent.sql(dialect="postgres") == 'TRUNCATE TABLE ONLY "shop"."public"."people"'
+
+
+# --- ORDER BY and LIMIT on a source whose own SQL takes them ----------------------------------------
+
+
+def _gov(**fields: Any) -> Any:
+    from provisa.compiler.stage2 import GovernanceContext
+    from provisa.core.source_type_descriptor import declared
+    from tests.write_governance import grants_over
+
+    kind = fields.pop("source_type", "mysql")
+    gov = GovernanceContext(
+        role_id="writer",
+        can_write=True,
+        table_map={"sales.orders": 1},
+        all_columns={1: [("id", "integer"), ("region", "varchar"), ("pay", "integer")]},
+        write_grants={1: grants_over("writer", ("id", "region"))},
+        rls_rules={1: "region = 'east'"},  # pyright: ignore[reportArgumentType]
+        pk_columns={1: ["id"]},
+        write_ops={1: frozenset({"insert", "update", "delete"})},
+        write_returns_rows={1: True},
+        write_refused_forms={1: frozenset({"with_write"})},
+        visible_columns={1: frozenset({"id", "region"})},
+    )
+    if kind in declared("write_row_bounds"):
+        gov.write_row_bounds = {1: declared("write_row_bounds")[kind]}
+    for name, value in fields.items():
+        setattr(gov, name, value)
+    return gov
+
+
+def _sent(sql: str, gov: Any) -> str:
+    from provisa.compiler.served_statements import refuse_unserved
+    from provisa.compiler.stage2 import govern, refuse_row_bounds
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    refuse_unserved(tree)
+    refuse_row_bounds(tree, gov)
+    return govern(tree, gov).sql(dialect="postgres")
+
+
+@pytest.mark.parametrize("source_type", ["mysql", "mariadb", "tidb", "cockroachdb"])
+@pytest.mark.parametrize("write", ["DELETE FROM sales.orders", "UPDATE sales.orders SET id = 5"])
+def test_a_source_that_takes_order_by_and_limit_is_sent_them_with_the_row_rule(source_type, write):
+    sent = _sent(f"{write} WHERE id > 1 ORDER BY id DESC LIMIT 2", _gov(source_type=source_type))
+    assert """"region" = 'east'""" in sent and "id > 1" in sent, sent
+    assert sent.endswith("ORDER BY id DESC LIMIT 2"), sent
+
+
+def test_a_source_that_takes_a_limit_alone_is_refused_the_order_by():
+    gov = _gov(source_type="singlestore")
+    assert _sent("DELETE FROM sales.orders LIMIT 2", gov).endswith("LIMIT 2")
+    with pytest.raises(NotAvailableHere, match="with ORDER BY"):
+        _sent("DELETE FROM sales.orders ORDER BY id LIMIT 2", _gov(source_type="singlestore"))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM sales.orders WHERE id IN (SELECT id FROM sales.orders) LIMIT 1",
+        "DELETE FROM sales.orders AS a USING (SELECT 1 AS id) AS b WHERE a.id = b.id LIMIT 1",
+        "UPDATE sales.orders SET region = (SELECT 'x') LIMIT 1",
+        "DELETE FROM sales.orders ORDER BY (SELECT 1)",
+        "WITH k AS (SELECT 1) DELETE FROM sales.orders LIMIT 1",
+        "WITH w AS (DELETE FROM sales.orders RETURNING id LIMIT 1) SELECT id FROM w",
+    ],
+)
+def test_a_write_carried_by_its_keys_takes_no_order_by_or_limit(sql):
+    with pytest.raises(NotAvailableHere, match="with (ORDER BY|LIMIT)"):
+        _sent(sql, _gov())
+
+
+@pytest.mark.parametrize("bound", ["ORDER BY pay LIMIT 1", "ORDER BY id, abs(pay)"])
+def test_an_order_by_reads_no_column_the_role_is_not_served(bound):
+    with pytest.raises(PermissionError, match="pay"):
+        _sent(f"DELETE FROM sales.orders {bound}", _gov())
+
+
+def test_an_order_by_reads_a_masked_column_as_its_mask():
+    from provisa.security.masking import MaskingRule, MaskType
+
+    rule = MaskingRule(mask_type=MaskType.constant, value="***")
+    sent = _sent(
+        "DELETE FROM sales.orders ORDER BY region LIMIT 1",
+        _gov(masking_rules={(1, "region"): (rule, "varchar")}),
+    )
+    assert "ORDER BY '***'" in sent, sent
+
+
+def test_a_write_cut_in_two_steps_takes_no_limit():
+    """A rule of the grant that reads another source has the write carried by its keys."""
+    from provisa.pgwire.keyed_writes import split
+
+    tree = sqlglot.parse_one("DELETE FROM sales.orders AS orders WHERE id > 1 LIMIT 1")
+    with pytest.raises(NotAvailableHere, match="with LIMIT"):
+        split(tree, ["id"])
+
+
+@pytest.mark.parametrize(
+    ("bound", "named"), [("ORDER BY id LIMIT 1", "ORDER BY"), ("LIMIT 1", "LIMIT")]
+)
+def test_a_kept_write_takes_no_order_by_or_limit(bound, named):
+    from provisa.pgwire.kept_mutations import _reads
+
+    tree = sqlglot.parse_one(f"DELETE FROM orders {bound}", read="postgres")
+    with pytest.raises(PermissionError, match=f"DELETE ... {named} is not kept"):
+        _reads(tree, ["id", "region"], ["id"])

@@ -199,6 +199,20 @@ _SAID_ALONE = frozenset({_PARTS["joins"], _PARTS["tables"]})
 _READ_CARRIED = _TARGET_CARRIED | {"joins", "laterals", "hints"}
 
 
+def _bounds_rows(name: str, value: object) -> bool:
+    """Whether ``value`` is an ORDER BY or a LIMIT, which some sources' UPDATE and DELETE take: the
+    source is not known here (``stage2.refuse_row_bounds`` judges it by the table)."""
+    return name == "order" or (type(value) is exp.Limit and not value.args.get("offset"))
+
+
+def refuse_row_bounds(write: exp.Update | exp.Delete, taken: frozenset[str]) -> None:
+    """Raise :class:`WritePartNotCarried` where ``write``, an UPDATE or DELETE, holds an ORDER BY or
+    a LIMIT that is not among ``taken``."""
+    for name in ("order", "limit"):
+        if write.args.get(name) and name not in taken:
+            raise WritePartNotCarried(write.this.name, _kind(write), _PARTS[name])
+
+
 def refuse_uncarried(write: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """Raise :class:`WritePartNotCarried` where ``write``, an UPDATE or DELETE, holds a part that
     does not reach its source as it is written. What is carried is listed; all else is refused, so
@@ -206,7 +220,11 @@ def refuse_uncarried(write: exp.Expr) -> None:  # pyright: ignore[reportPrivateI
     if not isinstance(write, (exp.Update, exp.Delete)) or not isinstance(write.this, exp.Table):
         return  # a MERGE's WHEN ... THEN UPDATE names no table
     target = write.this
-    held = [name for name, value in write.args.items() if value and name not in _CARRIED]
+    held = [
+        name
+        for name, value in write.args.items()
+        if value and name not in _CARRIED and not _bounds_rows(name, value)
+    ]
     held += [n for n, value in target.args.items() if value and n not in _TARGET_CARRIED]
     parts = [_PARTS.get(name, name.upper()) for name in held]
     alias = target.args.get("alias")

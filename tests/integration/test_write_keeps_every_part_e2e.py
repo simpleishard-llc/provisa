@@ -35,6 +35,10 @@ _SEED = {
     "wkp_people": [(1, "east"), (2, "west"), (3, "east")],
     "wkp_leavers": [(2, "gone"), (7, "gone")],
 }
+#: east_writer reads, and so writes, the rows of region east alone.
+_ROLES = ["org_admin", "east_writer"]
+#: The sources whose own UPDATE and DELETE take an ORDER BY and a LIMIT, each by its port.
+_MYSQL_KIN = {"mysql": "MYSQL_PORT", "mariadb": "MARIADB_PORT"}
 _SURFACES = {"sql_http": _sql_http, "pgwire": _pgwire_send}
 
 
@@ -49,35 +53,42 @@ def _table(source_id: str, domain_id: str, schema: str, name: str) -> dict:
                 "name": "id",
                 "data_type": "integer",
                 "is_primary_key": True,
-                "visible_to": ["org_admin"],
+                "visible_to": _ROLES,
             },
-            {"name": "region", "data_type": "varchar", "visible_to": ["org_admin"]},
+            {"name": "region", "data_type": "varchar", "visible_to": _ROLES},
         ],
-        "write_grants": config_write_grants(["org_admin"], ["id", "region"]),
+        "write_grants": config_write_grants(_ROLES, ["id", "region"]),
         "cache_ttl": 300,
     }
 
 
-def _mysql_url() -> str:
-    return f"mysql+pymysql://root:provisa@127.0.0.1:{os.environ['MYSQL_PORT']}/provisa"
+def _mysql_url(kind: str) -> str:
+    return f"mysql+pymysql://root:provisa@127.0.0.1:{os.environ[_MYSQL_KIN[kind]]}/provisa"
 
 
 # Of each test, not the module: a MySQL container is each test's own (tests/conftest.py).
-@pytest.fixture(params=["postgresql", pytest.param("mysql", marks=pytest.mark.requires_mysql)])
-def served(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, sa.Engine, str]]:
-    """The server, its source's own connection, and the domain its tables are served in."""
+@pytest.fixture(
+    params=[
+        "postgresql",
+        pytest.param("mysql", marks=pytest.mark.requires_mysql),
+        pytest.param("mariadb", marks=pytest.mark.requires_mariadb),
+    ]
+)
+def served(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, sa.Engine, str, str]]:
+    """The server, its source's own connection, the domain its tables are served in and the
+    source's type."""
     kind: str = request.param
     base = _config(_PG_HOST, _PG_PORT, "unused")
-    if kind == "mysql":
+    if kind in _MYSQL_KIN:
         source_id, domain, schema = "shop-mysql", "shop", "provisa"
         extra: dict[str, Any] = {
             "sources": [
                 *base["sources"],
                 {
                     "id": source_id,
-                    "type": "mysql",
+                    "type": kind,
                     "host": "127.0.0.1",
-                    "port": int(os.environ["MYSQL_PORT"]),
+                    "port": int(os.environ[_MYSQL_KIN[kind]]),
                     "database": "provisa",
                     "username": "root",
                     "password": "provisa",
@@ -91,6 +102,22 @@ def served(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, sa.Engi
         *base["tables"],
         *(_table(source_id, domain, schema, name) for name in _SEED),
     ]
+    extra["roles"] = [
+        {
+            "id": "east_writer",
+            "description": "Test role.",
+            "capabilities": ["query_development", "full_results", "write"],
+            "domain_access": ["*"],
+        }
+    ]
+    extra["rls_rules"] = [
+        {
+            "description": "Test rule.",
+            "table_id": "wkp_people",
+            "role_id": "east_writer",
+            "filter": "region = 'east'",
+        }
+    ]
     boot = WorkerBoot(
         1,
         pg_host=_PG_HOST,
@@ -100,7 +127,7 @@ def served(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, sa.Engi
     )
     boot.create_database()
     source = sa.create_engine(
-        _mysql_url() if kind == "mysql" else boot.url, isolation_level="AUTOCOMMIT"
+        _mysql_url(kind) if kind in _MYSQL_KIN else boot.url, isolation_level="AUTOCOMMIT"
     )
     try:
         with source.connect() as conn:
@@ -111,10 +138,10 @@ def served(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, sa.Engi
                 )
         boot.start()
         boot.wait_all_ready(timeout=300)
-        yield boot, source, domain
+        yield boot, source, domain, kind
     finally:
         boot.cleanup()
-        if kind == "mysql":  # PostgreSQL's go with the boot's database
+        if kind in _MYSQL_KIN:  # PostgreSQL's go with the boot's database
             with source.connect() as conn:
                 for name in _SEED:
                     conn.execute(sa.text(f"DROP TABLE IF EXISTS {name}"))
@@ -141,9 +168,9 @@ _REFUSED = [
     "DELETE FROM {p} AS a JOIN {l} AS b ON a.id = b.id",
     "DELETE FROM {p} AS a NATURAL JOIN {l}",
     "DELETE a FROM {p} AS a JOIN {l} AS b ON a.id = b.id",
-    "DELETE FROM {p} ORDER BY id LIMIT 1",
     "UPDATE {p} AS a JOIN {l} AS b ON a.id = b.id SET region = 'gone'",
-    "UPDATE {p} SET region = 'gone' ORDER BY id LIMIT 1",
+    "DELETE FROM {p} WHERE id IN (SELECT id FROM {l}) LIMIT 1",
+    "UPDATE {p} AS a SET region = 'gone' FROM {l} AS b WHERE a.id = b.id ORDER BY a.id LIMIT 1",
     "DELETE FROM {p} WHERE id IN (SELECT id FROM ONLY {l})",
     "UPDATE {p} AS a SET region = 'gone' FROM ONLY {l} AS b WHERE a.id = b.id",
 ]
@@ -164,19 +191,44 @@ _SERVED = {
 }
 
 
+#: An ORDER BY and a LIMIT, sent by a role: the rows each leaves where the source's own SQL takes
+#: them, the role's row rule added; refused by name on any other source. The first row by region,
+#: descending, is id 2's, which east_writer's rule holds back.
+_BOUNDED = {
+    ("org_admin", "DELETE FROM {p} ORDER BY region DESC, id LIMIT 1"): _WITHOUT_2,
+    ("east_writer", "DELETE FROM {p} ORDER BY region DESC, id LIMIT 1"): [(2, "west"), (3, "east")],
+    ("east_writer", "DELETE FROM {p} LIMIT 9"): [(2, "west")],
+    ("org_admin", "DELETE FROM {p} WHERE id > 1 ORDER BY id DESC LIMIT 1"): [
+        (1, "east"),
+        (2, "west"),
+    ],
+    ("org_admin", "UPDATE {p} SET region = 'gone' ORDER BY region DESC, id LIMIT 1"): _SET_2,
+    ("east_writer", "UPDATE {p} SET id = 13 ORDER BY id DESC LIMIT 1"): [
+        (1, "east"),
+        (2, "west"),
+        (13, "east"),
+    ],
+}
+
+
 def test_a_write_changes_the_rows_it_names_or_is_refused(served):
-    boot, source, domain = served
+    boot, source, domain, kind = served
+    asked = [
+        *(("org_admin", s, None) for s in _REFUSED),
+        *(("org_admin", s, left) for s, left in _SERVED.items()),
+        *((r, s, left if kind in _MYSQL_KIN else None) for (r, s), left in _BOUNDED.items()),
+    ]
     wrong = []
     for surface, send in _SURFACES.items():
-        for sql, left in [*((s, None) for s in _REFUSED), *_SERVED.items()]:
+        for role, statement, left in asked:
             _reset(source)
-            asked = sql.format(p=f"{domain}.wkp_people", l=f"{domain}.wkp_leavers")
-            accepted, said = send(boot, "org_admin", asked)
+            sql = statement.format(p=f"{domain}.wkp_people", l=f"{domain}.wkp_leavers")
+            accepted, said = send(boot, role, sql)
             held = _rows(source)
             if left is None:
                 right = held == _SEED["wkp_people"] and not accepted and "does not take" in said
             else:
                 right = held == left and accepted
             if not right:
-                wrong.append((surface, asked, said, held))
+                wrong.append((surface, role, sql, said, held))
     assert wrong == []

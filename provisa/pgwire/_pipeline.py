@@ -3285,7 +3285,7 @@ async def _govern_anew(
         view_command,
         view_command_inputs,
     )
-    from provisa.compiler.stage2 import govern, governed_tree
+    from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
     from provisa.pgwire.governed_plan import role_governance
     from provisa.security.selected_domains import refuse_outside
 
@@ -3580,6 +3580,7 @@ async def _govern_anew(
     _writes = is_write(_parsed_input)
     _admission_vars = session_vars() if _writes else None
     with write_refusals_recorded(sql, role_id, _parsed_input, gov_ctx, state):  # REQ-1386
+        refuse_row_bounds(_parsed_input, gov_ctx)
         if _expanded:
             # The marked statement is governed in place: nothing reads it after.
             governed_statement = await _off_loop(
@@ -9162,7 +9163,7 @@ async def _govern_compiled(
         as_postgres,
         built_as_read,
     )
-    from provisa.compiler.stage2 import govern, governed_tree
+    from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
 
     state, role_id = view.state, view.role_id
     exec_params = statement.exec_params
@@ -9342,6 +9343,7 @@ async def _govern_compiled(
 
     _admission_vars = session_vars if is_write(_compiled_tree) else None
     with write_refusals_recorded(sql, role_id, _compiled_tree, gov_ctx, state):  # REQ-1386
+        refuse_row_bounds(_compiled_tree, gov_ctx)
         if _views_expanded:
             # The marked statement is governed in place: nothing reads it after.
             governed_statement = await _off_loop(
