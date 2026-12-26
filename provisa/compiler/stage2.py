@@ -5601,8 +5601,11 @@ def _govern_returned_names(reads: _WriteReads, returning: exp.Returning) -> None
             continue  # its served columns (_govern_returning)
         if reads.reads_nothing(node, parts):
             continue
-        if col is not None and reads.row_of(col) is not None:
-            # The target's row before the write or after it: its column, read by that name.
+        row = reads.row_of(col) if col is not None else None
+        if col is not None and row is not None:
+            # The target's row before the write or after it: its column, read by that name, as
+            # PostgreSQL folds it, which _govern_returning governs it by.
+            col.set("table", exp.to_identifier(row))
             if _REGISTERED not in col.meta:
                 _name_as_registered(reads, col, bool(reads.write.meta.get(STORED_NAMES)))
             _target_column(reads.target, col, reads.tid, reads.gov_ctx)

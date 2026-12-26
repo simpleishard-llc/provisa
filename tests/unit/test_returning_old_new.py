@@ -44,6 +44,9 @@ _ROLES = {
     "row rule": lambda **kw: _gov(rules={1: "region <> 'nope'"}, **kw),
 }
 
+#: Each spelling of the two rows: unquoted, any letter case is the one name.
+_ROWS = ["old", "new", "OLD", "New"]
+
 _ON = "MERGE INTO sales.customer AS t USING hr.badge AS b ON t.id = b.id "
 #: Each write, read in place (its expressions read only its target) and in steps (they read more).
 _WRITES = {
@@ -104,7 +107,7 @@ def test_old_and_new_are_returned_on_postgres(write, role):
 
 
 @pytest.mark.parametrize("write", list(_WRITES))
-@pytest.mark.parametrize("row", ["old", "new"])
+@pytest.mark.parametrize("row", _ROWS)
 @pytest.mark.parametrize(
     "returned", ["{r}.ssn", "upper({r}.ssn)", "{r}.ssn AS s", "(SELECT {r}.ssn)", "{r}.secret"]
 )
@@ -116,7 +119,7 @@ def test_old_and_new_refuse_a_column_the_role_is_not_served(write, row, returned
 
 
 @pytest.mark.parametrize("write", list(_WRITES))
-@pytest.mark.parametrize("row", ["old", "new"])
+@pytest.mark.parametrize("row", _ROWS)
 @pytest.mark.parametrize("returned", ["{r}.name", "{r}.*", "upper({r}.name)", "(SELECT {r}.name)"])
 def test_old_and_new_refuse_a_faked_column(write, row, returned):
     with pytest.raises(PermissionError, match="V006"):
@@ -127,20 +130,20 @@ def test_old_and_new_refuse_a_faked_column(write, row, returned):
 
 
 @pytest.mark.parametrize("write", list(_WRITES))
-@pytest.mark.parametrize("row", ["old", "new"])
+@pytest.mark.parametrize("row", _ROWS)
 @pytest.mark.parametrize("returned", ["{r}.name", "{r}.*", "upper({r}.name)", "(SELECT {r}.name)"])
 def test_old_and_new_read_a_masked_column_as_its_mask(write, row, returned):
     """A constant mask leaves nothing of the column; a regex mask reads it only through the mask.
     A column served masked (``ssn`` with no column list) is read only as its mask too."""
     sql = f"{_WRITES[write]} RETURNING {returned.format(r=row)}"
     constant = _governed(sql, _gov(hidden=False, dialect="postgres"))
-    assert not _rows_read(constant)[row] & {"name", "ssn"}, constant.sql("postgres")
+    assert not _rows_read(constant)[row.lower()] & {"name", "ssn"}, constant.sql("postgres")
     regex = _governed(sql, _gov(mask=_DIGITS, dialect="postgres"))
     for col in regex.find_all(exp.Column):
-        if col.table == row and col.name == "name":
+        if col.table.lower() == row.lower() and col.name == "name":
             masks = [a for a in _ancestors(col) if isinstance(a, exp.Anonymous)]
             assert any(m.name.upper() == "PROVISA_REGEX_REPLACE" for m in masks), regex.sql()
-    assert "name" in _rows_read(regex)[row], regex.sql("postgres")
+    assert "name" in _rows_read(regex)[row.lower()], regex.sql("postgres")
 
 
 def _ancestors(node: exp.Expr) -> list[exp.Expr]:
@@ -152,10 +155,10 @@ def _ancestors(node: exp.Expr) -> list[exp.Expr]:
 
 
 @pytest.mark.parametrize("write", list(_WRITES))
-@pytest.mark.parametrize("row", ["old", "new"])
+@pytest.mark.parametrize("row", _ROWS)
 def test_a_star_of_old_or_new_is_the_served_columns_of_that_row(write, row):
     tree = _governed(f"{_WRITES[write]} RETURNING {row}.*", _gov(dialect="postgres"))
-    assert _rows_read(tree)[row] == {"id", "region"}, tree.sql("postgres")
+    assert _rows_read(tree)[row.lower()] == {"id", "region"}, tree.sql("postgres")
 
 
 @pytest.mark.parametrize("write", list(_WRITES))
