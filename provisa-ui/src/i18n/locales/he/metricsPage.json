@@ -79,6 +79,13 @@
     "metricNeedsEmpty": "מדד פותח שאילתה משלו: נקו קודם את ה-SQL.",
     "notApproved": "לא קשר מאושר",
     "removeJoin": "הסרת צירוף זה",
+    "changeJoinType": "סוג הצירוף: {{type}}. שינוי",
+    "joinKeeps": {
+      "inner": "רק שורות תואמות",
+      "left": "גם שורות ללא התאמה ב-{{table}}",
+      "right": "כל השורות של {{table}}, עם התאמה או בלעדיה",
+      "full": "כל השורות משני הצדדים, עם התאמה או בלעדיה"
+    },
     "alsoInSql": "גם ב-SQL (לקריאה בלבד)",
     "alsoKind": {
       "cte": "CTE",

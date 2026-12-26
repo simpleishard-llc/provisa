@@ -146,6 +146,8 @@ def test_the_scenario_draws_the_tables_the_approved_join_the_ticked_columns_and_
             "toAlias": "i",
             "toColumn": "pet_id",
             "approved": True,
+            "joined": "p",
+            "type": "inner",
         }
     ]
     assert canvas["columns"] == [
@@ -315,6 +317,75 @@ def test_removing_a_join_line_leaves_a_cross_join_and_drawing_it_joins_again():
     assert joined.endswith("WHERE p.price > 1000")
 
 
+JOINED = (
+    "SELECT i.status, p.price FROM pet_store.inquiries i "
+    "{} pet_store.pets p ON p.id = i.pet_id /* kept */ WHERE p.price > 1000"
+)
+
+
+@pytest.mark.parametrize(
+    ("written", "kind"),
+    [
+        ("JOIN", "inner"),
+        ("INNER JOIN", "inner"),
+        ("LEFT JOIN", "left"),
+        ("left outer join", "left"),
+        ("RIGHT JOIN", "right"),
+        ("FULL OUTER JOIN", "full"),
+    ],
+)
+def test_a_join_is_drawn_with_its_type_and_the_table_it_joins(written, kind):
+    (join,) = _canvas(JOINED.format(written))["joins"]
+    assert (join["type"], join["joined"]) == (kind, "p")
+
+
+@pytest.mark.parametrize("before", ["JOIN", "INNER JOIN", "LEFT OUTER JOIN", "RIGHT JOIN"])
+@pytest.mark.parametrize(
+    ("kind", "written"),
+    [("inner", "JOIN"), ("left", "LEFT JOIN"), ("right", "RIGHT JOIN"), ("full", "FULL JOIN")],
+)
+def test_choosing_a_join_type_rewrites_only_the_join_s_own_words(before, kind, written):
+    sql = JOINED.format(before)
+    after = _edit(sql, op="setJoinType", alias="p", type=kind)
+    if _canvas(sql)["joins"][0]["type"] == kind:
+        assert after == sql  # the type it already has: as the reader wrote it
+    else:
+        assert after == JOINED.format(written)
+    assert _canvas(after)["joins"][0]["type"] == kind
+
+
+def test_choosing_a_join_type_changes_that_join_alone():
+    sql = (
+        "SELECT * FROM pet_store.inquiries i JOIN pet_store.pets p ON p.id = i.pet_id\n"
+        "JOIN pet_store.visits v ON v.pet_id = p.id AND v.clinic_id = p.clinic_id"
+    )
+    after = _edit(sql, op="setJoinType", alias="v", type="left")
+    assert after == sql.replace("\nJOIN", "\nLEFT JOIN")
+    # Both lines of a composite key are the one join, and say so.
+    assert [(j["joined"], j["type"]) for j in _canvas(after)["joins"]] == [
+        ("p", "inner"),
+        ("v", "left"),
+        ("v", "left"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sql", "alias", "kind"),
+    [
+        (JOINED.format("JOIN"), "i", "left"),  # the FROM table: nothing joins it
+        (JOINED.format("JOIN"), "p", "sideways"),
+        ("SELECT * FROM pet_store.inquiries i CROSS JOIN pet_store.pets p", "p", "left"),
+        ("SELECT * FROM pet_store.inquiries i, pet_store.pets p", "p", "left"),
+        ("SELECT * FROM pet_store.inquiries i JOIN pet_store.pets p USING (id)", "p", "left"),
+    ],
+)
+def test_a_join_type_the_statement_cannot_take_is_refused(sql, alias, kind):
+    from provisa.api.data.sql_canvas import CanvasEditRefused
+
+    with pytest.raises(CanvasEditRefused):
+        _edit(sql, op="setJoinType", alias=alias, type=kind)
+
+
 def test_drawing_a_second_join_line_ands_it_to_the_condition():
     before = "SELECT v.pet_id FROM pet_store.visits v LEFT JOIN pet_store.pets p ON p.id = v.pet_id WHERE 1 = 1"
     after = _edit(
@@ -337,6 +408,28 @@ def test_removing_a_joined_table_drops_its_join_and_its_columns_and_keeps_where(
 def test_removing_the_from_table_promotes_the_next():
     after = _edit(SCENARIO, op="removeTable", alias="i")
     assert after == "SELECT p.price FROM pet_store.pets AS p WHERE p.price > 1000"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM pet_store.pets",
+        "SELECT p.price FROM pet_store.pets p WHERE p.price > 1000 ORDER BY p.price;",
+        "-- the dear ones\nSELECT p.price FROM pet_store.pets p -- all\n;\n",
+    ],
+)
+def test_removing_the_last_table_blanks_the_sql(sql):
+    after = _edit(sql, op="removeTable", alias=_canvas(sql)["tables"][0]["alias"])
+    assert after == ""
+    drawn = _canvas(after)
+    assert (drawn["tables"], drawn["also"], drawn["error"]) == ([], [], None)
+    # And the Canvas starts again from there.
+    assert _edit(after, op="addTable", tableId=1).endswith("FROM pet_store.pets")
+
+
+def test_removing_the_last_table_of_a_batch_s_first_statement_keeps_the_others():
+    after = _edit("SELECT * FROM pet_store.pets;\nSELECT 1", op="removeTable", alias="pets")
+    assert after == "SELECT 1"
 
 
 def test_a_union_is_not_edited_on_the_canvas():
@@ -552,7 +645,7 @@ async def test_an_edit_the_statement_cannot_take_is_refused_with_its_reason(monk
             request,
             CanvasEditRequest(
                 sql="SELECT i.status FROM pet_store.inquiries i",
-                edit={"op": "removeTable", "alias": "i"},
+                edit={"op": "setJoinType", "alias": "i", "type": "left"},
             ),
             None,
         )

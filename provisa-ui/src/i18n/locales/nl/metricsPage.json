@@ -79,6 +79,13 @@
     "metricNeedsEmpty": "Een metric begint een eigen query: maak eerst de SQL leeg.",
     "notApproved": "Geen goedgekeurde relatie",
     "removeJoin": "Deze join verwijderen",
+    "changeJoinType": "Jointype: {{type}}. Wijzigen",
+    "joinKeeps": {
+      "inner": "Alleen overeenkomende rijen",
+      "left": "Ook rijen zonder overeenkomst in {{table}}",
+      "right": "Alle rijen van {{table}}, met of zonder overeenkomst",
+      "full": "Alle rijen van beide kanten, met of zonder overeenkomst"
+    },
     "alsoInSql": "Ook in de SQL (alleen-lezen)",
     "alsoKind": {
       "cte": "CTE",
