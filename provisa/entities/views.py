@@ -1174,6 +1174,7 @@ async def _moved_on_builds(state: Any) -> list[str]:
     """The builds whose source had moved on, run again until none is left of them. The ids run."""
     from provisa.api._entity_tables import scan_book
     from provisa.api.app import _rebuild_schemas
+    from provisa.mv.refresh import MODEL_BEHIND, refresh_failure
 
     book = scan_book()
     ran: list[str] = []
@@ -1181,8 +1182,14 @@ async def _moved_on_builds(state: Any) -> list[str]:
         await asyncio.sleep(MOVED_ON_POLL_S)
         await _rebuild_schemas(announce=False, if_stale=True)
         for _view, mv in _registered_builds(state):
-            if mv.id in waiting and await _refresh(state, mv):
+            if mv.id not in waiting:
+                continue
+            mv.last_error = None  # answered by the refresh below, whose own outcome is read next
+            if await _refresh(state, mv):
                 ran.append(mv.id)
+            elif refresh_failure(mv) not in (None, MODEL_BEHIND):
+                # Refused before its build for a cause of its own, recorded on the view.
+                book.moved_on.discard(mv.id)
     return ran
 
 

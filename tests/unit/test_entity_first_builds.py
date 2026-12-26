@@ -416,3 +416,37 @@ async def test_a_build_refused_for_any_other_reason_is_not_run_again(entity_view
     await views.first_builds(entity_views.state)
     assert len(asked) == 2
     assert scan_book().moved_on == set()
+
+
+async def test_a_waiting_build_the_machinery_refuses_ends_the_wait(entity_views, monkeypatch):
+    """A view refused before its build (an input it may not read whole) never runs the build that
+    would take it off the waiting ones: the run ends, and does not hold up the org's later runs."""
+    from provisa.api._entity_tables import scan_book
+    from provisa.federation.backend import SourceNotAttached
+
+    asked: list[str] = []
+
+    async def moved(state, kind, key, view, book):
+        raise SourceNotAttached("duckdb", "staff", "graphql.employees", "x", moved_on=True)
+
+    async def refresh_mv(engine, mv, registry, **kw):
+        asked.append(mv.id)
+        if asked.count(mv.id) > 1:
+            registry.mark_refresh_failed(mv.id, "its input is not readable whole")
+            return
+        try:
+            await views.build(entity_views.state, *mv.entity_view)
+        except SourceNotAttached as exc:
+            registry.mark_refresh_failed(mv.id, str(exc))
+
+    async def _rebuild_schemas(**kw):
+        return None
+
+    monkeypatch.setattr(views, "_build", moved)
+    monkeypatch.setattr("provisa.mv.refresh.refresh_mv", refresh_mv)
+    monkeypatch.setattr("provisa.api.app._rebuild_schemas", _rebuild_schemas)
+    monkeypatch.setattr(views, "start_first_builds", lambda state: None)
+    monkeypatch.setattr(views, "MOVED_ON_POLL_S", 0)
+    await asyncio.wait_for(views.first_builds(entity_views.state), 20)
+    assert len(asked) == 4
+    assert scan_book().moved_on == set()
