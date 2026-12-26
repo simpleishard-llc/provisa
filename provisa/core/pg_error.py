@@ -19,9 +19,10 @@ Provisa's by chance. The statement is written, run and answered in one process, 
 engine raises with are that process's own (DuckDB's), so no other needs it. It is taken out of what
 Provisa writes of a statement (``domain_policy.without_key_marks``), and a client can know it all
 the same: a source keeps the text of the statements it ran, and a table over that history serves it
-as a value of a row. So nothing rests on its being unknown. Whoever wrote the mark, what is told of
-a marked error over a row is a fixed sentence of ``security.raised_sentences``, with nothing in it
-a statement chooses, or its condition's name (``security.source_errors``)."""
+as a value of a row. The rule holds for a client that knows it: whoever wrote the mark, what is told
+of a marked error over a row is a fixed sentence of ``security.raised_sentences``, with nothing in
+it a statement writes, or its condition's name (``security.source_errors``). Such a client can choose
+which of them is told, and no more."""
 
 # Requirements: REQ-2087, REQ-2167
 
