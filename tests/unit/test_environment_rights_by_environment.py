@@ -31,6 +31,7 @@ from sqlalchemy import insert, select
 from provisa.api import data_change_commands
 from provisa.api.admin import (  # noqa: F401 -- each binds the app's state as it is imported
     discovery,
+    environments_router,
     fakes_router,
     profiler_checks_router,
     profiler_router,
@@ -428,6 +429,11 @@ async def test_one_who_is_no_member_of_the_org_is_refused(deployment):
     assert status == 403
 
 
+async def _not_serving(*_args: Any, **_kwargs: Any) -> str:
+    """The refresh of an environment no runtime serves here: nothing to rebuild."""
+    return "none"
+
+
 # -- a token addresses the environment it was issued for (REQ-1503) --------------------------------
 
 
@@ -522,8 +528,9 @@ async def test_deleting_an_owned_environment_takes_a_token_of_it(deployment):
     assert (status, _code(answer)) == ELSEWHERE, answer.text
 
 
-async def test_a_token_proposes_from_its_environment_and_lands_in_it(deployment):
+async def test_a_token_proposes_from_its_environment_and_lands_in_it(deployment, monkeypatch):
     """Proposing changes nothing in prod; a merge that lands at once changes its target."""
+    monkeypatch.setattr(environments_router, "_refresh", _not_serving)
     merge = {"from_env": "dev", "message": "done"}
     dev = await deployment.token("kit", "dev", "approver")
     status, answer = await deployment.ask("kit", "POST", "/prod/merge", token=dev, json=merge)
@@ -538,8 +545,8 @@ async def test_a_token_proposes_from_its_environment_and_lands_in_it(deployment)
 
     qa = await deployment.token("kit", "qa", "approver")
     status, answer = await deployment.ask("kit", "POST", "/qa/merge", token=qa, json=merge)
-    assert _code(answer) != ELSEWHERE[1], answer.text
-    assert status not in (401, 403), answer.text
+    assert status == 200, answer.text
+    assert answer.json()["applied"] is True
     # Retiring the source changes it too, and a merge between two others is neither's.
     retiring = {**merge, "retire_source": True}
     status, answer = await deployment.ask("kit", "POST", "/qa/merge", token=qa, json=retiring)
@@ -590,12 +597,12 @@ async def _command(
     from provisa.auth.derived_roles import principal_scope
 
     state = app_mod.state
-    state.contexts[role] = object()
     with (
         serving(ORG, served),
         audit_identity_scope(identity.user_id, "http"),
         principal_scope(state, identity, role),
     ):
+        state.contexts[role] = object()  # the runtime serving the call has a schema for the role
         try:
             await getattr(data_change_commands, name)({"env": env, **COMMANDS[name]}, state, role)
         except ApiError as refused:
@@ -641,14 +648,14 @@ ALLOWED = {
 
 @pytest.mark.parametrize("name", COMMANDS)
 async def test_a_command_works_for_a_token(deployment, source, name):
-    identity = _caller("lee", ["org_admin"], token_of="dev")
-    got = await _command(deployment, name, "dev", "org_admin", identity, "dev")
-    assert got == ALLOWED[name]
+    """Boss administers qa, and prod, whose rows a recopy of qa's sources shows."""
+    identity = _caller("boss", ["org_admin"], token_of="qa")
+    assert await _command(deployment, name, "qa", "org_admin", identity, "qa") == ALLOWED[name]
 
 
 @pytest.mark.parametrize("name", COMMANDS)
 async def test_a_command_changes_no_environment_but_the_tokens(deployment, source, name):
-    """Boss administers qa, by a session served anywhere and by a token of qa's."""
+    """Boss changes qa from prod signed in, and not with a token of prod's."""
     session = _caller("boss", ["org_admin"])
     assert await _command(deployment, name, "qa", "org_admin", session, "prod") == ALLOWED[name]
     token = _caller("boss", ["org_admin"], token_of="prod")
@@ -657,11 +664,11 @@ async def test_a_command_changes_no_environment_but_the_tokens(deployment, sourc
 
 
 @pytest.mark.parametrize("name", COMMANDS)
-@pytest.mark.parametrize("token_of", [None, "dev"])
+@pytest.mark.parametrize("token_of", [None, "qa"])
 async def test_a_command_acts_as_several_roles_together(deployment, source, name, token_of):
-    identity = _caller("lee", ["analyst", "org_admin"], token_of=token_of)
-    got = await _command(deployment, name, "dev", "meta:analyst+org_admin", identity, "dev")
+    identity = _caller("boss", ["analyst", "developer"], token_of=token_of)
+    got = await _command(deployment, name, "qa", "meta:analyst+developer", identity, "qa")
+    assert got == "auth.missing_capability"
+    identity = _caller("boss", ["analyst", "org_admin"], token_of=token_of)
+    got = await _command(deployment, name, "qa", "meta:analyst+org_admin", identity, "qa")
     assert got == ALLOWED[name]
-    identity = _caller("ada", ["analyst", "viewer"], token_of=token_of)
-    got = await _command(deployment, name, "dev", "meta:analyst+viewer", identity, "dev")
-    assert got not in ("done", ALLOWED[name])
