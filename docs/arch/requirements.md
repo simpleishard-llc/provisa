@@ -29779,3 +29779,13 @@ Maintainer 2026-12-26: do for MongoDB and Redis what [REQ-2486](#REQ-2486) and [
 **Code:** —
 
 **Tests:** —
+
+### REQ-2490 · Source Connectors {#REQ-2490}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26: order by needs to be pushed down as well. (Lead, the detail:) Extends the SPARQL pushdown (provisa/sparql/pushdown.py, which pushes conditions and a LIMIT but no ORDER BY, and drops the LIMIT whenever the statement sorts). (1) The ORDER BY of the one SELECT reading a SPARQL table is pushed into the table's wrapped SELECT as an outer ORDER BY on the same columns and directions, null ordering stated explicitly to match the engine's. (2) With the sort pushed, the LIMIT (and OFFSET) is pushed too. (3) A sort the endpoint would order differently from the engine (a collation or a type the two order differently) is not pushed, and then neither is the LIMIT. (4) The statement still applies its own ORDER BY and LIMIT to the rows, so pushing never changes the answer. (5) The same holds for every source that wraps a defining query live ([REQ-2489](#REQ-2489) and the live graph sources).
+
+**Code:** —
+
+**Tests:** —
