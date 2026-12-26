@@ -44,7 +44,8 @@ table for the operation (REQ-2074), in this order:
 
 A form that changes more than the operation it is written as (``INSERT OVERWRITE``, ``INSERT OR
 REPLACE``, ``TRUNCATE ... CASCADE`` and the like: ``_FORMS_NOT_SERVED``) is served to no role: it is
-refused before any of these, naming the form to use instead.
+refused before any of these, naming the form to use instead. So is a write holding any part that is
+not known here (``_KNOWN_PARTS``).
 
 A grant that states no rows or check takes the role's read row filter on the table: a role
 writes the rows it reads unless its grant says otherwise. ``TRUE`` is every row.
@@ -155,40 +156,203 @@ _USE_DELETE = "it removes rows the table holds. Use DELETE, then INSERT"
 _FORMS_NOT_SERVED = {
     "overwrite": ("INSERT OVERWRITE", _USE_DELETE),
     "replace_where": ("INSERT ... REPLACE WHERE", _USE_DELETE),
+    "replace_using": ("INSERT ... REPLACE USING", _USE_DELETE),
     "or_replace": ("INSERT OR REPLACE", _USE_CONFLICT),
     "conflict_replace": ("INSERT ... ON CONFLICT REPLACE", _USE_CONFLICT),
     "duplicate_key": ("INSERT ... ON DUPLICATE KEY UPDATE", _USE_CONFLICT),
+    "conflict_action": (
+        "INSERT ... ON CONFLICT with any other action",
+        "it says neither DO NOTHING nor DO UPDATE. Use INSERT ... ON CONFLICT DO NOTHING, or "
+        "INSERT ... ON CONFLICT (...) DO UPDATE",
+    ),
+    "partition_value": (
+        "INSERT ... PARTITION (column = value)",
+        "it gives a column's value outside the rows. Use INSERT with the column in its list and "
+        "the value in each row",
+    ),
+    "delete_tables": (
+        "DELETE naming its tables before FROM",
+        "a DELETE removes the rows of one table. Use DELETE FROM on each table",
+    ),
+    "target_join": (
+        "a table joined to the one it writes",
+        "which rows it writes would not be read from the join. Use UPDATE ... FROM or DELETE ... "
+        "USING, with the join's condition in WHERE",
+    ),
     "truncate_cascade": (
         "TRUNCATE ... CASCADE",
         "it empties the tables that refer to it too. Use DELETE on each table, the ones that "
         "refer to it first",
     ),
+    "unknown_insert": (
+        "this form of INSERT",
+        "it holds a clause that is not served. Use INSERT INTO ... VALUES or INSERT INTO ... SELECT",
+    ),
+    "unknown_update": (
+        "this form of UPDATE",
+        "it holds a clause that is not served. Use UPDATE ... SET ... WHERE",
+    ),
+    "unknown_delete": (
+        "this form of DELETE",
+        "it holds a clause that is not served. Use DELETE FROM ... WHERE",
+    ),
+    "unknown_merge": (
+        "this form of MERGE",
+        "it holds a clause that is not served. Use MERGE INTO ... USING ... ON ... WHEN ... THEN "
+        "INSERT, UPDATE, DELETE or DO NOTHING",
+    ),
+    "unknown_truncatetable": (
+        "this form of TRUNCATE",
+        "it holds a clause that is not served. Use TRUNCATE TABLE, or DELETE FROM ... WHERE",
+    ),
+}
+
+#: REQ-2074: the parts of a parsed write that admission knows. A write is judged by the grant for
+#: its operation, which says nothing of a part admission has not read, so a write holding any
+#: other part is refused (:func:`form_not_served`): a clause the parser learns is not served
+#: until it is known here.
+_KNOWN_PARTS: dict[type[exp.Expression], frozenset[str]] = {
+    exp.Insert: frozenset(
+        "with_ this expression conflict returning alternative ignore by_name default settings".split()
+    ),
+    exp.Update: frozenset("with_ this expressions from_ where returning order limit".split()),
+    exp.Delete: frozenset("with_ this using where returning order limit".split()),
+    exp.Merge: frozenset("with_ this using on using_cond whens returning".split()),
+    exp.TruncateTable: frozenset("expressions exists only identity option partition".split()),
+    exp.OnConflict: frozenset(
+        "action expressions conflict_keys constraint index_predicate where".split()
+    ),
+    exp.When: frozenset("matched source condition then".split()),
+    exp.Returning: frozenset({"expressions"}),
+    exp.Schema: frozenset({"this", "expressions"}),
+    exp.Table: frozenset("this db catalog alias only hints partition".split()),
+    # ``UPDATE t PARTITION (p0)`` is read as an alias with columns: a write's target has none.
+    exp.TableAlias: frozenset({"this"}),
+}
+#: What a WHEN clause of a MERGE does, where it is no INSERT or UPDATE.
+_WHEN_ACTIONS = ("DELETE", "DO NOTHING")
+_WHEN_WRITES: dict[type[exp.Expression], frozenset[str]] = {
+    exp.Insert: frozenset({"this", "expression", "where"}),
+    exp.Update: frozenset({"expressions", "where"}),
 }
 
 
-def _form_not_served(tree: exp.Expression) -> str | None:
-    """The form of ``tree`` that is served to no role (``_FORMS_NOT_SERVED``), or None. The parser
-    keeps an option's word as it was written, so each is read whatever its case."""
-    if isinstance(tree, exp.TruncateTable):
-        option = tree.args.get("option")
-        return "truncate_cascade" if option and str(option).upper() == "CASCADE" else None
-    if not isinstance(tree, exp.Insert):
-        return None
+def _parts(node: exp.Expression) -> set[str]:
+    """The parts ``node`` holds. The parser sets one it did not read to None, False or nothing."""
+    return {part for part, held in node.args.items() if held}
+
+
+def _said_word(node: exp.Expression, part: str) -> str:
+    """The word or words an option says, in upper case: the parser keeps them as written."""
+    held = node.args.get(part)
+    return (held.name if isinstance(held, exp.Expression) else str(held or "")).upper()
+
+
+def _conflict_not_served(conflict: exp.Expression) -> str | None:
+    if conflict.args.get("duplicate"):
+        return "duplicate_key"
+    action = _said_word(conflict, "action")
+    if action == "REPLACE":
+        return "conflict_replace"
+    return None if action in ("DO NOTHING", "DO UPDATE") else "conflict_action"
+
+
+def _insert_not_served(tree: exp.Insert) -> str | None:
     if tree.args.get("overwrite"):
         return "overwrite"
     if tree.args.get("where") is not None:
         return "replace_where"
-    alternative = tree.args.get("alternative")
-    if alternative and str(alternative).upper() == "REPLACE":
+    if tree.args.get("using"):
+        return "replace_using"
+    alternative = _said_word(tree, "alternative")
+    if alternative == "REPLACE":
         return "or_replace"
+    if alternative not in ("", "IGNORE", "ABORT", "FAIL", "ROLLBACK"):
+        return "unknown_insert"
+    if tree.args.get("by_name") and not isinstance(tree.args.get("expression"), exp.Query):
+        return "unknown_insert"  # rows given as VALUES have no names to go by
     conflict = tree.args.get("conflict")
-    if conflict is None:
-        return None
-    if conflict.args.get("duplicate"):
-        return "duplicate_key"
-    action = conflict.args.get("action")
-    if action is not None and action.name.upper() == "REPLACE":
-        return "conflict_replace"
+    return _conflict_not_served(conflict) if conflict is not None else None
+
+
+def _targets(tree: exp.Expression) -> list[exp.Expression]:
+    """Each node of ``tree`` that names what it writes: its table, the columns listed with it and
+    the table's alias."""
+    named = tree.expressions if isinstance(tree, exp.TruncateTable) else [tree.this]
+    nodes: list[exp.Expression] = []
+    for node in named:
+        if isinstance(node, exp.Schema):
+            nodes.append(node)
+            node = node.this
+        if isinstance(node, exp.Table):
+            nodes.append(node)
+            alias = node.args.get("alias")
+            if isinstance(alias, exp.TableAlias):
+                nodes.append(alias)
+    return nodes
+
+
+def _partition_not_served(tree: exp.Expression) -> str | None:
+    """A PARTITION on the target of an INSERT names partitions; one that gives a column its value
+    writes a column the statement does not list. No other write names one there."""
+    for table in _targets(tree):
+        partition = table.args.get("partition")
+        if partition is None:
+            continue
+        if not isinstance(tree, exp.Insert):
+            return f"unknown_{tree.key}"
+        if not all(isinstance(e, exp.Column) for e in partition.expressions):
+            return "partition_value"
+    return None
+
+
+def _whens_not_served(tree: exp.Merge) -> bool:
+    """Whether a WHEN of the MERGE holds a part, or does a thing, that is not known."""
+    whens = tree.args.get("whens")
+    for when in whens.expressions if whens is not None else []:
+        then = when.args.get("then")
+        known = _WHEN_WRITES.get(type(then))
+        if known is None:
+            if not isinstance(then, exp.Var) or then.name.upper() not in _WHEN_ACTIONS:
+                return True
+        elif _parts(then) - known:
+            return True
+        if _parts(when) - _KNOWN_PARTS[exp.When]:
+            return True
+    return False
+
+
+def form_not_served(tree: exp.Expression) -> str | None:
+    """The form of ``tree`` that is served to no role (``_FORMS_NOT_SERVED``), or None. Those
+    with a form to use in their place are told apart; past them, a write is served only when
+    every part of it is one admission knows (``_KNOWN_PARTS``)."""
+    unknown = f"unknown_{tree.key}"
+    if isinstance(tree, exp.Insert):
+        named = _insert_not_served(tree)
+    elif isinstance(tree, exp.Delete):
+        named = "delete_tables" if tree.args.get("tables") else None
+    elif isinstance(tree, exp.TruncateTable):
+        option = _said_word(tree, "option")
+        named = "truncate_cascade" if option == "CASCADE" else None
+        if named is None and option not in ("", "RESTRICT"):
+            named = unknown
+    elif isinstance(tree, exp.Merge):
+        named = unknown if _whens_not_served(tree) else None
+    else:
+        named = None
+    if named is None:
+        named = _partition_not_served(tree)
+    if named is None and any(node.args.get("joins") for node in _targets(tree)):
+        named = "target_join"
+    if named is not None:
+        return named
+    held = [tree, *_targets(tree)]
+    held += [n for n in (tree.args.get("conflict"), tree.args.get("returning")) if n is not None]
+    if any(_parts(node) - _KNOWN_PARTS[type(node)] for node in held):
+        return unknown
+    sets = tree if isinstance(tree, exp.Update) else tree.args.get("conflict")
+    if sets is not None and not all(isinstance(e, exp.EQ) for e in sets.expressions):
+        return unknown  # a SET item that sets no column to a value: no grant is asked for it
     return None
 
 
@@ -988,7 +1152,7 @@ def admit_write(
     # Its columns are named as registered already (REQ-2074, stage2._name_target_columns).
     # The form is judged first: a MERGE on a table that takes no UPDATE is refused as a MERGE, the
     # statement the caller sent, not as the UPDATE it would perform.
-    unserved = _form_not_served(tree)
+    unserved = form_not_served(tree)
     if unserved is not None:
         raise WriteFormNotServed(name, unserved)
     form = write_form(tree)

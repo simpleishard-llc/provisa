@@ -20,10 +20,16 @@ at the source on every surface, is tests/integration/test_write_admission_every_
 from __future__ import annotations
 
 import pytest
+import sqlglot
+from sqlglot import expressions as exp
 
 from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import apply_governance
-from provisa.compiler.write_admission import WriteFormNotServed, WriteNotAdmitted
+from provisa.compiler.write_admission import (
+    WriteFormNotServed,
+    WriteNotAdmitted,
+    form_not_served,
+)
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.security.mutation_authz import ColumnNotWritable
 from tests.governed_pg import Refused, governed_database
@@ -505,6 +511,54 @@ _ROW = "(id, region) VALUES (1, 'east')"
             "ON DUPLICATE KEY UPDATE",
             "DO UPDATE",
         ),
+        ("INSERT INTO sales.orders REPLACE USING (id) SELECT 1, 'x'", "REPLACE USING", "DELETE"),
+        (
+            f"INSERT INTO sales.orders {_ROW} ON CONFLICT (id) UPDATE SET region = 'x'",
+            "ON CONFLICT with any other action",
+            "DO UPDATE",
+        ),
+        (f"INSERT INTO sales.orders {_ROW} ON CONFLICT IGNORE", "any other action", "DO NOTHING"),
+        (f"INSERT INTO sales.orders {_ROW} ON CONFLICT (id)", "any other action", "DO NOTHING"),
+        (
+            "INSERT INTO sales.orders PARTITION (region = 'x') (id) VALUES (1)",
+            "PARTITION (column = value)",
+            "INSERT",
+        ),
+        ("INSERT INTO sales.orders STORED AS PARQUET SELECT 1, 'x'", "this form of INSERT", "INTO"),
+        ("INSERT INTO sales.orders PARTITION BY id SELECT 1, 'x'", "this form of INSERT", "INTO"),
+        ("INSERT INTO sales.orders TABLE sales.orders", "this form of INSERT", "INTO"),
+        (
+            "INSERT INTO sales.orders BY NAME VALUES ('x', 1)",
+            "this form of INSERT",
+            "INTO",
+        ),
+        (
+            f"INSERT INTO sales.orders {_ROW} RETURNING id INTO region",
+            "this form of INSERT",
+            "INTO",
+        ),
+        (
+            "DELETE sales.orders, sales.allowed FROM sales.orders",
+            "DELETE naming its tables",
+            "DELETE FROM",
+        ),
+        ("DELETE sales.allowed FROM sales.orders", "DELETE naming its tables", "DELETE FROM"),
+        ("DELETE FROM sales.orders PARTITION (p0)", "this form of DELETE", "DELETE FROM"),
+        ("DELETE FROM sales.orders TABLESAMPLE (10)", "this form of DELETE", "DELETE FROM"),
+        ("DELETE FROM sales.orders VERSION AS OF 3", "this form of DELETE", "DELETE FROM"),
+        ("DELETE FROM sales.orders, sales.allowed", "a table joined", "DELETE ... USING"),
+        ("UPDATE sales.orders PARTITION (p0) SET region = 'x'", "this form of UPDATE", "WHERE"),
+        ("UPDATE sales.orders TABLESAMPLE (10) SET region = 'x'", "this form of UPDATE", "WHERE"),
+        (
+            "UPDATE sales.orders AS o JOIN s ON s.id = o.id SET region = 'x'",
+            "a table joined",
+            "UPDATE ... FROM",
+        ),
+        (
+            "MERGE INTO sales.orders AS o USING s ON o.id = s.id WHEN MATCHED THEN ABORT",
+            "this form of MERGE",
+            "DO NOTHING",
+        ),
         ("TRUNCATE sales.orders CASCADE", "TRUNCATE ... CASCADE", "DELETE"),
         ("TRUNCATE TABLE ONLY sales.orders cascade", "TRUNCATE ... CASCADE", "DELETE"),
         ("TRUNCATE sales.orders RESTART IDENTITY CASCADE", "TRUNCATE ... CASCADE", "DELETE"),
@@ -530,6 +584,18 @@ def test_a_form_served_to_no_role_is_refused_saying_what_to_use(sql, form, inste
             f"INSERT INTO sales.orders {_ROW} ON CONFLICT (id) DO UPDATE SET region = 'x'",
             ("insert", "update"),
         ),
+        ("INSERT INTO sales.orders DEFAULT VALUES", ("insert",)),
+        ("INSERT INTO sales.orders BY NAME SELECT 1 AS id", ("insert",)),
+        ("INSERT INTO sales.orders SETTINGS async_insert = 1 SELECT 1, 'x'", ("insert",)),
+        (f"INSERT INTO sales.orders PARTITION (p0) {_ROW}", ("insert",)),
+        ("INSERT INTO sales.orders SET id = 1, region = 'x'", ("insert",)),
+        (f"INSERT INTO sales.orders AS o {_ROW} RETURNING id", ("insert",)),
+        ("WITH a AS (SELECT 1, 'x') INSERT INTO sales.orders SELECT * FROM a", ("insert",)),
+        ("UPDATE sales.orders SET region = 'x' ORDER BY id LIMIT 1", ("update",)),
+        ("UPDATE ONLY sales.orders AS o SET (region) = ROW('x') RETURNING id", ("update",)),
+        ("UPDATE sales.orders WITH (TABLOCK) SET region = 'x'", ("update",)),
+        ("DELETE FROM ONLY sales.orders ORDER BY id LIMIT 1", ("delete",)),
+        ("TRUNCATE TABLE IF EXISTS sales.orders PARTITION (region = 'x')", ("delete",)),
         ("TRUNCATE sales.orders RESTRICT", ("delete",)),
         ("TRUNCATE sales.orders RESTART IDENTITY", ("delete",)),
     ],
@@ -538,6 +604,37 @@ def test_the_forms_beside_them_are_admitted_by_their_grants(sql, operations):
     gov = _gov()
     gov.write_grants[1] = {o: g for o, g in gov.write_grants[1].items() if o in operations}
     assert apply_governance(sql, gov)
+
+
+_WHENS = (
+    "WHEN MATCHED AND s.id = 1 THEN UPDATE SET region = 'x' WHEN MATCHED THEN DELETE "
+    "WHEN NOT MATCHED BY SOURCE THEN DO NOTHING WHEN NOT MATCHED THEN INSERT (id) VALUES (1)"
+)
+_WRITTEN = {
+    "insert": f"INSERT INTO sales.orders AS o {_ROW} ON CONFLICT DO NOTHING RETURNING id",
+    "update": "UPDATE sales.orders AS o SET region = 'x' FROM s WHERE s.id = o.id",
+    "delete": "DELETE FROM sales.orders AS o USING s WHERE s.id = o.id",
+    "merge": f"MERGE INTO sales.orders AS o USING s ON o.id = s.id {_WHENS}",
+    "truncate": "TRUNCATE TABLE sales.orders RESTART IDENTITY RESTRICT",
+}
+
+
+@pytest.mark.parametrize("sql", _WRITTEN.values(), ids=_WRITTEN)
+def test_a_part_admission_does_not_know_is_refused_without_being_named(sql):
+    """A clause the parser learns later is refused wherever it stands in what is written, though
+    nothing here says its name."""
+    read = sqlglot.parse_one(sql, read="postgres")
+    assert form_not_served(read) is None
+    judged = (exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.TruncateTable, exp.When)
+    judged += (exp.OnConflict, exp.Returning, exp.Schema)
+    target = next(t for t in read.find_all(exp.Table) if t.name == "orders")
+    places = [n for n in read.walk() if isinstance(n, judged)] + [target]
+    places += [target.args["alias"]] if target.alias else []
+    for place in places:
+        place.set("learned_later", True)
+        assert form_not_served(read) is not None, repr(place)
+        place.set("learned_later", None)
+    assert form_not_served(read) is None
 
 
 # --- a write reaches only readable rows (REQ-039, amended 2026-11-04) -----------------------------
