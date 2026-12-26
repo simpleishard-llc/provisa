@@ -38,6 +38,8 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from provisa.core import identity_caches
+
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
 
@@ -120,12 +122,14 @@ def _write_summary(tree: Any, gov: "GovernanceContext") -> dict[str, Any] | None
 # a role between two model builds has the same inputs, and a governance build per row put a
 # whole-model build on the audit writer's thread for every record, holding the GIL in a burst each
 # batch. The inputs are replaced, never changed in place, when a build or a meta-role changes
-# them, so their identities name them. Only the current inputs are kept: the model's (masking
+# them, so their identities name them. Only one model's inputs are kept: the model's (masking
 # rules, tables, relationships) for every role, then each role's own (row filters, compilation
-# context, role); a row with other inputs replaces them, so a replaced model is never held.
+# context, role); a row with other inputs replaces them. They are kept by the model's table list,
+# and go with it when the model is replaced or its runtime let go (REQ-2149): kept until the next
+# row, they held a replaced model's context, a second whole names table among it.
 _KEPT_PER_ROLE = 4096  # distinct table sets one role's requests read
-_kept_model: tuple = ()
-_kept: dict[str, tuple[tuple, dict[tuple[int, ...], dict]]] = {}
+_PerRole = dict[str, tuple[tuple, dict[tuple[int, ...], dict]]]
+_kept: dict[int, tuple[tuple, _PerRole]] = identity_caches.registered({})
 _kept_lock = threading.Lock()
 
 
@@ -135,14 +139,17 @@ def _same(a: tuple, b: tuple) -> bool:
 
 def _kept_summaries(role_id: str, model: tuple, own: tuple) -> dict[tuple[int, ...], dict]:
     """The role's kept summaries for these inputs, emptied of any kept for others."""
-    global _kept_model
+    _rules, tables, _relationships = model
     with _kept_lock:
-        if not _same(_kept_model, model):
-            _kept_model = model
+        held = _kept.get(id(tables))
+        if held is None or not _same(held[0], model):
+            held = (model, {})
             _kept.clear()
-        entry = _kept.get(role_id)
+            identity_caches.keep(_kept, tables, held)
+        roles = held[1]
+        entry = roles.get(role_id)
         if entry is None or not _same(entry[0], own):
-            entry = _kept[role_id] = (own, {})
+            entry = roles[role_id] = (own, {})
         return entry[1]
 
 

@@ -1057,9 +1057,11 @@ def file_keeps(
     if declared is None:
         # A remote file (REQ-1997), one not read yet since the server started, or one gone.
         return f"what the file of {source_id!r} declares is not read on this node"
+    # Only what the statement reads: the source's every column was typed for each new statement.
+    named = {table.name.lower() for table in physical.find_all(sqlglot.exp.Table)}
     registered = {
         table: columns
-        for schemas in source_column_types(state, source_id).values()
+        for schemas in source_column_types(state, source_id, named).values()
         for tables in schemas.values()
         for table, columns in tables.items()
     }

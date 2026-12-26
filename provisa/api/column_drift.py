@@ -105,7 +105,21 @@ async def _found_of(
     held: Drifts,
     recorded: Mapping[ColumnKey, Listed],
 ) -> Found:
-    """:func:`found` of one source's ``tables``."""
+    """:func:`found` of one source's ``tables``, listed one after another through one attach of
+    it: a check follows every save, and an engine instance opened for each of a large source's
+    tables took every core from the requests beside it."""
+    from provisa.federation.listing_attach import one_attach
+
+    async with one_attach():
+        return await _found_through(tables, listing, held, recorded)
+
+
+async def _found_through(
+    tables: list[Mapping[str, Any]],
+    listing: Lister,
+    held: Drifts,
+    recorded: Mapping[ColumnKey, Listed],
+) -> Found:
     from provisa.api.admin.introspect import SourceNotListable
 
     out = Found({}, {})
