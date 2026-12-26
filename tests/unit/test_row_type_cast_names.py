@@ -218,9 +218,18 @@ def test_a_command_in_a_querys_place_is_refused_plainly(sql):
         refuse_unserved(sqlglot.parse_one(sql, read=READ))
 
 
-def test_a_table_whose_name_is_table_is_read():
-    refuse_unserved(sqlglot.parse_one('SELECT * FROM "table" t', read=READ))
-    refuse_unserved(sqlglot.parse_one('SELECT * FROM ("table" t)', read=READ))
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'SELECT * FROM "table" t',
+        'SELECT * FROM ("table" t)',
+        "INSERT INTO people VALUES (1)",
+        "INSERT INTO people (id) SELECT id FROM other",
+        "INSERT INTO people DEFAULT VALUES",
+    ],
+)
+def test_what_is_no_command_is_served(sql):
+    refuse_unserved(sqlglot.parse_one(sql, read=READ))
 
 
 # --------------------------------------------------------------------------- #

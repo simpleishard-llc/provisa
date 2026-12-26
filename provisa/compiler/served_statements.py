@@ -62,7 +62,7 @@ def _is_table_command(node: exp.Expr) -> bool:
     reserved, so a table of that name is written quoted), and after INSERT as the table whose rows
     are inserted."""
     if isinstance(node, exp.Insert):
-        return node.args.get("source") is not None
+        return isinstance(node.args.get("source"), exp.Table)
     if not (isinstance(node, exp.Table) and isinstance(node.parent, exp.Subquery)):
         return False
     named = node.this
