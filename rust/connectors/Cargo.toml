@@ -1,6 +1,6 @@
 # REQ-2267: the built-in connectors' code, in Rust: one program Provisa starts as such a source's
 # worker (provisa/codesource/worker.py's protocol), given the source's saved operations as data.
-# OpenAPI is the first type it serves.
+# It serves OpenAPI and remote GraphQL sources.
 # Its own program, built from rust/encoders' workspace (one lock, one profile) and shipped in
 # provisa's wheel beside the extension module, as provisa/provisa-connectors.
 [package]

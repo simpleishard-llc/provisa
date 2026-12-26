@@ -628,21 +628,23 @@ async def run_cypher_call(call, state, role_id: str | None) -> tuple[list[str], 
     return cols, shaped
 
 
-async def invoke_tracked_function(name: str, args: dict, state, role_id: str | None) -> list[dict]:
+async def invoke_tracked_function(
+    name: str, args: dict, state, role_id: str | None, *, capped: bool = True
+) -> list[dict]:
     """The one path every surface routes through to invoke a registered function.
 
     Every surface (GraphQL, SQL, pgwire, Cypher, Bolt, gRPC, MCP, REST): the one command
     admission (:func:`admit_command`), approval where declared, the call recorded, then dispatch
     by implementation kind (REQ-885) with a mandatory invocation trace (REQ-886); the after-write
     step when it declares ``writes_table``; the returned rows as the role may see them. ``args``
-    is an ordered dict of argument values.
+    is an ordered dict of argument values. ``capped``: as :func:`govern_action_rows` reads it.
     """
-    rows, _enforcement = await invoke_command(name, args, state, role_id)
+    rows, _enforcement = await invoke_command(name, args, state, role_id, capped=capped)
     return rows
 
 
 async def invoke_command(
-    name: str, args: dict, state, role_id: str | None
+    name: str, args: dict, state, role_id: str | None, *, capped: bool = True
 ) -> tuple[list[dict], ActionEnforcement | None]:
     """:func:`invoke_tracked_function`, also answering what governance applied to the rows
     (``None`` when the command declares no column contract). The admin test call reports it."""
@@ -653,7 +655,7 @@ async def invoke_command(
         if fn.get("impl_kind") == "statement":
             async with metered(name, state):  # REQ-2478
                 rows = await _run_recorded(fn, args, state, role_id)  # REQ-2001
-            return await _answered(rows, fn, role_id, state)
+            return await _answered(rows, fn, role_id, state, capped=capped)
         async with metered(name, state):  # REQ-2478
             with _recorded_call(name, args, state, role_id):
                 rows = await dispatch_function(fn, args, state, role_id)
@@ -661,14 +663,16 @@ async def invoke_command(
         # did what follows a write to its table (REQ-2001).
         if fn.get("writes_table") and fn.get("impl_kind") != "statement":
             await _table_was_written(fn, state)
-        return await _answered(rows, fn, role_id, state)
+        return await _answered(rows, fn, role_id, state, capped=capped)
     # A webhook is a governed command too (REQ-872): every surface routes here, so a webhook is
     # invocable beyond GraphQL. Kept a distinct path because a webhook is a scalar-argument HTTP
     # POST — the function dispatcher rejects scalar-only external calls (they can't batch).
     webhook = (getattr(state, "tracked_webhooks", None) or {}).get(name)
     if webhook is not None:
         async with metered(name, state):  # REQ-2478
-            return await _invoke_webhook(name, _with_defaults(webhook, args), state, role_id)
+            return await _invoke_webhook(
+                name, _with_defaults(webhook, args), state, role_id, capped=capped
+            )
     reason = state.undefined_commands.get(name)
     if reason is not None:
         # REQ-1942: a command of a source bound to a synthetic store is not defined in a Test (synthetic)
@@ -721,7 +725,7 @@ async def answered_rows(rows: list[dict], fn: dict, role_id: str, state) -> list
 
 
 async def _answered(
-    rows: list[dict], fn: dict, role_id: str, state
+    rows: list[dict], fn: dict, role_id: str, state, *, capped: bool = True
 ) -> tuple[list[dict], ActionEnforcement | None]:
     """What a call answers: a VOID command (REQ-2001), having run, an empty result with no
     columns, whatever its implementation gave back; any other, its rows as the role may see them."""
@@ -729,7 +733,7 @@ async def _answered(
 
     if is_void(fn):
         return [], None
-    return await govern_action_rows(rows, fn, role_id, state)
+    return await govern_action_rows(rows, fn, role_id, state, capped=capped)
 
 
 def _with_defaults(command: dict, args: dict) -> dict:
@@ -756,18 +760,20 @@ def _webhook_body(wh: dict, args: dict) -> dict:
     return dict(args)
 
 
-async def invoke_tracked_webhook(name: str, args: dict, state, role_id: str | None) -> list[dict]:
+async def invoke_tracked_webhook(
+    name: str, args: dict, state, role_id: str | None, *, capped: bool = True
+) -> list[dict]:
     """Invoke a registered webhook (a governed HTTP-POST mutation) — the one shared webhook path.
 
     The same admission and record as a function, then POSTs the argument body to the webhook's
     URL and normalizes the response to a list of row dicts; the rows as the role may see them.
     """
-    rows, _enforcement = await _invoke_webhook(name, args, state, role_id)
+    rows, _enforcement = await _invoke_webhook(name, args, state, role_id, capped=capped)
     return rows
 
 
 async def _invoke_webhook(
-    name: str, args: dict, state, role_id: str | None
+    name: str, args: dict, state, role_id: str | None, *, capped: bool = True
 ) -> tuple[list[dict], ActionEnforcement | None]:
     wh = (getattr(state, "tracked_webhooks", None) or {}).get(name)
     if not wh:
@@ -788,7 +794,7 @@ async def _invoke_webhook(
             resp = await client.request(wh["method"].upper(), url, json=_webhook_body(wh, args))
     body = resp.json()
     rows = body if isinstance(body, list) else [body]
-    return await govern_action_rows(rows, wh, role_id, state)
+    return await govern_action_rows(rows, wh, role_id, state, capped=capped)
 
 
 async def _table_was_written(fn: dict, state) -> None:

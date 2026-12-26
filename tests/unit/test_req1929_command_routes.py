@@ -157,7 +157,7 @@ def api(monkeypatch):
     calls: list[tuple[str, dict, str]] = []
     answer = list(_ROWS)
 
-    async def _invoke(name, args, _state, role_id):
+    async def _invoke(name, args, _state, role_id, *, capped=True):
         calls.append((name, dict(args), role_id))
         return [dict(r) for r in answer]
 

@@ -80,7 +80,7 @@ class _Server:
         patch.setattr(code_source, "_prepared", self.prepared)
         patch.setattr(code_source, "context_for", _context)
         patch.setattr(codehost_connectors, "_DEV", self.dev)
-        patch.setattr(discovered, "_TEMPLATE", self.generator)
+        patch.setattr(discovered, "write_code", self.generator)
 
     async def apply(self) -> None:
         """A config apply: the code written here, its hash recorded in the control plane."""
@@ -148,11 +148,16 @@ class _Plane:
         self.source_type, self.path = source_type, path
         self.declared: dict = {}
         self.recorded = ""
-        self.newer = discovered._TEMPLATE
-        self.older = tmp / "older_generator.py"
-        self.older.write_text(
-            self.newer.read_text() + "\n# one line the newer one does not write\n"
-        )
+        self.newer = discovered.write_code
+        newer = self.newer
+
+        def older(code_dir, config):
+            """The older version's generator: one file the newer one does not write."""
+            written = newer(code_dir, config)
+            (code_dir / "older.txt").write_text("written by the older version\n")
+            return written
+
+        self.older = older
 
     @property
     def hash(self) -> str:
@@ -246,7 +251,7 @@ async def test_a_changed_file_is_replaced_by_the_recorded_code_and_never_run(pla
     plane = planes("graphql_remote", remote.url)
     a = _Server(plane, "a")
     await a.apply()
-    (a.code / f"{discovered.ENTRY}.py").write_text("raise SystemExit('ran')\n")
+    (a.code / discovered.CONFIG_FILE).write_text('{"changed": true}')
     (a.code / "added.py").write_text("raise SystemExit('ran')\n")
     (a.code / "added").mkdir()
     (a.code / "added" / "more.py").write_text("raise SystemExit('ran')\n")
@@ -265,8 +270,8 @@ async def test_a_changed_file_whose_code_cannot_be_generated_now_stays_refused(
     plane = planes("graphql_remote", remote.url)
     a = _Server(plane, "a")
     await a.apply()
-    entry = a.code / f"{discovered.ENTRY}.py"
-    entry.write_text("raise SystemExit('ran')\n")
+    entry = a.code / discovered.CONFIG_FILE
+    entry.write_text('{"changed": true}')
 
     async def _down(url, auth):
         raise OSError("the remote is down")
@@ -276,7 +281,7 @@ async def test_a_changed_file_whose_code_cannot_be_generated_now_stays_refused(
         with caplog.at_level(logging.WARNING):
             assert not await a.build()
     assert "the remote is down" in caplog.text and plane.hash in caplog.text
-    assert entry.read_text() == "raise SystemExit('ran')\n"
+    assert entry.read_text() == '{"changed": true}'
     assert await a.build()  # the next build, the remote answering
 
 

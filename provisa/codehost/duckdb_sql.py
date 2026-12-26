@@ -49,11 +49,15 @@ def _engine_errors() -> dict[str, type[Exception]]:
     does not load it; one that streams DuckDB's answers has it loaded already."""
     import duckdb
 
-    return {
+    errors: dict[str, type[Exception]] = {
         name.removesuffix("Exception").lower(): cls
         for name, cls in vars(duckdb).items()
         if name.endswith("Exception") and isinstance(cls, type) and issubclass(cls, duckdb.Error)
     }
+    # DuckDB names a transaction's error "TransactionContext Error" and raises it as a
+    # TransactionException (a database name already used by another database in the transaction).
+    errors["transactioncontext"] = duckdb.TransactionException
+    return errors
 
 
 def engine_error(error: OSError) -> Exception:
