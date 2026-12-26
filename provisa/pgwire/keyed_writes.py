@@ -426,7 +426,12 @@ def _split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
     or rules read another source's table has its keys read as a federated read). ``tree`` is not
     changed."""
     from provisa.compiler.cte_utils import ctes_read, lead_with
-    from provisa.compiler.write_admission import WriteFormNotSupported, _target, the_write
+    from provisa.compiler.write_admission import (
+        WriteFormNotSupported,
+        _target,
+        refuse_row_bounds,
+        the_write,
+    )
     from provisa.core.domain_policy import KEY_MARK
 
     found = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
@@ -437,6 +442,9 @@ def _split(tree: exp.Expr, key: list[str] | None = None) -> TwoStepWrite:
         lead_with(write, ctes_read(found, tree.args["with_"]))
     led = write.args.get("with_")
     write.set("with_", None)
+    if isinstance(write, (exp.Update, exp.Delete)):
+        # A rule of the grant reads another source: written by key, a LIMIT would bound each step.
+        refuse_row_bounds(write, frozenset())
     keyed = f"{KEY_MARK}k"
     if isinstance(write, (exp.Update, exp.Delete)) and _reads(write, keyed):
         return _keyed(write, led, keyed)

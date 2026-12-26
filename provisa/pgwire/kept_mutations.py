@@ -86,6 +86,17 @@ def _reads(tree: Any, columns: list[str], key: list[str]) -> _Read:
     gives)."""
     from provisa.core.env_changes import DELETE, TRUNCATE, UPSERT
 
+    if tree.args.get("from_") or tree.args.get("using"):
+        raise PermissionError(
+            f"{tree.key.upper()} ... {'USING' if tree.args.get('using') else 'FROM'} is not kept in "
+            "an environment's change log; name the rows it writes in a query in its WHERE"
+        )
+    for part, named in (("order", "ORDER BY"), ("limit", "LIMIT")):
+        if tree.args.get(part):
+            raise PermissionError(
+                f"{tree.key.upper()} ... {named} is not kept in an environment's change log; name "
+                "the rows it writes in a query in its WHERE"
+            )
     if isinstance(tree, exp.TruncateTable):
         return None, TRUNCATE, []  # one marker: nothing to read
     if isinstance(tree, exp.Insert):

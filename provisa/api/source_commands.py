@@ -378,6 +378,16 @@ async def update_source(args: dict, state: Any, role: str) -> list[dict]:
     return _answered(result, source_id, d.name, "updated")
 
 
+async def save_mapping(info: Any, row: dict, mapping: dict) -> list[dict]:
+    """The admin ``updateSource`` of the stored source ``row`` with ``mapping`` as its mapping and
+    everything else as stored, as the caller ``info`` carries; a refusal is refused by name."""
+    from provisa.api.admin.schema_mutation import Mutation
+
+    values = {**_stored_values(row), "mapping_json": mapping}
+    result = await Mutation().update_source(info, _input(values))  # pyright: ignore[reportCallIssue]
+    return _answered(result, row["id"], row["type"], "updated")
+
+
 async def remove_source(args: dict, state: Any, role: str) -> list[dict]:
     """The built-in ``provisa.remove_source(source_id)``: the admin ``deleteSource``, as the
     caller; a source others depend on is refused as the page refuses it."""
