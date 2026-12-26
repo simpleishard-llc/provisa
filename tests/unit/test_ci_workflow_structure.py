@@ -279,15 +279,22 @@ def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_buil
         for s in extensions["jobs"]["wheel"]["steps"]
         if s.get("uses", "").startswith("actions/upload-artifact")
     ]
-    # REQ-1989 (amended 2026-12-08): the wheels, and their recorded SHA-256 beside them.
-    assert uploads == ["provisa-duckdb-ext-wheels-sha256", "provisa-duckdb-ext-wheels"]
+    # REQ-1989 (amended 2026-12-08): the wheels, and their recorded SHA-256 beside them; and the
+    # reports, which a release publishing its dry run attaches from it.
+    assert uploads == [
+        "provisa-duckdb-ext-sbom",
+        "provisa-duckdb-ext-wheels-sha256",
+        "provisa-duckdb-ext-wheels",
+    ]
 
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "release-prebuilt.yml").read_text())[
         "jobs"
     ]
     leg = jobs["duckdb-extensions"]
     assert leg["uses"] == "./.github/workflows/build-duckdb-extensions.yml"
-    assert leg["with"] == {"publish": False}  # "Release: cut" dispatches the attaching run
+    # Attaches only on a release that builds on its tag; one publishing its dry run attaches that
+    # run's files (attach-from-run, attach-extensions), and no extension build runs on the tag.
+    assert leg["with"] == {"publish": "${{ inputs.publish }}"}
     for job in ("pull-images-core", "pull-images-core-amd64"):
         body = jobs[job]
         assert "duckdb-extensions" in body["needs"], job
@@ -1084,6 +1091,10 @@ _RELEASE_ATTACH = "attach-from-run"
 #: What the packages leg does only on a release, for a dry run's packages: the reports and source
 #: distributions on the draft and the JDBC driver's attestation (test_release_integrity.py).
 _RELEASE_RECORDS = "attach-records"
+#: REQ-1989: the extension packages' files the dry runs built (the prebuilt leg's DuckDB extensions,
+#: build-pg-extensions.yml's dry run), on the draft before attach-from-run checks it
+#: (test_release_extensions_from_dry_run.py).
+_RELEASE_EXTENSIONS = "attach-extensions"
 #: Every orchestrator job that is not a leg.
 _RELEASE_OWN = (
     *_RELEASE_PYPI,
@@ -1094,6 +1105,7 @@ _RELEASE_OWN = (
     _RELEASE_LEG_INPUTS,
     _RELEASE_ATTACH,
     _RELEASE_RECORDS,
+    _RELEASE_EXTENSIONS,
 )
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
@@ -1340,6 +1352,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     jobs.pop(_RELEASE_LEG_INPUTS)
     jobs.pop(_RELEASE_ATTACH)
     jobs.pop(_RELEASE_RECORDS)
+    jobs.pop(_RELEASE_EXTENSIONS)
     assert full_set["if"] == (
         _RELEASE_PUBLISH.removesuffix(" }}")
         + f" && needs.{_RELEASE_VERSION_CHECK}.outputs.partial != 'true' }}}}"
@@ -1421,7 +1434,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
         | gates
         | set(pypi)
         | set(_RELEASE_IMAGE_PUSHES)
-        | {_RELEASE_SOURCE, _RELEASE_ATTACH, _RELEASE_RECORDS}
+        | {_RELEASE_SOURCE, _RELEASE_EXTENSIONS, _RELEASE_ATTACH, _RELEASE_RECORDS}
     )
     # The undraft and the leg's image pushes: never on a release whose full set is not green.
     assert jobs["publish"]["if"] == (
@@ -1470,6 +1483,8 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
         **{leg: f"${{{{ steps.source.outputs.{leg} }}}}" for leg in _RELEASE_ATTACHED_LEGS},
         # Whether those packages come from a dry run, which attached and signed nothing.
         "packages_dry_run": "${{ steps.source.outputs.packages_dry_run }}",
+        # build-pg-extensions.yml's run, whose files attach-extensions puts on the draft.
+        "pg_ext": "${{ steps.source.outputs.pg_ext }}",
     }
     assert "packaging/spacy-model/repack.py" in runs
     assert "stage_local_registries.py record" in runs
@@ -1810,14 +1825,17 @@ def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anyt
     workflow = yaml.safe_load(_RELEASE.read_text())
     jobs = workflow["jobs"]
     caller = jobs[_RELEASE_ATTACH]
+    # After the extension packages' files are on the draft (attach-extensions), which its check
+    # counts (REQ-1989: a bumped pg-ext version never goes out with the previous release's wheels).
     assert caller["if"] == (
         _RELEASE_PUBLISH_JOB
         + " && inputs.publish_from_run != ''"
         + _RELEASE_GATE_GREEN
         + _RELEASE_SOURCE_GREEN
+        + f" && needs.{_RELEASE_EXTENSIONS}.result == 'success'"
         + " }}"
     )
-    assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE}
+    assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE, _RELEASE_EXTENSIONS}
     assert caller["permissions"] == {"contents": "write", "actions": "read", "packages": "write"}
     assert caller["secrets"] == {"GHCR": "${{ secrets.GHCR }}"}
     assert caller["uses"] == "./.github/workflows/release-attach-from-run.yml"
@@ -2138,7 +2156,8 @@ def test_the_attach_step_fails_when_no_published_release_holds_the_missing_file(
         "linux linux-dist\n",
     )
     assert result.returncode != 0
-    assert "lacks provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl" in result.stdout
+    # Named at the tag's pg-ext version, the only one it takes (REQ-1989).
+    assert "lacks provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl" in result.stdout
     assert "release download" not in (tmp_path / "log").read_text()
 
 

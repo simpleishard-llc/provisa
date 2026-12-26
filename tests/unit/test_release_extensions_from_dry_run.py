@@ -303,7 +303,7 @@ def test_the_pg_ext_release_builds_nothing_and_publishes_its_dry_runs_wheels():
     check = jobs["from-run"]
     assert check["if"] == "inputs.publish_from_run != ''"
     [judge] = [s for s in _steps(check) if "publish_from_run.py pg-ext" in str(s.get("run"))]
-    assert " ".join(judge["run"].split()).endswith(
+    assert " ".join(judge["run"].replace("\\\n", " ").split()).endswith(
         'python3 scripts/ci/publish_from_run.py pg-ext --run "$FROM_RUN" --version "$GITHUB_REF_NAME"'
         ' --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"'
     )
