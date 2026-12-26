@@ -32,7 +32,7 @@ from typing import Any
 import pytest
 import yaml
 from pydantic import ValidationError
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, update
 
 import provisa.api.app as appmod
 from provisa.api.admin import agents_admin, environments_router, schema_mutation
@@ -574,6 +574,11 @@ async def test_a_deploy_that_removes_one_takes_it_out_of_peoples_lists(control_p
         await entitlement_store.set_list(
             conn, "ada", "seller", "agents", listed, set_by="ops", reason="r"
         )
+        await conn.execute_core(
+            update(roles)
+            .where(roles.c.id == "seller")
+            .values(default_entitlements={"agents": listed, "domains": ["sales"]})
+        )
     right = agents_admin.agent_change_right(_request("sales_steward"))
     for tree, kept in ((held, tuple(listed)), (absent, ("sales.other",)), (held, ("sales.other",))):
         await deploy_tree(
@@ -581,6 +586,10 @@ async def test_a_deploy_that_removes_one_takes_it_out_of_peoples_lists(control_p
         )
         async with target.acquire() as conn:
             assert await entitlement_store.held_list(conn, "ada", "seller", "agents") == kept
+            given = await conn.execute_core(
+                select(roles.c.default_entitlements).where(roles.c.id == "seller")
+            )
+            assert given.scalar_one() == {"agents": list(kept), "domains": ["sales"]}
 
 
 async def _load_model(store, monkeypatch, **changed: Any) -> dict[str, dict[str, Any]]:
