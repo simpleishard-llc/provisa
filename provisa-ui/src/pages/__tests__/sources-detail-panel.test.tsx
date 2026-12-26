@@ -257,8 +257,9 @@ describe("a source's detail is a panel at the right of the list", () => {
     await userEvent.click(await screen.findByTestId("sources-row-events"));
     const head = within(panel()!);
     expect(head.getByTestId("source-detail-edit")).toBeInTheDocument();
-    expect(head.queryByRole("button", { name: "Discover" })).toBeNull();
-    expect(head.queryByRole("button", { name: "Map table" })).toBeNull();
+    // A Kafka source had Discover beside Edit; a Redis or Prometheus one also Map table.
+    expect(screen.queryByTestId("sources-discover-events")).toBeNull();
+    expect(screen.queryByTestId("sources-map-table-events")).toBeNull();
   });
 
   it("does not close on Escape while a source is being edited", async () => {
