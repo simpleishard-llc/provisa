@@ -27,7 +27,7 @@ the engine serving the bound org and what each engine reads live or from a repli
 the engine settings, which are the platform's (``/admin/federation-engine``).
 """
 
-# Requirements: REQ-1907, REQ-1148, REQ-2000
+# Requirements: REQ-1907, REQ-1148, REQ-2000, REQ-2492
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
@@ -62,6 +62,7 @@ async def source_reach(request: Request) -> dict:
                 "dev_live_source_types": e["dev_live_source_types"],
                 "identity_gated_source_types": e["identity_gated_source_types"],
                 "reachable_source_types": e["reachable_source_types"],
+                "source_type_reach": e["source_type_reach"],
                 "unavailable": e["unavailable"],
             }
             for e in engine_registry()
@@ -71,8 +72,16 @@ async def source_reach(request: Request) -> dict:
 
 @router.get("/{kind}")
 async def source_kind(request: Request, kind: str) -> dict:
+    """What the source form asks of a kind, ``reach`` and ``push_cadence`` included (REQ-2492):
+    its reach label on the bound engine (absent when the engine does not reach it) and the
+    setting shown as a pushed kind's cadence in place of freshness."""
     require_capability_request(request, "source_registration")
+    from provisa.api.app import state
+    from provisa.federation.engine import push_cadence, source_type_reach
+
     return {
+        "reach": source_type_reach(state.federation_engine.selected_key).get(kind),
+        "push_cadence": push_cadence(kind),
         "cache_ttl_required": source_states_the_clock(kind),
         "sentinel_path": sentinel_probe.applies_to(kind),
         "tables_land": kind_lands(kind),

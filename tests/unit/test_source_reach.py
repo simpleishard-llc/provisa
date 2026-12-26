@@ -13,7 +13,7 @@ org (REQ-947). It reads that reach from what opens Sources -- the right to regis
 never from the platform's engine settings, which only a platform administrator reads: a sandbox
 visitor or an org administrator was refused those, and the page showed the refusal."""
 
-# Requirements: REQ-947
+# Requirements: REQ-947, REQ-2492
 
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ async def test_a_role_that_registers_sources_reads_the_reach_of_its_orgs_engine(
         "dev_live_source_types",
         "identity_gated_source_types",
         "reachable_source_types",
+        "source_type_reach",  # REQ-2492
         "unavailable",
     }
     assert duckdb["unavailable"] is None

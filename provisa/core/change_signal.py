@@ -44,6 +44,13 @@ DEFAULT_SIGNAL = "ttl"
 # narrower "runs a background listener" set -- kafka/websocket, not ingest -- is derived from it).
 PUSH_SOURCE_TYPES = frozenset({"ingest", "websocket", "kafka"})
 
+# REQ-2492: the types whose own loader writes each new batch on from where the last one stopped
+# (a feed's watermark, a log file's byte offset, REQ-1996), through the build that lands them on
+# their Cache TTL. They are labelled PUSH like the types above, but they are not in
+# PUSH_SOURCE_TYPES: no listener feeds them, their signal is ttl, and their build is what writes
+# them. Only the label reads this set; how they land is unchanged.
+LANDED_PUSH_SOURCE_TYPES = frozenset({"rss", "logs"})
+
 
 # The source types whose own change feed Provisa receives for the ``native`` signal: the push
 # types (their listener or inbound endpoint) and the change-feed sources (REQ-1861: MongoDB change
