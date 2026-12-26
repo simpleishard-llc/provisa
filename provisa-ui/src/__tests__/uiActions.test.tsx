@@ -25,7 +25,8 @@ function SourceForm({ onSave, onCancel }: { onSave: (v: string) => void; onCance
   const [id, setId] = useState("");
   const [type, setType] = useState<string | null>(null);
   return (
-    <div>
+    // A form: a choice in it is made by its Save, which asks (REQ-2471 review 3).
+    <div className="form-layout">
       <TextInput
         label="Source ID"
         required

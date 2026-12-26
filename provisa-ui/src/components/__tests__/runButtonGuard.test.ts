@@ -199,7 +199,7 @@ describe("the change rule follows hooks, requests of a component's own and hande
     expect([...of.get("useSave")!]).toEqual(["save"]);
     expect([...of.get("useRun")!]).toEqual(["*"]);
     expect([...of.get("useBoth")!].sort()).toEqual(["also", "toggle"]);
-    expect(of.get("useRead")!.size).toBe(0);
+    expect(of.has("useRead")).toBe(false);
   });
 
   it("a button that presses a hook's function that sends a change", () => {
@@ -235,7 +235,7 @@ describe("the change rule follows hooks, requests of a component's own and hande
   it("a control whose change sends one, unless it is marked", () => {
     expect(
       lines(`${imports}const { toggle } = useToggle();\nconst x = <Switch onChange={toggle} />;`),
-    ).toEqual([2]);
+    ).toEqual([3]);
     expect(
       lines(
         `${imports}const { toggle } = useToggle();\nconst x = <Select data-changes="true" onChange={toggle} />;`,

@@ -286,8 +286,14 @@ function hooksOf(
 
 /** Adds to `scope` what `root` binds from a call of a hook of `hooks` that sends a change:
  * `const { save } = useX()`, `const [save] = useMutation(Q)`, `const x = useX()` (then `x.save`). */
-function bindHooks(root: ts.Node, hooks: ReadonlyMap<string, HookSends>, scope: Sends): void {
+function bindHooks(
+  root: ts.Node,
+  hooks: ReadonlyMap<string, HookSends>,
+  scope: Sends,
+  skip: (n: ts.Node) => boolean = () => false,
+): void {
   const visit = (n: ts.Node): void => {
+    if (skip(n)) return;
     if (ts.isVariableDeclaration(n) && n.initializer !== undefined) {
       const call = unwrapped(n.initializer);
       const gives = ts.isCallExpression(call) ? hooks.get(call.expression.getText()) : undefined;
@@ -408,6 +414,8 @@ function scopesOf(
     return undefined;
   };
   const top: Sends = { names: new Set(imported), members: new Map() };
+  // What the file binds at its top, outside every function of it.
+  bindHooks(sf, callable, top, (n) => owners.has(n));
   // A component is drawn, never called: only the file's other functions send by being called.
   grow(top, new Map([...tops].filter(([name]) => !/^[A-Z]/.test(name))));
   const inner = localFunctions(sf);

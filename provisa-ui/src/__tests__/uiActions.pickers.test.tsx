@@ -27,7 +27,8 @@ import { readScreen, type Screen } from "../mcp/screenState";
 import { parseUiActions, runUiActions } from "../mcp/uiActions";
 import { resetDataAddresses } from "../lib/dataAddress";
 
-const pace = () => ({ confirm: vi.fn(), paceMs: 0, waitMs: 1000 });
+// A choice outside a form asks first (REQ-2471 review 3); the person says yes.
+const pace = () => ({ confirm: vi.fn(async () => true), paceMs: 0, waitMs: 1000 });
 
 function EntityRules() {
   const [rules, setRules] = useState<Record<string, string[]>>({});

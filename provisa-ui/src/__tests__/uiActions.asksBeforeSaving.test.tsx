@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Kenneth Stott
+// Canary: c665e9d6-4fcf-43b4-9db7-a4e2d9bd0e43
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
@@ -11,6 +12,7 @@
 // form Polly asks first unless the control says it changes nothing; inside one, whose Save asks,
 // only a control that says it saves itself asks.
 
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { Checkbox, Switch } from "@mantine/core";
 import { Select } from "../components/Select";
@@ -21,12 +23,16 @@ const choose: UiAction = { do: "choose", target: { testId: "kind" }, option: "Da
 const pace = (answer: boolean) => ({ confirm: vi.fn(async () => answer), paceMs: 0, waitMs: 500 });
 
 function Picker({ changes, onChange }: { changes?: "true" | "false"; onChange: () => void }) {
+  const [value, setValue] = useState<string | null>(null);
   return (
     <Select
       label="Kind"
       data={["Daily", "Weekly"]}
-      value={null}
-      onChange={onChange}
+      value={value}
+      onChange={(v) => {
+        setValue(v);
+        onChange();
+      }}
       data-testid="kind"
       {...(changes ? { "data-changes": changes } : {})}
     />
