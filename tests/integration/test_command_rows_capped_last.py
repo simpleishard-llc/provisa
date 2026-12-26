@@ -279,17 +279,17 @@ def _graphql(boot, query: str) -> list[dict]:
 
 
 def test_graphql_orders_every_row_and_answers_within_the_cap(server):
-    top = _graphql(server, '{ s__ranked(order_by: "id desc", limit: 2) { id } }')
-    assert top == [{"id": 8}, {"id": 7}]
-    assert [r["id"] for r in _graphql(server, '{ s__ranked(order_by: "id desc") { id } }')] == [
+    top = _graphql(server, '{ s__ranked(order_by: "id desc", limit: 2) }')
+    assert [r["id"] for r in top] == [8, 7]
+    assert [r["id"] for r in _graphql(server, '{ s__ranked(order_by: "id desc") }')] == [
         8,
         7,
         6,
         5,
         4,
     ]
-    assert len(_graphql(server, "{ s__ranked(limit: 100) { id } }")) == _CAP
-    assert _graphql(server, "{ s__ranked(offset: 5) { id } }") == []
+    assert len(_graphql(server, "{ s__ranked(limit: 100) }")) == _CAP
+    assert _graphql(server, "{ s__ranked(offset: 5) }") == []
 
 
 _CYPHER_RANKED_TOP = "CALL ranked() YIELD id RETURN id ORDER BY id DESC LIMIT 2"
