@@ -13,7 +13,8 @@ Rules:
   V005 – Masked columns must not appear in WHERE or HAVING clauses (prevents plaintext inference).
   V006 – Every relation must be a registered table (or a CTE, or a pure row generator), for every
           role including domain_access ["*"]: a table function or unregistered name reaches the
-          engine's internals or its host filesystem, not governed data.
+          engine's internals or its host filesystem, not governed data. Nor does a statement the
+          role wrote name a registered table's row type, which tells its columns (row_types).
   V007 – No call of a function that reads or acts on its server outside the governed tables, or
           of one of the product's own (transpiler.server_functions).
   V008 – No name of Provisa's own (``_provisa_...``) for a table, a column, a CTE or an output.
@@ -64,6 +65,7 @@ from provisa.compiler.params import IMPLIED_VALUE
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.name_binding import NameNotBound, bind_written_columns
 from provisa.compiler.relation_columns import RECORD_FUNCTION_COLUMNS, model_columns
+from provisa.compiler.row_types import row_types_named
 from provisa.compiler.sql_rewrite import context_derived
 from provisa.compiler.sql_types import key_list
 from provisa.core.domain_policy import reserved_name_message
@@ -560,6 +562,7 @@ def _violations(
     violations: list[ValidationViolation] = []
     violations += _check_registered_relations(tree, gov_ctx, ctx, table_functions, view_commands)
     violations += _check_unreadable_shapes(tree, gov_ctx)
+    violations += _check_row_types(tree, gov_ctx, ctx)
 
     tables = table_indexes(ctx)
     domain_access: list[str] = role["domain_access"]
@@ -642,9 +645,15 @@ def _postgres_own(tbl: exp.Table) -> bool:
 
 
 def _client_call(target: exp.Expr, table_functions: Collection[str]) -> bool:
-    """Whether the call ``target`` is, by its name, one of ``table_functions``."""
+    """Whether the call ``target`` is, by its name, one of ``table_functions``. PostgreSQL's own
+    is matched as PostgreSQL reads the name: quoted, exactly, so ``"JSONB_EACH"`` is another
+    function."""
     if isinstance(target, exp.Anonymous):
-        return target.name.lower() in table_functions
+        name = target.name.lower()
+        quoted = isinstance(target.this, exp.Identifier) and target.this.quoted
+        if quoted and target.name != name and name in _postgres_functions():
+            return False
+        return name in table_functions
     written = _TYPED_TABLE_FUNCTIONS.get(type(target))
     return written is not None and written in table_functions
 
@@ -929,6 +938,24 @@ def _check_registered_relations(  # REQ-001, REQ-266
                 ValidationViolation("V006", f"Relation {ref!r} is not a registered table")
             )
     return violations
+
+
+def _check_row_types(  # REQ-039
+    tree: exp.Expr, gov_ctx: GovernanceContext, ctx: CompilationContext
+) -> list[ValidationViolation]:
+    """V006 for each registered table's row type a role's own statement names
+    (:func:`~provisa.compiler.row_types.row_types_named`). A statement a surface built casts to
+    its columns' own types, and a view's body is its administrator's: neither is the role's."""
+    if not gov_ctx.role_wrote:
+        return []
+    return [
+        ValidationViolation(
+            "V006",
+            f"{node.sql(dialect='postgres')} is not served: a table's row type names its columns",
+        )
+        for node in row_types_named(tree, ctx)
+        if not _in_view_body(node)
+    ]
 
 
 def _check_unreadable_shapes(  # REQ-039

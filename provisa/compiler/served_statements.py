@@ -56,6 +56,24 @@ def _is_statement(node: exp.Pivot) -> bool:
     return node.arg_key != "pivots"
 
 
+def _is_table_command(node: exp.Expr) -> bool:
+    """Whether ``node`` is PostgreSQL's ``TABLE t``, every column of ``t``, where a query stands:
+    in parentheses the parser reads it as a relation named TABLE under the alias ``t`` (TABLE is
+    reserved, so a table of that name is written quoted), and after INSERT as the table whose rows
+    are inserted."""
+    if isinstance(node, exp.Insert):
+        return node.args.get("source") is not None
+    if not (isinstance(node, exp.Table) and isinstance(node.parent, exp.Subquery)):
+        return False
+    named = node.this
+    return (
+        isinstance(named, exp.Identifier)
+        and not named.quoted
+        and not node.db
+        and named.name.upper() == "TABLE"
+    )
+
+
 class StatementNotServed(NotAvailableHere):
     """A statement that is neither a query nor a data write, or that holds one which is not."""
 
@@ -81,6 +99,8 @@ def refuse_unserved(tree: Any) -> None:
             if not isinstance(node.this, _SERVED):
                 raise StatementNotServed
         elif isinstance(node, exp.Into) or (isinstance(node, exp.Pivot) and _is_statement(node)):
+            raise StatementNotServed
+        elif _is_table_command(node):
             raise StatementNotServed
         elif isinstance(node, _IN_A_QUERYS_PLACE) and not isinstance(node, _SERVED):
             raise StatementNotServed
