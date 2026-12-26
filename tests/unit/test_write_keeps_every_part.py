@@ -237,4 +237,4 @@ def test_a_truncate_of_only_the_table_named_is_sent_as_one(fronts):  # noqa: F81
 
     tree = sqlglot.parse_one(f"TRUNCATE ONLY {_T}", read="postgres")
     sent = normalized_tables(tree, fronts.state.contexts["whole"])
-    assert sent.sql(dialect="postgres") == 'TRUNCATE TABLE ONLY "public"."people"'
+    assert sent.sql(dialect="postgres") == 'TRUNCATE TABLE ONLY "shop"."public"."people"'

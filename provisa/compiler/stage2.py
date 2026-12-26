@@ -3509,7 +3509,7 @@ def _plain_write(write: exp.Expr, role_where: exp.Where | None) -> bool:  # pyri
     FROM or USING, no WITH and no subquery. Then every column it names is the target's, decided
     here, and the write is governed as written; otherwise its expressions are read in a leading
     CTE over the governed relation (:func:`_keyed_write`)."""
-    if write.args.get("from_") or write.args.get("using") or write.args.get("joins"):
+    if write.args.get("from_") or write.args.get("using"):
         return False
     if write.args.get("with_") is not None:
         return False
@@ -3633,8 +3633,6 @@ def _keyed_write(
     items.extend(write.args.get("using") or [])
     for item in items:
         body = body.join(item.copy(), join_type="CROSS")
-    for join in write.args.get("joins") or []:
-        body.append("joins", join.copy())
     if role_where is not None:
         body = body.where(role_where.this.copy())
     if brought:
@@ -3643,7 +3641,6 @@ def _keyed_write(
     ref = exp.Table(this=exp.to_identifier(name, quoted=True))
     if isinstance(write, exp.Update):
         write.set("from_", exp.From(this=ref))
-        write.set("joins", None)
     else:
         write.set("using", [ref])
     cte = exp.CTE(this=body, alias=_table_alias(name))
@@ -3993,7 +3990,6 @@ class _WriteReads:  # REQ-039
             from_ = self.write.args.get("from_")
             held = [from_.this] if from_ is not None else []
             held += self.write.args.get("using") or []
-            held += [j.this for j in self.write.args.get("joins") or []]
         return [i for item in held for i in _items_given(item) if shown_to(i, self.write)]
 
     @cached_property
@@ -4697,7 +4693,7 @@ def govern(
     from provisa.compiler.name_binding import bind_written_columns
     from provisa.compiler.relation_columns import model_columns
     from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT
-    from provisa.compiler.write_admission import the_write
+    from provisa.compiler.write_admission import refuse_uncarried, the_write
     from provisa.core.session_terms import expand_list_settings
 
     flatten_leftmost_join_groups(tree)
@@ -4710,6 +4706,7 @@ def govern(
     writes = write is not None
     gov_ctx.admitted_write = None
     if write is not None:
+        refuse_uncarried(write)
         if isinstance(write, exp.Merge):
             _conditions_of_whens(write)
         bind_written_columns(tree, model_columns(gov_ctx))

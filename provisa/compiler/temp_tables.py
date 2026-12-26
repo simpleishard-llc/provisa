@@ -45,6 +45,7 @@ from provisa.compiler.definitions import (
     _OPENS_TEMPORARY_TABLE_RE,
     NotAvailableHere,
 )
+from provisa.compiler.write_admission import refuse_uncarried
 from provisa.core.domain_policy import refuse_reserved_name
 
 
@@ -297,9 +298,10 @@ def action_of(sql: str) -> Action | None:
         if not isinstance(target, exp.Table) or target.db or target.name not in held:
             return None
         name = target.name
-        if tree.args.get("returning") is not None or tree.args.get("from") is not None:
+        refuse_uncarried(tree)
+        if any(tree.args.get(part) for part in ("returning", "from_", "using")):
             raise NotAvailableHere(
-                f"{tree.key.upper()} of temporary table {name}: no FROM and no RETURNING"
+                f"{tree.key.upper()} of temporary table {name}: no FROM, no USING and no RETURNING"
             )
         assert session is not None
         where = tree.args.get("where")
