@@ -56,6 +56,7 @@ from provisa.api.data.redirect_unwrap import router as redirect_unwrap_router
 from provisa.api.data.endpoint_dev import router as dev_router
 from provisa.api.data.text_search_stream import router as text_search_stream_router
 from provisa.api.data.endpoint_explain import router as explain_router
+from provisa.api.data.endpoint_canvas import router as canvas_router
 from provisa.api.data.endpoint_convert import router as convert_router
 from provisa.api.data.endpoint_grpc_proxy import router as grpc_proxy_router
 from provisa.api.data.sdl import router as sdl_router
@@ -6590,6 +6591,7 @@ def create_app() -> FastAPI:
     app.include_router(dev_router)
     app.include_router(text_search_stream_router)  # REQ-2282
     app.include_router(explain_router)  # REQ-2222
+    app.include_router(canvas_router)  # REQ-2429
     app.include_router(convert_router)  # REQ-2377
     app.include_router(grpc_proxy_router)
     app.include_router(sdl_router)
