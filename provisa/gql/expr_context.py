@@ -759,7 +759,10 @@ class TranslatorExprContext:
         if isinstance(held, exp.Column) and self._as_engine_map(held.name):
             value = _anon("element_at", held.copy(), exp.Literal.string(name))
             path = "$"
-            held = exp.Cast(this=value, to=exp.DataType.build("json"))
+            # Cast twice: PostgreSQL holds the map as jsonb (transpile.postgres_maps), whose key
+            # its json functions read only once it is json again.
+            once = exp.Cast(this=value, to=exp.DataType.build("json"))
+            held = exp.Cast(this=once, to=exp.DataType.build("json"))
         else:
             path = "$." + json.dumps(name)
         return exp.Paren(this=_anon("JSON_EXTRACT", held.copy(), exp.Literal.string(path)))
@@ -773,11 +776,24 @@ class TranslatorExprContext:
         inner, path = value.expressions
         if key.mark is not None:
             path = exp.Literal.string(f"{path.this}.{json.dumps(key.mark)}")
-        called = "JSON_EXTRACT" if key.type.endswith("[]") else "JSON_EXTRACT_SCALAR"
-        read = _anon(called, inner, path)
+        if key.type.endswith("[]"):
+            return self._map_key_list(_anon("JSON_EXTRACT", inner, path), key.type[:-2])
+        read = _anon("JSON_EXTRACT_SCALAR", inner, path)
         if key.type == "VARCHAR":
             return read
         return exp.Cast(this=read, to=exp.DataType.build(key.type, dialect="postgres"))
+
+    @staticmethod
+    def _map_key_list(read: exp.Expression, item_type: str) -> exp.Expression:
+        """``read``, a JSON list, as a list of ``item_type``: each item read from its text, as no
+        engine but DuckDB casts a JSON list to an array; null where a map has no such key."""
+        item = _anon("JSON_EXTRACT_SCALAR", exp.column("_item"), exp.Literal.string("$"))
+        if item_type != "VARCHAR":
+            item = exp.Cast(this=item, to=exp.DataType.build(item_type, dialect="postgres"))
+        each = exp.Lambda(this=item, expressions=[exp.to_identifier("_item")])
+        listed = _anon("transform", _anon("json_items", read.copy()), each)
+        absent = exp.Is(this=read, expression=exp.Null())
+        return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=listed)
 
     def map_key(self, expr: CypherExpr) -> MapKey | None:
         """How ``expr``, a key of a map an UNWIND or the client gives, is read; None for one read

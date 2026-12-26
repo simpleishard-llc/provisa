@@ -2425,7 +2425,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             context = self._temporal_context()
             given, value = context.given_value(uw.expression)
             if given and given_maps.holds_nothing(value):
+                # A list of nulls, or none, names no type its items are of: read as text, which
+                # every null is.
                 self._null_vars.add(uw.variable)
+                array_expr = exp.Cast(
+                    this=array_expr, to=exp.DataType.build("TEXT[]", dialect="postgres")
+                )
             maps = self._maps_listed(uw.expression)
             if maps is not None:
                 # REQ-347: rows of maps, each held by the engine as a map or, one the client gives

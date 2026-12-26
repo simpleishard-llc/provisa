@@ -143,10 +143,7 @@ def _key_of(value: object) -> MapKey | None:
         plain = all(not isinstance(v, (int, float)) or _plain(v) for v in value)
         return MapKey(f"{only}[]") if only is not None and plain else None
     if isinstance(value, Decimal):
-        exponent = value.as_tuple().exponent
-        if not isinstance(exponent, int):
-            return None
-        return MapKey(f"DECIMAL(38, {max(0, -exponent)})", f"{_MARK}decimal")
+        return None  # read as its JSON, which the answer reads back as the decimal it is
     kind = temporal.value_kind(value)
     if kind in temporal.POINTS_IN_TIME:
         return MapKey(temporal.SQL_TYPES[kind], f"{_MARK}{kind}", zone=temporal.value_zone(value))
