@@ -135,11 +135,12 @@ for (const width of [1280, 1900]) {
 
     await page.getByTestId("agent-question").fill("How did May go?");
     await page.getByTestId("agent-ask").click();
-    await expect(page.getByTestId("agent-showing")).toContainText("Sales by region, May");
+    // Its layout has an answer heading, which says what the results now show.
+    await expect(page.getByTestId("agent-answer-title")).toContainText("Sales by region, May");
     await shot("agent-results");
     await page.getByTestId("agent-question").fill("Take the returns off");
     await page.getByTestId("agent-ask").click();
-    await expect(page.getByTestId("agent-showing")).toContainText("returns taken off");
+    await expect(page.getByTestId("agent-answer-title")).toContainText("returns taken off");
     await shot("agent-changed");
     await page.getByTestId("agent-view").getByText(/^Chat/).click();
     await expect(page.getByTestId("agent-update")).toHaveCount(2);
