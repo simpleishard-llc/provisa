@@ -21,6 +21,7 @@ vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
     role: { id: "analyst" },
     selectedRoles: [{ id: "analyst" }],
+    capabilities: [],
   }),
 }));
 

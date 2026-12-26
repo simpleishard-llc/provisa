@@ -23,7 +23,11 @@ import { SourceTypePicker } from "../../SourceTypePicker";
 import { ModalLayout } from "../ModalLayout";
 
 vi.mock("../../../context/AuthContext", () => ({
-  useAuth: () => ({ role: { id: "analyst" }, selectedRoles: [{ id: "analyst" }] }),
+  useAuth: () => ({
+    role: { id: "analyst" },
+    selectedRoles: [{ id: "analyst" }],
+    capabilities: [],
+  }),
 }));
 vi.mock("../../../api/mcpChat", () => ({
   fetchMcpChatStatus: () => Promise.resolve({ configured: true, reason: "" }),

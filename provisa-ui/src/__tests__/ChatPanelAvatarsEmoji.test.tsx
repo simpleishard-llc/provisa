@@ -21,6 +21,7 @@ import { promptHistoryKey } from "../hooks/usePromptHistory";
 const auth = {
   role: { id: "analyst" },
   selectedRoles: [{ id: "analyst" }],
+  capabilities: [] as string[],
   givenName: "Ada" as string | null,
   familyName: "Lovelace" as string | null,
   displayName: "ada99" as string | null,
