@@ -241,6 +241,8 @@ class HostCommand:
     #: and so which ports its sandbox opens (provisa/codesource/sandbox.py). pgwire, the default,
     #: is what a host given no sandbox's word reads over: REQ-2226 keeps TypeScript on it.
     table_reads: TableReads = "pgwire"
+    #: REQ-2267: what the host reads on its standard input before it says it is ready; None: nothing.
+    stdin: str | None = None
 
     def argv_for(self, address: str) -> list[str]:
         return list(self.argv(address))
@@ -596,7 +598,7 @@ class Worker:
             self._command.argv_for(address),
             cwd=self._command.cwd,
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if self._command.stdin is None else subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
@@ -607,6 +609,12 @@ class Worker:
             target=self._drain_stderr, name=f"code-worker-stderr-{self.source_id}", daemon=True
         )
         self._stderr_thread.start()
+        if self._command.stdin is not None:
+            assert self._process.stdin is not None  # opened above as a pipe
+            # A host that ended before it read all of it gives no hello, which start() refuses by
+            # name with what the host said.
+            with contextlib.suppress(BrokenPipeError), self._process.stdin as given:
+                given.write(self._command.stdin)
 
     def alive(self) -> bool:
         return self._ended is None and self._process is not None and self._process.poll() is None
@@ -899,8 +907,24 @@ class Worker:
                         pass  # the worker has ended: there is no call left to stop
                 self._close(lane, call_id)
 
-    @_on_live_worker
     def rows_each(
+        self,
+        export: str,
+        calls: Sequence[tuple[Sequence[Any], Sequence[str]]],
+        **how: Any,  # batches_each's
+    ) -> Iterator[list[dict]]:
+        """:meth:`batches_each`, each batch as its rows."""
+        from contextlib import closing
+
+        from provisa.codesource.arrow_rows import rows_of
+
+        # Closed here, not by the collector: closing the batches is what cancels the call.
+        with closing(self.batches_each(export, calls, **how)) as batches:
+            for ipc in batches:
+                yield rows_of(ipc)
+
+    @_on_live_worker
+    def batches_each(
         self,
         export: str,
         calls: Sequence[tuple[Sequence[Any], Sequence[str]]],
@@ -910,12 +934,13 @@ class Worker:
         takes: Sequence[str] | None = None,
         context: dict | None = None,
         contexts: Sequence[dict] | None = None,
-    ) -> Iterator[list[dict]]:
+    ) -> Generator[bytes, None, None]:
         """A table's rows for each of ``calls`` (its arguments and their names), in order, from
-        one call to the host (REQ-2099): the host calls the function once per argument set
-        in-process, so a join that feeds a table many argument sets pays one round trip, not one
-        per set. Closing the iterator before its end cancels the call in the host."""
-        from provisa.codesource.arrow_rows import rows_of
+        one call to the host (REQ-2099), each batch as the Arrow IPC stream the host sent: the host
+        calls the function once per argument set in-process, so a join that feeds a table many
+        argument sets pays one round trip, not one per set. Closing the iterator before its end
+        cancels the call in the host."""
+        import pyarrow as pa
 
         with stage(_tracer, "codesource.call") as span:
             self._describe(span, export, "table", calls[0][0] if calls else ())
@@ -946,9 +971,10 @@ class Worker:
                         span.set_attribute("codesource.worker_cpu_ms", message.get("cpu_ms") or 0)
                         return
                     if message["op"] == "rows":
-                        batch = rows_of(message["arrow"])
-                        rows, batches = rows + len(batch), batches + 1
-                        yield batch
+                        ipc = message["arrow"]
+                        rows += pa.ipc.open_stream(pa.py_buffer(ipc)).read_all().num_rows
+                        batches += 1
+                        yield ipc
             finally:
                 span.set_attribute("codesource.rows", rows)
                 span.set_attribute("codesource.batches", batches)

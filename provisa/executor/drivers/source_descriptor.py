@@ -37,6 +37,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         direct_key_range=True,
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
+        write_row_bounds=frozenset({"limit", "order"}),
         live_strategies=frozenset({"debezium", "kafka", "poll"}),
     ),
     SourceDescriptor(
@@ -45,6 +46,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         driver="provisa.executor.drivers.mysql_rust:singlestore_rust_driver",
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
+        write_row_bounds=frozenset({"limit"}),
     ),
     SourceDescriptor(
         "mariadb",
@@ -53,6 +55,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         direct_key_range=True,
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
+        write_row_bounds=frozenset({"limit", "order"}),
         live_strategies=frozenset({"debezium", "kafka", "poll"}),
     ),
     SourceDescriptor(
@@ -88,6 +91,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         direct_key_range=True,
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
+        write_row_bounds=frozenset({"limit", "order"}),
         runs_with_write=True,
     ),
     SourceDescriptor(
@@ -113,6 +117,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         direct_key_range=True,
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
+        write_row_bounds=frozenset({"limit", "order"}),
     ),
     SourceDescriptor(
         "snowflake",

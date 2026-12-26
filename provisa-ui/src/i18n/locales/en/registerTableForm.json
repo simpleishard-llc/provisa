@@ -131,6 +131,8 @@
     "errorSparqlQuery": "Enter the SPARQL query that produces the table's rows.",
     "errorQueryPreviewFirst": "Preview the query first so the columns and their types are known.",
     "previewFailed": "The preview failed: {{error}}",
-    "previewNoRows": "The preview answered no rows."
+    "previewNoRows": "The preview answered no rows.",
+    "modeListed": "From the list",
+    "modeDefined": "Defined here"
   }
 }

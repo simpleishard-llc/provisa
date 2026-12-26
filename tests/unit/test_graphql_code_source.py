@@ -11,17 +11,18 @@
 
 """The built-in remote GraphQL code source (REQ-2267 part 2, v0): its @discover wraps the
 graphql_remote mapping and REQ-1986's grouping by row type, a table fetched by a key list declares
-a loader (REQ-2100), and one handler per kind reads as the source reads today.
+a loader (REQ-2100), and Provisa's Rust worker reads as the source reads today (REQ-2267, amended
+2026-12-25: the built-in connectors' code runs in Rust).
 
 The remote is a real GraphQL server (graphql-core over HTTP, on an ephemeral local port); the code
-is read by the real Python reader and served by a real host process (unsandboxed). Parity: what the
-code source generates and reads matches what the graphql_remote registration offers and reads."""
+is declared as Provisa serves it (codesource.builtin.served) and served by the real worker
+(rust/connectors). Parity: what the code source generates and reads matches what the graphql_remote
+registration offers and reads."""
 
 # Requirements: REQ-2267, REQ-1986, REQ-1865, REQ-2100
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,14 +31,15 @@ from types import SimpleNamespace
 import pytest
 from graphql import build_schema, get_introspection_query, graphql_sync
 
+from provisa.codesource import builtin
 from provisa.codesource import source as code_source
 from provisa.codesource import table as code_table
 from provisa.codesource import worker as w
 from provisa.codesource.arrow_rows import row_schema, schema_text
+from provisa.codesource.connectors import PROGRAM
 from provisa.codesource.discovery import declared_columns
-from provisa.codesource.manifest import PYTHON_RULES, discovered_handlers, read_manifest
 from provisa.graphql_remote import discovered as gd
-from provisa.python.source import HOST, READER
+from tests.graphql_worker import Served, graphql_answer, remote_graphql
 from tests.helpers import engine_state
 
 pytestmark = pytest.mark.unit
@@ -234,26 +236,10 @@ def _config(url: str) -> dict:
     }
 
 
-def _read_code(code) -> dict:
-    done = subprocess.run(
-        [sys.executable, "-I", str(READER), str(code), gd.ENTRY], capture_output=True, text=True
-    )
-    assert done.returncode == 0, done.stderr
-    return json.loads(done.stdout)
-
-
 @pytest.fixture
 def prepared(tmp_path, monkeypatch, remote):
     code = gd.write_code(tmp_path / "code", _config(remote.url))
-    raw = _read_code(code)
-    assert raw["diagnostics"] == []
-    manifest = read_manifest(raw, PYTHON_RULES)
-    command = w.HostCommand(
-        argv=lambda address: [sys.executable, "-I", str(HOST), address, str(code), gd.ENTRY],
-        env=w.private_environment(PYTHONDONTWRITEBYTECODE="1"),
-        cwd=code,
-        discovered=discovered_handlers(manifest),
-    )
+    manifest, command = builtin.served(code, "graphql_remote")
     ready = code_source.Prepared("gql-src", "h1", manifest, command, "acme")
     source = SimpleNamespace(id="gql-src", type=SimpleNamespace(value="python"), mapping={})
 
@@ -315,6 +301,16 @@ def test_a_configuration_lacking_a_field_is_refused_by_name(tmp_path):
     del config["loader_batch"]
     with pytest.raises(gd.ConfigRefused, match="lacks loader_batch"):
         gd.write_code(tmp_path / "code", config)
+
+
+def test_the_code_is_served_by_the_rust_worker_from_its_configuration_alone(tmp_path):
+    """REQ-2267 (amended 2026-12-25): the built-in connectors' code runs in Rust. The code
+    directory holds the configuration alone, and the worker is given the source as data."""
+    code = gd.write_code(tmp_path / "code", _config("http://remote.invalid/graphql"))
+    assert sorted(p.name for p in code.iterdir()) == [gd.CONFIG_FILE]
+    _, command = builtin.served(code, "graphql_remote")
+    assert command.argv_for("fd:3") == [str(PROGRAM), "fd:3"]
+    assert command.stdin is not None and json.loads(command.stdin)["type"] == "graphql_remote"
 
 
 # -- discovery records what the plan generates -----------------------------------------------------
@@ -571,17 +567,32 @@ def test_an_attached_read_answers_a_list_of_scalars_column_as_its_lists(prepared
     ]
 
 
-async def test_a_relay_nodes_key_fetch_selects_the_type_on_the_interface(remote):
-    plan = gd.plan(_config(remote.url))
-    books = plan.tables["books"]
-    by_ids = {"style": "ids", "field": "nodes", "arg": "ids", "arg_type": "[ID!]!", "on": "Book"}
-    relay = gd.Plan(plan.config, {"books": gd.Table(**{**books.__dict__, "key_fetch": by_ids})})
-    answered = await gd.read_table(relay, "books", {}, {"h1": {"id": "b1"}, "h2": {"id": "a1"}}, ())
+def _introspected_of(schema) -> dict:
+    result = graphql_sync(schema, get_introspection_query())
+    assert result.errors is None and result.data is not None
+    return result.data["__schema"]
+
+
+def test_a_relay_nodes_key_fetch_selects_the_type_on_the_interface(tmp_path):
+    """A table whose own field takes no filter is fetched by Relay's ``nodes(ids:)``, its rows
+    selected as the type's fragment on the interface; a key of another type answers none."""
+    schema = build_schema(SDL.replace("books(where: BookBoolExp)", "books"))
+    with remote_graphql(graphql_answer(schema, _Root())) as relay:
+        config = {**_config(relay.url), "schema": _introspected_of(schema)}
+        plan = gd.plan(config)
+        assert plan.tables["books"].key_fetch["style"] == "ids"
+        served = Served(tmp_path, plan)
+        try:
+            answered = served.loaded("books", {"h1": {"id": "b1"}, "h2": {"id": "a1"}})
+        finally:
+            served.stop()
     assert answered == {
         "h1": [{"id": "b1", "title": "Notes", "author_id": "a1", "tags": ["math"]}],
         "h2": [],
     }
-    assert "... on Book" in remote.requests[-1]["query"]
+    (sent,) = relay.requests
+    assert "... on Book" in sent["query"]
+    assert sent["variables"] == {"ids": ["b1", "a1"]}
 
 
 # -- commands ---------------------------------------------------------------------------------------
@@ -620,49 +631,80 @@ def test_discover_declares_the_relationships_the_mapping_detects(prepared):
     )
 
 
-async def test_a_read_cut_at_max_rows_carries_the_warning_the_sources_statement_carries(
-    monkeypatch, ps
-):
-    import asyncio
+CONNECTION_SDL = """
+type Query { advisories(first: Int, after: String): AdvisoryConnection! }
+type Advisory { id: ID! summary: String! }
+type PageInfo { hasNextPage: Boolean! endCursor: String }
+type AdvisoryConnection { nodes: [Advisory] pageInfo: PageInfo! }
+"""
+ADVISORIES = [{"id": f"g{i}", "summary": f"advisory {i}"} for i in range(5)]
 
-    from provisa.core.statement_warnings import warn
-    from provisa.graphql_remote.executor import RemoteAnswer, answer_row_cut_warning
 
-    async def cut_read(_config, _read, _columns, _given):
-        warn(answer_row_cut_warning("authors", 2))
-        return RemoteAnswer(AUTHORS[:2], cut=True)
+class _Pages:
+    def advisories(self, _info, first=None, after=None):
+        start = int(after) if after else 0
+        page = ADVISORIES[start : start + first]
+        end = start + len(page)
+        return {
+            "nodes": page,
+            "pageInfo": {"hasNextPage": end < len(ADVISORIES), "endCursor": str(end)},
+        }
 
-    monkeypatch.setattr(gd, "_execute_read", cut_read)
-    plan = gd.plan(_config("http://remote.invalid/graphql"))
 
-    async def served() -> tuple[list, list]:
-        ps._bind(1, None)  # as the host binds the call it serves
-        rows = await gd.read_table(plan, "authors", {}, None, ())
-        return rows, ps._taken()
+def test_a_read_cut_at_max_rows_carries_the_warning_the_sources_statement_carries(tmp_path):
+    """A connection is read page by page, at most ``max_rows`` rows: a read cut there answers
+    those rows with ``api.answer_row_cut``, as the graphql_remote source's statement does."""
+    from provisa.core.statement_warnings import collecting
+    from provisa.graphql_remote.executor import answer_row_cut_warning
 
-    rows, taken = await asyncio.create_task(served())
-    assert [r["id"] for r in rows] == ["a1", "a2"]
-    assert taken == [answer_row_cut_warning("authors", 2).as_dict()]
+    schema = build_schema(CONNECTION_SDL)
+    with remote_graphql(graphql_answer(schema, _Pages())) as paged:
+        config = {
+            **_config(paged.url),
+            "schema": _introspected_of(schema),
+            "max_list_items": 2,
+            "max_rows": 3,
+        }
+        served = Served(tmp_path, gd.plan(config))
+        try:
+            with collecting() as raised:
+                rows = served.table("advisories")
+        finally:
+            served.stop()
+    assert [r["id"] for r in rows] == ["g0", "g1", "g2"]
+    assert [r["variables"] for r in paged.requests] == [{"pageCursor": None}, {"pageCursor": "2"}]
+    assert raised == [answer_row_cut_warning("advisories", 3)]
 
 
 def test_the_credential_is_written_as_its_declared_secret_and_read_at_each_call(
-    tmp_path, monkeypatch, ps
+    tmp_path, monkeypatch
 ):
-    config = {
-        **_config("http://remote.invalid/graphql"),
-        "auth": {"type": "header", "header": "X-Shop-Token", "token": "${secret:shop}"},
-    }
-    code = gd.write_code(tmp_path / "code", config)
-    assert gd.declared_secrets(config) == {"credential": "${secret:shop}"}
-    held = gd.load_config(code)["auth"]
-    assert held == {"type": "header", "header": "X-Shop-Token", "token": {"$secret": "credential"}}
-    assert "${secret:shop}" not in (code / gd.CONFIG_FILE).read_text()
-    monkeypatch.setattr(ps.secrets, "get", staticmethod(lambda name: f"value-of-{name}"))
-    assert gd._auth(gd.load_config(code)) == {
-        "type": "header",
-        "header": "X-Shop-Token",
-        "token": "value-of-credential",
-    }
+    from provisa.codesource import services
+
+    with remote_graphql(graphql_answer(SCHEMA, _Root())) as shop:
+        config = {
+            **_config(shop.url),
+            "auth": {"type": "header", "header": "X-Shop-Token", "token": "${secret:shop}"},
+        }
+        code = gd.write_code(tmp_path / "code", config)
+        assert gd.declared_secrets(config) == {"credential": "${secret:shop}"}
+        held = gd.load_config(code)["auth"]
+        assert held == {
+            "type": "header",
+            "header": "X-Shop-Token",
+            "token": {"$secret": "credential"},
+        }
+        assert "${secret:shop}" not in (code / gd.CONFIG_FILE).read_text()
+        vault = {"credential": "tok-1"}
+        monkeypatch.setattr(services, "read_secret", lambda _grant, name: vault[name])
+        served = Served(tmp_path, gd.plan(gd.load_config(code)), {"credential": ""})
+        try:
+            served.table("publisher_by_code", code="p1")
+            vault["credential"] = "tok-2"  # rotated: the next call carries the new value
+            served.table("publisher_by_code", code="p1")
+        finally:
+            served.stop()
+    assert [h["x-shop-token"] for h in shop.headers] == ["tok-1", "tok-2"]
 
 
 def test_a_credential_given_as_a_value_is_refused_by_name(tmp_path):

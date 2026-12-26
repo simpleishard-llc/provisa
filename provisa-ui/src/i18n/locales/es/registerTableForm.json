@@ -131,6 +131,8 @@
     "errorSparqlQuery": "Introduzca la consulta SPARQL que produce las filas de la tabla.",
     "errorQueryPreviewFirst": "Obtenga primero una vista previa de la consulta para conocer las columnas y sus tipos.",
     "previewFailed": "La vista previa falló: {{error}}",
-    "previewNoRows": "La vista previa no devolvió filas."
+    "previewNoRows": "La vista previa no devolvió filas.",
+    "modeListed": "De la lista",
+    "modeDefined": "Definida aquí"
   }
 }

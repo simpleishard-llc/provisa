@@ -9,15 +9,16 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Check a built provisa wheel carries provisa._encoders (REQ-2194).
+"""Check a built provisa wheel carries provisa._encoders (REQ-2194) and provisa-connectors (REQ-2267).
 
 Usage: check-provisa-wheel.py WHEEL [--tag REGEX] [--import]
 
 Exactly one wheel is named. It is a platform wheel (never py3-none-any), it holds the compiled
-module (provisa/_encoders.<suffix>.so or .pyd) and the module's third-party notices, and with
---tag its platform tag matches REGEX. --import installs it, without its dependencies, into a
-throwaway directory and imports provisa._encoders.pgwire and each compiled operation from there
-with this interpreter, so run it on the wheel's own platform.
+module (provisa/_encoders.<suffix>.so or .pyd), the built-in connectors' worker
+(provisa/provisa-connectors, .exe on Windows) as an executable and their third-party notices, and
+with --tag its platform tag matches REGEX. --import installs it, without its dependencies, into a
+throwaway directory, imports provisa._encoders.pgwire and each compiled operation from there with
+this interpreter and runs the worker, so run it on the wheel's own platform.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ from pathlib import Path
 
 MODULE = re.compile(r"provisa/_encoders(\.[\w-]+)?\.(so|pyd)")
 NOTICES = "provisa/_encoders.THIRD_PARTY_NOTICES"
+#: The built-in connectors' worker (rust/connectors).
+PROGRAM = re.compile(r"provisa/provisa-connectors(\.exe)?")
 #: The compiled operations of the warm request path (REQ-2404, rust/ops).
 OPERATIONS = (
     "token",
@@ -52,7 +55,12 @@ PROBE = (
     f"[importlib.import_module('provisa._encoders.' + name) for name in {OPERATIONS!r}]; "
     # REQ-2445: the module's threads, served by the same library.
     "import provisa._encoders.runtime as r; assert r.threads() == 0; "
-    "print(e.__file__)"
+    "print(e.__file__); "
+    # The worker starts and says what it was not given.
+    "import pathlib, provisa, shutil, subprocess; "
+    "program = shutil.which('provisa-connectors', path=str(pathlib.Path(provisa.__file__).parent)); "
+    "done = subprocess.run([program], capture_output=True, text=True); "
+    "assert done.returncode == 1 and done.stderr.startswith('provisa-connectors: '), done"
 )
 
 
@@ -64,10 +72,17 @@ def check(wheel: Path, tag: str | None) -> list[str]:
         problems.append(f"{name} is not a cp312 platform wheel")
     if tag is not None and not re.fullmatch(rf"provisa-[^-]+-cp312-cp312-{tag}\.whl", name):
         problems.append(f"{name}'s platform tag is not {tag}")
-    names = zipfile.ZipFile(wheel).namelist()
+    members = zipfile.ZipFile(wheel).infolist()
+    names = [m.filename for m in members]
     modules = [n for n in names if MODULE.fullmatch(n)]
     if len(modules) != 1:
         problems.append(f"expected one compiled provisa._encoders module, found {modules}")
+    programs = [m for m in members if PROGRAM.fullmatch(m.filename)]
+    if len(programs) != 1:
+        found = [m.filename for m in programs]
+        problems.append(f"expected one provisa/provisa-connectors program, found {found}")
+    elif not (programs[0].filename.endswith(".exe") or programs[0].external_attr >> 16 & 0o111):
+        problems.append(f"{programs[0].filename} is not executable")
     if NOTICES not in names:
         problems.append(f"{NOTICES} is missing")
     return problems

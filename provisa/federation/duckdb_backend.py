@@ -325,13 +325,14 @@ _PARSER = threading.local()
 
 def parses(sql: str) -> bool:
     """Whether DuckDB's parser (PostgreSQL's grammar) reads ``sql``: a syntax check that runs
-    nothing. One connection per thread, kept for the thread's later checks."""
+    nothing. A clause its grammar holds and DuckDB has no statement for (``TRUNCATE ... CASCADE``)
+    is not read. One connection per thread, kept for the thread's later checks."""
     conn = getattr(_PARSER, "conn", None)
     if conn is None:
         conn = _PARSER.conn = engine_memory.connect()
     try:
         conn.extract_statements(sql)
-    except duckdb.ParserException:
+    except (duckdb.ParserException, duckdb.NotImplementedException):
         return False
     return True
 
