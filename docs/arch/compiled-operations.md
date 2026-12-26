@@ -243,10 +243,11 @@ The Python pipeline writes session values into the governed statement as literal
 - A prepared name is a function of the text and parameter types with a prefix of its own, so psycopg's `_pg3_` names never collide. A connection keeps the 100 most recently used, as `_PREPARED_MAX` sets `[code]`.
 - `Facts.prepares` is false behind PgBouncer. The statement then goes whole, unnamed.
 - `Statement.zone` set means one transaction around the statement with `set_config('TimeZone', …, true)`, and a `ROLLBACK` if the statement fails. The Python driver opens that transaction itself and reads the result inside it: psycopg reads a `timestamptz` in the zone its connection is on.
+- `Statement.result` is the format of the whole result, text or binary: libpq's `resultFormat`. The HTTP fronts ask for text. A kept pgwire read asks for the format its client's Bind decides ([pgwire-adapter-design.md](pgwire-adapter-design.md), section 5).
 - A statement refused with "cached plan must not change result type" (SQLSTATE 0A000) or an unknown prepared name (26000) is prepared again only where psycopg does so today. Otherwise it is a failure.
 
 - A result tagged `DROP …` or `ROLLBACK` makes the session forget every prepared statement and send `DEALLOCATE ALL`, as psycopg does.
-- A statement with no values goes by the simple protocol behind PgBouncer.
+- A statement with no values goes by the simple protocol behind PgBouncer, when its result is text. That protocol answers only in text, so one asked for in binary goes by the extended protocol with no values.
 
 **The deadline (REQ-1905).** At the deadline, or when the client leaves, `Stop.cancel` sends the server's cancel request on a socket and a thread of its own and returns at once. The exchange has the watchdog's grace of 0.25 s to end. Past it the connection is discarded unread.
 

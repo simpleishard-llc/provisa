@@ -5,7 +5,7 @@
 // the raw result the encoders read. One exchange is a state machine over the connection's socket,
 // so a blocking caller (a request thread, the GIL released) and an event loop run the same code.
 
-use std::ffi::{c_void, CStr};
+use std::ffi::{c_int, c_void, CStr};
 use std::fmt;
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -59,8 +59,28 @@ pub struct Facts {
     pub prepares: bool,
 }
 
-/// A kept plan's statement as it is sent. Its result is text; each value has the format `Values`
-/// gives it.
+/// The form a statement's result is given in, one for all its columns: libpq's `resultFormat`
+/// (docs/arch/pgwire-adapter-design.md, section 5, "Formats").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Format {
+    /// Each type's text, as the HTTP fronts read it.
+    #[default]
+    Text,
+    /// Each type's binary form, as a pgwire client may ask for it.
+    Binary,
+}
+
+impl Format {
+    /// libpq's code for it.
+    pub fn code(self) -> c_int {
+        match self {
+            Self::Text => 0,
+            Self::Binary => 1,
+        }
+    }
+}
+
+/// A kept plan's statement as it is sent. Each value has the format `Values` gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Statement {
     /// `$n` placeholders.
@@ -71,6 +91,8 @@ pub struct Statement {
     /// The session zone the request reads in, set for its transaction only; None runs the
     /// statement on its own, with no transaction around it.
     pub zone: Option<Arc<str>>,
+    /// The form its result is given in.
+    pub result: Format,
 }
 
 /// What the socket must be ready for before the next `step`.

@@ -175,9 +175,12 @@ same tag, skips every phase it has reached.
 | `closed` | The proxy is stopped. The site is down from here to `switched`. | `release-rollback`. |
 | `switched` | The disks are on the new coordinator, it answers on its private address, and the proxy points at the new pair. | `release-rollback`, or run `release <tag>` again once the cause is fixed. |
 | `live` | The site, the API and every demo pass through the proxy, on the real disks. | As above. |
-| `recorded` | `active_slot` names the new slot, and terraform has applied the proxy VM's metadata so its next boot keeps the switch. | As above. |
+| `recorded` | `active_slot` names the new slot, and terraform has applied the proxy VM's metadata so its next boot keeps the switch. The proxy VM's startup script has run again from that metadata: the tag's `proxy.py` is read back on it and the restarted proxy answers. | As above. |
 | `finished` | The old pair, its boot disks and its private addresses are deleted and read back gone. | Nothing left to answer. |
-| `rolled-back` | `release-rollback` has ended the release. | `release-finish` deletes the new pair. |
+| `back-closed` | `release-rollback` has stopped the proxy. The site is down from here to `back-switched`. | `release-rollback` again: it moves whatever disk is not yet back. |
+| `back-switched` | The disks are on the old coordinator, it answers on its private address, and the proxy points at the old pair. | `release-rollback` again: the proxy stays as it is. |
+| `back-live` | The site and the API pass through the proxy on the old pair. | `release-rollback` again. |
+| `rolled-back` | `release-rollback` has ended the release: `active_slot` names the old slot, and terraform has applied the proxy VM's metadata. | `release-finish` deletes the new pair. |
 
 Before each walk of the published demos, the release resets the demo tier on the new sandbox VM: the
 demo templates and the regions tier's two orgs are removed, and the tier imports them again from its
@@ -249,7 +252,9 @@ both disks back to the old coordinator, starts the old pair, switches the proxy 
 site. The disks go back with every write the new coordinator made since the cutover. The outage is
 the same few minutes as the cutover. Afterwards `active_slot` names the old slot again, the release
 is `rolled-back`, and the new pair stays stopped for a look until `release-finish` deletes it with
-its test copies.
+its test copies. A rollback records `back-closed`, `back-switched` and `back-live` on the way, so a
+rollback that stops at any step is answered by running `release-rollback` again. While one of
+these phases is recorded, `release <tag>` and `release-finish` refuse.
 
 Before `closed`, a rollback moves nothing. It only marks the release `rolled-back`, and
 `release-finish` then deletes the new pair. After `finished` there is no old pair to go back to; a
