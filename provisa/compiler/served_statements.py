@@ -31,7 +31,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.compiler.definitions import NotAvailableHere
-from provisa.compiler.write_admission import WRITES, refuse_uncarried
+from provisa.compiler.write_admission import WRITES, refuse_reads_uncarried, refuse_uncarried
 
 NOT_SERVED = (
     "this statement is not served: Provisa runs a query, a data write (INSERT, UPDATE, DELETE, "
@@ -86,3 +86,4 @@ def refuse_unserved(tree: Any) -> None:
             raise StatementNotServed
         elif isinstance(node, _IN_A_QUERYS_PLACE) and not isinstance(node, _SERVED):
             raise StatementNotServed
+    refuse_reads_uncarried(root)

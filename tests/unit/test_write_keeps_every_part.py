@@ -43,7 +43,7 @@ _REFUSED = {
     f"DELETE FROM {_T} AS a NATURAL JOIN {_ONE} AS b": _JOINED,
     f"DELETE FROM {_T} AS a, {_ONE} AS b WHERE a.id = b.id": _JOINED,
     f"DELETE FROM {_T} AS a CROSS JOIN LATERAL (SELECT 1 WHERE a.id = 1) AS b": _JOINED,
-    f"DELETE a FROM {_T} AS a JOIN {_ONE} AS b ON a.id = b.id": "a list before its FROM",
+    f"DELETE a FROM {_T} AS a JOIN {_ONE} AS b ON a.id = b.id": "DELETE naming its tables before FROM",
     f"DELETE FROM {_T} AS a USING {_ONE} AS b RIGHT JOIN {_ONE} AS c ON b.id = c.id "
     "WHERE a.id = c.id": f"{_OUTER}USING",
     f"DELETE FROM {_T} AS a USING {_ONE} AS b NATURAL JOIN {_ONE} AS c WHERE a.id = b.id": (
@@ -160,8 +160,7 @@ async def test_http_refuses_a_part_that_is_not_carried(fronts):  # noqa: F811
     for sql, part in _REFUSED.items():
         status, body = await fronts.http("whole", sql)
         if (status, body.get("code")) != (400, "data.write_form_not_supported") or (
-            f"'people' does not take {'UPDATE' if 'UPDATE' in sql else 'DELETE'} with {part}"
-            not in body["detail"]
+            "'people' does not take " not in body["detail"] or part not in body["detail"]
         ):
             wrong.append((sql, status, body))
     assert await _held(fronts) == before

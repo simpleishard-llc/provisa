@@ -4693,7 +4693,7 @@ def govern(
     from provisa.compiler.name_binding import bind_written_columns
     from provisa.compiler.relation_columns import model_columns
     from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT
-    from provisa.compiler.write_admission import refuse_uncarried, the_write
+    from provisa.compiler.write_admission import the_write
     from provisa.core.session_terms import expand_list_settings
 
     flatten_leftmost_join_groups(tree)
@@ -4706,7 +4706,6 @@ def govern(
     writes = write is not None
     gov_ctx.admitted_write = None
     if write is not None:
-        refuse_uncarried(write)
         if isinstance(write, exp.Merge):
             _conditions_of_whens(write)
         bind_written_columns(tree, model_columns(gov_ctx))

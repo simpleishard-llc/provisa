@@ -42,10 +42,6 @@ table for the operation (REQ-2074), in this order:
    differently (a case-insensitive collation, an implicit cast) the write is admitted or refused
    by this answer.
 
-An UPDATE or DELETE reaches its source with every condition it is written with, or is refused naming
-the part that does not (:func:`refuse_uncarried`): a table joined to its target, ORDER BY, LIMIT.
-Tables it reads stand in its FROM or USING, its WHERE or a WITH.
-
 A grant that states no rows or check takes the role's read row filter on the table: a role
 writes the rows it reads unless its grant says otherwise. ``TRUE`` is every row.
 
@@ -172,9 +168,10 @@ class WritePartNotCarried(WriteFormNotSupported):
         self.table = table
         self.form = part
         clause = "FROM" if kind == "UPDATE" else "USING"
+        said = part if part in _SAID_ALONE else f"this form of {kind}, with {part}"
         NotAvailableHere.__init__(
             self,
-            f"{table!r} does not take {kind} with {part}: name the rows it writes in its WHERE, or "
+            f"{table!r} does not take {said}: name the rows it writes in its WHERE, or "
             f"in a query in its {clause}, {clause} (SELECT ...) AS k WHERE ...",
         )
 
@@ -188,13 +185,18 @@ _TARGET_CARRIED = frozenset({"this", "db", "catalog", "alias"})
 #: Any other part, as a refusal names it; one not listed is named by its argument.
 _PARTS = {
     "joins": "a table joined to the one it writes",
-    "tables": "a list before its FROM",
+    "tables": "DELETE naming its tables before FROM",
     "order": "ORDER BY",
     "limit": "LIMIT",
     "only": "ONLY",
     "sample": "TABLESAMPLE",
     "version": "AS OF",
+    "pivots": "PIVOT",
 }
+#: The parts whose name says the statement too.
+_SAID_ALONE = frozenset({_PARTS["joins"], _PARTS["tables"]})
+#: What a table a write reads is sent with; a hint names no row.
+_READ_CARRIED = _TARGET_CARRIED | {"joins", "laterals", "hints"}
 
 
 def refuse_uncarried(write: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -221,6 +223,28 @@ def refuse_uncarried(write: exp.Expr) -> None:  # pyright: ignore[reportPrivateI
         raise WritePartNotCarried(target.name, _kind(write), parts[0])
 
 
+def refuse_reads_uncarried(tree: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Raise :class:`WritePartNotCarried` where ``tree`` holds an UPDATE, DELETE or MERGE and names
+    a table with a part that does not reach the source: read without its ONLY or its AS OF, the
+    table matches more rows, and those are written. Asked of a statement as it is written."""
+    writes = [w for w in _writes(tree) if isinstance(w, (exp.Update, exp.Delete, exp.Merge))]
+    if not writes:
+        return
+    for table in tree.find_all(exp.Table):
+        if not isinstance(table.this, exp.Identifier):
+            continue  # a function's rows, not a table's
+        held = [n for n, value in table.args.items() if value and n not in _READ_CARRIED]
+        parts = [_PARTS.get(name, name.upper()) for name in held]
+        alias = table.args.get("alias")
+        if isinstance(alias, exp.TableAlias) and alias.columns:
+            parts.append("PARTITION, or a list of columns, after its name")
+        if parts:
+            target = writes[0].this
+            raise WritePartNotCarried(
+                target.name, _kind(writes[0]), f"{parts[0]} on {table.name!r}"
+            )
+
+
 WRITE_OPS: tuple[str, ...] = ("insert", "update", "delete")
 _OPERATIONS = {
     "INSERT": ("insert",),
@@ -245,7 +269,7 @@ def is_write(tree: exp.Expression) -> bool:
     return bool(_writes(tree))
 
 
-def _writes(tree: exp.Expression) -> list[exp.Expression]:
+def _writes(tree: exp.Expr) -> list[exp.Expression]:
     """Every data-modifying statement in ``tree``: a MERGE's WHEN actions are the MERGE's own."""
     return [
         node
