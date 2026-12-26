@@ -319,6 +319,62 @@ describe("the change rule follows hooks, requests of a component's own and hande
   });
 });
 
+describe("the change rule follows object props, picked components, spreads and fields left", () => {
+  // Review 4 (R1-ter): an agent's setting saved through `of.onSetting`, handed in one object to a
+  // block picked from a map, whose field took its onBlur from a spread object, went unmarked.
+  const API = "/app/src/api";
+  const changing = changingCalls({
+    [`${API}/things`]: `export function saveThing() { return fetch("t", { method: "PUT" }); }`,
+  });
+  const hooks = new Map();
+  const imports = `import { saveThing } from "../api/things";\n`;
+  const sources: ChangeSources = { changing, hooks, props: new Map() };
+  const lines = (source: string) =>
+    unmarkedChanges("/app/src/pages/S.tsx", source, sources).map((r) => r.line);
+  const app = (sources: Record<string, string>) => {
+    const files = Object.entries(sources).map(([name, source]) =>
+      parseChangeFile(`/app/src/pages/${name}.tsx`, source),
+    );
+    const known = new Set(files.map((f) => f.file.replace(/\.tsx$/, "")));
+    const resolveModule = (spec: string) => (known.has(spec) ? spec : undefined);
+    const props = handedProps(files, { changing, hooks }, resolveModule);
+    const found = files.flatMap((f) =>
+      unmarkedChanges(f.file, f.sf.getFullText(), { changing, hooks, props }, resolveModule).map(
+        (r) => `${f.file.split("/").pop()}:${r.line}`,
+      ),
+    );
+    return { props, found };
+  };
+
+  it("a field whose leaving sends a change, unless it is marked", () => {
+    expect(lines(`${imports}const x = <TextInput onBlur={() => saveThing()} />;`)).toEqual([2]);
+    expect(
+      lines(`${imports}const x = <TextInput data-changes="true" onBlur={() => saveThing()} />;`),
+    ).toEqual([]);
+    expect(lines(`const x = <TextInput onBlur={() => setOpen(false)} />;`)).toEqual([]);
+  });
+
+  it("an attribute an object spread into an element gives, and the mark it gives", () => {
+    const typed = (mark: string) =>
+      `${imports}function F() { const typed = { ${mark}onBlur: () => saveThing() };\nreturn <TextInput {...typed} />; }`;
+    expect(lines(typed(""))).toEqual([3]);
+    expect(lines(typed(`"data-changes": "true", `))).toEqual([]);
+  });
+
+  it("a handler carried in an object prop, through a component picked from a map", () => {
+    const { props, found } = app({
+      Page: `${imports}import { Blocks } from "./Blocks";\nexport function Page() { const save = (v: string) => saveThing(); const of = { onSave: (v: string) => save(v), onOpen: () => null }; return <><Blocks of={of} /><Blocks of={{ ...of, held: true }} /></>; }`,
+      Blocks: `import { Field } from "./Field";\nfunction Setting({ of }: P) { return <Field onDone={() => of.onSave("x")} />; }\nfunction Open({ of }: P) { return <Button onClick={of.onOpen} />; }\nconst BLOCKS = { setting: Setting, open: Open };\nexport function Blocks({ of }: Q) { return <>{kinds.map((k) => { const Draw = BLOCKS[k]; return <Draw of={of} />; })}</>; }`,
+      Field: `export function Field({ onDone }: R) { return <TextInput onBlur={onDone} />; }`,
+    });
+    expect(props.get("/app/src/pages/Blocks")?.get("Blocks")).toEqual(new Set(["of.onSave"]));
+    expect(props.get("/app/src/pages/Blocks")?.get("Setting")).toEqual(new Set(["of.onSave"]));
+    expect(props.get("/app/src/pages/Field")?.get("Field")).toEqual(new Set(["onDone"]));
+    // Open is handed only what opens.
+    expect(found).toEqual(["Field.tsx:1"]);
+  });
+});
+
 describe("the app", () => {
   it("marks every Run, Send and Execute button", () => {
     const found = componentFiles(SRC).flatMap((path) =>

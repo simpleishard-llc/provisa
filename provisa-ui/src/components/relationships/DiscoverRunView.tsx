@@ -81,6 +81,7 @@ function GoingLine({
           size="compact-sm"
           onClick={() => onStop(run.id)}
           disabled={run.stop_requested}
+          data-changes="true"
           data-testid={`discover-stop-${run.id}`}
         >
           {t("discoverDialog.stop")}

@@ -191,7 +191,7 @@
     "doneNone": "Er hat noch nichts selbstständig getan.",
     "byTrigger": "gestartet vom Trigger {{trigger}}",
     "earlierRows": "Vor der Änderung ({{shown}} von {{total}} Zeilen):",
-    "earlierWithheld": "Die Zeilen vor der Änderung werden nicht gezeigt: Ihre Rolle darf sie nicht mehr lesen.",
+    "withheld": "Was es gesagt und getan hat, wird nicht gezeigt: Ihre Rolle liest nicht mehr, was es gelesen hat.",
     "outcome_running": "Kein Ende aufgezeichnet",
     "outcome_succeeded": "Erledigt",
     "outcome_failed": "Fehlgeschlagen",

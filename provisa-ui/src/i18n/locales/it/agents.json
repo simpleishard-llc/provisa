@@ -191,7 +191,7 @@
     "doneNone": "Non ha ancora fatto nulla da solo.",
     "byTrigger": "avviato dal trigger {{trigger}}",
     "earlierRows": "Prima della modifica ({{shown}} di {{total}} righe):",
-    "earlierWithheld": "Le righe prima della modifica non sono mostrate: il tuo ruolo non può più leggerle.",
+    "withheld": "Ciò che ha detto e fatto non è mostrato: il tuo ruolo non legge più ciò che ha letto.",
     "outcome_running": "Fine non registrata",
     "outcome_succeeded": "Fatto",
     "outcome_failed": "Non riuscito",

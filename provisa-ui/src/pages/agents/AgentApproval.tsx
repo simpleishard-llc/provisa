@@ -20,7 +20,6 @@ import {
   Code,
   Group,
   Indicator,
-  Modal,
   Paper,
   Stack,
   Text,
@@ -38,7 +37,8 @@ import {
   type AgentApprovalState,
   type AgentOwnAction,
 } from "../../api/agents";
-import { FormField, FormLayout } from "../../components/form/FormLayout";
+import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
+import { ModalLayout } from "../../components/modal/ModalLayout";
 import { RelativeTime } from "../../components/RelativeTime";
 import { readable } from "./agentPage";
 
@@ -51,8 +51,10 @@ const COLOR: Record<AgentOwnAction["outcome"], string> = {
   said: "gray",
 };
 
-/** The change an action made or asks about, as it is run. */
+/** The change an action made or asks about, as it is run; null when it is withheld, so a waiting
+ * question that is withheld offers no Do it: it would be approved unseen. */
 function changeOf(action: AgentOwnAction): string | null {
+  if (action.withheld) return null;
   if (action.command !== null) return `${action.command} ${JSON.stringify(action.arguments)}`;
   return action.statement;
 }
@@ -91,6 +93,10 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
     setSending(false);
   };
 
+  const close = () => {
+    setOpened(false);
+    setDraft(null);
+  };
   const agent = readable(name);
   const text = held?.approval?.text ?? "";
   const shown = draft ?? text;
@@ -103,7 +109,13 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
       <Paper key={action.id} withBorder p="sm" data-testid="agent-own-action">
         <Stack gap={6}>
           <Group justify="space-between" wrap="nowrap" align="flex-start">
-            <Text size="sm">{action.says}</Text>
+            {action.withheld ? (
+              <Text size="sm" c="dimmed" data-testid={`agent-withheld-${action.id}`}>
+                {t("agents.withheld")}
+              </Text>
+            ) : (
+              <Text size="sm">{action.says}</Text>
+            )}
             <Badge variant="light" color={COLOR[action.outcome]} style={{ flexShrink: 0 }}>
               {t(`agents.outcome_${action.outcome}`)}
             </Badge>
@@ -112,11 +124,6 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
           {action.error !== null && (
             <Text size="sm" c="red">
               {action.error}
-            </Text>
-          )}
-          {action.earlierWithheld && (
-            <Text size="sm" c="dimmed" data-testid={`agent-earlier-withheld-${action.id}`}>
-              {t("agents.earlierWithheld")}
             </Text>
           )}
           {action.earlier !== null && (
@@ -187,12 +194,9 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
           )}
         </Button>
       </Indicator>
-      <Modal
+      <ModalLayout
         opened={opened}
-        onClose={() => {
-          setOpened(false);
-          setDraft(null);
-        }}
+        onClose={close}
         title={t("agents.approvalTitle", { name: agent })}
         size="lg"
       >
@@ -216,37 +220,20 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
               />
             </FormField>
           </FormLayout>
-          <Group justify="space-between">
-            <Text size="xs" c="dimmed">
-              {held?.approval ? (
-                <>
-                  {t("agents.approvalAs", { roles: held.approval.roles.join(", ") })} ·{" "}
-                  <RelativeTime value={held.approval.givenAt} />
-                </>
-              ) : (
-                t("agents.approvalNone")
-              )}
-            </Text>
-            <Group gap="xs">
-              {held?.approval && (
-                <Button
-                  size="xs"
-                  variant="default"
-                  disabled={sending}
-                  onClick={() =>
-                    void send(
-                      () => withdrawAgentApproval(name),
-                      () => setDraft(null),
-                    )
-                  }
-                  data-testid="agent-approval-withdraw"
-                  data-changes="true"
-                >
-                  {t("agents.withdraw")}
-                </Button>
-              )}
+          <Text size="xs" c="dimmed">
+            {held?.approval ? (
+              <>
+                {t("agents.approvalAs", { roles: held.approval.roles.join(", ") })} ·{" "}
+                <RelativeTime value={held.approval.givenAt} />
+              </>
+            ) : (
+              t("agents.approvalNone")
+            )}
+          </Text>
+          <FormFooter
+            onCancel={close}
+            action={
               <Button
-                size="xs"
                 disabled={sending || !shown.trim() || shown.trim() === text}
                 onClick={() =>
                   void send(
@@ -259,8 +246,25 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
               >
                 {t("agents.approve")}
               </Button>
-            </Group>
-          </Group>
+            }
+          >
+            {held?.approval && (
+              <Button
+                variant="default"
+                disabled={sending}
+                onClick={() =>
+                  void send(
+                    () => withdrawAgentApproval(name),
+                    () => setDraft(null),
+                  )
+                }
+                data-testid="agent-approval-withdraw"
+                data-changes="true"
+              >
+                {t("agents.withdraw")}
+              </Button>
+            )}
+          </FormFooter>
           {waiting.length > 0 && (
             <Stack gap="xs" data-testid="agent-waiting">
               <Title order={3} size="h5">
@@ -282,7 +286,7 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
             )}
           </Stack>
         </Stack>
-      </Modal>
+      </ModalLayout>
     </>
   );
 }

@@ -306,6 +306,7 @@ export function ChatConversation({
                 {editing?.id === item.id ? (
                   <Textarea
                     data-testid="chat-panel-queued-editor"
+                    data-changes="true"
                     aria-label={t("chatPanel.queuedEdit")}
                     size="xs"
                     autosize

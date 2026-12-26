@@ -766,7 +766,7 @@ async def _closed_order_7(desk, model) -> None:  # noqa: F811
     model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")
     await desk.say()
     [did] = await desk.kept()
-    assert (did["earlier"], did["earlierWithheld"]) == ({"rows": ROWS, "total_rows": 1}, False)
+    assert (did["earlier"], did["withheld"]) == ({"rows": ROWS, "total_rows": 1}, False)
 
 
 async def test_earlier_values_are_withheld_once_their_column_is_masked(desk, model):  # noqa: F811
@@ -775,25 +775,199 @@ async def test_earlier_values_are_withheld_once_their_column_is_masked(desk, mod
     rule = MaskingRule(mask_type=MaskType.constant, value="***")
     desk.governance.masking_rules[(1, "status")] = (rule, "text")
     [did] = await desk.kept()
-    assert (did["earlier"], did["earlierWithheld"]) == (None, True)
+    assert (did["earlier"], did["withheld"]) == (None, True)
 
 
 async def test_earlier_values_are_withheld_once_rows_are_filtered(desk, model):  # noqa: F811
     await _closed_order_7(desk, model)
     desk.governance.rls_rules[1] = sqlglot.parse_one("region = 'east'")
     [did] = await desk.kept()
-    assert (did["earlier"], did["earlierWithheld"]) == (None, True)
+    assert (did["earlier"], did["withheld"]) == (None, True)
 
 
 async def test_earlier_values_are_withheld_from_another_role(desk, model):  # noqa: F811
     await _closed_order_7(desk, model)
     desk.governance.role_id = "auditor"
     [did] = await desk.kept()
-    assert (did["earlier"], did["earlierWithheld"]) == (None, True)
+    assert (did["earlier"], did["withheld"]) == (None, True)
 
 
 async def test_earlier_values_are_withheld_once_their_table_is_gone(desk, model):  # noqa: F811
     await _closed_order_7(desk, model)
     del desk.governance.table_map["sales.orders"]
     [did] = await desk.kept()
-    assert (did["earlier"], did["earlierWithheld"]) == (None, True)
+    assert (did["earlier"], did["withheld"]) == (None, True)
+
+
+# -- an approval withdrawn while the rows a write touches are read (review 4, N3-bis) -------------
+
+
+async def _withdrawn_during_the_read(desk, monkeypatch) -> list[str]:  # noqa: F811
+    """The approval is withdrawn inside the read of the rows the write touches; what ran."""
+    calls: list[str] = []
+
+    async def run_sql(_state, role, sql, answered=None, **_: Any):
+        calls.append(sql)
+        if sql.startswith("SELECT"):
+            async with desk.db.acquire() as conn:
+                await approvals.withdraw(conn, "sales_desk", "alice")
+            rows = [{**r, MATCHED: 1} for r in ROWS]
+            return {"columns": ["id"], "rows": rows, "total_rows": 1, "truncated": False}
+        if answered is not None:
+            answered(None, type("R", (), {"rowcount": 1, "column_names": [], "rows": []})())
+        return {"columns": [], "rows": [], "total_rows": 0, "truncated": False}
+
+    monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
+    return calls
+
+
+async def test_an_approval_withdrawn_during_the_read_stops_the_write_in_a_conversation(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    monkeypatch,
+):
+    calls = await _withdrawn_during_the_read(desk, monkeypatch)
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")
+    await desk.say()
+    assert [c for c in calls if not c.startswith("SELECT")] == []
+    [did] = await desk.kept()
+    assert did["outcome"] == "failed" and "withdrawn or changed the approval" in did["error"]
+    # The rows read before it stopped stay kept with it.
+    assert did["earlier"] == {"rows": ROWS, "total_rows": 1}
+
+
+async def test_an_approval_withdrawn_during_the_read_stops_the_write_in_a_trigger_run(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    monkeypatch,
+):
+    calls = await _withdrawn_during_the_read(desk, monkeypatch)
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")
+    record = await desk.fire()
+    assert record.outcome == "refused"
+    assert [c for c in calls if not c.startswith("SELECT")] == []
+    [did] = [a for a in await desk.kept() if a["statement"] is not None]
+    assert did["outcome"] == "failed"
+
+
+async def test_a_question_answered_runs_with_no_approval_in_force(desk, model):  # noqa: F811
+    """The person's own answer is the yes: the approval is not looked at again."""
+    await desk.approve(COVERS)
+    ask = (
+        approvals.ASK,
+        {"question": "Close order 7?", "sql": "UPDATE sales.orders SET status = 'x' WHERE id = 7"},
+    )
+    model.script([ask], "Asked.")
+    await desk.fire()
+    [question] = [a for a in await desk.kept() if a["outcome"] == "waiting"]
+    async with desk.db.acquire() as conn:
+        await approvals.withdraw(conn, "sales_desk", "alice")
+    answered = await desk.client.post(
+        f"/admin/agents/sales_desk/questions/{question['id']}", json={"run": True}
+    )
+    assert answered.status_code == 200, answered.text
+    assert desk.ran[-1].sql.startswith('UPDATE "sales"."orders"')
+    [done] = [a for a in await desk.kept() if a["id"] == question["id"]]
+    assert done["outcome"] == "succeeded"
+
+
+# -- what an action kept, not only its earlier values, is withheld by the same rule (review 4) ----
+
+WITHHELD = {"says": None, "arguments": None, "statement": None, "error": None, "earlier": None}
+
+
+def _shown(did: dict) -> dict:
+    return {k: did[k] for k in (*WITHHELD, "withheld")}
+
+
+async def test_a_writes_words_statement_and_error_are_withheld_once_its_table_is_masked(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    monkeypatch,
+):
+    """Review 4 N2-bis: only the earlier values were withheld; the rest came back to any role."""
+
+    async def run_sql(_state, role, sql, **_):
+        if sql.startswith("UPDATE"):
+            raise RuntimeError("order 7 is open and held by the desk")
+        rows = [{**r, MATCHED: 1} for r in ROWS]
+        return {"columns": ["id"], "rows": rows, "total_rows": 1, "truncated": False}
+
+    monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Failed.")
+    await desk.say()
+    [did] = await desk.kept()
+    assert did["withheld"] is False and "held by the desk" in did["error"]
+    rule = MaskingRule(mask_type=MaskType.constant, value="***")
+    desk.governance.masking_rules[(1, "status")] = (rule, "text")
+    [did] = await desk.kept()
+    assert _shown(did) == {**WITHHELD, "withheld": True}
+    assert did["outcome"] == "failed"
+
+
+async def test_a_runs_closing_words_are_withheld_from_another_role(desk, model):  # noqa: F811
+    await desk.approve()
+    model.script([_act(10)], "Reordered ink; order 7 is open.")
+    await desk.fire()
+    said = [a for a in await desk.kept() if a["outcome"] == approvals.SAID]
+    assert [a["says"] for a in said] == ["Reordered ink; order 7 is open."]
+    desk.governance.role_id = "auditor"
+    for did in await desk.kept():
+        assert _shown(did) == {**WITHHELD, "withheld": True}, did
+
+
+async def test_a_runs_closing_words_are_withheld_once_any_table_it_read_is_filtered(desk, model):  # noqa: F811
+    await desk.approve()
+    model.script([_act(10)], "Reordered ink; order 7 is open.")
+    await desk.fire()
+    desk.governance.rls_rules[2] = sqlglot.parse_one("region = 'east'")
+    [said] = [a for a in await desk.kept() if a["outcome"] == approvals.SAID]
+    assert _shown(said) == {**WITHHELD, "withheld": True}
+
+
+async def test_a_table_registered_since_withholds_nothing(desk, model):  # noqa: F811
+    await desk.approve()
+    model.script([_act(10)], "Reordered ink.")
+    await desk.fire()
+    desk.governance.table_map["sales.new"] = 5
+    desk.governance.all_columns[5] = [("id", "integer")]
+    [said] = [a for a in await desk.kept() if a["outcome"] == approvals.SAID]
+    assert (said["says"], said["withheld"]) == ("Reordered ink.", False)
+
+
+async def test_a_row_kept_with_no_record_of_its_read_is_withheld(desk, model):  # noqa: F811
+    await desk.approve()
+    model.script([_act(10)], "Reordered ink.")
+    await desk.fire()
+    async with desk.db.acquire() as conn:
+        await conn.execute_core(update(agent_own_actions).values(read_as=None))
+    for did in await desk.kept():
+        assert did["withheld"] is True
+
+
+async def test_the_agents_tool_answer_withholds_earlier_values_its_role_no_longer_reads(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    monkeypatch,
+):
+    async def run_sql(_state, role, sql, answered=None, **_):
+        if sql.startswith("SELECT"):
+            rows = [{**r, MATCHED: 1} for r in ROWS]
+            return {"columns": ["id"], "rows": rows, "total_rows": 1, "truncated": False}
+        # The role's read of the table changes while the write runs.
+        rule = MaskingRule(mask_type=MaskType.constant, value="***")
+        desk.governance.masking_rules[(1, "status")] = (rule, "text")
+        if answered is not None:
+            answered(None, type("R", (), {"rowcount": 1, "column_names": [], "rows": []})())
+        return {"columns": [], "rows": [], "total_rows": 0, "truncated": False}
+
+    monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")
+    await desk.say()
+    told = json.dumps(model.calls()[-1].messages, default=str)
+    assert "earlierWithheld" in told
+    assert '\\"earlier\\"' not in told and '"earlier"' not in told

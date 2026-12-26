@@ -20,7 +20,8 @@
  * screen does not have, or has more than one of, is answered back by name. A press that changes
  * something (a form's Save or action, a submit, a step she marks `changes`) waits for the user's
  * yes in the conversation; so does a choice, or a press on a switch or a check box, outside a form,
- * unless the control says it changes nothing.
+ * unless the control says it changes nothing. So does filling a field that saves what it holds
+ * when it is left (it says it changes something): she asks before she types into it.
  */
 
 import "./uiActions.css";
@@ -420,6 +421,40 @@ const SET_BY_PRESS =
   'input[type="checkbox"], input[type="radio"], [role="switch"], [role="checkbox"], ' +
   '[role="radio"], [role="option"], [role="menuitemcheckbox"], [role="menuitemradio"]';
 
+/** Whether `el` takes typed text: a text field or a code field, not one only picked from. */
+function takesText(el: HTMLElement): boolean {
+  if (isPicker(el)) return false;
+  if (codeFieldOf(el) !== null) return true;
+  if (el instanceof HTMLTextAreaElement) return !el.readOnly;
+  return (
+    el instanceof HTMLInputElement &&
+    !el.readOnly &&
+    !/^(checkbox|radio|button|submit|reset|image|file|range|color|hidden)$/.test(el.type)
+  );
+}
+
+/** Whether `el` is a field that saves what it holds when it is left (REQ-2471 review 4): one that
+ * takes text and says it changes something. Pressing it only places the cursor; filling it is
+ * what Polly asks about, since leaving it afterwards, by any press, saves. */
+function savesOnLeaving(el: HTMLElement): boolean {
+  return takesText(el) && el.closest("[data-changes]")?.getAttribute("data-changes") === "true";
+}
+
+/** Holds back every focusout of `el` until the returned function is called: the question in the
+ * conversation takes the focus, and a field that saves (or closes) when it is left must not do so
+ * while the person is still deciding. */
+function holdLeaving(el: HTMLElement): () => void {
+  const held = (e: FocusEvent) => {
+    if (e.target === el) e.stopPropagation();
+  };
+  window.addEventListener("focusout", held, true);
+  window.addEventListener("blur", held, true);
+  return () => {
+    window.removeEventListener("focusout", held, true);
+    window.removeEventListener("blur", held, true);
+  };
+}
+
 /** Whether `el` sits in a form, whose own Save or action makes its changes (and asks first). */
 function inForm(el: HTMLElement): boolean {
   return el.closest(".form-layout, form") !== null;
@@ -433,7 +468,8 @@ function changes(el: HTMLElement, declared: boolean | undefined, choosing = fals
   if (declared) return true;
   const marked = el.closest("[data-changes]")?.getAttribute("data-changes");
   if (marked === "false") return false;
-  if (marked === "true") return true;
+  // A field that saves when it is left changes nothing by being pressed: filling it asks.
+  if (marked === "true") return choosing || !takesText(el);
   if (choosing || el.matches(SET_BY_PRESS)) return !inForm(el);
   if (LIBRARY_RUN_BUTTONS.some((button) => el.closest(button) !== null)) return true;
   if (el instanceof HTMLButtonElement && el.type === "submit") return true;
@@ -501,7 +537,25 @@ export async function runUiActions(
     await highlighted(el, ctx.paceMs);
     try {
       if (action.do === "fill") {
-        const why = typeInto(pickerWithin(el) ?? el, action.value);
+        const field = pickerWithin(el) ?? el;
+        if (savesOnLeaving(field)) {
+          const name = accessibleName(field).trim() || describeTarget(action.target);
+          const asked = `Fill "${name}" with "${action.value}"? It is saved when the field is left.`;
+          const resume = holdLeaving(field);
+          let yes: boolean;
+          try {
+            yes = await ctx.confirm(asked);
+          } finally {
+            resume();
+          }
+          if (!yes) {
+            steps.push(`The user declined: ${describeTarget(action.target)} was not filled.`);
+            return { success: false, steps };
+          }
+          // Its own focus, so leaving it afterwards saves what was filled, as the user agreed.
+          field.focus();
+        }
+        const why = typeInto(field, action.value);
         if (why) {
           steps.push(`Could not fill ${describeTarget(action.target)}: ${why}.`);
           return { success: false, steps };

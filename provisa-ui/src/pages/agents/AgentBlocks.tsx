@@ -194,6 +194,7 @@ function QuestionBox({ block, of }: BlockProps) {
             {...v}
             value={values[v.name]}
             onChange={(value) => setValues((held) => ({ ...held, [v.name]: value }))}
+            saves={false}
           />
         ))}
         <Button
@@ -301,6 +302,7 @@ function SettingBlock({ block, of }: BlockProps) {
     <TypedValueInput
       {...setting}
       value={draft.value}
+      saves
       disabled={setting.setter !== "person" || of.held}
       onChange={(value) => {
         setDraft({ of: of.page, value });

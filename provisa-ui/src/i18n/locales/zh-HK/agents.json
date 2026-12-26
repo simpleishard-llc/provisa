@@ -191,7 +191,7 @@
     "doneNone": "它還沒有自行做過任何事。",
     "byTrigger": "由觸發器 {{trigger}} 啟動",
     "earlierRows": "更改之前（{{total}} 行中的 {{shown}} 行）：",
-    "earlierWithheld": "未顯示更改前的行：你的角色已無法讀取它們。",
+    "withheld": "未顯示它所說和所做的：你的角色已無法讀取它讀過的內容。",
     "outcome_running": "未記錄結束",
     "outcome_succeeded": "已完成",
     "outcome_failed": "失敗",

@@ -25,7 +25,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -235,18 +235,11 @@ def registered_key(gov: Any, tables: Any, target: Any) -> tuple[tuple[str, str],
     return tuple((exposed[k], types[k]) for k in key)
 
 
-def reads_as(gov: Any, target: Any) -> str:
-    """How the role ``gov`` (its governance context) was built for reads ``target``, a registered
-    table: the role, its row rule, and each column served, masked or hidden and how. Kept with the
-    earlier values a write's read returned, they are shown again only to a read that is the same
-    (REQ-2471, review 3)."""
+def _read_how(gov: Any, tid: int) -> str:
+    """How the role ``gov`` (its governance context) was built for reads the registered table
+    ``tid``: the role, its row rule, and each column served, masked or hidden and how."""
     import hashlib
 
-    from provisa.compiler.naming import table_id_of
-
-    tid = table_id_of(target, gov.table_map)
-    if tid is None:
-        raise RowsNotKept(f"{target.sql(dialect='postgres')} is not a registered table")
     rule = gov.rls_rules.get(tid)
     columns = [name for name, _type in gov.all_columns[tid]]
     members = gov.member_reads.get(tid)
@@ -268,21 +261,70 @@ def reads_as(gov: Any, target: Any) -> str:
     return hashlib.sha256(json.dumps(how, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def still_read_as(state: Any, role: str, statement: str, read_as: str) -> bool:
-    """Whether ``role`` reads the table the kept ``statement`` changed as its earlier values were
-    read (:func:`reads_as` gave ``read_as``): only then are they shown to it."""
-    import sqlglot
+def _reads_as_of(gov: Any, tids: set[int] | None) -> str:
+    """The role ``gov`` is built for, and how it reads each table of ``tids`` (every table it
+    reads when None), by each name the table is registered under."""
+    tables = {
+        name: _read_how(gov, tid)
+        for name, tid in gov.table_map.items()
+        if tids is None or tid in tids
+    }
+    return json.dumps({"role": gov.role_id, "tables": tables}, sort_keys=True)
 
+
+def reads_as(gov: Any, target: Any) -> str:
+    """How the role ``gov`` (its governance context) reads ``target``, a registered table. Kept
+    with what a write on it did, its earlier values and its words, they are shown again only to
+    a read that is the same (REQ-2471, reviews 3 and 4)."""
+    from provisa.compiler.naming import table_id_of
+
+    tid = table_id_of(target, gov.table_map)
+    if tid is None:
+        raise RowsNotKept(f"{target.sql(dialect='postgres')} is not a registered table")
+    return _reads_as_of(gov, {tid})
+
+
+def reads_as_every(state: Any, role: str) -> str:
+    """How ``role`` reads every table it reads: kept with what an agent says or does that names
+    no one table (its closing words, a question, a command), whose words may quote any of them
+    (REQ-2471, review 4)."""
+    return _reads_as_of(_governance(state, role), None)
+
+
+def read_the_same(state: Any, role: str) -> Callable[[str | None], bool]:
+    """Whether ``role`` reads every table a kept ``read_as`` (:func:`reads_as`,
+    :func:`reads_as_every`) names as it was read then: only then is what was kept with it shown to
+    it. A table it reads now that it did not then changes nothing; one it no longer reads
+    withholds it. The role's governance is built once for every ``read_as`` asked of it."""
     try:
-        touched = _touched(sqlglot.parse_one(statement, read="postgres"))
-        if touched is None:
+        gov = _governance(state, role)
+    except (KeyError, PermissionError) as unread:
+        # A role with no surface reads nothing as it was read: everything kept is withheld.
+        log.info("what an agent kept is withheld from %s: %s", role, unread)
+        return lambda _read_as: False
+    hows: dict[str, str | None] = {}
+
+    def how(name: str) -> str | None:
+        if name not in hows:
+            tid = gov.table_map.get(name)
+            hows[name] = None if tid is None or tid not in gov.all_columns else _read_how(gov, tid)
+        return hows[name]
+
+    def same(read_as: str | None) -> bool:
+        if read_as is None:
+            # Kept with no record of how it was read: it is not known to be read the same.
             return False
-        return reads_as(_governance(state, role), touched[0]) == read_as
-    except (RowsNotKept, KeyError, PermissionError) as unread:
-        # Not read as it was: a table no longer registered, a role with no surface or no read of
-        # it. The rows are withheld, which is what this answers.
-        log.info("earlier values withheld from %s: %s", role, unread)
-        return False
+        then = json.loads(read_as)
+        return gov.role_id == then["role"] and all(
+            how(name) == was for name, was in then["tables"].items()
+        )
+
+    return same
+
+
+def still_read_as(state: Any, role: str, read_as: str | None) -> bool:
+    """:func:`read_the_same`, for one ``read_as``."""
+    return read_the_same(state, role)(read_as)
 
 
 def _governance(state: Any, role: str) -> Any:
@@ -475,10 +517,21 @@ async def _run(
 
 
 async def _made(
-    state: Any, role: str, action: Action, kept: str, *, agent: str, person: str, request: Any
+    state: Any,
+    role: str,
+    action: Action,
+    kept: str,
+    *,
+    agent: str,
+    person: str,
+    request: Any,
+    allowed: Callable[[], Awaitable[None]] | None,
 ) -> dict:
     """Run ``action``, whose row is ``kept``, and keep how it ended. The rows it touches are read
-    and kept on its row before it runs, so a write that fails after it took effect keeps them."""
+    and kept on its row before it runs, so a write that fails after it took effect keeps them.
+    ``allowed``, when given, is awaited after that read and just before the change runs: an
+    approval withdrawn while the rows were read stops it (REQ-2471, review 4). None when the
+    person's own answer is the yes."""
     from provisa.api.mcp.chat import tool_error
     from provisa.audit.context import audit_identity_scope
 
@@ -496,6 +549,8 @@ async def _made(
                 async with state.model_db.acquire() as conn:
                     assert action.read_as is not None  # derived with reads
                     await approvals.read_before(conn, kept, earlier, action.read_as)
+            if allowed is not None:
+                await allowed()
             answer = await _run(state, role, action, request, sql, keys)
     except Exception as exc:
         async with state.model_db.acquire() as conn:
@@ -503,7 +558,12 @@ async def _made(
         raise
     async with state.model_db.acquire() as conn:
         await approvals.ended(conn, kept, approvals.SUCCEEDED)
-    return answer if earlier is None else {**answer, "earlier": earlier}
+    if earlier is None:
+        return answer
+    # The earlier values go back only as the role reads their table still (review 4, N2-bis).
+    if not still_read_as(state, role, action.read_as):
+        return {**answer, "earlierWithheld": True}
+    return {**answer, "earlier": earlier}
 
 
 async def act(
@@ -529,9 +589,14 @@ async def act(
     if action is None:
         raise ValueError("name what to do: a command with its arguments, or sql")
     action = _checked(state, role, action)
-    await _unchanged(state, agent.name, approval)
-    if not standing.attended:
-        await still_acts(state, role, agent, request)
+
+    async def allowed() -> None:
+        if standing.attended:
+            await _unchanged(state, agent.name, approval)
+        else:
+            await still_acts(state, role, agent, request)
+
+    await allowed()
     async with state.model_db.acquire() as conn:
         kept = await approvals.keep(
             conn,
@@ -541,6 +606,7 @@ async def act(
             covered,
             action,
             trigger_id=standing.trigger_id,
+            read_as=action.read_as or reads_as_every(state, role),
         )
     with within(scope):
         return await _made(
@@ -551,6 +617,7 @@ async def act(
             agent=agent.name,
             person=approval.person,
             request=request,
+            allowed=allowed,
         )
 
 
@@ -598,6 +665,9 @@ async def ask(state: Any, role: str, agent: "AgentTurn", given: Mapping[str, Any
             question,
             action,
             trigger_id=standing.trigger_id,
+            read_as=reads_as_every(state, role)
+            if action is None or action.read_as is None
+            else action.read_as,
         )
     return {"waiting": "The question is kept for the person. Go on with the rest."}
 
@@ -629,6 +699,8 @@ async def answer(
             agent=question["agent_name"],
             person=question["user_id"],
             request=request,
+            # The person answering is the yes: no approval is looked at.
+            allowed=None,
         )
 
 
@@ -770,5 +842,11 @@ async def run_unattended(
         current_acting_role.reset(acting)
     async with state.model_db.acquire() as conn:
         await approvals.keep(
-            conn, agent, person, approvals.SAID, said.strip(), trigger_id=trigger_id
+            conn,
+            agent,
+            person,
+            approvals.SAID,
+            said.strip(),
+            trigger_id=trigger_id,
+            read_as=reads_as_every(state, role),
         )

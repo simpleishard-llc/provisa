@@ -76,6 +76,8 @@ export function GraphFavorites({
                 <TextInput
                   ref={renameInputRef}
                   aria-label={t("graphSidebar.renameFavoriteInput")}
+                  // Saved when it is left: Polly asks before she fills it.
+                  data-changes="true"
                   classNames={{ input: "graph-fav-rename-input" }}
                   value={renameValue}
                   onChange={(e) => setRenameValue(e.target.value)}

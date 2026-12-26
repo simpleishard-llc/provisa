@@ -509,6 +509,7 @@ export function ProposalsTable({
                   variant="transparent"
                   aria-label={t("columnFilter.removeFilter", { column: f.col })}
                   data-testid={`discover-filter-chip-remove-${f.key}`}
+                  data-changes="true"
                   onClick={() => setFilter(f.key, null)}
                 >
                   <X size={11} />

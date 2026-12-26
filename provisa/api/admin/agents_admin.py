@@ -512,7 +512,7 @@ async def _approval(request: Request, name: str) -> dict:
     from provisa.agents import approvals
     from provisa.api.app import state
     from provisa.api.engine_error_names import client_value
-    from provisa.api.mcp.standing_approval import still_read_as
+    from provisa.api.mcp.standing_approval import read_the_same
 
     person = _agent_user(request)
     role = acting_role_of_request(request)
@@ -520,12 +520,15 @@ async def _approval(request: Request, name: str) -> dict:
         held = await approvals.given(conn, name, person)
         kept = await approvals.listed(conn, name, person)
 
-    def shown(k: Mapping[str, Any]) -> bool:
-        """Whether the earlier values kept on ``k`` are shown: only to a role that reads their
-        table as the role that read them did (review 3)."""
-        return k["earlier"] is not None and still_read_as(state, role, k["statement"], k["read_as"])
+    # What an action kept, its words, statement, arguments, error and earlier values, is shown
+    # only to a role that reads what it read as that role did then (reviews 3 and 4): words a
+    # run closed with may quote rows read under a role since taken.
+    same = read_the_same(state, role)
+    shown = {k["id"]: same(k["read_as"]) for k in kept}
 
-    seen = {k["id"]: shown(k) for k in kept}
+    def withheld_or(k: Mapping[str, Any], value: Any) -> Any:
+        return value if shown[k["id"]] else None
+
     return {
         "approval": None
         if held is None
@@ -535,15 +538,15 @@ async def _approval(request: Request, name: str) -> dict:
                 "id": k["id"],
                 "at": k["at"],
                 "triggerId": k["trigger_id"],
-                "says": k["says"],
+                "says": withheld_or(k, k["says"]),
                 "command": k["command"],
-                "arguments": k["arguments"],
-                "statement": k["statement"],
+                "arguments": withheld_or(k, k["arguments"]),
+                "statement": withheld_or(k, k["statement"]),
                 "outcome": k["outcome"],
-                "error": client_value(k["error"]),
-                "earlier": k["earlier"] if seen[k["id"]] else None,
+                "error": withheld_or(k, client_value(k["error"])),
+                "earlier": withheld_or(k, k["earlier"]),
                 # Kept, but not shown to the role the caller acts as now.
-                "earlierWithheld": k["earlier"] is not None and not seen[k["id"]],
+                "withheld": not shown[k["id"]],
             }
             for k in kept
         ],

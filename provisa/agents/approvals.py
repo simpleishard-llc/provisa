@@ -78,7 +78,8 @@ class Action:
     #: (``standing_approval.pinned``). Derived with ``reads``; never kept.
     key: tuple[tuple[str, str], ...] = ()
     #: How the role reads the statement's table (``standing_approval.reads_as``): its earlier
-    #: values are shown only to a read that is the same. Derived with ``reads``.
+    #: values and what is kept with it are shown only to a read that is the same. Derived with
+    #: ``reads``.
     read_as: str | None = None
 
     @classmethod
@@ -350,8 +351,11 @@ async def keep(
     action: Action | None = None,
     *,
     trigger_id: str | None = None,
+    read_as: str,
 ) -> str:
-    """Keep one action, question or closing word of the agent for ``person``; its id."""
+    """Keep one action, question or closing word of the agent for ``person``; its id. ``read_as``
+    is how the role it acts as reads what it may quote (``standing_approval.reads_as``): what it
+    says and does is shown only to a read that is the same."""
     kept = str(uuid.uuid4())
     action = action or Action()
     await conn.execute_core(
@@ -367,6 +371,7 @@ async def keep(
             statement=action.sql,
             reads=action.reads,
             outcome=outcome,
+            read_as=read_as,
         )
     )
     return kept

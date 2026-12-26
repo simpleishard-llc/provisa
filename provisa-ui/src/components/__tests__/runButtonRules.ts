@@ -393,6 +393,44 @@ function returnedSends(
   return out;
 }
 
+/** The members of the object literal `e` that send a change in `scope`: its own properties and
+ * methods that do, and those of an object it spreads (review 4: an agent page's handlers, carried
+ * in one object prop). */
+function objectSends(e: ts.ObjectLiteralExpression, scope: Sends): Set<string> {
+  const out = new Set<string>();
+  for (const p of e.properties) {
+    if (ts.isShorthandPropertyAssignment(p)) {
+      if (scope.names.has(p.name.text)) out.add(p.name.text);
+    } else if (ts.isSpreadAssignment(p)) {
+      const spread = unwrapped(p.expression);
+      if (ts.isIdentifier(spread)) for (const m of scope.members.get(spread.text) ?? []) out.add(m);
+    } else if (p.name !== undefined && sendsIn(p, scope)) out.add(p.name.getText());
+  }
+  return out;
+}
+
+/** Adds to `scope` each object `root` declares whose members send a change: `const of = { onSave:
+ * save }`, then `of.onSave`. */
+function bindObjects(root: ts.Node, scope: Sends): boolean {
+  let grew = false;
+  const visit = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined) {
+      const e = unwrapped(n.initializer);
+      if (ts.isObjectLiteralExpression(e)) {
+        const sends = objectSends(e, scope);
+        const had = scope.members.get(n.name.text)?.size ?? 0;
+        if (sends.size > had) {
+          scope.members.set(n.name.text, sends);
+          grew = true;
+        }
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(root);
+  return grew;
+}
+
 /** The function of a top-level declaration's initializer: itself, or the one handed to a wrapper
  * (memo, forwardRef, useCallback). */
 function functionOf(e: ts.Node | undefined): ts.SignatureDeclaration | undefined {
@@ -447,7 +485,9 @@ function scopesOf(
         members: new Map([...top.members, ...(given?.members ?? [])]),
       };
       bindHooks(unit!, callable, scope);
-      grow(scope, new Map([...inner].filter(([, body]) => ownerOf(body) === unit)));
+      const own = new Map([...inner].filter(([, body]) => ownerOf(body) === unit));
+      do grow(scope, own);
+      while (bindObjects(unit!, scope));
       scopes.set(unit, scope);
     }
     return scopes.get(unit)!;
@@ -592,6 +632,22 @@ export function parseChangeFile(file: string, source: string): ChangeFile {
   };
 }
 
+/** An attribute of an element, as it is written or as an object spread into it gives it. */
+interface Attr {
+  name: string;
+  value: ts.Node | undefined;
+}
+
+/** The members that send a change of what an attribute hands (`of={of}`, `of={{ ...of, x }}`),
+ * as `scope` knows them: an object prop carries the handlers in it (review 4). */
+function handedMembers(value: ts.Node, scope: Sends): Set<string> {
+  const e = ts.isJsxExpression(value) && value.expression ? unwrapped(value.expression) : undefined;
+  if (e === undefined) return new Set();
+  if (ts.isIdentifier(e)) return new Set(scope.members.get(e.text) ?? []);
+  if (ts.isObjectLiteralExpression(e)) return objectSends(e, scope);
+  return new Set();
+}
+
 /** One component file read by the change rule: its buttons and controls that send a change and
  * say nothing of it, and the props it hands to components that send one. */
 function readChanges(
@@ -611,11 +667,21 @@ function readChanges(
     const param = fn.parameters[0]?.name;
     if (!props.size || param === undefined) return undefined;
     const given: Sends = { names: new Set(), members: new Map() };
+    /** The members of the prop `name` handed that send: `of.onSave` hands `of`'s `onSave`. */
+    const membersOf = (name: string) =>
+      new Set(
+        [...props].filter((p) => p.startsWith(`${name}.`)).map((p) => p.slice(name.length + 1)),
+      );
     if (ts.isObjectBindingPattern(param)) {
-      for (const e of param.elements)
-        if (ts.isIdentifier(e.name) && props.has((e.propertyName ?? e.name).getText()))
-          given.names.add(e.name.text);
-    } else if (ts.isIdentifier(param)) given.members.set(param.text, props);
+      for (const e of param.elements) {
+        if (!ts.isIdentifier(e.name)) continue;
+        const prop = (e.propertyName ?? e.name).getText();
+        if (props.has(prop)) given.names.add(e.name.text);
+        const members = membersOf(prop);
+        if (members.size) given.members.set(e.name.text, members);
+      }
+    } else if (ts.isIdentifier(param))
+      given.members.set(param.text, new Set([...props].filter((p) => !p.includes("."))));
     return given;
   };
   const { at: scopeAt, units: tops } = scopesOf(
@@ -624,9 +690,67 @@ function readChanges(
     hooksOf(sf, file, sources.hooks, self),
     handed,
   );
-  const rendered = componentImports(sf, file, resolveModule);
+  const imported = componentImports(sf, file, resolveModule);
   for (const name of tops.keys())
-    if (/^[A-Z]/.test(name)) rendered.set(name, { module: self, component: name });
+    if (/^[A-Z]/.test(name)) imported.set(name, { module: self, component: name });
+  const rendered = new Map([...imported].map(([tag, from]) => [tag, [from]]));
+  // A component picked from a map the file declares (`const Draw = BLOCKS[block.widget]`): what is
+  // handed to it is handed to every component of the map (review 4).
+  const maps = new Map<string, { module: string; component: string }[]>();
+  for (const [name, node] of declared(sf)) {
+    const e = unwrapped(node as ts.Expression);
+    if (!ts.isObjectLiteralExpression(e)) continue;
+    const of = e.properties.flatMap((p) => {
+      const value = ts.isPropertyAssignment(p)
+        ? p.initializer
+        : ts.isShorthandPropertyAssignment(p)
+          ? p.name
+          : undefined;
+      const from = value && ts.isIdentifier(value) ? imported.get(value.text) : undefined;
+      return from ? [from] : [];
+    });
+    if (of.length) maps.set(name, of);
+  }
+  const picked = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+      const e = unwrapped(n.initializer);
+      if (ts.isElementAccessExpression(e) && ts.isIdentifier(e.expression)) {
+        const of = maps.get(e.expression.text);
+        if (of) rendered.set(n.name.text, of);
+      }
+    }
+    ts.forEachChild(n, picked);
+  };
+  picked(sf);
+
+  /** The object `sf` declares as `name`, nearest to `at`: what a spread of it gives an element. */
+  const objectNamed = (name: string): ts.ObjectLiteralExpression | undefined => {
+    let found: ts.ObjectLiteralExpression | undefined;
+    const visit = (n: ts.Node): void => {
+      if (found) return;
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name) {
+        const e = n.initializer && unwrapped(n.initializer);
+        if (e && ts.isObjectLiteralExpression(e)) found = e;
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    return found;
+  };
+  /** An element's attributes, with those an object spread into it gives (`{...typed}`). */
+  const attributesOf = (open: ts.JsxOpeningLikeElement): Attr[] =>
+    open.attributes.properties.flatMap((a): Attr[] => {
+      if (ts.isJsxAttribute(a)) return [{ name: a.name.getText(), value: a.initializer }];
+      const spread = unwrapped(a.expression);
+      const object = ts.isIdentifier(spread) ? objectNamed(spread.text) : undefined;
+      const literal = ts.isObjectLiteralExpression(spread) ? spread : object;
+      return (literal?.properties ?? []).flatMap((p): Attr[] => {
+        if (ts.isShorthandPropertyAssignment(p)) return [{ name: p.name.text, value: p.name }];
+        if (!ts.isPropertyAssignment(p)) return [];
+        const name = ts.isStringLiteral(p.name) ? p.name.text : p.name.getText();
+        return [{ name, value: p.initializer }];
+      });
+    });
 
   const unmarked: UnmarkedRun[] = [];
   const handing: Handed[] = [];
@@ -634,15 +758,15 @@ function readChanges(
     const open = opening(n);
     if (open) {
       const tag = open.tagName.getText();
-      const attrs = open.attributes.properties.filter(ts.isJsxAttribute);
-      const attr = (name: string) => attrs.find((a) => a.name.getText() === name);
+      const attrs = attributesOf(open);
+      const attr = (name: string) => attrs.find((a) => a.name === name);
       const marked = MARKS_ITSELF.has(tag) || attr(OWN_PROP[tag] ?? MARK) !== undefined;
-      const scope = attrs.some((a) => a.initializer) ? scopeAt(n) : undefined;
+      const scope = attrs.some((a) => a.value) ? scopeAt(n) : undefined;
       const sends = (name: string) => {
-        const given = attr(name)?.initializer;
+        const given = attr(name)?.value;
         return given !== undefined && scope !== undefined && sendsIn(given, scope);
       };
-      const submit = attr("type")?.initializer;
+      const submit = attr("type")?.value;
       const submits =
         submit !== undefined && ts.isStringLiteral(submit) && submit.text === "submit";
       const line = () => sf.getLineAndCharacterOfPosition(n.getStart()).line + 1;
@@ -653,11 +777,19 @@ function readChanges(
         unmarked.push({ line: line(), name: tag });
       else if (CONTROLS.test(tag) && sends("onChange") && !marked)
         unmarked.push({ line: line(), name: tag });
+      // A field that saves what it holds when it is left (review 4): Polly asks before she
+      // fills one only when it says so.
+      else if (sends("onBlur") && !marked) unmarked.push({ line: line(), name: tag });
       const from = rendered.get(tag);
       if (from !== undefined && scope !== undefined && !said)
-        for (const a of attrs)
-          if (a.initializer !== undefined && sendsIn(a.initializer, scope))
-            handing.push({ ...from, prop: a.name.getText(), at: `${file}:${line()}` });
+        for (const a of attrs) {
+          if (a.value === undefined) continue;
+          const at = `${file}:${line()}`;
+          const props = sendsIn(a.value, scope)
+            ? [a.name]
+            : [...handedMembers(a.value, scope)].map((m) => `${a.name}.${m}`);
+          for (const prop of props) for (const f of from) handing.push({ ...f, prop, at });
+        }
     }
     ts.forEachChild(n, visit);
   };

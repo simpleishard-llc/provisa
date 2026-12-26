@@ -191,7 +191,7 @@
     "doneNone": "まだ自分では何も行っていません。",
     "byTrigger": "トリガー {{trigger}} により開始",
     "earlierRows": "変更前 ({{total}} 行中 {{shown}} 行):",
-    "earlierWithheld": "変更前の行は表示されません。あなたのロールではもう読み取れません。",
+    "withheld": "言ったことと行ったことは表示されません。あなたのロールでは、それが読んだものをもう読み取れません。",
     "outcome_running": "終了の記録なし",
     "outcome_succeeded": "完了",
     "outcome_failed": "失敗",

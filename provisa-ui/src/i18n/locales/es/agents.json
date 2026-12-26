@@ -191,7 +191,7 @@
     "doneNone": "Todavía no ha hecho nada por sí mismo.",
     "byTrigger": "iniciado por el disparador {{trigger}}",
     "earlierRows": "Antes del cambio ({{shown}} de {{total}} filas):",
-    "earlierWithheld": "No se muestran las filas anteriores al cambio: su rol ya no puede leerlas.",
+    "withheld": "No se muestra lo que dijo e hizo: su rol ya no lee lo que leyó.",
     "outcome_running": "Sin final registrado",
     "outcome_succeeded": "Hecho",
     "outcome_failed": "Falló",

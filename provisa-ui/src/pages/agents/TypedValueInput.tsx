@@ -24,6 +24,7 @@ export function TypedValueInput({
   value,
   onChange,
   onDone,
+  saves,
   required = false,
   disabled = false,
 }: {
@@ -34,17 +35,23 @@ export function TypedValueInput({
   onChange: (value: AgentValue) => void;
   /** Told when a value that is typed is finished: its field is left, or Enter is pressed. */
   onDone?: () => void;
+  /** Whether a change saves itself (an agent's own setting, REQ-2471 review 4): a switch or a
+   * choice as it is made, a typed value when its field is left. Polly asks before either. */
+  saves: boolean;
   required?: boolean;
   disabled?: boolean;
 }) {
   const label = readable(name);
   const testId = `agent-value-${name}`;
+  // Said on each control itself, which Polly reads (uiActions `changes`).
+  const changes = saves ? "true" : "false";
   const typed = {
     label,
     required,
     disabled,
     size: "sm",
     "data-testid": testId,
+    "data-changes": changes,
     onBlur: onDone,
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key === "Enter") onDone?.();
@@ -61,6 +68,7 @@ export function TypedValueInput({
               disabled={disabled}
               onChange={(e) => onChange(e.currentTarget.checked)}
               data-testid={testId}
+              data-changes={changes}
             />
           </FormField>
         </FormChecks>
@@ -85,6 +93,7 @@ export function TypedValueInput({
         allowDeselect={!required}
         onChange={onChange}
         data-testid={testId}
+        data-changes={changes}
       />
     );
   if (type === "choices" || type === "domains")
@@ -94,6 +103,7 @@ export function TypedValueInput({
         options={options.map((o) => ({ id: o, label: o }))}
         value={(value ?? []) as string[]}
         onChange={onChange}
+        data-changes={changes}
       />
     );
   return (

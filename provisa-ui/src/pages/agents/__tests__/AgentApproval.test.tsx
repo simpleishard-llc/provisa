@@ -28,7 +28,7 @@ const action = (over: Partial<AgentOwnAction>): AgentOwnAction => ({
   outcome: "succeeded",
   error: null,
   earlier: null,
-  earlierWithheld: false,
+  withheld: false,
   ...over,
 });
 
@@ -97,13 +97,25 @@ it("has a waiting question's change made when the person says so", async () => {
   ]);
 });
 
-it("says the earlier rows are withheld from a role that can no longer read them", async () => {
-  held.actions = [action({ earlierWithheld: true })];
+it("shows nothing an action kept to a role that no longer reads what it read", async () => {
+  // Review 4 N2-bis: its words, statement, arguments and error came back to any role.
+  held.actions = [
+    action({ withheld: true, says: null, arguments: null, outcome: "said", command: null }),
+  ];
   await open();
-  const withheld = await screen.findByTestId("agent-earlier-withheld-a1");
+  const withheld = await screen.findByTestId("agent-withheld-a1");
   expect(withheld.textContent).toBe(
-    "The rows as they were before the change are not shown: your role can no longer read them.",
+    "What it said and did is not shown: your role no longer reads what it read.",
   );
+  expect(screen.queryByText("null")).toBeNull();
+});
+
+it("offers no Do it for a waiting question that is withheld", async () => {
+  held.actions = [action({ outcome: "waiting", withheld: true, says: null, arguments: null })];
+  await open();
+  await screen.findByTestId("agent-withheld-a1");
+  expect(screen.queryByTestId("agent-question-run")).toBeNull();
+  expect(screen.getByTestId("agent-question-dismiss")).toBeTruthy();
 });
 
 it("offers to do nothing for a question that names no change", async () => {

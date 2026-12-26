@@ -183,8 +183,8 @@ export interface AgentOwnAction {
   at: string;
   /** The trigger that started it; null in a conversation. */
   triggerId: string | null;
-  /** What covered it, what it asks, or its closing word. */
-  says: string;
+  /** What covered it, what it asks, or its closing word; null when withheld. */
+  says: string | null;
   command: string | null;
   arguments: Record<string, unknown> | null;
   statement: string | null;
@@ -192,8 +192,9 @@ export interface AgentOwnAction {
   error: string | null;
   /** The rows a statement changed, as they were before it. */
   earlier: { rows: Record<string, unknown>[]; total_rows: number } | null;
-  /** Earlier rows were kept, but the caller's role can no longer read them (REQ-2471). */
-  earlierWithheld: boolean;
+  /** Its words, arguments, statement, error and earlier rows were kept, but the caller's role no
+   * longer reads what it read as it did then, so each is null (REQ-2471). */
+  withheld: boolean;
 }
 
 /** What the caller approved an agent to do without asking, and what came of it. */
