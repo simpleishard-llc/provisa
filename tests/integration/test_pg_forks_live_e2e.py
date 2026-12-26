@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 675f2a7b-d9cf-4f66-bce6-1ddbb45131ae
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -49,6 +50,8 @@ from tests.embedded_pg import DATABASE, PASSWORD, ROLE, LocalPostgres, start_loc
 _WIDGETS = [(1, 10, "bolt"), (2, 20, "nut"), (3, 10, "gear")]
 _CUSTOMERS = [(10, "acme"), (20, "globex")]
 _JOINED = [(1, "acme"), (2, "globex"), (3, "acme")]
+_MANY = 50_000
+_MANY_SUM = _MANY * (_MANY + 1) // 2
 
 
 @pytest.fixture(scope="module")
@@ -118,6 +121,50 @@ async def _seed_fork(stype: str) -> None:
             "CREATE TABLE public.widgets (id int PRIMARY KEY, customer_id int, name text)"
         )
         await conn.executemany("INSERT INTO public.widgets VALUES ($1, $2, $3)", _WIDGETS)
+        # Enough rows, analyzed, for the scanner's page-split read and postgres_fdw's sampled
+        # ANALYZE at attach: neither runs on a three-row table.
+        await conn.execute("DROP TABLE IF EXISTS public.many")
+        await conn.execute("CREATE TABLE public.many (id int PRIMARY KEY, label text)")
+        await conn.execute(
+            f"INSERT INTO public.many SELECT g, 'n' || g FROM generate_series(1, {_MANY}) g"
+        )
+        await conn.execute("ANALYZE public.many")
+    finally:
+        await conn.close()
+
+
+async def _fork_facts(stype: str) -> dict:
+    """What the fork reports of itself and of ``public.many``: its version, the pages and rows its
+    catalog holds for the table (the scanner splits a read by those pages)."""
+    conn = await _fork_connect(stype)
+    try:
+        row = await conn.fetchrow(
+            "SELECT version() AS version, c.relpages, c.reltuples FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE c.relname = 'many' AND n.nspname = 'public'"
+        )
+        return dict(row)
+    finally:
+        await conn.close()
+
+
+async def _ctid_is_not_a_row_address(stype: str) -> None:
+    """Why neither connector writes a fork upstream: both update and delete a remote row by its
+    ctid. YugabyteDB refuses the column; a Greenplum ctid is its segment's own, so with more than
+    one segment the same ctid names a row on each."""
+    conn = await _fork_connect(stype)
+    try:
+        if stype == "yugabytedb":
+            with pytest.raises(asyncpg.PostgresError, match="ctid"):
+                await conn.fetch("SELECT ctid FROM public.many WHERE id = 1")
+            return
+        segments = await conn.fetchval(
+            "SELECT count(*) FROM gp_segment_configuration WHERE content >= 0 AND role = 'p'"
+        )
+        repeats = await conn.fetchval(
+            "SELECT count(*) - count(DISTINCT ctid::text) FROM public.many"
+        )
+        assert repeats > 0 or segments == 1, (segments, repeats)
     finally:
         await conn.close()
 
@@ -126,6 +173,7 @@ async def _drop_fork_table(stype: str) -> None:
     conn = await _fork_connect(stype)
     try:
         await conn.execute("DROP TABLE IF EXISTS public.widgets")
+        await conn.execute("DROP TABLE IF EXISTS public.many")
     finally:
         await conn.close()
 
@@ -242,6 +290,18 @@ async def _on_duckdb(stype: str, server: LocalPostgres, tmp_path) -> None:
     gone = rt.run_sync(duck(f"SELECT count(*) FROM {fork_rel}"))
     assert gone.rows[0][0] == len(_WIDGETS)
 
+    # A large table read as the scanner reads PostgreSQL's: split by pages where the fork's
+    # catalog gives pages (one page a task here, the most tasks it makes), whole where it does not.
+    facts = await _fork_facts(stype)
+    rt.run_sync(duck("SET GLOBAL pg_pages_per_task = 1"))
+    many_src = _duck_source(f"dk-{stype}-many", stype, _fork(stype), "public", "many")
+    rt.attach_source(many_src)
+    many_rel = rt._phys_name(many_src)
+    whole = rt.run_sync(duck(f"SELECT count(*), sum(id) FROM {many_rel}"))
+    assert tuple(whole.rows[0]) == (_MANY, _MANY_SUM), facts
+    part = rt.run_sync(duck(f"SELECT count(*) FROM {many_rel} WHERE id BETWEEN 100 AND 199"))
+    assert part.rows[0][0] == 100, facts
+
 
 async def _on_postgres(stype: str, server: LocalPostgres) -> None:
     engine = build_pg_engine()
@@ -284,6 +344,13 @@ async def _on_postgres(stype: str, server: LocalPostgres) -> None:
         await _write_through_native_driver(stype, "DELETE FROM public.widgets WHERE id = 4")
         gone = rt.run_sync(pg(f"SELECT count(*) FROM {fork_rel}"))
         assert gone.rows[0][0] == len(_WIDGETS)
+
+        # A large table: attaching it ANALYZEs the foreign table, which samples the fork.
+        many_src = _pg_source(f"pg-{stype}-many", stype, _fork(stype), "public", "many")
+        rt.attach_source(many_src)
+        many_rel = f'"{live_view_schema(many_src.catalog, many_src.schema_name)}"."many"'
+        whole = rt.run_sync(pg(f"SELECT count(*), sum(id) FROM {many_rel}"))
+        assert tuple(whole.rows[0]) == (_MANY, _MANY_SUM)
     finally:
         rt.close()
 
@@ -306,6 +373,7 @@ async def _read_live_on_both_engines(stype: str, server: LocalPostgres, tmp_path
         assert federate(_registered(stype), build()) is Strategy.VIRTUAL
     await _seed_fork(stype)
     try:
+        await _ctid_is_not_a_row_address(stype)
         await _on_duckdb(stype, server, tmp_path)
         await _on_postgres(stype, server)
     finally:

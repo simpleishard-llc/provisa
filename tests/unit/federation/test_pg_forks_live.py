@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: ebac8545-b653-4363-83bf-6d7fdc8774b1
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -101,3 +102,20 @@ def test_each_fork_has_its_own_key_and_postgresql_keeps_its_own(make):
 def test_cockroachdb_is_refused_by_name(make):
     with pytest.raises(ValueError, match="cockroachdb"):
         make("cockroachdb")
+
+
+@pytest.mark.parametrize("stype", _FORKS)
+def test_a_fork_cap_below_the_worker_count_is_refused_at_save_on_duckdb(stype, monkeypatch):
+    """REQ-1909: the scanner divides a fork's live-read cap over the workers' pools as it does
+    PostgreSQL's, so a cap below the worker count is refused when the source is saved, not at its
+    next attach."""
+    from provisa.api.admin.schema_mutation import _validate_source_load_management
+    from provisa.api.admin.types import SourceInput
+
+    monkeypatch.setattr("provisa.core.boot_lock.expected_workers", lambda: 4)
+    monkeypatch.setattr("provisa.api.admin.schema_mutation._engine_name", lambda: "duckdb")
+    result = _validate_source_load_management(
+        SourceInput(id=f"s-{stype}", type=stype, max_live_concurrency=3)
+    )
+    assert result is not None and result.success is False
+    assert result.code == "schema.max_live_concurrency_below_workers"
