@@ -809,8 +809,13 @@ export async function killRebootBackend(proc: ChildProcess): Promise<void> {
  * exasol's reboot case both ways. Nothing after the kill reads through the page: every post-reboot
  * check is queryRebootBackend's own fetch. */
 export async function stopRebootBackend(page: Page, proc: ChildProcess): Promise<void> {
-  await page.goto("about:blank");
-  await killRebootBackend(proc);
+  // The kill runs whatever the navigation does: a page a timed-out test already closed throws
+  // here, and a backend left running holds the reboot port for every later case.
+  try {
+    await page.goto("about:blank");
+  } finally {
+    await killRebootBackend(proc);
+  }
 }
 
 /** Query the reboot-harness backend directly (not through `page` — the browser's fetch stays
@@ -1223,9 +1228,12 @@ export async function runRebootCase(
     }
     for (const pattern of routes) await page.unroute(pattern);
   } finally {
-    await stopRebootBackend(page, proc);
-    if (landedSourceId && [startEngine, ...engineSequence].includes("databricks")) {
-      dropDatabricksCatalog(landedSourceId);
+    try {
+      await stopRebootBackend(page, proc);
+    } finally {
+      if (landedSourceId && [startEngine, ...engineSequence].includes("databricks")) {
+        dropDatabricksCatalog(landedSourceId);
+      }
     }
   }
 }

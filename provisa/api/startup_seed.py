@@ -52,7 +52,7 @@ from provisa.api._ontology_views import (
 )
 from provisa.core.control_plane import bring_up_platform
 from provisa.security.rights import ONTOLOGY_DOMAIN_ID
-from provisa.core.database import Connection, create_engine_from_url
+from provisa.core.database import Connection, create_engine_from_url, set_role_session_defaults
 from provisa.api._catalog_descriptions import (
     COLUMN_DESCRIPTIONS as _COL_DESC,
     TABLE_DESCRIPTIONS as _TBL_DESC,
@@ -936,6 +936,9 @@ async def _init_control_planes(
         # (provisa/core/region_stores.py). Laid out only when its layout stamp is not this
         # release's: PUT /admin/config runs this boot again beside the live runtime's readers,
         # where schema.sql's ALTER TABLEs take AccessExclusive locks and deadlocked them (J710).
+        # REQ-2006, REQ-748: the role's server-side session defaults, on every boot as before: role
+        # state, which the layout stamp does not cover, and no lock on the org's tables.
+        set_role_session_defaults(tenant_engine)
         await lay_out_schema(state.model_db, schema_sql_path.read_text(), org_id)
 
     host, port, database, username, _pw = cp.tenant_parts()
