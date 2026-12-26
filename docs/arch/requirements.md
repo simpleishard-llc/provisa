@@ -29885,3 +29885,13 @@ Maintainer 2026-12-26 (relates to [REQ-987](#REQ-987), [REQ-1867](#REQ-1867)). D
 **Code:** —
 
 **Tests:** —
+
+### REQ-2500 · Federation {#REQ-2500}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26 (relates to [REQ-673](#REQ-673), [REQ-875](#REQ-875)). OPTIONAL ANALYZE FUNCTIONS. A code resolver may provide, per table, two separate optional functions: analyze count and analyze sample. Neither: the ceiling or default count and an empty sample ([REQ-673](#REQ-673)). Count only: its count, empty sample. Sample only: the ceiling or default count, its sample. Both: its count and its sample. A count may be approximate and the resolver says whether it is exact; only an exact count may answer a person's count(*), under [REQ-875](#REQ-875)'s guards. A sample is spread across the whole table; the docs tell authors to leave it out if they cannot sample fairly. A count of 30,000 or fewer is passed on as is and PostgreSQL then reads the table normally; the 30,001 minimum applies only to the ceiling and default. A function that fails reports its error; the default never stands in for it. Built-in sources use the same mechanism: OData $count, GraphQL totalCount and an X-Total-Count header are that source's count function, which is how [REQ-673](#REQ-673)'s per-source totals are produced. Every resolver language provides it: Python, Node, Go and Rust.
+
+**Code:** —
+
+**Tests:** —
