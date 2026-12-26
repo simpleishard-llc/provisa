@@ -7,6 +7,14 @@ name: Build PG Extensions
 #
 # A bundle is <os>-<arch> for PostgreSQL 16 (pgserver's major, the embedded tier's) and
 # <os>-<arch>-pg<major> for another major (an operator's own PostgreSQL, REQ-1873).
+#
+# A release builds it once (REQ-1989): "Release: package" starts it on the notes commit of
+# release/<version> as a dry run (publish false) beside build-dmg.yml's, and "Release: cut" starts it
+# on the tag with publish and publish_from_run naming that dry run. Such a run builds nothing: it
+# checks the dry run (scripts/ci/publish_from_run.py pg-ext), installs its wheels again and uploads
+# them to PyPI. build-dmg.yml attaches the dry run's bundles, wheels and reports to the draft
+# (attach-extensions), before its draft check, so the release never waits on, or takes the previous
+# release's wheels in place of, a build still running here.
 
 on:
   workflow_dispatch:
@@ -22,13 +30,22 @@ on:
           bundle. [] builds none.
         type: string
         default: '["parquet_fdw", "parquet_s3_fdw", "pg_analytics"]'
+      publish_from_run:
+        description: >-
+          A release only (on its tag, with publish): the dry run of this workflow on
+          release/<version> at the tagged commit whose wheels are uploaded to PyPI. Nothing is built.
+        type: string
+        required: false
+        default: ""
 
-# A run on a tag restores main's caches and saves none: no other ref can read a tag's entry, and one
-# release's (four builds of 1.4 GB, two vcpkg trees of 0.6 GB) took 7 GB of the repository's 10 GB, so
-# GitHub deleted the entries other runs were using (Integration suite run 51464088022).
+# A run on a tag or a release branch restores main's caches and saves none: no other ref can read
+# its entry, and one release's (four builds of 1.4 GB, two vcpkg trees of 0.6 GB) took 7 GB of the
+# repository's 10 GB, so GitHub deleted the entries other runs were using (Integration suite run
+# 51464088022). The dry run of a release runs on its branch.
 
 permissions:
   contents: write   # upload release assets
+  actions: read     # a release's dry-run artifacts (publish_from_run)
 
 concurrency:
   group: build-pg-ext-${{ github.ref }}
@@ -48,7 +65,7 @@ jobs:
   #   macOS         vcpkg curl: "Could NOT find OpenSSL ... (missing: OPENSSL_INCLUDE_DIR)"
   extras:
     name: extra ${{ matrix.ext }} ${{ matrix.target.bundle }}
-    if: inputs.extras != '[]'
+    if: inputs.extras != '[]' && inputs.publish_from_run == ''
     runs-on: ${{ matrix.target.runner }}
     strategy:
       fail-fast: false
@@ -154,7 +171,7 @@ jobs:
           files="$(cd "${VCPKG_DOWNLOADS:?}" && find . -path ./temp -prune -o -type f -print | LC_ALL=C sort | shasum -a 256 | cut -c1-16)"
           echo "key=$PREFIX$files" >> "$GITHUB_OUTPUT"
       - name: Save vcpkg source downloads
-        if: always() && github.ref_type != 'tag' && steps.vcpkg-downloads-key.outputs.key != steps.vcpkg-downloads.outputs.cache-matched-key
+        if: always() && github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && steps.vcpkg-downloads-key.outputs.key != steps.vcpkg-downloads.outputs.cache-matched-key
         uses: actions/cache/save@v4
         with:
           path: |
@@ -169,14 +186,14 @@ jobs:
           "${{ matrix.target.pg }}" "${{ matrix.target.smoke }}" --require "${{ matrix.ext }}"
 
       - name: Save the vcpkg tree
-        if: github.ref_type != 'tag' && steps.vcpkg.outputs.cache-hit != 'true'
+        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && steps.vcpkg.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/vcpkg
           key: vcpkg-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-v1
 
       - name: Save the PG source build
-        if: github.ref_type != 'tag' && steps.pg-build.outputs.cache-hit != 'true'
+        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && steps.pg-build.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/provisa-fdw
@@ -193,7 +210,7 @@ jobs:
     name: pg-ext ${{ matrix.bundle }}
     needs: extras
     # The extras that built join their bundle; a failed extra fails its own job, not the bundle.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && inputs.publish_from_run == '' }}
     runs-on: ${{ matrix.runner }}
     # PostgreSQL 16 is pgserver's (pixeltable-pgserver 0.5.1, 16.11): its bundles load into the
     #   embedded tier and are smoke-tested in pgserver where a pgserver wheel exists (macOS arm64 and
@@ -281,14 +298,14 @@ jobs:
         run: bash scripts/ci/smoke_pg_ext_bundle.sh "dist/pg-ext/${{ matrix.bundle }}" "${{ matrix.pg }}" "${{ matrix.smoke }}"
 
       - name: Save the vcpkg tree (unshallow — pinned baselines)
-        if: github.ref_type != 'tag' && steps.vcpkg.outputs.cache-hit != 'true'
+        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && steps.vcpkg.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/vcpkg
           key: vcpkg-${{ matrix.os }}-${{ matrix.arch }}-v1
 
       - name: Save the PG source build and FDW clones
-        if: github.ref_type != 'tag' && steps.pg-build.outputs.cache-hit != 'true'
+        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && steps.pg-build.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/provisa-fdw
@@ -324,6 +341,7 @@ jobs:
   # scripts/ci/build_pg_extensions_windows.ps1. Smoke-tested in pgserver's win_amd64 PostgreSQL 16.
   windows:
     name: pg-ext windows-x64
+    if: inputs.publish_from_run == ''
     runs-on: windows-latest
     env:
       BUNDLE: windows-x64
@@ -351,7 +369,7 @@ jobs:
           python scripts/ci/smoke_pg_extensions.py dist/pg-ext/windows-x64 \
             --require file_fdw --require postgres_fdw --require fuzzystrmatch
       - name: Save the PG source build
-        if: github.ref_type != 'tag' && steps.pg-build.outputs.cache-hit != 'true'
+        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && steps.pg-build.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/provisa-fdw
@@ -386,7 +404,7 @@ jobs:
     name: Build + publish provisa-pg-ext wheels
     needs: [unix, windows]
     # Windows is its own wheel: a red Windows build leaves the Unix wheels to publish.
-    if: ${{ !cancelled() && needs.unix.result == 'success' }}
+    if: ${{ !cancelled() && inputs.publish_from_run == '' && needs.unix.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write   # attaches SBOM/CVE report + upload release assets (workflow default)
@@ -457,6 +475,17 @@ jobs:
             sbom/provisa-pg-ext-sbom.cdx.json
             sbom/provisa-pg-ext-cve-report.json
 
+      # The reports, kept in the run: a release attaches its dry run's (build-dmg.yml,
+      # attach-extensions), which attached nothing.
+      - name: Upload the SBOM and CVE report
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-pg-ext-sbom
+          if-no-files-found: error
+          path: |
+            sbom/provisa-pg-ext-sbom.cdx.json
+            sbom/provisa-pg-ext-cve-report.json
+
       # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the wheels' SHA-256, kept beside
       # them as provisa-pg-ext-wheels-sha256. verify-published checks the wheel it installs against
       # it, and publish-pypi each wheel it uploads: PyPI gets only the files the install proved.
@@ -489,11 +518,42 @@ jobs:
   # stages through the product's own staging (which links the venv interpreter's libpython beside
   # plpython3, REQ-1494) and runs the fake functions in PL/Python: faker and pyyaml are what that
   # product code imports (as uv.lock pins them).
+  # A release publishing its dry run (publish_from_run) builds nothing: the dry run is checked here,
+  # before its wheels are installed again and uploaded.
+  from-run:
+    name: The dry run whose wheels are published
+    if: inputs.publish_from_run != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: A finished dry run of the tagged commit, its wheels built and installed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM_RUN: ${{ inputs.publish_from_run }}
+          PUBLISHING: ${{ inputs.publish && github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          if [ "$PUBLISHING" != true ]; then
+            echo "::error::publish_from_run is for a release only: started on its tag with publish checked"
+            exit 1
+          fi
+          python3 scripts/ci/publish_from_run.py pg-ext --run "$FROM_RUN" --version "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+
   verify-published:
     name: verify attached ${{ matrix.platform }}
-    needs: wheel
+    needs: [wheel, from-run]
     # On publish the draft's asset is what is proven; a dry run attaches nothing, so it proves the
-    # run's own wheel artifact, the same bytes the wheel job would attach.
+    # run's own wheel artifact, the same bytes the wheel job would attach. A release publishing its
+    # dry run proves that run's wheel artifact: build-dmg.yml attaches it to the draft.
+    if: ${{ !cancelled() && (needs.wheel.result == 'success' || needs.from-run.result == 'success') }}
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -511,27 +571,31 @@ jobs:
         with:
           name: provisa-pg-ext-wheels-sha256
           path: ${{ runner.temp }}/sha256
+          run-id: ${{ inputs.publish_from_run || github.run_id }}
+          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
 
       # REQ-1989 (amended 2026-12-08): the wheels downloaded from the draft are checked against the
       # SHA-256 the wheel job recorded, so what is installed here is byte for byte what
       # publish-pypi uploads.
-      - name: The run's wheels (dry run)
-        if: ${{ !inputs.publish }}
+      - name: The run's wheels (dry run, or the dry run a release publishes)
+        if: ${{ !inputs.publish || inputs.publish_from_run != '' }}
         uses: actions/download-artifact@v4
         with:
           name: provisa-pg-ext-wheels
           path: ${{ runner.temp }}/run-wheels
+          run-id: ${{ inputs.publish_from_run || github.run_id }}
+          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
       - name: Install the attached wheel into a clean venv
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          PUBLISH: ${{ inputs.publish }}
+          FROM_DRAFT: ${{ inputs.publish && inputs.publish_from_run == '' }}
         run: |
           set -euo pipefail
           version=$(python -c "import tomllib; print(tomllib.load(open('packaging/pg-ext/pyproject.toml','rb'))['project']['version'])")
           mkdir "$RUNNER_TEMP/assets"
-          if [ "$PUBLISH" = true ]; then
+          if [ "$FROM_DRAFT" = true ]; then
             gh release download "$TAG" --pattern "provisa_pg_ext-$version-*.whl" --dir "$RUNNER_TEMP/assets"
           else
             cp "$RUNNER_TEMP"/run-wheels/provisa_pg_ext-"$version"-*.whl "$RUNNER_TEMP/assets/"
@@ -581,7 +645,9 @@ jobs:
   publish-pypi:
     name: Publish provisa-pg-ext to PyPI
     needs: [wheel, verify-published, full-set]
-    if: ${{ inputs.publish && needs.full-set.result == 'success' && needs.verify-published.result == 'success' }}
+    # !cancelled(): with publish_from_run the wheel job is skipped, and a job is skipped with the
+    # jobs it needs unless it says otherwise.
+    if: ${{ inputs.publish && !cancelled() && needs.full-set.result == 'success' && needs.verify-published.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -593,11 +659,14 @@ jobs:
         with:
           sparse-checkout: scripts/ci
 
+      # This run's, or the dry run's a release publishes (publish_from_run, checked by from-run).
       - name: Download the files and their recorded SHA-256
         uses: actions/download-artifact@v4
         with:
           pattern: "{provisa-pg-ext-wheels,provisa-pg-ext-wheels-sha256}"
           path: staged/
+          run-id: ${{ inputs.publish_from_run || github.run_id }}
+          github-token: ${{ inputs.publish_from_run != '' && github.token || '' }}
 
       # Each wheel checked against the SHA-256 the wheel job recorded (the list verify-published
       # checked the wheels it installed against), then copied into dist/: a missing, unrecorded or
