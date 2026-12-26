@@ -436,6 +436,13 @@ describe("replicaNoteLines", () => {
     ]);
   });
 
+  it("says a copy was kept because its source answered no rows (REQ-926)", () => {
+    const noted = build({
+      buildNotes: [{ code: "replication.source_answered_no_rows", params: {} }],
+    });
+    expect(replicaNoteLines(noted, t)).toEqual(["replicaBuild.note.source_answered_no_rows"]);
+  });
+
   it("gives a line for each thing the build had to say, in the order it said them", () => {
     const noted = build({
       buildNotes: [
