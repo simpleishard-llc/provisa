@@ -1,8 +1,8 @@
 {
   "nlPage": {
     "guideTitle": "如何写出一个好问题",
-    "guideDesc": "此工具根据您的架构生成查询。它不会基于自由文本或常识进行推理，因此请用数据中的表、字段和关系来表述问题。",
-    "guideRuleNames": "使用实体的实际名称，而非同义词（用 {{entity}}，而非 {{synonym}}）",
+    "guideDesc": "用您自己的话提问。您的问题会与模型中的表、字段、关系和业务术语进行匹配。答案仅来自您的数据，而非常识。",
+    "guideRuleNames": "同义词通常可用，但使用模型中的名称最准确（用 {{entity}}，而非 {{synonym}}）",
     "guideRuleFilters": "像编写查询那样指定筛选、分组和聚合",
     "guideRuleSchema": "如果某个字段或关系不在您的架构中，就无法被查询",
     "questionPlaceholder": "用自然语言提出问题…",

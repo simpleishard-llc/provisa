@@ -286,6 +286,33 @@ _DISABLED = re.compile(
 #: SQL a value is written in.
 _MYSQL_MISSING = re.compile(r"Unknown column '[\w.$]+' in '[a-z ]+'|Table '[\w.$-]+' doesn't exist")
 _MYSQL_MISSING_CODES = frozenset({1054, 1146})
+#: What a read refused for a grant its login lacks is told as, by the server's number of it: its
+#: text names the table, the column and the login. MySQL's ER_TABLEACCESS_DENIED_ERROR,
+#: ER_COLUMNACCESS_DENIED_ERROR and ER_DBACCESS_DENIED_ERROR, which share SQLSTATE 42000 with its
+#: syntax error.
+_MYSQL_GRANTS = {
+    1142: "permission denied for the table",
+    1143: "permission denied for a column",
+    1044: "permission denied for the database",
+}
+#: SQL Server's of the same (229, 230) as pyodbc words its first diagnostic record, at its start:
+#: a later record, or a value a conversion's record quotes, can spell it too.
+_SQL_SERVER_GRANT = re.compile(
+    r"\[42000\] (?:\[[^\]\n]*\])+The \w+ permission was denied on the "
+    r"(?:object|column) '[^\n]*?\((?P<number>229|230)\) \(SQL\w+\)"
+)
+_SQL_SERVER_GRANTS = {
+    "229": "permission denied on the object",
+    "230": "permission denied on a column",
+}
+#: Oracle's of the same, by its number at the start of its message. ORA-00942 is also what Oracle
+#: answers for a table that is not there, which it does not tell apart from one the login may not
+#: see.
+_ORACLE_GRANTS = {
+    "ORA-01031": "insufficient privileges",
+    "ORA-41900": "missing privilege on the table",
+    "ORA-00942": "table or view does not exist, or the login has no privilege on it",
+}
 #: The start of a message that says what happened, the rest of it a name or a value: told as it is
 #: written here.
 _SAID_FIRST = tuple(
@@ -939,6 +966,9 @@ def _what_failed(exc: Exception, text: str, names: _Names) -> str:
     sqlstate = driver_sqlstate(exc)
     if _of_the_client(exc, text):
         return _condition(exc, sqlstate)
+    grant = _grant_missing(exc, text)
+    if grant is not None:
+        return grant
     failed = _failed(text, sqlstate)
     if failed is not None:
         return _said(_served(failed, names))
@@ -946,6 +976,22 @@ def _what_failed(exc: Exception, text: str, names: _Names) -> str:
     if not _in_any_words(exc, text):
         first = next((said for start, said in _SAID_FIRST if start.match(text)), None)
     return first or _misplaced(text, names) or _condition(exc, sqlstate)
+
+
+def _grant_missing(exc: Exception, text: str) -> str | None:
+    """What is told of a read MySQL, SQL Server or Oracle refused for a grant its login lacks, read
+    from the server's number of it and never from the names its message holds; None for any other
+    error."""
+    root, number = _root(exc), exc.args[0] if exc.args else None
+    if root == "pymysql" and isinstance(number, int):
+        return _MYSQL_GRANTS.get(number)
+    if root == "pyodbc" and number == "42000" and len(exc.args) > 1:
+        granted = _SQL_SERVER_GRANT.match(str(exc.args[1]))
+        return None if granted is None else _SQL_SERVER_GRANTS[granted["number"]]
+    if root in _ORACLE:
+        opening = _NUMBER_OF_ORACLE.match(text)
+        return None if opening is None else _ORACLE_GRANTS.get(opening.group(0)[:-2])
+    return None
 
 
 def _misplaced(text: str, names: _Names) -> str | None:
