@@ -146,26 +146,6 @@ def _settled(inst: Instance) -> dict[str, int]:
         before = now
 
 
-def test_zz_diag_the_instance_is_quiet_with_no_request(instance: Instance):
-    """TEMPORARY proof (job r522-713219-3): once settled, the instance reads no source for 60 s
-    with no request."""
-    before = _settled(instance)
-    sizes = {n: (instance.log_dir / n).stat().st_size for n in _SOURCE_LOGS}
-    started = time.monotonic()
-    changes = []
-    last = before
-    while time.monotonic() - started < 60:
-        time.sleep(0.5)
-        now = _activity(instance)
-        if now != last:
-            changes.append((round(time.monotonic() - started, 1), now))
-            last = now
-    new = {
-        n: (instance.log_dir / n).read_bytes()[sizes[n] :].decode(errors="replace") for n in sizes
-    }
-    assert not changes, f"read with no request: {changes}\n{new}"
-
-
 @pytest.mark.parametrize(
     "scope",
     [
