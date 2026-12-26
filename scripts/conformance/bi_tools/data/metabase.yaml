@@ -1,0 +1,1472 @@
+tool: metabase
+version: v0.64.5
+captured: '2026-12-26'
+method: 'Automated: metabase/metabase:v0.64.5 through its HTTP API, after setup and the database''s first
+  sync: saved questions run through /api/card/:id/query, ad hoc questions through /api/dataset, and a
+  dashboard''s cards through its dashcard query endpoint, each filtered by date and run 6 times with the
+  same values, then with others.'
+steps:
+- '1: saved question ''Revenue by month'' (query builder), run 1'
+- '2: saved question ''Revenue by month'' (query builder), run 2'
+- '3: saved question ''Revenue by month'' (query builder), run 3'
+- '4: saved question ''Revenue by month'' (query builder), run 4'
+- '5: saved question ''Revenue by month'' (query builder), run 5'
+- '6: saved question ''Revenue by month'' (query builder), run 6'
+- '7: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+- '8: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+- '9: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+- '10: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+- '11: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+- '12: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+- '13: saved question ''Orders placed'' (native, date field filter 2026-01-02)'
+- '14: saved question ''Orders placed'' (native, date field filter 2026-02-01~2026-02-28)'
+- '15: saved question ''Orders placed'' (native, date field filter past30days)'
+- '16: saved question ''Orders since'' (native, date variable 2026-01-15)'
+- '17: saved question ''Orders since'' (native, date variable 2026-01-15)'
+- '18: saved question ''Orders since'' (native, date variable 2026-02-01)'
+- '19: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-01~2024-06-30)'
+- '20: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-01~2024-06-30)'
+- '21: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-15)'
+- '22: ad hoc question: revenue by month, placed between 2026-02-01 and 2026-02-28'
+- '23: ad hoc question: revenue by month, placed between 2026-02-01 and 2026-02-28'
+- '24: ad hoc question: revenue by month, placed past 30 days'
+- '25: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+- '26: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+- '27: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+- '28: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+- '29: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+- '30: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+- '31: dashboard ''Orders'' opened, Placed 2026-02-01~2026-02-28'
+- '32: dashboard ''Orders'' opened, Placed past3months'
+statements:
+- id: 1
+  step: '1: saved question ''Revenue by month'' (query builder), run 1'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 2
+  step: '1: saved question ''Revenue by month'' (query builder), run 1'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 3
+  step: '1: saved question ''Revenue by month'' (query builder), run 1'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: e8c6a0f02502fbed93c1fda8257f3a39f17c3cb104733eceb68ef179ade57944
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 4
+  step: '2: saved question ''Revenue by month'' (query builder), run 2'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 5
+  step: '2: saved question ''Revenue by month'' (query builder), run 2'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 6
+  step: '2: saved question ''Revenue by month'' (query builder), run 2'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 7
+  step: '2: saved question ''Revenue by month'' (query builder), run 2'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: e8c6a0f02502fbed93c1fda8257f3a39f17c3cb104733eceb68ef179ade57944
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 8
+  step: '3: saved question ''Revenue by month'' (query builder), run 3'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 9
+  step: '3: saved question ''Revenue by month'' (query builder), run 3'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 10
+  step: '3: saved question ''Revenue by month'' (query builder), run 3'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 11
+  step: '3: saved question ''Revenue by month'' (query builder), run 3'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: e8c6a0f02502fbed93c1fda8257f3a39f17c3cb104733eceb68ef179ade57944
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 12
+  step: '4: saved question ''Revenue by month'' (query builder), run 4'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 13
+  step: '4: saved question ''Revenue by month'' (query builder), run 4'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 14
+  step: '4: saved question ''Revenue by month'' (query builder), run 4'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 15
+  step: '4: saved question ''Revenue by month'' (query builder), run 4'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: e8c6a0f02502fbed93c1fda8257f3a39f17c3cb104733eceb68ef179ade57944
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 16
+  step: '4: saved question ''Revenue by month'' (query builder), run 4'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 17
+  step: '5: saved question ''Revenue by month'' (query builder), run 5'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 18
+  step: '5: saved question ''Revenue by month'' (query builder), run 5'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 19
+  step: '5: saved question ''Revenue by month'' (query builder), run 5'
+  conn: 4
+  protocol: extended
+  statement: S_10
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: e8c6a0f02502fbed93c1fda8257f3a39f17c3cb104733eceb68ef179ade57944
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 20
+  step: '5: saved question ''Revenue by month'' (query builder), run 5'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 21
+  step: '6: saved question ''Revenue by month'' (query builder), run 6'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 22
+  step: '6: saved question ''Revenue by month'' (query builder), run 6'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 23
+  step: '6: saved question ''Revenue by month'' (query builder), run 6'
+  conn: 4
+  protocol: extended
+  statement: S_11
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: e8c6a0f02502fbed93c1fda8257f3a39f17c3cb104733eceb68ef179ade57944
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 24
+  step: '6: saved question ''Revenue by month'' (query builder), run 6'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 25
+  step: '7: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 26
+  step: '7: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 27
+  step: '7: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: b1851954a44b6f6c370a8e753188e02b4ba87b84ea8384e3ca1ca2a790458c67
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 28
+  step: '8: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 29
+  step: '8: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 30
+  step: '8: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 31
+  step: '8: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: b1851954a44b6f6c370a8e753188e02b4ba87b84ea8384e3ca1ca2a790458c67
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 32
+  step: '9: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 33
+  step: '9: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 34
+  step: '9: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 35
+  step: '9: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: b1851954a44b6f6c370a8e753188e02b4ba87b84ea8384e3ca1ca2a790458c67
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 36
+  step: '9: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 37
+  step: '10: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 38
+  step: '10: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 39
+  step: '10: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: b1851954a44b6f6c370a8e753188e02b4ba87b84ea8384e3ca1ca2a790458c67
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 40
+  step: '11: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 41
+  step: '11: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 42
+  step: '11: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 43
+  step: '11: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: S_12
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: b1851954a44b6f6c370a8e753188e02b4ba87b84ea8384e3ca1ca2a790458c67
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 44
+  step: '11: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 45
+  step: '12: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 46
+  step: '12: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 47
+  step: '12: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: S_13
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: b1851954a44b6f6c370a8e753188e02b4ba87b84ea8384e3ca1ca2a790458c67
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 48
+  step: '12: saved question ''Orders placed'' (native, date field filter 2026-01-01~2026-03-31)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 49
+  step: '13: saved question ''Orders placed'' (native, date field filter 2026-01-02)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 50
+  step: '13: saved question ''Orders placed'' (native, date field filter 2026-01-02)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 51
+  step: '13: saved question ''Orders placed'' (native, date field filter 2026-01-02)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 90f2b80b170caab6ac4a768db5e1c497781720bcf5d23d88033f3d8e84676d37
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" = $1 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-02'
+  result_formats: []
+  limit: 2000
+- id: 52
+  step: '13: saved question ''Orders placed'' (native, date field filter 2026-01-02)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 53
+  step: '14: saved question ''Orders placed'' (native, date field filter 2026-02-01~2026-02-28)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 54
+  step: '14: saved question ''Orders placed'' (native, date field filter 2026-02-01~2026-02-28)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 55
+  step: '14: saved question ''Orders placed'' (native, date field filter 2026-02-01~2026-02-28)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: bb5bef966d4f5340b7525002611078902f66700d5d9fe004ad299c59550e62cb
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-02-01'
+  - type: 1082
+    value: '2026-02-28'
+  result_formats: []
+  limit: 2000
+- id: 56
+  step: '14: saved question ''Orders placed'' (native, date field filter 2026-02-01~2026-02-28)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 57
+  step: '15: saved question ''Orders placed'' (native, date field filter past30days)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 58
+  step: '15: saved question ''Orders placed'' (native, date field filter past30days)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 59
+  step: '15: saved question ''Orders placed'' (native, date field filter past30days)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 393e281ff9c5635e2c5b40773198ee192fab727c3325ca2b43bc5a4397e2bb7d
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-11-26'
+  - type: 1082
+    value: '2026-12-25'
+  result_formats: []
+  limit: 2000
+- id: 60
+  step: '15: saved question ''Orders placed'' (native, date field filter past30days)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 61
+  step: '16: saved question ''Orders since'' (native, date variable 2026-01-15)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 62
+  step: '16: saved question ''Orders since'' (native, date variable 2026-01-15)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 63
+  step: '16: saved question ''Orders since'' (native, date variable 2026-01-15)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 517b2165a57a5988f1e8433218af73b81750694df94d683ac3f8c0598a1006ee
+    SELECT id, total, placed FROM conformance.bi_order WHERE placed >= $1
+  params:
+  - type: 1082
+    value: '2026-01-15'
+  result_formats: []
+  limit: 2000
+- id: 64
+  step: '17: saved question ''Orders since'' (native, date variable 2026-01-15)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 65
+  step: '17: saved question ''Orders since'' (native, date variable 2026-01-15)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 66
+  step: '17: saved question ''Orders since'' (native, date variable 2026-01-15)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 67
+  step: '17: saved question ''Orders since'' (native, date variable 2026-01-15)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 517b2165a57a5988f1e8433218af73b81750694df94d683ac3f8c0598a1006ee
+    SELECT id, total, placed FROM conformance.bi_order WHERE placed >= $1
+  params:
+  - type: 1082
+    value: '2026-01-15'
+  result_formats: []
+  limit: 2000
+- id: 68
+  step: '18: saved question ''Orders since'' (native, date variable 2026-02-01)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 69
+  step: '18: saved question ''Orders since'' (native, date variable 2026-02-01)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 70
+  step: '18: saved question ''Orders since'' (native, date variable 2026-02-01)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 71
+  step: '18: saved question ''Orders since'' (native, date variable 2026-02-01)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: d989ede2c6c5daf321290cb343eb67b47448b0132de557f64915d1bf626d72ec
+    SELECT id, total, placed FROM conformance.bi_order WHERE placed >= $1
+  params:
+  - type: 1082
+    value: '2026-02-01'
+  result_formats: []
+  limit: 2000
+- id: 72
+  step: '18: saved question ''Orders since'' (native, date variable 2026-02-01)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 73
+  step: '19: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-01~2024-06-30)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 74
+  step: '19: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-01~2024-06-30)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 75
+  step: '19: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-01~2024-06-30)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 3d854f7f2735342c8bd4577fc684f550f79800e478fb7993bf345ed6cf818272
+    SELECT c_timestamptz, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE "conformance"."types_fixture"."c_timestamptz" >= $1 AND "conformance"."types_fixture"."c_timestamptz" < $2
+  params:
+  - type: 1184
+    value: '2024-06-01 00:00:00+00'
+  - type: 1184
+    value: '2024-07-01 00:00:00+00'
+  result_formats: []
+  limit: 2000
+- id: 76
+  step: '20: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-01~2024-06-30)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 77
+  step: '20: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-01~2024-06-30)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 78
+  step: '20: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-01~2024-06-30)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 79
+  step: '20: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-01~2024-06-30)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 3d854f7f2735342c8bd4577fc684f550f79800e478fb7993bf345ed6cf818272
+    SELECT c_timestamptz, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE "conformance"."types_fixture"."c_timestamptz" >= $1 AND "conformance"."types_fixture"."c_timestamptz" < $2
+  params:
+  - type: 1184
+    value: '2024-06-01 00:00:00+00'
+  - type: 1184
+    value: '2024-07-01 00:00:00+00'
+  result_formats: []
+  limit: 2000
+- id: 80
+  step: '20: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-01~2024-06-30)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 81
+  step: '21: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-15)'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 82
+  step: '21: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-15)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 83
+  step: '21: saved question ''Typed values by stamp'' (native, timestamptz field filter 2024-06-15)'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 855ce1f967665e284b4041279cf64e27fd323337cc0e48527d66081b5b4f3c16
+    SELECT c_timestamptz, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE "conformance"."types_fixture"."c_timestamptz" >= $1 AND "conformance"."types_fixture"."c_timestamptz" < $2
+  params:
+  - type: 1184
+    value: '2024-06-15 00:00:00+00'
+  - type: 1184
+    value: '2024-06-16 00:00:00+00'
+  result_formats: []
+  limit: 2000
+- id: 84
+  step: '22: ad hoc question: revenue by month, placed between 2026-02-01 and 2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 85
+  step: '22: ad hoc question: revenue by month, placed between 2026-02-01 and 2026-02-28'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 86
+  step: '22: ad hoc question: revenue by month, placed between 2026-02-01 and 2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 87
+  step: '22: ad hoc question: revenue by month, placed between 2026-02-01 and 2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: 9986cf4b5d8f3942d5914f5b237f81b784be3c2bac964a008e8b3d7d0e3473e2
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-02-01'
+  - type: 1082
+    value: '2026-02-28'
+  result_formats: []
+  limit: 10000
+- id: 88
+  step: '23: ad hoc question: revenue by month, placed between 2026-02-01 and 2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 89
+  step: '23: ad hoc question: revenue by month, placed between 2026-02-01 and 2026-02-28'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 90
+  step: '23: ad hoc question: revenue by month, placed between 2026-02-01 and 2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 91
+  step: '23: ad hoc question: revenue by month, placed between 2026-02-01 and 2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: 9986cf4b5d8f3942d5914f5b237f81b784be3c2bac964a008e8b3d7d0e3473e2
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-02-01'
+  - type: 1082
+    value: '2026-02-28'
+  result_formats: []
+  limit: 10000
+- id: 92
+  step: '24: ad hoc question: revenue by month, placed past 30 days'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 93
+  step: '24: ad hoc question: revenue by month, placed past 30 days'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 94
+  step: '24: ad hoc question: revenue by month, placed past 30 days'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 95
+  step: '24: ad hoc question: revenue by month, placed past 30 days'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: e52b68a8e7af6d0be2d645ab5d52552a86ce832517b845bb5a5700a1d57a8d94
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN CAST(CAST((NOW() + INTERVAL '-30 day') AS date) AS timestamptz) AND CAST(CAST((NOW() + INTERVAL '-1 day') AS date) AS timestamptz) GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  result_formats: []
+  limit: 10000
+- id: 96
+  step: '24: ad hoc question: revenue by month, placed past 30 days'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 97
+  step: '25: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 98
+  step: '25: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 99
+  step: '25: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: 4f55f3a31f07272d20d1f136075f39669e2ca5dc19b9cec093acbb941bab70ea
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 100
+  step: '25: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 101
+  step: '25: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 102
+  step: '25: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 103
+  step: '25: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 3f2b232623a344788ffffc17ca4933c56d5af0126b11c51bd334b77252acf79b
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 104
+  step: '25: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 105
+  step: '26: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 106
+  step: '26: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 107
+  step: '26: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: 4f55f3a31f07272d20d1f136075f39669e2ca5dc19b9cec093acbb941bab70ea
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 108
+  step: '26: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 109
+  step: '26: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 110
+  step: '26: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 111
+  step: '26: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 3f2b232623a344788ffffc17ca4933c56d5af0126b11c51bd334b77252acf79b
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 112
+  step: '26: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 113
+  step: '27: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 114
+  step: '27: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 115
+  step: '27: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: 4f55f3a31f07272d20d1f136075f39669e2ca5dc19b9cec093acbb941bab70ea
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 116
+  step: '27: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 117
+  step: '27: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 118
+  step: '27: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 119
+  step: '27: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 3f2b232623a344788ffffc17ca4933c56d5af0126b11c51bd334b77252acf79b
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 120
+  step: '27: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 121
+  step: '28: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 122
+  step: '28: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 123
+  step: '28: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: 4f55f3a31f07272d20d1f136075f39669e2ca5dc19b9cec093acbb941bab70ea
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 124
+  step: '28: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 125
+  step: '28: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 126
+  step: '28: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 127
+  step: '28: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 3f2b232623a344788ffffc17ca4933c56d5af0126b11c51bd334b77252acf79b
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 128
+  step: '29: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 129
+  step: '29: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 130
+  step: '29: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 131
+  step: '29: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: S_14
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: 4f55f3a31f07272d20d1f136075f39669e2ca5dc19b9cec093acbb941bab70ea
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 132
+  step: '29: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 133
+  step: '29: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 134
+  step: '29: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 135
+  step: '29: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: S_15
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 3f2b232623a344788ffffc17ca4933c56d5af0126b11c51bd334b77252acf79b
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 136
+  step: '29: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 137
+  step: '30: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 138
+  step: '30: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 139
+  step: '30: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: S_16
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: 4f55f3a31f07272d20d1f136075f39669e2ca5dc19b9cec093acbb941bab70ea
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 140
+  step: '30: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 141
+  step: '30: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 142
+  step: '30: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 143
+  step: '30: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: S_17
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 3f2b232623a344788ffffc17ca4933c56d5af0126b11c51bd334b77252acf79b
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 2000
+- id: 144
+  step: '30: dashboard ''Orders'' opened, Placed 2026-01-01~2026-03-31'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 145
+  step: '31: dashboard ''Orders'' opened, Placed 2026-02-01~2026-02-28'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 146
+  step: '31: dashboard ''Orders'' opened, Placed 2026-02-01~2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 147
+  step: '31: dashboard ''Orders'' opened, Placed 2026-02-01~2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: fb0a20c4eba7bda4d674a24f69cf8d73b1421ad518ea35cee502cb1fbc92b1ff
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 AND "conformance"."bi_order"."placed" BETWEEN $3 AND $4 GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  - type: 1082
+    value: '2026-02-01'
+  - type: 1082
+    value: '2026-02-28'
+  result_formats: []
+  limit: 10000
+- id: 148
+  step: '31: dashboard ''Orders'' opened, Placed 2026-02-01~2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 149
+  step: '31: dashboard ''Orders'' opened, Placed 2026-02-01~2026-02-28'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 150
+  step: '31: dashboard ''Orders'' opened, Placed 2026-02-01~2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 151
+  step: '31: dashboard ''Orders'' opened, Placed 2026-02-01~2026-02-28'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: fcc2932c1fbba1d97272d04e88cea0efd3f6e41cf85a8fe2fbe0344385632fd1
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-02-01'
+  - type: 1082
+    value: '2026-02-28'
+  result_formats: []
+  limit: 2000
+- id: 152
+  step: '32: dashboard ''Orders'' opened, Placed past3months'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 153
+  step: '32: dashboard ''Orders'' opened, Placed past3months'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 154
+  step: '32: dashboard ''Orders'' opened, Placed past3months'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 155
+  step: '32: dashboard ''Orders'' opened, Placed past3months'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: MBQL queryHash: 5a14c78152677465d3cf091fd1113b0337d6f6392a19a51bdbb0623fa0af3976
+    SELECT CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) AS "placed", SUM("conformance"."bi_order"."total") AS "sum" FROM "conformance"."bi_order" WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 AND ("conformance"."bi_order"."placed" >= DATE_TRUNC('month', (NOW() + INTERVAL '-3 month'))) AND ("conformance"."bi_order"."placed" < DATE_TRUNC('month', NOW())) GROUP BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ORDER BY CAST(DATE_TRUNC('month', "conformance"."bi_order"."placed") AS date) ASC
+  params:
+  - type: 1082
+    value: '2026-01-01'
+  - type: 1082
+    value: '2026-03-31'
+  result_formats: []
+  limit: 10000
+- id: 156
+  step: '32: dashboard ''Orders'' opened, Placed past3months'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
+- id: 157
+  step: '32: dashboard ''Orders'' opened, Placed past3months'
+  conn: 4
+  protocol: simple
+  sql: ''
+- id: 158
+  step: '32: dashboard ''Orders'' opened, Placed past3months'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ UNCOMMITTED
+  result_formats: []
+  limit: 1
+- id: 159
+  step: '32: dashboard ''Orders'' opened, Placed past3months'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: |-
+    -- Metabase:: userID: 1 queryType: native queryHash: 8af3670041fac5836be84a677204799f05702d364df0a5f95d2c1279eebd743a
+    SELECT id, customer_id, total, placed FROM conformance.bi_order WHERE "conformance"."bi_order"."placed" BETWEEN $1 AND $2 ORDER BY placed
+  params:
+  - type: 1082
+    value: '2026-09-01'
+  - type: 1082
+    value: '2026-11-30'
+  result_formats: []
+  limit: 2000
+- id: 160
+  step: '32: dashboard ''Orders'' opened, Placed past3months'
+  conn: 4
+  protocol: extended
+  statement: ''
+  sql: SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED
+  result_formats: []
+  limit: 1
