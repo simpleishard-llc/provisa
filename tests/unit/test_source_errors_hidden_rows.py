@@ -285,6 +285,33 @@ def test_a_group_that_is_its_own_cause_is_told_once():
     assert _SECRET not in _shown(told(group))
 
 
+@pytest.mark.parametrize("link", ["__cause__", "__context__"])
+def test_a_member_raised_from_its_own_group_leads_to_the_group_told(link):
+    own = RuntimeError("the load failed")
+    group = ExceptionGroup("g", [_leaking(), own])
+    setattr(own, link, group)
+    said = told(group)
+    assert getattr(said.exceptions[1], link) is said
+    assert _SECRET not in _shown(said)
+
+
+@pytest.mark.parametrize("link", ["__cause__", "__context__"])
+def test_a_base_exception_group_as_cause_or_context_is_told(link):
+    own = RuntimeError("the load failed")
+    setattr(own, link, BaseExceptionGroup("g", [_leaking(), KeyboardInterrupt()]))
+    assert told(own) is own
+    assert isinstance(getattr(own, link), BaseExceptionGroup)
+    assert _SECRET not in _shown(own)
+
+
+def test_a_base_exception_group_nested_in_one_is_told():
+    inner = BaseExceptionGroup("inner", [_leaking(), KeyboardInterrupt()])
+    own = RuntimeError("the load failed")
+    own.__cause__ = BaseExceptionGroup("outer", [inner, KeyboardInterrupt()])
+    told(own)
+    assert _SECRET not in _shown(own)
+
+
 # -- F: notes -------------------------------------------------------------------------------------
 
 
