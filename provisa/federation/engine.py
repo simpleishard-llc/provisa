@@ -223,7 +223,10 @@ class FederationEngine:  # REQ-840
         # REQ-1867: opt-in reaches, apart from the per-type reach in ``connectors`` (see
         # Connector.opt_in_reach); a source reaches one only by asking (connector_for_source).
         self.scan_connectors: dict[str, Connector] = {}
-        for c in self._candidates:
+        from provisa.federation.codehost_connectors import natives_win
+
+        # REQ-2486: a type's native in-place connector wins over its code host.
+        for c in natives_win(self._candidates):
             (self.scan_connectors if c.opt_in_reach else self.connectors).setdefault(
                 c.source_type, c
             )
@@ -438,7 +441,13 @@ class FederationEngine:  # REQ-840
     def code_host_types(self) -> frozenset[str]:
         """REQ-2100: the code source types whose built hosts this engine attaches; REQ-2267: the
         built-ins among them (OpenAPI, remote GraphQL, OData), attached through their sidecar."""
-        return frozenset(t for t in self.scan_connectors if t in ATTACHED_CODE_TYPES)
+        from provisa.federation.codehost_connectors import CodeHost
+
+        return frozenset(
+            t
+            for t, c in self.scan_connectors.items()
+            if t in ATTACHED_CODE_TYPES and isinstance(c, CodeHost)
+        )
 
     @staticmethod
     def asks_in_place(source: Any) -> bool:
@@ -566,9 +575,10 @@ class FederationEngine:  # REQ-840
         """
         from provisa.federation.connector_base import ProbeResult
 
+        from provisa.federation.codehost_connectors import natives_win
+
         report: dict = {}
-        active: dict[str, Connector] = {}
-        opt_in: dict[str, Connector] = {}
+        available: list[Connector] = []
         for c in self._candidates:
             key = c.key or c.source_type
             if key in disabled:  # struck from the list -> do not probe
@@ -577,8 +587,13 @@ class FederationEngine:  # REQ-840
             result = await c.probe(fetch)
             report[key] = result
             if result.available:
-                # first available per type wins (precedence)
-                (opt_in if c.opt_in_reach else active).setdefault(c.source_type, c)
+                available.append(c)
+        active: dict[str, Connector] = {}
+        opt_in: dict[str, Connector] = {}
+        # REQ-2486: an available native in-place connector of a type wins over its code host.
+        for c in natives_win(available):
+            # first available per type wins (precedence)
+            (opt_in if c.opt_in_reach else active).setdefault(c.source_type, c)
         self.connectors = active
         self.scan_connectors = opt_in
         return report

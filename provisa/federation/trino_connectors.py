@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 from provisa.codesource.languages import ATTACHED_CODE_TYPES
 from provisa.federation.connector_base import Capability, Connector, Mechanism
-from provisa.federation.codehost_connectors import CodeHost, is_dev, trino_details
+from provisa.federation.codehost_connectors import CodeHost, is_dev, natives_win, trino_details
 from provisa.security.redaction import note_live_credential
 
 # --- Trino: a broad federator (many source types, all ATTACH via catalogs) ---
@@ -1388,16 +1388,18 @@ def build_trino_connectors() -> list[_TrinoConnector]:
     ]
     if TRINO_READS_PGWIRE_ADAPTER_LIVE:
         connectors.append(TrinoGovdataConnector())
-    # REQ-2100: a built code host, attached as the Postgres server it speaks as. REQ-2267: a
-    # built-in (OpenAPI, remote GraphQL) keeps its land reach above in the engine's connectors,
-    # and its catalog (TRINO_CONNECTORS, last of a type wins) is this attach of its sidecar.
-    connectors.extend(TrinoCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES))
     connectors.extend(
         cls() for cls in (_jdbc_trino(st, tc) for st, tc in _TRINO_JDBC_TYPES.items())
     )
     # REQ-986: ClickHouse's catalog is the JDBC one, its query condition cache turned off.
     connectors.append(TrinoClickHouseConnector())
-    return connectors
+    # REQ-2100: a built code host, attached as the Postgres server it speaks as. REQ-2267: a
+    # built-in (OpenAPI, remote GraphQL) keeps its land reach above in the engine's connectors,
+    # and its catalog (TRINO_CONNECTORS, last of a type wins) is this attach of its sidecar.
+    # REQ-2486 (amended 2026-12-26): a type Trino reads in place with a connector of its own
+    # (elasticsearch) keeps it; the code host is the reach only of a type it has none for.
+    connectors.extend(TrinoCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES))
+    return natives_win(connectors)  # type: ignore[return-value]  # every one is a Trino connector
 
 
 # source_type -> Trino connector, the registry catalog.py consults ("no connector ⇒ no catalog").

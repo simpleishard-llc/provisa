@@ -590,7 +590,15 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     name and stored as declared: REQ-2267 has an unreachable built-in source never stop a start,
     and the schema build writes its code once it can (codesource.attach._prepare_dev)."""
     from provisa.codesource.attach import graphql_remote_limits, seed_config_declared_builtin
+    from provisa.codesource.builtin import Reached, REACHED_TYPES
     from provisa.codesource.bundle import BundleRefused
+
+    def reached_of(source_type: str, src: Any) -> Reached | None:
+        """REQ-2486: where a source of a reached type (Trino) is reached; None for another."""
+        if source_type in REACHED_TYPES:
+            return Reached.of_source(src)
+        return None
+
     from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.remote_sources import BUILT, mode_of
 
@@ -619,6 +627,7 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
                 ctx,
                 limits,
                 base_url=src.base_url,
+                reached=reached_of(src.type.value, src),
             )
         except BundleRefused as refused:
             log.warning(

@@ -108,6 +108,8 @@ BUILTIN_TYPES: dict[str, str] = {
     "graphql_remote": "provisa.graphql_remote.discovered",
     # REQ-2192 (amended 2026-11-29): the generic OData source.
     "odata": "provisa.odata_source.code_source",
+    # REQ-2486: a remote Trino or Presto coordinator, read live through Provisa's Rust worker.
+    "trino": "provisa.trino_source.code_source",
 }
 
 #: REQ-2267 part 3 (maintainer 2026-12-02): every code source type the federation engines attach

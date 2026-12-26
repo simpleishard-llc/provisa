@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from provisa.api.admin.types import MutationResult
+    from provisa.codesource.builtin import Reached
     from provisa.core.database import Database
 
 
@@ -53,6 +54,7 @@ async def record_code(
     path: str | None = None,
     *,
     base_url: str | None,
+    reached: "Reached | None" = None,
 ) -> "MutationResult | None":
     """Prepare a code source being saved and record its content hash in ``mapping`` (in place).
     None when it is not a code source or it is ready; else the refusal. An OpenAPI or remote
@@ -67,7 +69,7 @@ async def record_code(
     from provisa.runtime_deps.code_runtimes import RuntimeUnavailable
 
     if source_type in BUILTIN_TYPES:
-        return await _record_builtin(source_id, source_type, mapping, path, base_url)
+        return await _record_builtin(source_id, source_type, mapping, path, base_url, reached)
     if source_type not in CODE_SOURCE_TYPES:
         return None
     if "connector_join" in mapping:  # REQ-2221: taken at create (join_connector), never kept
@@ -105,7 +107,12 @@ async def record_code(
 #: each refused one with the code it was refused for, so a later build tries it again only once
 #: its code has changed.
 async def _record_builtin(
-    source_id: str, source_type: str, mapping: dict, path: str | None, base_url: str | None
+    source_id: str,
+    source_type: str,
+    mapping: dict,
+    path: str | None,
+    base_url: str | None,
+    reached: "Reached | None",
 ) -> "MutationResult | None":
     """REQ-2267: the built-in's code written for the source being saved, its kind, declared
     secrets and content hash recorded in ``mapping`` (in place), and the code read as the runtime
@@ -127,6 +134,7 @@ async def _record_builtin(
             ctx,
             state.config.graphql_remote,
             base_url=base_url,
+            reached=reached,
         )
         await prepare(source_id, source_type, mapping, ctx)
     except BundleRefused as refused:

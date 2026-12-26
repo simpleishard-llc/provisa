@@ -30,6 +30,8 @@ mod secret;
 #[cfg(unix)]
 mod served;
 #[cfg(unix)]
+mod trino;
+#[cfg(unix)]
 mod unicode;
 #[cfg(unix)]
 mod url;

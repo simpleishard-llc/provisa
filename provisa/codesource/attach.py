@@ -61,7 +61,12 @@ def _connector(state: Any, source_type: str) -> Any:
     engine = getattr(getattr(state, "federation_engine", None), "engine", None)
     # An opt-in reach (codehost_connectors): a code source asks for it by its mode.
     reaches = getattr(engine, "scan_connectors", {}) if engine is not None else {}
-    return reaches.get(source_type)
+    from provisa.federation.codehost_connectors import CodeHost
+
+    # REQ-2486: a type the engine reads with a native in-place connector of its own has no
+    # code host; another opt-in reach of the type (a scan) is no attach of its code.
+    found = reaches.get(source_type)
+    return found if isinstance(found, CodeHost) else None
 
 
 def engine_attaches(state: Any, source_type: str) -> bool:
@@ -250,17 +255,26 @@ async def seed_config_declared_builtin(
     graphql_remote_config: Any,
     *,
     base_url: str | None,
+    reached: Any = None,
 ) -> None:
-    """REQ-2267: a config-declared built-in source (openapi, graphql_remote, odata) that was
-    not saved through the admin path lacks ``code: {kind: builtin}``; write its code and record
+    """REQ-2267: a config-declared built-in source (openapi, graphql_remote, odata, trino) that
+    was not saved through the admin path lacks ``code: {kind: builtin}``; write its code and record
     it in ``mapping`` (in place) — the same path an admin save uses, so there is one path for
     both admin saves and startup seeds.  ``ctx`` is a :class:`~provisa.codesource.source.Context`;
     ``graphql_remote_config`` is the deployment's graphql_remote limits; ``base_url`` the
-    source's own address (its row's), None where it was given none."""
+    source's own address (its row's), None where it was given none; ``reached`` where a Trino
+    source is reached (builtin.Reached, REQ-2486), None for another type."""
     from provisa.codesource import builtin
 
     await builtin.write(
-        source_id, source_type, mapping, path, ctx, graphql_remote_config, base_url=base_url
+        source_id,
+        source_type,
+        mapping,
+        path,
+        ctx,
+        graphql_remote_config,
+        base_url=base_url,
+        reached=reached,
     )
 
 
@@ -368,6 +382,7 @@ async def _restore_builtin(source_id: str, row: dict, ctx: Any, graphql_remote_c
         ctx,
         graphql_remote_config,
         base_url=row["base_url"],
+        reached=builtin.reached_of(row["type"], row),
     )
 
 
@@ -420,6 +435,8 @@ async def _prepared_dev_source(
         # code the same way an admin save does, then persist to the model store. Code that
         # is present and differs from its record is never recorded: it is replaced by the
         # recorded code (below) or prepare refuses it.
+        from provisa.codesource.builtin import reached_of
+
         await seed_config_declared_builtin(
             source_id,
             source_type,
@@ -428,6 +445,7 @@ async def _prepared_dev_source(
             ctx,
             graphql_remote_config,
             base_url=row["base_url"],
+            reached=reached_of(source_type, row),
         )
         model_db = getattr(state, "model_db", None)
         if model_db is not None:

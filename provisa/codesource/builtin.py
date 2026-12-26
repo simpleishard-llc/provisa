@@ -51,6 +51,7 @@ import logging
 import os
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -78,6 +79,41 @@ def _provisa_environment() -> dict[str, str]:
 
     root = Path(provisa.__file__).absolute().parent.parent
     return {**_PYTHON_ENV, "PROVISA_PACKAGE_ROOT": str(root)}
+
+
+@dataclass(frozen=True)
+class Reached:
+    """REQ-2486: where a source reached by host and port is, and as whom, as its row gives it: a
+    Trino source's coordinator, catalog (``database``) and user, its password the reference the
+    row holds (``password_ref``), never its value."""
+
+    host: str
+    port: int
+    database: str
+    username: str
+    password: str
+
+    @classmethod
+    def of_row(cls, row: dict) -> Reached:
+        """Of a ``sources`` row (provisa/core/repositories/source.py)."""
+        return cls(row["host"], row["port"], row["database"], row["username"], row["password_ref"])
+
+    @classmethod
+    def of_source(cls, source: Any) -> Reached:  # a provisa.core.models.Source
+        return cls(source.host, source.port, source.database, source.username, source.password)
+
+
+#: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
+#: port, database and user), not from a spec or endpoint ``path``.
+REACHED_TYPES = frozenset({"trino"})
+
+
+def reached_of(source_type: str, row: dict) -> Reached | None:
+    """What a ``sources`` row of ``source_type`` gives of where it is reached: None for a type
+    whose code is written from its ``path``."""
+    if source_type in REACHED_TYPES:
+        return Reached.of_row(row)
+    return None
 
 
 def is_builtin(source_type: str, mapping: dict | None) -> bool:
@@ -190,6 +226,10 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
     served: an OpenAPI or remote GraphQL source's by the Rust worker, another's by Provisa's
     Python host."""
     module = module_of(source_type)
+    if source_type == "trino":  # REQ-2486
+        trino = module.TrinoCode.load(directory)
+        manifest = trino.manifest()
+        return manifest, trino.host_command(directory, manifest)
     if source_type in ("openapi", "graphql_remote"):
         code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
             directory
@@ -362,25 +402,55 @@ async def _odata_config(source_id: str, path: str, mapping: dict) -> dict:
     )
 
 
+async def _trino_code(directory: Path, reached: Reached | None) -> dict:
+    """REQ-2486: a Trino source's code, its tables read from its catalog's information_schema
+    with its password (the reference's value, read now); its declared secrets."""
+    from provisa.core.secrets_store import resolved_credential
+    from provisa.trino_source.code_source import (
+        configuration,
+        coordinator,
+        declared_secrets,
+        discover,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("a Trino source's code is written from its host, port, database and user")
+    found = coordinator(
+        reached.host, reached.port, reached.database, reached.username, reached.password
+    )
+    secrets = declared_secrets(found)  # a literal refused before any call
+    password = None
+    if found.password is not None:
+        password = await resolved_credential(found.password)
+    write_code(directory, configuration(found, await discover(found, password)))
+    return secrets
+
+
 async def _generate(
     directory: Path,
     source_id: str,
     source_type: str,
     mapping: dict,
-    path: str,
+    path: str | None,
     limits: Any,
     base_url: str | None,
+    reached: Reached | None,
 ) -> dict:
     """Write the built-in's code for the source into ``directory``; its declared secrets. An OData
     source's capability settings, page bound and write settings are kept in ``mapping`` (in
     place). Whatever stops it is refused by name."""
     try:
-        if source_type == "openapi":
+        if source_type == "trino":
+            secrets = await _trino_code(directory, reached)
+        elif source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
+            assert path is not None  # write refuses a source of a path type that names none
             _openapi_code(directory, source_id, path, mapping, base_url)
         elif source_type == "odata":
             from provisa.odata_source.code_source import write_code as write_odata
 
+            assert path is not None  # write refuses a source of a path type that names none
             config = await _odata_config(source_id, path, mapping)
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
             write_odata(directory, source_id, config)
@@ -389,6 +459,7 @@ async def _generate(
             mapping["max_pages"] = config["max_pages"]  # REQ-2192: the page bound, likewise
             mapping["writes"] = config["writes"]  # REQ-2192: the write settings, likewise
         else:
+            assert path is not None  # write refuses a source of a path type that names none
             config = await _graphql_config(source_id, path, mapping, limits)
             secrets = module_of(source_type).declared_secrets(config)
             module_of(source_type).write_code(directory, config)
@@ -409,17 +480,19 @@ async def write(
     limits: Any,
     *,
     base_url: str | None,
+    reached: Reached | None = None,
 ) -> None:
     """Write the built-in's code for the source being saved and record it in ``mapping`` (in
     place): its ``code`` the built-in kind, its ``secrets`` the built-in's declared credential and
     its ``content_hash`` the written code's. ``limits``: the deployment's ``graphql_remote``
     settings. ``base_url``: the source's own address (its ``sources`` row's ``base_url``), None
-    where it was given none; an OpenAPI source's calls go there. Refused by name
+    where it was given none; an OpenAPI source's calls go there. ``reached``: where a source of a
+    :data:`REACHED_TYPES` type is reached (REQ-2486), None for another. Refused by name
     (:class:`BundleRefused`) when the credential is a value, the source names no ``path``, or the
     spec or schema cannot be read."""
     from provisa.codesource.bundle import content_hash
 
-    if not path:
+    if not path and source_type not in REACHED_TYPES:
         raise BundleRefused(
             "builtin_path_missing",
             f"source {source_id}: a {source_type} source names where its "
@@ -428,7 +501,9 @@ async def write(
         )
     directory = code_directory(ctx.org_id, source_id)
     shutil.rmtree(directory)  # the code as this save writes it, nothing an earlier save left
-    secrets = await _generate(directory, source_id, source_type, mapping, path, limits, base_url)
+    secrets = await _generate(
+        directory, source_id, source_type, mapping, path, limits, base_url, reached
+    )
     mapping["code"] = {"kind": BUILTIN_KIND}
     mapping["secrets"] = secrets
     mapping["content_hash"] = content_hash(directory)
@@ -441,11 +516,12 @@ async def restore(
     source_id: str,
     source_type: str,
     mapping: dict,
-    path: str,
+    path: str | None,
     ctx: Context,
     limits: Any,
     *,
     base_url: str | None,
+    reached: Reached | None = None,
 ) -> None:
     """Bring this server's folder to the code ``mapping`` records, when it holds other code or
     none: another server sharing the control plane saved or applied the source (REQ-1914). The code
@@ -473,6 +549,7 @@ async def restore(
             path,
             limits,
             base_url,
+            reached,
         )
         generated = content_hash(staging)
         if generated != recorded:

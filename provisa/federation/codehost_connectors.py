@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -303,6 +303,17 @@ class CodeHost:
                 f"{getattr(self, 'engine', '')} engine yet (the schema build writes it)"
             )
         return found
+
+
+def natives_win(connectors: Iterable[Connector]) -> list[Connector]:
+    """REQ-2486 (amended 2026-12-26): ``connectors`` without the code host of each type an engine
+    reads in place with a connector of its own (Trino's elasticsearch connector, DuckDB's
+    postgres scanner). The code host is a type's reach only where the engine has no native
+    in-place connector for it; a connector that lands its rows (Trino's PostgreSQL-backed reach
+    of an OpenAPI source) reads nothing in place and leaves the code host its reach."""
+    listed = list(connectors)
+    native = {c.source_type for c in listed if not isinstance(c, CodeHost) and c.reads_in_place}
+    return [c for c in listed if not (isinstance(c, CodeHost) and c.source_type in native)]
 
 
 class DuckDBCodeHostConnector(CodeHost, Connector):
