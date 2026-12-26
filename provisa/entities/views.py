@@ -114,6 +114,9 @@ _BUILT_HERE: ContextVar["set[str] | None"] = ContextVar("entity_view_builds", de
 #: How often a refresh whose view another refresh holds the claim to asks whether it has ended.
 CLAIM_POLL_S = 0.25
 
+#: How long the first builds wait before asking again for a build whose source has moved on.
+MOVED_ON_POLL_S = 1.0
+
 #: The first builds under way in this process, by the registry (org environment) they build for:
 #: one at a time, so a pass that starts while another's are running builds none of them again.
 _FIRST_BUILDS: dict[int, concurrent.futures.Future[None]] = {}
@@ -739,6 +742,7 @@ async def build(state: Any, kind: str, key: str) -> None:
     refresh record (each entity's scan status, the graph's), and kept for the refresh that asked
     for it (:func:`refresh`), as the view's error is by the machinery."""
     from provisa.api._entity_tables import scan_book
+    from provisa.entities.runner import EntityRefreshFailed
 
     book = scan_book()
     view = entity_view(kind, key)
@@ -750,10 +754,40 @@ async def build(state: Any, kind: str, key: str) -> None:
     except Exception as exc:
         told = _told(view, exc)
         book.raised[view.mv_id] = told
+        if _source_moved_on(exc):
+            waiting = _moved_on(state, book)
+            book.moved_on.add(view.mv_id)
+            if view.kind == LINKS and isinstance(exc, EntityRefreshFailed):
+                # The entity stands failed by it, and its hub's build is what records it built.
+                book.moved_on.add(hub_table(exc.entity_name).mv_id)
+            if not waiting:  # one run asks for every such build until none is left
+                start_first_builds(state)
+        else:
+            book.moved_on.discard(view.mv_id)
         if told is exc:
             raise
         raise told from None
     book.raised.pop(view.mv_id, None)
+    book.moved_on.discard(view.mv_id)
+
+
+def _moved_on(state: Any, book: Any) -> set[str]:
+    """The registered builds waiting for a source's connection to be read again."""
+    return book.moved_on & {mv.id for _view, mv in _registered_builds(state)}
+
+
+def _source_moved_on(exc: BaseException) -> bool:
+    """Whether a build failed with ``exc`` because a source it reads has a newer connection than
+    the rows this worker attaches from, as a restart's own registration of the source leaves it
+    until the rows are read again: nothing is wrong with the entity or its source."""
+    from provisa.federation.backend import SourceNotAttached
+
+    at: BaseException | None = exc
+    while at is not None:
+        if isinstance(at, SourceNotAttached):
+            return at.moved_on
+        at = at.__cause__ or at.__context__
+    return False
 
 
 async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityPlan"]:
@@ -1083,7 +1117,9 @@ async def first_builds(state: Any) -> list[str]:
     One run at a time per org environment in this process: a run that finds another under way
     waits for it, then builds only what still does not stand -- a view that run built is not
     built again. A view whose refresh built nothing (the machinery refused it) is not among the
-    ids, and is tried again by the next run."""
+    ids, and is tried again by the next run. A build that failed because its source had moved on
+    (:func:`_source_moved_on`) is run again, on the model as stored, until its source's rows are
+    read: no change of its inputs would ask for it."""
     if not _registered_builds(state):
         return []
     key = id(state.mv_registry)
@@ -1131,6 +1167,22 @@ async def _first_builds(state: Any) -> list[str]:
             continue
         if await _refresh(state, mv):
             ran.append(mv.id)
+    return ran + await _moved_on_builds(state)
+
+
+async def _moved_on_builds(state: Any) -> list[str]:
+    """The builds whose source had moved on, run again until none is left of them. The ids run."""
+    from provisa.api._entity_tables import scan_book
+    from provisa.api.app import _rebuild_schemas
+
+    book = scan_book()
+    ran: list[str] = []
+    while waiting := _moved_on(state, book):
+        await asyncio.sleep(MOVED_ON_POLL_S)
+        await _rebuild_schemas(announce=False, if_stale=True)
+        for _view, mv in _registered_builds(state):
+            if mv.id in waiting and await _refresh(state, mv):
+                ran.append(mv.id)
     return ran
 
 

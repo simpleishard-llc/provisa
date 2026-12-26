@@ -675,6 +675,9 @@ class ScanBook:
     #: build's id, kept for the refresh that asked for it (``views.refresh``): the materialized
     #: view machinery records only the error's text.
     raised: dict[str, Exception] = field(default_factory=dict)
+    #: The builds, by id, whose last run failed only because this worker had yet to read a source's
+    #: connection again (``views.first_builds`` runs them again once it has).
+    moved_on: set[str] = field(default_factory=set)
 
     def status(self, entity_name: str) -> ScanStatus:
         return self.statuses.get(entity_name, NEVER)

@@ -119,7 +119,12 @@ LIMIT 25""",
 
 
 def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
-    """Inquiries -> Pets -> AnimalBreeds -> Assignments -> Employees, within five hops.
+    """Inquiries -> Pets -> AnimalBreeds -> Assignments -> Employees, within five hops, and
+    Inquiries -> Users -> Party (or its golden record) -> EmployeeDirectory -> Employees.
+
+    Through a party (REQ-2475): the inquiries of Casey, an employee, and of Bob, whom the employee
+    Robert is suggested for, add 13 to the 65 below: 2 seeded inquiries, 2 users, 3 parties, their
+    3 golden records, 2 directory rows and Robert's employee row, who has no assignment.
 
     65 unique nodes since J750 removed the pets<->assignments breed_name relationships: an
     inquiry's pet reaches the employees through animal_breeds (BREED_INFO, then ASSIGNMENT_BREED
@@ -134,7 +139,7 @@ def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
         for row in body["rows"]
         for node in (row.get("r") or {}).get("nodes", [])
     }
-    assert len(nodes) == 65, sorted(nodes)
+    assert len(nodes) == 78, sorted(nodes)
 
 
 def test_a_variable_length_path_returning_its_ends_answers_nodes(instance):

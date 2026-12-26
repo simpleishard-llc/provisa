@@ -57,10 +57,14 @@ _PASSWORD = re.compile(r"(?i)\b(password|pwd)\s*=\s*('(?:[^'\\]|\\.)*'|[^\s;,]+)
 
 class SourceNotAttached(RuntimeError):
     """A statement reads a table the engine could not attach: the table, its source and why, in
-    place of the engine's own "table does not exist", which says none of them."""
+    place of the engine's own "table does not exist", which says none of them. ``moved_on``: the
+    cause is the source's connection rows, which this worker reads again (``attach_connection``)."""
 
-    def __init__(self, engine: str, source_id: str, table: str, cause: str) -> None:
+    def __init__(
+        self, engine: str, source_id: str, table: str, cause: str, *, moved_on: bool = False
+    ) -> None:
         self.source_id = source_id
+        self.moved_on = moved_on
         self.table = table
         said = _DIALLED.sub("", _PASSWORD.sub(r"\1=...", cause)).strip()
         super().__init__(

@@ -347,3 +347,72 @@ async def test_an_imported_templates_runtime_build_starts_no_entity_view_build(
     finally:
         reset_current_org(token)
     assert bool(started) is starts
+
+
+async def test_a_build_whose_source_moved_on_runs_again_until_its_source_is_read(
+    entity_views, monkeypatch
+):
+    """REQ-2475: a restart registers a GraphQL source anew, and the party reading it was refused
+    until its rows were read again. Nothing asked for the build after that, so the entity stayed
+    failed. Whatever asked for the refused build, it is run again on the model as stored."""
+    from provisa.api._entity_tables import scan_book
+    from provisa.entities.runner import EntityRefreshFailed
+    from provisa.federation.backend import SourceNotAttached
+
+    state, build = entity_views.state, views._build
+    read_again: list[bool] = []
+
+    async def moved(state, kind, key, view, book):
+        if len(read_again) < 2:
+            try:
+                raise SourceNotAttached("duckdb", "staff", "graphql.employees", "x", moved_on=True)
+            except SourceNotAttached as exc:
+                raise EntityRefreshFailed("party", str(exc)) from exc
+        await build(state, kind, key, view, book)
+
+    async def refresh_mv(engine, mv, registry, **kw):
+        try:
+            await views.build(state, *mv.entity_view)
+        except EntityRefreshFailed as exc:
+            registry.mark_refresh_failed(mv.id, str(exc))
+        else:
+            registry.mark_refreshed(mv.id, None, mv.definition)
+
+    async def _rebuild_schemas(**kw):
+        assert kw == {"announce": False, "if_stale": True}
+        read_again.append(True)
+
+    started: list[object] = []
+    monkeypatch.setattr(views, "_build", moved)
+    monkeypatch.setattr("provisa.mv.refresh.refresh_mv", refresh_mv)
+    monkeypatch.setattr("provisa.api.app._rebuild_schemas", _rebuild_schemas)
+    monkeypatch.setattr(views, "start_first_builds", started.append)
+    monkeypatch.setattr(views, "MOVED_ON_POLL_S", 0)
+    await views.first_builds(state)
+    assert len(read_again) == 2
+    assert sorted(entity_views.built) == sorted(mv.id for mv in state.mv_registry.all())
+    assert scan_book().moved_on == set()
+    assert started == [state]  # one run asks for every such build
+
+
+async def test_a_build_refused_for_any_other_reason_is_not_run_again(entity_views, monkeypatch):
+    from provisa.api._entity_tables import scan_book
+    from provisa.federation.backend import SourceNotAttached
+
+    asked: list[str] = []
+
+    async def unreachable(state, kind, key, view, book):
+        asked.append(view.mv_id)
+        raise SourceNotAttached("duckdb", "staff", "graphql.employees", "no route to host")
+
+    async def refresh_mv(engine, mv, registry, **kw):
+        try:
+            await views.build(entity_views.state, *mv.entity_view)
+        except SourceNotAttached as exc:
+            registry.mark_refresh_failed(mv.id, str(exc))
+
+    monkeypatch.setattr(views, "_build", unreachable)
+    monkeypatch.setattr("provisa.mv.refresh.refresh_mv", refresh_mv)
+    await views.first_builds(entity_views.state)
+    assert len(asked) == 2
+    assert scan_book().moved_on == set()

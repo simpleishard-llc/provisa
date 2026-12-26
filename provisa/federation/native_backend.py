@@ -441,7 +441,13 @@ class NativeEngineBackend(EngineBackend):
             key = min(missing)
             cause = self._apart_here().get(key) or self._failed.get(key)
             if cause is not None:  # else another statement attached it meanwhile
-                raise SourceNotAttached(self.engine.name, key[1], f"{key[2]}.{key[3]}", cause)
+                raise SourceNotAttached(
+                    self.engine.name,
+                    key[1],
+                    f"{key[2]}.{key[3]}",
+                    cause,
+                    moved_on=cause == str(MovedOn(key[1])),
+                )
         self._serve_code_sources(state, statement)
         return runtime
 

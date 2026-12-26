@@ -144,7 +144,7 @@ async def starthere(plane, monkeypatch):  # noqa: F811
             "table_ref": "inquiries-sqlite.default.users",
         },
         {"tag_id": "defined", "object_type": "term", "term": "referral"},
-        {"tag_id": "defined", "object_type": "term", "term": "customer"},
+        {"tag_id": "defined", "object_type": "term", "term": "party"},
     ]
     async with plane.acquire() as conn:
         await apply_config(parse_config_dict(raw), conn)
