@@ -895,6 +895,34 @@ front_door_switch() {
   return "$status"
 }
 
+# The running front door brought to its metadata, which the deploy's apply just made the released
+# module's: its startup script (main.tf front_door) run again, which writes proxy.py, the
+# binary-streams.js it reads at its start and config.json from the metadata and restarts the proxy
+# on them (not left to the VM's next boot); then its proxy.py read back as the module's file $1, and
+# the front door answering again: an HTTP status for $SITE/health, any status (an asleep
+# coordinator's is the waking 503), within 120s.
+FRONT_DOOR_PROXY="/opt/provisa-front-door/proxy.py"
+front_door_refresh() {
+  local want held start code
+  want="$(shasum -a 256 "$1" | cut -d' ' -f1)" || { echo "front door: cannot read $1" >&2; exit 1; }
+  echo "== front door: its startup script run again from its metadata, the proxy restarted ($FRONT_DOOR)"
+  NODE="$FRONT_DOOR" ssh_node "sudo google_metadata_script_runner startup" \
+    || { echo "front door: its startup script failed on $FRONT_DOOR" >&2; exit 1; }
+  held="$(NODE="$FRONT_DOOR" ssh_node "sudo sha256sum $FRONT_DOOR_PROXY" | tr -d '\r')" \
+    || { echo "front door: cannot read $FRONT_DOOR_PROXY on $FRONT_DOOR" >&2; exit 1; }
+  [ "${held%% *}" = "$want" ] \
+    || { echo "front door: $FRONT_DOOR_PROXY on $FRONT_DOOR is not the module's proxy.py ($1)" >&2; exit 1; }
+  start=$SECONDS
+  while [ $((SECONDS - start)) -lt 120 ]; do
+    # A refused connection (curl's 000, and its failure status) is the proxy still starting.
+    code="$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "$SITE/health")" || code=000
+    [ "$code" = 000 ] || { echo "   the front door answers ($SITE/health -> $code) after $((SECONDS - start))s"; return 0; }
+    sleep 2
+  done
+  echo "front door: $SITE/health got no answer in 120s after the proxy's restart on $FRONT_DOOR" >&2
+  exit 1
+}
+
 # ── A coordinator's private address (REQ-2421) ──────────────────────────────────────────────────
 # A release tests its new coordinator before the front door sends it anything: the site's own
 # requests (verify, verify_api, verify_sandbox_demos) go through an ssh tunnel to the node's VPC

@@ -279,8 +279,13 @@ class _Walk:
             given.extend(self._item(item, given, held, around))
         self._joined(node.args.get("joins"), given, [], held, around)
         self._under(node, "with_", around)
-        inside = _Around(_Scope([target, *given], held), around)
-        self._children(node, inside, but=("this", "with_", "from_", "using", "joins"))
+        inside = _Scope([target, *given], held)
+        self._under(node, "returning", _Around(replace(inside, rows=_RETURNED), around))
+        self._children(
+            node,
+            _Around(inside, around),
+            but=("this", "with_", "from_", "using", "joins", "returning"),
+        )
 
     def _merge(self, node: exp.Merge, around: _Around | None) -> None:
         held = self._statement(node)
@@ -295,7 +300,8 @@ class _Walk:
             if not when.args.get("matched"):
                 shown = [target] if when.args.get("source") else source
             self._children(when, _Around(_Scope(shown, held), around))
-        self._children(node, both, but=("this", "using", "with_", "whens"))
+        self._under(node, "returning", _Around(replace(both.scope, rows=_RETURNED), around))
+        self._children(node, both, but=("this", "using", "with_", "whens", "returning"))
 
     def _insert(self, node: exp.Insert, around: _Around | None) -> None:
         """Only ON CONFLICT and RETURNING read the target; the query inserted does not."""
@@ -305,11 +311,14 @@ class _Walk:
         inside = _Scope([target], held)
         # ON CONFLICT reads the row as it was proposed too.
         self._under(node, "conflict", _Around(replace(inside, rows=_PROPOSED), around))
-        self._under(node, "returning", _Around(inside, around))
+        self._under(node, "returning", _Around(replace(inside, rows=_RETURNED), around))
         self._children(node, around, but=("this", "conflict", "returning"))
 
 
 _PROPOSED = frozenset({"excluded"})
+#: What a write's RETURNING reads the row by, before the write and after it (PostgreSQL 18); a
+#: relation of the name it is shown is read first (:func:`_bind`).
+_RETURNED = frozenset({"old", "new"})
 
 
 def _is_group(item: exp.Subquery) -> bool:
@@ -351,6 +360,8 @@ def _bind(read: _Read) -> _Relation | None:
         if named:
             read.crossed = [] if said.quoted else passed
             return named[0]
+        if name in scope.rows:
+            return None  # a row of the write, not a relation (_named_in_a_write)
         alike = alike or here
         passed += here
     # PostgreSQL finds none. A later step quotes a table's name and its references as each is
