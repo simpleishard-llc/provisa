@@ -988,8 +988,9 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         passthrough_vars = getattr(self, "_passthrough_vars", set())
 
         for item in return_clause.items:
-            expr = item.expression
-            alias = item.alias
+            # properties(m) of a map is the map m, answered as m is, under the name written.
+            expr = self._temporal_context().map_itself(item.expression)
+            alias = item.alias if expr is item.expression else item.alias or item.name.strip()
             is_bare = isinstance(expr, Variable)
             expr_text = expr.name if isinstance(expr, Variable) else ""
 

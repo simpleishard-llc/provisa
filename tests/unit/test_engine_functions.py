@@ -139,6 +139,46 @@ def test_cypher_range_is_the_engine_s_sequence_which_a_postgres_source_does_not_
         ("SELECT r FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)", "sqlite", "json_items"),
         # A property held as JSON is still the engine's.
         ("SELECT r FROM t, UNNEST(json_items(t.p)) AS _uw0(r)", "postgres", "json_items"),
+        # A key of no one type is compared by its kind, which PostgreSQL's SQL also writes.
+        (
+            "SELECT 1 FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) "
+            "WHERE json_kind(JSON_EXTRACT(r, '$.m')) = 'string'",
+            "postgres",
+            None,
+        ),
+        ("SELECT json_kind(t.p) FROM t", "postgres", "json_kind"),
+        # PostgreSQL's json has no equality or order: grouped, deduplicated or ordered by, it is
+        # the engine's.
+        (
+            "SELECT JSON_EXTRACT(r, '$.m') AS m, COUNT(*) FROM UNNEST(json_items(JSON_PARSE($1))) "
+            "AS _uw0(r) GROUP BY JSON_EXTRACT(r, '$.m')",
+            "postgres",
+            "json_items",
+        ),
+        (
+            "SELECT DISTINCT r FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)",
+            "postgres",
+            "json_items",
+        ),
+        (
+            "SELECT JSON_EXTRACT(r, '$.m') AS m FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) "
+            "ORDER BY m",
+            "postgres",
+            "json_items",
+        ),
+        # A sum or an average of integers is PostgreSQL's numeric, no Cypher number.
+        (
+            "SELECT SUM(CAST(JSON_EXTRACT_SCALAR(r, '$.k') AS BIGINT)) "
+            "FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)",
+            "postgres",
+            "json_items",
+        ),
+        (
+            "SELECT CAST(JSON_EXTRACT_SCALAR(r, '$.k') AS BIGINT) AS k "
+            "FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) ORDER BY k",
+            "postgres",
+            None,
+        ),
     ],
 )
 def test_the_items_of_a_clients_maps_are_unwound_by_postgres(sql, dialect, function):

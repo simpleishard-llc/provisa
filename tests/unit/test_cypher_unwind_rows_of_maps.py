@@ -266,6 +266,49 @@ def test_rows_of_maps_of_one_source_are_read_where_they_were(server, label, writ
         assert _route(server, query, given)[:2] == route, (query, _route(server, query, given))
 
 
+_WHERE = "UNWIND $rows AS row MATCH (n:Trips) WHERE n.id = row.k "
+
+
+@pytest.mark.parametrize(
+    ("rest", "route", "answer"),
+    [
+        ("RETURN row.k AS k ORDER BY k", "DIRECT", [{"k": 1}, {"k": 2}]),
+        ("RETURN row.mix AS m ORDER BY n.id", "DIRECT", [{"m": 1}, {"m": "1"}]),
+        ("WITH row RETURN row.name AS n ORDER BY n", "DIRECT", [{"n": "7"}, {"n": "x"}]),
+        # PostgreSQL's json has no order or equality, and its sum or average of integers is its
+        # numeric: these are the engine's. A string is ordered before a number (openCypher).
+        ("RETURN row.mix AS m ORDER BY m", "ENGINE", [{"m": "1"}, {"m": 1}]),
+        ("RETURN DISTINCT row.mix AS m ORDER BY m", "ENGINE", [{"m": "1"}, {"m": 1}]),
+        (
+            "RETURN row.mix AS m, count(*) AS c ORDER BY c, m",
+            "ENGINE",
+            [{"m": "1", "c": 1}, {"m": 1, "c": 1}],
+        ),
+        ("RETURN size(collect(DISTINCT row.mix)) AS c", "ENGINE", [{"c": 2}]),
+        ("WITH row.k AS k RETURN sum(k) AS s, avg(k) AS a", "ENGINE", [{"s": 3, "a": 1.5}]),
+        # A list key is read through a lambda, which no PostgreSQL SQL takes.
+        ("AND 2 IN row.l RETURN n.id AS v", "ENGINE", [{"v": 1}, {"v": 2}]),
+    ],
+)
+def test_a_postgresql_read_over_the_clients_maps_is_sent_to_it(server, rest, route, answer):
+    """REQ-347: a read of one PostgreSQL source over the client's maps is its own SQL's, but what
+    PostgreSQL answers otherwise than Cypher, which the engine answers."""
+    rows = _rows(server, "(n:Trips)")
+    rows[0]["l"] = [1, 2]
+    query = _WHERE + rest
+    assert _route(server, query, {"rows": rows})[0] == route
+    assert not _wrong(server, [(query, {"rows": rows}, answer)])
+
+
+def test_a_sum_reads_the_column_it_names(server):
+    """A WITH's name for a map's key is not a node's property of the same name."""
+    query = (
+        "UNWIND $rows AS row WITH row.k AS distance MATCH (n:Trips) WHERE n.id = 1 "
+        "RETURN sum(n.distance) AS v, sum(distance) AS w"
+    )
+    assert not _wrong(server, [(query, {"rows": [{"k": 1}, {"k": 2}]}, [{"v": 3.44, "w": 3}])])
+
+
 def test_one_text_answers_each_clients_maps(server):
     """A translation is kept by what its maps hold: integers, then strings, then none."""
     query = "UNWIND $rows AS row MATCH (n:Trips) WHERE n.id = row.k RETURN row.k AS k ORDER BY k"
@@ -365,6 +408,8 @@ def test_a_list_of_a_given_map_and_a_written_one_unwinds_to_both(server, first):
             given,
             [{"r": row}, {"r": {"k": 5}}],
         ),
+        (f"RETURN [r IN {listed} | r.k] AS ks", given, [{"ks": [2, 5] if first else [5, 2]}]),
+        (f"UNWIND ({listed}) AS r RETURN r.k AS k ORDER BY k", given, [{"k": 2}, {"k": 5}]),
     ]
     assert not _wrong(server, asked)
 
@@ -393,8 +438,9 @@ def test_a_key_is_set_as_the_value_it_is(server, label, written):
     prop = f"{label.lower()}{'w' if written else 'p'}"
     held = "RETURN n.{0}_s AS s, n.{0}_n AS n, n.{0}_b AS b ORDER BY s".format(prop)
     values = "SET n.{0}_s = row.s, n.{0}_n = row.name, n.{0}_b = row.b".format(prop)
-    # Integers and floats: each written as the value it is.
-    expected = [{"s": 1.5, "n": "7", "b": True}, {"s": 2, "n": "x", "b": False}]
+    # A graph session holds a property of integers and floats as floats (REQ-2176: an integer
+    # column receiving a float becomes double).
+    expected = [{"s": 1.5, "n": "7", "b": True}, {"s": 2.0, "n": "x", "b": False}]
     for match in ("id(n) = row.id", "n.id = row.k"):
         for ask in (_http, _bolt):
             unwound = f"UNWIND {said} AS row MATCH (n:{label}) WHERE {match} {values} {held}"

@@ -135,8 +135,6 @@ _MAP_VALUE_TYPE = re.compile(
 
 #: What a map the client gives is marked with: how each of its keys is read.
 GIVEN_KEYS = "provisa_given_keys"
-#: What a map's key of integers read as its integers is marked with (sums_integers).
-INTEGER_KEY = "provisa_integer_key"
 
 _TEXT_TYPES = ("text", "varchar", "char", "character", "string", "citext", "nvarchar", "nchar")
 
@@ -786,10 +784,7 @@ class TranslatorExprContext:
             # does of jsonb (transpile.postgres_maps) as it does of no json text.
             value = _anon("element_at", held.copy(), exp.Literal.string(name))
             as_json = exp.Cast(this=value, to=exp.DataType.build("json"))
-            typed = exp.Cast(this=as_json, to=exp.DataType.build(key.type))
-            if key.type == "BIGINT":
-                typed.meta[INTEGER_KEY] = True
-            return typed
+            return exp.Cast(this=as_json, to=exp.DataType.build(key.type))
         value = self.map_key_json(held, name).this
         inner, path = value.expressions
         if key.mark is not None:
@@ -799,10 +794,7 @@ class TranslatorExprContext:
         read = _anon("JSON_EXTRACT_SCALAR", inner, path)
         if key.type == "VARCHAR":
             return read
-        typed = exp.Cast(this=read, to=exp.DataType.build(key.type, dialect="postgres"))
-        if key.type == "BIGINT":
-            typed.meta[INTEGER_KEY] = True
-        return typed
+        return exp.Cast(this=read, to=exp.DataType.build(key.type, dialect="postgres"))
 
     @staticmethod
     def _map_key_list(read: exp.Expression, item_type: str) -> exp.Expression:
@@ -816,7 +808,7 @@ class TranslatorExprContext:
         absent = exp.Is(this=read, expression=exp.Null())
         return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=listed)
 
-    def _map_itself(self, expr: CypherExpr) -> CypherExpr:
+    def map_itself(self, expr: CypherExpr) -> CypherExpr:
         """``expr`` with ``properties(m)`` of a map ``m`` an UNWIND, a WITH or the client gives as
         the ``m`` it is (openCypher); any other expression as it is."""
         from provisa.gql.expr_ast import FunctionCall
@@ -837,27 +829,22 @@ class TranslatorExprContext:
 
     def _keyed_map(self, expr: CypherExpr) -> CypherExpr:
         """``expr`` as :func:`_keyed` reads it, a map's ``properties(m)`` as ``m`` itself."""
-        expr = self._map_itself(_keyed(expr))
+        expr = self.map_itself(_keyed(expr))
         if isinstance(expr, Property):
-            held = self._map_itself(expr.obj)
+            held = self.map_itself(expr.obj)
             if held is not expr.obj:
                 return Property(obj=held, name=expr.name)
         return expr
 
-    def holds_integers(self, expr: CypherExpr) -> bool:
-        """Whether ``expr`` is a map's key every map gives an integer, or a variable a WITH binds to
-        one: what sums_integers reads."""
-        if isinstance(expr, Variable):
-            return expr.name in self._t._integer_vars
-        key = self.map_key(expr)
-        return key is not None and key.type == "BIGINT"
-
-    def sums_integers(self, held: exp.Expression) -> bool:
-        """Whether ``held``, lowered, is a map's key of integers (:meth:`holds_integers`): its sum
-        is an integer (openCypher), which PostgreSQL's sum of a bigint, a numeric, is not."""
-        if held.meta.get(INTEGER_KEY):
-            return True
-        return isinstance(held, exp.Column) and held.name in self._t._integer_vars
+    def _bound_name(self, held: exp.Expression) -> str | None:
+        """The variable ``held``, lowered, is: a column of its name, of the table that variable is
+        read from or of none; None for any other expression."""
+        if not isinstance(held, exp.Column):
+            return None
+        bound = self._t._var_table.get(held.name)
+        if held.table and (bound is None or bound[0] != held.table):
+            return None
+        return held.name
 
     def map_key(self, expr: CypherExpr) -> MapKey | None:
         """How ``expr``, a key of a map an UNWIND or the client gives, is read; None for one read
@@ -1381,9 +1368,6 @@ class TranslatorExprContext:
             agg = self._agg_node(lname, args[0], distinct=distinct)
             if agg is not None:
                 return agg
-        if lname == "sum" and len(args) == 1 and not distinct and self.sums_integers(args[0]):
-            summed = exp.Sum(this=args[0])
-            return exp.Cast(this=summed, to=exp.DataType.build("BIGINT"))
         if lname == "group_concat":
             # REQ-2135: SPARQL's GROUP_CONCAT, each engine's own string aggregate over the values'
             # text, the separator its second argument. Ordered by the text, since an engine
@@ -1409,9 +1393,8 @@ class TranslatorExprContext:
         WITH binds to one."""
         if GIVEN_KEYS in held.meta:
             return True
-        if not isinstance(held, exp.Column) or held.table:
-            return False
-        return self._is_map(held.name) or self._holds_json_map(held.name)
+        name = self._bound_name(held)
+        return name is not None and (self._is_map(name) or self._holds_json_map(name))
 
     @staticmethod
     def _arg_var(arg: exp.Expression) -> str | None:

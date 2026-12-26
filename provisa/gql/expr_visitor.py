@@ -983,6 +983,14 @@ class ExprLowering:
         return self._ctx.resolve_parameter(node.name)
 
     def _lower_Property(self, node: Property) -> exp.Expression:
+        if (
+            isinstance(node.obj, FunctionCall)
+            and node.obj.name.lower() == "properties"
+            and len(node.obj.args) == 1
+        ):
+            keyed = Property(obj=node.obj.args[0], name=node.name)
+            if self._ctx.reads_map(keyed):
+                return self._lower_Property(keyed)  # properties(m) of a map is m (openCypher)
         if isinstance(node.obj, Variable) and self._element_vars.get(node.obj.name) in (
             "node",
             "rel",
@@ -1907,6 +1915,21 @@ class ExprLowering:
                 ],
             )
         if all(e is None for e in elements) and (all(graph) or not any(graph)):
+            if any(isinstance(i, MapLiteral) for i in node.items) and any(
+                given and isinstance(value, dict)
+                for given, value in map(self._ctx.given_value, node.items)
+            ):
+                # A client's map beside maps the statement writes ([$row, {k: 5}]): each its JSON,
+                # as the client's is held (resolve_parameter).
+                return exp.Array(
+                    value_constructor=False,
+                    expressions=[
+                        _anon("to_json", self.lower(i))
+                        if isinstance(i, MapLiteral)
+                        else self.lower(i)
+                        for i in node.items
+                    ],
+                )
             if _mixed_literal_kinds(node.items):
                 # [1, 'a', true]: one engine type only as each value's JSON (GraphVarKind.JSON_LIST).
                 return exp.Array(

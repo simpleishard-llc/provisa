@@ -1249,8 +1249,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # A variable an UNWIND binds to each item of a list of nulls, or of none, the client gives:
         # null, of no type (expr_context.resolve_variable).
         self._nothing_vars: set[str] = set()
-        # A variable a WITH binds to a map's key of integers (expr_context.sums_integers).
-        self._integer_vars: set[str] = set()
         # A variable a WITH binds to a parameter (WITH $expr AS expr) -> the parameter's name.
         self._param_vars: dict[str, str] = {}
         # A WITH stage's CTE -> its ORDER BY, where that orders by columns the stage projects:
@@ -3113,7 +3111,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         json_lists: set[str] = set()
         json_list_lists: set[str] = set()
         json_values: set[str] = set()
-        integers: set[str] = set()
         #: Each relationship between labelled nodes the WITH carries, as its value from here on.
         typed_carried: set[str] = set()
         nulls = {
@@ -3188,8 +3185,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if name and self._temporal_context().is_json_value(item.expression):
                 # A value an item of a list of several types is: its JSON, as the list holds it.
                 json_values.add(name)
-            if name and self._temporal_context().holds_integers(item.expression):
-                integers.add(name)
             found = self._temporal_context().temporal_kind(item.expression)
             if name and found is not None:
                 kinds[name] = found
@@ -3306,7 +3301,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._json_value_vars = json_values
         self._null_vars = nulls
         self._nothing_vars = nothing
-        self._integer_vars = integers
         self._param_vars = bound_params
         self._map_unwind_vars = map_vars
         self._map_key_types = map_keys
@@ -3332,9 +3326,43 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         collected = self._collected_map(source)
         if collected is not None:
             return collected in self._json_value_vars, self._map_key_types.get(collected, {})
+        beside = self._given_beside_written(source)
+        if beside is not None:
+            return True, beside
         if any(isinstance(node, MapLiteral) for node in walk(source)):
             return False, _map_key_types(source, context.value_type)
         return None
+
+    def _given_beside_written(self, source: CypherExpr) -> dict[str, given_maps.MapKey] | None:
+        """Where ``source`` is a list of a map the client gives beside maps the statement writes
+        ([$row, {k: 5}]), how each key of its maps is read, a key a map lacks null in it; else
+        None."""
+        if not isinstance(source, ListLiteral):
+            return None
+        context = self._temporal_context()
+        maps: list[tuple[set[str], dict[str, given_maps.MapKey]]] = []
+        given_any = written_any = False
+        for item in source.items:
+            given, value = context.given_value(item)
+            if given and isinstance(value, dict):
+                given_any = True
+                maps.append(({str(k) for k in value}, given_maps.key_types(value)))
+            elif isinstance(item, MapLiteral):
+                written_any = True
+                typed = _map_key_types(ListLiteral(items=[item]), context.value_type)
+                maps.append(({k for k, _ in item.entries}, typed))
+            else:
+                return None
+        if not (given_any and written_any):
+            return None
+        names = {name for held, _ in maps for name in held}
+        found = {
+            name: given_maps.one_key(
+                typed.get(name) if name in held else given_maps.MapKey(None) for held, typed in maps
+            )
+            for name in names
+        }
+        return {name: key for name, key in found.items() if key is not None}
 
     def _collected_map(self, expr: CypherExpr) -> str | None:
         """The variable, a map an UNWIND or the client gives, ``expr`` collects, or None."""

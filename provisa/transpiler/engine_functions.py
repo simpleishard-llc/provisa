@@ -60,22 +60,82 @@ _MENTIONED = re.compile(
 )
 
 
-def _written_for(node: exp.Expr, dialect: str) -> bool:
-    """Whether ``node`` is a call ``dialect``'s own SQL is written with: json_items of the JSON text
-    a client's maps are bound as (REQ-347), which PostgreSQL's is (transpile.postgres_list_functions),
-    so a read of one PostgreSQL source over them is still sent to that source."""
-    if dialect != "postgres" or not isinstance(node, exp.Anonymous) or len(node.expressions) != 1:
+def _given_items(node: exp.Expr) -> bool:
+    """Whether ``node`` is json_items of the JSON text a client's maps are bound as (REQ-347)."""
+    if not (
+        isinstance(node, exp.Anonymous)
+        and node.name.lower() == "json_items"
+        and len(node.expressions) == 1
+    ):
         return False
     (parsed,) = node.expressions
     if isinstance(parsed, exp.Anonymous) and parsed.name.upper() == "JSON_PARSE":
-        parsed = parsed.expressions[0] if len(parsed.expressions) == 1 else None
+        held = parsed.expressions[0] if len(parsed.expressions) == 1 else None
     elif isinstance(parsed, exp.ParseJSON):
-        parsed = parsed.this
+        held = parsed.this
     else:
         return False
-    return node.name.lower() == "json_items" and isinstance(
-        parsed, (exp.Parameter, exp.Placeholder)
+    return isinstance(held, (exp.Parameter, exp.Placeholder))
+
+
+def _json_typed(node: exp.Expr, items: frozenset[str], named: dict[str, exp.Expr]) -> bool:
+    """Whether ``node`` is a json value: a key read as JSON, a cast to it, an item of a client's
+    maps (``items``: the columns their UNNEST names), or a name ``named`` gives one."""
+    while isinstance(node, exp.Paren):
+        node = node.this
+    if isinstance(node, exp.JSONExtract) or (
+        isinstance(node, exp.Anonymous) and node.name.upper() == "JSON_EXTRACT"
+    ):
+        return True
+    if isinstance(node, exp.Cast):
+        return node.to.is_type(exp.DataType.Type.JSON)
+    if isinstance(node, exp.Case):
+        branches = [i.args.get("true") for i in node.args.get("ifs") or []]
+        branches.append(node.args.get("default"))
+        return any(b is not None and _json_typed(b, items, named) for b in branches)
+    if isinstance(node, exp.Column):
+        if node.name in items:
+            return True
+        held = named.get(node.name) if not node.table else None
+        return held is not None and _json_typed(held, items, {})
+    return False
+
+
+#: The aggregates PostgreSQL answers of integers as its numeric.
+_NUMERIC_AGGREGATES: tuple[type, ...] = (
+    exp.Sum,
+    exp.Avg,
+    exp.Stddev,
+    exp.StddevPop,
+    exp.StddevSamp,
+    exp.Variance,
+    exp.VariancePop,
+    exp.PercentileCont,
+    exp.PercentileDisc,
+)
+
+
+def _postgres_reads_given_maps(tree: exp.Expr) -> bool:
+    """Whether ``tree`` is a read over a client's maps (REQ-347) a PostgreSQL source's own SQL
+    answers (transpile.postgres_list_functions writes json_items and json_kind): it unwinds them,
+    never groups, deduplicates or orders by a json value, which PostgreSQL's json has no equality
+    or order for, and computes no sum or average, which PostgreSQL answers of integers as its
+    numeric, no Cypher number."""
+    unnested = [u for u in tree.find_all(exp.Unnest) if any(map(_given_items, u.expressions))]
+    if not unnested or tree.find(exp.Group, exp.Distinct, *_NUMERIC_AGGREGATES) is not None:
+        return False
+    items = frozenset(
+        c.name
+        for u in unnested
+        if isinstance(u.args.get("alias"), exp.TableAlias)
+        for c in u.args["alias"].columns
     )
+    for select in tree.find_all(exp.Select):
+        named = {e.alias: e.this for e in select.expressions if isinstance(e, exp.Alias)}
+        order = select.args.get("order")
+        if order is not None and any(_json_typed(o.this, items, named) for o in order.expressions):
+            return False
+    return True
 
 
 def uncomputable(said: str, tree: exp.Expr, dialect: str) -> str | None:
@@ -86,16 +146,15 @@ def uncomputable(said: str, tree: exp.Expr, dialect: str) -> str | None:
         said
     ):  # REQ-913: walk-test, decides the walk
         return None
+    given = dialect == "postgres" and _postgres_reads_given_maps(tree)
     for node in tree.walk():
         typed = _TYPED.get(type(node))
         if typed is not None:
             return typed
-        if (
-            isinstance(node, exp.Anonymous)
-            and node.name.lower() in _NAMED
-            and not _written_for(node, dialect)
-        ):
-            return node.name.lower()
+        if isinstance(node, exp.Anonymous) and node.name.lower() in _NAMED:
+            admitted = node.name.lower() == "json_kind" or _given_items(node)
+            if not (given and admitted):
+                return node.name.lower()
         if isinstance(node, exp.Lambda):
             return "a lambda"
     return None
