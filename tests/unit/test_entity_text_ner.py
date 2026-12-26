@@ -21,6 +21,9 @@ without a staged model."""
 
 from __future__ import annotations
 
+import re
+from dataclasses import replace
+
 import pytest
 
 from provisa.entities.text import patterns as pl
@@ -55,7 +58,11 @@ class _Detector:
         self._detected = detected
 
     def detect(self, text: str) -> list[Detected]:
-        return [d for d in self._detected if d.text in text]
+        return [
+            replace(d, span=(m.start(), m.end()))
+            for d in self._detected
+            for m in re.finditer(re.escape(d.text), text)
+        ]
 
 
 _SPANS = [
@@ -71,8 +78,13 @@ def _settings(handling: str, against: str | None = None) -> TextScanSettings:
     return TextScanSettings(types)
 
 
-def _analyze(handling: str, names: frozenset[str] | None = None, against: str | None = None):
-    analyzer = Analyzer(_PATTERNS, _Detector(_SPANS), _settings(handling, against))
+def _analyze(
+    handling: str,
+    names: frozenset[str] | None = None,
+    against: str | None = None,
+    patterns: pl.PatternList = _PATTERNS,
+):
+    analyzer = Analyzer(patterns, _Detector(_SPANS), _settings(handling, against))
     return analyzer("Met Acme Corp and Globex on Jan 5.", names)
 
 
@@ -174,10 +186,10 @@ def test_ignore_keeps_no_mention():
 
 
 def test_add_makes_each_name_a_row_of_the_text_entity_linked_by_confidence():
-    scanned = _analyze(ADD)
+    scanned = _analyze(ADD, patterns=pl.build([], [], []))
     assert scanned.proposals == (
-        Proposal("text_organization", "Acme Corp", 0.92, ADD, (0, 9)),
-        Proposal("text_organization", "Globex", 0.81, ADD, (0, 6)),
+        Proposal("text_organization", "Acme Corp", 0.92, ADD, (4, 13)),
+        Proposal("text_organization", "Globex", 0.81, ADD, (18, 24)),
     )
     added = added_mentions(
         scanned.proposals,
@@ -190,7 +202,7 @@ def test_add_makes_each_name_a_row_of_the_text_entity_linked_by_confidence():
 
 
 def test_review_offers_each_name_and_links_none_until_approved():
-    scanned = _analyze(REVIEW)
+    scanned = _analyze(REVIEW, patterns=pl.build([], [], []))
     assert [p.handling for p in scanned.proposals] == [REVIEW, REVIEW]
     normalized = {(p.entity, p.surface): p.surface.lower() for p in scanned.proposals}
     assert added_names(scanned.proposals, normalized) == {}
@@ -201,7 +213,7 @@ def test_resolve_against_links_a_matching_mention_to_the_entitys_row_and_the_res
     scanned = _analyze(ADD, against="company")
     # Acme Corp is the company's row (its phrase match scores it exactly); Globex is no company.
     assert [(m.key.entity, m.key.key) for m in scanned.mentions] == [("company", "k-acme")]
-    assert scanned.proposals == (Proposal("text_organization", "Globex", 0.81, ADD, (0, 6)),)
+    assert scanned.proposals == (Proposal("text_organization", "Globex", 0.81, ADD, (18, 24)),)
     outcome = handle(
         _SPANS,
         {"organization": TypeSetting(ADD, "company")},
@@ -235,6 +247,59 @@ def test_a_name_that_normalizes_to_nothing_or_was_rejected_is_never_linked():
         )
         == []
     )
+
+
+# -- a known entity wins over a guess (amended 2026-12-26) -----------------------------------------
+
+_PET = pl.EntityValues("pet", rows=(("k-cat-2", "cat 2", "Cat 2"),))
+
+
+def _visit(text: str, detected: list[Detected], *entities: pl.EntityValues, terms=()):
+    analyzer = Analyzer(pl.build([_PET, *entities], terms, []), _Detector(detected), _settings(ADD))
+    scanned = analyzer(text, None)
+    return (
+        [(m.key.kind, m.key.entity, m.key.key) for m in scanned.mentions],
+        [p.surface for p in scanned.proposals],
+    )
+
+
+@pytest.mark.parametrize("guess", ["Cat 2", "Cat", "visit for Cat 2"])
+def test_a_guess_overlapping_a_known_entity_is_dropped_whatever_its_score(guess):
+    mentions, proposed = _visit(
+        "Would like to schedule a visit for Cat 2.", [Detected(guess, "ORG", 1.0, (0, 0))]
+    )
+    assert mentions == [("entity", "pet", "k-cat-2")]
+    assert proposed == []
+
+
+def test_a_guess_is_dropped_at_every_place_the_known_entity_is_named():
+    _mentions, proposed = _visit("Cat 2, only Cat 2.", [Detected("Cat 2", "ORG", 0.9, (0, 0))])
+    assert proposed == []
+
+
+def test_a_guess_elsewhere_in_the_text_stays():
+    mentions, proposed = _visit("Globex asked for Cat 2.", _SPANS)
+    assert mentions == [("entity", "pet", "k-cat-2")]
+    assert proposed == ["Globex"]
+
+
+@pytest.mark.parametrize("name", ["cat 2", "visit for cat 2"])
+def test_a_name_an_earlier_scan_added_neither_joins_nor_hides_the_known_entity(name):
+    # It is a pattern of its text entity by now, and the longer phrase would match first.
+    found = pl.EntityValues("text_organization", rows=(("k-guess", name, name),))
+    mentions, _ = _visit("Would like to schedule a visit for Cat 2.", [], found)
+    assert mentions == [("entity", "pet", "k-cat-2")]
+    elsewhere, _ = _visit(
+        "A visit for Cat 9.", [], replace(found, rows=(("k-9", "cat 9", "Cat 9"),))
+    )
+    assert elsewhere == [("entity", "text_organization", "k-9")]
+
+
+def test_a_glossary_term_does_not_drop_a_guess():
+    term = pl.GlossaryTerm(7, "globex")
+    mentions, proposed = _visit("Globex called.", _SPANS, terms=[term])
+    assert mentions == [("term", None, "7")]
+    assert proposed == ["Globex"]
 
 
 def test_value_types_are_dropped_whatever_the_setting():

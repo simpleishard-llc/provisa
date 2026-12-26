@@ -79,6 +79,13 @@
     "metricNeedsEmpty": "Una metrica avvia una propria query: svuota prima l'SQL.",
     "notApproved": "Relazione non approvata",
     "removeJoin": "Rimuovi questo join",
+    "changeJoinType": "Tipo di join: {{type}}. Modifica",
+    "joinKeeps": {
+      "inner": "Solo le righe corrispondenti",
+      "left": "Anche le righe senza corrispondenza in {{table}}",
+      "right": "Tutte le righe di {{table}}, con o senza corrispondenza",
+      "full": "Tutte le righe di entrambi i lati, con o senza corrispondenza"
+    },
     "alsoInSql": "Anche nell'SQL (sola lettura)",
     "alsoKind": {
       "cte": "CTE",

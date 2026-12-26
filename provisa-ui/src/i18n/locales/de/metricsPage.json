@@ -79,6 +79,13 @@
     "metricNeedsEmpty": "Eine Metrik beginnt eine eigene Abfrage: leeren Sie zuerst das SQL.",
     "notApproved": "Keine genehmigte Beziehung",
     "removeJoin": "Diesen Join entfernen",
+    "changeJoinType": "Join-Typ: {{type}}. Ändern",
+    "joinKeeps": {
+      "inner": "Nur übereinstimmende Zeilen",
+      "left": "Auch Zeilen ohne Übereinstimmung in {{table}}",
+      "right": "Alle Zeilen von {{table}}, mit oder ohne Übereinstimmung",
+      "full": "Alle Zeilen beider Seiten, mit oder ohne Übereinstimmung"
+    },
     "alsoInSql": "Außerdem im SQL (schreibgeschützt)",
     "alsoKind": {
       "cte": "CTE",
