@@ -10,8 +10,8 @@
       "fakes": "Geef de tabel customers nepnamen voor testgegevens"
     },
     "screenSuggestion": {
-      "filterSort": "Deze resultaten filteren of sorteren",
-      "explainQuery": "Deze query uitleggen"
+      "filterSort": "Filter of sorteer deze resultaten",
+      "explainQuery": "Leg deze query uit"
     },
     "listSuggestion": {
       "sources": "Welke bronnen hebben aandacht nodig?",
@@ -22,7 +22,15 @@
       "metrics": "Wat meet elke metric?",
       "dataProducts": "Welke dataproducten hebben bevindingen?",
       "roles": "Wat mag elke rol zien?",
-      "commands": "Wat doet elke opdracht?"
+      "commands": "Wat doet elke opdracht?",
+      "team": "Welke leden hebben welke rollen?",
+      "rls": "Welke tabellen hebben RLS-regels?",
+      "entities": "Welke entiteiten hebben geen beschrijving?",
+      "tags": "Welke tags worden het meest gebruikt?",
+      "classification": "Welke classificatiesoorten zijn uitgeschakeld?",
+      "documents": "Waar gaat elk document over?",
+      "sync": "Wanneer is elke catalogus voor het laatst gesynchroniseerd?",
+      "requests": "Welke aanvragen wachten op beoordeling?"
     },
     "toggleTooltip": "Polly, uw gegevensassistent",
     "notSetUpTitle": "Polly is nog niet ingesteld",

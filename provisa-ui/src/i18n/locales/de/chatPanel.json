@@ -10,8 +10,8 @@
       "fakes": "Gib der Tabelle customers Fake-Namen für Testdaten"
     },
     "screenSuggestion": {
-      "filterSort": "Diese Ergebnisse filtern oder sortieren",
-      "explainQuery": "Diese Abfrage erklären"
+      "filterSort": "Filtere oder sortiere diese Ergebnisse",
+      "explainQuery": "Erkläre diese Abfrage"
     },
     "listSuggestion": {
       "sources": "Welche Quellen brauchen Aufmerksamkeit?",
@@ -22,7 +22,15 @@
       "metrics": "Was misst jede Metrik?",
       "dataProducts": "Welche Datenprodukte haben Befunde?",
       "roles": "Was darf jede Rolle sehen?",
-      "commands": "Was macht jeder Befehl?"
+      "commands": "Was macht jeder Befehl?",
+      "team": "Welche Mitglieder haben welche Rollen?",
+      "rls": "Welche Tabellen haben RLS-Regeln?",
+      "entities": "Welche Entitäten haben keine Beschreibung?",
+      "tags": "Welche Tags werden am häufigsten verwendet?",
+      "classification": "Welche Klassifizierungsarten sind deaktiviert?",
+      "documents": "Worum geht es in jedem Dokument?",
+      "sync": "Wann wurde jeder Katalog zuletzt synchronisiert?",
+      "requests": "Welche Anfragen warten auf Prüfung?"
     },
     "toggleTooltip": "Polly, Ihr Datenassistent",
     "notSetUpTitle": "Polly ist noch nicht eingerichtet",

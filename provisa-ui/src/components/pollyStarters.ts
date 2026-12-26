@@ -20,17 +20,27 @@ export const MAX_STARTERS = 6;
 // shown.
 const GENERAL_KEYS = ["name", "page", "sources", "inflation", "profile", "fakes"] as const;
 
-/** REQ-2435: each list page, by route, with the question about its list (chatPanel.listSuggestion). */
+/** REQ-2435: each list page, by route, with the question about its list (chatPanel.listSuggestion).
+ * Polly answers each through the admin API the page itself reads (REQ-2114). */
 export const LIST_PAGE_QUESTIONS: Readonly<Record<string, string>> = {
   "/sources": "sources",
   "/tables": "tables",
   "/relationships": "relationships",
   "/views": "views",
+  "/metrics": "metrics",
+  "/data-products": "dataProducts",
+  "/commands": "commands",
+  "/team": "team",
+  "/security/roles": "roles",
+  "/security/rls": "rls",
   "/context/glossary": "glossary",
   "/context/metrics": "metrics",
-  "/data-products": "dataProducts",
-  "/security/roles": "roles",
-  "/commands": "commands",
+  "/context/entities": "entities",
+  "/context/tags": "tags",
+  "/context/classification": "classification",
+  "/context/documents": "documents",
+  "/context/sync": "sync",
+  "/admin/requests": "requests",
 };
 
 /**

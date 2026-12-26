@@ -10,7 +10,7 @@
       "fakes": "テストデータ用に customers テーブルにフェイクの名前を設定して"
     },
     "screenSuggestion": {
-      "filterSort": "この結果を絞り込む、または並べ替える",
+      "filterSort": "この結果を絞り込むか並べ替えて",
       "explainQuery": "このクエリを説明して"
     },
     "listSuggestion": {
@@ -22,7 +22,15 @@
       "metrics": "各メトリクスは何を測定する?",
       "dataProducts": "検出事項のあるデータプロダクトはどれ?",
       "roles": "各ロールは何を見られる?",
-      "commands": "各コマンドは何をする?"
+      "commands": "各コマンドは何をする?",
+      "team": "どのメンバーがどのロールを持っている?",
+      "rls": "RLSルールのあるテーブルはどれ?",
+      "entities": "説明のないエンティティはどれ?",
+      "tags": "最もよく使われているタグはどれ?",
+      "classification": "無効になっている分類の種類はどれ?",
+      "documents": "各ドキュメントは何について?",
+      "sync": "各カタログが最後に同期されたのはいつ?",
+      "requests": "確認を待っているリクエストはどれ?"
     },
     "toggleTooltip": "Polly — データアシスタント",
     "notSetUpTitle": "Polly はまだ設定されていません",

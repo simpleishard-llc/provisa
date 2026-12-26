@@ -22,7 +22,15 @@
       "metrics": "What does each metric measure?",
       "dataProducts": "Which data products have findings?",
       "roles": "What can each role see?",
-      "commands": "What does each command do?"
+      "commands": "What does each command do?",
+      "team": "Which members hold which roles?",
+      "rls": "Which tables have RLS rules?",
+      "entities": "Which entities have no description?",
+      "tags": "Which tags are used the most?",
+      "classification": "Which classification kinds are disabled?",
+      "documents": "What is each document about?",
+      "sync": "When did each catalog last sync?",
+      "requests": "Which requests are waiting for review?"
     },
     "toggleTooltip": "Polly, your data assistant",
     "notSetUpTitle": "Polly isn't set up yet",

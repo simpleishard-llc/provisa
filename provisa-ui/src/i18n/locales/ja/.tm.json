@@ -13316,5 +13316,13 @@
   "ja/chatPanel.json::chatPanel.listSuggestion.metrics": "What does each metric measure?",
   "ja/chatPanel.json::chatPanel.listSuggestion.dataProducts": "Which data products have findings?",
   "ja/chatPanel.json::chatPanel.listSuggestion.roles": "What can each role see?",
-  "ja/chatPanel.json::chatPanel.listSuggestion.commands": "What does each command do?"
+  "ja/chatPanel.json::chatPanel.listSuggestion.commands": "What does each command do?",
+  "ja/chatPanel.json::chatPanel.listSuggestion.team": "Which members hold which roles?",
+  "ja/chatPanel.json::chatPanel.listSuggestion.rls": "Which tables have RLS rules?",
+  "ja/chatPanel.json::chatPanel.listSuggestion.entities": "Which entities have no description?",
+  "ja/chatPanel.json::chatPanel.listSuggestion.tags": "Which tags are used the most?",
+  "ja/chatPanel.json::chatPanel.listSuggestion.classification": "Which classification kinds are disabled?",
+  "ja/chatPanel.json::chatPanel.listSuggestion.documents": "What is each document about?",
+  "ja/chatPanel.json::chatPanel.listSuggestion.sync": "When did each catalog last sync?",
+  "ja/chatPanel.json::chatPanel.listSuggestion.requests": "Which requests are waiting for review?"
 }
