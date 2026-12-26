@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 import sqlglot
 from sqlglot import Expr
 from sqlglot import expressions as exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import ParseError, SqlglotError
 
 from provisa.compiler.context import ModelNotServable
 from provisa.compiler.metric_where import with_metric_condition
@@ -114,15 +114,37 @@ def metric_semantic_statement(
     dims = [_dimension_node(dim) for dim in dimensions]
     query = exp.select(*dims, exp.column("value")).from_(exp.table_(name, db=METRICS_SCHEMA))
     if filters:
-        # REQ-913: client-statement the caller's filter is the client's predicate, read once here.
-        condition = sqlglot.parse_one(filters, read=_DIALECT, into=exp.Condition)
-        if isinstance(condition, exp.Block):
-            raise ParseError(f"filters holds {len(condition.expressions)} conditions, not one")
+        condition = _one_condition(filters)
         # Not .where(): sqlglot's compiled build refuses a subquery there, which is no Condition.
         query.set("where", exp.Where(this=condition))
     if dims:
         query = query.group_by(*(dim.copy() for dim in dims))
     return query
+
+
+def _one_condition(text: str) -> Expr:
+    """``text`` read as one boolean SQL condition; any other text is a ``ParseError``.
+
+    A second statement, a set operation or a bare statement (``DELETE ...``) is no condition.
+    """
+    # REQ-913: client-statement a filter is its writer's predicate (a caller's, or an administrator's
+    # for a view), read once here.
+    condition = sqlglot.parse_one(text, read=_DIALECT, into=exp.Condition)
+    if isinstance(condition, exp.Block):
+        raise ParseError(f"{text!r} holds {len(condition.expressions)} conditions, not one")
+    return condition
+
+
+def _view_filter(spec: "ViewMetricsSpec") -> Expr | None:
+    """A view spec's filters ANDed into one condition (``None`` with no filters), each one condition."""
+    combined: Expr | None = None
+    for f in spec.filters or ():
+        try:
+            cond = _one_condition(f)
+        except SqlglotError as exc:
+            raise ValueError(f"view_metrics: unparseable filter {f!r}: {exc}") from exc
+        combined = cond if combined is None else exp.and_(combined, cond)
+    return combined
 
 
 @functools.lru_cache(maxsize=1024)
@@ -1062,16 +1084,14 @@ def generate_view_metrics_sql(  # REQ-1318
         legs = _DrillLegs(metrics)
         outputs = [(name, legs.term(name, metric)) for name, metric in resolved]
         dimensions = [(dim.split("."), dim) for dim in spec.dimensions]
-        drill_filter: Expr | None = None
-        for f in spec.filters or ():
-            try:
-                # REQ-913: admin-rule a view's filter is the administrator's, read once where the view is compiled.
-                cond = sqlglot.parse_one(f, read=_DIALECT)
-            except Exception as exc:
-                raise ValueError(f"view_metrics: unparseable filter {f!r}: {exc}") from exc
-            drill_filter = cond if drill_filter is None else exp.and_(drill_filter, cond)
         return _drill_across_select(
-            legs, outputs, dimensions, drill_filter, tables, relationships, context="view_metrics"
+            legs,
+            outputs,
+            dimensions,
+            _view_filter(spec),
+            tables,
+            relationships,
+            context="view_metrics",
         ).sql(dialect=_DIALECT)
 
     named = [(name, composed_metric_expression(name, metric, metrics)) for name, metric in resolved]
@@ -1090,16 +1110,7 @@ def generate_view_metrics_sql(  # REQ-1318
     for name, parsed in named:
         select_items.append(exp.alias_(parsed, name))
 
-    combined: Expr | None = None
-    for f in spec.filters or ():
-        try:
-            # REQ-913: admin-rule a view's filter is the administrator's, read once where the view is compiled.
-            cond = sqlglot.parse_one(f, read=_DIALECT)
-        except Exception as exc:
-            raise ValueError(f"view_metrics: unparseable filter {f!r}: {exc}") from exc
-        combined = cond if combined is None else exp.and_(combined, cond)
-
-    return plan.build_select(select_items, group_items, combined).sql(dialect=_DIALECT)
+    return plan.build_select(select_items, group_items, _view_filter(spec)).sql(dialect=_DIALECT)
 
 
 def expand_metric_calls_in_sql(  # REQ-1318

@@ -229,6 +229,28 @@ def test_metric_sql_refuses_filters_that_are_not_one_condition(filters):
         metric_commands.metric_sql("net_revenue", [], filters)
 
 
+@pytest.mark.parametrize(
+    "filters",
+    [
+        "1 = 1; DELETE FROM sales.orders",
+        "1 = 1; 2 = 2",
+        "year = 1 UNION SELECT 1",
+        "DELETE FROM sales.orders",
+    ],
+)
+def test_view_metrics_refuses_filters_that_are_not_one_condition(filters):
+    """A view spec's filter is one condition too: anything more was written into the view's SQL."""
+    from provisa.compiler.metric_expand import generate_view_metrics_sql
+    from provisa.core.models import Metric, ViewMetricsSpec
+
+    spec = ViewMetricsSpec(metrics=["order_count"], dimensions=["region"], filters=[filters])
+    metrics = {"order_count": Metric(name="order_count", expression="COUNT(orders.id)")}
+    tables = {"orders": {"id": 1, "columns": ["id", "region", "year"]}}
+    with pytest.raises(ValueError, match="unparseable filter") as refused:
+        generate_view_metrics_sql(spec, metrics, tables, [])
+    assert isinstance(refused.value.__cause__, ParseError)
+
+
 # --- query_metric -----------------------------------------------------------
 
 
