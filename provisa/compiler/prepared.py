@@ -125,6 +125,7 @@ from sqlglot import expressions as exp
 
 from provisa.compiler.definitions import refuse_definition
 from provisa.compiler.governed_relation import reserved_names_written
+from provisa.compiler.metric_where import in_metric_condition
 from provisa.compiler.served_statements import refuse_unserved
 
 # Bounded so a pathological caller issuing endless distinct one-off SQL shapes cannot grow this
@@ -204,10 +205,12 @@ def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> 
 
 
 def _clause_literals(node: Any) -> list[exp.Literal]:
-    """Literal nodes within one WHERE/LIMIT/ORDER clause, in document order."""
+    """Literal nodes within one WHERE/LIMIT/ORDER clause, in document order: the caller's own,
+    never those of a metric's condition added to the WHERE (REQ-2462), which the metric's
+    definition gives, not the caller."""
     if node is None:
         return []
-    return list(node.find_all(exp.Literal))
+    return [lit for lit in node.find_all(exp.Literal) if not in_metric_condition(lit)]
 
 
 def _template_literals(tree: Any) -> list[exp.Literal]:

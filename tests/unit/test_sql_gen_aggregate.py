@@ -950,3 +950,53 @@ class TestMetricsBlock:
         assert not validate(schema, doc)
         with pytest.raises(ValueError, match="FILTER"):
             compile_query(doc, ctx)
+
+
+class TestMetricConditionWhere:
+    """REQ-2462: the _aggregate metrics block sends a metric's condition as the WHERE where the
+    result cannot change, and leaves the statement as it is beside an unconditioned count."""
+
+    _PAID = {
+        "name": "paid_total",
+        "expression": "SUM(CASE WHEN orders.region = 'east' THEN orders.amount END)",
+        "datatype": None,
+        "description": None,
+        "ai_context": None,
+        "visible_to": ["admin"],
+    }
+
+    def _compile(self, selection: str):
+        schema, ctx = _build_schema_and_ctx(
+            tables=_FACT_TABLES,
+            relationships=[],
+            role_id="admin",
+            metrics=[*_METRICS, self._PAID],
+            column_types=_FACT_COL_TYPES,
+        )
+        doc = parse(
+            "{ orders_aggregate(where: { id: { gt: 0 } }) { aggregate { %s } } }" % selection
+        )
+        assert not validate(schema, doc)
+        return compile_query(doc, ctx)[0]
+
+    def test_metric_alone_adds_its_condition(self):
+        import duckdb
+
+        q = self._compile("metrics { paid_total }")
+        assert 'WHERE ("id" > $1) AND ("region" = \'east\')' in q.sql
+        conn = duckdb.connect()
+        conn.execute("CREATE SCHEMA public")
+        conn.execute(
+            "CREATE TABLE public.orders (id INT, customer_id INT, amount DOUBLE, "
+            "refunds DOUBLE, region VARCHAR)"
+        )
+        conn.execute(
+            "INSERT INTO public.orders VALUES "
+            "(1, 10, 100, 5, 'east'), (2, 10, 200, 0, 'east'), (3, 20, 50, 10, 'west')"
+        )
+        (value,) = conn.execute(q.sql, q.params).fetchone()
+        assert value == 300.0
+
+    def test_metric_beside_count_adds_nothing(self):
+        q = self._compile("count metrics { paid_total }")
+        assert "'east'" not in q.sql.split("WHERE", 1)[1]
