@@ -29,7 +29,15 @@ from sqlalchemy import insert, select, update
 from provisa.api.admin import favorites_router
 from provisa.api.errors import ApiError
 from provisa.core.repositories import favorite as favorite_repo
-from provisa.core.schema_org import domains, favorites, metrics, registered_tables, sources
+from provisa.core.schema_org import (
+    data_products,
+    domains,
+    favorites,
+    glossary_terms,
+    metrics,
+    registered_tables,
+    sources,
+)
 from tests.unit import org_deployment
 from tests.unit.test_auth_middleware_multitenancy import (  # noqa: F401 (an autouse fixture)
     _no_owner_rewrite,
@@ -49,6 +57,8 @@ class _Reads:
         self.domains: set[str] = set()
         self.relationships: set[str] = set()
         self.entities: set[str] = set()
+        self.terms: set[int] = set()
+        self.products: set[str] = set()
 
     def reader(self) -> favorite_repo.FavoriteReader:
         return favorite_repo.FavoriteReader(
@@ -57,7 +67,15 @@ class _Reads:
             domain=lambda domain_id: domain_id in self.domains,
             relationship=self._relationship,
             entities=self._entities,
+            terms=self._terms,
+            products=self._products,
         )
+
+    async def _terms(self, _conn) -> set[int]:
+        return self.terms
+
+    async def _products(self, _conn) -> set[str]:
+        return self.products
 
     async def _entities(self) -> set[str]:
         return self.entities
@@ -742,3 +760,178 @@ async def test_another_persons_diagram_is_not_found(erd):
     erd.caller["user"] = "bob"
     response = await erd.client.get(f"/admin/favorites/{made['id']}")
     assert (response.status_code, response.json()["code"]) == (404, "favorite.not_found")
+
+
+# --- a diagram: a 2D or 3D graph as it was left (REQ-2425 amended 2026-12-25) ----------------
+
+_GRAPHS = ["ontology", "product-map", "term:5", "p:c360"]
+
+
+@pytest.fixture
+async def graphs(erd):
+    """The caller also reads the terms 5 and 6 and the product c360."""
+    erd.model.reads.terms = {5, 6}
+    erd.model.reads.products = {"c360"}
+    return erd
+
+
+def _graph(**changed: Any) -> dict[str, Any]:
+    settings = {
+        "preset": "ontology",
+        "layers": ["ontology", "columns"],
+        "orphans": False,
+        "rotate": False,
+        "attraction": 1.5,
+        "grid": True,
+        "layout": "layered",
+        "lateral": False,
+        "domains": ["sales", "hr"],
+        "edgeTypes": None,
+        "hiddenStatuses": ["draft"],
+        "tags": ["pii"],
+        "sensitivities": [],
+        "flat": False,
+        "depth": "all",
+        "includeParameterized": True,
+        "includeViews": True,
+    }
+    return {
+        "settings": {**settings, **changed.pop("settings", {})},
+        "focus": ["term:5", "p:c360"],
+        "search": "",
+        "tickedDomains": ["sales", "hr"],
+        **changed,
+    }
+
+
+@pytest.mark.parametrize("graph", _GRAPHS)
+async def test_a_graph_favorite_opens_with_the_state_it_was_kept_with(graphs, graph):
+    made = await _keep(graphs, _graph(), graph)
+    assert made.status_code == 200, made.text
+    opened = await _opened(graphs, made.json()["id"])
+    assert (opened["kind"], opened["objectId"], opened["available"]) == ("diagram", graph, True)
+    assert opened["state"] == _graph()
+
+
+async def test_an_erd_and_a_graph_are_listed_together(graphs):
+    await _keep(graphs, _state(graphs))
+    await _keep(graphs, _graph(), "term:5")
+    listed = (await graphs.client.get("/admin/favorites")).json()["favorites"]
+    assert [(f["objectId"], f["available"]) for f in listed] == [("tables", True), ("term:5", True)]
+
+
+async def test_what_a_role_lost_since_the_save_never_comes_back_from_a_graph(graphs):
+    made = (await _keep(graphs, _graph(), "ontology")).json()
+    reads = graphs.model.reads
+    reads.tables, reads.domains, reads.products = {graphs.model.view}, {"sales"}, set()
+    response = await graphs.client.get(f"/admin/favorites/{made['id']}")
+    state = response.json()["state"]
+    assert state == _graph(
+        settings={"domains": ["sales"]}, focus=["term:5"], tickedDomains=["sales"]
+    )
+    assert '"hr"' not in response.text and "c360" not in response.text
+
+
+async def test_a_graphs_domain_is_kept_by_a_table_read_in_it(graphs):
+    graphs.model.reads.domains = set()
+    made = (await _keep(graphs, _graph(), "ontology")).json()
+    state = (await _opened(graphs, made["id"]))["state"]
+    assert (state["settings"]["domains"], state["tickedDomains"]) == (
+        ["sales", "hr"],
+        ["sales", "hr"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("graph", "state", "lost"),
+    [
+        # What the graph is of, whatever else is read.
+        ("term:5", _graph(focus=["term:6"]), {"terms": {6}}),
+        ("p:c360", _graph(focus=["term:5"]), {"products": set()}),
+        ("ontology", _graph(focus=[]), {"terms": set()}),
+        ("product-map", _graph(focus=[]), {"products": set()}),
+        # Everything it was narrowed to: left out, the graph would draw the whole model instead.
+        ("ontology", _graph(focus=["term:5"]), {"terms": {6}}),
+        (
+            "ontology",
+            _graph(settings={"domains": ["hr"]}, focus=[]),
+            {"domains": {"sales"}, "tables": set()},
+        ),
+    ],
+)
+async def test_a_graph_with_nothing_left_is_unavailable_and_holds_nothing(
+    graphs, graph, state, lost
+):
+    made = await _keep(graphs, state, graph)
+    assert made.status_code == 200, made.text
+    for name, left in lost.items():
+        setattr(graphs.model.reads, name, left)
+    opened = await _opened(graphs, made.json()["id"])
+    assert (opened["available"], opened["state"]) == (False, None)
+    (listed,) = (await graphs.client.get("/admin/favorites")).json()["favorites"]
+    assert listed["available"] is False
+
+
+async def test_a_graph_narrowed_to_nothing_stays_open(graphs):
+    """No focus, and every domain: nothing was chosen, so nothing chosen is lost."""
+    state = _graph(settings={"domains": None}, focus=[])
+    made = (await _keep(graphs, state, "ontology")).json()
+    graphs.model.reads.domains = set()
+    graphs.model.reads.tables = set()
+    opened = await _opened(graphs, made["id"])
+    assert opened["state"] == {**state, "tickedDomains": []}
+
+
+async def test_a_graph_the_caller_does_not_read_is_not_kept(graphs):
+    response = await _keep(graphs, _graph(), "term:7")
+    assert (response.status_code, response.json()["code"]) == (404, "favorite.target_not_found")
+
+
+async def test_a_diagram_keeps_the_state_of_what_it_names(graphs):
+    for page, state in (("ontology", _state(graphs)), ("tables", _graph()), ("lineage", _graph())):
+        response = await _keep(graphs, state, page)
+        assert (response.status_code, response.json()["code"]) == (
+            422,
+            "favorite.target_invalid",
+        ), page
+
+
+async def test_the_terms_and_products_a_graph_names_are_read_by_the_callers_rights(
+    model, monkeypatch
+):
+    """The rule of every other list of them: the right to the page, and for a term its domains; one
+    deleted is read by nobody."""
+    rights: set[str] = set()
+    async with model.db.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute_core(insert(domains).values(id="hr"))
+            ids = [
+                (
+                    await conn.execute_core(
+                        insert(glossary_terms).values(name=name).returning(glossary_terms.c.id)
+                    )
+                ).scalar_one()
+                for name in ("order", "salary")
+            ]
+            await conn.execute_core(
+                insert(data_products).values(id="c360", name="Customer 360", domain_id="sales")
+            )
+    scopes = {ids[0]: {"sales"}, ids[1]: {"hr"}}
+
+    async def _term_domains(_conn):
+        return scopes
+
+    monkeypatch.setattr("provisa.core.repositories.glossary.term_domains", _term_domains)
+    monkeypatch.setattr(favorites_router, "has_right", lambda _request, right: right in rights)
+    monkeypatch.setattr("provisa.api.admin.catalog_scope.catalog_scope", lambda _info: None)
+    monkeypatch.setattr(
+        "provisa.api.admin.read_rights.reader_for_request",
+        lambda _request: SimpleNamespace(
+            term=lambda within: "sales" in within, metric=lambda _row: False
+        ),
+    )
+    reader = favorites_router._reader(SimpleNamespace())
+    async with model.db.acquire() as conn:
+        assert (await reader.terms(conn), await reader.products(conn)) == (set(), set())
+        rights |= {"glossary_read", "data_product_read"}
+        assert (await reader.terms(conn), await reader.products(conn)) == ({ids[0]}, {"c360"})
