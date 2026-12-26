@@ -81,6 +81,26 @@ class TestSubscribeValidation:
         app = FastAPI()
         app.include_router(router)
 
+        @app.middleware("http")
+        async def _unsecured_auth(request, call_next):
+            # What the auth middleware binds on every request, unsecured (provisa/auth/middleware.py):
+            # the stream's owner is read from it (REQ-812, provisa/subscriptions/owner.py).
+            from provisa.auth.models import AuthIdentity
+
+            request.state.identity = AuthIdentity(
+                user_id="anonymous",
+                email=None,
+                display_name="analyst",
+                roles=["analyst"],
+                raw_claims={},
+                acting_roles=["analyst"],
+                org_attributes={},
+                derived_roles={},
+            )
+            request.state.role = "analyst"
+            request.state.active_org_id = "default"
+            return await call_next(request)
+
         # Mock state with contexts that don't have the table
         mock_ctx = MagicMock()
         mock_ctx.tables = {"users": MagicMock()}
