@@ -20,6 +20,7 @@ records each call."""
 # Requirements: REQ-2267, REQ-1986, REQ-2100
 from __future__ import annotations
 
+import copy
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -40,6 +41,7 @@ from provisa.compiler.naming import apply_sql_name
 from provisa.openapi import code_source as oc
 from tests.helpers import engine_state
 from tests.bound_statements import held_remote
+from tests.openapi_worker import remote, serve  # noqa: F401 -- fixtures
 
 pytestmark = pytest.mark.unit
 
@@ -513,49 +515,62 @@ def test_a_credential_given_as_a_value_is_refused_by_name_and_nothing_is_written
     assert not (tmp_path / "code").exists()
 
 
-def test_the_credential_is_read_from_the_secrets_service_at_each_call(tmp_path, monkeypatch, ps):
+def test_the_credential_is_read_from_the_secrets_service_at_each_call(
+    tmp_path,
+    monkeypatch,
+    remote,  # noqa: F811
+    serve,  # noqa: F811
+):
+    from provisa.codesource import services
+
     auth = {"type": "api_key", "header_name": "X-Key", "api_key": "${env:PETSTORE_KEY}"}
     directory = tmp_path / "code"
-    oc.write_code(directory, source_id="pets-src", spec=SPEC, base_url="http://x", auth=auth)
-    code = oc.OpenAPICode.load(directory)
+    oc.write_code(directory, source_id="pets-src", spec=SPEC, base_url=remote.url, auth=auth)
+    remote.answer("GET", "/pets", PETS)
+    served = serve(directory, credential="unused")
     values = iter(["key-1", "key-2"])
     asked: list[str] = []
 
-    def read(name: str) -> str:
+    def read(_grant, name: str) -> str:
         asked.append(name)
         return next(values)
 
-    monkeypatch.setattr(ps.secrets, "get", staticmethod(read))
+    monkeypatch.setattr(services, "read_secret", read)
     # A rotated secret is the next call's.
-    assert code.source().auth.key == "key-1"
-    assert code.source().auth.key == "key-2"
+    assert served.table("list_pets") == served.table("list_pets")
+    assert [call.headers["x-key"] for call in remote.to("GET", "/pets")] == ["key-1", "key-2"]
     assert asked == ["credential", "credential"]
 
 
 # -- an answer cut at max_pages carries the built-in source's warning (amended 2026-11-22) ---------
 
 
-async def test_a_read_cut_at_max_pages_carries_the_warning_handle_api_query_gives(
-    code, monkeypatch, ps
+def test_a_read_cut_at_max_pages_carries_the_warning_handle_api_query_gives(
+    tmp_path,
+    remote,  # noqa: F811
+    serve,  # noqa: F811
 ):
-    import asyncio
-
     from provisa.api_source import caller
+    from provisa.core.paging import PaginationConfig, PaginationType
+    from provisa.core.statement_warnings import collecting
 
-    cut = caller.AnswerCut(max_pages=2, rows=len(PETS))
+    spec = copy.deepcopy(SPEC)
+    listing = spec["paths"]["/pets"]["get"]
+    listing["parameters"].append({"name": "cursor", "in": "query", "schema": {"type": "string"}})
+    answer = listing["responses"]["200"]["content"]["application/json"]
+    answer["schema"] = {
+        "type": "object",
+        "properties": {"data": answer["schema"], "next_cursor": {"type": "string"}},
+    }
+    directory = tmp_path / "code"
+    oc.write_code(directory, source_id="pets-src", spec=spec, base_url=remote.url)
+    remote.answer("GET", "/pets", {"data": PETS, "next_cursor": "more"})  # every page has a next
 
-    async def call_api(*_args, **_kwargs):
-        return None
+    with collecting() as raised:
+        rows = serve(directory).table("list_pets")
 
-    monkeypatch.setattr(caller, "call_api", call_api)
-    monkeypatch.setattr(caller, "answer_rows", lambda _endpoint, _answer, **_kw: (PETS, cut))
-    openapi = oc.OpenAPICode.load(code.directory)
-
-    async def served() -> tuple[list, list]:
-        ps._bind(1, None)  # as the host binds the call it serves
-        rows = await openapi.serve_table("list_pets", {}, ps.ReadContext())
-        return rows, ps._taken()
-
-    rows, taken = await asyncio.create_task(served())
-    assert rows == PETS
-    assert taken == [caller.answer_cut_warning("list_pets", cut).as_dict()]
+    most = PaginationConfig(type=PaginationType.cursor).max_pages
+    assert len(remote.to("GET", "/pets")) == most
+    assert [row["id"] for row in rows] == [pet["id"] for pet in PETS] * most
+    cut = caller.AnswerCut(max_pages=most, rows=len(PETS) * most)
+    assert raised == [caller.answer_cut_warning("list_pets", cut)]

@@ -479,7 +479,8 @@ def test_every_installer_builds_provisa_with_its_encoders_and_fails_without_them
     assert "check-provisa-wheel.py" in appimage
     assert "--tag manylinux_2_28_x86_64 --import" in appimage
     first_launch = (REPO / "packaging/linux/first-launch.sh").read_text()
-    assert '-c "import provisa._encoders.pgwire"' in first_launch
+    assert '-I -c "import os, provisa._encoders.pgwire; ' in first_launch
+    assert "assert os.access(PROGRAM, os.X_OK)" in first_launch
     sfx = (REPO / "packaging/windows/build-sfx.ps1").read_text()
     assert "provisa._encoders.pgwire" in sfx and "_encoders.THIRD_PARTY_NOTICES" in sfx
     for text in (dmg, appimage, first_launch, sfx):

@@ -59,6 +59,11 @@ _SUDO = r"""#!/bin/bash
 set -- "${@//\/root\//$NODE_DIR/root/}"
 "$@"
 """
+# The node is an amd64 one, whatever runs the test.
+_UNAME = """#!/bin/bash
+[ "$1" = -m ] || exec /usr/bin/uname "$@"
+echo x86_64
+"""
 # GNU's `sed -i EXPR FILE`, which macOS's sed reads otherwise.
 _SED = r"""#!/bin/bash
 [ "$1" = -i ] || exec /usr/bin/sed "$@"
@@ -101,8 +106,16 @@ _PUSHED = {
     "static/assets/index-new.js": "new",
     "static/index.html": "index-new.js",
     "provisa/app.py": "new",
+    "provisa/provisa-connectors": "x86_64's",
     "buenavista/core.py": "new",
     "config/provisa-install.yaml": "federation_engine: trino\nnew: 1\n",
+}
+# The built-in connectors' worker of each architecture (REQ-2267); the node keeps its own.
+_API = {
+    "provisa/app.py": "new",
+    "provisa/provisa-connectors.x86_64": "x86_64's",
+    "provisa/provisa-connectors.aarch64": "aarch64's",
+    "buenavista/core.py": "new",
 }
 
 
@@ -123,6 +136,7 @@ class _Node:
             ("systemctl", _SYSTEMCTL),
             ("sudo", _SUDO),
             ("sed", _SED),
+            ("uname", _UNAME),
         ):
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
@@ -159,7 +173,7 @@ class _Node:
         stage.mkdir(exist_ok=True)
         shipped = {
             "ui": {"assets/index-new.js": "new", "index.html": "index-new.js"},
-            "api": {"provisa/app.py": "new", "buenavista/core.py": "new"},
+            "api": _API,
             "cfg": {"provisa-install.yaml": "federation_engine: duckdb\nnew: 1\n"},
         } | (archives or {})
         for archive, files in shipped.items():
@@ -351,7 +365,7 @@ _WHOLE_PUSHED = {
         "voyager/voyager-new.js": "new",
         "swagger-ui/swagger-new.js": "new",
     },
-    "api": {"provisa/app.py": "new", "buenavista/core.py": "new"},
+    "api": _API,
     "cfg": {
         "provisa-install.yaml": "federation_engine: duckdb\nnew: 1\n",
         "pgbouncer/pgbouncer.ini": "new",
