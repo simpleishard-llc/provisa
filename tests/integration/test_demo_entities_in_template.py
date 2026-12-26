@@ -205,7 +205,8 @@ _DEMO_EDGES = {
     # A vet the store's customer list holds too is shown by the name there (REQ-2475).
     "MATCH (p:Entities:Pet)-[:TREATED_BY]->(v:Entities:Party) "
     "RETURN p.displayName AS a, v.displayName AS b": "SELECT p.name AS a, "
-    "CASE v.name WHEN 'Dr. Amara Osei' THEN 'Amara Osei' ELSE v.name END AS b "
+    "CASE v.name WHEN 'Dr. Amara Osei' THEN 'Amara Osei' "
+    "WHEN 'Dr. Paulo Reyes' THEN 'Paulo Reyes' ELSE v.name END AS b "
     "FROM pet_store.pet_visits j JOIN pet_store.pets p ON p.id = j.pet_id "
     "JOIN pet_store.vets v ON v.id = j.vet_id",
     "MATCH (c:Entities:Party)-[:ASKED_ABOUT]->(p:Entities:Pet) "
@@ -290,7 +291,9 @@ def test_a_customers_email_is_answered_beside_its_golden_email(default_demo):
             assert row["golden_email_address"] == row["email"].lower(), row
         assert row["rung"] and row["first_seen"], row
     # Cypher follows the same relationship.
-    walk = "MATCH (u)-[:IS_PARTY_GOLDEN]->(g) RETURN u.email AS a, g.emailAddress AS b"
+    walk = (
+        "MATCH (u:PetStore:Users)-[:IS_PARTY_GOLDEN]->(g) RETURN u.email AS a, g.emailAddress AS b"
+    )
     walked = asked("/data/cypher", {"query": walk})
     assert walked.status_code == 200, walked.text
     assert sorted((r["a"].lower(), r["b"]) for r in walked.json()["rows"]) == sorted(
