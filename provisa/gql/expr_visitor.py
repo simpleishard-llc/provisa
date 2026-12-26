@@ -1929,6 +1929,13 @@ class ExprLowering:
             ],
         )
 
+    def _map_value(self, value: CypherExpr) -> exp.Expression:
+        """A map literal's value as its JSON: null a JSON null, which PostgreSQL's to_json of an
+        untyped null cannot tell the type of."""
+        if isinstance(value, Literal) and value.kind == "null":
+            return exp.Cast(this=exp.Null(), to=exp.DataType.build("JSON"))
+        return _anon("to_json", self.lower(value))
+
     def _lower_MapLiteral(self, node: MapLiteral) -> exp.Expression:
         deep = _deep_written(node, self.lower)
         if deep is not None:
@@ -1944,7 +1951,7 @@ class ExprLowering:
             for _, v in node.entries
         ]
         values = [
-            e if e is not None else _anon("to_json", self.lower(v))
+            e if e is not None else self._map_value(v)
             for (_, v), e in zip(node.entries, elements, strict=True)
         ]
         return _anon(
