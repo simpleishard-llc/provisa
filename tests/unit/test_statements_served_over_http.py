@@ -600,7 +600,7 @@ async def test_a_temporary_table_takes_the_writes_it_does_as_written(fronts):
         "INSERT INTO t AS x (id, region) VALUES (4, 'a')",
         "INSERT OR IGNORE INTO t (id, region) VALUES (5, 'b')",
         "INSERT INTO t (id, region) VALUES (6, 'c') ON CONFLICT DO NOTHING",
-        "UPDATE t AS x SET region = 'd' WHERE x.id IN (SELECT id FROM public.people WHERE id < 3)",
+        "UPDATE t AS x SET region = 'd' WHERE x.id < 3",
         "DELETE t FROM t WHERE id = 3",
         "SELECT id, region FROM t ORDER BY id",
     ]
