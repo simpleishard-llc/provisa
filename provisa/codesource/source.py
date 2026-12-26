@@ -455,7 +455,9 @@ def _sent_to_its_code(
     destination = code_of(source_type, source_id, {**mapping, "content_hash": content_hash})
     if grant is None or destination is None:
         return ready
-    secrets = sent_with(destination, {"secrets": dict(grant.secrets)})["secrets"]
+    secrets = sent_with(destination, {"mapping": {"secrets": dict(grant.secrets)}})["mapping"][
+        "secrets"
+    ]
     return replace(ready, command=replace(ready.command, services=replace(grant, secrets=secrets)))
 
 

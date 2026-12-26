@@ -136,17 +136,16 @@ def test_no_brand_spells_a_code_destination():
 
 @pytest.fixture
 async def planes(control_plane, admin, monkeypatch):  # noqa: F811
-    from provisa.api.admin import secrets_router as sr
     from provisa.api.app import state
 
     plane = control_plane.org("prod", holds="model")
     await init_schema(plane, SCHEMA_SQL, org_id="prod")
 
-    async def _environment_planes(org_id):
+    async def _model_planes(org_id):
         return {"prod": plane}
 
-    monkeypatch.setattr(sr, "_environment_planes", _environment_planes)
-    monkeypatch.setattr(sr, "_admin_pool", lambda: admin)
+    monkeypatch.setattr(sh, "model_planes", _model_planes)
+    monkeypatch.setattr(state, "admin_db", admin)
     monkeypatch.setattr(state, "org_id", "not-this-org")
     sh._recorded.clear()
     return plane

@@ -212,8 +212,11 @@ async def test_an_edited_code_directory_is_not_given_the_value(  # noqa: F811
     prepared_here,
     no_audit,
     tmp_path,
+    monkeypatch,
 ):
     _installed, ctx = prepared_here
+    monkeypatch.setattr("provisa.core.source_downloads.download_roots", lambda: [str(tmp_path)])
+    monkeypatch.setattr("provisa.core.secrets_providers.many_organisations", lambda: False)
     code = tmp_path / "code"
     code.mkdir()
     (code / "main.py").write_text("x = 1\n")

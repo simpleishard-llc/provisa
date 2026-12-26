@@ -60,12 +60,6 @@ async def ensure_loaded(org_id: str) -> None:
     _loading.add(org_id)
     try:
         await refresh_org(org_id)
-        # REQ-2457: a secret saved before hosts were kept is held to its uses' hosts from here on.
-        from provisa.api.admin._secret_hosts import record_older_secrets
-        from provisa.api.app import state
-
-        assert state.admin_db is not None  # the platform plane is brought up before any org runtime
-        await record_older_secrets(state.admin_db, org_id)
     finally:
         _loading.discard(org_id)
 

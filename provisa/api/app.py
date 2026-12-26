@@ -1902,6 +1902,12 @@ async def _load_and_build(
 
     path = Path(config_path)
     if not path.exists():
+        # REQ-2457: as below. No encryption is configured on this path, so a use kept in an
+        # encrypted column adds no host: it is refused where it is used, never let through.
+        from provisa.api.admin._secret_hosts import record_older_secrets_at_start
+
+        assert state.admin_db is not None  # bound by _init_control_planes
+        await record_older_secrets_at_start(state.admin_db)
         return
 
     # read_config_with_includes (not a bare yaml.safe_load) — config_path may be a wrapper file
@@ -1936,6 +1942,13 @@ async def _load_and_build(
 
     assert state.admin_db is not None  # bound by _init_control_planes
     await require_the_deployments_key_at_start(state.admin_db)
+    # REQ-2457: every org's secrets saved before hosts were kept are held to the hosts of their
+    # uses now, before anything below (or any request) resolves one: once the encryption the
+    # server config sets up can open the encrypted columns that name them. Every org, its
+    # environments read without building their runtimes.
+    from provisa.api.admin._secret_hosts import record_older_secrets_at_start
+
+    await record_older_secrets_at_start(state.admin_db)
 
     _mark("engine-connect")
 

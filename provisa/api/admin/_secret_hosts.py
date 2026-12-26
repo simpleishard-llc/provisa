@@ -239,18 +239,52 @@ async def require_each_saved_for(
 # ---------------------------------------------------------------- the uses a secret already has
 
 
+async def model_planes(org_id: str) -> "dict[str, Database]":
+    """The model plane of every environment the org holds, by environment name, opened as its
+    runtime opens it (``region_stores.open_org_stores``) without building the runtime: a handle
+    over the tenant engine scoped to the environment's schema, laid out to this release's layout
+    first (``org_provisioning.lay_out_schema``, stamp-checked), its org's key ring resolved."""
+    from pathlib import Path
+
+    from provisa.api.app import ensure_org_encryption, state
+    from provisa.core import model_change
+    from provisa.core.database import Database
+    from provisa.core.env_store import list_envs
+    from provisa.core.environments import PROD, org_schema
+    from provisa.core.model_change import ModelPlane
+    from provisa.core.org_provisioning import lay_out_schema
+
+    assert state.admin_db is not None  # the platform plane is brought up before any org is read
+    assert state.tenant_engine is not None  # built by _init_control_planes, with the platform plane
+    await ensure_org_encryption(org_id)  # its model's encrypted columns are opened
+    schema_sql = (Path(__file__).parents[2] / "core" / "schema.sql").read_text()
+    names = [PROD, *(e["name"] for e in await list_envs(state.admin_db, org_id))]
+    planes: dict[str, Database] = {}
+    for env in dict.fromkeys(names):
+        plane = Database(
+            state.tenant_engine,
+            name="org-model",
+            search_path=org_schema(org_id, env),
+            model=ModelPlane(org_id, env),
+            holds="model",
+        )
+        async with model_change.scope(f"lay out org {org_id}/{env} to read its secrets' uses"):
+            await lay_out_schema(plane, schema_sql, org_id, env)
+        planes[env] = plane
+    return planes
+
+
 async def org_uses(org_id: str) -> "list[Placed]":
-    """Every stored use of the org's secrets, in every environment and on the platform plane, and
-    the deployment's configuration for the deployment's own org."""
+    """Every stored use of the org's secrets, in every environment (:func:`model_planes`: no
+    runtime is built) and on the platform plane, and the deployment's configuration for the
+    deployment's own org."""
     from provisa.api.admin._config_io import read_config
-    from provisa.api.admin.secrets_router import _admin_pool, _environment_planes
     from provisa.api.app import state
     from provisa.core.secret_hosts import config_uses, placed_uses
     from provisa.core.secret_references import stored_uses
 
-    stored = await stored_uses(
-        _admin_pool(), org_id, environments=await _environment_planes(org_id)
-    )
+    assert state.admin_db is not None  # the platform plane holds the org's secrets
+    stored = await stored_uses(state.admin_db, org_id, environments=await model_planes(org_id))
     configured: list[Placed] = []
     if org_id == state.org_id:
         configured = [
@@ -260,10 +294,8 @@ async def org_uses(org_id: str) -> "list[Placed]":
     return placed_uses(stored, configured)
 
 
-#: The orgs whose older secrets have been held to their uses' hosts in this process, and those
-#: being done now (gathering the environments builds their runtimes, which asks again).
+#: The orgs whose older secrets have been held to their uses' hosts in this process.
 _recorded: set[str] = set()
-_recording: set[str] = set()
 
 
 async def record_older_secrets(admin_db: "Database", org_id: str) -> None:
@@ -271,15 +303,23 @@ async def record_older_secrets(admin_db: "Database", org_id: str) -> None:
     settings that use it, once, before anything else asks about it."""
     from provisa.core.secret_hosts import has_unrecorded, record_hosts_in_use
 
-    if org_id in _recorded or org_id in _recording:
+    if org_id in _recorded:
         return
-    _recording.add(org_id)
-    try:
-        if await has_unrecorded(admin_db, org_id):
-            await record_hosts_in_use(admin_db, org_id, await org_uses(org_id))
-        _recorded.add(org_id)
-    finally:
-        _recording.discard(org_id)
+    if await has_unrecorded(admin_db, org_id):
+        await record_hosts_in_use(admin_db, org_id, await org_uses(org_id))
+    _recorded.add(org_id)
+
+
+async def record_older_secrets_at_start(admin_db: "Database") -> list[str]:
+    """REQ-2457: at the platform's start, before anything uses a secret, every org's secrets saved
+    before hosts were kept are held to the hosts of their uses (:func:`record_older_secrets`), so
+    no use of one goes unchecked until its org's runtime is built. Returns the orgs recorded."""
+    from provisa.core.secret_hosts import orgs_unrecorded
+
+    orgs = await orgs_unrecorded(admin_db)
+    for org_id in orgs:
+        await record_older_secrets(admin_db, org_id)
+    return orgs
 
 
 async def stopping_uses(org_id: str, name: str, hosts: "list[str]") -> list[dict[str, Any]]:

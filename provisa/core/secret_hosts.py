@@ -614,6 +614,23 @@ async def has_unrecorded(admin_db: "Database", org_id: str) -> bool:
         return found.first() is not None
 
 
+async def orgs_unrecorded(admin_db: "Database") -> list[str]:
+    """Every org holding a secret saved before hosts were kept, by id."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_admin import secrets_store
+    from provisa.core.secrets_store import ORG_OWNER
+
+    async with admin_db.acquire() as conn:
+        found = await conn.execute_core(
+            select(secrets_store.c.org_id)
+            .where(secrets_store.c.owner_id == ORG_OWNER, secrets_store.c.host.is_(None))
+            .distinct()
+            .order_by(secrets_store.c.org_id)
+        )
+        return [r[0] for r in found]
+
+
 async def record_hosts_in_use(
     admin_db: "Database", org_id: str, uses: Iterable[Placed]
 ) -> dict[str, tuple[str, ...]]:

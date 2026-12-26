@@ -107,7 +107,12 @@ async def test_an_edit_in_the_directory_is_read_by_the_next_query(roots, monkeyp
 
         found = content_hash(roots / "rates", install.DIRECTORY_SKIPPED)
         built.append(found)
-        return SimpleNamespace(content_hash=found, manifest=Manifest(exports=(), types={}))
+        # A host given no services grant: it declares no secrets (code_source.granted).
+        return SimpleNamespace(
+            content_hash=found,
+            manifest=Manifest(exports=(), types={}),
+            command=SimpleNamespace(services=None),
+        )
 
     monkeypatch.setattr(python_prepare, "prepare", _build)
     monkeypatch.setattr(code_source, "_prepared", {})
