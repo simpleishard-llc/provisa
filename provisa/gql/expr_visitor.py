@@ -352,6 +352,11 @@ _FLOAT_FUNCTIONS = frozenset({"tofloat", "tofloatornull"})
 #: Cypher's conversions to a number.
 _NUMBER_CONVERSIONS = frozenset({"tointeger", "tointegerornull", *_FLOAT_FUNCTIONS})
 #: The registered types of a column holding a non-integer number.
+#: The aggregates of numbers: of a property held as JSON, each of its values read as one.
+_NUMBER_AGGREGATES = frozenset(
+    {"sum", "avg", "stdev", "stdevp", "percentilecont", "percentiledisc"}
+)
+
 _FLOAT_TYPES = re.compile(r"^(real|float|double|decimal|numeric)", re.I)
 
 
@@ -989,7 +994,7 @@ class ExprLowering:
             and len(node.obj.args) == 1
         ):
             keyed = Property(obj=node.obj.args[0], name=node.name)
-            if self._ctx.reads_map(keyed):
+            if isinstance(keyed.obj, MapLiteral) or self._ctx.reads_map(keyed):
                 return self._lower_Property(keyed)  # properties(m) of a map is m (openCypher)
         if isinstance(node.obj, Variable) and self._element_vars.get(node.obj.name) in (
             "node",
@@ -1721,10 +1726,21 @@ class ExprLowering:
                 to=exp.DataType.build("JSON[]"),
             )
         if (
+            node.name.lower() in _NUMBER_AGGREGATES
+            and node.args
+            and self._ctx.is_json_property(node.args[0])
+        ):
+            # A property held as JSON (REQ-2176: integers and floats one statement set, REQ-347):
+            # computed with as the numbers its values are.
+            text = _anon("JSON_EXTRACT_SCALAR", self.lower(node.args[0]), exp.Literal.string("$"))
+            number = exp.Cast(this=exp.Paren(this=text), to=exp.DataType.build("DOUBLE"))
+            rest = [self.lower(a) for a in node.args[1:]]
+            return self._ctx.resolve_function(node.name, [number, *rest], distinct=node.distinct)
+        if (
             node.name.lower() in ("max", "min")
             and len(node.args) == 1
             and not node.distinct
-            and self._ctx.is_json_value(node.args[0])
+            and (self._ctx.is_json_value(node.args[0]) or self._ctx.is_json_property(node.args[0]))
         ):
             # Values of several types, each its JSON, in openCypher's order (lists before
             # strings before booleans before numbers), never the order of their text.

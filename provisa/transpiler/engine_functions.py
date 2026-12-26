@@ -17,7 +17,9 @@ source would otherwise answer directly is answered by the engine -- as a similar
 
 from __future__ import annotations
 
+import dataclasses
 import re
+from dataclasses import dataclass
 
 import sqlglot.expressions as exp
 
@@ -78,10 +80,20 @@ def _given_items(node: exp.Expr) -> bool:
     return isinstance(held, (exp.Parameter, exp.Placeholder))
 
 
-def _json_typed(node: exp.Expr, items: frozenset[str], named: dict[str, exp.Expr]) -> bool:
+@dataclass(frozen=True)
+class _Scope:
+    """What a column of a read over a client's maps names: ``items``, the columns their UNNEST
+    names; ``ctes``, each WITH's columns -> their expressions; ``named``, the select's own."""
+
+    items: frozenset[str]
+    ctes: dict[str, dict[str, exp.Expr]]
+    named: dict[str, exp.Expr]
+
+
+def _json_typed(node: exp.Expr, scope: _Scope) -> bool:
     """Whether ``node`` is a json value: a key read as JSON, a cast to it, an item of a client's
-    maps (``items``: the columns their UNNEST names), or a name ``named`` gives one."""
-    while isinstance(node, exp.Paren):
+    maps, or a column of one."""
+    while isinstance(node, (exp.Paren, exp.Alias)):
         node = node.this
     if isinstance(node, exp.JSONExtract) or (
         isinstance(node, exp.Anonymous) and node.name.upper() == "JSON_EXTRACT"
@@ -92,12 +104,39 @@ def _json_typed(node: exp.Expr, items: frozenset[str], named: dict[str, exp.Expr
     if isinstance(node, exp.Case):
         branches = [i.args.get("true") for i in node.args.get("ifs") or []]
         branches.append(node.args.get("default"))
-        return any(b is not None and _json_typed(b, items, named) for b in branches)
-    if isinstance(node, exp.Column):
-        if node.name in items:
+        return any(b is not None and _json_typed(b, scope) for b in branches)
+    if not isinstance(node, exp.Column):
+        return False
+    if node.name in scope.items:
+        return True
+    held = scope.ctes.get(node.table, {}) if node.table else scope.named
+    of = held.get(node.name)
+    return of is not None and _json_typed(of, dataclasses.replace(scope, named={}))
+
+
+def _named(select: exp.Select) -> dict[str, exp.Expr]:
+    return {e.alias: e.this for e in select.expressions if isinstance(e, exp.Alias)}
+
+
+def _compared_json(tree: exp.Expr, scope: _Scope) -> bool:
+    """Whether ``tree`` groups, deduplicates or orders by a json value."""
+    for select in tree.find_all(exp.Select):
+        local = dataclasses.replace(scope, named=_named(select))
+        group = select.args.get("group")
+        if group is not None and any(_json_typed(g, local) for g in group.expressions):
             return True
-        held = named.get(node.name) if not node.table else None
-        return held is not None and _json_typed(held, items, {})
+        order = select.args.get("order")
+        if order is not None and any(_json_typed(o.this, local) for o in order.expressions):
+            return True
+        if select.args.get("distinct") is not None and any(
+            _json_typed(e, local) for e in select.expressions
+        ):
+            return True
+        for distinct in select.find_all(exp.Distinct):
+            if distinct.parent is not select and any(
+                _json_typed(e, local) for e in distinct.expressions
+            ):
+                return True
     return False
 
 
@@ -122,20 +161,22 @@ def _postgres_reads_given_maps(tree: exp.Expr) -> bool:
     or order for, and computes no sum or average, which PostgreSQL answers of integers as its
     numeric, no Cypher number."""
     unnested = [u for u in tree.find_all(exp.Unnest) if any(map(_given_items, u.expressions))]
-    if not unnested or tree.find(exp.Group, exp.Distinct, *_NUMERIC_AGGREGATES) is not None:
+    if not unnested or tree.find(*_NUMERIC_AGGREGATES) is not None:
         return False
+    if any(u.args.get("distinct") for u in tree.find_all(exp.Union)):
+        return False  # a UNION's rows are deduplicated by every column
     items = frozenset(
         c.name
         for u in unnested
         if isinstance(u.args.get("alias"), exp.TableAlias)
         for c in u.args["alias"].columns
     )
-    for select in tree.find_all(exp.Select):
-        named = {e.alias: e.this for e in select.expressions if isinstance(e, exp.Alias)}
-        order = select.args.get("order")
-        if order is not None and any(_json_typed(o.this, items, named) for o in order.expressions):
-            return False
-    return True
+    ctes = {
+        cte.alias: _named(cte.this)
+        for cte in tree.find_all(exp.CTE)
+        if isinstance(cte.this, exp.Select)
+    }
+    return not _compared_json(tree, _Scope(items, ctes, {}))
 
 
 def uncomputable(said: str, tree: exp.Expr, dialect: str) -> str | None:

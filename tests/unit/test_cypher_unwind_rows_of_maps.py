@@ -286,7 +286,24 @@ _WHERE = "UNWIND $rows AS row MATCH (n:Trips) WHERE n.id = row.k "
         ),
         ("RETURN size(collect(DISTINCT row.mix)) AS c", "ENGINE", [{"c": 2}]),
         ("WITH row.k AS k RETURN sum(k) AS s, avg(k) AS a", "ENGINE", [{"s": 3, "a": 1.5}]),
-        # A list key is read through a lambda, which no PostgreSQL SQL takes.
+        # A value of its own type is grouped, deduplicated and counted distinct there.
+        ("RETURN DISTINCT n.id AS v ORDER BY v", "DIRECT", [{"v": 1}, {"v": 2}]),
+        (
+            "RETURN row.k AS k, count(*) AS c ORDER BY k",
+            "DIRECT",
+            [{"k": 1, "c": 1}, {"k": 2, "c": 1}],
+        ),
+        ("RETURN count(DISTINCT row.k) AS c", "DIRECT", [{"c": 2}]),
+        ("WITH row.mix AS m RETURN DISTINCT m ORDER BY m", "ENGINE", [{"m": "1"}, {"m": 1}]),
+        # A UNION's rows of json values are deduplicated as their jsonb, which PostgreSQL compares.
+        (
+            "AND row.k = 1 RETURN row.mix AS m UNION "
+            + _WHERE
+            + "AND row.k = 1 RETURN row.mix AS m",
+            "DIRECT",
+            [{"m": 1}],
+        ),
+        # A list key is read through a lambda, which a direct read is not admitted with.
         ("AND 2 IN row.l RETURN n.id AS v", "ENGINE", [{"v": 1}, {"v": 2}]),
     ],
 )
@@ -364,6 +381,8 @@ def test_the_properties_of_a_map_are_the_map(server):
         ("RETURN properties($row) AS p", {"row": row}, [{"p": row}]),
         ("RETURN properties($row).name AS p", {"row": row}, [{"p": "x"}]),
         ("WITH $row AS m RETURN properties(m) AS p", {"row": row}, [{"p": row}]),
+        ("RETURN properties({a: 1}) AS p", {}, [{"p": {"a": 1}}]),
+        ("RETURN properties({a: 1}).a AS p", {}, [{"p": 1}]),
     ]
     for said, given in (("$rows", {"rows": rows}), (written, {})):
         unwound = f"UNWIND {said} AS row "
@@ -438,9 +457,8 @@ def test_a_key_is_set_as_the_value_it_is(server, label, written):
     prop = f"{label.lower()}{'w' if written else 'p'}"
     held = "RETURN n.{0}_s AS s, n.{0}_n AS n, n.{0}_b AS b ORDER BY s".format(prop)
     values = "SET n.{0}_s = row.s, n.{0}_n = row.name, n.{0}_b = row.b".format(prop)
-    # A graph session holds a property of integers and floats as floats (REQ-2176: an integer
-    # column receiving a float becomes double).
-    expected = [{"s": 1.5, "n": "7", "b": True}, {"s": 2.0, "n": "x", "b": False}]
+    # Integers and floats one statement sets: each as the value it is (Neo4j).
+    expected = [{"s": 1.5, "n": "7", "b": True}, {"s": 2, "n": "x", "b": False}]
     for match in ("id(n) = row.id", "n.id = row.k"):
         for ask in (_http, _bolt):
             unwound = f"UNWIND {said} AS row MATCH (n:{label}) WHERE {match} {values} {held}"
@@ -448,6 +466,35 @@ def test_a_key_is_set_as_the_value_it_is(server, label, written):
             read = f"MATCH (n:{label}) WHERE n.{prop}_n IS NOT NULL {held}"
             assert _typed(ask(server, read, {})) == _typed(expected)
             ask(server, f"MATCH (n:{label}) REMOVE n.{prop}_s, n.{prop}_n, n.{prop}_b", {})
+
+
+@pytest.mark.parametrize("label", ["Trips", "Rides"])
+def test_a_property_set_of_integers_and_floats_is_read_as_numbers(server, label):
+    """Each node's value as it was set (Neo4j), and computed with, compared and ordered by as the
+    number it is."""
+    rows = [{"k": 1, "s": 1.5}, {"k": 2, "s": 2}, {"k": 3, "s": 3}]
+    prop = f"{label.lower()}_num"
+    setting = f"UNWIND $rows AS row MATCH (n:{label}) WHERE n.id = row.k SET n.{prop} = row.s"
+    _http(server, setting, {"rows": rows})
+    try:
+        matched = f"MATCH (n:{label}) WHERE n.{prop} IS NOT NULL "
+        asked = [
+            (matched + f"RETURN n.{prop} AS v ORDER BY v", {}, [{"v": 1.5}, {"v": 2}, {"v": 3}]),
+            (matched + f"RETURN n.{prop} AS v ORDER BY v DESC LIMIT 1", {}, [{"v": 3}]),
+            (matched + f"RETURN sum(n.{prop}) AS v", {}, [{"v": 6.5}]),
+            (matched + f"RETURN avg(n.{prop}) AS v", {}, [{"v": 6.5 / 3}]),
+            (matched + f"RETURN max(n.{prop}) AS a, min(n.{prop}) AS b", {}, [{"a": 3, "b": 1.5}]),
+            (matched + f"AND n.{prop} > 1.5 RETURN n.id AS v ORDER BY v", {}, [{"v": 2}, {"v": 3}]),
+            (matched + f"AND n.{prop} = 2 RETURN n.id AS v", {}, [{"v": 2}]),
+            (
+                matched + f"RETURN n.{prop} + 1 AS v ORDER BY v",
+                {},
+                [{"v": 2.5}, {"v": 3}, {"v": 4}],
+            ),
+        ]
+        assert not _wrong(server, asked)
+    finally:
+        _http(server, f"MATCH (n:{label}) REMOVE n.{prop}", {})
 
 
 @pytest.mark.parametrize("label", ["Trips", "Rides"])
