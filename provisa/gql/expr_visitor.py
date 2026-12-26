@@ -69,7 +69,6 @@ from provisa.gql import spatial, temporal
 from provisa.gql.terms import axiom_table_iri
 from provisa.gql.translator_helpers import _and_all, _json_valued
 from provisa.gql.translator_types import NODE_ID_FUNCTIONS, UNION_NODE, CypherTranslateError
-from provisa.transpiler.quantified_lists import uncast
 
 #: A regex's leading inline flags, which PostgreSQL takes only at the regex's start.
 _REGEX_FLAGS = re.compile(r"^\(\?[a-zA-Z]+\)")
@@ -1521,7 +1520,7 @@ class ExprLowering:
         if isinstance(right.unnest(), exp.Array) and right.unnest().expressions:
             # A list the statement writes wholly once read ([3] + [4]): its items, as a tuple.
             return exp.In(this=left, expressions=list(right.unnest().expressions))
-        if isinstance(right.unnest(), exp.Binary) or isinstance(uncast(right), exp.Parameter):
+        if isinstance(right.unnest(), exp.Binary):
             member = exp.EQ(this=left, expression=exp.Any(this=exp.Paren(this=right.unnest())))
             return exp.Paren(this=member)
         return exp.In(this=left, field=right)
