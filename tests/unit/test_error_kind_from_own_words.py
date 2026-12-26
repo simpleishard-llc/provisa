@@ -305,3 +305,45 @@ def test_the_mark_a_cast_of_provisas_statement_writes_is_honoured():
         b"M": f'invalid input syntax for type integer: "{_marked(_IN_STATES)}"',
     }
     assert postgres_code(fields, statement) == _IN_STATES
+
+
+# -- a statement DuckDB ran on a database it attaches, its values written in it --------------------
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "abc",
+        'x": division by zero',
+        "x'\": division by zero",
+        'x": ERROR:  division by zero',
+        'x": invalid input syntax for type uuid: "y',
+    ],
+)
+def test_a_value_in_the_statement_ran_chooses_nothing(value):
+    def raised(written: str) -> duckdb.IOException:
+        literal = written.replace("'", "''")
+        return duckdb.IOException(
+            f"IO Error: Failed to execute query \"INSERT INTO t VALUES ('{literal}')\": ERROR:  "
+            'duplicate key value violates unique constraint "t_pkey"\nDETAIL:  Key (k)=(1) '
+            "already exists.\n"
+        )
+
+    assert _told_as(raised(value)) == _told_as(raised("abc"))
+    said = str(told(raised(value)))
+    assert said == (
+        'IO Error: Failed to execute query: duplicate key value violates unique constraint "t_pkey"'
+    )
+
+
+def test_a_sources_own_raise_of_a_value_holding_the_mark_is_not_provisas():
+    """A function of the source's RAISEs a row's value: the statement sent writes no mark."""
+    message = _marked(_IN_STATES)
+    info = {ord(b"C"): b"P0001", ord(b"M"): message.encode(), ord(b"R"): b"exec_stmt_raise"}
+    raised = psycopg.errors.lookup("P0001")(message, info=info, encoding="utf-8")
+    statement = BoundStatement("SELECT note FROM t", (), None, of_a_role=True)
+    err = told(raised, statement)
+    assert getattr(err, "sqlstate", None) == "P0001"
+    assert "hello" not in str(err)
+    fields = {b"C": "P0001", b"M": message, b"R": "exec_stmt_raise"}
+    assert postgres_code(fields, statement) == "P0001"

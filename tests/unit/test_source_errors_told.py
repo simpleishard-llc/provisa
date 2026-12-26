@@ -1030,8 +1030,10 @@ def test_a_type_is_told_by_its_name_where_the_database_raised_it(sqlstate, words
     # Under Provisa's mark, which a client can write round a type of its choosing, it is not.
     of_a_form = str(told(duckdb.InvalidInputException(f"Invalid Input Error: {marked}")))
     assert of_a_form == _words_of(sqlstate)
-    raised = {b"C": sqlstate, b"M": marked, b"R": "exec_stmt_raise"}  # provisa_raise's RAISE
-    assert postgres_said(raised, statement) == of_a_form
+    # provisa_raise's RAISE, read where the statement writes its mark.
+    raised = {b"C": sqlstate, b"M": marked, b"R": "exec_stmt_raise"}
+    writes = _role(f"SELECT CAST(provisa_raise('{pg_error.MARK} {sqlstate}', 'x') AS INT) FROM t")
+    assert postgres_said(raised, writes) == of_a_form
 
 
 @pytest.mark.parametrize("form", ["varcharin", "bpcharin"])
@@ -1121,7 +1123,10 @@ _CYPHER_NAMES = [
 )
 def test_a_cypher_refusal_is_told_alike_on_every_engine(sqlstate, raised_as, words):
     marked = pg_error.raised_text(sqlstate, raised_as)
-    statement = _role("SELECT a FROM t")
+    # PostgreSQL's provisa_raise is read where the statement writes its mark.
+    statement = _role(
+        f"SELECT CAST(provisa_raise('{pg_error.MARK} {sqlstate}', 'x') AS INT) FROM t"
+    )
     for raised in (
         duckdb.InvalidInputException(f"Invalid Input Error: {marked}"),
         FederationError("USER_ERROR", "GENERIC_USER_ERROR", marked, "q"),

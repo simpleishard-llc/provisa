@@ -281,7 +281,7 @@ def test_a_sentence_is_told_under_its_own_sqlstate_alone():
             words = message if sqlstate == own else _words_of(sqlstate)
             assert (getattr(err, "sqlstate"), str(err)) == (sqlstate, words)
             fields = {b"C": sqlstate, b"M": marked, b"R": "exec_stmt_raise"}
-            assert postgres_said(fields, _READS) == words
+            assert postgres_said(fields, _writes(sqlstate)) == words
 
 
 def test_every_sqlstate_provisa_raises_with_is_told():

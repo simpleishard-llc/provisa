@@ -32,7 +32,10 @@ function's form raises (REQ-2167, REQ-2171).
 A statement can raise an error in words of its client's own (DuckDB's ``error``, Trino's ``fail``),
 and make a database quote any text: the words of a message are told only where every one of them is
 written here or, of what is raised under Provisa's own mark over a row, in ``raised_sentences``. The
-mark is no proof of who raised it: a client can know it.
+mark is no proof of who raised it: a client can know it. It is read only where Provisa wrote it (at
+the start of what its engine's raise writes, or in the statement sent), never where a source's
+message quotes a value. Which kind of failure an error is told as is read from its name, its code
+or its class first; where words are read, only the database's own before the first value it quotes.
 So is an error of the connection: what a client library or a database says of one is read only to
 find which of the sentences written here (:data:`_CONNECTION_SAID`) it is told as, beside a code of
 its own (an HTTP status, a SQLSTATE, Oracle's number). The text itself is never told, and what a
@@ -272,6 +275,7 @@ _LIBPQ_MEMORY = re.compile(
 _THROWN = 395
 #: Where ClickHouse's parser stopped, and the word it stopped at. A function that parses a value
 #: (``formatQuery``) says the same of the value: see :func:`_misplaced`.
+_SYNTAX_ERROR = 62
 _MISPLACED = re.compile(r"Syntax error: failed at position (?P<at>\d+) \((?P<word>[A-Za-z_]\w*)\)")
 #: What DuckDB says of a file it opens before it reads a row: the lock on it (``file_locks``), and
 #: that there is none.
@@ -331,7 +335,9 @@ _SAID_FIRST = tuple(
 _ATTACHED = re.compile(
     r"(?P<doing>Failed to (?:execute|prepare|run|fetch|commit)"
     r"(?: (?:query|statement|COPY|header|data|rows|result|for|from|Postgres|MySQL))*)"
-    r"(?: \"(?P<ran>.*?)\")?: (?:(?:ERROR|FATAL|PANIC):\s+)?(?P<why>.*)",
+    # The statement ends at the first quote and colon outside the values it writes between single
+    # quotes: a value can hold the same.
+    r"(?: \"(?P<ran>(?:'(?:[^']|'')*+'|[^'])*?)\")?: (?:(?:ERROR|FATAL|PANIC):\s+)?(?P<why>.*)",
     re.DOTALL,
 )
 _ABSENT = re.compile(
@@ -963,32 +969,17 @@ def _of_a_form(raised: PostgresError | None) -> PostgresError | None:
 def _marked(exc: Exception, statement: BoundStatement | None) -> PostgresError | None:
     """What a form of Provisa's raised under its mark in ``exc``, read only where Provisa wrote
     the mark: at the start of the message its engine's own raise writes (DuckDB's error, Trino's
-    fail, ClickHouse's throwIf), before any value the message quotes, or the whole message of
-    PostgreSQL's RAISE in provisa_raise (``transpile._pg_raised``); or where the statement sent
-    writes the mark with that SQLSTATE (a cast's refusal, MySQL's echo of an expression), the mark
-    then where the engine quotes a value. A mark in a source's words anywhere else is a value's."""
+    fail, ClickHouse's throwIf), before any value the message quotes; or where the statement sent
+    writes the mark with that SQLSTATE (PostgreSQL's provisa_raise, whose RAISE can be a source's
+    function's of a value; a cast's refusal; MySQL's echo of an expression), the mark then where
+    the engine quotes a value. A mark in a source's words anywhere else is a value's."""
     text = _text(exc)
     raised = raised_in(text)
     if raised is None:
         return None
-    diag = getattr(exc, "diag", None)
-    if diag is not None and getattr(diag, "sqlstate", None):
-        primary = getattr(diag, "message_primary", None)
-        by_its_raise = _raised_by_postgres(getattr(diag, "source_function", None), primary)
-    else:
-        by_its_raise = _raised_by_its_engine(exc, text)
-        by_its_raise = by_its_raise and _QUOTES.search(text, 0, text.find(MARK)) is None
-    if by_its_raise:
+    if _raised_by_its_engine(exc, text) and _QUOTES.search(text, 0, text.find(MARK)) is None:
         return raised
     return raised if _writes_the_mark(statement, raised.sqlstate) else None
-
-
-def _raised_by_postgres(routine: str | None, message: str | None) -> bool:
-    """Whether PostgreSQL's error with ``message`` is what provisa_raise raises: a RAISE whose
-    message starts with Provisa's mark."""
-    if routine != "exec_stmt_raise" or message is None:
-        return False
-    return message.startswith(MARK)
 
 
 def _raised_by_its_engine(exc: Exception, text: str) -> bool:
@@ -1123,7 +1114,7 @@ def _what_failed(exc: Exception, text: str, names: _Names) -> str:
     first = None
     if kinds is None and not _in_any_words(exc, text):
         first = next((said for start, said in _SAID_FIRST if start.match(text)), None)
-    return first or _misplaced(text, names) or _condition(exc, sqlstate)
+    return first or _misplaced(exc, text, names) or _condition(exc, sqlstate)
 
 
 def _kinds_of_code(exc: Exception, text: str, sqlstate: str | None) -> frozenset[str] | None:
@@ -1165,12 +1156,14 @@ def _grant_missing(exc: Exception, text: str) -> str | None:
     return None
 
 
-def _misplaced(text: str, names: _Names) -> str | None:
-    """Where ClickHouse could not parse a statement of Provisa's own, when the statement has that
-    word at that place: what is told is then the statement's, whatever raised it. A role's
-    statement is told nothing of it: a role could try its guesses of a value there."""
+def _misplaced(exc: Exception, text: str, names: _Names) -> str | None:
+    """Where ClickHouse could not parse a statement of Provisa's own (its SYNTAX_ERROR), when the
+    statement has that word at that place: what is told is then the statement's, whatever raised
+    it. A role's statement is told nothing of it: a role could try its guesses of a value there."""
     statement = names.statement
     if names.of_a_role or statement is None or statement.served is not None:
+        return None
+    if not _of_clickhouse(exc) or _clickhouse_code(exc, text) != _SYNTAX_ERROR:
         return None
     placed = _MISPLACED.search(text)
     if placed is None:
@@ -1400,14 +1393,11 @@ def postgres_code(fields: Mapping[bytes, str], statement: BoundStatement) -> str
 def _marked_on_the_wire(
     fields: Mapping[bytes, str], statement: BoundStatement
 ) -> PostgresError | None:
-    """What a form of Provisa's raised under its mark in PostgreSQL's message: by provisa_raise,
-    or by a cast ``statement`` writes it in, the mark then where PostgreSQL quotes a value."""
-    message = fields.get(b"M", "")
-    raised = raised_in(message)
+    """What a form of Provisa's raised under its mark in PostgreSQL's message: by provisa_raise or
+    a cast ``statement`` writes it in, never by a RAISE of a source's own function."""
+    raised = raised_in(fields.get(b"M", ""))
     if raised is None:
         return None
-    if _raised_by_postgres(fields.get(b"R"), message):
-        return raised
     return raised if _writes_the_mark(statement, raised.sqlstate) else None
 
 
