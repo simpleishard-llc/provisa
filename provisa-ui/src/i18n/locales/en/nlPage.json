@@ -1,8 +1,8 @@
 {
   "nlPage": {
     "guideTitle": "How to write a good question",
-    "guideDesc": "This tool generates queries from your schema. It does not reason over free-form text or general knowledge, so phrase your question in terms of the tables, fields, and relationships in your data.",
-    "guideRuleNames": "Use the names of your entities, not synonyms ({{entity}}, not {{synonym}})",
+    "guideDesc": "Ask in your own words. Your question is matched to your model's tables, fields, relationships and business terms. Answers come only from your data, not general knowledge.",
+    "guideRuleNames": "Synonyms often work, but the names in your model are the most accurate ({{entity}} rather than {{synonym}})",
     "guideRuleFilters": "Specify filters, groupings, and aggregations the way you would in a query",
     "guideRuleSchema": "If a field or relationship is not in your schema, it cannot be queried",
     "questionPlaceholder": "Ask a question in plain English…",
