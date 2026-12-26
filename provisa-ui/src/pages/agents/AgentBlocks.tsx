@@ -267,20 +267,28 @@ function AnswerHeading({ block, of }: BlockProps) {
   ].filter(Boolean);
   const question = of.made?.question ?? version.shows;
   return (
-    <Group gap="sm" align="baseline" data-testid="agent-answer-heading">
-      <Text component="h3" fw={600} m={0} data-testid="agent-answer-title">
-        {question.charAt(0).toLocaleUpperCase() + question.slice(1)}
-      </Text>
-      <Text size="sm" c="dimmed" data-testid="agent-answer-facts">
-        {facts.join(" · ")}
-        {block.parameters.time === true && timed.length === 0 && (
-          <>
-            {facts.length > 0 && " · "}
-            <RelativeTime value={version.at} />
-          </>
-        )}
-      </Text>
-    </Group>
+    <Stack gap={2} data-testid="agent-answer-heading">
+      <Group gap="sm" align="baseline">
+        <Text component="h3" fw={600} m={0} data-testid="agent-answer-title">
+          {question.charAt(0).toLocaleUpperCase() + question.slice(1)}
+        </Text>
+        <Text size="sm" c="dimmed" data-testid="agent-answer-facts">
+          {facts.join(" · ")}
+          {block.parameters.time === true && timed.length === 0 && (
+            <>
+              {facts.length > 0 && " · "}
+              <RelativeTime value={version.at} />
+            </>
+          )}
+        </Text>
+      </Group>
+      {/* What the results now show, in words, where the question does not say it. */}
+      {question !== version.shows && (
+        <Text size="sm" fw={600} data-testid="agent-answer-shows">
+          {version.shows}
+        </Text>
+      )}
+    </Stack>
   );
 }
 

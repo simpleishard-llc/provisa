@@ -157,7 +157,8 @@ export function AgentOpen({
   const placeholder = offer.shipped
     ? t("agents.questionPlaceholder")
     : t("agents.followUp", { name: title });
-  // An answer with a heading of its own is one piece: none of it is drawn before there is one.
+  // An answer with a heading of its own is one piece: the heading says what it shows, and none of
+  // it is drawn before there is one.
   const headed = has("answer_heading");
   const laidOut =
     headed && version === null
@@ -389,10 +390,10 @@ export function AgentOpen({
                 {version !== null && ` ${t("agents.lastGood")}`}
               </Alert>
             )}
-            {(version !== null || busy || older) && (
+            {((version !== null && !headed) || busy || older) && (
               <Group gap="sm" role="status" data-testid="agent-showing">
                 {busy && <Loader size="xs" aria-label={t("agents.stateWorking")} />}
-                {version !== null && <Text fw={600}>{version.shows}</Text>}
+                {version !== null && !headed && <Text fw={600}>{version.shows}</Text>}
                 {older && (
                   <>
                     <Text size="sm" c="dimmed">

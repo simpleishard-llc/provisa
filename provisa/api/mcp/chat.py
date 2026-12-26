@@ -2665,6 +2665,14 @@ def _as_agent(
     return _execute
 
 
+def _badge(event: dict, agent: AgentTurn | None, person: Person) -> dict:
+    """``event`` as the browser is sent it. An agent's step shows what it was given, a statement
+    among it, only to a person who may open the Explore pages (REQ-2469)."""
+    if agent is None or person.explores() or event["type"] != "tool_use":
+        return event
+    return {k: v for k, v in event.items() if k != "input"}
+
+
 def _source_types(name: str | None) -> dict:
     """REQ-2114: the product's source-type descriptor (provisa/api/admin/source_types.py): every
     offered type in brief, or one in full. An unknown name is refused by name."""
@@ -4121,7 +4129,7 @@ async def _run_chat_anthropic(
         )
         async with contextlib.aclosing(work) as shown:
             async for event in shown:
-                yield event
+                yield _badge(event, agent, person)
         if agent is not None and not helper:
             agent.number(convo, server_calls, tool_results)
         helped = spent.total()
@@ -4525,7 +4533,7 @@ async def _run_chat_aisuite(
         )
         async with contextlib.aclosing(work) as shown:
             async for event in shown:
-                yield event
+                yield _badge(event, agent, person)
         if agent is not None and not helper:
             agent.number(convo, server_calls, tool_results)
         helped = spent.total()

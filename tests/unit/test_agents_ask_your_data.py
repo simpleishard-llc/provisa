@@ -406,6 +406,9 @@ async def test_no_generated_query_reaches_a_person_who_may_not_open_explore(
     [version] = _versions(events)
     assert version["results"]["answer"]["value"] == ROWS
     assert SQL not in json.dumps(events) and "MATCH" not in json.dumps(events)
+    # Nor what a step was given, where a statement is written.
+    badges = [e for e in events if e["type"] == "tool_use"]
+    assert badges and all("input" not in e for e in badges), badges
     # Nor is the model told it, which would say it when asked.
     told = json.dumps(model.calls()[1].messages[-1], default=str)
     assert "north" in told and SQL not in told
