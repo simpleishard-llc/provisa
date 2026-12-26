@@ -1057,9 +1057,11 @@ def file_keeps(
     if declared is None:
         # A remote file (REQ-1997), one not read yet since the server started, or one gone.
         return f"what the file of {source_id!r} declares is not read on this node"
+    # Only what the statement reads: the source's every column was typed for each new statement.
+    named = {table.name.lower() for table in physical.find_all(sqlglot.exp.Table)}
     registered = {
         table: columns
-        for schemas in source_column_types(state, source_id).values()
+        for schemas in source_column_types(state, source_id, named).values()
         for tables in schemas.values()
         for table, columns in tables.items()
     }
@@ -3318,6 +3320,7 @@ async def _govern_anew(
     from provisa.compiler.prepared import prepare_front_end
 
     from provisa.compiler.definitions import DefinitionNotAvailable
+    from provisa.compiler.served_statements import StatementNotServed
     from provisa.core.json_refusal import JsonColumnDrift
 
     try:
@@ -3326,6 +3329,9 @@ async def _govern_anew(
         )
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
+        raise
+    except StatementNotServed:
+        # Nor is a statement that is neither a query nor a data write.
         raise
     except JsonColumnDrift:
         # Nor is a metric over a column whose type at its source has changed (REQ-2320).
@@ -3604,7 +3610,7 @@ async def _govern_anew(
     # governed statement as a row rule is (mv/view_read.py).
     from provisa.mv.view_read import read_stored_view_tree
 
-    if await read_stored_view_tree(governed_statement, state, gov_ctx):
+    if await read_stored_view_tree(governed_statement, state, gov_ctx, _travel):
         _read_on_tree = True
     if _read_on_tree:
         governed_semantic = governed_statement.sql(dialect="postgres")
@@ -9202,8 +9208,10 @@ async def _govern_compiled(
     # Cypher, GraphQL, REST) meet the same refusal the raw-SQL path's do, at the same point —
     # parsed, not yet governed (provisa/compiler/definitions.py).
     from provisa.compiler.definitions import refuse_definition
+    from provisa.compiler.served_statements import refuse_unserved
 
     refuse_definition(_compiled_tree)
+    refuse_unserved(_compiled_tree)
 
     # REQ-1319: the compiled path serves Flight and the gRPC proxy — a metric ask arriving
     # as semantic SQL (metrics.<name>) must expand through the SAME single expansion the
@@ -9379,7 +9387,7 @@ async def _govern_compiled(
     # stage.
     from provisa.mv.view_read import read_stored_view_tree
 
-    await read_stored_view_tree(governed_statement, state, gov_ctx)
+    await read_stored_view_tree(governed_statement, state, gov_ctx, _travel)
     governed_sql = governed_statement.sql(dialect="postgres")
     return _GovernedCompiled(
         sql,

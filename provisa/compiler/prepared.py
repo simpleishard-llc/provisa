@@ -125,6 +125,7 @@ from sqlglot import expressions as exp
 
 from provisa.compiler.definitions import refuse_definition
 from provisa.compiler.governed_relation import reserved_names_written
+from provisa.compiler.served_statements import refuse_unserved
 
 # Bounded so a pathological caller issuing endless distinct one-off SQL shapes cannot grow this
 # without limit — an ordinary LRU-by-insertion-order eviction (not a strict LRU-by-access) is
@@ -383,6 +384,8 @@ async def prepare_front_end(
     # that creates, alters or drops a relation is refused here, as soon as its kind is known and
     # before any of the pipeline's work on it.
     refuse_definition(parsed_input)
+    # Nor does any other statement than a query or a data write pass (served_statements.py).
+    refuse_unserved(parsed_input)
     # REQ-2168: each SQL expression function the role may use is its template from here on, so
     # the shape cached, the statement governed and the SQL routed are the expanded one.
     from provisa.compiler.sql_expression_expand import expand

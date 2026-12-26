@@ -27,7 +27,7 @@ import threading
 import time
 from contextlib import aclosing
 from types import SimpleNamespace
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -38,6 +38,7 @@ from provisa.pgwire.client_statement import ClientStatement
 from provisa.entities.text import patterns as pl
 from provisa.vector import by_source, name_vocabulary, text_runtime, text_search
 from provisa.vector.by_source import Piece, Room, as_sources_finish
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 from tests.live_deadlines import end_those_left, live_deadlines
 
 QUESTION = "late payment"
@@ -226,6 +227,14 @@ def _limit(monkeypatch, seconds: float) -> None:
     monkeypatch.setenv("PROVISA_TEXT_SEARCH_TIME_LIMIT", str(seconds))
 
 
+@pytest.fixture
+def worker_heap_frozen() -> Iterator[None]:
+    """For a test that bounds a search's time: a full collection of what the unit worker's earlier
+    tests left, which takes seconds, is no part of it."""
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        yield
+
+
 # -- one final answer: SQL and MCP ---------------------------------------------------------------
 
 
@@ -235,7 +244,9 @@ _UNFINISHED = {
 }
 
 
-async def test_sql_gives_one_ranked_answer_within_the_limit(databases, state, monkeypatch):
+async def test_sql_gives_one_ranked_answer_within_the_limit(
+    databases, state, worker_heap_frozen, monkeypatch
+):
     from provisa.pgwire.function_call import maybe_invoke_registered_function
 
     _limit(monkeypatch, 1)
@@ -290,7 +301,9 @@ async def test_the_mcp_tool_names_the_unfinished(databases, state, monkeypatch):
     assert databases.none_running()
 
 
-async def test_a_search_leaves_its_request_time_to_answer(databases, state, monkeypatch):
+async def test_a_search_leaves_its_request_time_to_answer(
+    databases, state, worker_heap_frozen, monkeypatch
+):
     _limit(monkeypatch, 60)
     with request_deadline.within(2) as deadline:
         found = await text_runtime.search_as(state, "analyst", QUESTION, k=3)
@@ -956,7 +969,7 @@ async def _search_as(org: str, pieces: list[Piece], seconds: float) -> list[Any]
         return [answer async for answer in answers]
 
 
-async def test_another_org_gets_places_while_one_holds_them_all(monkeypatch):
+async def test_another_org_gets_places_while_one_holds_them_all(worker_heap_frozen, monkeypatch):
     """Two orgs share the room: the first, alone, takes every place with slow columns; the second
     then gets places at once and answers, while the first still holds what it took."""
     monkeypatch.setattr(by_source, "ROOM", Room(4, 4))

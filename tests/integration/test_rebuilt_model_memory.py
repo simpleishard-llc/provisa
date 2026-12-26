@@ -37,8 +37,11 @@ pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 
 _TABLES = 300
 _REBUILDS = 20  # 30 took 848 s of the lane's 900 s bound
-#: How long the work a build leaves for after its answer may take to let go of the model before.
+#: How long the model before may be held once the last change's build and its work are done.
 _SETTLED_S = 60
+#: How long those may take: two changes close together are two builds (15 s each) and the pass of
+#: each, whose warm-up is held to a quarter of the loop, 27 and 39 s (run 51782068891).
+_MADE_S = 180
 
 _LETTERS = string.ascii_lowercase
 _COLUMNS = ["id", *(f"c{letter}" for letter in _LETTERS[:9])]
@@ -184,15 +187,21 @@ def _counted(server) -> dict[str, int]:
 
 def _settled(server) -> dict:
     """The process once the work after the last change is done with the model before it, and has
-    made what the model in force is given after the answer (its role surfaces' warm-up), or what it
-    holds when that takes too long: one count taken before that work ended and one after it read
-    the same model as 15% grown (run 50058515914)."""
-    deadline = time.monotonic() + _SETTLED_S
+    made what the model in force is given after the answer (its role surfaces' warm-up). Never what
+    it holds before that: one count taken before that work ended and one after it read the same
+    model as 15% grown (runs 50058515914, 51782068891)."""
+    made_by = time.monotonic() + _MADE_S
+    settled_by = None
     while True:
         held = _probe(server)
-        done = not held["old_models"] and not held["after_answer_passes"]
-        if done or time.monotonic() > deadline:
+        now = time.monotonic()
+        if held["builds_due"] or held["after_answer_passes"]:
+            assert now < made_by, (held["builds_due"], held["after_answer_passes"])
+        elif not held["old_models"]:
             return held
+        else:
+            settled_by = settled_by or now + _SETTLED_S
+            assert now < settled_by, held["oldest_model_held_by"]
         time.sleep(2)
 
 

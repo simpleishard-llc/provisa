@@ -176,7 +176,8 @@
       "parameter_required": "Table '{{table}}' requires the parameter(s) {{parameters}}: give each a value (a WHERE condition on its column in SQL, an argument in GraphQL).",
       "parameter_wrong_type": "The parameter {{parameter}} takes a value of type {{type}}; '{{value}}' is not one.",
       "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}",
-      "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished."
+      "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished.",
+      "statement_not_served": "This statement is not served: only a query, a data write (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) and a session's own temporary tables are."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter for '{{source_type}}' does not implement discover_schema",
@@ -1178,6 +1179,7 @@
     "agents": {
       "database_unavailable": "The control plane is not reachable",
       "not_found": "No agent named {{name}}",
+      "no_chat_page": "The agent {{name}} has no chat page",
       "invalid": "The agent is not valid: {{reason}}",
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",

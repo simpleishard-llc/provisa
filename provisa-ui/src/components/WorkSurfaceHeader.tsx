@@ -24,9 +24,12 @@ export interface WorkSurfaceStatus {
 }
 
 export function WorkSurfaceHeader({
+  open,
   status,
   action,
 }: {
+  /** What is open on the surface, at the left of the row, where it opens one of many. */
+  open?: ReactNode;
   /** The surface's state, shown as a chip in the middle of the row. */
   status: WorkSurfaceStatus;
   /** The primary action, at the right of the row. */
@@ -34,6 +37,7 @@ export function WorkSurfaceHeader({
 }) {
   return (
     <div className="page-header" data-testid="work-surface-header">
+      {open !== undefined && <div style={{ gridColumn: 1, minWidth: 0 }}>{open}</div>}
       <Badge
         variant="light"
         color={status.color}

@@ -69,6 +69,7 @@ from sqlalchemy import (
     or_,
     select,
     true,
+    tuple_,
     update,
 )
 from sqlalchemy.exc import IntegrityError
@@ -497,6 +498,15 @@ def _is(key: ReplicaKey) -> Any:
     )
 
 
+def _among(keys: "list[ReplicaKey]") -> Any:
+    """The records of ``keys``, on a store other than PostgreSQL (there: :func:`_listed`). One
+    statement however many they are: a test for each key made a statement of its own for every
+    number of keys, and the engine keeps each one it has compiled (REQ-2149)."""
+    return tuple_(_t.source_id, _t.schema_name, _t.table_name, _t.for_region).in_(
+        [(*key[:3], _stored_region(key)) for key in keys]
+    )
+
+
 class ReplicaBuilding(TimeoutError):
     """A read's deadline passed while the replica it needs was still being built -- or, given
     ``unstarted_in``, while its build stood requested in that region (its table's home, REQ-1921)
@@ -612,9 +622,7 @@ async def read_many(
     if conn.capabilities.dialect == "postgresql":
         found = await conn.execute_core(_listed_rows(_parts(keys)))
         return {(record := _record(r[1:])).key: record for r in found.fetchall()}
-    rows = (
-        await conn.execute_core(select(*_COLUMNS).where(or_(*(_is(k) for k in keys))))
-    ).fetchall()
+    rows = (await conn.execute_core(select(*_COLUMNS).where(_among(keys)))).fetchall()
     return {(record := _record(r)).key: record for r in rows}
 
 
@@ -743,7 +751,7 @@ async def request_refreshes(
     if conn.capabilities.dialect == "postgresql":
         asked = asked.where(_listed(_parts(keys))[1])
     else:
-        asked = asked.where(or_(*(_is(key) for key in keys)))
+        asked = asked.where(_among(keys))
     return (await conn.execute_core(asked)).rowcount
 
 

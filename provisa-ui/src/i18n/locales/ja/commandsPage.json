@@ -73,6 +73,7 @@
     "editGrantAria": "{{name}} を付与するロールを編集",
     "grantDefault": "既定のロール: {{roles}}",
     "useDefaultGrant": "既定のロールを使用",
-    "grantResetMessage": "「{{name}}」は既定のロールに付与されています"
+    "grantResetMessage": "「{{name}}」は既定のロールに付与されています",
+    "typeAgent": "エージェント"
   }
 }

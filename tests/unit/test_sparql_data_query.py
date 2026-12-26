@@ -51,6 +51,11 @@ BASE = "https://provisa.example/"
         "ASK { ?s a ex:C }",
         "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }",
         "DESCRIBE <https://provisa.example/x>",
+        "DESCRIBE<https://provisa.example/x>",
+        "DESCRIBE ?s WHERE { ?s ?p ?o }",
+        "describe # which\n p:x",
+        "DESCRIBE :x",
+        "DESCRIBE * WHERE { ?s ?p ?o }",
         "SELECT ?s WHERE { ?s ex:p ?o FILTER(ex:f(?o)) }",
     ],
 )
@@ -63,6 +68,8 @@ def test_a_sparql_query_is_detected(text):
     "text, target",
     [
         ("SELECT 1", "sql"),
+        ("DESCRIBE shop.orders", "sql"),
+        ("DESCRIBE SELECT * FROM shop.orders", "sql"),
         ("SELECT * FROM shop.orders WHERE id = $1", "sql"),
         ("SELECT $1::int", "sql"),
         ("select a, b from t where c = ?", "sql"),

@@ -38,6 +38,7 @@ from provisa.compiler.view_expand import parsed_view
 from provisa.core import region_admin
 from provisa.fakes import digest
 from provisa.mv import governed_build, transform_view_rules
+from provisa.mv.bitemporal import BitemporalSpec
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 from provisa.mv.transform_view_rules import UNPLACED, output_lineage, rows_chosen_by
@@ -208,7 +209,7 @@ class _View:
                 self.inner_body or f'SELECT id, "{p}" AS p, "{q}" AS q FROM s.dept'
             )
         if self.history:
-            st.bitemporal_view_reads = {"s.said": (None, None)}
+            st.bitemporal_view_reads = {"s.said": (None, BitemporalSpec(key=("id",)))}
         else:
             st.stored_view_reads = {"s.said"}
         st.column_transforms = {"clean": _CLEAN}
@@ -500,10 +501,36 @@ async def test_a_row_rule_on_a_view_it_reads_filters_by_its_own_column(
     assert read == [(1,)]
 
 
+#: Functions that are none of PostgreSQL's own: a history whose definition calls one is refused to a
+#: reader something narrows (REQ-2131, amended 2026-12-22), so what derives from what is read of a
+#: view stored otherwise.
+_NOT_POSTGRESQLS = ("struct_pack(", "list_aggregate(")
+
+
+def _may_keep_history(definition):
+    return not any(call in definition for call in ("clean(", *_NOT_POSTGRESQLS))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+@pytest.mark.parametrize(
+    "item", ["struct_pack(v := title)", "list_aggregate([title], 'string_agg', '')"]
+)
+async def test_a_history_that_calls_no_function_of_postgresqls_is_refused_a_masked_reader(
+    engine, monkeypatch, item
+):
+    view = _View(monkeypatch, "no alias", f"SELECT id, {item} AS a FROM s.dept", history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    assert "raw-title" in str(await view.read(run, stored))
+    with pytest.raises(PermissionError, match="V003.*said.*cannot be told"):
+        await view.read(run, stored, masked=("title",))
+
+
 async def _derives_from_title(engine, monkeypatch, model, definition, **view_of):
     """Whether output ``a`` of the stored view is masked, and refused, as ``title`` is, while the
     view's ``id`` is as stored."""
-    history = "clean(" not in definition
+    history = _may_keep_history(definition)
     view = _View(monkeypatch, model, definition, history=history, **view_of)
     run = engine(view.columns)
     stored = await view.build(run)
@@ -662,7 +689,7 @@ async def test_a_relation_named_as_the_items_are_is_read_as_that_relation(
 ):
     """DuckDB reads ``alias.x`` as the select item ``x`` where the relation ``alias`` is of a
     statement around it."""
-    view = _View(monkeypatch, "no alias", definition, history=True)
+    view = _View(monkeypatch, "no alias", definition, history=_may_keep_history(definition))
     run = engine(view.columns)
     stored = await view.build(run)
     assert await view.read(run, stored) == [("n",), ("n",)]
@@ -1835,7 +1862,7 @@ async def test_a_stored_view_reads_alike_whatever_a_masked_column_holds(
 ):
     """The whole of the view follows ``title``; the read of a reader it is masked for does not, and
     one it is hidden from is refused it."""
-    view = _View(monkeypatch, "no alias", definition, history="clean(" not in definition)
+    view = _View(monkeypatch, "no alias", definition, history=_may_keep_history(definition))
     await _reads_alike(engine, view)
 
 
