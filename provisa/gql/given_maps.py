@@ -26,7 +26,7 @@ import datetime as dt
 import json
 import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -50,6 +50,8 @@ class MapKey:
     #: Integers and floats: computed with as floats, answered as each was given.
     mixed: bool = False
     zone: str | None = None
+    #: Some map gives it null.
+    nulls: bool = False
 
 
 def holds_map(value: object) -> bool:
@@ -169,18 +171,20 @@ def one_key(keys: Iterable[MapKey | None]) -> MapKey | None:
     if None in held:
         return None
     lists = any(k is not None and k.type is not None and k.type.endswith("[]") for k in held)
-    if lists and MapKey(None) in held:
+    nulls = MapKey(None) in held
+    if lists and nulls:
         return None  # a JSON null is no engine's empty list
     held.discard(MapKey(None))
+    found: MapKey | None = None
     if len(held) == 1:
-        return held.pop()
-    if {k.type for k in held if k is not None} == {"BIGINT", "DOUBLE"}:
-        return MapKey("DOUBLE", mixed=True)
-    zoned = {(k.type, k.mark) for k in held if k is not None}
-    if len(zoned) == 1:  # date times of several zones
+        found = held.pop()
+    elif {k.type for k in held if k is not None} == {"BIGINT", "DOUBLE"}:
+        found = MapKey("DOUBLE", mixed=True)
+    elif len(zoned := {(k.type, k.mark) for k in held if k is not None}) == 1:
+        # date times of several zones
         ((held_as, mark),) = zoned
-        return MapKey(held_as, mark)
-    return None
+        found = MapKey(held_as, mark)
+    return None if found is None else replace(found, nulls=nulls)
 
 
 def key_types(value: object) -> dict[str, MapKey]:

@@ -772,6 +772,17 @@ class TranslatorExprContext:
         where a map has none. A scalar is read from its text, a list from its JSON."""
         if key.type is None:
             return exp.Null()
+        if (
+            key.type in ("BIGINT", "DOUBLE", "BOOLEAN")
+            and not key.nulls  # PostgreSQL casts no jsonb null to a number
+            and isinstance(held, exp.Column)
+            and self._as_engine_map(held.name)
+        ):
+            # A number or a boolean an engine's map holds: its JSON cast to it, which PostgreSQL
+            # does of jsonb (transpile.postgres_maps) as it does of no json text.
+            value = _anon("element_at", held.copy(), exp.Literal.string(name))
+            as_json = exp.Cast(this=value, to=exp.DataType.build("json"))
+            return exp.Cast(this=as_json, to=exp.DataType.build(key.type))
         value = self.map_key_json(held, name).this
         inner, path = value.expressions
         if key.mark is not None:

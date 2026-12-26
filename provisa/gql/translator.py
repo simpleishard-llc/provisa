@@ -3103,6 +3103,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             for i in items
             if i.alias and isinstance(i.expression, ExprLiteral) and i.expression.kind == "null"
         }
+        # A variable null in every row (an UNWIND of a list of nulls) is null under its new name.
+        nulls |= {
+            i.alias or i.expression.name
+            for i in items
+            if isinstance(i.expression, Variable) and i.expression.name in self._null_vars
+        }
         bound_params: dict[str, str] = {}
         map_vars: set[str] = set()
         map_keys: dict[str, dict[str, given_maps.MapKey]] = {}
