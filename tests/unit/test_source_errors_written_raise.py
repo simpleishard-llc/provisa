@@ -313,3 +313,80 @@ def test_exasols_error_is_told_with_its_sqlstate_and_words(raised, sql):
     assert "division by zero" in text
     assert getattr(said, "sqlstate") == "22012"
     assert "exasol-host" not in f"{text} {said!r}"
+
+
+# -- a raise in a row's words beside one in constants under the same SQLSTATE ----------------------
+# Review F1 of fix/r522-732922-1: telling the words only when the row's value made them equal the
+# constant's tells whether it did.
+
+_SLOT = 'replication slot "guess" does not exist'
+
+
+def _duckdb_told(sql: str, value: str) -> tuple[str, str | None]:
+    """What ``sql``'s error is told as, run by DuckDB over a table ``t`` whose one row's ``v`` is
+    ``value``: the role's statement names the table, never the value."""
+    statement = _role(sql, "duckdb")
+    with duckdb.connect() as connection:
+        connection.execute("CREATE TABLE t AS SELECT ? AS v", [value])
+        with pytest.raises(duckdb.Error) as raised:
+            connection.execute(sql).fetchall()
+    said = told(raised.value, statement)
+    return str(said), getattr(said, "sqlstate")
+
+
+def test_a_constant_raise_and_a_rows_raise_under_one_sqlstate_say_the_same_whatever_the_row():
+    sql = (
+        "SELECT CASE WHEN random() < 0 THEN "
+        f"error('{MARK} 42704: ' || 'replication slot \"guess\" does not exist' || '{END}') END AS a,"
+        f" error('{MARK} 42704: replication slot \"' || v || '\" does not exist{END}') AS b FROM t"
+    )
+    matching, differing = _duckdb_told(sql, "guess"), _duckdb_told(sql, "other")
+    assert matching == differing
+    assert "guess" not in matching[0]
+    assert matching[1] == "42704"
+
+
+def test_a_forms_raise_on_a_role_literal_beside_one_on_a_row_says_the_same_whatever_the_row():
+    """The review's probe end to end: the role's statement addressed by the meta path and written
+    for DuckDB, its form inlining the role's 'guess' in a raise that never fires."""
+    sql = (
+        "SELECT (SELECT pg_catalog.\"pg_ls_replslotdir\"('guess'::text) FROM t AS g "
+        'WHERE random() < 0 LIMIT 1) AS a, pg_catalog."pg_ls_replslotdir"(t.v) AS b FROM t'
+    )
+    tree, _ = address(ClientStatement(sql), _REQUEST)
+    duck = transpile(tree, "duckdb", generated=False)
+    matching, differing = _duckdb_told(duck, "guess"), _duckdb_told(duck, "other")
+    assert matching == differing
+    assert "guess" not in matching[0]
+    assert matching[1] == "42704"
+
+
+def test_postgresqls_own_error_in_words_the_statement_writes_is_told_by_its_condition():
+    """Not raised by provisa_raise: its words may hold a row's value that equals the constant."""
+    said = told(_postgres("42P01", _MISSING), _role(_CATALOG_FORM))
+    assert "probe_sequence" not in str(said)
+    assert getattr(said, "sqlstate") == "42P01"
+
+
+def test_a_marked_raise_in_a_rows_words_on_the_control_plane_keeps_the_constants_words_unsaid():
+    written = _CATALOG_FORM.replace(
+        "CASE WHEN TRUE THEN",
+        f"CASE WHEN _rc.relkind = 'S' THEN provisa_raise('{marked_state('42P01')}', "
+        "'relation \"' || _rc.relname || '\" does not exist') WHEN TRUE THEN",
+    )
+    said = told(_postgres("42P01", _MISSING, **_RAISED_BY_PLPGSQL), _role(written))
+    assert "probe_sequence" not in str(said)
+    assert getattr(said, "sqlstate") == "42P01"
+
+
+def test_a_roles_own_provisa_raise_beside_a_forms_keeps_the_forms_words_unsaid():
+    """The control plane's provisa_raise drops the mark, so a role's own call of it, in a row's
+    words under the form's SQLSTATE, raises an error no different from the form's."""
+    written = _CATALOG_FORM.replace(
+        "CASE WHEN TRUE THEN",
+        "CASE WHEN _rc.relkind = 'S' THEN provisa_raise('42P01', "
+        "'relation \"' || _rc.relname || '\" does not exist') WHEN TRUE THEN",
+    )
+    said = told(_postgres("42P01", _MISSING, **_RAISED_BY_PLPGSQL), _role(written))
+    assert "probe_sequence" not in str(said)
+    assert getattr(said, "sqlstate") == "42P01"
