@@ -437,6 +437,26 @@ describe("one ERD shown in many places", () => {
     await shows(SOURCES[0]);
   });
 
+  // The pointer over what a click opens: an expanded entity is a group, and opens its panel.
+  it("shows the pointer over an expanded entity, and not over a domain", async () => {
+    open("/context/entities?view=erd&expanded=customer");
+    await shows("e:customer");
+    const container = (cy() as unknown as { container(): HTMLElement }).container();
+    const over = (id: string) =>
+      act(() =>
+        (cy().getElementById(id) as unknown as { emit(e: unknown): void }).emit({
+          type: "mouseover",
+          renderedPosition: { x: 10, y: 10 },
+        }),
+      );
+    over("e:customer");
+    expect(container.style.cursor).toBe("pointer");
+    const domain = nodes().find((id) => id.startsWith("d:"));
+    expect(domain).toBeDefined();
+    over(domain as string);
+    expect(container.style.cursor).toBe("");
+  });
+
   it("tells Polly the view on and the entities expanded", async () => {
     open("/context/entities?view=erd&expanded=customer");
     await shows(SOURCES[0]);

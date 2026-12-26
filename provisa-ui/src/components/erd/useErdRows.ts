@@ -48,14 +48,14 @@ export function useErdRows({
   const { relationships, loading: relationshipsLoading } = useAllRelationships({
     includeWithdrawn: reading,
   });
-  if (opened !== null && !tablesLoading && !relationshipsLoading) {
-    // Whether it is live reads the same under either read, so this settles.
+  // Once reached, an item stays reached while it is open: the two reads are cached apart, and one
+  // may still say live what the other no longer lists.
+  if (opened !== null && reach !== opened && !tablesLoading && !relationshipsLoading) {
     const live =
       page === "tables"
         ? tables.some((tb) => String(tb.id) === opened && !isWithdrawn(tb))
         : relationships.some((r) => String(r.id) === opened && !r.withdrawn);
-    const next = live ? null : opened;
-    if (next !== reach) setReach(next);
+    if (!live) setReach(opened);
   }
   const narrowed = useMemo(() => {
     if (shown || !reading || opened === null) return { tables, relationships };

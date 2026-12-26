@@ -82,12 +82,18 @@ const WITHDRAWN_TABLES = [table(7, "staging", true), table(10, "archive", true)]
 const LIVE_RELS = [rel(11, 1, 2)];
 const WITHDRAWN_RELS = [rel(12, 1, 7, true), rel(13, 2, 10, true)];
 
-const reads = vi.hoisted(() => ({ withdrawn: [] as boolean[] }));
+const reads = vi.hoisted(() => ({ withdrawn: [] as boolean[], stale: false }));
+// The two reads are cached apart: one may still list as live (put back) what the other has not read.
+const STALE_TABLES = [...LIVE_TABLES, table(7, "staging")];
 vi.mock("../../../hooks/useAdminQueries", () => ({
   useTables: ({ includeWithdrawn }: { includeWithdrawn: boolean }) => {
     reads.withdrawn.push(includeWithdrawn);
     return {
-      tables: includeWithdrawn ? [...LIVE_TABLES, ...WITHDRAWN_TABLES] : LIVE_TABLES,
+      tables: includeWithdrawn
+        ? reads.stale
+          ? STALE_TABLES
+          : [...LIVE_TABLES, ...WITHDRAWN_TABLES]
+        : LIVE_TABLES,
       loading: false,
     };
   },
@@ -135,6 +141,7 @@ const lacks = (id: string) => waitFor(() => expect(has(id)).toBe(false));
 beforeEach(() => {
   drawn.cy = null;
   reads.withdrawn = [];
+  reads.stale = false;
   localStorage.clear();
   as(REGISTRAR);
 });
@@ -173,6 +180,13 @@ describe("an ERD opened on a withdrawn item", () => {
     fireEvent.click(screen.getByTestId("erd-show-withdrawn"));
     await lacks("t:10");
     expect(has("t:7")).toBe(true);
+  });
+
+  it("settles when the two reads disagree on whether it is live", async () => {
+    reads.stale = true;
+    render(<ErdView page="tables" selected="7" />);
+    await holds("t:7");
+    expect(screen.getByTestId("erd-show-withdrawn")).not.toBeChecked();
   });
 
   it("reads nothing withdrawn for a live item", async () => {
