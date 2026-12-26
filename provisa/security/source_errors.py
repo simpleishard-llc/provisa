@@ -56,8 +56,10 @@ from provisa.core.json_refusal import NON_FINITE, NonFiniteNumber
 from provisa.core.pg_error import (
     MARK,
     PostgresError,
+    exasol_error,
     driver_sqlstate,
     from_engine,
+    postgres_error,
     raised_in,
     without_marks,
 )
@@ -636,6 +638,9 @@ def told(
     ``of_a_role``: the statement is a role's, and what the role is served is not known here, so no
     name of the source's is told."""
     under = _wrapped(exc)
+    written = _written_raise(exc, statement)
+    if written is not None:
+        return written
     if _own_values(statement) and not _out_of_memory(exc if under is None else under):
         raised = from_engine(exc)
         if raised is not None:
@@ -652,12 +657,19 @@ def _wrapped(exc: Exception) -> Exception | None:
     """The driver's own error in SQLAlchemy's ``exc``, whose text repeats the statement and its
     values."""
     under = getattr(exc, "orig", None)
-    return under if isinstance(under, Exception) else None
+    if not isinstance(under, Exception):
+        return None
+    # Exasol's websocket DBAPI raises an empty Error of its own from pyexasol's, which holds
+    # Exasol's sqlCode and its words (pg_error.driver_sqlstate).
+    cause = under.__cause__
+    if not str(under) and isinstance(cause, Exception) and exasol_error(cause) is not None:
+        return cause
+    return under
 
 
 def _made_around(exc: Exception, alone: Exception) -> Exception:
     """The error that stands for SQLAlchemy's ``exc``, saying what the driver's ``alone`` does."""
-    made = _made(exc, str(alone), None)
+    made = _made(exc, _text(alone), None)
     made.__dict__["sqlstate"] = driver_sqlstate(alone)
     return made
 
@@ -1206,6 +1218,9 @@ def _text(exc: Exception) -> str:
     ``(1366, "...")``) print as more than that."""
     if _is_federation(exc):
         return getattr(exc, "message")
+    exasol = exasol_error(exc)
+    if exasol is not None:
+        return exasol.message  # its str() adds the connection's address and user
     if len(exc.args) == 2 and isinstance(exc.args[0], int) and isinstance(exc.args[1], str):
         return exc.args[1]
     return str(exc)
@@ -1246,6 +1261,67 @@ def _of_a_database(exc: Exception) -> bool:
         return exc.errno is None
     own = ("provisa", "fastapi", "starlette", "builtins", "asyncio", "concurrent", "sqlglot")
     return _root(exc) not in (*own, "socket", "ssl")
+
+
+def _written_raise(exc: Exception, statement: BoundStatement | None) -> Exception | None:
+    """The error that stands for ``exc`` where a form of Provisa's raised it in words ``statement``
+    writes whole, as constants (REQ-2167): told in them, under their SQLSTATE, since they hold
+    nothing of a row whatever the statement reads. None for any other error. A raise on the control
+    plane is PL/pgSQL's, whose message has no mark: it is known by the marked SQLSTATE beside it."""
+    tree = None if statement is None else statement.lowered
+    if tree is None:
+        return None
+    raised = from_engine(exc) or postgres_error(exc)
+    if raised is None or (raised.sqlstate, str(raised)) not in _raises_written(tree):
+        return None
+    return _told_as(exc, raised, str(raised))
+
+
+#: The first argument of the control plane's provisa_raise: the mark and the SQLSTATE
+#: (metadata_server_forms.marked_state).
+_MARKED_STATE = re.compile(rf"{re.escape(MARK)} (?P<sqlstate>[0-9A-Z]{{5}})")
+
+
+def _raises_written(tree: exp.Expr) -> set[tuple[str, str]]:
+    """The SQLSTATE and message of each error a call in ``tree`` raises under the mark, where its
+    words are constants of the statement: a marked text whole, or provisa_raise's marked SQLSTATE
+    and its message."""
+    written: set[tuple[str, str]] = set()
+    for call in tree.find_all(exp.Anonymous):
+        texts = [_constant_text(argument) for argument in call.expressions]
+        for text in texts:
+            raised = None if text is None else raised_in(text)
+            if raised is not None:
+                written.add((raised.sqlstate, str(raised)))
+        if len(texts) >= 2 and texts[0] is not None and texts[1] is not None:
+            state = _MARKED_STATE.fullmatch(texts[0])
+            if state is not None:
+                written.add((state["sqlstate"], without_marks(texts[1])))
+    return written
+
+
+def _constant_text(node: exp.Expr) -> str | None:
+    """The text ``node`` is when it is constants alone: literals, joined, and cast; None for any
+    other. A cast to a number of a whole number is written as that number; any text it gives that
+    is not the engine's is compared with what was raised, and differs from it."""
+    if isinstance(node, exp.Paren):
+        return _constant_text(node.this)
+    if isinstance(node, exp.Literal):
+        return node.name
+    if isinstance(node, exp.DPipe):
+        parts = [_constant_text(node.this), _constant_text(node.expression)]
+    elif isinstance(node, exp.Concat):
+        parts = [_constant_text(part) for part in node.expressions]
+    elif isinstance(node, (exp.Cast, exp.TryCast)):
+        inner = _constant_text(node.this)
+        if inner is not None and node.to.is_type(*exp.DataType.INTEGER_TYPES):
+            whole = re.fullmatch(r"\s*([+-]?\d+)\s*", inner)
+            return str(int(whole.group(1))) if whole else None
+        return inner
+    else:
+        return None
+    joined = [part for part in parts if part is not None]
+    return "".join(joined) if len(joined) == len(parts) else None
 
 
 def _own_values(statement: BoundStatement | None) -> bool:

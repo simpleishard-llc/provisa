@@ -132,7 +132,7 @@ _POSTGRES_OF_EXASOL = {
 }
 
 
-def _exasol_error(error: BaseException):
+def exasol_error(error: BaseException):
     """pyexasol's error Exasol answered a request with, carrying its sqlCode and text; None for
     any other error."""
     from pyexasol.exceptions import ExaRequestError
@@ -146,7 +146,7 @@ def driver_sqlstate(error: BaseException) -> str | None:
     provisa.federation.pg_runtime) names it ``pgcode`` and repeats it on its diagnostics;
     pyexasol's (under Exasol's websocket DBAPI driver, whose own error is empty) names Exasol's
     sqlCode ``code``, read as PostgreSQL's code for it."""
-    exasol = _exasol_error(error)
+    exasol = exasol_error(error)
     if exasol is not None:
         # An Exasol code with no PostgreSQL counterpart listed is reported as the code Exasol
         # stated, never replaced by a guess (REQ-2167; maintainer's accepted option 2026-12-04).
@@ -165,7 +165,7 @@ def driver_sqlstate(error: BaseException) -> str | None:
 def _driver_message(error: BaseException) -> str:
     """The text the driver's error carries: Exasol's own (pyexasol's verbose str adds the
     connection's details), PostgreSQL's primary message, else the error's."""
-    exasol = _exasol_error(error)
+    exasol = exasol_error(error)
     if exasol is not None:
         return exasol.message
     detail = getattr(error, "diag", None)
