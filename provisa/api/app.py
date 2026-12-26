@@ -3562,7 +3562,10 @@ def _rebuild_lock() -> CrossLoopLock:
     """The rebuild lock of the runtime the current work is bound to: keyed by the org and the
     environment bound, as the runtime is registered (``runtime_key``). Asking whether a rebuild is
     in progress needs no runtime built -- a reader bound to an org asks before its runtime is."""
-    key = runtime_key(require_current_org(), current_env.get())
+    return _rebuild_lock_of(runtime_key(require_current_org(), current_env.get()))
+
+
+def _rebuild_lock_of(key: str) -> CrossLoopLock:
     with _rebuild_locks_guard:
         lock = _rebuild_locks.get(key)
         if lock is None:
@@ -3573,6 +3576,24 @@ def _rebuild_lock() -> CrossLoopLock:
 def rebuild_in_progress() -> bool:
     """Whether the bound runtime's model is being rebuilt now (REQ-1877: no plan is kept then)."""
     return _rebuild_lock().locked()
+
+
+async def builds_due() -> list[str]:
+    """The served runtimes, as org/env, whose model is not the stored one yet: a save is answered
+    before the rebuild it asks for begins (REQ-1914). A build publishes its after-answer pass
+    before it lets its lock go, so of a runtime not named here that pass is published."""
+    from provisa.core import config_stamp
+
+    due = []
+    for runtime in state.org_registry.every_runtime():
+        if runtime.model_db is None:
+            continue  # it has no stored model to be behind
+        stored = (await config_stamp.read(runtime.model_db))[config_stamp.BUILD]
+        # The stamp first: a build sets it, and then has more to do under its lock.
+        behind = runtime.build_stamp != stored
+        if behind or _rebuild_lock_of(runtime_key(runtime.org_id, runtime.env)).locked():
+            due.append(f"{runtime.org_id}/{runtime.env}")
+    return due
 
 
 async def _built_current() -> bool:
@@ -6215,6 +6236,17 @@ def create_app() -> FastAPI:
                 "code": "data.definition_not_available",
                 "params": {"statement": exc.kind},
             },
+        )
+
+    from provisa.compiler.served_statements import StatementNotServed as _StatementNotServed
+
+    @app.exception_handler(_StatementNotServed)
+    async def _statement_not_served_handler(_req: _Request, exc: _StatementNotServed):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        # Neither a query nor a data write (provisa/compiler/served_statements.py): a client error,
+        # in the one message every surface gives.
+        return _JSONResponse(
+            status_code=400,
+            content={"detail": str(exc), "code": "data.statement_not_served", "params": {}},
         )
 
     from provisa.vector.registry import VectorModelError as _VectorModelError

@@ -218,9 +218,6 @@ impl Stopped {
     /// Of the statement so numbered, with nothing of the answer sent.
     pub fn short(self, at: usize) -> Short {
         match self {
-            // Python's server sees the same: the request ends there as it ends for any client
-            // that leaves.
-            Self::Source(Failure::ClientGone) => Short::Python(Why::Left),
             Self::Python(why) => Short::Python(why),
             Self::Refused(_) => Short::Python(Why::Rows),
             Self::Source(failure) => Short::Failed(at, Fault::Statement(failure)),
@@ -299,7 +296,7 @@ async fn lent<C: Client>(connections: &Arc<dyn Connections>, limits: &mut Limits
             Err(_) => Err(Stopped::Source(Failure::Deadline)),
         },
         why = limits.ended(), if !over => Err(match why {
-            Cancelled::ClientGone => Stopped::Python(Why::Left),
+            Cancelled::ClientGone => Stopped::Source(Failure::ClientGone),
             // The server is stopping, which ends Python's requests too.
             Cancelled::Deadline => Stopped::Python(Why::Unpublished),
         }),
@@ -597,6 +594,40 @@ mod tests {
         assert!(finish(Box::new(NamesItsThread), MANY + 1, &mut out).await.is_ok());
         let text = String::from_utf8(out.text).unwrap();
         assert!(text.starts_with("on provisa-pool"), "{text}");
+    }
+
+    /// A source with no connection free.
+    struct NoneFree;
+
+    impl Connections for NoneFree {
+        fn lend(self: Arc<Self>) -> Lending {
+            Box::pin(std::future::pending())
+        }
+
+        fn closed(&self) -> bool {
+            false
+        }
+    }
+
+    struct Leaves;
+
+    impl Client for Leaves {
+        async fn left(&mut self) {}
+
+        async fn send(&mut self, _bytes: &[u8]) -> bool {
+            false
+        }
+    }
+
+    /// Python begins no statement for a client that is gone: it is told which one had ended.
+    #[tokio::test]
+    async fn a_client_that_leaves_is_the_failure_of_the_statement_it_waited_for() {
+        let stopping = std::pin::pin!(std::future::pending::<()>());
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        let mut limits = Limits { until, client: &mut Leaves, stopping, over: false };
+        let connections: Arc<dyn Connections> = Arc::new(NoneFree);
+        let stopped = lent(&connections, &mut limits).await.err().expect("its client left");
+        assert!(matches!(stopped.short(2), Short::Failed(2, Fault::Statement(Failure::ClientGone))));
     }
 
     #[test]

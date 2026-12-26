@@ -443,7 +443,7 @@ export const TOUR_STEPS: TourStep[] = [
     route: "/explore",
     capability: "chat",
     prep: "seedMcp",
-    element: '.section-nav a[href="/explore"]',
+    element: '[data-tour="nav-agents"]',
     key: "step12",
   },
   {

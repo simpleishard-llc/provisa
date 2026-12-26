@@ -125,6 +125,26 @@ def test_the_bound_roles_command_tools_are_listed(monkeypatch):
     assert set(tools) == _registered_names() | {"top_regions"}
 
 
+def test_the_tools_of_every_pinned_role_are_listed(monkeypatch):
+    """The pin may be a set of roles, and a set sees what any role of it sees."""
+    import provisa.api.app as app_mod
+
+    role = {"capabilities": ["command_execution"], "domain_access": ["*"]}
+    state = RoleState(
+        roles={name: {"id": name, **role} for name in ("analyst", "clerk", "steward")},
+        tracked_functions={
+            "top_regions": _command("top_regions", ["analyst"]),
+            "open_till": _command("open_till", ["clerk"]),
+            "restock": _command("restock", ["steward"]),
+        },
+        tracked_webhooks={},
+    )
+    monkeypatch.setattr(app_mod, "state", state)
+    monkeypatch.setenv("PROVISA_MCP_ROLE", "analyst,clerk")
+    tools = {t["name"] for t in mcp_status()["tools"]}
+    assert tools == _registered_names() | {"top_regions", "open_till"}
+
+
 def test_disabled_when_port_zero(monkeypatch):
     monkeypatch.setenv("PROVISA_MCP_PORT", "0")
     s = mcp_status()
