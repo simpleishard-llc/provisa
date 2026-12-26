@@ -45,12 +45,12 @@ def repo(monkeypatch):
     """The repository answers, and every guard records the name it was asked about."""
     asked: dict[str, list] = {"member": [], "guard": [], "within": []}
 
-    async def _member(request, org_id, *rights):  # REQ-1573: rights the endpoint accepts
+    async def _member(request, org_id, *rights, env=None):  # REQ-1573: rights the endpoint accepts
         asked["member"].append(org_id)
         return "uid-member"
 
-    async def _guard(request, org_id):
-        asked["guard"].append(org_id)
+    async def _guard(request, org_id, env):
+        asked["guard"].append((org_id, env))
         return "uid-admin"
 
     async def _guard_within(request, org_id, name):
@@ -93,7 +93,7 @@ class TestWhoMayReadARef:
 
     async def test_a_sha_belongs_to_no_environment_so_it_is_an_org_admin_act(self, repo):
         await er.repo_history(_Request(), ORG, ref="b" * 40)
-        assert repo["guard"] == [ORG]
+        assert repo["guard"] == [(ORG, "prod")]
         assert repo["within"] == []
 
     async def test_listing_branches_asks_membership(self, repo):
@@ -145,7 +145,7 @@ class TestWhatCannotBeAnswered:
     async def test_the_guard_runs_before_the_repository_is_touched(self, repo, monkeypatch):
         """A refusal must not depend on whether the ref happened to exist."""
 
-        async def _refuse(request, org_id):
+        async def _refuse(request, org_id, env):
             raise ApiError(403, "environments.forbidden", "no")
 
         monkeypatch.setattr(er, "_guard", _refuse)

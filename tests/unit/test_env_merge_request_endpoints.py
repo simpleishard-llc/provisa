@@ -100,13 +100,17 @@ def wired(monkeypatch):
         k: [] for k in ("member", "guard", "known", "audit", "decide", "squash")
     }
 
-    async def _member(request, org_id, *rights):  # REQ-1573: rights the endpoint accepts
+    async def _member(request, org_id, *rights, env=None):  # REQ-1573: rights the endpoint accepts
         calls["member"].append(org_id)
         return "uid-reviewer"
 
-    async def _guard(request, org_id):
+    async def _guard(request, org_id, env):
         calls["guard"].append(org_id)
         return "uid-reviewer"
+
+    async def _guard_decision(request, org_id, request_id):
+        # Which environment it asks is held in test_environment_rights_by_environment.
+        return await _guard(request, org_id, "prod")
 
     async def _known(org_id, name):
         calls["known"].append((org_id, name))
@@ -124,6 +128,7 @@ def wired(monkeypatch):
 
     monkeypatch.setattr(er, "_member", _member)
     monkeypatch.setattr(er, "_guard", _guard)
+    monkeypatch.setattr(er, "_guard_decision", _guard_decision)
     monkeypatch.setattr(er, "_known", _known)
 
     async def _squash(org_id, source, target, actor, message, *, whole):

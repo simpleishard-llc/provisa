@@ -41,6 +41,7 @@ from sqlalchemy import insert, select
 from provisa.agents import contract as parts
 from provisa.agents.contract import QUERY_LANGUAGES, WIDGETS, AgentContract, value_refusal
 from provisa.api.admin import agents_admin
+from provisa.api.admin.env_rights import bound_rights
 from provisa.api.errors import ApiError
 from provisa.auth.models import public_visitor_id
 from provisa.core.env_deploy import deploy_tree
@@ -760,7 +761,7 @@ async def test_a_deploy_carries_it_and_leaves_each_persons_values(control_plane,
         assert await project(conn, definition.SCHEMA) == tree
     target = control_plane.org()  # the same store: a deploy clears its agents and writes them again
     definition._serve_roles(monkeypatch)
-    right = agents_admin.agent_change_right(_request("sales_steward"))
+    right = agents_admin.agent_change_right(bound_rights(_request("sales_steward")))
     for strict in (False, True):  # deployed, then deployed again with the agent changed
         tree["agents/sales_desk.yaml"]["settings"][1]["default"] = strict
         await deploy_tree(
@@ -784,7 +785,7 @@ async def test_a_deploy_of_parts_that_do_not_hold_together_is_refused(control_pl
         tree = await project(conn, definition.SCHEMA)
     tree["agents/sales_desk.yaml"]["layout"][3]["parameters"]["result"] = "profit"
     definition._serve_roles(monkeypatch)
-    right = agents_admin.agent_change_right(_request("sales_steward"))
+    right = agents_admin.agent_change_right(bound_rights(_request("sales_steward")))
     with pytest.raises(DeployError, match="names the result 'profit'"):
         await deploy_tree(control_plane.org(), "default", None, tree, ref="test", agent_right=right)
 

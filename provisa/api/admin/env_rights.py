@@ -1,0 +1,149 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: d2f7a4b8-3c61-4e95-8a07-6b1e9f5c2d34
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""What a request's caller holds in an environment it names (REQ-1539).
+
+What a person may do in an environment is decided by the roles assigned to them there: each
+environment holds its own role definitions and its own assignments. A request is SERVED by one
+environment and may CHANGE another -- a merge, a deploy, an approval name theirs in the path or on
+the request row -- so the rights the request carries, those of the environment serving it, are not
+the answer for the one it changes. :func:`rights_in` is.
+
+Rights still follow the roles a request acts as (REQ-2060): what is held in another environment is
+those of them the person is assigned there, as that environment defines them. Owning the
+environment confers what it does inside it (REQ-1528), and owning the serving one confers nothing
+elsewhere.
+
+The definitions and the assignments are read from the environment's schema in the org's model
+store, not from its runtime: changing an environment builds no runtime for it, and one whose model
+does not build can still be deployed to.
+"""
+
+# Requirements: REQ-1528, REQ-1530, REQ-1539, REQ-2060
+
+from __future__ import annotations
+
+import copy
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from provisa.core.environments import PROD
+from provisa.core.request_context import active_env
+
+if TYPE_CHECKING:
+    from fastapi import Request
+
+    from provisa.core.database import Connection, Database
+
+
+@dataclass(frozen=True)
+class EnvRights:
+    """The caller as one environment knows them: ``identity``, acting as the roles held there, and
+    ``roles``, that environment's definitions. Given to the capability checks
+    (``provisa.api.admin.capabilities``) as their identity and their state."""
+
+    identity: Any
+    roles: dict[str, dict]
+
+
+@dataclass(frozen=True)
+class _EnvironmentStore:
+    """One environment's schema on its org's model store."""
+
+    db: "Database"
+    schema: str
+
+    @asynccontextmanager
+    async def acquire(self) -> "AsyncIterator[Connection]":
+        async with self.db.acquire() as conn, conn.transaction(), conn.in_schema(self.schema):
+            yield conn
+
+
+def served_by_prod(env: str) -> bool:
+    """Whether ``env`` is prod and prod serves the request: its roles and assignments are then the
+    ones the request was signed in with. A request another environment serves may have been signed
+    in with that one's definitions, or with prod's assignments, so no other case is the same."""
+    return env == PROD and active_env() == PROD
+
+
+def bound_rights(request: "Request") -> EnvRights:
+    """What the request itself carries: its caller's rights in the environment serving it."""
+    from provisa.api.app import state
+
+    return EnvRights(getattr(request.state, "identity", None), state.roles)
+
+
+async def rights_in(request: "Request", org_id: str, env: str) -> EnvRights:
+    """What the caller holds in environment ``env`` of ``org_id``, which must exist and be the org
+    the request is bound to."""
+    identity = getattr(request.state, "identity", None)
+    if identity is None or identity.user_id == "anonymous":
+        # With no sign-in there is no one to ask about: every capability gate admits the
+        # request without reading a role.
+        return EnvRights(identity, {})
+    if served_by_prod(env):
+        return bound_rights(request)
+    from provisa.api.admin.orgs_router import _org_model_db
+    from provisa.api.app import state
+    from provisa.api.env_routing import bind_owner_capabilities
+    from provisa.auth.middleware import _assignments_to_claims
+    from provisa.auth.held_assignments import (
+        CLAIMS,
+        is_bootstrap_claimant,
+        read_held,
+        root_org_id,
+        settle,
+    )
+    from provisa.core.environments import org_schema
+    from provisa.security.rights import acting_claims, role_ids_from_claims
+
+    store = _EnvironmentStore(await _org_model_db(org_id), org_schema(org_id, env))
+    async with store.acquire() as conn:
+        roles = await _definitions(conn)
+    auth = state.auth_config or {}
+    # Read and settled as a sign-in's are (provisa.auth.held_assignments), by this environment's
+    # definitions.
+    assigned = await settle(
+        await read_held(
+            store,
+            identity,
+            auth.get("assignments_source", CLAIMS),
+            auth.get("default_assignments") or [],
+        ),
+        identity=identity,
+        claimant=await is_bootstrap_claimant(state, identity.user_id),
+        org_id=org_id,
+        root_org_id=root_org_id(state) if state.multitenancy else None,
+        tenant_roles=roles,
+        roles_now=lambda: roles,
+    )
+    acting = role_ids_from_claims(acting_claims(identity))
+    there = copy.copy(identity)
+    there.roles = _assignments_to_claims(assigned)
+    there.acting_roles = _assignments_to_claims([a for a in assigned if a.role_id in acting])
+    # REQ-1528: what owning this environment confers, in place of what owning the serving one did.
+    await bind_owner_capabilities(state.admin_db, org_id, env, there)
+    return EnvRights(there, roles)
+
+
+async def _definitions(conn: "Connection") -> dict[str, dict]:
+    """The environment's roles as its runtime would hold them: each with what it inherits, and its
+    domains down the domain tree."""
+    from provisa.core.repositories import domain as domain_repo
+    from provisa.core.repositories import role as role_repo
+    from provisa.security import domain_tree
+    from provisa.security.inheritance import flatten_role_dicts
+    from provisa.security.row_filters import with_owner_grant
+
+    parents = domain_tree.parent_map(await domain_repo.list_all(conn))
+    rows = with_owner_grant(await role_repo.list_all(conn))
+    return {r["id"]: r for r in flatten_role_dicts(domain_tree.flatten_role_domains(rows, parents))}

@@ -697,6 +697,7 @@ _GATES: dict[tuple[str, str], Callable[..., Any]] = {
     (_CAPABILITIES, "require_capability_request"): _needs("ApiError"),
     (_CAPABILITIES, "has_capability"): _holds,
     (_CAPABILITIES, "has_capability_request"): _holds,
+    ("provisa.api.admin.environments_router", "_assigned_in"): _held,
     (_CAPABILITIES, "right_domain_refusal"): _domain_refusal,
     (_CAPABILITIES, "right_reach"): _reach,
     ("provisa.api.admin._platform_guard", "platform_rights"): lambda reader, *_a, **_k: (

@@ -191,12 +191,12 @@ class TestGuard:
         monkeypatch.setattr(er, "_org_ready_on_this_node", _noop)
 
     async def test_a_holder_of_environment_management_in_the_org_passes(self, wired):
-        assert await er._guard(_request(["developer"], active_org="acme"), "acme") == "u1"
+        assert await er._guard(_request(["developer"], active_org="acme"), "acme", er.PROD) == "u1"
         assert wired == [True]  # membership still checked, on top of the right
 
     async def test_a_platform_admin_is_refused_by_the_rights_name(self, wired):
         with pytest.raises(ApiError) as exc:
-            await er._guard(_request(["platform_admin"], active_org="root"), "acme")
+            await er._guard(_request(["platform_admin"], active_org="root"), "acme", er.PROD)
         assert exc.value.status_code == 403
         assert exc.value.code == "environments.capability_required"
         assert repr(MANAGE) in exc.value.detail
@@ -204,17 +204,17 @@ class TestGuard:
 
     async def test_user_management_does_not_stand_in_for_it(self, wired):
         with pytest.raises(ApiError) as exc:
-            await er._guard(_request(["user_admin"], active_org="acme"), "acme")
+            await er._guard(_request(["user_admin"], active_org="acme"), "acme", er.PROD)
         assert exc.value.status_code == 403
         assert exc.value.code == "environments.capability_required"
         assert repr(MANAGE) in exc.value.detail
 
     async def test_the_right_is_confined_to_the_org_being_acted_in(self, wired):
         with pytest.raises(ApiError) as exc:
-            await er._guard(_request(["developer"], active_org="beta"), "acme")
+            await er._guard(_request(["developer"], active_org="beta"), "acme", er.PROD)
         assert exc.value.status_code == 403
         assert exc.value.code == "environments.capability_required_in_org"
         assert MANAGE in exc.value.detail
 
     async def test_dev_no_auth_is_exempt(self, wired):
-        assert await er._guard(_request(None), "acme") is None
+        assert await er._guard(_request(None), "acme", er.PROD) is None

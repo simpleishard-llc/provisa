@@ -82,6 +82,7 @@ from provisa.api.admin.capabilities import (
     right_domain_refusal,
     right_reach,
 )
+from provisa.api.admin.env_rights import EnvRights
 from provisa.api.errors import ApiError
 from provisa.core.model_uri import agent_uri
 from provisa.security.rights import Capability
@@ -342,15 +343,13 @@ async def require_agents_importable(
         require_right_in_domains_request(request, AGENT_RW, touched)
 
 
-def agent_change_right(request: Request) -> "AgentChangeRight":
-    """What a load into an environment asks of ``request``'s caller for each agent it creates,
-    changes or removes: ``agent_rw`` in the agent's domain, as saving it does. Refused naming it."""
-    from provisa.api.app import state
-
-    identity = getattr(request.state, "identity", None)
+def agent_change_right(held: EnvRights) -> "AgentChangeRight":
+    """What a load into an environment asks of its caller for each agent it creates, changes or
+    removes: ``agent_rw`` in the agent's domain, as saving it does. ``held`` is what the caller
+    holds in the environment the load changes. Refused naming the agent."""
 
     def _ask(name: str, domains: frozenset[str]) -> None:
-        refusal = right_domain_refusal(identity, state, AGENT_RW, domains)
+        refusal = right_domain_refusal(held.identity, held, AGENT_RW, domains)
         if refusal is not None:
             raise ApiError(
                 403,

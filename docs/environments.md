@@ -190,6 +190,8 @@ Four rights govern the environments themselves.
 | `environment_management` | Org admin | Creating, deleting and protecting any environment |
 | `environment_data` | Org admin | An environment's data choices, such as its data mode and source bindings |
 
+A change to an environment asks the roles assigned to you in the environment it changes, whichever environment serves your request. Deploying to `prod`, undoing a change there or approving a merge into it takes `environment_management` in `prod`, even when you work from `dev`. A merge that applies at once needs that right in its target, or ownership of the target. A merge that waits for approval needs no right in its target. Creating an environment, and the repository integration, ask your roles in `prod`.
+
 `prod` needs no right. It serves every request that names no environment, and refusing it would refuse every request.
 
 The check happens where the environment is selected, before any route is reached. Because the environment is bound in the middleware, one check covers HTTP, GraphQL, SQL and the wire protocols at once. A sign-in that holds no role in the environment it names is refused there, so the environments you can switch into are the ones you are assigned in.

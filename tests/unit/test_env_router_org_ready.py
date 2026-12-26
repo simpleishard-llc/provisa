@@ -46,7 +46,7 @@ def client(monkeypatch):
         org_files.folder(org_id).mkdir(parents=True, exist_ok=True)
         readied.append(org_id)
 
-    async def _member_rights(request, org_id, *rights):
+    async def _member_rights(request, org_id, *rights, env=None):
         if org_id == "refused_org":
             raise ApiError(403, "environments.capability_required", "no", org=org_id)
         return "uid-member"

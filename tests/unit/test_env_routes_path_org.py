@@ -29,7 +29,7 @@ from fastapi.testclient import TestClient
 
 from provisa.api.admin import environments_router as er
 from provisa.api.errors import ApiError
-from provisa.core.schema_admin import user_org_memberships
+from provisa.core.schema_admin import env_merge_requests, user_org_memberships
 
 ORG_A = "org_a"  # where the caller's role carries the environment rights
 ORG_B = "org_b"  # the organization the path names
@@ -97,6 +97,10 @@ class _Conn:
     async def execute_core(self, stmt):
         self.pool.statements.append(stmt)
         tables = {t.name for t in stmt.get_final_froms()}
+        if tables == {env_merge_requests.name} and self.pool.member and self.pool.bound():
+            # The environment a merge request changes is the one asked, so a member's request
+            # bound to the org reads the row; the org holds none here.
+            return SimpleNamespace(fetchone=lambda: None)
         assert tables == {user_org_memberships.name}, f"a refused caller read {tables}"
         column = stmt.selected_columns[0].name
         if not self.pool.member:
@@ -115,6 +119,7 @@ class _Conn:
 class _Pool:
     def __init__(self):
         self.member = True
+        self.bound = lambda: False
         self.statements: list = []
 
     def acquire(self):
@@ -126,6 +131,7 @@ def served(monkeypatch):
     """The router behind a caller the test sets, with every step past a guard recorded."""
     caller = SimpleNamespace(active_org=None, owns=False)
     pool = _Pool()
+    pool.bound = lambda: caller.active_org == ORG_B
     built: list[str] = []
 
     async def _ready(org_id):

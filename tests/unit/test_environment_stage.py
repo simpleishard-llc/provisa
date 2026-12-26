@@ -141,7 +141,7 @@ async def test_a_stage_change_is_audited_with_the_old_and_new_stage(monkeypatch)
         guarded.append(f"owned:{name}")
         return "u1"
 
-    async def guard(_request, _org):
+    async def guard(_request, _org, _env):
         guarded.append("manage")
         return "u1"
 

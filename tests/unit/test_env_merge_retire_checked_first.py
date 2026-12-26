@@ -95,6 +95,7 @@ def wired(monkeypatch):
     from provisa.api.admin import orgs_router
 
     monkeypatch.setattr(er, "_guard", _passes)
+    monkeypatch.setattr(er, "_guard_decision", _passes)
     monkeypatch.setattr(er, "_guard_within", _passes)
     monkeypatch.setattr(er, "_confined", _confined)
     monkeypatch.setattr(er, "_known", _known)

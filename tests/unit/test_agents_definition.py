@@ -36,6 +36,7 @@ from sqlalchemy import delete, insert, select
 
 import provisa.api.app as appmod
 from provisa.api.admin import agents_admin, environments_router, schema_mutation
+from provisa.api.admin.env_rights import bound_rights
 from provisa.api.admin.schema_query import Query
 from provisa.api.admin.types import TagAssignmentInput
 from provisa.api.demo_sandbox import visitor_user_id
@@ -520,7 +521,7 @@ async def test_a_promoted_agent_is_the_same_in_the_target_and_undone_with_it(
         promoted = await project(conn, SCHEMA)
     target = control_plane.org()
     _serve_roles(monkeypatch)
-    right = agents_admin.agent_change_right(_request("sales_steward"))
+    right = agents_admin.agent_change_right(bound_rights(_request("sales_steward")))
     for tree, agent, tagged in (
         (before, None, []),
         (promoted, held, ["agent:sales_desk"]),
@@ -575,7 +576,11 @@ async def test_a_load_that_changes_one_asks_agent_rw_in_its_domain(control_plane
     assert held[path]["instructions"] == desk["instructions"]
 
     async def _deploy(tree: dict, role_id: str | None) -> None:
-        right = None if role_id is None else agents_admin.agent_change_right(_request(role_id))
+        right = (
+            None
+            if role_id is None
+            else agents_admin.agent_change_right(bound_rights(_request(role_id)))
+        )
         await deploy_tree(
             store, "default", None, copy.deepcopy(tree), ref="test", agent_right=right
         )
@@ -610,7 +615,7 @@ async def test_a_merge_that_changes_one_asks_agent_rw_in_its_domain(envs, monkey
     await _load_model(dev, monkeypatch)
 
     async def _merge(role_id: str, source: str | None, target: str | None) -> None:
-        right = agents_admin.agent_change_right(_request(role_id))
+        right = agents_admin.agent_change_right(bound_rights(_request(role_id)))
         await merge_model(prod, "default", source, target, removals=True, agent_right=right)
 
     # Into prod it creates the agent; from prod, emptied again, it removes dev's.
@@ -653,7 +658,7 @@ async def test_approving_a_merge_that_changes_one_asks_the_approver(
             asked["id"],
             approve=True,
             decided_by="reviewer",
-            agent_right=agents_admin.agent_change_right(_request(role_id)),
+            agent_right=agents_admin.agent_change_right(bound_rights(_request(role_id))),
         )
 
     with pytest.raises(ApiError) as refused:
@@ -694,6 +699,8 @@ async def test_every_door_of_a_load_hands_over_its_callers_right(monkeypatch, do
 
     for name, value in (
         ("_guard", "u1"),
+        ("_guard_decision", "u1"),
+        ("get_env", None),
         ("_guard_within", "u1"),
         ("_confined", None),
         ("_known", row),
