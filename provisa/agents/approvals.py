@@ -69,7 +69,9 @@ class Action:
     command: str | None = None
     arguments: Mapping[str, Any] | None = None
     sql: str | None = None
-    #: The query that reads the rows an update or a delete touches, as they are before it.
+    #: The query that reads the rows that exist which the statement touches, as they are before
+    #: it. Provisa derives it from the statement (``standing_approval.touched_read``); an agent
+    #: never gives it.
     reads: str | None = None
 
     @classmethod
@@ -82,10 +84,9 @@ class Action:
         if (command is None) == (sql is None):
             raise ValueError("name one thing to do: a command with its arguments, or sql")
         if sql is not None:
-            reads = given.get("reads")
-            if not isinstance(sql, str) or not (reads is None or isinstance(reads, str)):
-                raise ValueError("sql and reads are each the text of one statement")
-            return cls(sql=sql, reads=reads)
+            if not isinstance(sql, str):
+                raise ValueError("sql is the text of one statement")
+            return cls(sql=sql)
         arguments = given.get("arguments")
         if not isinstance(command, str) or not isinstance(arguments, Mapping):
             raise ValueError("a command is given by its name, with its arguments as an object")
@@ -202,12 +203,9 @@ _ACTION: dict[str, Any] = {
     },
     "sql": {
         "type": "string",
-        "description": "One statement that changes data, where no command is made for the act.",
-    },
-    "reads": {
-        "type": "string",
-        "description": "With an update, a delete or a merge: the SELECT of the rows it touches. "
-        "It runs first, and its rows are kept as their earlier values.",
+        "description": "One statement that changes data, where no command is made for the act: "
+        "an INSERT, or an UPDATE or a DELETE of one table with a WHERE. Provisa reads the rows it "
+        "touches first, from its table and WHERE, and keeps their earlier values.",
     },
 }
 
@@ -366,18 +364,21 @@ async def keep(
     return kept
 
 
+async def read_before(conn: "Connection", action_id: str, earlier: dict[str, Any]) -> None:
+    """Keep the rows the action ``action_id`` touches as they were, before it runs."""
+    await conn.execute_core(
+        update(agent_own_actions).where(agent_own_actions.c.id == action_id).values(earlier=earlier)
+    )
+
+
 async def ended(
-    conn: "Connection",
-    action_id: str,
-    outcome: str,
-    *,
-    error: str | None = None,
-    earlier: dict[str, Any] | None = None,
+    conn: "Connection", action_id: str, outcome: str, *, error: str | None = None
 ) -> None:
+    """Keep how the action ``action_id`` ended; the earlier values read before it stay."""
     await conn.execute_core(
         update(agent_own_actions)
         .where(agent_own_actions.c.id == action_id)
-        .values(outcome=outcome, error=error, earlier=earlier)
+        .values(outcome=outcome, error=error)
     )
 
 

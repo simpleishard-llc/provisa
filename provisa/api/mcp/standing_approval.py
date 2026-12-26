@@ -72,13 +72,102 @@ async def standing_of(state: Any, agent: str, person: str, role: str) -> Standin
 # -- one change ------------------------------------------------------------------------------------
 
 
+class RowsNotKept(ValueError):
+    """A write whose touched rows cannot all be read and kept first: it does not run."""
+
+
+#: The parts of a statement that leave which existing rows it touches to its target and its WHERE.
+#: A write with any other part (a join, a limit, an order) is refused: its rows are not derived.
+_UPDATE_PARTS = frozenset({"this", "expressions", "where", "with_", "returning"})
+_DELETE_PARTS = frozenset({"this", "where", "with_", "returning"})
+_INSERT_PARTS = frozenset(
+    {"this", "expression", "returning", "with_", "conflict", "overwrite", "where", "alternative"}
+)
+
+
+def _parts(node: Any) -> set[str]:
+    return {k for k, v in node.args.items() if v not in (None, False, [])}
+
+
+def _refused(statement: str, why: str) -> RowsNotKept:
+    return RowsNotKept(
+        f"this statement {why}, so the rows it touches cannot be read first and kept: it does not "
+        f"run. Give it as an UPDATE or a DELETE of one table with a WHERE, or as a plain INSERT "
+        f"({statement})"
+    )
+
+
+def touched_read(statement: Any) -> str | None:
+    """The SELECT of the rows that exist which ``statement`` (one parsed, quoted statement)
+    touches: built from the statement itself, its target table and its WHERE, never given by the
+    agent. None when it touches no row that exists. :class:`RowsNotKept` when they cannot be told
+    from it."""
+    from sqlglot import exp
+
+    writes = (exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.TruncateTable)
+    shown = statement.sql(dialect="postgres")[:200]
+    if any(node is not statement for node in statement.find_all(*writes)):
+        raise _refused(shown, "holds a write inside another statement")
+    target: Any = None
+    where: Any = None
+    if isinstance(statement, exp.Merge):
+        raise _refused(shown, "is a MERGE")
+    if isinstance(statement, exp.Update):
+        if extra := _parts(statement) - _UPDATE_PARTS:
+            raise _refused(shown, f"has {', '.join(sorted(extra))}")
+        target, where = statement.this, statement.args.get("where")
+    elif isinstance(statement, exp.Delete):
+        if extra := _parts(statement) - _DELETE_PARTS:
+            raise _refused(shown, f"has {', '.join(sorted(extra))}")
+        target, where = statement.this, statement.args.get("where")
+    elif isinstance(statement, exp.TruncateTable):
+        tables = statement.expressions
+        if _parts(statement) != {"expressions"} or len(tables) != 1:
+            raise _refused(shown, "empties more than one table, or more than the table")
+        target = tables[0]
+    elif isinstance(statement, exp.Insert):
+        if extra := _parts(statement) - _INSERT_PARTS:
+            raise _refused(shown, f"has {', '.join(sorted(extra))}")
+        conflict = statement.args.get("conflict")
+        if conflict is not None:
+            action = conflict.args.get("action")
+            nothing = action is not None and action.name.upper() == "DO NOTHING"
+            if conflict.args.get("expressions") or conflict.args.get("duplicate") or not nothing:
+                raise _refused(shown, "updates the rows it conflicts with")
+        if str(statement.args.get("alternative") or "").upper() == "REPLACE":
+            raise _refused(shown, "replaces the rows it conflicts with")
+        into = statement.this
+        into = into.this if isinstance(into, exp.Schema) else into
+        if statement.args.get("overwrite"):
+            # REQ-2471 (F5): INSERT OVERWRITE replaces every row of its table on the engines that
+            # take it (Spark, Databricks, Hive, Snowflake: replica_target_warehouse swaps a
+            # replica with it), so it is read as an UPDATE of all of them.
+            target = into
+        elif statement.args.get("where") is not None:
+            # INSERT ... REPLACE WHERE: the rows that hold the condition are replaced.
+            target = into
+            where = exp.Where(this=statement.args["where"].copy())
+        else:
+            return None
+    else:
+        return None
+    if not isinstance(target, exp.Table):
+        raise _refused(shown, "does not name one table it changes")
+    read = exp.Select(expressions=[exp.Star()]).from_(target.copy())
+    if where is not None:
+        read.set("where", where.copy())
+    if statement.args.get("with_") is not None:
+        read.set("with_", statement.args["with_"].copy())
+    return read.sql(dialect="postgres", identify=True, normalize_functions=False)
+
+
 def _checked(state: Any, role: str, action: Action) -> Action:
-    """``action`` ready to run. ValueError where it is no one statement, or touches rows that exist
-    and does not say which."""
+    """``action`` ready to run: its statement quoted, and the read of the rows that exist which
+    it touches derived from it (:func:`touched_read`). ValueError where it is no one statement,
+    or its touched rows cannot be told."""
     if action.sql is None:
         return action
     import sqlglot
-    from sqlglot import exp
 
     from provisa.api.mcp.sql_quoting import quote_identifiers
     from provisa.api.mcp.statement_changes import refuse_change
@@ -89,27 +178,36 @@ def _checked(state: Any, role: str, action: Action) -> Action:
     statements = [s for s in sqlglot.parse(sql, read="postgres") if s is not None]
     if len(statements) != 1:
         raise ValueError(f"sql holds {len(statements)} statements: give one")
-    touches = statements[0].find(
-        exp.Update, exp.Delete, exp.Merge, exp.OnConflict, exp.TruncateTable
-    )
-    if action.reads is None:
-        if touches is not None:
-            raise ValueError(
-                "this statement changes or removes rows that exist: give in reads the SELECT of "
-                "those rows, and compare what it returns with the approval first"
-            )
-        return replace(action, sql=sql)
-    reads, error = quote_identifiers(action.reads)
-    if error is not None:
-        raise ValueError(f"reads could not be read: {error}")
-    refuse_change(state, role, "sql", reads)
+    reads = touched_read(statements[0])
+    if reads is not None:
+        # Its WHERE may call what changes data: the read is held to reading, as any is.
+        refuse_change(state, role, "sql", reads)
     return replace(action, sql=sql, reads=reads)
 
 
-async def _run(state: Any, role: str, action: Action, request: Any) -> tuple[dict, dict | None]:
-    """Make the change ``action``: what it answers, and the rows it touches as they were before it,
-    as far as ``role`` may see them."""
+async def _earlier(state: Any, role: str, action: Action) -> dict | None:
+    """The rows that exist which ``action`` touches, as they are before it, as far as ``role`` may
+    see them: every one of them, or :class:`RowsNotKept` and nothing runs."""
     from provisa.api.json_response import dumps_plain
+    from provisa.api.mcp import tools as mcp_tools
+
+    if action.reads is None:
+        return None
+    read = await mcp_tools.run_sql(state, role, action.reads)
+    if (
+        read.get("redirect") is not None
+        or read["truncated"]
+        or len(read["rows"]) != read["total_rows"]
+    ):
+        raise RowsNotKept(
+            f"the write touches {read['total_rows']} rows, more than one read of them keeps: it "
+            "does not run. Make the change in parts that each touch fewer rows"
+        )
+    return json.loads(dumps_plain({"rows": read["rows"], "total_rows": read["total_rows"]}))
+
+
+async def _run(state: Any, role: str, action: Action, request: Any) -> dict:
+    """Make the change ``action``: what it answers."""
     from provisa.api.mcp import tools as mcp_tools
 
     if action.command is not None:
@@ -117,31 +215,33 @@ async def _run(state: Any, role: str, action: Action, request: Any) -> tuple[dic
 
         assert action.arguments is not None  # Action.of
         arguments = dict(action.arguments)
-        return await run_command(state, role, action.command, arguments, request=request), None
-    earlier = None
-    if action.reads is not None:
-        read = await mcp_tools.run_sql(state, role, action.reads)
-        earlier = json.loads(dumps_plain({"rows": read["rows"], "total_rows": read["total_rows"]}))
+        return await run_command(state, role, action.command, arguments, request=request)
     assert action.sql is not None  # Action.of
-    return await mcp_tools.run_sql(state, role, action.sql), earlier
+    return await mcp_tools.run_sql(state, role, action.sql)
 
 
 async def _made(
     state: Any, role: str, action: Action, kept: str, *, agent: str, person: str, request: Any
 ) -> dict:
-    """Run ``action``, whose row is ``kept``, and keep how it ended."""
+    """Run ``action``, whose row is ``kept``, and keep how it ended. The rows it touches are read
+    and kept on its row before it runs, so a write that fails after it took effect keeps them."""
     from provisa.api.mcp.chat import tool_error
     from provisa.audit.context import audit_identity_scope
 
+    earlier = None
     try:
         with audit_identity_scope(person, source_of(agent)):
-            answer, earlier = await _run(state, role, action, request)
+            earlier = await _earlier(state, role, action)
+            if earlier is not None:
+                async with state.model_db.acquire() as conn:
+                    await approvals.read_before(conn, kept, earlier)
+            answer = await _run(state, role, action, request)
     except Exception as exc:
         async with state.model_db.acquire() as conn:
             await approvals.ended(conn, kept, approvals.FAILED, error=tool_error(exc))
         raise
     async with state.model_db.acquire() as conn:
-        await approvals.ended(conn, kept, approvals.SUCCEEDED, earlier=earlier)
+        await approvals.ended(conn, kept, approvals.SUCCEEDED)
     return answer if earlier is None else {**answer, "earlier": earlier}
 
 
@@ -170,8 +270,18 @@ async def act(
     action = _checked(state, role, action)
     async with state.model_db.acquire() as conn:
         now = await approvals.given(conn, agent.name, approval.person)
-        if now is None or (now.text, now.roles) != (approval.text, approval.roles):
-            raise NoApproval("the person has withdrawn or changed the approval: do no more by it")
+    if now is None or (now.text, now.roles) != (approval.text, approval.roles):
+        raise NoApproval("the person has withdrawn or changed the approval: do no more by it")
+    if not standing.attended:
+        # Nobody is there to sign in again: the roles the run acts in are read again before each
+        # action, so one taken from the person mid-run stops what follows.
+        org_id = request.state.active_org_id
+        _, held = await _identity_of(state, org_id, now)
+        if held != role:
+            raise NoApproval(
+                f"{approval.person!r} no longer acts as {role!r}: {agent.name} does no more for them"
+            )
+    async with state.model_db.acquire() as conn:
         kept = await approvals.keep(
             conn,
             agent.name,
@@ -223,11 +333,13 @@ async def answer(
     answers it."""
     from provisa.security.selected_domains import within
 
-    action = Action(
-        command=question["command"],
-        arguments=question["arguments"],
-        sql=question["statement"],
-        reads=question["reads"],
+    # The read of the rows it touches is derived again from the statement, never the kept one.
+    action = _checked(
+        state,
+        role,
+        Action(
+            command=question["command"], arguments=question["arguments"], sql=question["statement"]
+        ),
     )
     with within(scope):
         return await _made(

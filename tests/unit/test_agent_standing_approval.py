@@ -450,11 +450,11 @@ def _close(**over: Any) -> tuple[str, dict]:
 
 async def test_the_rows_an_update_touches_are_read_first_and_kept(desk, model):  # noqa: F811
     await desk.approve("Close orders in sales.orders that shipped.")
-    reads = "SELECT id, status FROM sales.orders WHERE id = 7"
-    model.script([_close(reads=reads)], "Closed 1.")
+    model.script([_close()], "Closed 1.")
     await desk.say()
     first, second = desk.ran
-    assert first.sql.startswith("SELECT") and second.sql.startswith("UPDATE")
+    assert first.sql == 'SELECT * FROM "sales"."orders" WHERE "id" = 7'
+    assert second.sql.startswith("UPDATE")
     [did] = await desk.kept()
     assert (did["outcome"], did["earlier"]) == ("succeeded", {"rows": ROWS, "total_rows": 1})
 
@@ -462,8 +462,11 @@ async def test_the_rows_an_update_touches_are_read_first_and_kept(desk, model): 
 @pytest.mark.parametrize(
     ("over", "why"),
     [
-        ({}, "give in reads the SELECT"),
-        ({"reads": "DELETE FROM sales.orders"}, "changes data"),
+        ({"sql": "UPDATE sales.orders SET status = 'x' FROM sales.x"}, "has from_"),
+        (
+            {"sql": "UPDATE sales.orders SET status = 'x' WHERE reorder('ink', 1) IS NULL"},
+            "reorder",
+        ),
         ({"sql": "DELETE FROM sales.orders; DELETE FROM sales.stock"}, "holds 2 statements"),
         ({"command": "reorder", "arguments": {}}, "name one thing to do"),
     ],

@@ -1,0 +1,251 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 5e81c2d4-7a93-4b06-9f2e-c13d84a6b0f7
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""What an agent acting under a person's approval may change, and what is kept of it (REQ-2471).
+
+The read of the rows a write touches is Provisa's, built from the write itself; every one of them
+is kept before the write runs, or the write does not run; an unattended run's roles are read again
+before each action; a trigger acts only for the person who saved it.
+"""
+
+# Requirements: REQ-2471
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+import sqlglot
+from sqlalchemy import delete, update
+
+from provisa.agents import approvals
+from provisa.api.data import action_exec
+from provisa.api.mcp import standing_approval
+from provisa.api.mcp import tools as mcp_tools
+from provisa.core.schema_org import agent_own_actions, user_role_assignments
+from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
+from tests.unit.test_agent_standing_approval import ROWS, _act, desk  # noqa: F401
+from tests.unit.test_agents_chat_page import model  # noqa: F401
+from tests.unit.test_agents_entitlement_kind import org  # noqa: F401
+from tests.unit.test_entitlements_api import api  # noqa: F401
+from tests.unit.test_mcp_chat import _a_configured_vendor_key  # noqa: F401  (autouse)
+
+COVERS = "Close orders in sales.orders that shipped."
+
+
+def _write(sql: str, **over: Any) -> tuple[str, dict]:
+    return approvals.ACT, {"covered_by": "Close orders that shipped", "sql": sql, **over}
+
+
+def _read_of(sql: str) -> str | None:
+    return standing_approval.touched_read(sqlglot.parse_one(sql, read="postgres"))
+
+
+# -- the read is built from the write ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql", "read"),
+    [
+        ("UPDATE t SET a = 1 WHERE id = 7", "SELECT * FROM t WHERE id = 7"),
+        ("UPDATE s.t AS o SET a = 1 WHERE o.id = 7", "SELECT * FROM s.t AS o WHERE o.id = 7"),
+        ("UPDATE t SET a = 1", "SELECT * FROM t"),
+        ("DELETE FROM t WHERE a > 2 RETURNING *", "SELECT * FROM t WHERE a > 2"),
+        ("DELETE FROM t", "SELECT * FROM t"),
+        (
+            "WITH k AS (SELECT 7 AS id) DELETE FROM t WHERE id IN (SELECT id FROM k)",
+            "WITH k AS (SELECT 7 AS id) SELECT * FROM t WHERE id IN (SELECT id FROM k)",
+        ),
+        ("TRUNCATE t", "SELECT * FROM t"),
+        ("TRUNCATE TABLE s.t", "SELECT * FROM s.t"),
+        # F5: INSERT OVERWRITE replaces every row of its table, as an UPDATE of all of them.
+        ("INSERT OVERWRITE TABLE t SELECT * FROM u", "SELECT * FROM t"),
+        ("INSERT INTO t REPLACE WHERE a > 1 SELECT * FROM u", "SELECT * FROM t WHERE a > 1"),
+        ("INSERT INTO t (id) VALUES (1)", None),
+        ("INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO NOTHING", None),
+        ("INSERT INTO t SELECT * FROM u", None),
+        ("SELECT 1", None),
+    ],
+)
+def test_the_read_is_the_writes_own_table_and_where(sql, read):
+    expected = (
+        None
+        if read is None
+        else sqlglot.parse_one(read, read="postgres").sql("postgres", identify=True)
+    )
+    got = _read_of(sql)
+    assert (
+        None
+        if got is None
+        else sqlglot.parse_one(got, read="postgres").sql("postgres", identify=True)
+    ) == (expected)
+
+
+@pytest.mark.parametrize(
+    ("sql", "why"),
+    [
+        ("MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN DELETE", "is a MERGE"),
+        ("UPDATE t SET a = 1 FROM u WHERE t.id = u.id", "has from_"),
+        ("DELETE FROM t USING u WHERE t.id = u.id", "has using"),
+        ("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", "inside another statement"),
+        ("INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1", "conflicts"),
+        ("INSERT OR REPLACE INTO t (id) VALUES (1)", "replaces the rows"),
+        ("TRUNCATE t, u", "more than one table"),
+        ("TRUNCATE t CASCADE", "more than the table"),
+    ],
+)
+def test_a_write_whose_rows_cannot_be_told_is_refused(sql, why):
+    with pytest.raises(standing_approval.RowsNotKept, match=why):
+        _read_of(sql)
+
+
+async def test_the_read_given_by_the_agent_is_never_the_one_run(desk, model):  # noqa: F811
+    """Review F2: an UPDATE with no WHERE and a `reads` of SELECT 1 kept SELECT 1's row."""
+    await desk.approve(COVERS)
+    model.script(
+        [_write("UPDATE sales.orders SET status = 'closed'", reads="SELECT 1 AS x")], "Closed."
+    )
+    await desk.say()
+    first, second = desk.ran
+    assert first.sql == 'SELECT * FROM "sales"."orders"'
+    assert second.sql == 'UPDATE "sales"."orders" SET "status" = \'closed\''
+    [did] = await desk.kept()
+    assert (did["outcome"], did["earlier"]) == ("succeeded", {"rows": ROWS, "total_rows": 1})
+    assert did["statement"] == second.sql
+
+
+async def test_the_read_has_the_writes_where(desk, model):  # noqa: F811
+    await desk.approve(COVERS)
+    model.script([_write("DELETE FROM sales.orders WHERE status = 'shipped'")], "Removed.")
+    await desk.say()
+    first, second = desk.ran
+    assert first.sql == 'SELECT * FROM "sales"."orders" WHERE "status" = \'shipped\''
+    assert second.sql.startswith('DELETE FROM "sales"."orders"')
+
+
+async def test_a_merge_does_not_run(desk, model):  # noqa: F811
+    await desk.approve(COVERS)
+    merge = "MERGE INTO sales.orders o USING sales.x s ON o.id = s.id WHEN MATCHED THEN DELETE"
+    model.script([_write(merge)], "I could not.")
+    await desk.say()
+    assert desk.ran == []
+    assert "is a MERGE" in json.dumps(model.calls()[1].messages, default=str)
+
+
+# -- every touched row is kept, or the write does not run --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        {"columns": ["id"], "rows": [{"id": 1}], "total_rows": 5000, "truncated": True},
+        {
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "total_rows": 5000,
+            "truncated": False,
+            "redirect": {"row_count": 5000},
+        },
+    ],
+    ids=["one capped page", "delivered to the results store"],
+)
+async def test_a_write_whose_rows_are_not_all_read_does_not_run(desk, model, monkeypatch, read):  # noqa: F811
+    """Review F3: only the first page was kept, and the write ran."""
+    calls: list[str] = []
+
+    async def run_sql(_state, role, sql, **_):
+        calls.append(sql)
+        return read
+
+    monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
+    await desk.approve(COVERS)
+    model.script(
+        [_write("UPDATE sales.orders SET status = 'closed' WHERE shipped")], "I could not."
+    )
+    await desk.say()
+    assert calls == ['SELECT * FROM "sales"."orders" WHERE "shipped"']
+    [did] = await desk.kept()
+    assert did["outcome"] == "failed" and "touches 5000 rows" in did["error"]
+    assert did["earlier"] is None
+
+
+async def test_the_rows_read_are_kept_when_the_write_then_fails(desk, model, monkeypatch):  # noqa: F811
+    async def run_sql(_state, role, sql, **_):
+        if sql.startswith("UPDATE"):
+            raise RuntimeError("the source dropped the connection")
+        return {"columns": ["id"], "rows": ROWS, "total_rows": 1, "truncated": False}
+
+    monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Failed.")
+    await desk.say()
+    [did] = await desk.kept()
+    assert did["outcome"] == "failed" and "dropped the connection" in did["error"]
+    assert did["earlier"] == {"rows": ROWS, "total_rows": 1}
+
+
+async def test_a_question_answered_reads_from_its_statement_not_its_kept_read(desk, model):  # noqa: F811
+    await desk.approve(COVERS)
+    ask = (
+        approvals.ASK,
+        {"question": "Close order 7?", "sql": "UPDATE sales.orders SET status = 'x' WHERE id = 7"},
+    )
+    model.script([ask], "Asked.")
+    await desk.fire()
+    [question] = [a for a in await desk.kept() if a["outcome"] == "waiting"]
+    async with desk.db.acquire() as conn:
+        await conn.execute_core(
+            update(agent_own_actions)
+            .where(agent_own_actions.c.id == question["id"])
+            .values(reads="SELECT 1 AS x")
+        )
+    answered = await desk.client.post(
+        f"/admin/agents/sales_desk/questions/{question['id']}", json={"run": True}
+    )
+    assert answered.status_code == 200, answered.text
+    first, second = desk.ran
+    assert first.sql == 'SELECT * FROM "sales"."orders" WHERE "id" = 7'
+    assert second.sql.startswith('UPDATE "sales"."orders"')
+
+
+# -- an unattended run's roles are read before each action ------------------------------------------
+
+
+async def test_a_role_taken_mid_run_stops_the_actions_after_it(desk, model, monkeypatch):  # noqa: F811
+    """Review F4: the roles were read once, when the run started."""
+    real = action_exec.invoke_tracked_function
+
+    async def invoked(name, args, state, role, **kw: Any):
+        out = await real(name, args, state, role, **kw)
+        async with desk.db.acquire() as conn:
+            await conn.execute_core(delete(user_role_assignments))
+        return out
+
+    monkeypatch.setattr(action_exec, "invoke_tracked_function", invoked)
+    await desk.approve()
+    model.script([_act(10), _act(20)], "Reordered once.")
+    record = await desk.fire()
+    assert record.outcome == "succeeded"
+    assert [r.args["cost"] for r in desk.ran] == [10]
+    actions = [a for a in await desk.kept() if a["command"] == "reorder"]
+    assert [a["arguments"]["cost"] for a in actions] == [10]
+
+
+def test_the_agent_is_offered_no_read_of_its_own():
+    [act] = [
+        t for t in approvals.tools(approvals.Standing(None, "t")) if t["name"] == approvals.ACT
+    ]
+    assert "reads" not in act["input_schema"]["properties"]
+    assert approvals.Action.of({"sql": "DELETE FROM t", "reads": "SELECT 1"}) == approvals.Action(
+        sql="DELETE FROM t"
+    )
+    assert standing_approval.RowsNotKept.__mro__[1] is ValueError
