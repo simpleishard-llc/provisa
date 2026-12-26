@@ -29,6 +29,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 
+from provisa.agents.as_command import command_of
 from provisa.api.data import action_exec, mutations
 from provisa.api.jsonapi import generator as jsonapi_generator
 from provisa.api.rest import generator as rest_generator
@@ -37,6 +38,7 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, build_table_path_map, generate_schema
+from provisa.core.models import Agent
 from tests.role_state import RoleState
 
 pytestmark = [pytest.mark.anyio]
@@ -58,6 +60,28 @@ _ADD_PET = {
     "arguments": [{"name": "name", "type": "String"}],
     "returns": "",
 }
+# REQ-2478: an agent, a command of the type beside function; its columns are the result asked for.
+_PET_DESK = command_of(
+    Agent.model_validate(
+        {
+            "name": "pet_desk",
+            "domain_id": "petstore",
+            "roles": ["analyst"],
+            "contract": {
+                "results": [
+                    {"name": "pets", "type": "rows"},
+                    {
+                        "name": "picture",
+                        "type": "image",
+                        "source": {
+                            "chart": {"result": "pets", "category": "name", "measure": "id"}
+                        },
+                    },
+                ]
+            },
+        }
+    ).model_dump()
+)
 _ROLES = {
     "analyst": {
         "id": "analyst",
@@ -111,7 +135,7 @@ def _si(role_id: str) -> SchemaInput:
         naming_rules=[],
         role=_ROLES[role_id],
         domains=_DOMAINS,
-        functions=[_FIND_PETS, _ADD_PET],
+        functions=[_FIND_PETS, _ADD_PET, _PET_DESK],
         webhooks=[],
     )
 
@@ -126,7 +150,7 @@ def api(monkeypatch):
         rls_contexts={role: RLSContext(rules={}) for role in built},
         table_path_maps={role: build_table_path_map(si) for role, si in built.items()},
         roles=_ROLES,
-        tracked_functions={"find_pets": _FIND_PETS, "add_pet": _ADD_PET},
+        tracked_functions={"find_pets": _FIND_PETS, "add_pet": _ADD_PET, "pet_desk": _PET_DESK},
         tracked_webhooks={},
         schema_build_cache={"domains": _DOMAINS},
     )
@@ -285,6 +309,32 @@ async def test_rows_are_json_whatever_image_the_accept_names(api):
         headers=_as("analyst", {"accept": "image/png"}),
     )
     assert resp.json() == {"data": _ROWS}
+
+
+async def test_an_agent_is_read_with_get_its_result_named_and_an_image_given_by_accept(api):
+    """REQ-2478: by the path a query-kind function takes, the field its schema holds."""
+    picture = base64.b64encode(b"\x89PNG").decode()
+    asked = {"question": "Which pets?", "result": "picture"}
+    api.answer[:] = [{"media_type": "image/png", "content": picture, "caption": "id by name"}]
+    for accept, answered in (("image/png", "image/png"), ("application/json", "application/json")):
+        resp = await api.client.get(
+            "/data/rest/petstore/commands/pet_desk",
+            params=asked,
+            headers=_as("analyst", {"accept": accept}),
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.headers["content-type"].startswith(answered)
+    assert resp.json()["data"][0]["caption"] == "id by name"
+    assert api.calls == [("pet_desk", asked, "analyst")] * 2
+    api.answer[:] = list(_ROWS)
+    resp = await api.client.get(
+        "/data/rest/petstore/commands/pet_desk",
+        params={"question": "Which pets?"},
+        headers=_as("analyst"),
+    )
+    assert resp.json() == {"data": _ROWS}
+    resp = await api.client.get("/data/rest/petstore/commands/pet_desk", headers=_as("outsider"))
+    assert resp.status_code == 404
 
 
 # --- JSON:API -----------------------------------------------------------------------------------

@@ -233,6 +233,7 @@ async def test_it_has_no_tool_that_asks_a_person(desk, model, data):
         await _call(desk)
     [first, *_] = model.calls()
     assert not chat_mod._CLIENT_TOOL_NAMES & {*first.tools}
+    assert "admin_request" not in first.tools  # no admin route is open to a called agent
     assert "CALLED AS A COMMAND" in first.system
 
 
@@ -635,7 +636,7 @@ async def test_sql_reads_the_hints_and_what_its_calls_took(desk, model, data, mo
     assert (agent["type"], agent["deterministic"], agent["uses_model"]) == ("agent", False, True)
     assert agent["usual_seconds"] is None
     assert after["sales_desk"]["usual_seconds"] > 0
-    assert after["sales_desk"]["usual_cost_usd"] is not None
+    assert after["sales_desk"]["usual_cost_usd"] > 0
     [told] = [r for r in commands_from_rows([function])]
     assert told["idempotent"] is True
     assert not {"deterministic", "reversible", "reaches_outside", "usual_seconds"} & set(told)
