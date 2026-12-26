@@ -1000,3 +1000,17 @@ class TestMetricConditionWhere:
     def test_metric_beside_count_adds_nothing(self):
         q = self._compile("count metrics { paid_total }")
         assert "'east'" not in q.sql.split("WHERE", 1)[1]
+
+    def test_metric_beside_nodes_adds_nothing(self):
+        schema, ctx = _build_schema_and_ctx(
+            tables=_FACT_TABLES,
+            relationships=[],
+            role_id="admin",
+            metrics=[*_METRICS, self._PAID],
+            column_types=_FACT_COL_TYPES,
+        )
+        doc = parse("{ orders_aggregate { aggregate { metrics { paid_total } } nodes { id } } }")
+        assert not validate(schema, doc)
+        q = compile_query(doc, ctx)[0]
+        # The nodes are a JSON_AGG of every row: the rows the condition leaves out are read.
+        assert "WHERE" not in q.sql

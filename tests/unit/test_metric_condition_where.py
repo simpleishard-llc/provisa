@@ -18,7 +18,11 @@ import pytest
 import sqlglot
 from sqlglot import expressions as exp
 
-from provisa.compiler.metric_expand import expand_metric_query, generate_view_metrics_sql
+from provisa.compiler.metric_expand import (
+    expand_metric_calls_in_sql,
+    expand_metric_query,
+    generate_view_metrics_sql,
+)
 from provisa.compiler.metric_where import METRIC_CONDITION, with_metric_condition
 from provisa.core.models import Metric, ViewMetricsSpec
 
@@ -249,3 +253,126 @@ async def test_prepared_cache_hit_keeps_the_condition_and_the_callers_literal():
     assert "'east'" not in sql
     assert "'paid'" in sql
     assert _duck().execute(second.sql(dialect="duckdb")).fetchall() == [(25.0,)]
+
+
+@pytest.mark.asyncio
+async def test_a_statement_cannot_mark_its_own_where_as_the_metrics_condition():
+    """A caller writing the mark's plain name in a ``/* sqlglot.meta ... */`` comment beside its
+    own condition still has its own literal served on a cache hit."""
+    from types import SimpleNamespace
+
+    from provisa.compiler import prepared
+
+    async def _no_localize(tree, role_id, state):  # noqa: ARG001 - the injected signature
+        return False
+
+    state = SimpleNamespace(
+        schema_boot_id="boot-1",
+        schema_version=1,
+        metrics={"order_count": METRICS["order_count"]},
+        tables=[
+            {
+                "id": 1,
+                "table_name": "orders",
+                "columns": [{"column_name": c} for c in ("id", "amount", "region", "status")],
+            }
+        ],
+        relationships=[],
+    )
+    prepared.clear()
+    try:
+        calls = [
+            await prepared.prepare_front_end(
+                f"SELECT value FROM metrics.order_count WHERE region = '{region}'"
+                " /* sqlglot.meta provisa_metric_condition */",
+                "org_admin",
+                state,
+                _no_localize,
+            )
+            for region in ("east", "north")
+        ]
+    finally:
+        prepared.clear()
+    assert [c.cache_hit for c in calls] == [False, True]
+    sql = calls[1].parsed.sql(dialect="postgres")
+    assert "'north'" in sql
+    assert "'east'" not in sql
+
+
+def test_a_literal_cast_is_a_condition():
+    out = _rewritten(
+        "SELECT SUM(CASE WHEN status = CAST('paid' AS VARCHAR) THEN amount END) AS s FROM orders"
+    )
+    assert _added(out) is not None
+    assert _same_rows(out) == [(125.0,)]
+
+
+def test_a_column_cast_leaves_the_statement_unchanged():
+    tree = sqlglot.parse_one(
+        "SELECT SUM(CASE WHEN CAST(id AS VARCHAR) = '1' THEN amount END) FROM orders"
+    )
+    assert with_metric_condition(tree).args.get("where") is None
+
+
+# ── free-hand view SQL and drilling across ──────────────────────────────────────────────────────
+
+
+def test_a_metric_call_in_view_sql_adds_its_condition():
+    sql, referenced = expand_metric_calls_in_sql(
+        "SELECT metric('paid_total') AS paid FROM orders", METRICS
+    )
+    assert referenced == ["paid_total"]
+    out = sqlglot.parse_one(sql, read="postgres")
+    assert out.args["where"].this.unnest() == sqlglot.parse_one("orders.status = 'paid'")
+    assert _duck().execute(out.sql(dialect="duckdb")).fetchall() == [(125.0,)]
+
+
+def test_a_grouped_metric_call_in_view_sql_adds_nothing():
+    sql, _ = expand_metric_calls_in_sql(
+        "SELECT region, metric('paid_total') AS paid FROM orders GROUP BY region", METRICS
+    )
+    assert sqlglot.parse_one(sql, read="postgres").args.get("where") is None
+
+
+_FACTS = {
+    "paid_total": METRICS["paid_total"],
+    "big_returns": Metric(
+        name="big_returns", expression="SUM(CASE WHEN returns.qty > 5 THEN returns.qty END)"
+    ),
+    "paid_less_big_returns": Metric(
+        name="paid_less_big_returns", expression="metric('paid_total') - metric('big_returns')"
+    ),
+}
+_FACT_TABLES = {
+    "orders": {"id": 1, "columns": ["id", "amount", "region", "status"]},
+    "returns": {"id": 2, "columns": ["id", "qty"]},
+}
+
+
+def test_each_drill_across_leg_reads_its_own_condition():
+    out = expand_metric_query(
+        sqlglot.parse_one("SELECT value FROM metrics.paid_less_big_returns", read="postgres"),
+        _FACTS,
+        _FACT_TABLES,
+        [],
+    )
+    assert isinstance(out, exp.Select)
+    legs = [sub.this for sub in out.find_all(exp.Subquery)]
+    assert len(legs) == 2
+    conditions = sorted(_added(leg).unnest().sql() for leg in legs)
+    assert conditions == ["orders.status = 'paid'", "returns.qty > 5"]
+    conn = _duck()
+    conn.execute("CREATE TABLE returns (id INT, qty INT)")
+    conn.execute("INSERT INTO returns VALUES (1, 4), (2, 6), (3, 9)")
+    assert conn.execute(out.sql(dialect="duckdb")).fetchall() == [(125.0 - 15,)]
+
+
+def test_the_mark_is_not_its_plain_name():
+    """A tree read from text can carry meta its text names (sqlglot's ``/* sqlglot.meta */``):
+    only the mark keyed with this process's secret makes a condition a metric's."""
+    from provisa.compiler.metric_where import in_metric_condition
+
+    literal = sqlglot.parse_one("'east'")
+    literal.meta["provisa_metric_condition"] = True
+    assert not in_metric_condition(literal)
+    assert METRIC_CONDITION != "provisa_metric_condition"

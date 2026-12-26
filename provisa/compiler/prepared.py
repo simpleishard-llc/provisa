@@ -63,7 +63,10 @@ WHAT IS ACTUALLY CACHED, and why each piece is safe:
     are the caller's WHERE/LIMIT/ORDER clauses (verified by reading `expand_metric_query`: it
     `.copy()`s `tree`'s `limit`/`order` nodes directly, and rebuilds WHERE from a `.copy()` of the
     caller's own condition tree with only column table-qualifiers stripped, never literals
-    touched). A later call of the SAME shape has the SAME WHERE/LIMIT/ORDER structure by
+    touched). (REQ-2462) The one other thing in that WHERE is a metric's own condition, added
+    from the metric's definition (`compiler.metric_where`) under a trusted mark: its literals are
+    the schema's, the same for every call of the shape, and are never spliced. A later call of
+    the SAME shape has the SAME WHERE/LIMIT/ORDER structure by
     definition (shape-identical means literal-blanked-identical) with only literal values
     differing, in the SAME left-to-right occurrence order — confirmed by direct test: expanding a
     metric query and diffing its WHERE/LIMIT literal nodes against the pre-expansion tree's,
@@ -152,7 +155,8 @@ _cache: dict[str, tuple[tuple[str, int], _CacheMode, Any]] = {}  # Any: template
 # The clauses `expand_metric_query` passes through from the caller's own tree essentially
 # unchanged (a `.copy()`, or a rebuild-from-`.copy()` for WHERE) — the ONLY places a metric-expanded
 # output can carry a call-specific literal. Never the SELECT list: that's built purely from
-# schema-configured metric/dimension definitions (see module docstring).
+# schema-configured metric/dimension definitions (see module docstring), as is the metric's own
+# condition a WHERE may also carry (REQ-2462, skipped by `_clause_literals`).
 _TEMPLATE_LITERAL_ARGS = ("where", "limit", "order")
 
 

@@ -24,8 +24,10 @@ It does so only where every value and every row stay the same:
   CASE (an IF too) whose ELSE is absent, else NULL; its condition is its WHEN conditions joined
   by OR;
 - no column, star and no unknown function stands outside those aggregates;
-- each condition is built of columns, literals, comparisons and boolean connectives only
-  (:data:`_CONDITION_NODES`), so evaluating it once more raises nothing new and reads the same.
+- each condition is built of columns, literals (a literal cast to a type too), comparisons and
+  boolean connectives only (:data:`_CONDITION_NODES`): no function, so evaluating it once more
+  raises nothing new and reads the same. A function call, a cast of a column and a simple
+  ``CASE x WHEN v`` leave the statement as it was.
 
 The conditions of several aggregates are joined by OR. Anything else leaves the statement as it
 was. Row rules and masks apply afterwards, to the WHERE as to the select list, through the
@@ -41,8 +43,12 @@ from __future__ import annotations
 
 from sqlglot import expressions as exp
 
-#: Meta key on the condition node :func:`with_metric_condition` adds to a WHERE.
-METRIC_CONDITION = "provisa_metric_condition"
+from provisa.core.domain_policy import trusted_mark
+
+#: Meta key on the condition node :func:`with_metric_condition` adds to a WHERE: keyed with this
+#: process's secret, so no statement's text can mark its own WHERE as a metric's condition (a
+#: ``/* sqlglot.meta ... */`` comment sets node meta from text).
+METRIC_CONDITION = trusted_mark("provisa_metric_condition")
 
 #: Aggregates whose value ignores a row whose argument is NULL; over no rows each is NULL, COUNT 0.
 _NULL_IGNORING: tuple[type[exp.Expr], ...] = (
@@ -111,7 +117,13 @@ def in_metric_condition(node: exp.Expr) -> bool:
 
 
 def _plain_condition(condition: exp.Expr) -> bool:
-    return all(isinstance(node, _CONDITION_NODES) for node in condition.walk())
+    """Whether ``condition`` is built of :data:`_CONDITION_NODES` only, a literal cast to a type
+    (``DATE '2026-01-01'``) counting as a literal."""
+    if isinstance(condition, exp.Cast):
+        return isinstance(condition.this, exp.Literal)
+    if not isinstance(condition, _CONDITION_NODES):
+        return False
+    return all(_plain_condition(child) for child in condition.iter_expressions())
 
 
 def _reads_no_row(value: exp.Expr | None) -> bool:
