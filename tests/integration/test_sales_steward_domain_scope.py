@@ -139,7 +139,7 @@ async def plane(monkeypatch):
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
 
-    async def _noop() -> None:
+    async def _noop(*, if_stale: bool = False) -> None:
         return None
 
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _noop)

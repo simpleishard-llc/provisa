@@ -175,7 +175,7 @@ impl Run {
 
     fn failed(self, failure: ops_sqliteexec::Failure) {
         if !failure.ended() {
-            return self.give(Part::Refused(failure.to_string()), None);
+            return self.give(Part::File(failure), None);
         }
         if Instant::now() >= self.until {
             return self.give(Part::Deadline, None);
@@ -306,6 +306,7 @@ mod tests {
                 Part::Done { text, read, rows, .. } => format!("{} {read} {rows}", String::from_utf8(text).unwrap()),
                 Part::Deadline => "deadline".into(),
                 Part::Refused(said) => said,
+                Part::File(failure) => failure.to_string(),
                 Part::Raised { said, .. } => panic!("{said}"),
             });
         }
