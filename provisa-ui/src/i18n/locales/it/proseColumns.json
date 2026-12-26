@@ -22,6 +22,7 @@
       "sensitive": "classificata come sensibile ({{found}}): mai inviata al servizio di embedding"
     },
     "estimate": {
+      "tableLabel": "Incorporamento di {{table}}",
       "reading": "Conteggio dei testi che verrebbero incorporati…",
       "failed": "Non è stato possibile contare i testi che verrebbero incorporati. Il motivo: {{error}}",
       "noModel": "Nessun modello di embedding è impostato, quindi non viene incorporato nulla. Aggiungine uno in Modelli IA.",

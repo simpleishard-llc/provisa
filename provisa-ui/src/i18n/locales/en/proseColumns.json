@@ -22,6 +22,7 @@
       "sensitive": "classified as sensitive ({{found}}): never sent to the embedding service"
     },
     "estimate": {
+      "tableLabel": "Embedding {{table}}",
       "reading": "Counting the texts that would be embedded…",
       "failed": "The texts that would be embedded could not be counted. The reason: {{error}}",
       "noModel": "No embedding model is set, so nothing is embedded. Add one under AI Models.",

@@ -22,6 +22,7 @@
       "sensitive": "classée comme sensible ({{found}}) : jamais envoyée au service d'embeddings"
     },
     "estimate": {
+      "tableLabel": "Vectorisation de {{table}}",
       "reading": "Comptage des textes qui seraient vectorisés…",
       "failed": "Les textes qui seraient vectorisés n'ont pas pu être comptés. La raison : {{error}}",
       "noModel": "Aucun modèle d'embedding n'est défini, donc rien n'est vectorisé. Ajoutez-en un dans Modèles d'IA.",

@@ -22,6 +22,7 @@
       "sensitive": "已归类为敏感（{{found}}）：绝不会发送到嵌入服务"
     },
     "estimate": {
+      "tableLabel": "嵌入 {{table}}",
       "reading": "正在统计将被嵌入的文本…",
       "failed": "无法统计将被嵌入的文本。原因：{{error}}",
       "noModel": "未设置嵌入模型，因此不会嵌入任何内容。请在 AI 模型中添加一个。",

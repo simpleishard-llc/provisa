@@ -22,6 +22,7 @@
       "sensitive": "clasificada como confidencial ({{found}}): nunca se envía al servicio de embeddings"
     },
     "estimate": {
+      "tableLabel": "Incrustación de {{table}}",
       "reading": "Contando los textos que se incrustarían…",
       "failed": "No se pudieron contar los textos que se incrustarían. El motivo: {{error}}",
       "noModel": "No hay ningún modelo de embedding configurado, así que no se incrusta nada. Añada uno en Modelos de IA.",

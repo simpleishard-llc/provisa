@@ -29,6 +29,8 @@ interface EmbeddingEstimateLineProps {
   candidates: string[];
   /** The columns ticked now. */
   ticked: string[];
+  /** Whether the table is named: the form lists several. */
+  named?: boolean;
 }
 
 type Read =
@@ -44,6 +46,7 @@ export function EmbeddingEstimateLine({
   table,
   candidates,
   ticked,
+  named = false,
 }: EmbeddingEstimateLineProps) {
   const { t, i18n } = useTranslation();
   const words = useEmbeddingWords();
@@ -129,6 +132,11 @@ export function EmbeddingEstimateLine({
   return (
     <FormField size="full" data-testid={`register-embed-estimate-${table}`}>
       <Stack gap={2}>
+        {named && (
+          <Text size="sm" fw={500}>
+            {t("proseColumns.estimate.tableLabel", { table })}
+          </Text>
+        )}
         {lines.map((line) => (
           <Text
             key={line.testId}

@@ -13322,5 +13322,6 @@
   "de/proseColumns.json::proseColumns.estimate.cost": "Cost: about {{cost}} for about {{tokens}} tokens at {{price}} a million",
   "de/proseColumns.json::proseColumns.estimate.costAtLeast": "Cost: at least {{cost}} for at least {{tokens}} tokens at {{price}} a million",
   "de/proseColumns.json::proseColumns.estimate.noPrice": "Cost: no price is set for {{model}}. Set one under AI Models.",
-  "de/proseColumns.json::proseColumns.estimate.service": "The text is sent to {{service}}"
+  "de/proseColumns.json::proseColumns.estimate.service": "The text is sent to {{service}}",
+  "de/proseColumns.json::proseColumns.estimate.tableLabel": "Embedding {{table}}"
 }

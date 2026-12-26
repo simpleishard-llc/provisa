@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { Fragment } from "react";
 import { Checkbox, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { TextColumnProposal } from "../../api/admin";
@@ -77,6 +78,20 @@ export function ProseColumnsField({
     })),
   );
   const value = picked.filter((p) => p.prose).map((p) => p.id);
+  // REQ-2282 (ESTIMATE): under each table's columns, once its sample is in and a column is ticked.
+  const estimateOf = (x: TextTable) => {
+    const columns = embedded(x);
+    if (where === undefined || x.proposal === null || columns.ticked.length === 0) return null;
+    return (
+      <EmbeddingEstimateLine
+        key={`estimate-${x.table}`}
+        where={where}
+        table={x.table}
+        named={!single}
+        {...columns}
+      />
+    );
+  };
   const unread = shown.filter((x) => x.proposal?.status === "not_read").map((x) => x.table);
   const pick = (kept: string[]) => {
     for (const { table } of shown) {
@@ -129,14 +144,12 @@ export function ProseColumnsField({
       {shown
         .filter((x) => listedColumns(x.proposal).length > 0)
         .map((x) => (
-          <SampledColumns key={x.table} {...x} onChange={(change) => onChange(x.table, change)} />
+          <Fragment key={x.table}>
+            <SampledColumns {...x} onChange={(change) => onChange(x.table, change)} />
+            {estimateOf(x)}
+          </Fragment>
         ))}
-      {where !== undefined &&
-        shown
-          .filter((x) => x.proposal !== null)
-          .map((x) => ({ table: x.table, ...embedded(x) }))
-          .filter((x) => x.ticked.length > 0)
-          .map((x) => <EmbeddingEstimateLine key={x.table} where={where} {...x} />)}
+      {shown.filter((x) => listedColumns(x.proposal).length === 0).map(estimateOf)}
     </>
   );
 }

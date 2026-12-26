@@ -22,6 +22,7 @@
       "sensitive": "geclassificeerd als gevoelig ({{found}}): wordt nooit naar de embeddingservice gestuurd"
     },
     "estimate": {
+      "tableLabel": "Inbedding van {{table}}",
       "reading": "De teksten die worden ingebed, worden geteld…",
       "failed": "De teksten die zouden worden ingebed, konden niet worden geteld. De reden: {{error}}",
       "noModel": "Er is geen embeddingmodel ingesteld, dus er wordt niets ingebed. Voeg er een toe onder AI-modellen.",

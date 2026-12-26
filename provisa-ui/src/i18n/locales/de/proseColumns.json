@@ -22,6 +22,7 @@
       "sensitive": "als sensibel klassifiziert ({{found}}): wird nie an den Embedding-Dienst gesendet"
     },
     "estimate": {
+      "tableLabel": "Einbettung von {{table}}",
       "reading": "Die Texte, die eingebettet würden, werden gezählt…",
       "failed": "Die Texte, die eingebettet würden, konnten nicht gezählt werden. Der Grund: {{error}}",
       "noModel": "Es ist kein Embedding-Modell festgelegt, daher wird nichts eingebettet. Fügen Sie eines unter KI-Modelle hinzu.",
