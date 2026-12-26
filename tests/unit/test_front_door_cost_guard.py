@@ -18,6 +18,7 @@ import datetime
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -72,8 +73,23 @@ def api(monkeypatch):
         refuse: set[str] = set()
         engines: dict[str, int] = {}
         coordinator = "RUNNING"
+        #: VMs whose suspend (or, in stays_up, whose stop too) Google accepts and does not do.
+        ignores_suspend: set[str] = set()
+        stays_up: set[str] = set()
+        woken: set[str] = set()
 
         def __call__(self, method, path):
+            if method == "GET" and "/instances/" in path:
+                name = path.rsplit("/", 1)[1]
+                if name in self.woken:
+                    return _vm(name, 0, now=cg.time.time())
+                sent = {p.rsplit("/", 1)[1] for p in self.posts if f"/{name}/" in p}
+                down = "stop" in sent or ("suspend" in sent and name not in self.ignores_suspend)
+                return _vm(
+                    name,
+                    1,
+                    status="TERMINATED" if down and name not in self.stays_up else "RUNNING",
+                )
             if method == "GET":
                 vms = list(self.vms)
                 if not any(vm["name"] == "coordinator" for vm in vms):
@@ -99,6 +115,15 @@ def api(monkeypatch):
 
     api = Api()
     api.vms, api.posts, api.refuse, api.engines = [], [], set(), {}
+    api.ignores_suspend, api.stays_up, api.woken = set(), set(), set()
+    clock = {"at": NOW}
+    own = {
+        **vars(cg.time),
+        "monotonic": lambda: clock["at"],
+        "time": lambda: clock["at"],
+        "sleep": lambda s: clock.update(at=clock["at"] + s),
+    }
+    monkeypatch.setattr(cg, "time", SimpleNamespace(**own))
     monkeypatch.setattr(cg, "compute_api", api)
     monkeypatch.setattr(cg, "engine_api", api.engine)
     return api
@@ -288,3 +313,35 @@ def test_terraform_installs_it_on_a_timer_with_the_rights_it_needs():
         assert f'"compute.instances.{permission}"' in role
     stopper = (TF / "gke.tf").read_text().split('"kubernetes_role" "engine_stopper"')[1]
     assert '"deployments/scale"' in stopper.split("\n}\n")[0]
+
+
+def _sandbox_posts(api):
+    return [p.rsplit("/", 1)[1] for p in api.posts if "/sandbox/" in p]
+
+
+def test_a_vm_that_does_not_suspend_is_stopped(api):
+    """REQ-2006: from 2026-12-13 Google accepted the sandbox VM's suspends and did none of them."""
+    api.vms, api.ignores_suspend = [_vm("sandbox", 7)], {"sandbox"}
+    state: dict = {}
+
+    assert cg.guard(CONFIG, state, NOW, dry_run=False)
+    assert _sandbox_posts(api) == ["suspend", "stop"]
+
+    api.posts.clear()
+    api.vms = [_vm("sandbox", 7, now=NOW + HOUR)]
+    assert cg.guard(CONFIG, state, NOW + HOUR, dry_run=False)
+    assert _sandbox_posts(api) == ["stop"]  # not asked to suspend again that day
+
+
+def test_a_vm_that_will_not_go_down_at_all_fails_the_run(api, caplog):
+    api.vms, api.stays_up = [_vm("sandbox", 7)], {"sandbox"}
+
+    assert not cg.guard(CONFIG, {}, NOW, dry_run=False)
+    assert "STILL UP" in caplog.text
+
+
+def test_a_vm_woken_again_while_it_was_watched_is_not_stopped(api):
+    api.vms, api.woken = [_vm("sandbox", 7)], {"sandbox"}
+
+    assert cg.guard(CONFIG, {}, NOW, dry_run=False)
+    assert _sandbox_posts(api) == ["suspend"]
