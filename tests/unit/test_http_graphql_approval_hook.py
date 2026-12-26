@@ -27,7 +27,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any
+from typing import Any, Iterator
 
 import psutil
 import pytest
@@ -176,6 +176,10 @@ def server(postgres, store, served_policy):  # noqa: F811
         relationships=_RELATIONSHIPS,
         auth={"provider": "none", "approval_hook": _hook(served_policy.url)},
     ) as boot:
+        # A server of its own, its source at the stored default zone: its first save is of the
+        # other name. A worker that leaves this module and comes back launches a new one.
+        global _ZONES
+        _ZONES = itertools.cycle(["Etc/UTC", "UTC"])
         yield boot
 
 
@@ -214,8 +218,9 @@ def _save_source(boot: Any, flagged: bool) -> None:
     )
 
 
-#: Two names of one time zone.
-_ZONES = itertools.cycle(["Etc/UTC", "UTC"])
+#: Two names of one time zone, in turn from the launched server's first save: its source is
+#: stored at ``UTC``, so a save of ``UTC`` there builds nothing (REQ-1914).
+_ZONES: Iterator[str]
 
 
 def _save_a_change(boot: Any) -> None:
