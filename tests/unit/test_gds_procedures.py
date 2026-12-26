@@ -739,6 +739,28 @@ class TestAsNode:
         assert sorted(r[0] for r in rows) == ["fido", "kit", "rex", "tom"]
         assert len([q for q, _ in cypher.sent if q.startswith("MATCH")]) == 2
 
+    async def test_a_ranking_reads_every_row_the_cap_holds_back(self, run, state):
+        """REQ-005: the role's cap bounds the statement's answer after it ranks the rows, not
+        the rows it ranks (the statement's own governance caps its answer)."""
+        await run("RETURN 1 AS one")
+        state.roles["analyst"]["max_rows"] = 2
+        rows = await run(
+            "CALL gds.pageRank.stream('g') YIELD nodeId, score "
+            "RETURN gds.util.asNode(nodeId).name AS name ORDER BY score DESC, name LIMIT 2"
+        )
+        assert rows == [["ada"], ["bo"]]
+
+    async def test_a_count_of_a_commands_rows_stays_within_the_cap(self, run, state):
+        """REQ-005: no form of statement counts past the cap the command's rows are read under."""
+        await run("RETURN 1 AS one")
+        state.roles["analyst"]["max_rows"] = 2
+        for query in (
+            "CALL gds.pageRank.stream('g') YIELD nodeId RETURN count(*) AS n",
+            "CALL gds.pageRank.stream('g') YIELD nodeId WITH count(nodeId) AS n RETURN n",
+            "CALL gds.pageRank.stream('g') YIELD nodeId RETURN size(collect(nodeId)) AS n",
+        ):
+            assert await run(query) == [[2]], query
+
     async def test_a_property_a_node_has_not_is_null(self, run):
         rows = await run(
             "CALL gds.pageRank.stream('g') YIELD nodeId "
