@@ -97,9 +97,21 @@ def _start_server(work: Path, org: str, source_extra: dict, **server_opts):
         # Past the start's own GraphQL read (REQ-2403), which lands its answer as a part
         # (REQ-2399) and deletes it: an entry a test finds is then one of its own requests'.
         health="/ready",
+        # Answers when the model its start ends with is served (model_settled below).
+        app="tests.settled_main:app",
         **server_opts,
     )
     srv.start()
+    try:
+        # The first types recorded of the source's columns are a change of the model (REQ-2320),
+        # made by a check no startup waits on, and an answer is kept for the model it was read
+        # under: an entry a MISS writes before that check is not the one its HIT reads after it.
+        from tests.integration.worker_boot_harness import model_settled
+
+        model_settled(srv.base_url)
+    except BaseException:
+        _stop_server(srv, org)
+        raise
     srv.db_path = db  # type: ignore[attr-defined]
     return srv
 
