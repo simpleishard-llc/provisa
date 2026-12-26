@@ -8,29 +8,41 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A statement's conditions and LIMIT on a SPARQL table, pushed into the table's SELECT
-(REQ-2138), so the endpoint answers only the rows the statement can read.
+"""A statement's conditions, ORDER BY and LIMIT on a SPARQL table, pushed into the table's SELECT
+(REQ-2138, REQ-2490), so the endpoint answers only the rows the statement can read.
 
 Pushed: the top-level AND conjuncts of the WHERE of the one SELECT reading the table (no join),
 each a comparison or IN of one column with literals -- a text column by equality (``STR(?v)``, so
 an IRI and a literal compare by their text, as their rows hold them), a number by any comparison,
 a boolean by equality. The conditions stay in the statement and are applied again to the rows,
-so a pushed condition only ever narrows what is fetched. The LIMIT is pushed only when every
-conjunct was and the SELECT does nothing else that needs rows beyond it (grouping, aggregates,
-DISTINCT, ORDER BY, OFFSET).
+so a pushed condition only ever narrows what is fetched.
+
+The SELECT's ORDER BY is pushed when every key is a plain column of the table (by its name, the
+output it names first, or an ordinal) that the endpoint orders as the engine does: a number, a
+boolean, or a date by its ISO text. Text (the engine's collation) and a timestamp (SPARQL cannot
+order one with a zone against one without) are not, and then nothing of the sort is. SPARQL puts
+an unbound value first ascending and last descending, so each key is preceded by one placing its
+nulls where the statement does (``nulls_first``, PostgreSQL's place when unstated). A grouping,
+aggregating or de-duplicating SELECT orders rows of another shape, so its sort is not pushed.
+
+The LIMIT is pushed only when every conjunct was, the SELECT groups, aggregates and de-duplicates
+nothing, and either orders nothing or its whole ORDER BY was pushed. The statement keeps its own
+ORDER BY, LIMIT and OFFSET and applies them to the rows fetched, so an OFFSET is never sent: the
+endpoint sends the first OFFSET + LIMIT rows, which the statement then skips and limits. An OFFSET
+with no pushed ORDER BY keeps the LIMIT back.
 
 The table's own SELECT becomes a subquery: ``SELECT * WHERE { { <its SELECT> } FILTER(...) }
-LIMIT n``, its PREFIX and BASE declarations kept in front.
+ORDER BY ... LIMIT n``, its PREFIX and BASE declarations kept in front.
 """
 
-# Requirements: REQ-2138
+# Requirements: REQ-2138, REQ-2490
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlglot import exp
 
@@ -90,22 +102,99 @@ def _filter(var: str, kind: ApiColumnType, op: str, value: Any) -> str | None:
     return f"{subject} {sql_op} {term}"
 
 
-def _limit(select: exp.Select) -> int | None:
-    limit = select.args.get("limit")
-    if limit is None:
-        return None
-    node = limit.expression
-    if isinstance(node, exp.Literal) and not node.is_string and str(node.this).isdigit():
-        return int(node.this)
+def _count(node: exp.Expr | None) -> int | None:
+    """The row count a LIMIT or OFFSET clause states as a literal, or None."""
+    value = None if node is None else node.expression
+    if isinstance(value, exp.Literal) and not value.is_string and str(value.this).isdigit():
+        return int(value.this)
     return None
 
 
-def _limit_pushable(select: exp.Select) -> bool:
-    """Whether the first rows the table gives are the rows ``select`` returns: it groups,
-    aggregates, de-duplicates, orders and skips nothing."""
-    if any(select.args.get(k) for k in ("group", "having", "distinct", "order", "offset")):
-        return False
-    return not any(e.find(exp.AggFunc, exp.Window) for e in select.expressions)
+def _reshaped(select: exp.Select) -> bool:
+    """Whether ``select`` groups, aggregates or de-duplicates: its rows are not the table's."""
+    if any(select.args.get(k) for k in ("group", "having", "distinct")):
+        return True
+    return any(e.find(exp.AggFunc, exp.Window) for e in select.expressions)
+
+
+class _Key(NamedTuple):
+    """One pushed ORDER BY term: its variable, whether it is ordered by its text, its direction,
+    and whether its nulls (unbound) come first."""
+
+    var: str
+    by_text: bool
+    desc: bool
+    nulls_first: bool
+
+
+def _key(
+    ordered: exp.Ordered,
+    select: exp.Select,
+    names: set[str],
+    columns: Mapping[str, tuple[str, ApiColumnType]],
+) -> _Key | None:
+    """One ORDER BY term as the endpoint orders it, or None when the endpoint would not order it
+    as the engine does."""
+    term = ordered.this
+    outputs = select.expressions
+    if isinstance(term, exp.Literal) and not term.is_string and str(term.this).isdigit():
+        index = int(term.this) - 1
+        if not 0 <= index < len(outputs) or any(o.is_star for o in outputs[: index + 1]):
+            return None  # a star before it: the ordinal counts the columns the star stands for
+        term = outputs[index].unalias()
+    elif isinstance(term, exp.Column) and not term.table:
+        # A bare name in a SELECT's ORDER BY is the output it names first (PostgreSQL's rule),
+        # an unquoted name in whatever case.
+        named = [o for o in outputs if o.alias_or_name.lower() == term.name.lower()]
+        if len(named) > 1 or any(o.alias_or_name != term.name for o in named):
+            return None
+        if named:
+            term = named[0].unalias()
+    if not isinstance(term, exp.Column) or (term.table and term.table not in names):
+        return None
+    found = columns.get(term.name)
+    if found is None:
+        return None
+    var, kind = found
+    if kind not in _NUMBERS and kind not in (ApiColumnType.boolean, ApiColumnType.date):
+        return None
+    desc = bool(ordered.args.get("desc"))
+    nulls_first = ordered.args.get("nulls_first")
+    # A date lands only from its ISO 8601 text (api_source.flattener), whose order is its text's:
+    # unlike an xsd:dateTime, SPARQL 1.1 defines no order for an xsd:date.
+    by_text = kind == ApiColumnType.date
+    return _Key(var, by_text, desc, desc if nulls_first is None else bool(nulls_first))
+
+
+def _order(
+    select: exp.Select, names: set[str], columns: Mapping[str, tuple[str, ApiColumnType]]
+) -> list[_Key] | None:
+    """The pushed keys of ``select``'s whole ORDER BY, or None when any one is not pushed."""
+    order = select.args.get("order")
+    if order is None or _reshaped(select):
+        return None
+    keys = [_key(o, select, names, columns) for o in order.expressions]
+    if not keys or None in keys:
+        return None
+    return [k for k in keys if k is not None]
+
+
+def _limit(select: exp.Select, ordered: bool) -> int | None:
+    """The rows the endpoint sends so ``select`` reads all it returns: its OFFSET and LIMIT
+    together, the statement skipping the OFFSET itself; None when the first rows the table
+    gives are not those (``ordered``: its whole ORDER BY is pushed)."""
+    limit = _count(select.args.get("limit"))
+    if limit is None or _reshaped(select):
+        return None
+    if not select.args.get("order") and not select.args.get("offset"):
+        return limit
+    if not ordered:
+        return None
+    offset = select.args.get("offset")
+    if offset is None:
+        return limit
+    skipped = _count(offset)
+    return None if skipped is None else skipped + limit
 
 
 def narrowed_query(
@@ -144,8 +233,9 @@ def narrowed_query(
             every_one = False
         else:
             filters.append(pushed)
-    limit = _limit(select) if every_one and _limit_pushable(select) else None
-    if not filters and limit is None:
+    order = _order(select, names, columns)
+    limit = _limit(select, order is not None) if every_one else None
+    if not filters and order is None and limit is None:
         return None
     prologue = _PROLOGUE.match(query_template)
     head = prologue.group(0) if prologue else ""
@@ -153,6 +243,14 @@ def narrowed_query(
     narrowed = f"{head}SELECT * WHERE {{\n  {{ {body} }}\n"
     narrowed += "".join(f"  FILTER({f})\n" for f in filters)
     narrowed += "}"
+    if order is not None:
+        # SPARQL puts an unbound value first ascending: each term's nulls take a key of their own.
+        keys = " ".join(
+            f"{'DESC' if k.nulls_first else 'ASC'}(!BOUND(?{k.var})) "
+            f"{'DESC' if k.desc else 'ASC'}({f'STR(?{k.var})' if k.by_text else f'?{k.var}'})"
+            for k in order
+        )
+        narrowed += f"\nORDER BY {keys}"
     if limit is not None:
         narrowed += f"\nLIMIT {limit}"
     return narrowed
