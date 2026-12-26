@@ -407,6 +407,8 @@ describe("JoinCanvas join removal", () => {
             toAlias: "customers",
             toColumn: "id",
             approved: true,
+            joined: "customers",
+            type: "inner",
           },
         ]
       : [],
