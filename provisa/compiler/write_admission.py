@@ -69,6 +69,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import (
     folded_identifier,
+    names_a_cte_in_scope,
     registered_spelling,
     relation_named,
     relations_of,
@@ -481,7 +482,11 @@ def refuse_reads_uncarried(tree: exp.Expr) -> None:  # pyright: ignore[reportPri
         held = [n for n, value in table.args.items() if value and n not in _READ_CARRIED]
         parts = [_PARTS.get(name, name.upper()) for name in held]
         alias = table.args.get("alias")
-        if isinstance(alias, exp.TableAlias) and alias.columns:
+        if (
+            isinstance(alias, exp.TableAlias)
+            and alias.columns
+            and not names_a_cte_in_scope(table)  # renames the statement's own rows: carried
+        ):
             parts.append("PARTITION, or a list of columns, after its name")
         if parts:
             target = writes[0].this
