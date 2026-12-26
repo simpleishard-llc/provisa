@@ -17,7 +17,7 @@ HTTP and pgwire. Every assertion is on the rows read back from the source itself
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -62,10 +62,8 @@ def _mysql_url() -> str:
     return f"mysql+pymysql://root:provisa@127.0.0.1:{os.environ['MYSQL_PORT']}/provisa"
 
 
-@pytest.fixture(
-    scope="module",
-    params=["postgresql", pytest.param("mysql", marks=pytest.mark.requires_mysql)],
-)
+# Of each test, not the module: a MySQL container is each test's own (tests/conftest.py).
+@pytest.fixture(params=["postgresql", pytest.param("mysql", marks=pytest.mark.requires_mysql)])
 def served(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, sa.Engine, str]]:
     """The server, its source's own connection, and the domain its tables are served in."""
     kind: str = request.param
@@ -123,78 +121,60 @@ def served(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, sa.Engi
         source.dispose()
 
 
-@pytest.fixture
-def rows(served) -> Callable[[], list[tuple[int, str]]]:
-    """The tables reset to their seed, and a reader of the written one's rows at the source."""
-    _boot, source, _domain = served
+def _reset(source: sa.Engine) -> None:
     with source.connect() as conn:
         for name, seed in _SEED.items():
             conn.execute(sa.text(f"DELETE FROM {name}"))
             for at, region in seed:
                 conn.execute(sa.text(f"INSERT INTO {name} VALUES (:i, :r)"), {"i": at, "r": region})
 
-    def read() -> list[tuple[int, str]]:
-        with source.connect() as conn:
-            found = conn.execute(sa.text("SELECT id, region FROM wkp_people ORDER BY id"))
-            return [(row[0], row[1]) for row in found]
 
-    return read
+def _rows(source: sa.Engine) -> list[tuple[int, str]]:
+    """The rows of the written table, at its source."""
+    with source.connect() as conn:
+        found = conn.execute(sa.text("SELECT id, region FROM wkp_people ORDER BY id"))
+        return [(row[0], row[1]) for row in found]
 
 
-_KEPT = _SEED["wkp_people"]
+#: Statements holding a part that is not carried: refused by name, and no row changes.
+_REFUSED = [
+    "DELETE FROM {p} AS a JOIN {l} AS b ON a.id = b.id",
+    "DELETE FROM {p} AS a NATURAL JOIN {l}",
+    "DELETE a FROM {p} AS a JOIN {l} AS b ON a.id = b.id",
+    "DELETE FROM {p} ORDER BY id LIMIT 1",
+    "UPDATE {p} AS a JOIN {l} AS b ON a.id = b.id SET region = 'gone'",
+    "UPDATE {p} SET region = 'gone' ORDER BY id LIMIT 1",
+]
 _WITHOUT_2 = [(1, "east"), (3, "east")]
 _SET_2 = [(1, "east"), (2, "gone"), (3, "east")]
-_FIRST_GONE = [(2, "west"), (3, "east")]
-
-
-@pytest.mark.parametrize("surface", sorted(_SURFACES))
-@pytest.mark.parametrize(
-    "sql",
-    [
-        "DELETE FROM {p} AS a JOIN {l} AS b ON a.id = b.id",
-        "DELETE FROM {p} AS a NATURAL JOIN {l}",
-        "DELETE a FROM {p} AS a JOIN {l} AS b ON a.id = b.id",
-        "DELETE FROM {p} ORDER BY id LIMIT 1",
-        "UPDATE {p} AS a JOIN {l} AS b ON a.id = b.id SET region = 'gone'",
-        "UPDATE {p} SET region = 'gone' ORDER BY id LIMIT 1",
+#: Statements that read another relation, and the rows each leaves.
+_SERVED = {
+    "DELETE FROM {p} AS a USING {l} AS b WHERE a.id = b.id": _WITHOUT_2,
+    "WITH k AS (SELECT id FROM {l}) DELETE FROM {p} AS a USING k WHERE a.id = k.id": _WITHOUT_2,
+    "DELETE FROM {p} WHERE id IN (SELECT id FROM {l})": _WITHOUT_2,
+    "DELETE FROM {p} AS a USING (SELECT id FROM {p} ORDER BY id LIMIT 1) AS k WHERE a.id = k.id": [
+        (2, "west"),
+        (3, "east"),
     ],
-)
-def test_a_part_that_is_not_carried_is_refused_and_no_row_changes(served, rows, surface, sql):
-    boot, _source, domain = served
-    asked = sql.format(p=f"{domain}.wkp_people", l=f"{domain}.wkp_leavers")
-    accepted, said = _SURFACES[surface](boot, "org_admin", asked)
-    assert rows() == _KEPT, said
-    assert not accepted and "does not take" in said, said
+    "UPDATE {p} AS a SET region = b.region FROM {l} AS b WHERE a.id = b.id": _SET_2,
+    "WITH k AS (SELECT id FROM {l}) UPDATE {p} AS a SET region = 'gone' FROM k "
+    "WHERE a.id = k.id": _SET_2,
+}
 
 
-@pytest.mark.parametrize("surface", sorted(_SURFACES))
-@pytest.mark.parametrize(
-    ("sql", "left"),
-    [
-        ("DELETE FROM {p} AS a USING {l} AS b WHERE a.id = b.id", _WITHOUT_2),
-        (
-            "WITH k AS (SELECT id FROM {l}) DELETE FROM {p} AS a USING k WHERE a.id = k.id",
-            _WITHOUT_2,
-        ),
-        ("DELETE FROM {p} WHERE id IN (SELECT id FROM {l})", _WITHOUT_2),
-        (
-            "DELETE FROM {p} AS a USING (SELECT id FROM {p} ORDER BY id LIMIT 1) AS k "
-            "WHERE a.id = k.id",
-            _FIRST_GONE,
-        ),
-        ("UPDATE {p} AS a SET region = b.region FROM {l} AS b WHERE a.id = b.id", _SET_2),
-        (
-            "WITH k AS (SELECT id FROM {l}) UPDATE {p} AS a SET region = 'gone' FROM k "
-            "WHERE a.id = k.id",
-            _SET_2,
-        ),
-    ],
-)
-def test_a_write_that_reads_another_table_writes_the_rows_that_match(
-    served, rows, surface, sql, left
-):
-    boot, _source, domain = served
-    asked = sql.format(p=f"{domain}.wkp_people", l=f"{domain}.wkp_leavers")
-    accepted, said = _SURFACES[surface](boot, "org_admin", asked)
-    assert accepted, said
-    assert rows() == left
+def test_a_write_changes_the_rows_it_names_or_is_refused(served):
+    boot, source, domain = served
+    wrong = []
+    for surface, send in _SURFACES.items():
+        for sql, left in [*((s, None) for s in _REFUSED), *_SERVED.items()]:
+            _reset(source)
+            asked = sql.format(p=f"{domain}.wkp_people", l=f"{domain}.wkp_leavers")
+            accepted, said = send(boot, "org_admin", asked)
+            held = _rows(source)
+            if left is None:
+                right = held == _SEED["wkp_people"] and not accepted and "does not take" in said
+            else:
+                right = held == left and accepted
+            if not right:
+                wrong.append((surface, asked, said, held))
+    assert wrong == []
