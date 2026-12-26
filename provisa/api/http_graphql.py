@@ -176,6 +176,8 @@ class _Serving:
         self._stopping = threading.Event()
         # What no write in this process announces: the licence notice and the debug-trace windows.
         self._unannounced: Any = None
+        #: The glossary's version in each org whose reads are kept, as it was last read.
+        self._glossaries: dict[str, Any] = {}
         # The requests whose reads are not kept, though nothing but compiling them says so.
         self._refused: set[_Refused] = set()
         self._refused_under = (0, 0)
@@ -190,6 +192,7 @@ class _Serving:
 
         self._stopping.clear()
         self._unannounced = None
+        self._glossaries = {}
         self._open = True
         model_epochs.watch(self._moved, self._sources_moved)
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
@@ -481,6 +484,42 @@ class _Serving:
         for traced in self.adapter.take_traces():
             record_served(*traced)
 
+    async def _glossaries_moved(self, state: Any) -> bool:
+        """Whether the glossary of an org whose reads are kept is not what it was. A SPARQL read
+        is planned over the vocabulary built from its terms (``sparql_router.vocabulary_for``),
+        whose version Python reads at each request; no write to them moves the model's epoch
+        (REQ-2403)."""
+        from provisa.core.environments import PROD
+        from provisa.core.repositories.glossary_version import glossary_version
+        from provisa.core.request_context import serving
+
+        held = [org_id for org_id, org in list(self._orgs.items()) if len(org)]
+        versions: dict[str, Any] = {}
+        for org_id in held:
+            try:
+                # A kept read is of an org's production environment (kept_reads.check_org).
+                with serving(org_id, PROD):
+                    async with state.model_db.acquire() as conn:
+                        versions[org_id] = await glossary_version(conn)
+            except Exception:
+                # Unknown is not unchanged: nothing is served until the control plane answers,
+                # and Python's own read of the version decides each SPARQL request.
+                log.exception("the glossary of org %s was not read; no kept read is served", org_id)
+                versions[org_id] = "unread"
+        with self._lock:
+            moved = any(self._glossaries.get(org_id, at) != at for org_id, at in versions.items())
+            self._glossaries.update(versions)
+        return moved
+
+    def glossary_holds(self, org_id: str, version: Any) -> bool:
+        """Whether a read planned under the glossary's ``version`` in ``org_id`` may be kept: it is
+        the version last read, or the first. Another is the one held from now, and the next look
+        ends the reads it is not."""
+        with self._lock:
+            held = self._glossaries.setdefault(org_id, version)
+            self._glossaries[org_id] = version
+        return held == version
+
     async def _look(self, state: Any) -> None:
         """End every kept read when the licence notice, or the operator's debug-trace windows as
         another process wrote them, are not what they were."""
@@ -499,33 +538,12 @@ class _Serving:
                 # and Python's own read of the windows decides each request.
                 log.exception("the debug-trace windows were not read; no kept read is served")
                 windows = "unread"
-        seen = (
-            [request_headers(state, path) for path in _PATHS],
-            windows,
-            await _glossary_version(state),
-        )
-        if seen != self._unannounced:
+        glossaries = await self._glossaries_moved(state)
+        seen = ([request_headers(state, path) for path in _PATHS], windows)
+        if glossaries or seen != self._unannounced:
             self._unannounced = seen
             if not first:
                 model_epochs.moved()
-
-
-async def _glossary_version(state: Any) -> Any:
-    """The glossary's version, as a SPARQL read finds it (``sparql_router.vocabulary_for``): a kept
-    SPARQL read was planned over the vocabulary built from the terms of one, and no write to them
-    moves the model's epoch (REQ-2403)."""
-    from provisa.core.repositories.glossary_version import glossary_version
-
-    if state.model_db is None:
-        return None
-    try:
-        async with state.model_db.acquire() as conn:
-            return await glossary_version(conn)
-    except Exception:
-        # Unknown is not unchanged: nothing is served until the control plane answers, and
-        # Python's own read of the version decides each SPARQL request.
-        log.exception("the glossary's version was not read; no kept read is served")
-        return "unread"
 
 
 def _parts(headers: list[tuple[bytes, bytes]]) -> _Parts:

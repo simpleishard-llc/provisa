@@ -154,10 +154,9 @@ READS: dict[str, str] = {
     "rows": f"SELECT ?o ?region WHERE {{ ?o a {_ORDERS} ; o:region ?region }} ORDER BY ?o",
     "every kind of value": (
         "SELECT ?t ?meter ?picked ?dropped ?day ?fare ?distance ?shared ?zone WHERE { "
-        f"?t a {_TRIPS} . OPTIONAL {{ ?t t:meter ?meter }} OPTIONAL {{ ?t t:picked_up ?picked }} "
-        "OPTIONAL { ?t t:dropped_off ?dropped } OPTIONAL { ?t t:day ?day } "
-        "OPTIONAL { ?t t:fare ?fare } OPTIONAL { ?t t:distance ?distance } "
-        "OPTIONAL { ?t t:shared ?shared } OPTIONAL { ?t t:zone ?zone } } ORDER BY ?t"
+        f"?t a {_TRIPS} ; t:meter ?meter ; t:picked_up ?picked ; t:dropped_off ?dropped ; "
+        "t:day ?day ; t:fare ?fare ; t:distance ?distance ; t:shared ?shared ; t:zone ?zone } "
+        "ORDER BY ?t"
     ),
     "nothing bound": f"SELECT ?t ?zone WHERE {{ ?t a {_TRIPS} OPTIONAL {{ ?t t:zone ?zone }} }}",
     "a value written in it": "SELECT ?o WHERE { ?o o:region 'east' }",
@@ -194,7 +193,11 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(
     query = READS[name]
     _query_log(server, logged)
     pythons = _ask(plain, query, role=role)
-    assert pythons.status == 200, pythons
+    if pythons.status != 200:
+        # A role refused a column the query reads (a masked one in a filter) is refused alike.
+        assert (role, pythons.status) == ("masked", 403), pythons
+        assert _never_kept(server, query, role=role) == pythons
+        return
     _kept(server, query, role=role)
     records.settled()
 

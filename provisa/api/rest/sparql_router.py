@@ -38,6 +38,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -129,6 +130,17 @@ def update_of(text: str) -> SparqlUpdate | Response:
     return SparqlUpdate(text)
 
 
+#: The glossary's version the request's vocabulary was built under (REQ-2403): what a read kept
+#: for the compiled adapter rests on (``http_sparql``).
+_glossary_read: ContextVar[Any] = ContextVar("sparql_glossary_read")
+
+
+def glossary_read() -> Any:
+    """The glossary's version this request's vocabulary was built under; LookupError when none
+    was built."""
+    return _glossary_read.get()
+
+
 async def vocabulary_for(state: Any, role_id: str, ctx: Any, label_map: Any) -> Any:
     """The vocabulary of ``role_id``: its label map's classes, predicates and edges, and the
     live terms' groundings of what that map holds. Kept per role, model version and glossary
@@ -161,6 +173,7 @@ async def vocabulary_for(state: Any, role_id: str, ctx: Any, label_map: Any) -> 
             )
 
         version = await glossary_version(conn)
+        _glossary_read.set(version)
         return await kept_vocabulary(label_map, ctx, role_id, base, version, build)
 
 

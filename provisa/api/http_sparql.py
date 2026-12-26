@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from provisa._encoders import http_graphql
 from provisa.api import kept_reads
-from provisa.api.http_graphql import SPARQL_MEDIA, begun
+from provisa.api.http_graphql import SPARQL_MEDIA, begun, serving_for
 from provisa.api.http_sql import ObservedStatement, Read, cut_at, template_of
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind
 
@@ -99,6 +99,8 @@ class ObservedSparql(ObservedStatement):
         the same way."""
         from provisa.api import graph_session_cache
         from provisa.api.errors import SourceBeingRebuilt
+        from provisa.api.rest.sparql_router import glossary_read
+        from provisa.core.request_context import require_current_org
         from provisa.compiler.directives import extract_directives_from_sparql_comments
         from provisa.sparql_query.results import NotAcceptable, negotiate
 
@@ -129,6 +131,9 @@ class ObservedSparql(ObservedStatement):
             role_id = plan.role_id
             if role_id is None:
                 raise kept_reads.Pythons("it was answered for no role")
+
+            if not serving_for(self).glossary_holds(require_current_org(), glossary_read()):
+                raise kept_reads.Pythons("the glossary has changed since it was planned")
 
             async def kept(role: dict[str, Any]) -> Read:
                 return self._read(state, role)
