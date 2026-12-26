@@ -36,6 +36,12 @@ from adbc_driver_manager import AdbcStatusCode
 
 from provisa._encoders import json as encoders
 from provisa.core import pg_error
+from provisa.core.cypher_refusal import (
+    LIST_COMPARE_TOO_DEEP,
+    RANGE_STEP_ZERO,
+    arithmetic_refusal,
+    conversion_refusal,
+)
 from provisa.observability.redaction_otel import RedactingFilter
 from provisa.core.json_refusal import NON_FINITE, non_finite_refusal
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
@@ -52,7 +58,7 @@ from provisa.security.source_errors import (
 )
 from provisa.transpiler.bind_style import DOLLAR, FORMAT, NAMED, BoundStatement
 from provisa.transpiler.function_macros import FunctionRefused
-from provisa.transpiler.transpile import duckdb_lowered, lowered_statement
+from provisa.transpiler.transpile import duckdb_lowered, lowered_statement, transpile_to_duckdb
 
 
 def _database(name: str, *bases: type, **held: object) -> type[Exception]:
@@ -447,6 +453,16 @@ _OFFLOAD = (
             ),
             "out of memory (SQLSTATE 53200)",
         ),
+        # libpq's own, of the memory of the process that reads the answer: it has no SQLSTATE.
+        *(
+            (kind(message), "out of memory")
+            for kind in (psycopg.DatabaseError, _of("psycopg2", "DatabaseError"))
+            for message in (
+                "out of memory for query result",
+                "out of memory\n",
+                "cannot allocate memory for input buffer",
+            )
+        ),
     ],
 )
 def test_an_error_of_memory_is_told_by_its_condition(raised, said):
@@ -480,6 +496,8 @@ def test_an_error_of_memory_is_told_by_its_condition(raised, said):
             _Operational(1038, "Out of sort memory: 331"),
             "the source refused the statement (error 1038)",
         ),
+        # libpq's words are an error's whole message: one that goes on may hold a value.
+        (psycopg.DatabaseError("out of memory: 331"), "the source refused the statement"),
         # Another database's words of a value start as ClickHouse's error does.
         (
             _database("DatabaseError")("Code: 241. 331"),
@@ -1055,6 +1073,53 @@ def test_a_constant_refusal_in_a_later_batch_is_told_whole():
     with pytest.raises(pg_error.PostgresError) as raised:
         next(batches)
     assert (raised.value.sqlstate, str(raised.value)) == ("55000", "recovery is not in progress")
+
+
+# -- a Cypher refusal an engine raises where a row reaches it (REQ-345) ----------------------------
+
+_CYPHER_REFUSALS = [
+    ("22023", RANGE_STEP_ZERO),
+    ("54001", LIST_COMPARE_TOO_DEEP),
+    ("42804", arithmetic_refusal("*")),
+    ("42804", conversion_refusal("toInteger", "list or map")),
+    ("42804", conversion_refusal("toBoolean", "float")),
+]
+
+
+@pytest.mark.parametrize(("sqlstate", "words"), _CYPHER_REFUSALS)
+def test_a_cypher_refusal_is_told_in_its_own_words_on_every_engine(sqlstate, words):
+    marked = pg_error.raised_text(sqlstate, words)
+    statement = _role("SELECT a FROM t")
+    for raised in (
+        duckdb.InvalidInputException(f"Invalid Input Error: {marked}"),
+        FederationError("USER_ERROR", "GENERIC_USER_ERROR", marked, "q"),
+        _postgres(sqlstate, marked, routine="exec_stmt_raise", context="PL/pgSQL function"),
+    ):
+        said = told(raised, statement)
+        assert str(getattr(said, "message", said)) == words
+        assert getattr(said, "sqlstate") == sqlstate
+    fields = {b"C": sqlstate, b"M": marked, b"R": "exec_stmt_raise"}
+    assert postgres_said({k: str(v) for k, v in fields.items()}, statement) == words
+
+
+@pytest.mark.parametrize(("sqlstate", "words"), _CYPHER_REFUSALS)
+def test_the_same_words_a_statement_raises_itself_are_not_told(sqlstate, words):
+    for raised in (
+        duckdb.InvalidInputException(f"Invalid Input Error: {words}"),
+        FederationError("USER_ERROR", "GENERIC_USER_ERROR", words, "q"),
+        _postgres(sqlstate, words, routine="exec_stmt_raise"),
+    ):
+        assert words not in str(told(raised, _role("SELECT a FROM t")))
+
+
+def test_a_step_of_zero_read_from_a_row_is_told_by_its_own_message():
+    statement = _role(transpile_to_duckdb("SELECT RANGE_STEP(s) AS i FROM t", generated=False))
+    with duckdb.connect() as connection:
+        connection.execute("CREATE TABLE t AS SELECT 0 AS s")
+        with pytest.raises(duckdb.InvalidInputException) as raised:
+            with source_errors(statement):
+                connection.execute(statement.text).fetchall()
+    assert str(raised.value) == RANGE_STEP_ZERO
 
 
 # -- a client that writes what Provisa or a database would -----------------------------------------

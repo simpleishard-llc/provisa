@@ -176,7 +176,8 @@
       "parameter_required": "表 '{{table}}' 需要参数 {{parameters}}：为每个参数提供一个值（在 SQL 中是对其列的 WHERE 条件，在 GraphQL 中是一个参数）。",
       "parameter_wrong_type": "参数 {{parameter}} 接受 {{type}} 类型的值；'{{value}}' 不是该类型。",
       "statement_failed": "语句在服务器内失败（{{kind}}）：{{error}}",
-      "view_being_rebuilt": "视图 {{view}} 正在重新构建：自其行构建以来，该视图或其读取的视图已被重新定义。重新构建完成后即可读取。"
+      "view_being_rebuilt": "视图 {{view}} 正在重新构建：自其行构建以来，该视图或其读取的视图已被重新定义。重新构建完成后即可读取。",
+      "statement_not_served": "不支持此语句：仅支持查询、数据写入（INSERT, UPDATE, DELETE, MERGE, TRUNCATE）以及会话自身的临时表。"
     },
     "discovery": {
       "adapter_missing_discover_schema": "'{{source_type}}' 的适配器未实现 discover_schema",
@@ -221,7 +222,8 @@
     },
     "front_door": {
       "coordinator_waking": "环境正在启动，大约五分钟后就绪。",
-      "coordinator_updating": "环境正在更新，很快就会恢复。"
+      "coordinator_updating": "环境正在更新，很快就会恢复。",
+      "coordinator_out_of_hours": "此环境每天的运行时长有限，今天的时长已用完。预计重新开放时间：{{opens_at, localTime}}。"
     },
     "functions": {
       "approval_denied": "'{{name}}' 的审批被拒绝：{{reason}}",
@@ -1180,7 +1182,8 @@
       "invalid": "代理无效：{{reason}}",
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
       "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
-      "setting_refused": "设置 {{setting}} 未保存：{{reason}}"
+      "setting_refused": "设置 {{setting}} 未保存：{{reason}}",
+      "no_chat_page": "代理 {{name}} 没有聊天页面"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",

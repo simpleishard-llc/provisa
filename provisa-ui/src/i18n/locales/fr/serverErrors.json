@@ -176,7 +176,8 @@
       "parameter_required": "La table '{{table}}' exige le ou les paramètres {{parameters}} : donnez une valeur à chacun (une condition WHERE sur sa colonne en SQL, un argument en GraphQL).",
       "parameter_wrong_type": "Le paramètre {{parameter}} prend une valeur de type {{type}} ; '{{value}}' n'en est pas une.",
       "statement_failed": "L'instruction a échoué dans le serveur ({{kind}}) : {{error}}",
-      "view_being_rebuilt": "La vue {{view}} est en cours de reconstruction : elle, ou une vue qu'elle lit, a été redéfinie depuis la construction de ses lignes. Elle pourra être lue une fois cette reconstruction terminée."
+      "view_being_rebuilt": "La vue {{view}} est en cours de reconstruction : elle, ou une vue qu'elle lit, a été redéfinie depuis la construction de ses lignes. Elle pourra être lue une fois cette reconstruction terminée.",
+      "statement_not_served": "Cette instruction n'est pas prise en charge : seules le sont une requête, une écriture de données (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) et les tables temporaires propres à la session."
     },
     "discovery": {
       "adapter_missing_discover_schema": "L'adaptateur pour « {{source_type}} » n'implémente pas discover_schema",
@@ -221,7 +222,8 @@
     },
     "front_door": {
       "coordinator_waking": "L'environnement démarre. Il sera prêt dans environ cinq minutes.",
-      "coordinator_updating": "L'environnement est en cours de mise à jour. Il sera de retour sous peu."
+      "coordinator_updating": "L'environnement est en cours de mise à jour. Il sera de retour sous peu.",
+      "coordinator_out_of_hours": "Cet environnement fonctionne un nombre limité d'heures par jour, et celles d'aujourd'hui sont épuisées. Il rouvrira vers : {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Approbation refusée pour '{{name}}' : {{reason}}",
@@ -1180,7 +1182,8 @@
       "invalid": "L'agent n'est pas valide : {{reason}}",
       "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
       "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}",
-      "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}"
+      "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}",
+      "no_chat_page": "L'agent {{name}} n'a pas de page de chat"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",

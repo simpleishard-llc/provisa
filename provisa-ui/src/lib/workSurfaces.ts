@@ -15,7 +15,8 @@
 // REQ-2277.
 
 export const WORK_SURFACES: Readonly<Record<string, readonly string[]>> = {
-  Explore: ["pages/McpExplorePage.tsx"],
+  // The general chat, and the page of an agent, which is a chat too (REQ-2465).
+  Explore: ["pages/McpExplorePage.tsx", "pages/AgentPage.tsx"],
   // The Ontology page (its term list, Ontology View and imports), the lineage graph and the schema
   // explorer's graph of the query schema.
   "the ontology and graph views": [
@@ -50,7 +51,8 @@ export const EMBEDDED_WORK_SURFACES: Readonly<
 > = {
   "components/erd/ErdView.tsx": {
     surface: "the ontology and graph views",
-    control: "the ERD: the tables and relationships of /tables and /relationships as a graph",
+    control:
+      "the ERD: the tables, relationships and entities of /tables, /relationships, /schema and /context/entities as a graph",
   },
   "pages/security/RoleCapabilities.tsx": {
     surface: "the ontology and graph views",
@@ -63,10 +65,6 @@ export const EMBEDDED_WORK_SURFACES: Readonly<
   "pages/tables/ProfileRunsModal.tsx": {
     surface: "the ontology and graph views",
     control: "a profile run's plots: terrain, relations map, joint cloud and drift strata",
-  },
-  "pages/context/EntityMapTab.tsx": {
-    surface: "the ontology and graph views",
-    control: "the Entities map: the ontology graph flipped, entities linked to the tables that feed them, and one record's graph",
   },
   "pages/context/RecordView.tsx": {
     surface: "the ontology and graph views",

@@ -32,6 +32,7 @@ from typing import Any, Protocol, cast
 import sqlglot.expressions as exp
 
 from provisa.compiler.params import IMPLIED_VALUE
+from provisa.core.cypher_refusal import arithmetic_refusal, conversion_refusal
 from provisa.gql.mistakes import invalid_regex, regex_problem, type_mismatch
 from provisa.gql import virtual
 from provisa.gql.expr_ast import (
@@ -692,22 +693,6 @@ def _json_refused(item: exp.Expression, refused: frozenset[str]) -> exp.Expressi
     return either
 
 
-#: What each conversion takes, as its refusal names it.
-_CONVERSION_TAKES = {
-    "tointeger": "a number, a string or a boolean",
-    "tofloat": "a number or a string",
-    "toboolean": "a boolean, a string or an integer",
-    "tostring": "a number, a string, a boolean or a temporal value",
-}
-
-
-def _conversion_refusal(name: str, kind: str) -> str:
-    return (
-        f"TypeError (InvalidArgumentValue): {name}() takes no {kind}; it converts "
-        f"{_CONVERSION_TAKES[name.lower()]}"
-    )
-
-
 #: A value kind (_value_kind) as json_kind names it, and the type its JSON is read as.
 _JSON_KIND = {
     "number": ("number", "DOUBLE"),
@@ -932,7 +917,7 @@ class ExprLowering:
         given = node.args[0]
         kind = self._static_kind(given)
         if kind in refused:
-            raise CypherTranslateError(_conversion_refusal(node.name, kind))
+            raise CypherTranslateError(conversion_refusal(node.name, kind))
         if not isinstance(given, Variable):
             return None
         held = self._item_kinds.get(given.name, frozenset()) & refused
@@ -942,7 +927,7 @@ class ExprLowering:
         test = _json_refused(item, frozenset(k for k in held if k is not None))
         if test is None:
             return None
-        message = _conversion_refusal(node.name, " or ".join(sorted(k for k in held if k)))
+        message = conversion_refusal(node.name, " or ".join(sorted(k for k in held if k)))
         return exp.Case(
             ifs=[exp.If(this=test, true=_anon("type_refused", exp.Literal.string(message)))],
             default=self._lower_call(node),
@@ -1258,7 +1243,7 @@ class ExprLowering:
             joined += [of_kind(i, "string", "number") for i in items]
             both = exp.DPipe(safe=True, this=a, expression=b)
             ifs.append(exp.If(this=exp.and_(*joined), true=as_json(both)))
-        message = f"TypeError (InvalidArgumentType): {ops[0]} takes numbers"
+        message = arithmetic_refusal(ops[0])
         refused = _anon("type_refused", exp.Literal.string(message))
         value = exp.Case(ifs=ifs, default=exp.Cast(this=refused, to=exp.DataType.build("JSON")))
         # Read as a key is: one JSON value, which the answer decodes.

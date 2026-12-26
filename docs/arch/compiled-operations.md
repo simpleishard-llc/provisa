@@ -250,6 +250,8 @@ The Python pipeline writes session values into the governed statement as literal
 
 **The deadline (REQ-1905).** At the deadline, or when the client leaves, `Stop.cancel` sends the server's cancel request on a socket and a thread of its own and returns at once. The exchange has the watchdog's grace of 0.25 s to end. Past it the connection is discarded unread.
 
+A server drops a cancel that finds the session between two statements, so one cancel can end nothing. Once cancelled, an exchange sends no further part of the caller's statement. If the server may still run what was sent, `abandoned.rs` keeps a handle on the discarded connection's socket and asks again, at intervals that double from 0.25 s to 5 s, until the server has closed the connection. That connection is never lent again, so the later requests reach no other statement.
+
 | Exchange ended by | Connection |
 |---|---|
 | a result, or the server's refusal of the statement | `Keep` |
@@ -471,7 +473,7 @@ Fields run one after another, as they do now.
 | A value only Python reads | It is read with the GIL, on a worker thread | Unchanged |
 | A to-one path matched several rows | The warning is in `extensions` at the end of the document, since the head has gone | Unchanged |
 
-**When execution fails.** This is before anything was sent. A request cut off by its deadline or refused by the source is not run again. The adapter hands Python the request and its failure, in a header whose secret only this process knows (`x-provisa-kept-failure`), and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
+**When execution fails.** This is before anything was sent. A request cut off by its deadline, refused by the source or left by its client is not run again. The adapter hands Python the request and its failure, in a header whose secret only this process knows (`x-provisa-kept-failure`), and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
 
 ### Every middleware rule, and how it holds
 

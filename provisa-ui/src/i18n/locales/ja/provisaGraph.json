@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "凡例",
+    "expandBox": "{{name}} をテーブルに展開",
+    "collapseBox": "{{name}} を折りたたむ",
     "hint": "ドラッグで移動 · スクロールで送る · Ctrl/⌘ + スクロールでズーム",
     "layingOut": "レイアウト中…",
     "type": {
       "product": "データプロダクト",
+      "entity": "エンティティ",
       "source": "ソース",
       "domain": "ドメイン",
       "group": "グループ",

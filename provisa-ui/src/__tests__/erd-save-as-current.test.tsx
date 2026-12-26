@@ -18,7 +18,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "../test-utils/render";
 import type { LayoutArrangement, SavedLayout } from "../api/erdLayouts";
 
-const OPTIONS = { columnDetail: "all", edgeRouting: "taxi", gridSnap: 10, showOrphans: true } as const;
+const OPTIONS = {
+  view: "tables",
+  columnDetail: "all",
+  edgeRouting: "taxi",
+  gridSnap: 10,
+  showOrphans: true,
+} as const;
 
 const store = vi.hoisted(() => ({ layouts: new Map<string, unknown>(), puts: [] as string[] }));
 const canvas = vi.hoisted(() => ({ x: 10 }));
@@ -60,7 +66,11 @@ const TABLES = {
 vi.mock("../hooks/useAdminQueries", () => ({
   useTables: () => TABLES,
   useAllRelationships: () => ({ relationships: [], loading: false, refetch: vi.fn() }),
-  useDomains: () => ({ domains: [{ id: "sales", description: "" }], loading: false, refetch: vi.fn() }),
+  useDomains: () => ({
+    domains: [{ id: "sales", description: "" }],
+    loading: false,
+    refetch: vi.fn(),
+  }),
 }));
 // One Set for every render, as the provider's state is: a new one each render re-runs every
 // effect that depends on it, and one whose answer re-renders the page then runs without end.
@@ -94,6 +104,7 @@ vi.mock("../components/erd/ErdPanel", () => ({
       options: OPTIONS,
       collapsed: new Set<string>(),
       tables: new Map([[1, { x: canvas.x, y: 20 }]]),
+      entities: new Map(),
       domains: new Map([["sales", { x: 0, y: 0, w: 300, h: 200 }]]),
     });
     return (
@@ -112,6 +123,7 @@ const place = (x: number): SavedLayout => ({
   name: "Sales overview",
   updatedBy: "ada",
   updatedAt: "2026-11-04T10:00:00Z",
+  entities: [],
   options: OPTIONS,
   domains: [{ domainId: "sales", selected: false, collapsed: false, x: 0, y: 0, w: 300, h: 200 }],
   tables: [{ tableId: 1, selected: false, x, y: 20 }],
@@ -161,7 +173,9 @@ describe("Save as makes the new layout the current one", () => {
       expect(screen.getByTestId("erd-layout-menu").textContent).toContain("Sales review"),
     );
     expect(layoutParam()).toBe("Sales review");
-    await waitFor(() => expect(screen.getByTestId("panel-layout").textContent).toBe("Sales review"));
+    await waitFor(() =>
+      expect(screen.getByTestId("panel-layout").textContent).toBe("Sales review"),
+    );
     expect(tableX("Sales review")).toBe(99);
     expect(tableX("Sales overview")).toBe(10);
 

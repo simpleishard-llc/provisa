@@ -176,7 +176,8 @@
       "parameter_required": "La tabla '{{table}}' requiere el parámetro o los parámetros {{parameters}}: dé un valor a cada uno (una condición WHERE sobre su columna en SQL, un argumento en GraphQL).",
       "parameter_wrong_type": "El parámetro {{parameter}} toma un valor de tipo {{type}}; '{{value}}' no lo es.",
       "statement_failed": "La sentencia falló dentro del servidor ({{kind}}): {{error}}",
-      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado."
+      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado.",
+      "statement_not_served": "Esta instrucción no se admite: solo se admiten una consulta, una escritura de datos (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) y las tablas temporales propias de la sesión."
     },
     "discovery": {
       "adapter_missing_discover_schema": "El adaptador para '{{source_type}}' no implementa discover_schema",
@@ -221,7 +222,8 @@
     },
     "front_door": {
       "coordinator_waking": "El entorno se está iniciando. Estará listo en unos cinco minutos.",
-      "coordinator_updating": "El entorno se está actualizando. Volverá a estar disponible en breve."
+      "coordinator_updating": "El entorno se está actualizando. Volverá a estar disponible en breve.",
+      "coordinator_out_of_hours": "Este entorno funciona un número limitado de horas al día y las de hoy ya se han agotado. Volverá a abrir aproximadamente a esta hora: {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Aprobación denegada para '{{name}}': {{reason}}",
@@ -1180,7 +1182,8 @@
       "invalid": "El agente no es válido: {{reason}}",
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
-      "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}"
+      "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
+      "no_chat_page": "El agente {{name}} no tiene página de chat"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

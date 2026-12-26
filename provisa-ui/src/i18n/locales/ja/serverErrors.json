@@ -176,7 +176,8 @@
       "parameter_required": "テーブル '{{table}}' にはパラメーター {{parameters}} が必要です。それぞれに値を指定してください（SQL ではその列に対する WHERE 条件、GraphQL では引数）。",
       "parameter_wrong_type": "パラメーター {{parameter}} は型 {{type}} の値を取ります。'{{value}}' はその型の値ではありません。",
       "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}",
-      "view_being_rebuilt": "ビュー {{view}} を再構築しています。行の構築後に、このビューまたはこのビューが読み取るビューが再定義されました。再構築が完了すると読み取れます。"
+      "view_being_rebuilt": "ビュー {{view}} を再構築しています。行の構築後に、このビューまたはこのビューが読み取るビューが再定義されました。再構築が完了すると読み取れます。",
+      "statement_not_served": "このステートメントは使用できません。使用できるのは、クエリ、データの書き込み (INSERT, UPDATE, DELETE, MERGE, TRUNCATE)、およびセッション自身の一時テーブルだけです。"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」のアダプターは discover_schema を実装していません",
@@ -221,7 +222,8 @@
     },
     "front_door": {
       "coordinator_waking": "環境を起動しています。約 5 分で準備が整います。",
-      "coordinator_updating": "環境を更新しています。まもなく利用できるようになります。"
+      "coordinator_updating": "環境を更新しています。まもなく利用できるようになります。",
+      "coordinator_out_of_hours": "この環境は 1 日の稼働時間が限られており、本日分は使い切りました。再開予定: {{opens_at, localTime}} ごろ。"
     },
     "functions": {
       "approval_denied": "'{{name}}' の承認が拒否されました: {{reason}}",
@@ -1180,7 +1182,8 @@
       "invalid": "エージェントが無効です: {{reason}}",
       "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
-      "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}"
+      "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
+      "no_chat_page": "エージェント {{name}} にはチャットページがありません"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

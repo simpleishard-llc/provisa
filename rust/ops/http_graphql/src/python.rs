@@ -1506,7 +1506,8 @@ mod here {
                     let fields = e.fields.iter().map(|(code, text)| (*code, PyBytes::new(py, text.as_bytes()))).collect();
                     (field, "server", e.sqlstate.into(), e.message.into(), fields, None)
                 }
-                Failure::Deadline | Failure::ClientGone => (field, "deadline", String::new(), said, Vec::new(), None),
+                Failure::Deadline => (field, "deadline", String::new(), said, Vec::new(), None),
+                Failure::ClientGone => (field, "left", String::new(), said, Vec::new(), None),
                 Failure::Lost(_) | Failure::NoConnection => (field, "lost", String::new(), said, Vec::new(), None),
             }))
         }

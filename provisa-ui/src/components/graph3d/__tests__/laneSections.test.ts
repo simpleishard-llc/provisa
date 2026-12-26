@@ -22,14 +22,13 @@ import { graphElements, standingsDrawn } from "../../provisa-graph/model";
 import { graphStylesheet } from "../../provisa-graph/stylesheet";
 import { graphTokens } from "../../provisa-graph/tokens";
 import { sourcesByEntity } from "../entitySources";
-import { SECTIONS, laneDiagram, laneMermaid, type EntityLink } from "../laneDiagram";
+import { LANES, SECTIONS, laneDiagram, laneMermaid } from "../laneDiagram";
 import { laneGraph } from "../laneGraph";
 import { ENTITIES, PETS } from "./petEntityFixture";
 
 const SOURCES = sourcesByEntity(ENTITIES);
-const MAP: EntityLink[] = [];
-const diagram = (map: boolean, focus: string[], sources = SOURCES) =>
-  laneDiagram(PETS, PETS, new Set(), map ? MAP : null, { sources, focus });
+const diagram = (focus: string[], sources = SOURCES) =>
+  laneDiagram(PETS, PETS, new Set(), { sources, focus });
 const spec = (d: ReturnType<typeof diagram>) =>
   laneGraph(
     d,
@@ -59,8 +58,8 @@ async function placed(d: ReturnType<typeof diagram>) {
       cy,
       canvas,
       {
-        lanes: d.lanes.map((l) => ({ id: l, title: l })),
-        beside: d.beside,
+        lanes: LANES.map((l) => ({ id: l, title: l })),
+        beside: "term",
         sections: SECTIONS.map((s) => ({ id: s, title: `part ${s}` })),
       },
       graph.edges.filter((e) => e.overlay),
@@ -79,7 +78,7 @@ const box = (cy: Core, id: string) => {
 
 describe("what a table is to an entity", () => {
   it("is told by the focused entity's confirmed sources", () => {
-    const d = diagram(true, ["term:1"]);
+    const d = diagram(["term:1"]);
     expect(Object.fromEntries([...d.section].filter(([id]) => id.startsWith("t:")))).toEqual({
       "t:10": "source",
       "t:20": "reference",
@@ -94,7 +93,7 @@ describe("what a table is to an entity", () => {
   });
 
   it("is told for every entity drawn when none is focused", () => {
-    const d = diagram(false, []);
+    const d = diagram([]);
     expect(d.section.get("t:10")).toBe("source");
     expect(d.section.get("t:11")).toBe("source");
     expect(d.section.get("t:20")).toBe("reference");
@@ -103,7 +102,6 @@ describe("what a table is to an entity", () => {
 
   it("is never guessed from a name: a table no source names only refers", () => {
     const d = diagram(
-      true,
       ["term:1"],
       sourcesByEntity([{ term_id: 1, sources: [], hidden_sources: 0 }]),
     );
@@ -112,28 +110,25 @@ describe("what a table is to an entity", () => {
 
   it("is not told of a table that may be a source the reader is not shown", () => {
     const hidden = ENTITIES.map((e) => (e.term_id === 1 ? { ...e, hidden_sources: 1 } : e));
-    const pet = diagram(true, ["term:1"], sourcesByEntity(hidden));
+    const pet = diagram(["term:1"], sourcesByEntity(hidden));
     expect(pet.section.get("t:10")).toBe("source");
     expect(pet.section.get("t:20")).toBe("other");
     expect(standingsDrawn(spec(pet))).toEqual(["source"]);
     // visits refers to the vet for certain, and may still feed the pet: it is not called a reference.
-    expect(diagram(false, [], sourcesByEntity(hidden)).section.get("t:20")).toBe("other");
+    expect(diagram([], sourcesByEntity(hidden)).section.get("t:20")).toBe("other");
   });
 
   it("is not told while the sources are not read", () => {
-    const d = laneDiagram(PETS, PETS, new Set(), MAP);
+    const d = laneDiagram(PETS, PETS, new Set());
     expect(d.section.size).toBe(0);
     expect(d.refers.size).toBe(0);
     expect(standingsDrawn(spec(d))).toEqual([]);
   });
 });
 
-describe.each([
-  ["the entity map", true],
-  ["the ontology graph", false],
-])("%s", (_name, map) => {
+describe("the ontology graph", () => {
   it("stands the sources first in their lanes, each part titled, nothing overlapping", async () => {
-    const d = diagram(map, ["term:1"]);
+    const d = diagram(["term:1"]);
     const cy = await placed(d);
     for (const lane of ["table", "column"]) {
       const nodes = cy
@@ -161,7 +156,7 @@ describe.each([
   });
 
   it("draws a source solid, a reference outlined and its lines dashed", async () => {
-    const d = diagram(map, ["term:1"]);
+    const d = diagram(["term:1"]);
     const graph = spec(d);
     const node = (id: string) => graph.nodes.find((n) => n.id === id);
     expect(node("t:10")?.standing).toBe("source");
@@ -195,7 +190,7 @@ describe.each([
 describe("the Mermaid text", () => {
   it("holds a part for each, a reference's lines dotted", () => {
     const text = laneMermaid(
-      diagram(true, ["term:1"]),
+      diagram(["term:1"]),
       (l) => l,
       (n) => `+${n}`,
       (s) => `part ${s}`,

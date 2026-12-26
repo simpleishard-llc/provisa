@@ -48,6 +48,7 @@ def offered(agent: Mapping[str, Any], reach: Reach) -> dict[str, Any] | None:
     return {
         "name": agent["name"],
         "domain_id": agent["domain_id"],
+        "purpose": agent["purpose"],
         "domains": [d for d in (agent["domain_id"], *agent["other_domains"]) if reach.domain(d)],
         "commands": [c for c in agent["commands"] if reach.command(c)],
         "opening_message": agent["opening_message"],

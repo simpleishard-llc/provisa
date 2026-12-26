@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlglot import exp
 
+from provisa.core.cypher_refusal import is_refusal
 from provisa.core.json_refusal import NON_FINITE, NonFiniteNumber
 from provisa.core.pg_error import (
     MARK,
@@ -245,6 +246,11 @@ _STATE_SENTENCES = {
 #: value's.
 _CLICKHOUSE_MEMORY = re.compile(
     r"(?:Received ClickHouse exception, code: 241, server response: )?Code: 241\."
+)
+#: libpq's whole message where the process reading an answer has no memory to hold it: its own, so
+#: it has no SQLSTATE.
+_LIBPQ_MEMORY = re.compile(
+    r"out of memory(?: for query result)?|cannot allocate memory for (?:in|out)put buffer"
 )
 #: ClickHouse's code of what throwIf raises.
 _THROWN = re.compile(r"\bCode: 395\b")
@@ -530,7 +536,12 @@ def _told_class(cls: type[Exception]) -> type[Exception]:
     hidden = {name: None for name in (*_HIDDEN, *_CODES, "message") if hasattr(cls, name)}
     states = {name: None for name in ("sqlstate", "pgcode") if hasattr(cls, name)}
     body = {"__module__": cls.__module__, "__qualname__": cls.__qualname__, **hidden, **states}
-    return type(cls.__name__, (_Told, cls), body)
+    # A JDBC driver's is a Java class, which Python cannot extend: the nearest Python class it is
+    # of stands for it (DB-API's Error for a java.sql.SQLException).
+    base = next(
+        of for of in cls.__mro__ if issubclass(of, Exception) and type(of).__module__ != "_jpype"
+    )
+    return type(cls.__name__, (_Told, base), body)
 
 
 def _made(of: Exception, said: str, sqlstate: str | None) -> Exception:
@@ -715,6 +726,8 @@ def _macro_said(raised: PostgresError) -> str:
     message = str(raised)
     if raised.sqlstate == "0A000" and _REFUSED_BY_NAME.fullmatch(message):
         return message
+    if is_refusal(message):  # a Cypher statement's, whose every word is Provisa's
+        return message
     return _postgres_words(raised.sqlstate, message, (_WORDS,))
 
 
@@ -825,16 +838,24 @@ def _non_finite(text: str) -> bool:
 
 
 def _out_of_memory(exc: Exception) -> bool:
-    """Whether a database ended the statement for the memory, or another resource, it took. Its
-    message says how much was asked for, which a statement can compute from a row: it is told by its
-    condition alone, whatever the statement reads, since the limit is the server's."""
+    """Whether a database ended the statement for the memory, or another resource, it took, or
+    libpq had none to hold its answer in. A database's message says how much was asked for, which a
+    statement can compute from a row: it is told by its condition alone, whatever the statement
+    reads, since the limit is the server's."""
     if _is_federation(exc):
         return getattr(exc, "error_type") == "INSUFFICIENT_RESOURCES"
     if _is_duckdb(exc):
         return type(exc).__name__ == "OutOfMemoryException"
     if _of_clickhouse(exc):
         return _CLICKHOUSE_MEMORY.match(_text(exc)) is not None
+    if _of_libpq(exc):
+        return _LIBPQ_MEMORY.fullmatch(_text(exc).strip()) is not None
     return driver_sqlstate(exc) == _OUT_OF_MEMORY
+
+
+def _of_libpq(exc: Exception) -> bool:
+    """Whether ``exc`` is libpq's own: what the server answers a statement with has a SQLSTATE."""
+    return _root(exc) in ("psycopg", "psycopg2") and driver_sqlstate(exc) is None
 
 
 def _of_clickhouse(exc: Exception) -> bool:
@@ -866,8 +887,7 @@ def _of_the_connection(exc: Exception, text: str) -> str | None:
         if number is not None:
             return f"{number.group(0)}: {_ORACLE_SENTENCES.get(number.group(0), _LOST)}"
     sentence = None if _in_any_words(exc, text) else _sentence(text)
-    if sentence is None and root in ("psycopg", "psycopg2") and driver_sqlstate(exc) is None:
-        # libpq's own: what the server answers a statement with has a SQLSTATE.
+    if sentence is None and _of_libpq(exc):
         if any(cls.__name__ == "OperationalError" for cls in type(exc).__mro__):
             return _no_connection(_LOST, text)
     return sentence
@@ -1174,7 +1194,7 @@ def _condition(exc: Exception, sqlstate: str | None) -> str:
         return getattr(exc, "error_name").replace("_", " ").lower()
     if _is_duckdb(exc) and type(exc).__name__ in _DUCKDB_SAYS:
         return _DUCKDB_SAYS[type(exc).__name__]
-    if _of_clickhouse(exc) and _out_of_memory(exc):
+    if (_of_clickhouse(exc) or _of_libpq(exc)) and _out_of_memory(exc):
         return "out of memory"
     number = exc.args[0] if exc.args else None
     said = "the source refused the statement"

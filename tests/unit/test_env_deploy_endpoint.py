@@ -88,7 +88,7 @@ def wired(monkeypatch):
         calls["files"].append((org_id, ref))
         return {"sources/warehouse.yaml": "type: postgres\n"}
 
-    async def plan_deploy(db, org_id, env, tree, *, ref, seed=False):
+    async def plan_deploy(db, org_id, env, tree, *, ref, seed=False, agent_right=None):
         calls["plan"].append((org_id, env, ref, seed))
         return _report(env, ref, seed)
 
@@ -254,7 +254,7 @@ class TestATreeThatDoesNotHold:
         assert "gone.yaml" in exc.value.detail
 
     async def test_a_plan_that_does_not_hold_is_refused_the_same_way(self, wired, monkeypatch):
-        async def plan_deploy(db, org_id, env, tree, *, ref, seed=False):
+        async def plan_deploy(db, org_id, env, tree, *, ref, seed=False, agent_right=None):
             raise DeployError("the tree holds no such table")
 
         monkeypatch.setattr(er, "plan_deploy", plan_deploy)

@@ -41,13 +41,14 @@ _SQL = "SELECT id, region FROM sales.orders"
 
 
 class _Reads:
-    """What the caller reads: the table ids, metric names, domains and relationships in it."""
+    """What the caller reads: the table ids, metric names, domains, relationships and entities in it."""
 
     def __init__(self) -> None:
         self.tables: set[int] = set()
         self.metrics: set[str] = set()
         self.domains: set[str] = set()
         self.relationships: set[str] = set()
+        self.entities: set[str] = set()
 
     def reader(self) -> favorite_repo.FavoriteReader:
         return favorite_repo.FavoriteReader(
@@ -55,7 +56,11 @@ class _Reads:
             metric=lambda row: row["name"] in self.metrics,
             domain=lambda domain_id: domain_id in self.domains,
             relationship=self._relationship,
+            entities=self._entities,
         )
+
+    async def _entities(self) -> set[str]:
+        return self.entities
 
     async def _relationship(self, _conn, relationship_id: str) -> bool:
         return relationship_id in self.relationships
@@ -543,6 +548,7 @@ def _state(api, **changed: Any) -> dict[str, Any]:
     box = {"selected": True, "collapsed": False, "x": 0.0, "y": 0.0, "w": 300.0, "h": 200.0}
     return {
         "options": {
+            "view": "tables",
             "columnDetail": "all",
             "edgeRouting": "taxi",
             "gridSnap": 10,
@@ -553,6 +559,7 @@ def _state(api, **changed: Any) -> dict[str, Any]:
             {"tableId": api.model.view, **place},
             {"tableId": api.model.secret, **place},
         ],
+        "entities": [],
         "notDrawn": [],
         "filter": "ctr",
         "panel": {"kind": "table", "id": str(api.model.secret)},
@@ -576,7 +583,7 @@ async def _opened(api, favorite_id: int) -> dict[str, Any]:
     return response.json()
 
 
-@pytest.mark.parametrize("page", ["tables", "relationships", "views", "schema"])
+@pytest.mark.parametrize("page", ["tables", "relationships", "views", "schema", "entities"])
 async def test_a_diagram_favorite_opens_with_the_state_it_was_kept_with(erd, page):
     made = await _keep(erd, _state(erd), page)
     assert made.status_code == 200, made.text
@@ -620,6 +627,61 @@ async def test_a_relationships_panel_the_role_lost_is_left_out(erd):
     assert (await _opened(erd, made["id"]))["state"]["panel"] == panel
     erd.model.reads.relationships.clear()
     assert (await _opened(erd, made["id"]))["state"]["panel"] is None
+
+
+def _entities_view(api) -> dict[str, Any]:
+    """The Entities view (REQ-2459): customer expanded and focused, payee collapsed, its panel open."""
+    box = {"x": 5.0, "y": 6.0, "w": None, "h": None}
+    state = _state(api)
+    return {
+        **state,
+        "options": {**state["options"], "view": "entities"},
+        "tables": [
+            {"tableId": t, "selected": False, "x": None, "y": None}
+            for t in (api.model.view, api.model.secret)
+        ],
+        "entities": [
+            {"name": "customer", "selected": True, "expanded": True, **box},
+            {"name": "payee", "selected": False, "expanded": False, **box},
+        ],
+        "panel": {"kind": "entity", "id": "payee"},
+    }
+
+
+async def test_an_entities_view_opens_as_it_was_kept_less_the_entities_lost_since(erd):
+    erd.model.reads.entities = {"customer", "payee"}
+    state = _entities_view(erd)
+    made = await _keep(erd, state, "entities")
+    assert made.status_code == 200, made.text
+    path = f"/admin/favorites/{made.json()['id']}"
+    assert (await erd.client.get(path)).json()["state"] == state
+
+    erd.model.reads.entities = {"customer"}
+    response = await erd.client.get(path)
+    opened = response.json()["state"]
+    assert [e["name"] for e in opened["entities"]] == ["customer"]
+    assert opened["panel"] is None
+    assert opened["options"]["view"] == "entities"
+    assert "payee" not in response.text
+
+
+async def test_an_entity_the_caller_does_not_read_is_not_kept(erd):
+    erd.model.reads.entities = {"customer"}
+    made = (await _keep(erd, _entities_view(erd), "entities")).json()
+    erd.model.reads.entities = {"customer", "payee"}
+    state = (await _opened(erd, made["id"]))["state"]
+    assert [e["name"] for e in state["entities"]] == ["customer"]
+
+
+async def test_a_diagram_kept_before_the_erd_had_two_views_opens_in_tables(erd):
+    made = (await _keep(erd, _state(erd))).json()
+    before = _state(erd)
+    del before["entities"], before["options"]["view"]
+    async with erd.model.db.acquire() as conn:
+        await conn.execute_core(
+            update(favorites).where(favorites.c.id == made["id"]).values(state=before)
+        )
+    assert (await _opened(erd, made["id"]))["state"] == _state(erd)
 
 
 async def test_a_diagram_with_no_table_left_is_unavailable_and_holds_nothing(erd):

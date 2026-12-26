@@ -177,6 +177,13 @@ def _is_word(name: str) -> bool:
     return bool(name) and all(c.isalnum() or c == "_" for c in name)
 
 
+def cypher_name(name: str) -> str:
+    """``name`` as Cypher writes a name: in backticks unless it is a word."""
+    if _is_word(name) and not name[0].isdigit():
+        return name
+    return "`" + name.replace("`", "``") + "`"
+
+
 class _CypherGenerator(dialects.ProvisaPostgresGenerator):
     """An expression written as Cypher writes it: SQL's own form (PostgreSQL's spelling) for
     what the two languages share, with a string literal written as Cypher writes a string, a

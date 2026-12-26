@@ -292,7 +292,8 @@ class OrgRuntime:
     # REQ-1877: the org's Cypher label maps for the CURRENT schema generation, one per role and
     # domain-access scope (provisa/api/rest/cypher_plan.py). Not the bounded plan store: a map is
     # a pure function of the registry and as large as it, so it stays exactly until the generation
-    # changes, and a new generation's first map drops the previous generation's.
+    # changes: a new generation's first map drops the previous generation's, and a new model in
+    # force every one (:meth:`publish_model`).
     cypher_label_maps: dict[Any, Any] = field(default_factory=dict)
 
     # Full source-row map from the DB, published by _rebuild_schemas so NativeEngineBackend can
@@ -721,6 +722,9 @@ class OrgRuntime:
         # After the model: whoever takes the new store's registry then sees which model is in force
         # (``governed_plan.PlanSlot.may_keep``), and none made from the old one is kept there.
         self.compiled_query_cache.renew()
+        # REQ-2149: a label map holds the context it was built from, the replaced model's until the
+        # next Cypher read. A new map of them: a statement overtaken puts its own in the old one.
+        self.cypher_label_maps = {}
         # REQ-2149: what other modules worked out from the replaced model's own lists goes with
         # the lists, as when a runtime is let go (:meth:`let_go`); a list the new model shares
         # stays. Work still running on the replaced model makes its own.

@@ -23,6 +23,7 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import raised_in
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
@@ -174,7 +175,10 @@ def test_a_computed_step_of_zero_on_postgres_raises_its_own_message():
     tree = _postgres("WITH 0 AS s UNWIND range(1, 3, s) AS i RETURN i")
     (raised,) = _calls(tree, SERVER_FORM_RAISE)
     sqlstate, message = raised.expressions
-    assert message.this == RANGE_STEP_ZERO, tree.sql("postgres")
+    # Its message holds the mark too: the function's error is told as Provisa's own by it.
+    told = raised_in(message.this)
+    assert told is not None, tree.sql("postgres")
+    assert (told.sqlstate, str(told)) == ("22023", RANGE_STEP_ZERO), tree.sql("postgres")
     # Its SQLSTATE after the mark no client can write (REQ-2087); provisa_raise raises its last five.
     assert sqlstate.this == marked_state("22023"), tree.sql("postgres")
     assert sqlstate.this[-5:] == "22023", tree.sql("postgres")
