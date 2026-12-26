@@ -632,13 +632,17 @@ def golden_relationships(
             via_label_source=None,
             graphql_alias=field,
         )
+        # Named for its own type, never for the hub: an identifier kind named as its entity (an
+        # LEI entity's ``lei``) is a column of the view, which a field named for the hub would hide.
         to_hub = replace(
             to_view,
             id=golden_source_relationship_id(view),
             source_table_id=view.table_id,
             target_table_id=hub_id,
             alias=f"{label}_OF",
-            graphql_alias=None,
+            graphql_alias=derive_graphql_alias(
+                f"{words}_of", "one-to-one", active_gql_convention()
+            ),
         )
         for rel, target in ((to_view, view.name), (to_hub, view.entity)):
             out.append(
