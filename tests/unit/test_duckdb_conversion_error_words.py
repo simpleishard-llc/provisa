@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -136,22 +137,23 @@ def _picked(note: str) -> str:
     return f"CASE WHEN {note} LIKE 'z%' THEN 'uuid' ELSE 'date' END"
 
 
-def _sql(text: str) -> str:
-    return (
-        "UPDATE public.people SET note = note WHERE "
-        f"CASE WHEN note IS NOT NULL THEN CAST({text} AS int) END IS NOT NULL"
-    )
+def _sql(text: str, start: str = "UPDATE public.people SET note = note") -> str:
+    return f"{start} WHERE CASE WHEN note IS NOT NULL THEN CAST({text} AS int) END IS NOT NULL"
 
 
-#: The statements, each over the hidden row alone (the visible rows' notes are NULL).
-_TYPE_NAMED = _sql(f"'convert ''x'' to ' || {_picked('note')} || chr(10) || 'DETAIL: '")
-_MARKED = _sql(
-    f"'{MARK} ZZ999: convert ''x'' to ' || {_picked('note')} || chr(10) || 'DETAIL: {END}'"
-)
+_NAMED = f"'convert ''x'' to ' || {_picked('note')} || chr(10) || 'DETAIL: '"
+_FORGED = f"'{MARK} ZZ999: convert ''x'' to ' || {_picked('note')} || chr(10) || 'DETAIL: {END}'"
+#: The statements, each over the held row alone (the other rows' notes are NULL). An UPDATE meets
+#: the hidden row; a SELECT on DuckDB is filtered by the rule first, so it is asked of a row the
+#: role is served, where the words are the same (Flight answers no UPDATE).
+_TYPE_NAMED, _MARKED = _sql(_NAMED), _sql(_FORGED)
+_READ = "SELECT id FROM public.people"
+_TYPE_NAMED_READ, _MARKED_READ = _sql(_NAMED, _READ), _sql(_FORGED, _READ)
+#: Each branch's text is the row's, so that DuckDB cannot fold it as the statement is planned.
 _CYPHER_TYPE_NAMED = (
-    "MATCH (p:People) WHERE CASE WHEN p.note IS NULL THEN NULL ELSE "
-    "toInteger('convert \\'x\\' to ' + CASE WHEN p.note STARTS WITH 'z' THEN 'uuid' "
-    "ELSE 'date' END + '\\nDETAIL: ') END IS NOT NULL SET p.note = p.note"
+    "MATCH (p:People) WHERE CASE WHEN p.note IS NULL THEN NULL WHEN p.note STARTS WITH 'z' "
+    "THEN date(replace(\"convert 'x' to uuid\\nDETAIL: \", p.note, '')) "
+    "ELSE date(replace(\"convert 'x' to date\\nDETAIL: \", p.note, '')) END IS NOT NULL "
 )
 
 
@@ -175,8 +177,12 @@ async def shop(tmp_path, in_org):
         patched.setattr(served_table, "_ROLES", {_RULED: ({"name"}, {})})
         patched.setattr(app_mod, "ensure_serving_runtime", AsyncMock())
 
-        async def serve(held: str) -> Any:
+        async def serve(held: str, region: str) -> Any:
+            while pools:  # one database open at a time: the last one's file is written anew
+                await pools.pop().close_all()
             path = str(tmp_path / f"{held}.duckdb")
+            if os.path.exists(path):
+                os.remove(path)
             with duckdb.connect(path) as conn:
                 conn.execute("CREATE SCHEMA IF NOT EXISTS public")
                 conn.execute(
@@ -185,7 +191,7 @@ async def shop(tmp_path, in_org):
                 )
                 conn.execute(
                     "INSERT INTO public.people VALUES (1, 'a', NULL, 'north'), "
-                    f"(2, 'b', NULL, 'north'), (3, 'c', '{held}', 'south')"
+                    f"(2, 'b', NULL, 'north'), (3, 'c', '{held}', '{region}')"
                 )
             pool = SourcePool()
             pools.append(pool)
@@ -209,12 +215,12 @@ async def shop(tmp_path, in_org):
                 await pool.close_all()
 
 
-async def _told_of_each(shop: Any, ask: Any, statement: str) -> set[str]:
-    """What the ruled role is told of ``statement`` with each value in the hidden row; each must
-    be a refusal, and none may hold the value."""
+async def _told_of_each(shop: Any, ask: Any, statement: str, region: str = "south") -> set[str]:
+    """What the ruled role is told of ``statement`` with each value in the row of ``region``
+    (hidden, by default); each must be a refusal, and none may hold the value."""
     said = set()
     for held in _HELD:
-        state = await shop(held)
+        state = await shop(held, region)
         refused, text = await ask(state, statement)
         assert refused, text
         assert held not in text
@@ -322,14 +328,18 @@ async def test_over_pgwire(shop):
 
 @pytest.mark.parametrize("by", ["ticket", "flight_sql"])
 async def test_over_flight(shop, by):
-    said = await _told_of_each(shop, lambda s, q: _flight(s, q, by), _TYPE_NAMED)
+    ask = lambda s, q: _flight(s, q, by)  # noqa: E731
+    said = await _told_of_each(shop, ask, _TYPE_NAMED_READ, "north")
     assert len(said) == 1, said
     _no_type(next(iter(said)))
-    said = await _told_of_each(shop, lambda s, q: _flight(s, q, by), _MARKED)
+    said = await _told_of_each(shop, ask, _MARKED_READ, "north")
     assert len(said) == 1 and "XX000" in next(iter(said)), said
 
 
-async def test_over_bolt(shop):
-    said = await _told_of_each(shop, _bolt, _CYPHER_TYPE_NAMED)
+@pytest.mark.parametrize(
+    ("then", "region"), [("SET p.note = p.note", "south"), ("RETURN p.id", "north")]
+)
+async def test_over_bolt(shop, then, region):
+    said = await _told_of_each(shop, _bolt, _CYPHER_TYPE_NAMED + then, region)
     assert len(said) == 1, said
     _no_type(next(iter(said)))
