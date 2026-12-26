@@ -746,6 +746,11 @@ def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
     """:func:`_told_alone` of DuckDB's ``exc``: its own, or that of a database it reads in place."""
     opening = _KIND_OF_DUCKDB.match(text)
     kind = opening.group(0) if opening else ""
+    if type(exc).__name__ == "ConversionException":
+        # The value DuckDB could not convert is quoted whole, and can end the message where it
+        # chooses: nothing is read from it, not even the type, which can be the value's words.
+        # (No form of Provisa's raises through a cast on DuckDB: they call error().)
+        return _made(exc, kind + _DUCKDB_SAYS["ConversionException"], None)
     attached = None if _of_the_client(exc, text) else _ATTACHED.match(text, len(kind))
     if attached is None:
         said = text[len(kind) :]
@@ -797,10 +802,6 @@ def _what_failed(exc: Exception, text: str, names: _Names) -> str:
     sqlstate = driver_sqlstate(exc)
     if _of_the_client(exc, text):
         return _condition(exc, sqlstate)
-    if _is_duckdb(exc) and type(exc).__name__ == "ConversionException":
-        # The value DuckDB could not convert is quoted whole, and can end the message where it
-        # chooses: nothing is read from it, not even the type, which can be the value's words.
-        return _DUCKDB_SAYS["ConversionException"]
     failed = _failed(text, sqlstate)
     if failed is not None:
         return _said(_served(failed, names))

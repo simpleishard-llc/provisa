@@ -70,6 +70,20 @@ def test_a_type_written_into_the_value_is_not_told(written, cut):
     assert said == {(None, _CONVERTED)}
 
 
+@pytest.mark.parametrize(
+    "written",
+    [
+        "json.non_finite_number",
+        "IO Error: Could not set lock on file ",
+        "the connection is closed",
+        'Failed to execute query "x": ERROR:  division by zero',
+    ],
+)
+def test_no_other_words_are_read_from_the_value(written):
+    for message in (_conversion(written), f"Conversion Error: {written}"):
+        assert str(told(duckdb.ConversionException(message), _READS)) == _CONVERTED
+
+
 def test_duckdbs_own_type_is_not_told_either():
     """The type DuckDB names is the cast's, which a statement can choose by a row's value."""
     for type_ in ("INT32", "DATE", "UUID"):
@@ -120,7 +134,7 @@ def test_a_later_batch_with_such_a_mark_is_the_internal_error():
 
 
 # --------------------------------------------------------------------------- #
-# A role reading a row its rule hides, over each protocol                      #
+# Over each protocol                                                          #
 # --------------------------------------------------------------------------- #
 
 _TYPES = {"id": "integer", "name": "varchar", "note": "varchar", "region": "varchar"}
