@@ -473,6 +473,7 @@ export function Inspector({
                 data-testid="inspector-gql-alias"
               />
               <Button
+                data-changes="true"
                 className="gf-insp-alias-save"
                 variant="default"
                 size="compact-xs"

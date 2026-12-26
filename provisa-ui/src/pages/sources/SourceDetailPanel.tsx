@@ -224,6 +224,7 @@ export function SourceDetailPanel({
             <FormFooter
               action={
                 <Button
+                  data-changes="true"
                   type="button"
                   loading={refreshing}
                   onClick={handleRefresh}

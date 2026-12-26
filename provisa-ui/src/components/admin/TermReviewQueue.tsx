@@ -426,6 +426,7 @@ function DraftCard({
                 <Group gap="xs">
                   {draft.variants.map((v) => (
                     <Checkbox
+                      data-changes="true"
                       key={v.text}
                       size="xs"
                       disabled={!open || busy}

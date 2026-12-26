@@ -193,6 +193,7 @@ export function GlossaryRelationships({
           </Badge>
           {confirmGlossaryEdge && (
             <Button
+              data-changes="true"
               size="compact-xs"
               variant="light"
               onClick={() => void act(() => confirmGlossaryEdge(from, to, edge.rel_type))}
@@ -203,6 +204,7 @@ export function GlossaryRelationships({
           )}
           {rejectGlossaryEdge && (
             <Button
+              data-changes="true"
               size="compact-xs"
               variant="subtle"
               color="red"
@@ -283,6 +285,7 @@ export function GlossaryRelationships({
   );
   const pickedTermNode = (
     <Select
+      data-changes="false"
       label={t("glossaryTab.edgeTermLabel")}
       data={otherTermOptions}
       value={edgeTermId}
@@ -324,6 +327,7 @@ export function GlossaryRelationships({
               <Table.Td>
                 {canEdit && relEditMode ? (
                   <Select
+                    data-changes="true"
                     data={relTypeOptions}
                     renderOption={renderRelTypeOption}
                     comboboxProps={{ width: 340, position: "bottom-start" }}
@@ -372,6 +376,7 @@ export function GlossaryRelationships({
               <Table.Td>
                 {canEdit && relEditMode && (
                   <ActionIcon
+                    data-changes="true"
                     variant="subtle"
                     color="red"
                     size="sm"
@@ -412,6 +417,7 @@ export function GlossaryRelationships({
               <Table.Td>
                 {canEdit && relEditMode ? (
                   <Select
+                    data-changes="true"
                     data={relTypeOptions}
                     renderOption={renderRelTypeOption}
                     comboboxProps={{ width: 340, position: "bottom-start" }}
@@ -448,6 +454,7 @@ export function GlossaryRelationships({
               <Table.Td>
                 {canEdit && relEditMode && (
                   <ActionIcon
+                    data-changes="true"
                     variant="subtle"
                     color="red"
                     size="sm"
@@ -552,6 +559,7 @@ export function GlossaryRelationships({
                     <Table.Td>
                       {restoreGlossaryEdge && (
                         <Button
+                          data-changes="true"
                           size="compact-xs"
                           variant="light"
                           onClick={() =>
@@ -575,6 +583,7 @@ export function GlossaryRelationships({
         <Group align="flex-end" gap="sm">
           {edgeFlipped ? pickedTermNode : currentTermNode}
           <Select
+            data-changes="false"
             label={t("glossaryTab.edgeRelLabel")}
             data={relTypeOptions}
             renderOption={renderRelTypeOption}
@@ -589,6 +598,7 @@ export function GlossaryRelationships({
           />
           {edgeFlipped ? currentTermNode : pickedTermNode}
           <Button
+            data-changes="true"
             variant="default"
             disabled={edgeTermId === null || edgeRelType === null}
             onClick={() =>

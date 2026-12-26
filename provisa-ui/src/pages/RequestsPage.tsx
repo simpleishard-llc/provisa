@@ -419,6 +419,7 @@ export function RequestsPage() {
               </Button>
             )}
             <Button
+              data-changes="true"
               onClick={() => {
                 // A person's own request is simply taken back; the server records that it was.
                 if (isPersonal(row)) void decline(row.id, "withdrawn");
@@ -447,6 +448,7 @@ export function RequestsPage() {
               >
                 <span style={{ display: "inline-flex" }}>
                   <Button
+                    data-changes="true"
                     ref={approveMounted(row.id)}
                     onClick={() => (isImprovement(row) ? setAccepting(row.id) : doApprove(row.id))}
                     disabled={busy || row.approve_refusal !== null}
@@ -658,7 +660,12 @@ export function RequestsPage() {
               endRejecting();
             }}
             action={
-              <Button onClick={doReject} loading={busy} data-testid="requests-reject-confirm">
+              <Button
+                data-changes="true"
+                onClick={doReject}
+                loading={busy}
+                data-testid="requests-reject-confirm"
+              >
                 {t("requestsPage.confirm")}
               </Button>
             }

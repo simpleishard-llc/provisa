@@ -280,6 +280,7 @@ export function KaggleFormSection({ sourceIdHint, onSourceCreated }: KaggleFormS
                   {t("kaggleFormSection.selectedDataset", { ref: selectedRef })}
                 </Text>
                 <Button
+                  data-changes="true"
                   type="button"
                   onClick={handleConfirmDataset}
                   loading={registering}

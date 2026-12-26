@@ -210,7 +210,12 @@ export function DiscoverRunView({
                 data-testid="discover-new-run"
               />
               {onDone && (
-                <Button variant="default" onClick={onDone} data-testid="discover-done">
+                <Button
+                  data-changes="false"
+                  variant="default"
+                  onClick={onDone}
+                  data-testid="discover-done"
+                >
                   {t("discoverDialog.reviewDone")}
                 </Button>
               )}

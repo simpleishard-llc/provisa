@@ -741,6 +741,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
                   rightSection={
                     readOnly ? undefined : (
                       <ActionIcon
+                        data-changes="true"
                         size="xs"
                         variant="transparent"
                         color="gray"
@@ -780,6 +781,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
               <FormFooter
                 action={
                   <Button
+                    data-changes="true"
                     onClick={() => void handleAddValue(tag.id)}
                     data-testid={`tags-add-value-${tag.id}`}
                   >

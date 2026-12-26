@@ -232,6 +232,7 @@ export function ResultsGrid({
         }}
       >
         <Button
+          data-changes="false"
           variant="default"
           size="compact-xs"
           onClick={() => void handleDownloadCsv()}
@@ -242,6 +243,7 @@ export function ResultsGrid({
         </Button>
         <Tip text={t("sqlResultsPanel.downloadXlsxTitle")}>
           <Button
+            data-changes="false"
             variant="default"
             size="compact-xs"
             onClick={() => void handleDownloadXlsx()}

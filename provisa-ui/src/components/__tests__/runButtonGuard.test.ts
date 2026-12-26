@@ -13,14 +13,25 @@
 // So every such button carries data-changes: "true", or "false" where pressing it only opens or
 // closes something. A new one that carries neither fails here. So does a button whose press sends a
 // change through the API client or a GraphQL mutation (REQ-2471 review 2: the agent approval's Save
-// and a waiting question's Do it were unmarked), unless it submits a form or sits in its footer.
-// A handler handed down from another file is not followed.
+// and a waiting question's Do it were unmarked), unless it submits a form or sits in its footer;
+// through a hook of src/hooks that wraps one, or a request with a changing method made in the
+// component; or through a handler handed down as a prop, from any file of the app (review 3: a
+// trigger's enable button was unmarked). So does a control (a switch, a picker) whose change sends
+// one.
 
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { changingCalls, unmarkedChanges, unmarkedRuns } from "./runButtonRules";
+import {
+  changingCalls,
+  changingHooks,
+  handedProps,
+  parseChangeFile,
+  unmarkedChanges,
+  unmarkedRuns,
+  type ChangeSources,
+} from "./runButtonRules";
 import { LIBRARY_RUN_BUTTONS } from "../../mcp/uiActions";
 
 const SRC = resolve(__dirname, "../..");
@@ -43,6 +54,17 @@ function componentFiles(dir: string): string[] {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) return name === "__tests__" ? [] : componentFiles(path);
     return name.endsWith(".tsx") && !name.includes(".test.") ? [path] : [];
+  });
+}
+
+/** Every module under `dir`, at any depth, but tests. */
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return name === "__tests__" ? [] : sourceFiles(path);
+    return /\.(ts|tsx)$/.test(name) && !name.includes(".test.") && !name.endsWith(".d.ts")
+      ? [path]
+      : [];
   });
 }
 
@@ -95,8 +117,9 @@ describe("the change rule fails what it is meant to fail", () => {
     ].join("\n"),
     [`${API}/more`]: `import { saveThing } from "./things";\nexport function again() { return saveThing(); }`,
   });
+  const sources: ChangeSources = { changing, hooks: new Map(), props: new Map() };
   const lines = (source: string) =>
-    unmarkedChanges("/app/src/pages/S.tsx", source, changing).map((r) => r.line);
+    unmarkedChanges("/app/src/pages/S.tsx", source, sources).map((r) => r.line);
   const imports = `import { saveThing, dropThing, keepThing, readThing } from "../api/things";\nimport { again } from "../api/more";\n`;
 
   it("finds each function of the client that sends a change, through the ones it calls", () => {
@@ -143,6 +166,114 @@ describe("the change rule fails what it is meant to fail", () => {
   });
 });
 
+describe("the change rule follows hooks, requests of a component's own and handed handlers", () => {
+  const API = "/app/src/api";
+  const HOOKS = "/app/src/hooks";
+  const changing = changingCalls({
+    [`${API}/things`]: `export function saveThing() { return fetch("t", { method: "PUT" }); }`,
+  });
+  const hooks = changingHooks(
+    {
+      [`${HOOKS}/useThings`]: [
+        `import { saveThing } from "../api/things";`,
+        `export function useToggle() {`,
+        `  const [toggle, { loading }] = useMutation(Q);`,
+        `  return { toggle: async (id: string) => toggle({ variables: { id } }), loading };`,
+        `}`,
+        `export function useSave() { return { save: saveThing, refetch: () => null }; }`,
+        `export function useRun() { const [run] = useMutation(Q); return async () => run(); }`,
+        `export function useBoth() { const t = useToggle(); return { ...t, also: useSave().save }; }`,
+        `export function useRead() { return { read: () => fetch("t") }; }`,
+      ].join("\n"),
+    },
+    changing,
+  );
+  const sources: ChangeSources = { changing, hooks, props: new Map() };
+  const imports = `import { useToggle, useSave, useRun, useBoth, useRead } from "../hooks/useThings";\n`;
+  const lines = (source: string) =>
+    unmarkedChanges("/app/src/pages/S.tsx", source, sources).map((r) => r.line);
+
+  it("finds what each hook's value holds that sends a change", () => {
+    const of = hooks.get(`${HOOKS}/useThings`)!;
+    expect([...of.get("useToggle")!]).toEqual(["toggle"]);
+    expect([...of.get("useSave")!]).toEqual(["save"]);
+    expect([...of.get("useRun")!]).toEqual(["*"]);
+    expect([...of.get("useBoth")!].sort()).toEqual(["also", "toggle"]);
+    expect(of.get("useRead")!.size).toBe(0);
+  });
+
+  it("a button that presses a hook's function that sends a change", () => {
+    const pressed = (setup: string, press: string) =>
+      lines(`${imports}${setup}\nconst x = <ActionIcon onClick={${press}} />;`);
+    expect(pressed(`const { toggle: flip } = useToggle();`, `() => flip("a")`)).toEqual([3]);
+    expect(pressed(`const t = useToggle();`, `() => t.toggle("a")`)).toEqual([3]);
+    expect(pressed(`const run = useRun();`, `run`)).toEqual([3]);
+    expect(pressed(`const { also } = useBoth();`, `also`)).toEqual([3]);
+  });
+
+  it("but not one that presses what of it only reads", () => {
+    const pressed = (setup: string, press: string) =>
+      lines(`${imports}${setup}\nconst x = <Button onClick={${press}} />;`);
+    expect(pressed(`const { loading, toggle } = useToggle();`, `() => loading`)).toEqual([]);
+    expect(pressed(`const { refetch } = useSave();`, `refetch`)).toEqual([]);
+    expect(pressed(`const t = useToggle();`, `() => t.loading`)).toEqual([]);
+    expect(pressed(`const { read } = useRead();`, `read`)).toEqual([]);
+  });
+
+  it("a button whose press makes a request with a changing method itself", () => {
+    expect(
+      lines(`const x = <Button onClick={() => fetch("u", { method: "POST" })}>Go</Button>;`),
+    ).toEqual([1]);
+    expect(
+      lines(
+        `async function go() { await fetch("u", { method: "DELETE" }); }\nconst x = <Button onClick={go} />;`,
+      ),
+    ).toEqual([2]);
+    expect(lines(`const x = <Button onClick={() => fetch("u")}>Go</Button>;`)).toEqual([]);
+  });
+
+  it("a control whose change sends one, unless it is marked", () => {
+    expect(
+      lines(`${imports}const { toggle } = useToggle();\nconst x = <Switch onChange={toggle} />;`),
+    ).toEqual([2]);
+    expect(
+      lines(
+        `${imports}const { toggle } = useToggle();\nconst x = <Select data-changes="true" onChange={toggle} />;`,
+      ),
+    ).toEqual([]);
+    expect(lines(`${imports}const x = <Switch onChange={(e) => setOn(e)} />;`)).toEqual([]);
+  });
+
+  it("a button that presses a handler handed down, through every hand it passes", () => {
+    const files = [
+      parseChangeFile(
+        "/app/src/pages/Page.tsx",
+        `${imports.replace("../", "../")}import { Row } from "./Row";\nexport function Page() { const { toggle } = useToggle(); return <Row onFlip={toggle} onOpen={() => null} />; }`,
+      ),
+      parseChangeFile(
+        "/app/src/pages/Row.tsx",
+        `import Cell from "./Cell";\nexport function Row({ onFlip, onOpen }: P) { return <><Cell go={onFlip} /><Button onClick={onOpen} /></>; }\nexport function Other({ onFlip }: P) { return <Button onClick={onFlip} />; }`,
+      ),
+      parseChangeFile(
+        "/app/src/pages/Cell.tsx",
+        `export default function Cell(props: P) { return <ActionIcon onClick={() => props.go()} />; }`,
+      ),
+    ];
+    const known = new Set(files.map((f) => f.file.replace(/\.tsx$/, "")));
+    const resolveModule = (spec: string) => (known.has(spec) ? spec : undefined);
+    const props = handedProps(files, { changing, hooks }, resolveModule);
+    expect(props.get("/app/src/pages/Row")?.get("Row")).toEqual(new Set(["onFlip"]));
+    expect(props.get("/app/src/pages/Cell")?.get("default")).toEqual(new Set(["go"]));
+    const found = files.flatMap((f) =>
+      unmarkedChanges(f.file, f.sf.getFullText(), { changing, hooks, props }, resolveModule).map(
+        (r) => `${f.file.split("/").pop()}:${r.line}`,
+      ),
+    );
+    // Row's own button opens; Other is handed nothing that sends.
+    expect(found).toEqual(["Cell.tsx:1"]);
+  });
+});
+
 describe("the app", () => {
   it("marks every Run, Send and Execute button", () => {
     const found = componentFiles(SRC).flatMap((path) =>
@@ -153,19 +284,27 @@ describe("the app", () => {
     expect(found).toEqual([]);
   });
 
-  it("marks every button whose press sends a change", () => {
-    const api = join(SRC, "api");
-    const changing = changingCalls(
+  it("marks every button and control whose press or change sends a change", () => {
+    const modulesIn = (dir: string) =>
       Object.fromEntries(
-        readdirSync(api)
-          .filter((name) => name.endsWith(".ts"))
-          .map((name) => [join(api, name.slice(0, -3)), readFileSync(join(api, name), "utf8")]),
-      ),
+        sourceFiles(dir).map((path) => [
+          path.replace(/\.(ts|tsx)$/, ""),
+          readFileSync(path, "utf8"),
+        ]),
+      );
+    const changing = changingCalls(modulesIn(join(SRC, "api")));
+    const hooks = changingHooks(modulesIn(join(SRC, "hooks")), changing);
+    const files = componentFiles(SRC).map((path) =>
+      parseChangeFile(path, readFileSync(path, "utf8")),
     );
-    const found = componentFiles(SRC).flatMap((path) =>
-      unmarkedChanges(path, readFileSync(path, "utf8"), changing).map(
+    const known = new Set(sourceFiles(SRC).map((path) => path.replace(/\.(ts|tsx)$/, "")));
+    const resolveModule = (spec: string) =>
+      known.has(spec) ? spec : known.has(join(spec, "index")) ? join(spec, "index") : undefined;
+    const props = handedProps(files, { changing, hooks }, resolveModule);
+    const found = files.flatMap((f) =>
+      unmarkedChanges(f.file, f.sf.getFullText(), { changing, hooks, props }, resolveModule).map(
         ({ line, name }) =>
-          `${relative(SRC, path)}:${line} ${name} sends a change, no data-changes`,
+          `${relative(SRC, f.file)}:${line} ${name} sends a change, no data-changes`,
       ),
     );
     expect(found).toEqual([]);

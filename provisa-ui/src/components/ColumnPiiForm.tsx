@@ -100,6 +100,7 @@ export function ColumnPiiForm({
         <Text size="xs">{t("tagControl.piiInherited", { term: term.name })}</Text>
         <Group gap="0.25rem">
           <Button
+            data-changes="true"
             size="compact-xs"
             onClick={() =>
               void act(() => unassign({ tagId: "pii", objectType: "term", termId: term.id }))
@@ -135,6 +136,7 @@ export function ColumnPiiForm({
         </Text>
         <Group gap="0.25rem">
           <Button
+            data-changes="true"
             size="compact-xs"
             onClick={() => void act(() => assign({ ...column, alsoTerm: true }))}
             data-testid="pii-yes"
@@ -172,6 +174,7 @@ export function ColumnPiiForm({
       />
       <Group gap="0.25rem">
         <Button
+          data-changes="true"
           size="compact-xs"
           onClick={() => {
             if (!required.validate()) return;

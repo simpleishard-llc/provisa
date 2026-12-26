@@ -230,6 +230,7 @@ export function JdbcSourceFields({
       )}
       <div>
         <Button
+          data-changes="false"
           variant="light"
           loading={detecting}
           disabled={!driverFilled(authFields, driver) || !dialect}

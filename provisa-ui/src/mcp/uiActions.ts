@@ -19,7 +19,8 @@
  * An element is named by its test id or by its accessible role and name, never guessed: one the
  * screen does not have, or has more than one of, is answered back by name. A press that changes
  * something (a form's Save or action, a submit, a step she marks `changes`) waits for the user's
- * yes in the conversation.
+ * yes in the conversation; so does a choice, or a press on a switch or a check box, outside a form,
+ * unless the control says it changes nothing.
  */
 
 import "./uiActions.css";
@@ -414,12 +415,26 @@ function searchFor(el: HTMLElement, text: string) {
  * explorer's Send. runButtonGuard.test.ts holds each to a class its library draws. */
 export const LIBRARY_RUN_BUTTONS = [".graphiql-execute-button", ".cs-button--send"] as const;
 
-/** Whether pressing `el` changes something, so the user is asked first. */
-function changes(el: HTMLElement, declared: boolean | undefined): boolean {
+/** Controls whose change a press makes at once: a switch, a check box, a radio button, an option. */
+const SET_BY_PRESS =
+  'input[type="checkbox"], input[type="radio"], [role="switch"], [role="checkbox"], ' +
+  '[role="radio"], [role="option"], [role="menuitemcheckbox"], [role="menuitemradio"]';
+
+/** Whether `el` sits in a form, whose own Save or action makes its changes (and asks first). */
+function inForm(el: HTMLElement): boolean {
+  return el.closest(".form-layout, form") !== null;
+}
+
+/** Whether pressing `el`, or choosing in it (`choosing`), changes something, so the user is asked
+ * first (REQ-2471 review 3). A choice, and a press on a control it sets at once, may save itself:
+ * outside a form each asks unless the control says it changes nothing (`data-changes="false"`); in
+ * a form only one that says it saves itself asks. */
+function changes(el: HTMLElement, declared: boolean | undefined, choosing = false): boolean {
   if (declared) return true;
   const marked = el.closest("[data-changes]")?.getAttribute("data-changes");
   if (marked === "false") return false;
   if (marked === "true") return true;
+  if (choosing || el.matches(SET_BY_PRESS)) return !inForm(el);
   if (LIBRARY_RUN_BUTTONS.some((button) => el.closest(button) !== null)) return true;
   if (el instanceof HTMLButtonElement && el.type === "submit") return true;
   return el.closest(".form-footer") !== null;
@@ -492,7 +507,18 @@ export async function runUiActions(
           return { success: false, steps };
         }
       } else if (action.do === "choose") {
-        const chosen = await chooseIn(pickerWithin(el) ?? el, action.option, ctx);
+        const picker = pickerWithin(el) ?? el;
+        if (changes(picker, undefined, true)) {
+          const name = accessibleName(picker).trim() || describeTarget(action.target);
+          const asked = `Choose ${chosenText(action.option)} in "${name}"? It changes something.`;
+          if (!(await ctx.confirm(asked))) {
+            steps.push(
+              `The user declined: nothing was chosen in ${describeTarget(action.target)}.`,
+            );
+            return { success: false, steps };
+          }
+        }
+        const chosen = await chooseIn(picker, action.option, ctx);
         if ("why" in chosen) {
           steps.push(`Could not choose in ${describeTarget(action.target)}: ${chosen.why}.`);
           return { success: false, steps };

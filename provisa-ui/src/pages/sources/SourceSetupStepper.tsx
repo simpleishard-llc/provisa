@@ -344,10 +344,18 @@ export function SourceSetupStepper({
     <PanelActions>
       {current && shown === REVIEW_SAMPLES && (
         <>
-          <Button onClick={() => decideQuery("done")} data-testid="source-setup-done">
+          <Button
+            data-changes="true"
+            onClick={() => decideQuery("done")}
+            data-testid="source-setup-done"
+          >
             {t("sourceSetup.reviewedData")}
           </Button>
-          <Button onClick={() => decideQuery("skipped")} data-testid="source-setup-skip">
+          <Button
+            data-changes="true"
+            onClick={() => decideQuery("skipped")}
+            data-testid="source-setup-skip"
+          >
             {t("sourceSetup.skipStep")}
           </Button>
         </>
@@ -358,6 +366,7 @@ export function SourceSetupStepper({
             {t("sourceSetup.createRelationships")}
           </Button>
           <Button
+            data-changes="true"
             onClick={() =>
               record({ tables: tablesOutcome, relationships: "skipped", query: outcomes.query })
             }

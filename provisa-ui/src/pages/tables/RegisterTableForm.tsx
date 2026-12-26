@@ -1136,6 +1136,7 @@ export function RegisterTableForm({
               </Button>
             ) : combine.combining ? (
               <Button
+                data-changes="true"
                 onClick={registerCombined}
                 loading={manyTables.registering}
                 disabled={!combine.registrable}
@@ -1145,6 +1146,7 @@ export function RegisterTableForm({
               </Button>
             ) : (
               <Button
+                data-changes="true"
                 onClick={registerTicked}
                 loading={manyTables.registering}
                 // Nothing ticked is nothing to register, and the label says so ("Register 0 tables").

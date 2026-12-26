@@ -139,6 +139,7 @@ export function AlignmentRow({
         <Group gap={4} wrap="nowrap" data-toolbar>
           {a.status !== "approved" && (
             <Button
+              data-changes="true"
               size="compact-xs"
               variant="light"
               color="teal"
@@ -151,6 +152,7 @@ export function AlignmentRow({
           )}
           {a.status !== "rejected" && (
             <Button
+              data-changes="true"
               size="compact-xs"
               variant="subtle"
               color="gray"

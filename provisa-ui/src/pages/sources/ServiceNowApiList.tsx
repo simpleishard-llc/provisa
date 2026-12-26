@@ -39,6 +39,7 @@ export function ServiceNowApiList({
           </Text>
           {apis.map((api) => (
             <Switch
+              data-changes="true"
               key={api.name}
               size="xs"
               checked={api.added}

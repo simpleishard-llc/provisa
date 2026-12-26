@@ -141,6 +141,7 @@ function RowDetail({
       <Group gap="xs">
         {expanded !== null && (
           <Button
+            data-changes="false"
             size="xs"
             variant="default"
             onClick={onToggle}

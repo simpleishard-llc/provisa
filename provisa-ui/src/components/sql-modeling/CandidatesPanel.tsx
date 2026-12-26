@@ -115,7 +115,7 @@ export function CandidatesPanel({
                     {t("candidatesPanel.promoted")}
                   </Badge>
                 ) : onPromote ? (
-                  <Button size="compact-xs" onClick={() => handlePromote(idx)}>
+                  <Button data-changes="true" size="compact-xs" onClick={() => handlePromote(idx)}>
                     {t("candidatesPanel.promote")}
                   </Button>
                 ) : null}

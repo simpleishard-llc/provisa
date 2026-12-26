@@ -52,6 +52,7 @@ export function PanelDuplicate({
     return (
       <Tip text={t("list.duplicateNamed", { name })}>
         <Button
+          data-changes="false"
           variant="default"
           leftSection={<Copy size={14} />}
           data-testid={testId}
@@ -66,6 +67,7 @@ export function PanelDuplicate({
   return (
     <Tip text={t("list.duplicateNamed", { name })}>
       <ActionIcon
+        data-changes="false"
         // Borderless, as the panel head's one style (PanelHeadStyle) draws it, and the same where
         // that style is not applied (a detail beneath its row).
         variant="subtle"

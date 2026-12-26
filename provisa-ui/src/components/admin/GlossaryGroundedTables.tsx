@@ -102,6 +102,7 @@ export function GlossaryGroundedTables({
         </Text>
       ) : canEdit ? (
         <MultiSelect
+          data-changes="true"
           data={options}
           value={grounded.map((g) => String(g.table_id))}
           onChange={(v) => void change(v)}

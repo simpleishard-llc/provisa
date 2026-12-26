@@ -246,6 +246,7 @@ function ResponseCacheTab() {
               </Text>
             )}
             <Button
+              data-changes="true"
               color="red"
               variant="light"
               onClick={handlePurgeAll}
@@ -290,6 +291,7 @@ function ResponseCacheTab() {
                 <Table.Td>{entriesByTable.get(tbl.id) ?? 0}</Table.Td>
                 <Table.Td>
                   <Button
+                    data-changes="true"
                     size="xs"
                     variant="subtle"
                     onClick={() => handlePurgeTable(tbl.id, tbl.tableName)}
@@ -575,6 +577,7 @@ export function MaterializedStoreTab() {
                       named
                     >
                       <ActionIcon
+                        data-changes="true"
                         variant="subtle"
                         onClick={() => handleRefresh(mv.id)}
                         disabled={refreshing === mv.id}
@@ -601,6 +604,7 @@ export function MaterializedStoreTab() {
                         named
                       >
                         <ActionIcon
+                          data-changes="true"
                           variant="subtle"
                           onClick={() => toggleMV(mv.id, !mv.enabled)}
                           data-testid={`mv-toggle-btn-${mv.id}`}

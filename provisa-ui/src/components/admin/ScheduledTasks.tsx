@@ -686,6 +686,7 @@ export function ScheduledTasks({ title }: { title: string }) {
               }
             >
               <ActionIcon
+                data-changes="true"
                 aria-label={
                   selected.enabled
                     ? t("scheduledTasks.disableAria", { name: selected.name })

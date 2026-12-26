@@ -30,7 +30,7 @@ const OWN_PROP: Readonly<Record<string, string>> = { HoverBarButton: "changes" }
 const MARK = "data-changes";
 
 /** Buttons that carry the mark themselves, whatever they are given. */
-const MARKS_ITSELF = new Set(["DestructiveConfirmButton", "StopButton"]);
+const MARKS_ITSELF = new Set(["DestructiveConfirmButton", "StopButton", "CancelButton"]);
 
 /** A name may start with a symbol ("▶ Run"). */
 const RUNS = /^[^\p{L}]*(re-?)?(run|send|execute)\b/iu;
@@ -133,12 +133,32 @@ function declared(sf: ts.SourceFile): Map<string, ts.Node> {
   return out;
 }
 
-/** Whether `node` holds a name of `names`, or a string naming a changing method. */
+/** Whether the identifier `id` reads a name in scope: not a member's or a property's name, nor
+ * one a declaration binds. */
+function isReference(id: ts.Identifier): boolean {
+  const p = id.parent;
+  if (ts.isPropertyAccessExpression(p) && p.name === id) return false;
+  if ((ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p)) && p.name === id) return false;
+  if (ts.isBindingElement(p) && p.propertyName === id) return false;
+  if (ts.isJsxAttribute(p)) return false;
+  if (
+    (ts.isVariableDeclaration(p) ||
+      ts.isFunctionDeclaration(p) ||
+      ts.isParameter(p) ||
+      ts.isBindingElement(p)) &&
+    p.name === id
+  )
+    return false;
+  return true;
+}
+
+/** Whether `node` holds a name of `names`, or a string naming a changing method (not one a type
+ * names: `method: "GET" | "POST"`). */
 function reaches(node: ts.Node, names: Set<string>, methods: boolean): boolean {
   let found = false;
   const visit = (n: ts.Node): void => {
-    if (found) return;
-    if (ts.isIdentifier(n) && names.has(n.text)) found = true;
+    if (found || ts.isTypeNode(n)) return;
+    if (ts.isIdentifier(n) && names.has(n.text) && isReference(n)) found = true;
     else if (methods && ts.isStringLiteralLike(n) && CHANGING.test(n.text)) found = true;
     else ts.forEachChild(n, visit);
   };
@@ -191,24 +211,257 @@ export function changingCalls(modules: Readonly<Record<string, string>>): Map<st
   return changing;
 }
 
-/** The names `sf` binds to the mutate function of a GraphQL mutation (`useMutation`). */
-function mutations(sf: ts.SourceFile): Set<string> {
-  const out = new Set<string>();
+// -- what sends a change through a hook, an inline request or a handler handed down (review 3) ----
+
+/** What a scope knows sends a change: names that do when called, and objects with members that do. */
+interface Sends {
+  names: Set<string>;
+  /** An object's name -> the members of it that send a change when called. */
+  members: Map<string, Set<string>>;
+}
+
+/** What a hook gives that sends a change: a member's name, an element's index, or `*` when the
+ * value it returns sends one itself. */
+type HookSends = Set<string>;
+
+/** The hooks of the app's own modules (each one's path without its extension -> hook -> what of
+ * its value sends a change), and what a GraphQL mutation hook gives: its first element. */
+export type Hooks = ReadonlyMap<string, ReadonlyMap<string, HookSends>>;
+const BUILTIN_HOOKS: ReadonlyMap<string, HookSends> = new Map([["useMutation", new Set(["0"])]]);
+
+/** Whether `node` sends a change in `scope`: it names one of its names, a member that sends of
+ * one of its objects, or (with `inline`) makes a request with a changing method of its own. */
+function sendsIn(node: ts.Node, scope: Sends, inline = true): boolean {
+  let found = false;
   const visit = (n: ts.Node): void => {
-    if (
-      ts.isVariableDeclaration(n) &&
-      ts.isArrayBindingPattern(n.name) &&
-      n.initializer !== undefined &&
-      ts.isCallExpression(n.initializer) &&
-      n.initializer.expression.getText() === "useMutation"
-    ) {
-      const first = n.name.elements[0];
-      if (first && ts.isBindingElement(first) && ts.isIdentifier(first.name))
-        out.add(first.name.text);
+    if (found || ts.isTypeNode(n)) return;
+    if (ts.isIdentifier(n) && scope.names.has(n.text) && isReference(n)) found = true;
+    else if (
+      ts.isPropertyAccessExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      scope.members.get(n.expression.text)?.has(n.name.text)
+    )
+      found = true;
+    else if (
+      inline &&
+      ts.isPropertyAssignment(n) &&
+      n.name.getText() === "method" &&
+      ts.isStringLiteralLike(n.initializer) &&
+      CHANGING.test(n.initializer.text)
+    )
+      found = true;
+    else ts.forEachChild(n, visit);
+  };
+  visit(node);
+  return found;
+}
+
+const unwrapped = (e: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isAwaitExpression(e)
+    ? unwrapped(e.expression)
+    : e;
+
+/** The hooks `sf` may call, by the names it calls them: the ones it imports from `hooks`, the ones
+ * it declares itself (`own`), and the mutation hook. */
+function hooksOf(
+  sf: ts.SourceFile,
+  file: string,
+  hooks: Hooks,
+  own?: string,
+): Map<string, HookSends> {
+  const out = new Map(BUILTIN_HOOKS);
+  if (own !== undefined) for (const [name, gives] of hooks.get(own) ?? []) out.set(name, gives);
+  sf.forEachChild((n) => {
+    if (!ts.isImportDeclaration(n) || !ts.isStringLiteral(n.moduleSpecifier)) return;
+    const module = hooks.get(resolve(dirname(file), n.moduleSpecifier.text));
+    const named = n.importClause?.namedBindings;
+    if (module && named && ts.isNamedImports(named))
+      for (const e of named.elements) {
+        const gives = module.get((e.propertyName ?? e.name).text);
+        if (gives) out.set(e.name.text, gives);
+      }
+  });
+  return out;
+}
+
+/** Adds to `scope` what `root` binds from a call of a hook of `hooks` that sends a change:
+ * `const { save } = useX()`, `const [save] = useMutation(Q)`, `const x = useX()` (then `x.save`). */
+function bindHooks(root: ts.Node, hooks: ReadonlyMap<string, HookSends>, scope: Sends): void {
+  const visit = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && n.initializer !== undefined) {
+      const call = unwrapped(n.initializer);
+      const gives = ts.isCallExpression(call) ? hooks.get(call.expression.getText()) : undefined;
+      if (gives !== undefined) {
+        if (ts.isObjectBindingPattern(n.name)) {
+          for (const e of n.name.elements)
+            if (ts.isIdentifier(e.name) && gives.has((e.propertyName ?? e.name).getText()))
+              scope.names.add(e.name.text);
+        } else if (ts.isArrayBindingPattern(n.name)) {
+          n.name.elements.forEach((e, i) => {
+            if (ts.isBindingElement(e) && ts.isIdentifier(e.name) && gives.has(String(i)))
+              scope.names.add(e.name.text);
+          });
+        } else {
+          if (gives.has("*")) scope.names.add(n.name.text);
+          scope.members.set(n.name.text, new Set(gives));
+        }
+      }
     }
     ts.forEachChild(n, visit);
   };
-  visit(sf);
+  visit(root);
+}
+
+/** Grows `scope` with each function of `functions` that sends a change in it. */
+function grow(scope: Sends, functions: ReadonlyMap<string, ts.Node>): void {
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [name, body] of functions)
+      if (!scope.names.has(name) && sendsIn(body, scope)) {
+        scope.names.add(name);
+        grew = true;
+      }
+  }
+}
+
+/** A function-like node's body, and the expressions it returns (not those of a function inside). */
+function returned(fn: ts.Node): ts.Expression[] {
+  if (ts.isArrowFunction(fn) && !ts.isBlock(fn.body)) return [fn.body];
+  const out: ts.Expression[] = [];
+  const visit = (n: ts.Node): void => {
+    if (n !== fn && ts.isFunctionLike(n)) return;
+    if (ts.isReturnStatement(n) && n.expression) out.push(n.expression);
+    ts.forEachChild(n, visit);
+  };
+  visit(fn);
+  return out;
+}
+
+/** What of the value `fn` returns sends a change in `scope`, with `hooks` the hooks it calls. */
+function returnedSends(
+  fn: ts.Node,
+  scope: Sends,
+  hooks: ReadonlyMap<string, HookSends>,
+): HookSends {
+  const out = new Set<string>();
+  for (const given of returned(fn)) {
+    const e = unwrapped(given);
+    if (ts.isObjectLiteralExpression(e)) {
+      for (const p of e.properties) {
+        if (ts.isShorthandPropertyAssignment(p)) {
+          if (scope.names.has(p.name.text)) out.add(p.name.text);
+        } else if (ts.isSpreadAssignment(p)) {
+          const spread = unwrapped(p.expression);
+          if (ts.isIdentifier(spread))
+            for (const m of scope.members.get(spread.text) ?? []) out.add(m);
+        } else if (p.name !== undefined && sendsIn(p, scope)) out.add(p.name.getText());
+      }
+    } else if (ts.isArrayLiteralExpression(e)) {
+      e.elements.forEach((el, i) => {
+        if (sendsIn(el, scope)) out.add(String(i));
+      });
+    } else if (ts.isCallExpression(e) && hooks.has(e.expression.getText())) {
+      for (const m of hooks.get(e.expression.getText())!) out.add(m);
+    } else if (ts.isIdentifier(e) && scope.members.has(e.text)) {
+      for (const m of scope.members.get(e.text)!) out.add(m);
+      if (scope.names.has(e.text)) out.add("*");
+    } else if (sendsIn(e, scope)) out.add("*");
+  }
+  return out;
+}
+
+/** The function of a top-level declaration's initializer: itself, or the one handed to a wrapper
+ * (memo, forwardRef, useCallback). */
+function functionOf(e: ts.Node | undefined): ts.SignatureDeclaration | undefined {
+  if (e === undefined) return undefined;
+  if (ts.isFunctionDeclaration(e) || ts.isArrowFunction(e) || ts.isFunctionExpression(e)) return e;
+  if (ts.isCallExpression(e)) return functionOf(e.arguments.find((a) => functionOf(a)));
+  if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e)) return functionOf(e.expression);
+  return undefined;
+}
+
+/** Each function `sf` declares at its top, by its name: a component, a hook or a helper. */
+function units(sf: ts.SourceFile): Map<string, ts.SignatureDeclaration> {
+  const out = new Map<string, ts.SignatureDeclaration>();
+  for (const [name, node] of declared(sf)) {
+    const fn = functionOf(node);
+    if (fn) out.set(name, fn);
+  }
+  return out;
+}
+
+/** The scopes of `sf`, one per function it declares at its top: what sends a change inside it.
+ * Each holds what the file imports that does (`imported`), the file's top functions that do, and
+ * what the function itself binds from a hook of `callable` or is handed (`handed`), with the
+ * functions it declares inside that reach any of these. */
+function scopesOf(
+  sf: ts.SourceFile,
+  imported: Set<string>,
+  callable: ReadonlyMap<string, HookSends>,
+  handed: (name: string, fn: ts.SignatureDeclaration) => Sends | undefined = () => undefined,
+): { top: Sends; at: (n: ts.Node) => Sends; units: Map<string, ts.SignatureDeclaration> } {
+  const tops = units(sf);
+  const owners = new Map([...tops].map(([name, fn]) => [fn as ts.Node, name]));
+  const ownerOf = (n: ts.Node): ts.Node | undefined => {
+    for (let at: ts.Node | undefined = n; at; at = at.parent) if (owners.has(at)) return at;
+    return undefined;
+  };
+  const top: Sends = { names: new Set(imported), members: new Map() };
+  // A component is drawn, never called: only the file's other functions send by being called.
+  grow(top, new Map([...tops].filter(([name]) => !/^[A-Z]/.test(name))));
+  const inner = localFunctions(sf);
+  const scopes = new Map<ts.Node | undefined, Sends>([[undefined, top]]);
+  const at = (n: ts.Node): Sends => {
+    const unit = ownerOf(n);
+    if (!scopes.has(unit)) {
+      const name = owners.get(unit!)!;
+      const fn = unit as ts.SignatureDeclaration;
+      const given = handed(name, fn);
+      const scope: Sends = {
+        names: new Set([...top.names, ...(given?.names ?? [])]),
+        members: new Map([...top.members, ...(given?.members ?? [])]),
+      };
+      bindHooks(unit!, callable, scope);
+      grow(scope, new Map([...inner].filter(([, body]) => ownerOf(body) === unit)));
+      scopes.set(unit, scope);
+    }
+    return scopes.get(unit)!;
+  };
+  return { top, at, units: tops };
+}
+
+/** Of the hook modules (`modules`: each one's path without its extension -> its source), what each
+ * hook's value holds that sends a change: through the API client (`changing`), a GraphQL mutation,
+ * a request it makes itself with a changing method, or another such hook. */
+export function changingHooks(
+  modules: Readonly<Record<string, string>>,
+  changing: ReadonlyMap<string, Set<string>>,
+): Map<string, Map<string, HookSends>> {
+  const parsed = Object.entries(modules).map(([path, source]) => {
+    const kind = path.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const sf = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, kind);
+    return { path, sf };
+  });
+  const out = new Map(parsed.map(({ path }) => [path, new Map<string, HookSends>()]));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const { path, sf } of parsed) {
+      const file = `${path}.ts`;
+      const callable = hooksOf(sf, file, out, path);
+      const { at, units: tops } = scopesOf(sf, importedChanges(sf, file, changing), callable);
+      for (const [name, fn] of tops) {
+        if (!/^use[A-Z]/.test(name)) continue;
+        const gives = returnedSends(fn, at(fn), callable);
+        const had = out.get(path)!.get(name);
+        if (gives.size > (had?.size ?? 0)) {
+          out.get(path)!.set(name, gives);
+          grew = true;
+        }
+      }
+    }
+  }
   return out;
 }
 
@@ -238,47 +491,195 @@ function inFooter(n: ts.Node): boolean {
   return false;
 }
 
-/** Every button of one component file whose press sends a change -- its onClick reaches a
- * function of the API client that does, a GraphQL mutation, or a function of the file that
- * reaches either -- and that says nothing of whether pressing it changes something. A submit
- * button, and one inside a FormFooter, are taken as changing already. */
-export function unmarkedChanges(
+/** Controls whose change a person makes by choosing or switching: one that saves the change itself
+ * says so (uiActions asks before such a change outside a form, and inside one only when marked). */
+const CONTROLS =
+  /^(Switch|Checkbox|Radio|Chip|Select|MultiSelect|NativeSelect|SegmentedControl|TagsInput|Autocomplete|(Checkbox|Radio|Chip|Switch)\.Group)$/;
+
+/** The app as the change rule reads it: what the API client, the hooks, and each component's
+ * props send. */
+export interface ChangeSources {
+  changing: ReadonlyMap<string, Set<string>>;
+  hooks: Hooks;
+  /** Each component module's path without its extension -> component (`default` for its default
+   * export) -> the props handed to it that send a change. */
+  props: ReadonlyMap<string, ReadonlyMap<string, Set<string>>>;
+}
+
+/** A prop that sends a change, handed to a component of a module (path without extension). */
+interface Handed {
+  module: string;
+  component: string;
+  prop: string;
+  /** Where it is handed: the file and line. */
+  at: string;
+}
+
+/** The names of `sf`'s top functions that are components it exports as its default. */
+function defaultExports(sf: ts.SourceFile): Set<string> {
+  const out = new Set<string>();
+  sf.forEachChild((n) => {
+    if (
+      ts.isFunctionDeclaration(n) &&
+      n.name &&
+      n.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)
+    )
+      out.add(n.name.text);
+    if (ts.isExportAssignment(n) && ts.isIdentifier(n.expression)) out.add(n.expression.text);
+  });
+  return out;
+}
+
+/** Where each component `sf` renders comes from: a relative import's module (resolved by
+ * `resolveModule`) and name there, or this module for one it declares. */
+function componentImports(
+  sf: ts.SourceFile,
   file: string,
-  source: string,
-  changing: ReadonlyMap<string, Set<string>>,
-): UnmarkedRun[] {
-  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const sends = new Set([...importedChanges(sf, file, changing), ...mutations(sf)]);
-  if (sends.size === 0) return [];
-  const functions = localFunctions(sf);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const [name, body] of functions)
-      if (!sends.has(name) && reaches(body, sends, false)) {
-        sends.add(name);
-        grew = true;
-      }
-  }
-  const out: UnmarkedRun[] = [];
+  resolveModule: (spec: string) => string | undefined,
+): Map<string, { module: string; component: string }> {
+  const out = new Map<string, { module: string; component: string }>();
+  sf.forEachChild((n) => {
+    if (!ts.isImportDeclaration(n) || !ts.isStringLiteral(n.moduleSpecifier)) return;
+    if (!n.moduleSpecifier.text.startsWith(".")) return;
+    const module = resolveModule(resolve(dirname(file), n.moduleSpecifier.text));
+    if (module === undefined) return;
+    const clause = n.importClause;
+    if (clause?.name) out.set(clause.name.text, { module, component: "default" });
+    const named = clause?.namedBindings;
+    if (named && ts.isNamedImports(named))
+      for (const e of named.elements)
+        out.set(e.name.text, { module, component: (e.propertyName ?? e.name).text });
+  });
+  return out;
+}
+
+export interface ChangeFile {
+  /** The path of the file. */
+  file: string;
+  sf: ts.SourceFile;
+}
+
+export function parseChangeFile(file: string, source: string): ChangeFile {
+  return {
+    file,
+    sf: ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX),
+  };
+}
+
+/** One component file read by the change rule: its buttons and controls that send a change and
+ * say nothing of it, and the props it hands to components that send one. */
+function readChanges(
+  { file, sf }: ChangeFile,
+  sources: ChangeSources,
+  resolveModule: (spec: string) => string | undefined,
+): { unmarked: UnmarkedRun[]; handed: Handed[] } {
+  const self = file.replace(/\.(ts|tsx)$/, "");
+  const handedHere = sources.props.get(self);
+  const defaults = defaultExports(sf);
+  /** The props handed to the component `name` (`fn`) that send a change, as it names them. */
+  const handed = (name: string, fn: ts.SignatureDeclaration): Sends | undefined => {
+    const props = new Set([
+      ...(handedHere?.get(name) ?? []),
+      ...(defaults.has(name) ? (handedHere?.get("default") ?? []) : []),
+    ]);
+    const param = fn.parameters[0]?.name;
+    if (!props.size || param === undefined) return undefined;
+    const given: Sends = { names: new Set(), members: new Map() };
+    if (ts.isObjectBindingPattern(param)) {
+      for (const e of param.elements)
+        if (ts.isIdentifier(e.name) && props.has((e.propertyName ?? e.name).getText()))
+          given.names.add(e.name.text);
+    } else if (ts.isIdentifier(param)) given.members.set(param.text, props);
+    return given;
+  };
+  const { at: scopeAt, units: tops } = scopesOf(
+    sf,
+    importedChanges(sf, file, sources.changing),
+    hooksOf(sf, file, sources.hooks, self),
+    handed,
+  );
+  const rendered = componentImports(sf, file, resolveModule);
+  for (const name of tops.keys())
+    if (/^[A-Z]/.test(name)) rendered.set(name, { module: self, component: name });
+
+  const unmarked: UnmarkedRun[] = [];
+  const handing: Handed[] = [];
   const visit = (n: ts.Node): void => {
     const open = opening(n);
-    const tag = open?.tagName.getText() ?? "";
-    if (open && PRESSED.test(tag)) {
+    if (open) {
+      const tag = open.tagName.getText();
       const attrs = open.attributes.properties.filter(ts.isJsxAttribute);
       const attr = (name: string) => attrs.find((a) => a.name.getText() === name);
-      const pressed = attr("onClick")?.initializer;
-      const submit = attr("type")?.initializer;
       const marked = MARKS_ITSELF.has(tag) || attr(OWN_PROP[tag] ?? MARK) !== undefined;
+      const scope = attrs.some((a) => a.initializer) ? scopeAt(n) : undefined;
+      const sends = (name: string) => {
+        const given = attr(name)?.initializer;
+        return given !== undefined && scope !== undefined && sendsIn(given, scope);
+      };
+      const submit = attr("type")?.initializer;
       const submits =
         submit !== undefined && ts.isStringLiteral(submit) && submit.text === "submit";
-      if (pressed && reaches(pressed, sends, false) && !marked && !submits && !inFooter(n)) {
-        const line = sf.getLineAndCharacterOfPosition(n.getStart()).line + 1;
-        out.push({ line, name: tag });
-      }
+      const line = () => sf.getLineAndCharacterOfPosition(n.getStart()).line + 1;
+      // A button of the app's own that says whether it changes something, here, carries the
+      // mark to the page itself: what it is handed is not followed into it.
+      const said = PRESSED.test(tag) && (marked || submits || inFooter(n));
+      if (PRESSED.test(tag) && sends("onClick") && !said)
+        unmarked.push({ line: line(), name: tag });
+      else if (CONTROLS.test(tag) && sends("onChange") && !marked)
+        unmarked.push({ line: line(), name: tag });
+      const from = rendered.get(tag);
+      if (from !== undefined && scope !== undefined && !said)
+        for (const a of attrs)
+          if (a.initializer !== undefined && sendsIn(a.initializer, scope))
+            handing.push({ ...from, prop: a.name.getText(), at: `${file}:${line()}` });
     }
     ts.forEachChild(n, visit);
   };
   visit(sf);
-  return out;
+  return { unmarked, handed: handing };
+}
+
+/** The props handed to each component that send a change, across `files`, through as many hands
+ * as they pass: a handler a page hands a row, which hands it to its button. */
+export function handedProps(
+  files: readonly ChangeFile[],
+  sources: Omit<ChangeSources, "props">,
+  resolveModule: (spec: string) => string | undefined,
+  where?: Map<string, string>,
+): Map<string, Map<string, Set<string>>> {
+  const props = new Map<string, Map<string, Set<string>>>();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const f of files)
+      for (const { module, component, prop, at } of readChanges(
+        f,
+        { ...sources, props },
+        resolveModule,
+      ).handed) {
+        if (!props.has(module)) props.set(module, new Map());
+        const of = props.get(module)!;
+        if (!of.has(component)) of.set(component, new Set());
+        if (!of.get(component)!.has(prop)) {
+          of.get(component)!.add(prop);
+          where?.set(`${module} ${component} ${prop}`, at);
+          grew = true;
+        }
+      }
+  }
+  return props;
+}
+
+/** Every button of one component file whose press sends a change -- its onClick reaches a
+ * function of the API client that does, a GraphQL mutation, a hook's function that does, a
+ * request with a changing method, a prop handed to it that does, or a function of the file that
+ * reaches any of these -- and every control whose change does, that says nothing of whether it
+ * changes something. A submit button, and one inside a FormFooter, are taken as changing already. */
+export function unmarkedChanges(
+  file: string,
+  source: string,
+  sources: ChangeSources,
+  resolveModule: (spec: string) => string | undefined = () => undefined,
+): UnmarkedRun[] {
+  return readChanges(parseChangeFile(file, source), sources, resolveModule).unmarked;
 }

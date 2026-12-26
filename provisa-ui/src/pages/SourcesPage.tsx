@@ -1633,6 +1633,7 @@ export function SourcesPage() {
             named
           >
             <ActionIcon
+              data-changes="true"
               aria-label={t("sourcesPage.refreshSchema")}
               data-testid={`sources-refresh-schema-${s.id}`}
               loading={refreshingSourceId === s.id}

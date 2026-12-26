@@ -567,6 +567,7 @@ export function TagControl({
                   <Stack key={tag.id} gap="0.25rem">
                     <Group gap="0.25rem" wrap="nowrap">
                       <Checkbox
+                        data-changes="true"
                         size="xs"
                         label={tag.id}
                         description={tag.description}

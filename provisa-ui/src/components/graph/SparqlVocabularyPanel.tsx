@@ -89,6 +89,7 @@ function Pill({
     <div className="graph-label-item">
       <Tip text={tip}>
         <button
+          data-changes="false"
           type="button"
           className={badge ? "graph-rel-badge" : "graph-label-pill"}
           style={color ? { background: color, color: labelTextColor(color) } : undefined}
@@ -96,9 +97,7 @@ function Pill({
           onContextMenu={onContextMenu}
           draggable={dragged !== undefined}
           onDragStart={
-            dragged === undefined
-              ? undefined
-              : (e) => e.dataTransfer.setData(dragType, dragged)
+            dragged === undefined ? undefined : (e) => e.dataTransfer.setData(dragType, dragged)
           }
           data-testid={testId}
         >

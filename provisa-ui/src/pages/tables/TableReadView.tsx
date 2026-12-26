@@ -242,6 +242,7 @@ export function TableReadView({
           {table.canDeployToDb && registrar && (
             <Tip text={t("tableReadView.deployToDbTitle")}>
               <Button
+                data-changes="true"
                 data-testid="table-read-view-deploy"
                 onClick={async (e) => {
                   e.stopPropagation();
@@ -283,6 +284,7 @@ export function TableReadView({
           {registrar && (
             <Tip text={t("tableReadView.profileTitle")}>
               <ActionIcon
+                data-changes="true"
                 aria-label={
                   tableProfiles[table.id] === "loading"
                     ? t("tableReadView.profilingButton")
@@ -325,6 +327,7 @@ export function TableReadView({
           {onInvalidateCache && (
             <Tip text={t("tablesPage.invalidateCache")} named>
               <ActionIcon
+                data-changes="true"
                 aria-label={t("tablesPage.invalidateCache")}
                 data-testid="table-read-view-invalidate-cache"
                 loading={invalidating}

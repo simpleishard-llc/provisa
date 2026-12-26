@@ -152,7 +152,12 @@ function ReverseForm({
         onCancel={onCancel}
         saving={saving}
         action={
-          <Button onClick={save} loading={saving} data-testid="entity-reverse-submit">
+          <Button
+            data-changes="true"
+            onClick={save}
+            loading={saving}
+            data-testid="entity-reverse-submit"
+          >
             {t("entitiesPage.reverse")}
           </Button>
         }
