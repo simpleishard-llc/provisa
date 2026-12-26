@@ -79,6 +79,13 @@
     "metricNeedsEmpty": "指標會開始自己的查詢：請先清空 SQL。",
     "notApproved": "不是已批准的關係",
     "removeJoin": "移除此聯結",
+    "changeJoinType": "聯結類型：{{type}}。更改",
+    "joinKeeps": {
+      "inner": "僅相符的列",
+      "left": "亦包括在 {{table}} 中沒有相符項的列",
+      "right": "{{table}} 的所有列，不論是否相符",
+      "full": "兩側的所有列，不論是否相符"
+    },
     "alsoInSql": "SQL 中的其他部分（唯讀）",
     "alsoKind": {
       "cte": "CTE",

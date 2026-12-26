@@ -79,6 +79,13 @@
     "metricNeedsEmpty": "A metric starts its own query: clear the SQL first.",
     "notApproved": "Not an approved relationship",
     "removeJoin": "Remove this join",
+    "changeJoinType": "Join type: {{type}}. Change it",
+    "joinKeeps": {
+      "inner": "Only rows that match",
+      "left": "Also rows with no match in {{table}}",
+      "right": "Every row of {{table}}, matched or not",
+      "full": "Every row of both sides, matched or not"
+    },
     "alsoInSql": "Also in the SQL (read only)",
     "alsoKind": {
       "cte": "CTE",
