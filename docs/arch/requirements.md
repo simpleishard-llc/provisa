@@ -29707,3 +29707,13 @@ Maintainer 2026-12-25, from the same comparison (relates to [REQ-2481](#REQ-2481
 **Code:** —
 
 **Tests:** —
+
+### REQ-2483 · MCP & AI Integration {#REQ-2483}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-25, from a comparison with AskAmerica's MCP server. (Lead, the detail:) TWO OPTIONS OF search_reference_library, with no new tool ([REQ-2246](#REQ-2246)). (1) EXACT TEXT: given one or more terms it looks in every stored passage of the documents the caller's role may read, or of one named document, literally, ignoring case and line breaks. Each match gives the document, the section or page and the text around it. The answer says how many documents were searched and how many matches there are in all, and says so when the list was cut short, so that none found can be relied on. A phrase that runs across two passages is found, once. not_searched names what was left out and why, as today. (2) OUTLINE: for one document, its headings in order, each with what is needed to read that part next; a document with no headings says so and gives its pages. (3) The role's document rights are those of the search today: a document it may not read is not counted, and not named beyond what not_searched already tells. (4) It reads the passages the library already keeps ([REQ-2185](#REQ-2185)) and fetches nothing.
+
+**Code:** —
+
+**Tests:** —
