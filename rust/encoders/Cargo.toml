@@ -26,7 +26,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pyo3 = { version = "0.25", features = ["extension-module"] }
-pgwire_encoder = { path = "../pgwire" }
+pgwire_encoder = { path = "../pgwire", features = ["python"] }
 grpc_encoder = { path = "grpc" }
 # REQ-2194: the JSON encoders, provisa._encoders.json (graphql, rest, jsonapi, odata).
 json_encoder = { path = "json" }

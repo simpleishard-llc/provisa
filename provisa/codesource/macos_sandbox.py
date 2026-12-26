@@ -15,7 +15,9 @@ reading the directories named (the code, the runtime, the host program) and the 
 libraries; writing nothing but ``/dev/null``; running only its runtime; and connecting only to the
 egress proxy on loopback and to the minted-token listener (REQ-2226). Its worker's connections are
 inherited already connected (REQ-2323), so it connects to no socket file. A host without
-``sandbox-exec`` refuses the worker by name (:class:`SandboxUnavailable`)."""
+``sandbox-exec`` refuses the worker by name (:class:`SandboxUnavailable`). A code source's build
+runs under a profile of its own (:func:`build_profile`): it may also write its own directory and
+run the toolchain's programs, and connects nowhere."""
 
 # Requirements: REQ-1984, REQ-1993
 from __future__ import annotations
@@ -101,6 +103,51 @@ def profile(
         f'  (remote ip "localhost:{proxy_port}"))',
     ]
     return "\n".join(lines) + "\n"
+
+
+def build_profile(*, tools: Sequence[Path], read: Sequence[Path], write: Sequence[Path]) -> str:
+    """The sandbox profile for one run of a code source's build (go build, cargo build) or of a
+    reader that starts one: it reads ``tools`` (the toolchain), ``read`` (the code, the module or
+    crate cache) and ``write`` (the build's own directory); it writes only under ``write``; it runs
+    programs only from ``tools`` and ``write`` (the compiler's own, a build script cargo compiled);
+    and it reaches no network."""
+    readable = [os.path.realpath(p) for p in (*tools, *read, *write)]
+    runnable = [os.path.realpath(p) for p in (*tools, *write)]
+    writable = [os.path.realpath(p) for p in write]
+    lines = [
+        "(version 1)",
+        "(deny default)",
+        "(allow process-fork)",
+        "(allow process-exec",
+        *(f"  (subpath {_quote(p)})" for p in runnable),
+        ")",
+        "(allow signal (target same-sandbox))",
+        "(allow sysctl-read)",
+        "(allow file-read-metadata)",
+        "(allow file-read*",
+        *(f"  (subpath {_quote(p)})" for p in (*_SYSTEM_READ, *readable)),
+        '  (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random")',
+        '  (literal "/dev/dtracehelper"))',
+        "(allow file-write*",
+        *(f"  (subpath {_quote(p)})" for p in writable),
+        '  (literal "/dev/null") (literal "/dev/dtracehelper"))',
+        '(allow file-ioctl (literal "/dev/dtracehelper"))',
+        "(allow mach-lookup",
+        '  (global-name "com.apple.system.notification_center")',
+        '  (global-name "com.apple.system.logger"))',
+        "(allow ipc-posix-shm-read-data ipc-posix-shm-read-metadata)",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def confined_build_argv(
+    argv: Sequence[str], *, tools: Sequence[Path], read: Sequence[Path], write: Sequence[Path]
+) -> list[str]:
+    """``argv`` run under the build's sandbox (:func:`build_profile`)."""
+    if not SANDBOX_EXEC.is_file():
+        raise SandboxUnavailable(f"{SANDBOX_EXEC} is not on this host")
+    text = build_profile(tools=tools, read=read, write=write)
+    return [str(SANDBOX_EXEC), "-p", text, *argv]
 
 
 def confined_argv(

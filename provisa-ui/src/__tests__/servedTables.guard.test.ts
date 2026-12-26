@@ -240,6 +240,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "runSqlEach",
     "explainSql",
     "convertSql",
+    // The SQL page's Canvas (REQ-2429): a statement read and rewritten, nothing run.
+    "fetchSqlCanvas",
+    "editSqlCanvas",
     "nlToSql",
     "executeQuery",
     "submitNlQuery",
