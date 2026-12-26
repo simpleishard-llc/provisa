@@ -301,6 +301,7 @@ def test_a_node_with_no_tree_yet_gets_the_images(tmp_path):
     assert done.returncode == 0, done.stderr
     assert _files(node.overlay) == _IMAGE | {
         "provisa/app.py": "new",
+        "provisa/provisa-connectors": "x86_64's",
         "buenavista/core.py": "new",
     }
     assert node.restarts() == ["systemctl restart provisa"]
