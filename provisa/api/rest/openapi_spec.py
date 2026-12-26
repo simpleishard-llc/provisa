@@ -247,6 +247,8 @@ def _command_read_parameters(cf: CommandField) -> list[dict[str, Any]]:
         "required": ["field"],
         "properties": {"field": column, "direction": {"$ref": "#/components/schemas/Direction"}},
     }
+    # Each list's stated default is the empty one, as a table read's is: Swagger UI fills a list of
+    # objects that states none with a made-up example, and sends it.
     # REQ-1986 (BASE OBJECTS): a read that offers no standard clauses lists only its arguments.
     parameters: list[dict[str, Any]] = (
         []
@@ -258,13 +260,19 @@ def _command_read_parameters(cf: CommandField) -> list[dict[str, Any]]:
                 "name": "filter",
                 "in": "query",
                 "content": {
-                    "application/json": {"schema": {"type": "array", "items": filter_item}}
+                    "application/json": {
+                        "schema": {"type": "array", "items": filter_item, "default": []}
+                    }
                 },
             },
             {
                 "name": "orderBy",
                 "in": "query",
-                "content": {"application/json": {"schema": {"type": "array", "items": order_item}}},
+                "content": {
+                    "application/json": {
+                        "schema": {"type": "array", "items": order_item, "default": []}
+                    }
+                },
             },
         ]
     )
@@ -565,6 +573,9 @@ def generate_rest_openapi_spec(
                                 },
                                 "required": required,
                                 "additionalProperties": False,
+                                # With none required, none is given unless typed in: Swagger UI
+                                # sends a made-up example of an object that states no default.
+                                **({} if required else {"default": {}}),
                             }
                         }
                     },

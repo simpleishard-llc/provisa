@@ -136,12 +136,19 @@ test("REQ-1319, REQ-1929: the metric's REST link runs its call, and so does the 
   await expectTotal(await linked);
   await expect(page.locator(".openapi-page[data-answered]")).toBeAttached({ timeout: 30000 });
 
-  const operation = page
-    .frameLocator("iframe.openapi-frame")
-    .locator(".opblock", { has: page.locator(`[data-path="${COMMAND}"]`) });
-  const metric = operation.locator('tr[data-param-name="metric"] input');
-  await metric.fill("");
-  await metric.pressSequentially(FACT_METRIC);
+  // The same by hand, on a docs page nothing was handed to: only the metric is typed in. The docs
+  // are the selected domains', and a system domain is one the reader selects.
+  await page.goto("/openapi");
+  await page.getByTestId("navbar-domain-trigger").click();
+  await page.locator('input[data-testid="navbar-domain-item-meta"]').check();
+  await page.keyboard.press("Escape");
+  const docs = page.frameLocator("iframe.openapi-frame");
+  await docs.locator('.opblock-tag[data-tag="meta"]').click({ timeout: 60000 });
+  const operation = docs.locator(".opblock", {
+    has: page.locator(`[data-path="${COMMAND}"]`),
+  });
+  await operation.locator(".opblock-summary-control").click();
+  await operation.locator('tr[data-param-name="metric"] input').pressSequentially(FACT_METRIC);
   const typed = answer();
   await operation.locator(".btn.execute").click();
   await expectTotal(await typed);

@@ -228,6 +228,20 @@ def test_a_table_s_parameters_state_one_type_and_which_are_required(document):
     assert schema["required"] == []
 
 
+def test_a_json_parameter_left_alone_narrows_nothing(document):
+    """Swagger UI fills a JSON list or object that states no default with a made-up example, and
+    sends it with a call typed in by hand: a filter and an order on columns that are not there."""
+    left_out = {"array": [], "object": {}}
+    said = {
+        name: (_schema(p).get("default"), left_out[_schema(p)["type"]])
+        for name, p in _parameters(document)
+        if "content" in p and not p.get("required")
+    }
+    assert "/meta/commands/provisa.query_metric filter" in said
+    assert "/shelter/keepers params" in said
+    assert {n: stated for n, (stated, empty) in said.items() if stated != empty} == {}
+
+
 def test_a_request_body_still_takes_null(document):
     operation = document["paths"]["/shelter/commands/every_type_mutation"]["post"]
     properties = operation["requestBody"]["content"]["application/json"]["schema"]["properties"]
