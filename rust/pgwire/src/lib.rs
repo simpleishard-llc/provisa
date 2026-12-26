@@ -3,11 +3,19 @@
 // result has: the engine's Arrow batches, or a row result's rows (read as they are, pyrows.rs). tests/unit/pgwire_encoder/test_differential.py holds it to PostgreSQL
 // 17's answers, byte for byte (floats within one part in 10^14).
 
+// Without the module (the `python` feature) the crate is read through `kept` and `tz` alone
+// (REQ-2404): the Arrow and row writers' only callers are the module's functions, and they are
+// still compiled so that the crate's own tests hold `kept` to their bytes.
+#![cfg_attr(not(feature = "python"), allow(dead_code))]
+
 mod coerce;
 pub mod duckdb;
 mod fmt_num;
 mod json;
+// REQ-2404: a kept read's rows from the compiled execute's results, with no Python.
+pub mod kept;
 mod pgtypes;
+#[cfg(feature = "python")]
 mod pyrows;
 mod pyval;
 mod temporal;
@@ -17,15 +25,20 @@ pub mod tz;
 mod tz_rules;
 mod unicode_tables;
 
+#[cfg(feature = "python")]
 use std::sync::Arc;
 
 use arrow::array::*;
 use arrow::compute::cast;
 use arrow::datatypes::*;
+#[cfg(feature = "python")]
 use arrow::pyarrow::FromPyArrow;
 use arrow::record_batch::RecordBatch;
+#[cfg(feature = "python")]
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
+#[cfg(feature = "python")]
 use pyo3::prelude::*;
+#[cfg(feature = "python")]
 use pyo3::types::PyBytes;
 
 use coerce::Coercer;
@@ -44,6 +57,8 @@ pub enum EncErr {
     NoDirectWriter(String),
 }
 
+// Python's exceptions, for the module alone: the crate's own error names none.
+#[cfg(feature = "python")]
 impl From<EncErr> for PyErr {
     fn from(e: EncErr) -> PyErr {
         match e {
@@ -1210,6 +1225,7 @@ fn write_rows(cols: &mut [Col], nrows: usize, out: &mut Vec<u8>) -> R<usize> {
 /// The DataRow messages of every row of `batch`, each column encoded as the BVType named in
 /// `types` (BVType member names; "xml[]" for xml's array) in format `formats[i]` (0 text,
 /// 1 binary), its values first brought through the coercers named in `coercers[i]`.
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (batch, types, formats=None, coercers=None))]
 fn encode_batch<'py>(
@@ -1229,6 +1245,7 @@ fn encode_batch<'py>(
     Ok(PyBytes::new(py, &out))
 }
 
+#[cfg(feature = "python")]
 /// A row result's batch's cells (REQ-2195), each row any sequence of its cells: `kinds` the
 /// engine's type name of each column (or None), for the text of a value no rule reads.
 fn read_cells(
@@ -1255,6 +1272,7 @@ fn read_cells(
 
 /// The DataRow messages of a row result's rows (REQ-2195), each row a sequence of its cells,
 /// encoded as encode_batch encodes a batch's; `kinds` the engine's type name of each column.
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (rows, types, formats=None, coercers=None, kinds=None))]
 fn encode_rows<'py>(
@@ -1277,6 +1295,7 @@ fn encode_rows<'py>(
 
 /// encode_stream for a row result: each of `batches` a list of rows, its DataRow bytes handed to
 /// `write`. Returns the row count.
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (batches, types, write, formats=None, coercers=None, kinds=None))]
 fn encode_rows_stream<'py>(
@@ -1307,6 +1326,7 @@ fn encode_rows_stream<'py>(
 /// Streams every batch of a pyarrow RecordBatchReader (or any iterable of batches) through the
 /// encoder, handing each batch's DataRow bytes to `write` — the shape send_data_rows has, one write
 /// per chunk. Returns the row count.
+#[cfg(feature = "python")]
 #[pyfunction]
 #[pyo3(signature = (batches, types, write, formats=None, coercers=None))]
 fn encode_stream<'py>(
@@ -1336,6 +1356,7 @@ fn encode_stream<'py>(
 /// message, forwarded verbatim in send_data_rows' chunks of 500 rows (one `write` per chunk).
 /// Each is checked to be one DataRow message, so a malformed one never reaches the client's
 /// stream. Returns the row count.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn forward_raw<'py>(py: Python<'py>, rows: &Bound<'py, PyAny>, write: &Bound<'py, PyAny>) -> PyResult<usize> {
     const CHUNK: usize = 500;
@@ -1393,6 +1414,7 @@ fn check_data_row(msg: &[u8]) -> R<()> {
 
 /// The catalog names the reg* writers read (server._register_reg_types): pg_proc's names and
 /// pg_type's, each as (oid, name) in catalog order. Called once at import.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn register_catalog_names(procs: Vec<(i64, String)>, types: Vec<(i64, String)>) {
     let mut names = pgtypes::CatalogNames::default();
@@ -1408,12 +1430,14 @@ fn register_catalog_names(procs: Vec<(i64, String)>, types: Vec<(i64, String)>) 
 
 /// The offsets (seconds east of UTC) of a named zone at instants (seconds after the epoch, within
 /// years 1..=9999) as every encoder reads them, or None for a zone the tables do not hold.
+#[cfg(feature = "python")]
 #[pyfunction]
 fn zone_offsets(name: &str, secs: Vec<i64>) -> Option<Vec<i32>> {
     let zone = tz::Zone::named(name)?;
     Some(secs.into_iter().map(|s| zone.offset_at(s)).collect())
 }
 
+#[cfg(feature = "python")]
 #[pymodule]
 fn pgwire_encoder(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(encode_batch, m)?)?;

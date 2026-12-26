@@ -21,7 +21,7 @@ use crate::libpq::{status, Libpq, SQLSTATE};
 use crate::session::{Sending, Session};
 use crate::socket;
 use crate::stop::{Stop, GRACE};
-use crate::{abandoned, After, Cancelled, Failure, RawResult, ServerError, Statement, Step, Wait};
+use crate::{abandoned, After, Cancelled, Failure, Format, RawResult, ServerError, Statement, Step, Wait};
 
 /// The longest a blocking wait goes without a look at what else may end it (psycopg's own).
 const SLICE: Duration = Duration::from_millis(100);
@@ -84,11 +84,13 @@ struct Want {
     text: Cow<'static, CStr>,
     types: Arc<[u32]>,
     values: Values,
+    /// The form its result is asked for in.
+    result: Format,
 }
 
 impl Want {
     fn plain(part: Part, text: &'static CStr) -> Self {
-        Self { part, text: Cow::Borrowed(text), types: Arc::new([]), values: Values::default() }
+        Self { part, text: Cow::Borrowed(text), types: Arc::new([]), values: Values::default(), result: Format::Text }
     }
 }
 
@@ -157,8 +159,9 @@ impl Run {
         types: Arc<[u32]>,
         values: Values,
         zone: Option<&str>,
+        result: Format,
     ) -> Self {
-        let statement = Want { part: Part::Statement, text: Cow::Owned(text), types, values };
+        let statement = Want { part: Part::Statement, text: Cow::Owned(text), types, values, result };
         let mut todo = VecDeque::with_capacity(4);
         if let Some(zone) = zone {
             let mut value = Values::with_capacity(1);
@@ -170,6 +173,7 @@ impl Run {
                 text: Cow::Borrowed(c"SELECT set_config('TimeZone', $1, true)"),
                 types: Arc::new([0]),
                 values: value,
+                result: Format::Text,
             }));
             todo.push_back(Todo::Send(statement));
             todo.push_back(Todo::Send(Want::plain(Part::Commit, c"COMMIT")));
@@ -321,6 +325,7 @@ impl Run {
     fn send_statement(&mut self, want: Want) -> (c_int, &'static str) {
         let (pq, conn) = (self.pq(), self.conn());
         let (text, n) = (want.text.as_ptr(), want.values.cells.len() as c_int);
+        let result = want.result.code();
         let upkeep = want.part == Part::Upkeep;
         let sending = if self.session.facts.prepares && !upkeep {
             self.session.prepared().sending(&want.text, &want.types)
@@ -342,8 +347,15 @@ impl Run {
                     self.now = Some(InFlight::Running(want.part));
                     let (cells, lengths) = (want.values.pointers(), want.values.lengths());
                     let formats = want.values.formats.as_ptr();
-                    let sent =
-                        (pq.send_query_prepared)(conn, name.as_ptr(), n, cells.as_ptr(), lengths.as_ptr(), formats, 0);
+                    let sent = (pq.send_query_prepared)(
+                        conn,
+                        name.as_ptr(),
+                        n,
+                        cells.as_ptr(),
+                        lengths.as_ptr(),
+                        formats,
+                        result,
+                    );
                     (sent, "sending prepared query")
                 }
                 // With no values, the simple protocol, as psycopg: it alone takes a text of
@@ -357,7 +369,7 @@ impl Run {
                     let (cells, lengths) = (want.values.pointers(), want.values.lengths());
                     let (types, formats) = (want.types.as_ptr(), want.values.formats.as_ptr());
                     let sent =
-                        (pq.send_query_params)(conn, text, n, types, cells.as_ptr(), lengths.as_ptr(), formats, 0);
+                        (pq.send_query_params)(conn, text, n, types, cells.as_ptr(), lengths.as_ptr(), formats, result);
                     (sent, "sending query and params")
                 }
             }
@@ -504,7 +516,7 @@ impl Exchange {
     /// `session` has begun this exchange (`Session::begin`).
     pub fn new(session: Arc<Session>, stop: Stop, statement: &Statement, values: Values) -> Self {
         let (text, types) = (CString::from(&*statement.text), statement.types.clone());
-        let run = Run::new(session, stop, text, types, values, statement.zone.as_deref());
+        let run = Run::new(session, stop, text, types, values, statement.zone.as_deref(), statement.result);
         Self { run, result: None, rows: None, failure: None }
     }
 
@@ -675,7 +687,8 @@ mod tests {
         assert!(session.begin());
         let stop = Stop::new();
         let (text, types) = (c"SELECT 1".to_owned(), Arc::new([]));
-        let mut run = Run::new(session.clone(), stop.clone(), text, types, Values::default(), Some("UTC"));
+        let (values, zone) = (Values::default(), Some("UTC"));
+        let mut run = Run::new(session.clone(), stop.clone(), text, types, values, zone, Format::Text);
         assert_eq!(run.advance(), Turn::Answer);
         // SAFETY: no result is passed.
         unsafe { run.took(None) };
@@ -684,5 +697,51 @@ mod tests {
         assert_eq!(SENT.load(Ordering::SeqCst), 1);
         assert_eq!(run.end(), After::Discard);
         assert!(session.discarded());
+    }
+
+    static RESULT_FORMAT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+    unsafe extern "C" fn send_query_params(
+        _conn: Opaque,
+        _text: *const c_char,
+        _n: c_int,
+        _types: *const u32,
+        _cells: *const *const c_char,
+        _lengths: *const c_int,
+        _formats: *const c_int,
+        result: c_int,
+    ) -> c_int {
+        RESULT_FORMAT.store(result as usize, Ordering::SeqCst);
+        1
+    }
+
+    /// REQ-2404: a statement's result is asked for in its `Format` (pgwire-adapter-design.md,
+    /// section 5, "Formats"); BEGIN and the zone stay text.
+    #[test]
+    fn the_statement_asks_for_its_result_in_its_format() {
+        let pq: &'static Libpq = Box::leak(Box::new(Libpq {
+            send_query,
+            send_query_params,
+            flush: nothing_left,
+            is_busy: nothing_left,
+            get_cancel: no_key,
+            free_cancel,
+            ..unloaded()
+        }));
+        let facts = Facts { pool: "p".into(), raw_readable: true, zone: None, prepares: false };
+        for (format, code) in [(Format::Binary, 1), (Format::Text, 0)] {
+            let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts.clone()), 1));
+            assert!(session.begin());
+            let mut values = Values::with_capacity(1);
+            values.push(Some(b"7"), false);
+            let (text, types) = (c"SELECT $1::int".to_owned(), Arc::new([23]));
+            let mut run = Run::new(session.clone(), Stop::new(), text, types, values, None, format);
+            assert_eq!(run.advance(), Turn::Answer);
+            assert_eq!(RESULT_FORMAT.load(Ordering::SeqCst), code);
+            // SAFETY: no result is passed.
+            unsafe { run.took(None) };
+            assert_eq!(run.advance(), Turn::Ended);
+            assert_eq!(run.end(), After::Keep);
+        }
     }
 }
