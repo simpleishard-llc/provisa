@@ -169,6 +169,27 @@ def _attach_url(url: Any) -> str:
     return url.set(drivername=url.get_backend_name()).render_as_string(hide_password=False)
 
 
+def _attach_as(attach: str, base: str, alias: str) -> str:
+    """The ATTACH ``attach``, written for the alias ``base``, made under ``alias``. One that does
+    not name ``base`` as an identifier (a config-declared template's own spelling) is refused: it
+    would be made under ``base`` again, beside the attach kept under that name."""
+    if alias == base:
+        return attach
+    if ident(base) not in attach:
+        raise ValueError(f"the ATTACH for {base!r} does not name it as an identifier: {attach}")
+    return attach.replace(ident(base), ident(alias))
+
+
+def _free_alias(gate: _CatalogGate, base: str) -> str:
+    """``base``, or where an attach of that name is kept for the results still reading it
+    (``_CatalogGate.retire``), the first of ``base~2``, ``base~3``, ... that none is kept under."""
+    alias, n = base, 1
+    while gate.is_retired(alias):
+        n += 1
+        alias = f"{base}~{n}"  # naming-ok: internal DuckDB attach alias of a replaced attach
+    return alias
+
+
 class _CatalogGate(ReadersWriterGate):
     """Readers-writer gate over the shared DuckDB connection's catalog.
 
@@ -193,12 +214,19 @@ class _CatalogGate(ReadersWriterGate):
     done, and before the next begins. DuckDB resolves an attached database by name several times
     as it binds and starts one statement, and one that meets two databases of the name fails
     ("already used by a different database in this transaction"). A result already open
-    (:meth:`opened`) has what it reads and is not waited for: the request replacing the attach may
-    itself hold it."""
+    (:meth:`opened`) is not waited for: the request replacing the attach may itself hold it.
+
+    Nor does it have all it reads: DuckDB's sqlite scan looks its database up by name when the scan
+    starts, and a scan of a UNION ALL's second branch, or of a subquery, may start after the result
+    is open. An attach replaced while results are open is therefore kept, under its own alias, until
+    the last of them ends (:meth:`retire`), and the attach that replaces it takes another alias."""
 
     def __init__(self) -> None:
         super().__init__()
-        self._open_results = 0  # of the readers, those whose result is open and being drained
+        # Of the readers, the holds of those whose result is open and being drained.
+        self._open: set[ReadHold] = set()
+        # An attach replaced while results were open, by alias: the holds of those still open.
+        self._retired: dict[str, set[ReadHold]] = {}
         self._holds: dict[str, _ReadHold] = {}
 
     def hold_reads(self, key: str, hold: _ReadHold) -> None:
@@ -244,18 +272,52 @@ class _CatalogGate(ReadersWriterGate):
         (:meth:`release_opened`)."""
         with self._cond:
             hold.kept = True
-            self._open_results += 1
+            self._open.add(hold)
             self._cond.notify_all()
 
-    def release_opened(self) -> None:
-        """Give back the read of a result that has ended."""
+    def release_opened(self, hold: ReadHold, detach: Callable[[str], None]) -> None:
+        """Give back the read of ``hold``'s result, which has ended, after ``detach`` has let go of
+        each attach retired while it was open that no result still open read. Its alias is
+        retired (:meth:`is_retired`) until its detach is done, and no writer comes in before."""
         with self._cond:
-            self._open_results -= 1
-            self.release_read()
+            self._open.discard(hold)
+            done = []
+            # Only those ``hold`` was among: one whose last result has ended already is being
+            # detached by that result's end. A list: the lock is re-entrant, and a result dropped
+            # on this thread may end inside the loop.
+            for alias, still_open in list(self._retired.items()):
+                if hold in still_open:
+                    still_open.discard(hold)
+                    if not still_open:
+                        done.append(alias)
+        try:
+            for alias in done:
+                detach(alias)
+        finally:
+            with self._cond:
+                try:
+                    for alias in done:
+                        del self._retired[alias]
+                finally:
+                    self.release_read()
+
+    def retire(self, alias: str) -> bool:
+        """Keep the attach ``alias``, replaced between statements (:meth:`between_statements`), for
+        the results open now; False where none is, and it is to be detached at once."""
+        with self._cond:
+            if not self._open:
+                return False
+            self._retired[alias] = set(self._open)
+            return True
+
+    def is_retired(self, alias: str) -> bool:
+        """``alias`` names an attach kept for the results open at its replacement."""
+        with self._cond:
+            return alias in self._retired
 
     def _begin_between(self) -> None:
         with self._cond:
-            while self._writing or self._readers > self._open_results:
+            while self._writing or self._readers > len(self._open):
                 request_deadline.wait_turn(self._cond)
             self._writing = True
 
@@ -423,10 +485,13 @@ class _OpenStream:
     ends each stream still open when it closes (REQ-1316). It ends once, whichever comes first:
     its consumer's close, its last batch, or the runtime's close."""
 
-    def __init__(self, runtime: DuckDBFederationRuntime, cur: Any, reader: Any) -> None:
+    def __init__(
+        self, runtime: DuckDBFederationRuntime, cur: Any, reader: Any, hold: ReadHold
+    ) -> None:
         self._runtime = runtime
         self._cur = cur
         self._reader = reader
+        self.hold = hold  # the catalog read it gives back as it ends
         # Held while a batch is read and while the stream ends: the reader is never closed under a
         # read in progress (the runtime's close interrupts that read first).
         self._lock = threading.Lock()
@@ -592,6 +657,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self._remote_tables: dict[tuple[str, str, str], tuple[str, str, str]] = {}
         self._dbx_lock = threading.Lock()
         self._raw_attached: set[str] = set()  # source ids whose remote DB is already ATTACHed
+        # The alias each raw attach was made under, by the alias its connector names: another
+        # where an attach of that name, replaced, is kept for the results still reading it
+        # (_CatalogGate.retire).
+        self._attached_as: dict[str, str] = {}
         # REQ-1529: the ATTACH each raw alias was made with, so an environment reaching the same
         # source id through a different connection gets an attach of its own.
         self._raw_attach_ddl: dict[str, str] = {}
@@ -803,7 +872,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         other catalog's view reads (an environment on the same connection shares it, REQ-1529).
         Between statements (``_CatalogGate.between_statements``), not as a writer, which waits for
         every open result too: a statement waits for this, and its own request may hold a result
-        open. DuckDB keeps a detached database for the results still reading it.
+        open. A remote database results are open over is kept under its alias until the last of
+        them ends (``_CatalogGate.retire``); the source's next attach takes an alias of its own.
 
         REQ-2267: the attach of a dev-mode code source's sidecar is made of its code and schemas
         alone (``ServedCode``). While those are what they were, a change of the source's row
@@ -822,16 +892,25 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
     def _detach(self, alias: str) -> None:
         """Detach one database attached for a source -- a remote one, or the catalog its views
-        stand in -- and forget what was exposed there."""
+        stand in -- and forget what was exposed there. A remote one that results open now read is
+        detached as the last of them ends (``_CatalogGate.retire``): only views name the catalog,
+        and they are bound as a statement is, but a scan looks its remote database up by name as
+        it starts. Called with the catalog gate held (``between_statements`` or ``write``)."""
+        retired = False
         if alias not in self._unreachable:  # else it is detached already (_set_aside_unreachable)
-            self._on_instance(f"DETACH {ident(alias)}")
+            retired = alias in self._raw_attach_ddl and self._catalog_gate.retire(alias)
+            if not retired:
+                self._on_instance(f"DETACH {ident(alias)}")
+        for base in [b for b, named in self._attached_as.items() if named == alias]:
+            del self._attached_as[base]
         self._unreachable.pop(alias, None)
         del self._attach_source[alias]
         self._raw_attached.discard(alias)
         self._raw_attach_ddl.pop(alias, None)
         self._served_code.pop(alias, None)
         self._released.discard(alias)
-        self._let_file_go(alias)
+        if not retired:  # else its file is let go with it (_let_retired_go)
+            self._let_file_go(alias)
         if alias not in self._phys_catalogs:
             return
         self._phys_catalogs.discard(alias)
@@ -1184,41 +1263,53 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self._reach_location(details)  # REQ-1997: a file database in a remote location
         if details.get("signs_in") == "motherduck":
             self._sign_in_motherduck(source)  # REQ-1998: before its ATTACH
-        raw_alias = details.get("raw_alias", source.id)
+        base = details.get("raw_alias", source.id)
         attach = details["attach"]
         served: ServedCode | None = details.get("served_code")
+        raw_alias = self._attached_as.get(base, base)
         if raw_alias in self._released:
             # REQ-2267: left standing by the source's release; it is replaced only when the code
             # or the schemas it was made of have changed since.
-            if self._raw_attach_ddl[raw_alias] != attach or self._served_code[raw_alias] != served:
+            if (
+                self._raw_attach_ddl[raw_alias] != _attach_as(attach, base, raw_alias)
+                or self._served_code[raw_alias] != served
+            ):
                 with self._catalog_gate.between_statements():
                     self._detach(raw_alias)
             self._released.discard(raw_alias)
-        if raw_alias in self._raw_attached and self._raw_attach_ddl[raw_alias] != attach:
+        raw_alias = self._attached_as.get(base, base)
+        if raw_alias in self._raw_attached and self._raw_attach_ddl[raw_alias] != _attach_as(
+            attach, base, raw_alias
+        ):
             # REQ-1529, REQ-1942: one source id reached through another connection -- an
             # environment that binds the source to a database of its own (a dev lane repointed,
             # a synthetic lane bound to its store). It gets an attach of its own, named for the
             # catalog it is read under; an environment inheriting the connection shares the one
             # already attached, the ATTACH being the same.
-            catalog_alias = f"{raw_alias}__{self._catalog_of(source)}"  # naming-ok: internal DuckDB catalog attach alias
-            attach = attach.replace(ident(raw_alias), ident(catalog_alias))
-            if (
-                catalog_alias in self._raw_attached
-                and self._raw_attach_ddl[catalog_alias] != attach
+            catalog_alias = f"{base}__{self._catalog_of(source)}"  # naming-ok: internal DuckDB catalog attach alias
+            attach = attach.replace(ident(base), ident(catalog_alias))
+            base = catalog_alias
+            raw_alias = self._attached_as.get(base, base)
+            if raw_alias in self._raw_attached and self._raw_attach_ddl[raw_alias] != _attach_as(
+                attach, base, raw_alias
             ):
                 # The environment's binding changed: its old connection is let go.
                 with self._catalog_gate.between_statements():
-                    self._detach(catalog_alias)
-            raw_alias = catalog_alias
+                    self._detach(raw_alias)
         with self._raw_attach_lock:
+            raw_alias = self._attached_as.get(base, base)
             if raw_alias in self._raw_attached:
                 return raw_alias
+            if base not in self._attached_as:  # else an attach set aside, made again by its name
+                raw_alias = _free_alias(self._catalog_gate, base)
+            attach = _attach_as(attach, base, raw_alias)
             self._on_instance(attach)
             pool = details.get("pool_max_connections")
             if pool is not None:  # REQ-1909: a postgres source's pool (DuckDBPostgresConnector)
                 # The pool is the catalog's as attached: an environment's own attach is named for
                 # its catalog above, and so is the pool its statement configures.
                 self._on_instance(configure_pool(raw_alias, pool))
+            self._attached_as[base] = raw_alias
             self._raw_attached.add(raw_alias)
             self._unreachable.pop(raw_alias, None)
             self._raw_attach_ddl[raw_alias] = attach
@@ -1245,14 +1336,17 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         @contextmanager
         def paused() -> Iterator[None]:
             # REQ-1905: a detach whose attach again never came would empty every later read.
-            with (
-                self._catalog_gate.write(),
-                request_deadline.holding(
+            with self._catalog_gate.write():
+                if raw_alias not in self._raw_attached:
+                    # Detached since the pause began: a replaced attach is let go once the
+                    # results reading it end (_let_retired_go), which this write waited for.
+                    yield
+                    return
+                with request_deadline.holding(
                     lambda: self._on_instance(f"DETACH {ident(raw_alias)}"),
                     lambda: self._on_instance(self._raw_attach_ddl[raw_alias]),
-                ),
-            ):
-                yield
+                ):
+                    yield
 
         self._file_holders[raw_alias] = (path, file_locks.register(path, paused))
 
@@ -2299,7 +2393,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def _open_stream(self, cur: Any, reader: Any, hold: ReadHold) -> _OpenStream:
         """Hold ``cur`` and ``reader`` as a stream the runtime's close ends (REQ-1316). A runtime
         already closed (a statement that raced its shutdown) ends it at once and refuses."""
-        stream = _OpenStream(self, cur, reader)
+        stream = _OpenStream(self, cur, reader, hold)
         self._catalog_gate.opened(hold)  # the stream gives the read back (_stream_ended)
         with self._streams_lock:
             closed = self._closed
@@ -2313,7 +2407,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def _stream_ended(self, stream: _OpenStream) -> None:
         with self._streams_lock:
             self._streams.discard(stream)
-        self._catalog_gate.release_opened()
+        self._catalog_gate.release_opened(stream.hold, self._let_retired_go)
+
+    def _let_retired_go(self, alias: str) -> None:
+        """Detach an attach kept for the results open at its replacement, the last of them ended."""
+        self._on_instance(f"DETACH {ident(alias)}")
+        self._let_file_go(alias)
 
     def close(self) -> None:
         """Close the runtime and release its database instance (REQ-1316): every result still

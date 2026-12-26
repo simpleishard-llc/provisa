@@ -23,12 +23,16 @@ and one released is detached when the last result open at its release ends.
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 from typing import Any
 
 import duckdb
 import pytest
 
 from provisa.codehost.duckdb_sql import engine_error
+from provisa.core.models import SourceType
+from provisa.federation.duckdb_runtime import _CatalogGate
+from provisa.federation.file_locks import ReadHold
 from tests.bound_statements import duck
 from tests.unit.federation import test_attach_replaced_between_statements as replaced
 
@@ -122,3 +126,86 @@ def test_a_transaction_context_error_met_in_a_later_batch_is_a_transaction_excep
     raised = engine_error(OSError(message))
     assert isinstance(raised, duckdb.TransactionException)
     assert str(raised) == message
+
+
+@pytest.fixture
+def duck_shop(tmp_path) -> list[SimpleNamespace]:
+    """The two tables of a DuckDB file source, which the engine attaches read-only and holds."""
+    path = tmp_path / "shop.duckdb"
+    con = duckdb.connect(str(path))
+    for table in ("a", "b"):
+        con.execute(f"CREATE TABLE {table} AS SELECT range AS x FROM range(100)")
+    con.close()
+    return [
+        SimpleNamespace(
+            id="shop",
+            type=SourceType.duckdb,
+            catalog="shop",
+            path=str(path),
+            federation_hints={},
+            mapping={},
+            schema_name="main",
+            table_name=table,
+        )
+        for table in ("a", "b")
+    ]
+
+
+def test_a_duckdb_file_attached_again_under_an_open_result_is_held_once_after(
+    runtime, duck_shop, monkeypatch
+):
+    """The file is attached under a second alias while the first is kept for the open result,
+    and only the second is left holding it once that result ends."""
+    runtime._con.cursor().execute("SET GLOBAL threads=1")
+    _attach(runtime, duck_shop)
+    opened = runtime._open_stream
+
+    def _opened_then_replaced(*args: Any) -> Any:
+        stream = opened(*args)
+        runtime.release_source("shop", "shop")
+        _attach(runtime, duck_shop)
+        return stream
+
+    monkeypatch.setattr(runtime, "_open_stream", _opened_then_replaced)
+    sql, rows = READS["union"]
+    assert _drain(runtime, "run_sync", sql) == rows
+    monkeypatch.undo()
+    assert "_src_shop" not in _databases(runtime)
+    assert list(runtime._file_holders) == ["_src_shop~2"]
+    assert _drain(runtime, "run_sync", sql) == rows
+
+
+def _opened_result(gate: _CatalogGate) -> ReadHold:
+    with gate.read() as hold:
+        gate.opened(hold)
+    return hold
+
+
+def test_a_result_opened_after_a_replacement_does_not_end_the_kept_attach():
+    """Only a result open at the replacement keeps the attach; one ending while the last of those
+    is detaching it neither detaches it again nor leaves its read counted."""
+    gate = _CatalogGate()
+    before = _opened_result(gate)
+    with gate.between_statements():
+        assert gate.retire("_src_shop")
+    after = _opened_result(gate)
+    detaching, go_on = threading.Event(), threading.Event()
+    detached: list[str] = []
+
+    def _detach(alias: str) -> None:
+        detached.append(alias)
+        detaching.set()
+        assert go_on.wait(30)
+
+    ender = threading.Thread(target=gate.release_opened, args=(before, _detach))
+    ender.start()
+    assert detaching.wait(30)
+    assert gate.is_retired("_src_shop")  # its name is taken until its detach is done
+    gate.release_opened(after, _detach)
+    go_on.set()
+    ender.join(30)
+    assert detached == ["_src_shop"]
+    assert not gate.is_retired("_src_shop")
+    assert gate._readers == 0
+    with gate.write():
+        pass
