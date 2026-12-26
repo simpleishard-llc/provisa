@@ -26,6 +26,7 @@ from types import SimpleNamespace
 import pytest
 
 from provisa._encoders import freshness
+from provisa.core import request_deadline
 from provisa.core.request_context import current_org
 from provisa.federation import query_residency, replica_state, replica_state_view
 from provisa.federation.query_residency import replica_rule
@@ -326,19 +327,28 @@ async def test_however_many_copies_expire_at_once_the_refresh_of_each_is_asked_f
     caplog,
 ):
     """More than one step of the reader's may take is no outage: each statement and each request
-    has a time of its own, and what is done stays done."""
+    has a time of its own, and what is done stays done.
+
+    What a statement takes is charged to the time it was given, not waited out: a loaded host
+    then takes none of it that the test counts on."""
     monkeypatch.setattr(replica_state_view, "READ_BATCH", 2)
-    monkeypatch.setattr(replica_state_view, "READ_S", 0.5)
+    monkeypatch.setattr(replica_state_view, "READ_S", 60.0)
     wiring.hold = True
     real_read, real_ask = replica_state.read_many, replica_state.request_refreshes
     asked: list = []
 
+    def takes_most_of_its_time() -> None:
+        given = request_deadline.current()
+        assert given is not None
+        given.expires -= 0.6 * replica_state_view.READ_S  # no two of them fit in the time of one
+        given.check()
+
     async def slow_read(conn, keys):
-        await asyncio.sleep(0.2)  # four of them take longer than one may
+        takes_most_of_its_time()
         return await real_read(conn, keys)
 
     async def slow_ask(conn, keys, *, retry):
-        await asyncio.sleep(0.2)  # and so do the requests
+        takes_most_of_its_time()
         asked.extend(keys)
         return await real_ask(conn, keys, retry=retry)
 
