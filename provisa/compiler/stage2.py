@@ -4635,7 +4635,8 @@ def _read_returned(
     name = f"{KEY_MARK}w"
     _as_exposed(returning, tid, gov_ctx)
     listed = [exp.column(e.alias, table=alias, quoted=True) for e in served.expressions]
-    _returned_as_carried(returning, served, alias, tid, gov_ctx, rows)
+    stored = bool(write.meta.get(STORED_NAMES))
+    _returned_as_carried(returning, served, alias, tid, gov_ctx, rows, stored)
     if beside or rows:
         # The rows written carry their key here, which no star of the list stands for.
         for star in [e for e in returning.expressions if _is_star(e)]:
@@ -4691,11 +4692,13 @@ def _returned_as_carried(
     tid: int,
     gov_ctx: GovernanceContext,
     rows: Sequence[tuple[exp.Column, str]],
+    stored: bool,
 ) -> None:
     """Each of ``rows``, a column of ``returning`` that reads the target's row before the write or
     after it, returned by the write as ``served`` returns the rest -- a served column, masked; one
     the role is not served refused (V003), and a faked one (V006) -- under a name of governance's
-    own, which the list reads it by; a star of one is its every such column."""
+    own, which the list reads it by; a star of one is its every such column. ``stored``: each is
+    named by the name its column is stored under alone (:func:`_registered_as`)."""
     from provisa.compiler.naming import apply_sql_name
 
     carried: dict[tuple[str, str], str] = {}
@@ -4736,13 +4739,14 @@ def _returned_as_carried(
                 ]
             )
             continue
-        physical = _registered_as(col.this, tid, gov_ctx, False)
+        physical = _registered_as(col.this, tid, gov_ctx, stored)
         if physical is None or not _served(gov_ctx, tid, physical):
             raise PermissionError(f"[V003] Column {col.name!r} is not visible to this role")
         _refuse_faked(tid, physical, gov_ctx)
         held = carry(row, physical)
         in_list = col.parent is returning
-        col.replace(exp.alias_(held, col.name, quoted=True) if in_list else held)
+        said = folded_identifier(col.this)
+        col.replace(exp.alias_(held, said, quoted=True) if in_list else held)
 
 
 def _plain_write(write: exp.Expr, role_where: exp.Where | None) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -5750,7 +5754,8 @@ def _returned_beside(reads: _WriteReads, returning: exp.Returning) -> list[exp.E
                 listed += starred(item)
             continue
         item = None
-        if _is_star(expr) and not reads.names_target(expr):
+        row = isinstance(expr, exp.Column) and reads.row_of(expr) is not None
+        if _is_star(expr) and not reads.names_target(expr) and not row:
             item = next((i for i in reads.source if _relation_reads(i, list(expr.parts))), None)
         listed += [expr] if item is None else starred(item)
     returning.set("expressions", listed)
@@ -5761,6 +5766,8 @@ def _returned_beside(reads: _WriteReads, returning: exp.Returning) -> list[exp.E
         if node.table:
             if reads.near(node, parts) is not None or reads.names_target(node):
                 continue
+            if reads.row_of(node) is not None:
+                continue  # the target's row before the write or after it (_read_returned)
             item = next((i for i in reads.source if _relation_reads(i, parts)), None)
             if item is None:
                 continue
@@ -5788,8 +5795,8 @@ def _returned_beside(reads: _WriteReads, returning: exp.Returning) -> list[exp.E
 
 
 def _refuse_whole_rows_beside(reads: _WriteReads, returning: exp.Returning) -> None:
-    """Refuse (V006) the target's whole row in a RETURNING that reads another relation too: the
-    rows written carry their key there (:func:`_read_returned`)."""
+    """Refuse (V006) the target's whole row in a RETURNING that reads another relation, or old or
+    new, too: the rows written carry their key, or those rows, there (:func:`_read_returned`)."""
     rows = {folded(_alias_for(reads.target)), folded(reads.target.name)}
     for node, parts in _names_read(returning):
         starred = _is_star(node) and node.parent is not returning
@@ -5797,7 +5804,7 @@ def _refuse_whole_rows_beside(reads: _WriteReads, returning: exp.Returning) -> N
         if folded(parts[0].name) in rows and (starred or whole):
             raise PermissionError(
                 f"[V006] RETURNING may not read the whole row {parts[0].name!r} beside another "
-                "relation's columns: name each column to return"
+                "relation's columns, or old or new: name each column to return"
             )
 
 
@@ -5907,6 +5914,9 @@ def _govern_write(
     if returning is None:
         return tree
     if reads:
+        if rows:
+            # The rows written carry old and new under governance's names there.
+            _refuse_whole_rows_beside(written, returning)
         _judge_returned_reads(written, returning)
         return _read_returned(tree, write, target, tid, gov_ctx, beside=bool(brought), rows=rows)
     _govern_returned_names(written, returning)

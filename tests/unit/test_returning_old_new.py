@@ -291,3 +291,57 @@ def test_the_validator_refuses_old_and_new_outside_returning(sql):
     from tests.unit.test_v003_stopgap import _codes
 
     assert set(_codes(sql)) & {"V003", "V006"}
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        "UPDATE sales.customer AS t SET name = 'q' WHERE t.id = 2",
+        "DELETE FROM sales.customer AS t WHERE t.id = 2",
+        "UPDATE sales.customer AS t SET name = 'q' WHERE t.id = (SELECT 2)",
+    ],
+    ids=["update", "delete", "update in steps"],
+)
+def test_old_holds_the_read_rule_where_the_grant_states_its_own_rows(write):
+    """A grant's rows of its own do not widen what the role reads: the rows before the write
+    are those of its read rule too."""
+    from provisa.compiler.rls import read_rule
+
+    gov = _gov(rules={1: "region = 'w'"}, dialect="postgres")
+    for op in ("update", "delete"):
+        gov.write_grants[1][op]["rows"] = read_rule("id > 0")
+    tree = _governed(f"{write} RETURNING old.*", gov)
+    held = tree.sql("postgres")
+    assert "'w'" in held and "> 0" in held and _rows_read(tree)["old"] == {"id", "region"}, held
+
+
+def test_no_whole_row_of_the_target_is_read_beside_old_or_new():
+    """Read in steps, the rows written carry old and new under governance's names."""
+    with pytest.raises(PermissionError, match=r"V006\].*whole row 't'"):
+        apply_governance(
+            "UPDATE sales.customer AS t SET region = 'z' WHERE t.id = 2 "
+            "RETURNING CAST(t AS text), old.region, (SELECT 1)",
+            _gov(dialect="postgres"),
+        )
+
+
+@pytest.mark.parametrize("returned", ["OLD.region", "OLD.*"])
+def test_a_source_quoted_in_another_case_leaves_old_the_row_before(returned):
+    """``"OLD"`` names the source; unquoted, ``OLD`` folds to the target's row before the write."""
+    tree = _governed(
+        "UPDATE sales.customer AS t SET region = 'z' FROM hr.badge AS \"OLD\" "
+        f'WHERE t.id = "OLD".id RETURNING {returned}',
+        _gov(dialect="postgres"),
+    )
+    update = tree.find(exp.Update)
+    assert update is not None and "code" not in update.args["returning"].sql(), tree.sql()
+    assert "region" in _rows_read(update)["old"], tree.sql()
+
+
+def test_a_column_of_old_read_in_steps_is_named_as_postgresql_names_it():
+    tree = _governed(
+        "UPDATE sales.customer AS t SET region = 'z' WHERE t.id = 2 "
+        "RETURNING old.REGION, (SELECT 1)",
+        _gov(dialect="postgres"),
+    )
+    assert tree.selects[0].alias == "region", tree.sql("postgres")
