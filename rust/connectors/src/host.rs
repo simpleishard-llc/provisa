@@ -17,9 +17,10 @@ use tokio::net::UnixStream;
 use tokio::sync::{mpsc, Semaphore};
 use tokio::task::AbortHandle;
 
-use crate::openapi::{Read, Source};
+use crate::openapi::Read;
 use crate::python::Raised;
 use crate::secret::Asked;
+use crate::served::Source;
 use crate::value::{parse, set, write, Form, Map, Value};
 
 const PROTOCOL: i64 = 5;
@@ -330,11 +331,16 @@ async fn answer(
         let read = match (&schema, source.is_table(name)) {
             (Some(schema), true) => {
                 source
-                    .table(name, given, keys, schema.clone(), &asked)
+                    .table(name, given, keys, context, schema.clone(), &asked)
                     .await?
             }
             (Some(schema), false) if !source.is_command(name) => {
                 source.query(name, given, schema.clone(), &asked).await?
+            }
+            (Some(schema), false) => {
+                source
+                    .command_rows(name, given, schema.clone(), &asked)
+                    .await?
             }
             (None, false) if source.is_command(name) => {
                 let value = source.command(name, given, &asked).await?;
