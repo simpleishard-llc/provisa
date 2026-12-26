@@ -807,12 +807,16 @@ export async function killRebootBackend(proc: ChildProcess): Promise<void> {
  * server's stop signal answers it 504, or the closed socket reads ERR_EMPTY_RESPONSE), and
  * coverage.ts fails the test on that console error. Release 522's swap lane (run 51885721305) lost
  * exasol's reboot case both ways. Nothing after the kill reads through the page: every post-reboot
- * check is queryRebootBackend's own fetch. */
+ * check is queryRebootBackend's own fetch.
+ *
+ * The page leaves for a static file of the UI's own origin, which runs no script and reads nothing
+ * from the backend. Not about:blank: coverage.ts's init script writes sessionStorage on every load,
+ * which an opaque origin refuses with a console error of its own (context-glossary.spec.ts). */
 export async function stopRebootBackend(page: Page, proc: ChildProcess): Promise<void> {
   // The kill runs whatever the navigation does: a page a timed-out test already closed throws
   // here, and a backend left running holds the reboot port for every later case.
   try {
-    await page.goto("about:blank");
+    await page.goto(`${UI_URL}/favicon.svg`);
   } finally {
     await killRebootBackend(proc);
   }
