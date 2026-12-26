@@ -510,6 +510,7 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
 async def _approval(request: Request, name: str) -> dict:
     """What the caller approved the agent to do, what it did and what it asks."""
     from provisa.agents import approvals
+    from provisa.api.engine_error_names import client_value
 
     person = _agent_user(request)
     async with _db().acquire() as conn:
@@ -529,7 +530,7 @@ async def _approval(request: Request, name: str) -> dict:
                 "arguments": k["arguments"],
                 "statement": k["statement"],
                 "outcome": k["outcome"],
-                "error": k["error"],
+                "error": client_value(k["error"]),
                 "earlier": k["earlier"],
             }
             for k in kept

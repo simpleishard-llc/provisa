@@ -177,7 +177,7 @@
     "approval": "Approbation",
     "approvalTitle": "Ce que {{name}} peut faire de lui-même",
     "approvalLabel": "Ce qu'il peut faire sans vous demander",
-    "approvalHint": "Dites-le avec vos propres mots. L'agent juge de ce que cela couvre et vous demande pour le reste. Il n'a jamais plus de droits que vous.",
+    "approvalHint": "Avec vos propres mots. L'agent juge de ce qu'ils couvrent et n'a jamais plus de droits que vous.",
     "approvalPlaceholder": "Réapprovisionner le stock quand il est bas, jusqu'à 100 $ par commande.",
     "approvalNone": "Vous n'avez rien approuvé : il demande donc avant chaque modification.",
     "approvalAs": "Agit pour vous en tant que {{roles}}",

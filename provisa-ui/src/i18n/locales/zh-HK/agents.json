@@ -177,7 +177,7 @@
     "approval": "批准",
     "approvalTitle": "{{name}} 可以自行做甚麼",
     "approvalLabel": "無需詢問您即可做的事",
-    "approvalHint": "請用您自己的話說明。代理會判斷其涵蓋的範圍，其餘的會詢問您。它的權限絕不會超過您。",
+    "approvalHint": "請用您自己的話。代理會判斷其涵蓋的範圍，其權限絕不會超過您。",
     "approvalPlaceholder": "庫存不足時補貨，每張訂單不超過 100 美元。",
     "approvalNone": "您尚未批准任何事項，因此它在每次更改前都會詢問。",
     "approvalAs": "以 {{roles}} 的身分代您行事",

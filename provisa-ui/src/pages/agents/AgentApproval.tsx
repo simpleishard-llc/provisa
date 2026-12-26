@@ -38,6 +38,7 @@ import {
   type AgentApprovalState,
   type AgentOwnAction,
 } from "../../api/agents";
+import { FormField, FormLayout } from "../../components/form/FormLayout";
 import { RelativeTime } from "../../components/RelativeTime";
 import { readable } from "./agentPage";
 
@@ -194,17 +195,20 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
               {error}
             </Alert>
           )}
-          <Textarea
-            label={t("agents.approvalLabel")}
-            description={t("agents.approvalHint")}
-            placeholder={t("agents.approvalPlaceholder")}
-            value={shown}
-            onChange={(e) => setDraft(e.currentTarget.value)}
-            autosize
-            minRows={3}
-            maxRows={12}
-            data-testid="agent-approval-text"
-          />
+          <FormLayout>
+            <FormField size="full" hint={t("agents.approvalHint")}>
+              <Textarea
+                label={t("agents.approvalLabel")}
+                placeholder={t("agents.approvalPlaceholder")}
+                value={shown}
+                onChange={(e) => setDraft(e.currentTarget.value)}
+                autosize
+                minRows={3}
+                maxRows={12}
+                data-testid="agent-approval-text"
+              />
+            </FormField>
+          </FormLayout>
           <Group justify="space-between">
             <Text size="xs" c="dimmed">
               {held?.approval ? (

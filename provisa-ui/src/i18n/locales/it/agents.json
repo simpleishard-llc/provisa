@@ -177,7 +177,7 @@
     "approval": "Approvazione",
     "approvalTitle": "Cosa può fare {{name}} da solo",
     "approvalLabel": "Cosa può fare senza chiederti",
-    "approvalHint": "Dillo con parole tue. L'agente giudica che cosa è compreso e ti chiede per il resto. Non ha mai più diritti di te.",
+    "approvalHint": "Con parole tue. L'agente giudica che cosa comprendono e non ha mai più diritti di te.",
     "approvalPlaceholder": "Riordina le scorte quando scarseggiano, fino a 100 $ per ordine.",
     "approvalNone": "Non hai approvato nulla, quindi chiede prima di ogni modifica.",
     "approvalAs": "Agisce per te come {{roles}}",

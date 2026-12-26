@@ -177,7 +177,7 @@
     "approval": "Approval",
     "approvalTitle": "What {{name}} may do by itself",
     "approvalLabel": "What it may do without asking you",
-    "approvalHint": "Say it in your own words. The agent judges what this covers and asks you about the rest. It never has more rights than you.",
+    "approvalHint": "Use your own words. The agent judges what they cover, and never has more rights than you.",
     "approvalPlaceholder": "Reorder stock when it is short, up to $100 an order.",
     "approvalNone": "You have approved nothing, so it asks before every change.",
     "approvalAs": "Acts for you as {{roles}}",

@@ -177,7 +177,7 @@
     "approval": "Goedkeuring",
     "approvalTitle": "Wat {{name}} zelf mag doen",
     "approvalLabel": "Wat hij mag doen zonder u te vragen",
-    "approvalHint": "Zeg het in uw eigen woorden. De agent beoordeelt wat eronder valt en vraagt u naar de rest. Hij heeft nooit meer rechten dan u.",
+    "approvalHint": "In uw eigen woorden. De agent beoordeelt wat eronder valt en heeft nooit meer rechten dan u.",
     "approvalPlaceholder": "Bestel voorraad bij als die laag is, tot $ 100 per bestelling.",
     "approvalNone": "U hebt niets goedgekeurd, dus hij vraagt het vóór elke wijziging.",
     "approvalAs": "Handelt voor u als {{roles}}",

@@ -177,7 +177,7 @@
     "approval": "Freigabe",
     "approvalTitle": "Was {{name}} selbstständig tun darf",
     "approvalLabel": "Was er tun darf, ohne Sie zu fragen",
-    "approvalHint": "Sagen Sie es in Ihren eigenen Worten. Der Agent beurteilt, was davon abgedeckt ist, und fragt Sie zum Rest. Er hat nie mehr Rechte als Sie.",
+    "approvalHint": "Mit Ihren eigenen Worten. Der Agent beurteilt, was sie abdecken, und hat nie mehr Rechte als Sie.",
     "approvalPlaceholder": "Bestand nachbestellen, wenn er knapp ist, bis 100 $ pro Bestellung.",
     "approvalNone": "Sie haben nichts freigegeben, daher fragt er vor jeder Änderung.",
     "approvalAs": "Handelt für Sie als {{roles}}",

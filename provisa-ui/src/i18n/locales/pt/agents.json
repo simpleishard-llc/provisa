@@ -177,7 +177,7 @@
     "approval": "Aprovação",
     "approvalTitle": "O que {{name}} pode fazer sozinho",
     "approvalLabel": "O que ele pode fazer sem perguntar a você",
-    "approvalHint": "Diga com suas próprias palavras. O agente julga o que está coberto e pergunta a você sobre o resto. Ele nunca tem mais direitos do que você.",
+    "approvalHint": "Com suas próprias palavras. O agente julga o que elas cobrem e nunca tem mais direitos do que você.",
     "approvalPlaceholder": "Repor o estoque quando estiver baixo, até US$ 100 por pedido.",
     "approvalNone": "Você não aprovou nada, então ele pergunta antes de cada alteração.",
     "approvalAs": "Age por você como {{roles}}",

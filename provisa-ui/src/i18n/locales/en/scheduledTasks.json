@@ -94,7 +94,7 @@
     "kindAgent": "Agent",
     "agentLabel": "Agent",
     "agentPlaceholder": "Select agent…",
-    "agentHint": "It acts for you, within what you approved on its page. Without an approval it does nothing.",
+    "agentHint": "It acts for you, within what you approved on its page. With no approval it does nothing.",
     "personLabel": "Acts for",
     "validationAgentRequired": "Choose the agent it starts.",
     "agentsLoadFailed": "The agents could not be read: {{error}}"
