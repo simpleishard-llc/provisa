@@ -94,6 +94,7 @@ async def desk(org):
         "description": "",
     }
     org.state.contexts = {r: SimpleNamespace(tables={}, joins={}) for r in org.state.roles}
+    org.state.model_stamp = 1  # the model version a call's record names (REQ-2410)
     served = _Desk(org)
     await served.store(contract=CONTRACT, purpose="Says how sales are.")
     token = set_current_org("acme")
@@ -139,7 +140,7 @@ def _stored(**over: Any) -> dict[str, Any]:
 def test_its_typed_ask_is_its_arguments_and_the_first_result_the_default():
     settings = [
         {"name": "depth", "type": "number", "setter": "person", "default": 3},
-        {"name": "house", "type": "text", "setter": "owner", "default": "x"},
+        {"name": "house", "type": "text", "setter": "definer", "default": "x"},
     ]
     command = command_of(_stored(contract={**CONTRACT, "ask": ASK}, settings=settings))
     arguments = [(a["name"], a["type"], a.get("default", "required")) for a in command["arguments"]]
