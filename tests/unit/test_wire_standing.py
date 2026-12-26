@@ -1037,6 +1037,155 @@ def test_a_credential_ends_where_there_is_no_control_plane():
         began.holds()
 
 
+class _AccountGone:
+    """A provider that can be asked again, whose account for the person no longer signs in."""
+
+    rereads = True
+
+    def __init__(self) -> None:
+        self.asked = 0
+
+    async def ask_again(self, identity: AuthIdentity) -> AuthIdentity:
+        self.asked += 1
+        raise ValueError("Invalid credentials")
+
+
+def _asked_of(monkeypatch, provider: _AccountGone) -> SimpleNamespace:
+    monkeypatch.setattr(
+        "provisa.auth.wiring.build_auth_provider",
+        lambda auth_config, admin_pool=None: provider,  # noqa: ARG005  # the builder's
+    )
+    return SimpleNamespace(
+        admin_db=None,
+        auth_config={"provider": "basic", "superuser": {"username": "root", "password": "secret"}},
+    )
+
+
+@pytest.mark.parametrize("user_id", ["platform-admin", "root"], ids=["break-glass", "superuser"])
+def test_the_deployments_own_account_is_asked_of_no_provider(user_id, monkeypatch):
+    """The configured superuser and the break-glass account are no provider's, as a stream's owner
+    is read again (provisa.subscriptions.owner)."""
+    provider = _AccountGone()
+    state = _asked_of(monkeypatch, provider)
+    identity = _own_sign_in(user_id)
+    assert asyncio.run(standing._identity_now(state, identity)) is identity
+    assert provider.asked == 0
+
+
+_SUPERUSER = {"username": "root", "password": "secret"}
+_SESSION_SECRET = "a-session-secret-of-thirty-two-bytes!"
+
+
+def _own_sign_in(user_id: str) -> AuthIdentity:
+    """A browser session of the deployment's own account, as provisa.auth.superuser signs it in."""
+    from provisa.auth import superuser
+
+    if user_id == superuser.BREAKGLASS_USERNAME:
+        held = {
+            "hash": bcrypt.hashpw(b"a-changed-password", bcrypt.gensalt(4)).decode(),
+            "rotate": False,
+        }
+        token = superuser.issue_breakglass_session(
+            user_id, "a-changed-password", held, _SESSION_SECRET
+        )
+        identity = superuser.validate_breakglass_session(token, held, _SESSION_SECRET)
+    else:
+        token = superuser.issue_superuser_session("root", "secret", _SUPERUSER, _SESSION_SECRET)
+        identity = superuser.validate_superuser_session(token, _SUPERUSER, _SESSION_SECRET)
+    assert identity is not None
+    return identity
+
+
+@pytest.mark.parametrize("user_id", ["platform-admin", "root"], ids=["break-glass", "superuser"])
+def test_a_connection_of_the_deployments_own_session_ends_with_its_session(user_id, monkeypatch):
+    """The deployment's own account is asked of no provider, but its session ends when its token
+    does, and so does a connection signed in with it."""
+    identity = _own_sign_in(user_id)
+    began = standing.Standing()
+    began.presented(identity)
+    assert began.holds()
+    assert identity.credential_ends is not None
+    monkeypatch.setattr(time, "time", lambda: float(identity.credential_ends))
+    with pytest.raises(standing.SignInExpired):
+        began.holds()
+
+
+@pytest.mark.parametrize(
+    "superuser", [None, {"username": "admin", "password": "other"}], ids=["removed", "renamed"]
+)
+def test_a_connection_of_a_superuser_no_longer_configured_ends(superuser, monkeypatch):
+    """A session of the configured superuser holds while that account is the configured one:
+    removed or renamed in the configuration, its connection ends, and no provider is asked."""
+    provider = _AccountGone()
+    monkeypatch.setattr(
+        "provisa.auth.wiring.build_auth_provider",
+        lambda auth_config, admin_pool=None: provider,  # noqa: ARG005  # the builder's
+    )
+    state = SimpleNamespace(
+        admin_db=None, auth_config={"provider": "basic", "superuser": superuser}
+    )
+    with pytest.raises(standing.SignInEnded):
+        asyncio.run(standing._identity_now(state, _own_sign_in("root")))
+    assert provider.asked == 0
+
+
+@pytest.mark.parametrize("user_id", ["platform-admin", "root"], ids=["break-glass", "superuser"])
+def test_a_provider_token_named_and_claimed_as_the_deployments_own_is_asked_again(
+    user_id, monkeypatch
+):
+    """An identity provider's token for a subject of the deployment's own account's name, carrying
+    a claim named superuser, is the provider's: the directory its groups came of is asked again."""
+    provider = _AccountGone()
+    provider.rereads = False
+    monkeypatch.setattr(
+        "provisa.auth.wiring.build_auth_provider",
+        lambda auth_config, admin_pool=None: provider,  # noqa: ARG005  # the builder's
+    )
+    state = SimpleNamespace(
+        admin_db=None,
+        auth_config={"provider": "oidc", "superuser": _SUPERUSER, "directory": {"kind": "ldap"}},
+    )
+    token = AuthIdentity(
+        user_id=user_id,
+        email=None,
+        display_name=None,
+        roles=[],
+        raw_claims={"sub": user_id, "superuser": True},
+        credential="idp",
+        credential_ends=10**10,
+    )
+    token.before_directory = AuthIdentity(
+        user_id=user_id, email=None, display_name=None, roles=[], raw_claims=dict(token.raw_claims)
+    )
+    with pytest.raises(standing.SignInEnded):
+        asyncio.run(standing._identity_now(state, token))
+    assert provider.asked == 1
+
+
+@pytest.mark.parametrize("user_id", ["platform-admin", "root"], ids=["break-glass", "superuser"])
+def test_a_provider_account_named_as_the_deployments_own_is_asked_again(user_id, monkeypatch):
+    """A provider may hold an account of the same name: signed in by the provider, it is the
+    provider's, and asked again."""
+    provider = _AccountGone()
+    state = _asked_of(monkeypatch, provider)
+    identity = AuthIdentity(user_id=user_id, email=None, display_name=None, roles=[])
+    with pytest.raises(standing.SignInEnded):
+        asyncio.run(standing._identity_now(state, identity))
+    assert provider.asked == 1
+
+
+def test_an_account_whose_attributes_name_superuser_is_asked_again(monkeypatch):
+    """A claim named superuser makes no account the deployment's own."""
+    provider = _AccountGone()
+    state = _asked_of(monkeypatch, provider)
+    identity = AuthIdentity(
+        user_id=WHO, email=None, display_name=None, roles=[], raw_claims={"superuser": "yes"}
+    )
+    with pytest.raises(standing.SignInEnded):
+        asyncio.run(standing._identity_now(state, identity))
+    assert provider.asked == 1
+
+
 def test_a_multi_tenant_session_is_held_to_the_org_it_opened(plane, monkeypatch):
     """Roles are held org by org: one taken away where the session is, though it is still held in
     the deployment's own org, is lost."""

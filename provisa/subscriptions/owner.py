@@ -16,15 +16,19 @@ re-read from where every sign-in's roles are read (``provisa.auth.held_assignmen
 role removed in the control plane, expired (REQ-2077), or dropped from a token's scopes ends it on
 whichever process of whichever node it runs on. Nothing has to be told: the control plane is read.
 
-Where the roles are the sign-in's own claims (``auth.assignments_source: claims``) the claims an
-identity was signed in with are not read again by ``held_assignments``, so the sign-in itself is
-(:func:`_sign_in_now`): a provider that can say what the identity holds now
-(``AuthProvider.rereads``: basic, simple, LDAP, Firebase) is asked; one that cannot (OAuth/OIDC,
-Keycloak, SAML: a signed token or assertion, with no back channel to ask again) is trusted only
-until the sign-in's token expires, and then the sink or stream ends. The groups a directory holds
-for its subject (``auth.directory``, REQ-2440) are asked for again meanwhile, wherever the roles are
-held. A personal access token is read again wherever the roles are held, with what its owner's
-identity provider gives them now (:func:`_token_now`, REQ-1263).
+Wherever the roles are held, the sign-in is read again too (:func:`_sign_in_now`), for its
+entitlement lists and, where the roles are the sign-in's own claims (``auth.assignments_source:
+claims``), for the roles, which ``held_assignments`` then does not read again: a provider that can
+say what the identity holds now (``AuthProvider.rereads``: basic, simple, LDAP, Firebase) is asked;
+one that cannot (OAuth/OIDC, Keycloak, SAML: a signed token or assertion, with no back channel to
+ask again) is trusted only until the sign-in's credential ends. Whichever it is, once that
+credential has ended the sink or stream ends, as an open pgwire or Bolt connection does. A sign-in
+of the deployment's own account (REQ-125) is no provider's: it holds while the account is the
+deployment's own, until its session ends (:func:`_own_now`).
+The groups a directory holds for its subject (``auth.directory``, REQ-2440) are asked for again
+meanwhile: an account that no longer signs in ends it (:class:`OwnerRoleLost`), and so does a
+source that cannot be asked. A personal access token is read again wherever the roles are held,
+with what its owner's identity provider gives them now (:func:`_token_now`, REQ-1263).
 
 What is asked again may name other entitlement lists than the request carried (REQ-2219). The reads
 of a sink or stream are made as its :class:`ReadsAs`, which the same check brings up to date: the
@@ -164,17 +168,15 @@ async def holds(state: Any, owner: Owner, reads: ReadsAs | None = None) -> bool:
         # roles its own request names; no assignment grants them, so none can be taken away.
         return True
     from provisa.auth.held_assignments import held_assignments, token_scopes
-    from provisa.core.assignments_source import CLAIMS
 
     identity = owner.identity
     if token_scopes(identity) is not None:
         identity = await _token_now(state, owner)
-    # The default is held_assignments' own: the source every sign-in's roles are read from.
-    elif state.auth_config.get("assignments_source", CLAIMS) == CLAIMS:
+    else:
+        # Wherever the roles are held, as an open connection reads it (provisa.auth.standing): the
+        # claims are the sign-in's, and REQ-2440 the provider that can be asked, and the directory,
+        # hold the lists.
         identity = await _sign_in_now(state, owner)
-    elif identity.before_directory is not None:
-        # REQ-2440: the control plane holds the roles, and the directory the lists.
-        identity = await _asked_again(_provider(state), owner)
     held = {a.role_id for a in await held_assignments(state, identity, owner.org_id)}
     if not set(owner.roles) <= held:
         return False
@@ -226,25 +228,45 @@ async def _asked_again(provider: Any, owner: Owner) -> Any:
 
 
 async def _sign_in_now(state: Any, owner: Owner) -> Any:
-    """``owner``'s identity as its sign-in stands now, where its roles are its claims: read again
-    from a provider that can be asked; else the identity it signed in with, until its token's
-    ``exp``, after which :class:`OwnerSignInExpired`. An account its provider no longer signs in
-    holds no role (:class:`OwnerRoleLost`)."""
-    identity = owner.identity
-    if "superuser" in identity.raw_claims:
-        # REQ-125: the break-glass identity is no provider's: its roles are the configuration's,
-        # held while the configured superuser is this account.
-        from provisa.auth.superuser import resolve_superuser_config
+    """``owner``'s identity as its sign-in stands now: a sign-in of the deployment's own account as
+    :func:`_own_now` holds it, any other as :func:`_account_now` reads it."""
+    from provisa.auth.superuser import signed_in_as_the_deployments_own
 
-        configured = resolve_superuser_config(state.auth_config.get("superuser"))
-        if configured is None or configured["username"] != identity.user_id:
-            raise OwnerRoleLost(owner.roles)
-        return identity
+    if signed_in_as_the_deployments_own(owner.identity):
+        return _own_now(state, owner)
+    return await _account_now(state, owner)
+
+
+def _unexpired(identity: Any) -> None:
+    """:class:`OwnerSignInExpired` once the credential ``identity`` signed in with has ended, as an
+    open connection ends then (provisa.auth.standing). None: the credential has no end of its own
+    (a password)."""
+    if identity.credential_ends is not None and _now() >= identity.credential_ends:
+        raise OwnerSignInExpired()
+
+
+def _own_now(state: Any, owner: Owner) -> Any:  # REQ-125, REQ-2290
+    """``owner``'s sign-in of the deployment's own account, which no provider holds: held while the
+    account is still the deployment's own (else :class:`OwnerRoleLost`), until its session ends."""
+    from provisa.auth.superuser import is_the_deployments_own
+
+    identity = owner.identity
+    if not is_the_deployments_own(identity.user_id, state.auth_config.get("superuser")):
+        raise OwnerRoleLost(owner.roles)
+    _unexpired(identity)
+    return identity
+
+
+async def _account_now(state: Any, owner: Owner) -> Any:
+    """``owner``'s identity as the provider that signed it in holds it now, until its credential
+    ends (:class:`OwnerSignInExpired`): read again from a provider that can be asked; else the
+    identity it signed in with, the directory its groups came of asked again. An account its
+    provider no longer signs in holds no role (:class:`OwnerRoleLost`)."""
+    identity = owner.identity
+    _unexpired(identity)
     provider = _provider(state)
     if provider.rereads:
         return await _asked_again(provider, owner)
-    if _now() >= identity.raw_claims["exp"]:
-        raise OwnerSignInExpired()
     if state.auth_config.get("directory") or identity.before_directory:
         # REQ-2440: the token cannot be asked again; the directory its groups came of can.
         return await _asked_again(provider, owner)

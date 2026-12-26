@@ -179,7 +179,9 @@ def test_an_open_connection_holds_what_its_person_holds(plane, person, connect, 
         ("oidc", "claims"),
         ("oidc", "provisa"),
         ("ldap", "claims"),
+        ("ldap", "provisa"),
         ("basic", "claims"),
+        ("basic", "provisa"),
     ],
     indirect=["person"],
 )
@@ -495,6 +497,9 @@ def _disabled(person: _SignIn) -> None:
     """The person's account is disabled where it is held, and its record remains."""
     person.record.disabled = True
     person._ldap.given = {"uid": [WHO.encode()], "userAccountControl": [b"514"]}
+    if person.provider == "basic":
+        person._plane.write(f"UPDATE public.local_users SET is_active = false WHERE id = '{WHO}'")
+        person._plane.watched()
 
 
 _outside = pytest.mark.parametrize("person", ["firebase", "ldap"], indirect=True)
@@ -583,18 +588,70 @@ async def test_a_profile_claim_the_account_has_otherwise_ends_the_stream(
     assert last["errors"][0]["extensions"]["code"] == "subscribe.owner_sign_in_expired"
 
 
-@pytest.mark.parametrize(
+_EVERY_SIGN_IN_AND_SOURCE = pytest.mark.parametrize(
     ("person", "source"),
-    [("firebase", "claims"), ("firebase", "provisa"), ("ldap", "claims")],
+    [
+        (person, source)
+        for person in ("firebase", "ldap", "basic")
+        for source in ("claims", "provisa")
+    ],
     indirect=["person"],
 )
-async def test_an_account_that_no_longer_signs_in_ends_the_stream(person, frames_of, source):
-    frame = await frames_of(person, source)
-    _disabled(person)
+
+
+def _no_directory(person: _SignIn) -> None:
+    """No directory is asked after the sign-in: the provider alone says what the person holds."""
+    del person.config["directory"]
+
+
+async def _last_code(frame) -> str:
     async with asyncio.timeout(20):
         while "errors" not in (last := await frame()):
             pass
-    assert last["errors"][0]["extensions"]["code"] == "subscribe.owner_role_lost"
+    return last["errors"][0]["extensions"]["code"]
+
+
+@_EVERY_SIGN_IN_AND_SOURCE
+@pytest.mark.parametrize("directory", [True, False], ids=["a directory", "no directory"])
+async def test_an_account_that_no_longer_signs_in_ends_the_stream(
+    person, frames_of, source, directory
+):
+    if not directory:
+        _no_directory(person)
+    frame = await frames_of(person, source)
+    _disabled(person)
+    assert await _last_code(frame) == "subscribe.owner_role_lost"
+
+
+_down = pytest.mark.parametrize("person", ["firebase", "ldap"], indirect=True)
+
+
+def _unreachable(person: _SignIn) -> None:
+    """Where the person's account is held cannot be asked."""
+    from firebase_admin.exceptions import UnavailableError
+
+    from provisa.auth.providers import firebase
+
+    def _unavailable(_uid):
+        raise UnavailableError("unavailable")
+
+    firebase.firebase_auth.get_user = _unavailable
+    person._ldap.down = True
+
+
+@_down
+@pytest.mark.parametrize("source", ["claims", "provisa"])
+async def test_an_outage_ends_the_stream_wherever_the_roles_are_held(person, frames_of, source):
+    frame = await frames_of(person, source)
+    assert "data" in await frame()
+    _unreachable(person)
+    async with asyncio.timeout(20):
+        while "errors" not in (last := await frame()):
+            pass
+    [error] = last["errors"]
+    # As where the roles are the sign-in's claims: the stream is not served on what was read before.
+    unreachable = {"ldap": "LdapUnreachable", "firebase": "DirectoryUnreachable"}[person.provider]
+    assert (error["message"], error["extensions"]["type"]) == ("Internal server error", unreachable)
 
 
 @_firebase

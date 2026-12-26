@@ -91,7 +91,7 @@ class _Ldap:
 
     name = "ldap"
 
-    def __init__(self, plane, monkeypatch) -> None:
+    def __init__(self, plane, monkeypatch, who: str = WHO) -> None:
         from provisa.auth.ldap_directory import LdapEntry
         from provisa.auth.providers.ldap import LdapAuthProvider
 
@@ -101,16 +101,18 @@ class _Ldap:
         provider = LdapAuthProvider.__new__(LdapAuthProvider)
         provider._settings = settings  # type: ignore[assignment]
         self.provider, self.plane, self.lists, self.down = provider, plane, {}, False
+        self.roles: list[str] = []  # the groups that are role names, beside the lists
+        self.gone = False  # the entry no longer signs in
 
         def _lookup(username: str):
             if self.down:
                 from ldap3.core.exceptions import LDAPSocketOpenError
 
                 raise LDAPSocketOpenError("no route")
-            if username != "ada.login":
+            if username != "ada.login" or self.gone:
                 raise ValueError("Invalid credentials")
-            entry = LdapEntry(dn=f"uid={WHO}", attributes={"uid": WHO}, raw_attributes={})
-            return provider._identity(entry, username, _flat(self.lists))
+            entry = LdapEntry(dn=f"uid={who}", attributes={"uid": who}, raw_attributes={})
+            return provider._identity(entry, username, [*self.roles, *_flat(self.lists)])
 
         provider._lookup_blocking = _lookup  # type: ignore[method-assign]
         provider._authenticate_blocking = lambda username, _p: _lookup(username)  # type: ignore[method-assign]
@@ -1073,3 +1075,117 @@ def test_a_services_call_asks_about_the_tokens_owner(plane, control_plane, monke
     with pytest.raises(developer_services.ServiceRefused):
         _identified()
     assert refused == [("owner_not_confirmed", WHO)]
+
+
+# A stream started with a token: its owner's sign-in, account, lists and roles as they are now.
+
+
+def _streamed(plane, token: Any, then) -> tuple[str, dict]:
+    """What the check of a stream started with ``token`` says once ``then`` has happened, and
+    the lists its next read is narrowed by."""
+    from provisa.auth.derived_roles import session_vars_scope
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.subscriptions import owner as started
+
+    with session_vars_scope({"role": "analyst"}), runtime.entitlements_scope(token):
+        reads = started.ReadsAs()
+    running = started.Owner(token, ORG, ("analyst",))
+
+    async def _checked() -> str:
+        try:
+            await started.ensure_held(plane.state, running, reads)
+        except started.OwnerRightEnded as ended:
+            return type(ended).__name__
+        return "goes on"
+
+    bound = set_current_org(ORG)
+    try:
+        assert asyncio.run(_checked()) == "goes on"
+        then()
+        said = asyncio.run(_checked())
+    finally:
+        reset_current_org(bound)
+    with reads.scope():
+        request = runtime.bound_request()
+    assert request is not None
+    return said, request.idp
+
+
+_BOTH = {"analyst": {"tables": ("sales.customers", "sales.orders")}}
+
+
+def _owner_of(kind, plane, control_plane, monkeypatch, source: str):
+    """``plane``'s person, signed in by ``kind`` with ``_BOTH`` and holding analyst where
+    ``source`` holds the roles; the token they started a stream with."""
+    plane.state.auth_config.update(provider=kind.name, assignments_source=source)
+    plane.grant("analyst")
+    if kind is _Ldap:
+        owner = _Ldap(control_plane, monkeypatch, who=PERSON)
+        owner.roles = ["analyst"]
+        owner.signs_in(_BOTH)
+    elif kind is _Firebase:
+        owner = _Firebase(control_plane, monkeypatch)
+        owner.roles = ["analyst"]
+        owner.signs_in(_BOTH, issued=-60, uid=PERSON)
+    else:
+        owner = _Oidc(control_plane, monkeypatch)
+        owner.signs_in(_BOTH, sub=PERSON, roles=["analyst"])
+    token = _uses(control_plane, kind.name, plane.token("analyst"), source)
+    assert _lists(token) == _BOTH
+    return owner, token
+
+
+_KINDS = pytest.mark.parametrize("kind", [_Oidc, _Ldap, _Firebase], ids=lambda kind: kind.name)
+_SOURCES = pytest.mark.parametrize("source", ["claims", "provisa"])
+
+
+@_KINDS
+@_SOURCES
+def test_a_token_stream_reads_with_its_owners_lists_now(
+    plane, control_plane, monkeypatch, kind, source
+):
+    owner, token = _owner_of(kind, plane, control_plane, monkeypatch, source)
+
+    def narrowed() -> None:
+        if kind is _Oidc:
+            owner.signs_in(ORDERS, sub=PERSON, roles=["analyst"], issued=-30)
+        else:
+            owner.holds(ORDERS)
+
+    assert _streamed(plane, token, narrowed) == ("goes on", ORDERS)
+
+
+@pytest.mark.parametrize("kind", [_Ldap, _Firebase], ids=lambda kind: kind.name)
+@_SOURCES
+def test_a_token_stream_ends_with_its_owners_account(
+    plane, control_plane, monkeypatch, kind, source
+):
+    owner, token = _owner_of(kind, plane, control_plane, monkeypatch, source)
+
+    def disabled() -> None:
+        if kind is _Ldap:
+            owner.gone = True
+        else:
+            owner.disabled = True
+
+    assert _streamed(plane, token, disabled)[0] == "OwnerRoleLost"
+
+
+@_SOURCES
+def test_a_token_stream_ends_with_its_owners_sign_in(plane, control_plane, monkeypatch, source):
+    """Its owner's sign-in carried lists: with it ended nothing says what the token may read."""
+    token = _owner_of(_Oidc, plane, control_plane, monkeypatch, source)[1]
+    assert _streamed(plane, token, lambda: _ended(control_plane))[0] == "OwnerSignInExpired"
+
+
+@_KINDS
+def test_a_token_stream_ends_with_its_owners_role_claim(plane, control_plane, monkeypatch, kind):
+    owner, token = _owner_of(kind, plane, control_plane, monkeypatch, "claims")
+
+    def taken() -> None:
+        if kind is _Oidc:
+            owner.signs_in(_BOTH, sub=PERSON, roles=[], issued=-30)
+        else:
+            owner.roles = []
+
+    assert _streamed(plane, token, taken)[0] == "OwnerRoleLost"

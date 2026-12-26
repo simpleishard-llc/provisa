@@ -41,6 +41,10 @@ _SESSION_TTL = datetime.timedelta(hours=8)
 # with the same auth.jwt_secret by another issuer (the basic provider's user session) can never
 # be presented as the superuser.
 _SESSION_CLAIM = "provisa.superuser"
+#: ``AuthIdentity.credential`` of a sign-in this module made: the deployment's own account, no
+#: provider's. Only this module sets it, so a provider's token or an account's attributes, which may
+#: carry any claim or name, never make a sign-in the deployment's own.
+OWN_CREDENTIAL = "deployment"
 
 
 def resolve_superuser_config(config: dict | None) -> dict | None:  # REQ-125
@@ -99,6 +103,7 @@ def check_superuser(  # REQ-125
             # caller using check_superuser directly gets the same two.
             roles=[PLATFORM_ADMIN_ROLE, ORG_ADMIN_ROLE],
             raw_claims={"superuser": True},
+            credential=OWN_CREDENTIAL,
         )
     return None
 
@@ -146,7 +151,7 @@ def validate_superuser_session(  # REQ-1472
     if not secret:
         return None
     try:
-        decoded = session_claims(token, secret)
+        decoded = session_claims(token, secret, required=("exp",))
     except jwt.PyJWTError:
         return None
     if decoded.get("typ") != _SESSION_CLAIM:
@@ -160,6 +165,9 @@ def validate_superuser_session(  # REQ-1472
         display_name="Superuser",
         roles=[PLATFORM_ADMIN_ROLE, ORG_ADMIN_ROLE],
         raw_claims={"superuser": True},
+        credential=OWN_CREDENTIAL,
+        # REQ-2404: the session ends with its token, wherever it is held open.
+        credential_ends=int(decoded["exp"]),
     )
 
 
@@ -182,6 +190,25 @@ PASSWORD_CHANGE_REQUIRED = "auth.password_change_required"
 MIN_PASSWORD_LENGTH = 12
 _GENERATED_BYTES = 24  # token_urlsafe(24) is 32 characters, 192 bits
 _BREAKGLASS_CLAIM = "provisa.breakglass"
+
+
+def is_the_deployments_own(user_id: str, superuser: dict | None) -> bool:  # REQ-125, REQ-2290
+    """Whether ``user_id`` is an account of the deployment's own that no provider holds: the
+    superuser ``superuser`` (the ``auth.superuser`` block) configures, or the seeded break-glass
+    account. Known by name, never by a claim: a provider's token or an account's attributes may
+    carry any claim."""
+    configured = resolve_superuser_config(superuser)
+    return user_id == BREAKGLASS_USERNAME or (
+        configured is not None and user_id == configured["username"]
+    )
+
+
+def signed_in_as_the_deployments_own(identity: AuthIdentity) -> bool:  # REQ-125, REQ-2290
+    """Whether this module signed ``identity`` in: a sign-in of the deployment's own account, held
+    by no provider. Known by its credential (:data:`OWN_CREDENTIAL`), which only this module sets;
+    never by a name or a claim, which a provider's account may share. Whether the account is still
+    the deployment's own is :func:`is_the_deployments_own`."""
+    return identity.credential == OWN_CREDENTIAL
 
 
 class PasswordChangeRequired(Exception):
@@ -244,13 +271,16 @@ def _verified(username: str, password: str, state: dict[str, Any] | None) -> boo
     return bcrypt.checkpw(password.encode("utf-8"), state["hash"].encode("ascii"))
 
 
-def _breakglass_identity() -> AuthIdentity:
+def _breakglass_identity(ends: int | None = None) -> AuthIdentity:
+    """The break-glass identity; ``ends`` the second its session's token ends (None: a password)."""
     return AuthIdentity(
         user_id=BREAKGLASS_USERNAME,
         email=None,
         display_name="Platform admin (break-glass)",
         roles=[PLATFORM_ADMIN_ROLE],  # REQ-1264: platform_admin only, never org_admin
         raw_claims={"superuser": True, "breakglass": True},
+        credential=OWN_CREDENTIAL,
+        credential_ends=ends,
     )
 
 
@@ -313,14 +343,15 @@ def validate_breakglass_session(
     if not secret or state is None or state["rotate"]:
         return None
     try:
-        decoded = session_claims(token, secret)
+        decoded = session_claims(token, secret, required=("exp",))
     except jwt.PyJWTError:
         return None
     if decoded.get("typ") != _BREAKGLASS_CLAIM or decoded.get("sub") != BREAKGLASS_USERNAME:
         return None
     if not hmac.compare_digest(str(decoded.get("pwd", "")), _hash_tag(state)):
         return None
-    return _breakglass_identity()
+    # REQ-2404: the session ends with its token, wherever it is held open.
+    return _breakglass_identity(int(decoded["exp"]))
 
 
 def change_breakglass_password(

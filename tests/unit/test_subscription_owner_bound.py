@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -44,6 +45,15 @@ def sink_db(tmp_path) -> Database:
     engine = create_engine_from_url(f"sqlite:///{tmp_path / 'ps.db'}", pool_size=5, max_overflow=0)
     running_sinks.create(engine)
     return Database(engine, name="platform-state", holds="platform_state")
+
+
+#: Who signs people in, where Provisa holds their roles: an identity provider's token, which cannot
+#: be asked again between sign-ins, so a stream runs on it until it ends, the control plane read
+#: meanwhile.
+_SIGNED_IN_BY = {
+    "provider": "oidc",
+    "oidc": {"discovery_url": "https://idp.test/discovery", "client_id": "provisa"},
+}
 
 
 def _identity(user_id: str = "alice") -> AuthIdentity:
@@ -115,7 +125,11 @@ def _state(sink_db: Database):
     state.table_watermarks = {}
     state.source_pools = {}
     state.platform_state_db = sink_db
-    state.auth_config = {"assignments_source": "provisa", "default_role": "analyst"}
+    state.auth_config = {
+        **_SIGNED_IN_BY,
+        "assignments_source": "provisa",
+        "default_role": "analyst",
+    }
     return state, ctx
 
 
@@ -204,7 +218,7 @@ async def test_changes_pass_while_the_role_is_held():
 async def test_holding_is_read_from_the_principals_assignments():
     held = _Held("analyst")
     owner = owner_mod.Owner(identity=_identity(), org_id="org1", roles=("analyst",))
-    state = SimpleNamespace(auth_config={"assignments_source": "provisa"})
+    state = SimpleNamespace(auth_config={**_SIGNED_IN_BY, "assignments_source": "provisa"})
     with patch("provisa.auth.held_assignments.held_assignments", held):
         assert await owner_mod.holds(state, owner)
         held.roles.clear()
@@ -215,11 +229,289 @@ async def test_holding_is_read_from_the_principals_assignments():
 async def test_a_meta_role_needs_every_member_held():
     held = _Held("analyst", "finance")
     owner = owner_mod.Owner(identity=_identity(), org_id="org1", roles=("analyst", "finance"))
-    state = SimpleNamespace(auth_config={"assignments_source": "provisa"})
+    state = SimpleNamespace(auth_config={**_SIGNED_IN_BY, "assignments_source": "provisa"})
     with patch("provisa.auth.held_assignments.held_assignments", held):
         assert await owner_mod.holds(state, owner)
         held.roles.discard("finance")
         assert not await owner_mod.holds(state, owner)
+
+
+class _AccountGone:
+    """A provider whose account for the owner no longer signs in; ``rereads`` as the provider's."""
+
+    def __init__(self, rereads: bool) -> None:
+        self.rereads = rereads
+        self.asked = 0
+
+    async def ask_again(self, identity):
+        self.asked += 1
+        raise ValueError("Invalid credentials")
+
+
+_SUPERUSER = {"username": "root", "password": "secret"}
+_SESSION_SECRET = "a-session-secret-of-thirty-two-bytes!"
+
+
+def _breakglass_state() -> dict:
+    import bcrypt
+
+    return {
+        "hash": bcrypt.hashpw(b"a-changed-password", bcrypt.gensalt(4)).decode(),
+        "rotate": False,
+    }
+
+
+def _own_sign_in(user_id: str) -> AuthIdentity:
+    """A browser session of the deployment's own account, as provisa.auth.superuser signs it in."""
+    from provisa.auth import superuser
+
+    if user_id == superuser.BREAKGLASS_USERNAME:
+        state = _breakglass_state()
+        token = superuser.issue_breakglass_session(
+            user_id, "a-changed-password", state, _SESSION_SECRET
+        )
+        identity = superuser.validate_breakglass_session(token, state, _SESSION_SECRET)
+    else:
+        token = superuser.issue_superuser_session("root", "secret", _SUPERUSER, _SESSION_SECRET)
+        identity = superuser.validate_superuser_session(token, _SUPERUSER, _SESSION_SECRET)
+    assert identity is not None
+    return identity
+
+
+def _held_in_provisa(provider_name: str, **config) -> SimpleNamespace:
+    return SimpleNamespace(
+        auth_config={"provider": provider_name, "assignments_source": "provisa", **config},
+        admin_db=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_account_whose_attributes_name_superuser_is_asked_again():
+    """A basic account's attributes are among its claims, and a user manager sets them: a claim
+    named superuser makes no account the deployment's own. Deactivated, its stream ends."""
+    provider = _AccountGone(rereads=True)
+    identity = replace(_identity("bob"), raw_claims={"username": "bob", "superuser": "yes"})
+    owner = owner_mod.Owner(identity=identity, org_id="org1", roles=("analyst",))
+    with (
+        patch("provisa.auth.held_assignments.held_assignments", _Held("analyst")),
+        patch.object(owner_mod, "_provider", lambda _state: provider),
+    ):
+        with pytest.raises(OwnerRoleLost):
+            await owner_mod.ensure_held(_held_in_provisa("basic"), owner)
+    assert provider.asked == 1
+
+
+@pytest.mark.asyncio
+async def test_a_directory_sign_in_whose_token_names_superuser_is_asked_again():
+    """An identity provider's token may carry a claim named superuser: the directory its groups
+    came of is still asked again, and a subject gone from it ends the stream."""
+    provider = _AccountGone(rereads=False)
+    token = replace(_identity("bob"), raw_claims={"superuser": True})
+    owner = owner_mod.Owner(
+        identity=replace(token, before_directory=token), org_id="org1", roles=("analyst",)
+    )
+    state = _held_in_provisa("oidc", directory={"kind": "ldap"})
+    with (
+        patch("provisa.auth.held_assignments.held_assignments", _Held("analyst")),
+        patch.object(owner_mod, "_provider", lambda _state: provider),
+    ):
+        with pytest.raises(OwnerRoleLost):
+            await owner_mod.ensure_held(state, owner)
+    assert provider.asked == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user_id", ["platform-admin", "root"], ids=["break-glass", "superuser"])
+async def test_the_deployments_own_account_is_asked_of_no_provider(user_id):
+    """The configured superuser and the break-glass account are no provider's: the control plane
+    alone holds what they may do."""
+    provider = _AccountGone(rereads=True)
+    owner = owner_mod.Owner(identity=_own_sign_in(user_id), org_id="org1", roles=("analyst",))
+    state = _held_in_provisa("basic", superuser={"username": "root", "password": "secret"})
+    with (
+        patch("provisa.auth.held_assignments.held_assignments", _Held("analyst")),
+        patch.object(owner_mod, "_provider", lambda _state: provider),
+    ):
+        await owner_mod.ensure_held(state, owner)
+    assert provider.asked == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user_id", ["platform-admin", "root"], ids=["break-glass", "superuser"])
+async def test_a_provider_account_named_as_the_deployments_own_is_asked_again(user_id):
+    """A provider may hold an account of the same name: signed in by the provider, it is the
+    provider's, and asked again."""
+    provider = _AccountGone(rereads=True)
+    owner = owner_mod.Owner(identity=_identity(user_id), org_id="org1", roles=("analyst",))
+    state = _held_in_provisa("basic", superuser={"username": "root", "password": "secret"})
+    with (
+        patch("provisa.auth.held_assignments.held_assignments", _Held("analyst")),
+        patch.object(owner_mod, "_provider", lambda _state: provider),
+    ):
+        with pytest.raises(OwnerRoleLost):
+            await owner_mod.ensure_held(state, owner)
+    assert provider.asked == 1
+
+
+@pytest.mark.parametrize("user_id", ["platform-admin", "root"], ids=["break-glass", "superuser"])
+def test_the_deployments_own_session_carries_its_tokens_end(user_id):
+    """A browser session of the deployment's own account ends when its token does, as every other
+    session does: the identity carries the token's ``exp``."""
+    import jwt
+
+    from provisa.auth import superuser
+
+    if user_id == superuser.BREAKGLASS_USERNAME:
+        state = _breakglass_state()
+        token = superuser.issue_breakglass_session(
+            user_id, "a-changed-password", state, _SESSION_SECRET
+        )
+        identity = superuser.validate_breakglass_session(token, state, _SESSION_SECRET)
+    else:
+        token = superuser.issue_superuser_session("root", "secret", _SUPERUSER, _SESSION_SECRET)
+        identity = superuser.validate_superuser_session(token, _SUPERUSER, _SESSION_SECRET)
+    assert identity is not None
+    exp = jwt.decode(token, options={"verify_signature": False})["exp"]
+    assert identity.credential_ends == exp
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["claims", "provisa"])
+@pytest.mark.parametrize("user_id", ["platform-admin", "root"], ids=["break-glass", "superuser"])
+async def test_a_stream_of_the_deployments_own_session_ends_with_its_session(user_id, source):
+    """The deployment's own account is asked of no provider, but its session still ends: past it,
+    so does a stream started under it."""
+    provider = _AccountGone(rereads=True)
+    identity = _own_sign_in(user_id)
+    owner = owner_mod.Owner(identity=identity, org_id="org1", roles=("analyst",))
+    state = SimpleNamespace(
+        auth_config={"provider": "basic", "assignments_source": source, "superuser": _SUPERUSER},
+        admin_db=None,
+    )
+    clock = [float(identity.credential_ends) - 1]
+    with (
+        patch("provisa.auth.held_assignments.held_assignments", _Held("analyst")),
+        patch.object(owner_mod, "_provider", lambda _state: provider),
+        patch.object(owner_mod, "_now", lambda: clock[0]),
+    ):
+        await owner_mod.ensure_held(state, owner)  # within the session: held
+        clock[0] = float(identity.credential_ends)
+        with pytest.raises(owner_mod.OwnerSignInExpired):
+            await owner_mod.ensure_held(state, owner)
+    assert provider.asked == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["claims", "provisa"])
+@pytest.mark.parametrize(
+    "superuser", [None, {"username": "admin", "password": "other"}], ids=["removed", "renamed"]
+)
+async def test_a_stream_of_a_superuser_no_longer_configured_ends(superuser, source):
+    """A session of the configured superuser holds while that account is the configured one:
+    removed or renamed in the configuration, its stream ends, and no provider is asked."""
+    provider = _AccountGone(rereads=True)
+    owner = owner_mod.Owner(identity=_own_sign_in("root"), org_id="org1", roles=("analyst",))
+    state = SimpleNamespace(
+        auth_config={"provider": "basic", "assignments_source": source, "superuser": superuser},
+        admin_db=None,
+    )
+    with (
+        patch("provisa.auth.held_assignments.held_assignments", _Held("analyst")),
+        patch.object(owner_mod, "_provider", lambda _state: provider),
+    ):
+        with pytest.raises(OwnerRoleLost):
+            await owner_mod.ensure_held(state, owner)
+    assert provider.asked == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["claims", "provisa"])
+@pytest.mark.parametrize("user_id", ["platform-admin", "root"], ids=["break-glass", "superuser"])
+async def test_a_provider_token_named_and_claimed_as_the_deployments_own_is_asked_again(
+    user_id, source
+):
+    """An identity provider's token for a subject of the deployment's own account's name, carrying
+    a claim named superuser (an IdP's custom claim), is the provider's: the directory its groups
+    came of is asked again, and a subject gone from it ends the stream."""
+    provider = _AccountGone(rereads=False)
+    token = AuthIdentity(
+        user_id=user_id,
+        email=None,
+        display_name=None,
+        roles=["analyst"],
+        raw_claims={"sub": user_id, "superuser": True, "exp": 10**10},
+        credential="idp",
+        credential_ends=10**10,
+    )
+    owner = owner_mod.Owner(
+        identity=replace(token, before_directory=token), org_id="org1", roles=("analyst",)
+    )
+    state = SimpleNamespace(
+        auth_config={
+            "provider": "oidc",
+            "assignments_source": source,
+            "superuser": _SUPERUSER,
+            "directory": {"kind": "ldap"},
+        },
+        admin_db=None,
+    )
+    with (
+        patch("provisa.auth.held_assignments.held_assignments", _Held("analyst")),
+        patch.object(owner_mod, "_provider", lambda _state: provider),
+    ):
+        with pytest.raises(OwnerRoleLost):
+            await owner_mod.ensure_held(state, owner)
+    assert provider.asked == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["claims", "provisa"])
+async def test_a_sign_in_that_can_be_asked_again_still_ends_with_its_credential(source):
+    """A provider that can be asked again (a basic session, a Firebase ID token) does not keep a
+    sign-in past its credential's end: the stream ends there, as an open connection does."""
+
+    class _Active:
+        rereads = True
+        asked = 0
+
+        async def ask_again(self, identity):
+            self.asked += 1
+            return identity
+
+    provider = _Active()
+    identity = replace(_identity("bob"), raw_claims={"username": "bob"}, credential_ends=1010)
+    owner = owner_mod.Owner(identity=identity, org_id="org1", roles=("analyst",))
+    state = SimpleNamespace(
+        auth_config={"provider": "basic", "assignments_source": source}, admin_db=None
+    )
+    with (
+        patch("provisa.auth.held_assignments.held_assignments", _Held("analyst")),
+        patch.object(owner_mod, "_provider", lambda _state: provider),
+        patch.object(owner_mod, "_now", lambda: 1010.0),
+    ):
+        with pytest.raises(owner_mod.OwnerSignInExpired):
+            await owner_mod.ensure_held(state, owner)
+    assert provider.asked == 0
+
+
+@pytest.mark.asyncio
+async def test_a_token_that_cannot_be_asked_again_ends_at_its_exp_where_provisa_holds_the_roles():
+    """No directory, and a provider with no back channel: the token's entitlement lists are
+    trusted until it expires, and then only a new sign-in says what the person holds."""
+    provider = _AccountGone(rereads=False)
+    identity = replace(_identity(), raw_claims={"exp": 1010}, credential_ends=1010)
+    owner = owner_mod.Owner(identity=identity, org_id="org1", roles=("analyst",))
+    clock = [1000.0]
+    with (
+        patch("provisa.auth.held_assignments.held_assignments", _Held("analyst")),
+        patch.object(owner_mod, "_provider", lambda _state: provider),
+        patch.object(owner_mod, "_now", lambda: clock[0]),
+    ):
+        await owner_mod.ensure_held(_held_in_provisa("oidc"), owner)  # before expiry: held
+        clock[0] = 1010.0
+        with pytest.raises(owner_mod.OwnerSignInExpired):
+            await owner_mod.ensure_held(_held_in_provisa("oidc"), owner)
+    assert provider.asked == 0
 
 
 # --- the cap ---------------------------------------------------------------------------------------
@@ -483,6 +775,7 @@ async def test_in_claims_mode_a_provider_that_cannot_reread_ends_at_the_tokens_e
         roles=["analyst"],
         raw_claims={"exp": exp},
         credential="idp",
+        credential_ends=exp,
     )
     owner = owner_mod.Owner(identity=identity, org_id=None, roles=("analyst",))
     state = _claims_state(provider_name)
@@ -606,6 +899,7 @@ async def test_in_claims_mode_the_sink_ends_at_the_tokens_expiry(sink_db, monkey
         roles=["analyst"],
         raw_claims={"exp": 1010},
         credential="idp",
+        credential_ends=1010,
     )
     provider = MagicMock()
     provider.rereads = False

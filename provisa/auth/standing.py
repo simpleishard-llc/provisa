@@ -427,6 +427,7 @@ async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
     """``identity`` read again where it is held: a personal access token's row, an account of the
     deployment's own, or one an outside directory answers for again (REQ-812)."""
     from provisa.auth.models import SignInAgain
+    from provisa.auth.superuser import is_the_deployments_own, signed_in_as_the_deployments_own
     from provisa.auth.wiring import build_auth_provider
 
     provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
@@ -446,6 +447,13 @@ async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
             raise SignInEnded(str(unread)) from unread
         except ValueError as gone:  # its owner no longer signs in
             raise SignInEnded from gone
+    if signed_in_as_the_deployments_own(identity):
+        # REQ-125: the deployment's own account is no provider's: the control plane alone holds it,
+        # while the account is still the deployment's own. Its session ends with its token
+        # (Standing.holds).
+        if not is_the_deployments_own(identity.user_id, state.auth_config.get("superuser")):
+            raise SignInEnded
+        return identity
     directory = state.auth_config.get("directory")
     if not (provider.rereads or directory or identity.before_directory):
         return identity

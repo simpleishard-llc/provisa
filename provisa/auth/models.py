@@ -87,9 +87,11 @@ class AuthIdentity:  # REQ-120
     # what its attributes say about a declared attribute. Bound with the attributes.
     derived_roles: dict[str, str] | None = None
     # REQ-2076: the kind of credential the request presented -- "pat" (a personal access token),
-    # "idp" (a token an external identity provider signed), or None (a session or password this
-    # deployment checks itself) -- and, for a PAT, its id (the token's hash). Set where the
-    # credential is validated (AuthProvider.validate_credential).
+    # "idp" (a token an external identity provider signed), "deployment" (a sign-in of the
+    # deployment's own account, REQ-125: provisa.auth.superuser.OWN_CREDENTIAL, set there alone), or
+    # None (a session or password a provider of this deployment checks itself) -- and, for a PAT,
+    # its id (the token's hash). Set where the credential is validated
+    # (AuthProvider.validate_credential, provisa.auth.superuser).
     credential: str | None = None
     credential_id: str | None = None
     # REQ-2404: the second (Unix time) until which the credential stays proven by what was read of
@@ -323,12 +325,9 @@ class AuthProvider(ABC):  # REQ-120
     def _is_the_deployments_own(self, user_id: str) -> bool:  # REQ-125, REQ-2290
         """Whether ``user_id`` is an account of the deployment's own that no provider holds: the
         configured superuser, or the seeded break-glass account."""
-        from provisa.auth.superuser import BREAKGLASS_USERNAME, resolve_superuser_config
+        from provisa.auth.superuser import is_the_deployments_own
 
-        configured = resolve_superuser_config(self.superuser)
-        return user_id == BREAKGLASS_USERNAME or (
-            configured is not None and user_id == configured["username"]
-        )
+        return is_the_deployments_own(user_id, self.superuser)
 
     async def _signed_in(self, identity: AuthIdentity) -> AuthIdentity:  # REQ-1263
         """``identity``, just signed in, once what :meth:`owner_now` needs of it is kept."""
