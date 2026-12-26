@@ -24,8 +24,8 @@
     "promptOptimize": "בצעי אופטימיזציה ל-{{lang}} הזה. השיבי עם ה-{{lang}} המשופר בבלוק קוד אחד.\n\n```{{fence}}\n{{text}}\n```",
     "promptTyped": "{{request}}\n\nלגבי ה-{{lang}} הזה; כל {{lang}} ששונה נכנס לבלוק קוד אחד:\n\n```{{fence}}\n{{text}}\n```",
     "promptErrorExplain": "הסבירי את השגיאה הזו בהרצת ה-{{lang}} שלמטה.\n\nשגיאה: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorFix": "הרצת ה-{{lang}} שלמטה נכשלה בשגיאה הזו. תקני אותו והשיבי עם ה-{{lang}} המתוקן בבלוק קוד אחד.\n\nשגיאה: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorTyped": "{{request}}\n\nלגבי השגיאה הזו בהרצת ה-{{lang}} שלמטה; כל {{lang}} ששונה נכנס לבלוק קוד אחד.\n\nשגיאה: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "הרצת ה-{{lang}} שלמטה נכשלה בשגיאה הזו. תקני אותו והשיבי עם כל הטקסט המתוקן, כל המשפטים שבו, בבלוק קוד אחד.\n\nשגיאה: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nלגבי השגיאה הזו בהרצת ה-{{lang}} שלמטה; אם תשני אותו, השיבי עם כל הטקסט ששונה, כל המשפטים שבו, בבלוק קוד אחד.\n\nשגיאה: {{error}}\n\n```{{fence}}\n{{text}}\n```",
     "promptDescribeColumn": "תארי את העמודה \"{{column}}\" ({{type}}) בתוצאה של משפט ה-SQL הזה:\n\n```sql\n{{statement}}\n```",
     "prefillFilter": "סינון התוצאה לפי \"{{column}}\" ל-",
     "promptColumnTyped": "{{request}}\n\nלגבי העמודה \"{{column}}\" ({{type}}) בתוצאה של משפט ה-SQL הזה:\n\n```sql\n{{statement}}\n```"

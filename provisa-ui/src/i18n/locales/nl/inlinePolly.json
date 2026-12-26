@@ -24,8 +24,8 @@
     "promptOptimize": "Optimaliseer deze {{lang}}. Antwoord met de geoptimaliseerde {{lang}} in één codeblok.\n\n```{{fence}}\n{{text}}\n```",
     "promptTyped": "{{request}}\n\nOver deze {{lang}}; gewijzigde {{lang}} komt in één codeblok:\n\n```{{fence}}\n{{text}}\n```",
     "promptErrorExplain": "Leg deze fout uit bij het uitvoeren van de {{lang}} hieronder.\n\nFout: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorFix": "Het uitvoeren van de {{lang}} hieronder is mislukt met deze fout. Herstel het en antwoord met de herstelde {{lang}} in één codeblok.\n\nFout: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorTyped": "{{request}}\n\nOver deze fout bij het uitvoeren van de {{lang}} hieronder; gewijzigde {{lang}} komt in één codeblok.\n\nFout: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "Het uitvoeren van de {{lang}} hieronder is mislukt met deze fout. Herstel het en antwoord met de hele herstelde tekst, elke instructie erin, in één codeblok.\n\nFout: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nOver deze fout bij het uitvoeren van de {{lang}} hieronder; als je het wijzigt, antwoord met de hele gewijzigde tekst, elke instructie erin, in één codeblok.\n\nFout: {{error}}\n\n```{{fence}}\n{{text}}\n```",
     "promptDescribeColumn": "Beschrijf de kolom \"{{column}}\" ({{type}}) van het resultaat van deze SQL-instructie:\n\n```sql\n{{statement}}\n```",
     "prefillFilter": "Filter het resultaat op \"{{column}}\" tot ",
     "promptColumnTyped": "{{request}}\n\nOver de kolom \"{{column}}\" ({{type}}) van het resultaat van deze SQL-instructie:\n\n```sql\n{{statement}}\n```"

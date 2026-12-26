@@ -24,8 +24,8 @@
     "promptOptimize": "Optimiza este {{lang}}. Responde con el {{lang}} optimizado en un solo bloque de código.\n\n```{{fence}}\n{{text}}\n```",
     "promptTyped": "{{request}}\n\nSobre este {{lang}}; cualquier {{lang}} modificado va en un solo bloque de código:\n\n```{{fence}}\n{{text}}\n```",
     "promptErrorExplain": "Explica este error al ejecutar el {{lang}} de abajo.\n\nError: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorFix": "Ejecutar el {{lang}} de abajo falló con este error. Corrígelo y responde con el {{lang}} corregido en un solo bloque de código.\n\nError: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorTyped": "{{request}}\n\nSobre este error al ejecutar el {{lang}} de abajo; cualquier {{lang}} modificado va en un solo bloque de código.\n\nError: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "Ejecutar el {{lang}} de abajo falló con este error. Corrígelo y responde con el texto corregido completo, con todas sus sentencias, en un solo bloque de código.\n\nError: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nSobre este error al ejecutar el {{lang}} de abajo; si lo cambias, responde con el texto modificado completo, con todas sus sentencias, en un solo bloque de código.\n\nError: {{error}}\n\n```{{fence}}\n{{text}}\n```",
     "promptDescribeColumn": "Describe la columna \"{{column}}\" ({{type}}) del resultado de esta sentencia SQL:\n\n```sql\n{{statement}}\n```",
     "prefillFilter": "Filtrar el resultado por \"{{column}}\" a ",
     "promptColumnTyped": "{{request}}\n\nSobre la columna \"{{column}}\" ({{type}}) del resultado de esta sentencia SQL:\n\n```sql\n{{statement}}\n```"

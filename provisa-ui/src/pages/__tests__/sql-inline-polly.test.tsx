@@ -261,6 +261,78 @@ describe("inline Polly on a SQL error (REQ-2436)", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it("Escape still closes the box while she answers and after, returning focus", async () => {
+    const seen = serve();
+    await renderPage();
+    await runBroken(seen);
+    const trigger = await screen.findByTestId("sql-error-ask-polly");
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByTestId("inline-polly-fix"));
+    await waitFor(() => expect(seen.answerChat).toHaveLength(1));
+    const box = screen.getByTestId("inline-polly");
+    expect(box.contains(document.activeElement)).toBe(true);
+    await act(async () =>
+      seen.answerChat[0](sse([{ type: "text", text: "```sql\n" + FIXED + "\n```" }])),
+    );
+    await within(box).findByTestId("inline-polly-replace");
+    expect(box.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("inline-polly")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(editor().state.doc.toString()).toBe(BROKEN);
+  });
+
+  it("Escape closes the box while the answer streams", async () => {
+    const seen = serve();
+    await renderPage();
+    await runBroken(seen);
+    const trigger = await screen.findByTestId("sql-error-ask-polly");
+    await userEvent.click(trigger);
+    await userEvent.click(await screen.findByTestId("inline-polly-fix"));
+    await waitFor(() => expect(seen.answerChat).toHaveLength(1));
+    await screen.findByTestId("inline-polly-stop");
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByTestId("inline-polly")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    await act(async () => seen.answerChat[0](sse([{ type: "text", text: "late" }])));
+  });
+
+  it("an error is asked about the whole text, whatever is selected, and Fix replaces it whole", async () => {
+    const seen = serve();
+    await renderPage();
+    await runBroken(seen);
+    const view = editor();
+    // One word selected (FORM): the error is still the statement's.
+    act(() => view.dispatch({ selection: { anchor: 12, head: 16 } }));
+    await userEvent.click(await screen.findByTestId("sql-error-ask-polly"));
+    await userEvent.click(await screen.findByTestId("inline-polly-fix"));
+    await waitFor(() => expect(seen.chats).toHaveLength(1));
+    expect(said(seen.chats[0].messages.at(-1)!.content)).toContain(BROKEN);
+    await act(async () =>
+      seen.answerChat[0](sse([{ type: "text", text: "```sql\n" + FIXED + "\n```" }])),
+    );
+    await userEvent.click(await screen.findByTestId("inline-polly-replace"));
+    expect(editor().state.doc.toString()).toBe(FIXED);
+  });
+
+  it("a batch's error is asked about every statement, and its fix replaces the batch", async () => {
+    const seen = serve();
+    await renderPage();
+    setStatement(`SELECT 1;\n${BROKEN}`);
+    await userEvent.click(screen.getByTestId("sql-run"));
+    await screen.findByTestId("sql-results-error");
+    await userEvent.click(await screen.findByTestId("sql-error-ask-polly"));
+    await userEvent.click(await screen.findByTestId("inline-polly-fix"));
+    await waitFor(() => expect(seen.chats).toHaveLength(1));
+    expect(said(seen.chats[0].messages.at(-1)!.content)).toContain(`SELECT 1;\n${BROKEN}`);
+    const batch = `SELECT 1;\n${FIXED}`;
+    await act(async () =>
+      seen.answerChat[0](sse([{ type: "text", text: "```sql\n" + batch + "\n```" }])),
+    );
+    await userEvent.click(await screen.findByTestId("inline-polly-replace"));
+    expect(editor().state.doc.toString()).toBe(batch);
+  });
+
   it("the editor's selection is asked about from the editor, and the shortcut opens the box", async () => {
     const seen = serve();
     await renderPage();

@@ -24,8 +24,8 @@
     "promptOptimize": "この {{lang}} を最適化してください。最適化した {{lang}} を 1 つのコードブロックで回答してください。\n\n```{{fence}}\n{{text}}\n```",
     "promptTyped": "{{request}}\n\nこの {{lang}} について。変更した {{lang}} は 1 つのコードブロックに入れてください:\n\n```{{fence}}\n{{text}}\n```",
     "promptErrorExplain": "以下の {{lang}} の実行で発生したこのエラーを説明してください。\n\nエラー: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorFix": "以下の {{lang}} の実行がこのエラーで失敗しました。修正し、修正した {{lang}} を 1 つのコードブロックで回答してください。\n\nエラー: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorTyped": "{{request}}\n\n以下の {{lang}} の実行で発生したこのエラーについて。変更した {{lang}} は 1 つのコードブロックに入れてください。\n\nエラー: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "以下の {{lang}} の実行がこのエラーで失敗しました。修正し、修正したテキスト全体を、すべての文を含めて 1 つのコードブロックで回答してください。\n\nエラー: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\n以下の {{lang}} の実行で発生したこのエラーについて。変更する場合は、変更したテキスト全体を、すべての文を含めて 1 つのコードブロックで回答してください。\n\nエラー: {{error}}\n\n```{{fence}}\n{{text}}\n```",
     "promptDescribeColumn": "この SQL 文の結果の列 \"{{column}}\" ({{type}}) を説明してください:\n\n```sql\n{{statement}}\n```",
     "prefillFilter": "結果を \"{{column}}\" で絞り込む: ",
     "promptColumnTyped": "{{request}}\n\nこの SQL 文の結果の列 \"{{column}}\" ({{type}}) について:\n\n```sql\n{{statement}}\n```"

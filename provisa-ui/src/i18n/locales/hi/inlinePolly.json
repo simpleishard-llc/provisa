@@ -24,8 +24,8 @@
     "promptOptimize": "यह {{lang}} अनुकूलित करें। अनुकूलित {{lang}} एक कोड ब्लॉक में उत्तर दें।\n\n```{{fence}}\n{{text}}\n```",
     "promptTyped": "{{request}}\n\nइस {{lang}} के बारे में; बदला गया कोई भी {{lang}} एक कोड ब्लॉक में जाए:\n\n```{{fence}}\n{{text}}\n```",
     "promptErrorExplain": "नीचे दिए {{lang}} को चलाने पर आई यह त्रुटि समझाएँ।\n\nत्रुटि: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorFix": "नीचे दिए {{lang}} को चलाना इस त्रुटि के साथ विफल हुआ। इसे ठीक करें और ठीक किया गया {{lang}} एक कोड ब्लॉक में उत्तर दें।\n\nत्रुटि: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorTyped": "{{request}}\n\nनीचे दिए {{lang}} को चलाने पर आई इस त्रुटि के बारे में; बदला गया कोई भी {{lang}} एक कोड ब्लॉक में जाए।\n\nत्रुटि: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "नीचे दिए {{lang}} को चलाना इस त्रुटि के साथ विफल हुआ। इसे ठीक करें और ठीक किया गया पूरा टेक्स्ट, उसके हर स्टेटमेंट सहित, एक कोड ब्लॉक में उत्तर दें।\n\nत्रुटि: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nनीचे दिए {{lang}} को चलाने पर आई इस त्रुटि के बारे में; यदि आप इसे बदलें, तो बदला गया पूरा टेक्स्ट, उसके हर स्टेटमेंट सहित, एक कोड ब्लॉक में उत्तर दें।\n\nत्रुटि: {{error}}\n\n```{{fence}}\n{{text}}\n```",
     "promptDescribeColumn": "इस SQL स्टेटमेंट के परिणाम के कॉलम \"{{column}}\" ({{type}}) का वर्णन करें:\n\n```sql\n{{statement}}\n```",
     "prefillFilter": "परिणाम को \"{{column}}\" पर फ़िल्टर करें: ",
     "promptColumnTyped": "{{request}}\n\nइस SQL स्टेटमेंट के परिणाम के कॉलम \"{{column}}\" ({{type}}) के बारे में:\n\n```sql\n{{statement}}\n```"

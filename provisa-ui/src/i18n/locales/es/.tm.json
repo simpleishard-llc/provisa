@@ -13330,8 +13330,8 @@
   "es/inlinePolly.json::inlinePolly.promptOptimize": "Optimize this {{lang}}. Answer with the optimized {{lang}} in one fenced code block.\n\n```{{fence}}\n{{text}}\n```",
   "es/inlinePolly.json::inlinePolly.promptTyped": "{{request}}\n\nAbout this {{lang}}; any changed {{lang}} goes in one fenced code block:\n\n```{{fence}}\n{{text}}\n```",
   "es/inlinePolly.json::inlinePolly.promptErrorExplain": "Explain this error from running the {{lang}} below.\n\nError: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-  "es/inlinePolly.json::inlinePolly.promptErrorFix": "Running the {{lang}} below failed with this error. Fix it, and answer with the corrected {{lang}} in one fenced code block.\n\nError: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-  "es/inlinePolly.json::inlinePolly.promptErrorTyped": "{{request}}\n\nAbout this error from running the {{lang}} below; any changed {{lang}} goes in one fenced code block.\n\nError: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+  "es/inlinePolly.json::inlinePolly.promptErrorFix": "Running the {{lang}} below failed with this error. Fix it, and answer with the whole corrected text, every statement in it, in one fenced code block.\n\nError: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+  "es/inlinePolly.json::inlinePolly.promptErrorTyped": "{{request}}\n\nAbout this error from running the {{lang}} below; if you change it, answer with the whole changed text, every statement in it, in one fenced code block.\n\nError: {{error}}\n\n```{{fence}}\n{{text}}\n```",
   "es/inlinePolly.json::inlinePolly.promptDescribeColumn": "Describe the column \"{{column}}\" ({{type}}) of the result of this SQL statement:\n\n```sql\n{{statement}}\n```",
   "es/inlinePolly.json::inlinePolly.prefillFilter": "Filter the result on \"{{column}}\" to ",
   "es/inlinePolly.json::inlinePolly.promptColumnTyped": "{{request}}\n\nAbout the column \"{{column}}\" ({{type}}) of the result of this SQL statement:\n\n```sql\n{{statement}}\n```"

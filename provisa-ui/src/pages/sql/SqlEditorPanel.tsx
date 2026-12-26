@@ -191,7 +191,9 @@ export function SqlEditorPanel({
   const [converting, setConverting] = React.useState<string | null>(null);
   // REQ-2436: Polly asked about the editor's selection, in a box anchored at the editor.
   const inlineReady = useInlinePollyReady();
-  const { askInline } = usePolly();
+  const { askInline, closeInline } = usePolly();
+  // A box asked about one tab's text closes when another tab is shown: the editor holds another text.
+  React.useEffect(() => closeInline(), [activeTabId, closeInline]);
 
   // REQ-1968, REQ-2277 rule 2: an empty box never disables an action. The press checks what that
   // action needs: the statement, or the NL box for Generate.
@@ -442,9 +444,7 @@ export function SqlEditorPanel({
             <AskPollyButton
               testId="sql-ask-polly"
               // The editor this button floats over has been created: it set the view.
-              onAsk={(anchor) =>
-                askInline(editorAsk(editorViewRef.current!, anchor, SQL_LANGUAGE, t))
-              }
+              onAsk={() => askInline(editorAsk(editorViewRef.current!, SQL_LANGUAGE, t))}
             />
           )}
         </HoverBar>

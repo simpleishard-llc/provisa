@@ -24,8 +24,8 @@
     "promptOptimize": "优化这段 {{lang}}。请将优化后的 {{lang}} 放在一个代码块中作答。\n\n```{{fence}}\n{{text}}\n```",
     "promptTyped": "{{request}}\n\n关于这段 {{lang}}；任何修改后的 {{lang}} 请放在一个代码块中：\n\n```{{fence}}\n{{text}}\n```",
     "promptErrorExplain": "解释运行下面的 {{lang}} 时出现的这个错误。\n\n错误: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorFix": "运行下面的 {{lang}} 时因这个错误而失败。请修复它，并将修复后的 {{lang}} 放在一个代码块中作答。\n\n错误: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorTyped": "{{request}}\n\n关于运行下面的 {{lang}} 时出现的这个错误；任何修改后的 {{lang}} 请放在一个代码块中。\n\n错误: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "运行下面的 {{lang}} 时因这个错误而失败。请修复它，并将修复后的完整文本（包括其中每条语句）放在一个代码块中作答。\n\n错误: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\n关于运行下面的 {{lang}} 时出现的这个错误；如有修改，请将修改后的完整文本（包括其中每条语句）放在一个代码块中作答。\n\n错误: {{error}}\n\n```{{fence}}\n{{text}}\n```",
     "promptDescribeColumn": "描述此 SQL 语句结果中的列 \"{{column}}\" ({{type}})：\n\n```sql\n{{statement}}\n```",
     "prefillFilter": "将结果按 \"{{column}}\" 筛选为 ",
     "promptColumnTyped": "{{request}}\n\n关于此 SQL 语句结果中的列 \"{{column}}\" ({{type}})：\n\n```sql\n{{statement}}\n```"

@@ -101,19 +101,26 @@ export function ChatPanel() {
     push({ role: "assistant", text: answer });
   }, [shownExchange]);
 
-  // REQ-2436: the inline box, with this panel's session; what she asks the reader while the panel
-  // is closed is asked over the page.
+  // REQ-2436: the inline box, with this panel's session.
   const inline = inlineAsk && (
-    <>
-      <InlinePollyBox key={inlineAsk.id} ask={inlineAsk} session={session} panelOpen={open} />
-      {!open && <ChatDialogs session={session} polly />}
-    </>
+    <InlinePollyBox key={inlineAsk.id} ask={inlineAsk} session={session} />
   );
 
   if (!open) {
     return (
       <>
         {inline}
+        {/* REQ-2436: what she asks the reader while the panel is closed (an inline ask's turn, still
+            running after its box closed) is asked over the page, so the turn never waits unseen. */}
+        <ChatDialogs session={session} polly />
+        {session.choiceState !== null && (
+          <Box
+            {...{ [POLLY_ATTR]: "choice" }}
+            style={{ position: "fixed", inset: 0, zIndex: POLLY_Z }}
+          >
+            <ChatChoice session={session} />
+          </Box>
+        )}
         <Tip text={t("chatPanel.toggleTooltip")} position="left">
           <ActionIcon
             variant="filled"

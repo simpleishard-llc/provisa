@@ -15,7 +15,8 @@
 
 import type { EditorView } from "@codemirror/view";
 import type { TFunction } from "i18next";
-import type { InlineApply, InlineAskRequest } from "../../context/pollyState";
+import type { InlineAnchor, InlineApply, InlineAskRequest } from "../../context/pollyState";
+import { elementAnchor } from "../../components/inlinePollyReady";
 
 /** The language an editor holds: its name in a sentence and its code fence's tag. */
 export interface EditorLanguage {
@@ -31,6 +32,23 @@ function target(view: EditorView) {
   const doc = view.state.doc;
   const [from, to] = sel.empty ? [0, doc.length] : [sel.from, sel.to];
   return { from, to, text: doc.sliceString(from, to) };
+}
+
+/** The whole text: an error is the statement's as it was run, whatever is selected now. */
+function whole(view: EditorView) {
+  const doc = view.state.doc;
+  return { from: 0, to: doc.length, text: doc.toString() };
+}
+
+/** Under the end of what was asked about, while it is drawn; under the editor itself while that
+ *  spot is scrolled out of the editor's drawn range (coordsAtPos answers null there). */
+function selectionAnchor(view: EditorView, pos: number): InlineAnchor {
+  return {
+    rect: () => {
+      if (!view.dom.isConnected) return null;
+      return view.coordsAtPos(pos) ?? view.dom.getBoundingClientRect();
+    },
+  };
 }
 
 /** Writes into `view` at `from`..`to` only while it still holds `original` there. */
@@ -62,16 +80,11 @@ export function editorApply(
 }
 
 /** An ask from the editor: Explain, Fix, Optimize, or a typed request about the selection. */
-export function editorAsk(
-  view: EditorView,
-  anchor: HTMLElement,
-  lang: EditorLanguage,
-  t: TFunction,
-): InlineAskRequest {
+export function editorAsk(view: EditorView, lang: EditorLanguage, t: TFunction): InlineAskRequest {
   const { from, to, text } = target(view);
   const vars = { lang: lang.name, fence: lang.fence, text };
   return {
-    anchor,
+    anchor: selectionAnchor(view, to),
     returnFocus: () => view.focus(),
     actions: [
       {
@@ -96,19 +109,21 @@ export function editorAsk(
   };
 }
 
-/** An ask from an error the editor's statement raised: Explain, Fix, or a typed request. */
+/** An ask from an error the editor's text raised: Explain, Fix, or a typed request. It is about
+ *  the whole text, every statement of a batch, whatever is selected: that is what was run, and a
+ *  fix replaces the whole text. */
 export function errorAsk(
   view: EditorView,
-  anchor: HTMLElement,
+  trigger: HTMLElement,
   error: string,
   lang: EditorLanguage,
   t: TFunction,
 ): InlineAskRequest {
-  const { from, to, text } = target(view);
+  const { from, to, text } = whole(view);
   const vars = { lang: lang.name, fence: lang.fence, text, error };
   return {
-    anchor,
-    returnFocus: () => anchor.focus(),
+    anchor: elementAnchor(trigger),
+    returnFocus: () => trigger.focus(),
     actions: [
       {
         label: t("inlinePolly.explain"),
@@ -131,7 +146,7 @@ export function errorAsk(
  *  Only the column's name and type and the statement are sent, never a row's values. Filtering is
  *  what the reader asked for, so she may set the grid's filter herself (REQ-2430). */
 export function columnAsk(
-  anchor: HTMLElement,
+  trigger: HTMLElement,
   column: string,
   type: string,
   statement: string,
@@ -139,8 +154,8 @@ export function columnAsk(
 ): InlineAskRequest {
   const vars = { column, type, statement };
   return {
-    anchor,
-    returnFocus: () => anchor.focus(),
+    anchor: elementAnchor(trigger),
+    returnFocus: () => trigger.focus(),
     actions: [
       {
         label: t("inlinePolly.filter"),

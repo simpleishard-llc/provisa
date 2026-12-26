@@ -219,7 +219,8 @@ export function ResultsPanel({
               data-testid="sql-results-error"
               style={{
                 margin: 0,
-                flex: 1,
+                // As wide as the error, so Ask Polly stands beside its text.
+                flex: "0 1 auto",
                 minWidth: 0,
                 fontSize: "0.8rem",
                 color: "var(--destructive)",
@@ -269,7 +270,7 @@ export function ResultsPanel({
               rowsSample={rowsSample}
               // REQ-1441: in the workbench the statement in the editor IS the construction.
               provenance={[{ label: t("tablePreview.provStatement"), value: sqlText }]}
-              pollyStatement={sqlText}
+              pollyStatement={statements[statementIndex]?.statement}
             />
             <ModalLayout
               opened={resultsExpanded}
@@ -285,7 +286,7 @@ export function ResultsPanel({
                 rowsPartial={rowsPartial}
                 rowsSample={rowsSample}
                 provenance={[{ label: t("tablePreview.provStatement"), value: sqlText }]}
-                pollyStatement={sqlText}
+                pollyStatement={statements[statementIndex]?.statement}
               />
             </ModalLayout>
           </div>

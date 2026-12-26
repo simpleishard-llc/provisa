@@ -10,12 +10,17 @@
 
 // REQ-2436: whether inline Polly is offered, and the statement an answer offers to write.
 
-import { usePolly } from "../context/pollyState";
+import { usePolly, type InlineAnchor } from "../context/pollyState";
 
 /** Whether inline Polly is offered: her model is configured (REQ-1804), as read for who holds the
  *  chat right (InlinePollyStatus). */
 export function useInlinePollyReady(): boolean {
   return usePolly().configured === true;
+}
+
+/** An inline box anchored under an element, while it is on the page. */
+export function elementAnchor(el: HTMLElement): InlineAnchor {
+  return { rect: () => (el.isConnected ? el.getBoundingClientRect() : null) };
 }
 
 /** The last fenced code block of `text`, or null when it has none. */

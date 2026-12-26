@@ -24,8 +24,8 @@
     "promptOptimize": "Optimise ce {{lang}}. Réponds avec le {{lang}} optimisé dans un seul bloc de code.\n\n```{{fence}}\n{{text}}\n```",
     "promptTyped": "{{request}}\n\nÀ propos de ce {{lang}} ; tout {{lang}} modifié va dans un seul bloc de code :\n\n```{{fence}}\n{{text}}\n```",
     "promptErrorExplain": "Explique cette erreur survenue en exécutant le {{lang}} ci-dessous.\n\nErreur: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorFix": "L'exécution du {{lang}} ci-dessous a échoué avec cette erreur. Corrige-le et réponds avec le {{lang}} corrigé dans un seul bloc de code.\n\nErreur: {{error}}\n\n```{{fence}}\n{{text}}\n```",
-    "promptErrorTyped": "{{request}}\n\nÀ propos de cette erreur survenue en exécutant le {{lang}} ci-dessous ; tout {{lang}} modifié va dans un seul bloc de code.\n\nErreur: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "L'exécution du {{lang}} ci-dessous a échoué avec cette erreur. Corrige-le et réponds avec tout le texte corrigé, chacune de ses instructions, dans un seul bloc de code.\n\nErreur: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nÀ propos de cette erreur survenue en exécutant le {{lang}} ci-dessous ; si tu le modifies, réponds avec tout le texte modifié, chacune de ses instructions, dans un seul bloc de code.\n\nErreur: {{error}}\n\n```{{fence}}\n{{text}}\n```",
     "promptDescribeColumn": "Décris la colonne \"{{column}}\" ({{type}}) du résultat de cette instruction SQL :\n\n```sql\n{{statement}}\n```",
     "prefillFilter": "Filtrer le résultat sur \"{{column}}\" : ",
     "promptColumnTyped": "{{request}}\n\nÀ propos de la colonne \"{{column}}\" ({{type}}) du résultat de cette instruction SQL :\n\n```sql\n{{statement}}\n```"

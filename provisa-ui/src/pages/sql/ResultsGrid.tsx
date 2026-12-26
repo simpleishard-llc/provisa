@@ -585,6 +585,7 @@ export function ResultsGrid({
                           />
                           {askColumns && (
                             <AskPollyButton
+                              inHeader
                               testId={`results-ask-polly-${c}`}
                               onAsk={(anchor) =>
                                 askInline(

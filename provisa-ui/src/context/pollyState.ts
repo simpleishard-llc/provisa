@@ -59,10 +59,16 @@ export interface InlineApply {
   insertBelow: (text: string) => string | null;
 }
 
+/** REQ-2436: where an inline box stands, read as the page moves: the box goes under it. Null once
+ *  the spot is gone from the page (its tab or page changed): the box then closes. */
+export interface InlineAnchor {
+  rect: () => { left: number; top: number; bottom: number } | null;
+}
+
 /** REQ-2436: what a page asks an inline box for. */
 export interface InlineAskRequest {
-  /** What the box is anchored to. */
-  anchor: HTMLElement;
+  /** Where the box is anchored. */
+  anchor: InlineAnchor;
   /** Where focus goes back to when the box closes. */
   returnFocus: () => void;
   /** Offered as buttons. */

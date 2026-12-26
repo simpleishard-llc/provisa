@@ -18,7 +18,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "../test-utils/r
 import { ChatPanel } from "../components/ChatPanel";
 import { InlinePollyStatus } from "../components/InlinePolly";
 import { usePolly, type InlineAskRequest } from "../context/pollyState";
-import { lastCodeBlock } from "../components/inlinePollyReady";
+import { elementAnchor, lastCodeBlock } from "../components/inlinePollyReady";
 import { ResultsGrid } from "../pages/sql/ResultsGrid";
 import { useResultsGrid } from "../pages/sql/useResultsGrid";
 import { removeStored } from "../lib/browserStorage";
@@ -80,7 +80,7 @@ const apply = { replace: vi.fn(() => null), insertBelow: vi.fn(() => null) };
 function Spot({ holdScreen = true }: { holdScreen?: boolean }) {
   const { askInline } = usePolly();
   const ask = (anchor: HTMLElement): InlineAskRequest => ({
-    anchor,
+    anchor: elementAnchor(anchor),
     returnFocus: () => anchor.focus(),
     actions: [{ label: "Fix", testId: "inline-polly-fix", prompt: "fix it" }],
     typed: (r) => r,
@@ -192,6 +192,75 @@ describe("inline Polly shares her conversation (REQ-2436)", () => {
     );
     expect(screen.queryByTestId("chat-panel")).toBeNull();
     expect(await screen.findByTestId("chat-confirm-detail")).toHaveTextContent("mutation { x }");
+  });
+
+  it("a confirm still reaches the reader after the box closed mid-turn", async () => {
+    render(
+      <>
+        <ChatPanel />
+        <InlinePollyStatus />
+        <Spot holdScreen={false} />
+      </>,
+    );
+    await waitFor(() => expect(fetchMcpChatStatus).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("spot"));
+    fireEvent.click(await screen.findByTestId("inline-polly-fix"));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("inline-polly-close"));
+    expect(screen.queryByTestId("inline-polly")).toBeNull();
+    const call = {
+      id: "m2",
+      name: "admin_mutation",
+      input: { mutation: "mutation { y }", summary: "Make y." },
+    };
+    await act(async () =>
+      pending[0].answer(
+        sse([
+          {
+            type: "awaiting_client_tools",
+            assistant_content: [{ type: "tool_use", ...call }],
+            server_tool_results: [],
+            pending: [call],
+          },
+          { type: "done" },
+        ]),
+      ),
+    );
+    expect(await screen.findByTestId("chat-confirm-detail")).toHaveTextContent("mutation { y }");
+  });
+
+  it("a choice she asks while the panel is closed is shown over the page", async () => {
+    render(
+      <>
+        <ChatPanel />
+        <InlinePollyStatus />
+        <Spot holdScreen={false} />
+      </>,
+    );
+    await waitFor(() => expect(fetchMcpChatStatus).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("spot"));
+    fireEvent.click(await screen.findByTestId("inline-polly-fix"));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    const call = {
+      id: "c1",
+      name: "present_choice",
+      input: { question: "Which one?", mode: "single", options: ["a", "b"] },
+    };
+    await act(async () =>
+      pending[0].answer(
+        sse([
+          {
+            type: "awaiting_client_tools",
+            assistant_content: [{ type: "tool_use", ...call }],
+            server_tool_results: [],
+            pending: [call],
+          },
+          { type: "done" },
+        ]),
+      ),
+    );
+    expect(screen.queryByTestId("chat-panel")).toBeNull();
+    expect(await screen.findByTestId("chat-panel-choice-modal")).toBeInTheDocument();
   });
 
   it("Continue in Polly opens her panel on the exchange", async () => {

@@ -27,7 +27,6 @@ import type { ChatSession } from "../hooks/useChatSession";
 import { shortcutAriaKeys, shortcutLabel, useShortcutForFocus } from "./shortcut/shortcuts";
 import { fetchMcpChatStatus } from "../api/mcpChat";
 import { useCapability } from "../hooks/useCapability";
-import { ChatChoice } from "./ChatRequests";
 import { ChatWorkingMark } from "./ChatWorkingMark";
 import { StopButton } from "./StopButton";
 import { Tip } from "./Tip";
@@ -82,16 +81,20 @@ export function InlinePollyStatus() {
 export function AskPollyButton({
   onAsk,
   testId,
+  inHeader = false,
 }: {
-  onAsk: (anchor: HTMLElement) => void;
+  onAsk: (trigger: HTMLElement) => void;
   testId: string;
+  /** In a result column's header, drawn as the column's filter button is. */
+  inHeader?: boolean;
 }) {
   const { t } = useTranslation();
   return (
     <Tip text={t("inlinePolly.askTip", { keys: shortcutLabel("askPolly") })}>
       <ActionIcon
         variant="subtle"
-        size="sm"
+        size={inHeader ? "xs" : "sm"}
+        className={inHeader ? "th-filter-btn" : undefined}
         aria-label={t("inlinePolly.ask")}
         aria-keyshortcuts={shortcutAriaKeys("askPolly")}
         data-testid={testId}
@@ -101,7 +104,7 @@ export function AskPollyButton({
           onAsk(e.currentTarget);
         }}
       >
-        <Sparkles size={14} />
+        <Sparkles size={inHeader ? 11 : 14} />
       </ActionIcon>
     </Tip>
   );
@@ -144,8 +147,7 @@ function answerOf(
 }
 
 /** Where the box is drawn: under its anchor, or over it when there is no room under it. */
-function placeUnder(anchor: HTMLElement, box: HTMLElement | null) {
-  const r = anchor.getBoundingClientRect();
+function placeUnder(r: { left: number; top: number; bottom: number }, box: HTMLElement | null) {
   const height = box?.offsetHeight ?? 0;
   const left = Math.max(EDGE, Math.min(r.left, window.innerWidth - BOX_WIDTH - EDGE));
   const below = r.bottom + GAP;
@@ -157,15 +159,7 @@ function placeUnder(anchor: HTMLElement, box: HTMLElement | null) {
 }
 
 /** REQ-2436: the open inline box, drawn by Polly's panel with her session. */
-export function InlinePollyBox({
-  ask,
-  session,
-  panelOpen,
-}: {
-  ask: InlineAsk;
-  session: ChatSession;
-  panelOpen: boolean;
-}) {
+export function InlinePollyBox({ ask, session }: { ask: InlineAsk; session: ChatSession }) {
   const { t } = useTranslation();
   const { closeInline, openPolly } = usePolly();
   const boxRef = useRef<HTMLDivElement>(null);
@@ -173,7 +167,7 @@ export function InlinePollyBox({
   const [request, setRequest] = useState("");
   const [asked, setAsked] = useState(false);
   const [notWritten, setNotWritten] = useState<string | null>(null);
-  const [place, setPlace] = useState(() => placeUnder(ask.anchor, null));
+  const [place, setPlace] = useState({ top: 0, left: 0 });
 
   const close = () => {
     closeInline();
@@ -184,11 +178,12 @@ export function InlinePollyBox({
   // page changed), since there is nothing left to answer about.
   useLayoutEffect(() => {
     const follow = () => {
-      if (!ask.anchor.isConnected) {
+      const at = ask.anchor.rect();
+      if (at === null) {
         closeInline();
         return;
       }
-      const next = placeUnder(ask.anchor, boxRef.current);
+      const next = placeUnder(at, boxRef.current);
       setPlace((prev) => (prev.top === next.top && prev.left === next.left ? prev : next));
     };
     follow();
@@ -211,10 +206,18 @@ export function InlinePollyBox({
     setAsked(true);
     setNotWritten(null);
     session.askInline(prompt, ask.id, ask.holdScreen);
+    // The button or box that sent it is gone with the asking: the box keeps focus, so Escape
+    // still closes it.
+    boxRef.current?.focus();
   };
 
   const queued = session.queue.some((q) => q.ask === ask.id);
   const answer = answerOf(session.messages, queued, session.busy, ask.id, asked);
+  // A control that held focus may go as the answer moves on (Stop once it ends): focus left on
+  // nothing comes back to the box, so Escape still closes it.
+  useEffect(() => {
+    if (document.activeElement === document.body) boxRef.current?.focus();
+  }, [answer.state]);
   const code = answer.state === "answered" ? lastCodeBlock(answer.text) : null;
 
   const choose = (write: (text: string) => string | null) => {
@@ -294,6 +297,7 @@ export function InlinePollyBox({
     <Box
       ref={boxRef}
       role="dialog"
+      tabIndex={-1}
       aria-label={t("inlinePolly.boxLabel")}
       data-testid="inline-polly"
       {...{ [POLLY_ATTR]: "inline" }}
@@ -333,8 +337,6 @@ export function InlinePollyBox({
         />
       </Group>
       {body}
-      {/* A choice she asks for while the panel is closed is answered here (REQ-1810). */}
-      {!panelOpen && <ChatChoice session={session} />}
       {notWritten !== null && (
         <Text size="xs" c="red" role="alert" data-testid="inline-polly-not-written">
           {t("inlinePolly.notWritten", { why: notWritten })}
