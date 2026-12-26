@@ -122,6 +122,7 @@ export function GraphExplorer({
   search,
   settingsKey,
   optionsKey,
+  optionsLayers,
   exportName,
   query,
   within = null,
@@ -158,11 +159,14 @@ export function GraphExplorer({
   search?: string;
   /** Which graph's settings these are (graphSettings.ts): kept across reloads, per graph. */
   settingsKey: GraphKey;
-  /** Where its options -- hops, Include parameterized tables, Include views, 2D/3D -- are kept,
-   * ``settingsKey`` unless named: an inline graph names its expanded graph's, so the two open with
-   * the same options and a change in either shows in the other (maintainer 2026-12-21), while the
-   * expanded graph's other settings stay its own. */
+  /** Where its options -- hops, Include parameterized tables, Include views, Related tables,
+   * 2D/3D -- are kept, ``settingsKey`` unless named: an inline graph names its expanded graph's, so
+   * the two open with the same options and a change in either shows in the other (maintainer
+   * 2026-12-21), while the expanded graph's other settings stay its own. */
   optionsKey?: GraphKey;
+  /** The layers the graph kept under ``optionsKey`` opens with, where its Related tables is kept
+   * (an inline graph's expanded graph's layers); this graph's own unless named. */
+  optionsLayers?: LayerId[];
   /** What the graph's exports are named after; the preset drawn is added ("ontology-taxonomy"). */
   exportName: string;
   /** REQ-2136: the layers and the domain, edge type and status filters run in the view's query.
@@ -248,8 +252,15 @@ export function GraphExplorer({
     tags: [] as string[],
     sensitivities: [] as string[],
   });
-  // Its options (hops, Include parameterized tables, Include views, 2D/3D), per graph.
-  const options = useGraphOptions(optionsKey ?? settingsKey, opensFlat, initialDepth);
+  // Its options (hops, Include parameterized tables, Include views, Related tables, 2D/3D), per
+  // graph.
+  const options = useGraphOptions(
+    optionsKey ?? settingsKey,
+    opensFlat,
+    initialDepth,
+    optionsLayers ?? openingLayers ?? presetOf(initialPreset).layers,
+  );
+  const [relatedOn, setRelated] = options.related;
   const preset: PresetId = scope.presetOrder.includes(saved.preset as PresetId)
     ? (saved.preset as PresetId)
     : initialPreset;
@@ -265,15 +276,21 @@ export function GraphExplorer({
   // REQ-2174 (2D SHOWS ONLY 2D CONTROLS): in 2D the lane diagram is the only layout and the
   // Layers control is not shown, so the preset's own layers are drawn.
   const presetLayers = openingLayers ?? presetOf(preset).layers;
+  // In 3D Related tables is the options' (kept with the expanded graph's), not the saved layers'.
   const layers = useMemo(
     () =>
       new Set([
         ...scope.implicitLayers,
         ...(flat
           ? presetLayers
-          : savedLayers.filter((l): l is LayerId => scope.layerOrder.includes(l as LayerId))),
+          : [
+              ...savedLayers.filter(
+                (l): l is LayerId => l !== "related" && scope.layerOrder.includes(l as LayerId),
+              ),
+              ...(relatedOn && scope.layerOrder.includes("related") ? (["related"] as const) : []),
+            ]),
       ]),
-    [savedLayers, scope, flat, presetLayers],
+    [savedLayers, scope, flat, presetLayers, relatedOn],
   );
   const orphans = saved.orphans as boolean;
   const rotate = saved.rotate as boolean;
@@ -695,7 +712,7 @@ export function GraphExplorer({
     <Chip
       size="xs"
       checked={layers.has("related")}
-      onChange={(on) => toggleLayer("related", on)}
+      onChange={setRelated}
       data-testid={`${testId}-related`}
     >
       {t("graph3d.relatedTables")}
@@ -933,7 +950,14 @@ export function GraphExplorer({
               (l) => offered.has(l) && !scope.implicitLayers.includes(l) && l !== "related",
             )}
             layers={layers}
-            onChange={(chosen) => save("layers", [...scope.implicitLayers, ...chosen])}
+            // Related tables is not in the menu: its own control's choice stays as it is.
+            onChange={(chosen) =>
+              save("layers", [
+                ...scope.implicitLayers,
+                ...chosen,
+                ...(relatedOn ? ["related"] : []),
+              ])
+            }
             testId={testId}
           />
         )}
