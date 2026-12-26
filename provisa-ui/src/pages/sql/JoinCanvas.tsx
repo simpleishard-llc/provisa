@@ -149,7 +149,8 @@ function MetricCanvasCard({
 // statement the server writes back (POST /data/sql/canvas/edit), its other clauses as written.
 // The Canvas keeps only where each card sits, by alias. The UI never parses SQL.
 const READ_DELAY_MS = 250;
-const GAP = 60;
+// Room between auto-placed cards for a join line and its label.
+const GAP = 200;
 
 /** Where a card the reader has not placed sits: a row across the canvas, wrapping. */
 function autoPlace(index: number): { x: number; y: number } {
@@ -361,7 +362,9 @@ export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCa
     );
     if (ai === -1 || bi === -1) return [];
     const id = `${j.fromAlias}__${j.fromColumn}__${j.toAlias}__${j.toColumn}`;
-    return [{ id, join: j, fp: fromPort(a, ai), tp: toPort(b, bi) }];
+    // A line leaves the card on the left from its right edge and enters the other's left edge.
+    const [left, li, right, ri] = a.x <= b.x ? [a, ai, b, bi] : [b, bi, a, ai];
+    return [{ id, join: j, fp: fromPort(left, li), tp: toPort(right, ri) }];
   });
 
   const metric = model?.metric ?? null;
