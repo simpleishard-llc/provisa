@@ -97,8 +97,10 @@ async def _execute_call_body(
     ctx: Any,
     role_id: str = "default",
 ) -> tuple[list[dict], dict]:
-    """Full pipeline execution for a single CALL subquery body."""
+    """Full pipeline execution for a single CALL subquery body, which returns no ``id(n)``: the
+    caller registers the nodes and relationships of its rows itself."""
     from provisa.gql.translator import cypher_to_sql
+    from provisa.graph_analytics import node_numbers
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.compiler.directives import NO_CACHE_HINT
@@ -108,12 +110,15 @@ async def _execute_call_body(
 
     sql_ast, ordered_params, graph_vars = cypher_to_sql(call_body, label_map, params)
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
+    put = await node_numbers.put(  # REQ-394: id(n)
+        make_semantic_sql(sql_ast, ctx), state, role_id, label_map, ordered_params, params
+    )
     # An unsupplied parameter is refused, never bound as NULL.
-    resolved_params = bind_params(list(ordered_params), params)
+    resolved_params = bind_params(list(put.ordered_params), params)
 
     plan = await _govern_and_route_compiled(
         # REQ-913: the semantic statement as the translator built it, with its values.
-        entry_statement(make_semantic_sql(sql_ast, ctx), resolved_params),
+        entry_statement(put.tree, resolved_params),
         role_id,
         # A CALL body is one fragment of a composed result, never a cache entry of its own.
         cache_hint=NO_CACHE_HINT,

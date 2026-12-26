@@ -10,12 +10,15 @@ never from the caller; registering one as any other type is refused by name."""
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 
 from provisa.api.admin import _table_ops, schema_query
 from provisa.api.admin.types import AvailableColumnType
+from provisa.api.app import state as app_state
+from provisa.core.listed_types import Listed
 from provisa.core.models import Column
 
 _INPUT = SimpleNamespace(
@@ -34,9 +37,14 @@ class _Pool:
         return False
 
 
-def _source(monkeypatch, listed: list[AvailableColumnType], stored: dict[str, str]) -> list:
-    """The source lists ``listed``; the table already stores ``stored``. Returns the calls made
-    to the source."""
+def _source(
+    monkeypatch,
+    listed: list[AvailableColumnType],
+    stored: dict[str, str],
+    recorded: dict[str, str] | None = None,
+) -> list:
+    """The source lists ``listed``; the table already stores ``stored``, each column's type at its
+    source ``recorded``. Returns the calls made to the source."""
     asked: list[tuple] = []
 
     async def _meta(source_id, schema_name, table_name):
@@ -47,7 +55,13 @@ def _source(monkeypatch, listed: list[AvailableColumnType], stored: dict[str, st
         return stored
 
     monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", _meta)
+
+    async def _recorded(_conn, place):
+        return {(*place, name): Listed(typed) for name, typed in (recorded or {}).items()}
+
     monkeypatch.setattr("provisa.core.repositories.table.stored_column_types", _stored)
+    monkeypatch.setattr("provisa.core.repositories.table.listed_types", _recorded)
+    monkeypatch.setattr(app_state, "source_types", {}, raising=False)
     return asked
 
 
@@ -103,22 +117,89 @@ async def test_a_column_that_is_json_at_its_source_carries_no_attribute(monkeypa
     assert (columns[0].array_depth, columns[0].native_type) == (0, None)
 
 
-async def test_a_column_kept_as_registered_does_not_ask_the_source(monkeypatch):
+async def test_a_column_kept_as_registered_is_saved_while_its_source_is_down(monkeypatch, caplog):
     """Editing a table does not depend on its source being reachable: only a new column, or one
-    whose type is changed, is settled against the source."""
-    asked = _source(monkeypatch, [_tags()], stored={"tags": "json", "id": "integer"})
+    whose type is changed, has to be settled against it. What is recorded of the source stands."""
+    _source(monkeypatch, [_tags()], stored={"tags": "json", "id": "integer"})
+    answers = schema_query.resolve_available_columns_metadata
+
+    async def _down(*_place):
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", _down)
     columns = [
         Column(name="id", data_type="integer", visible_to=[]),
         Column(name="tags", data_type="json", visible_to=[]),
     ]
-
     assert await _table_ops._settle_nested_columns(_Pool(), _INPUT, columns) is None
-    assert asked == []
+    assert [c.listed_type for c in columns] == [None, None]
+    assert "were not read for its save" in caplog.text
 
     columns[1].data_type = "text"  # an edit that retypes the stored column
+    with pytest.raises(ConnectionError):
+        await _table_ops._settle_nested_columns(_Pool(), _INPUT, columns)
+    monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", answers)
     refused = await _table_ops._settle_nested_columns(_Pool(), _INPUT, columns)
     assert refused is not None and refused.code == "schema.column_natively_nested"
+
+
+async def test_a_save_with_the_sources_driver_down_records_no_type(monkeypatch):
+    """What the engine lists in its place is no record of the source's own type (REQ-2320)."""
+    by_engine = AvailableColumnType(name="id", data_type="double", comment=None, listed_by="duckdb")
+    asked = _source(monkeypatch, [by_engine], stored={"id": "numeric"}, recorded={"id": "numeric"})
+    monkeypatch.setattr(app_state, "source_types", {"orders-pg": "postgresql"})
+    monkeypatch.setattr(app_state, "source_pools", SimpleNamespace(has=lambda _id: False))
+    columns = [Column(name="id", data_type="numeric", visible_to=[])]
+    assert await _table_ops._settle_nested_columns(_Pool(), _INPUT, columns) is None
+    assert (columns[0].listed_type, asked) == (None, [])
+
+
+async def test_a_source_that_never_answers_does_not_hold_a_save(monkeypatch):
+    _source(monkeypatch, [], stored={"id": "integer"})
+
+    async def _never(*_place):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", _never)
+    monkeypatch.setattr(_table_ops, "_RECORDED_WITHIN_S", 0.01)
+    columns = [Column(name="id", data_type="integer", visible_to=[])]
+    settled = _table_ops._settle_nested_columns(_Pool(), _INPUT, columns)
+    assert await asyncio.wait_for(settled, 5) is None
+
+
+async def test_a_save_records_the_sources_type_and_keeps_the_models(monkeypatch):
+    """REQ-2320: every column's, whatever type a steward gives it."""
+    visited = AvailableColumnType(name="visited", data_type="text", comment=None)
+    asked = _source(monkeypatch, [visited, _tags()], stored={"visited": "date", "tags": "json"})
+    columns = [
+        Column(name="visited", data_type="date", visible_to=[]),
+        Column(name="tags", data_type="json", visible_to=[]),
+    ]
+    assert await _table_ops._settle_nested_columns(_Pool(), _INPUT, columns) is None
+    assert [(c.data_type, c.listed_type) for c in columns] == [("date", "text"), ("json", "text[]")]
     assert len(asked) == 1
+
+
+async def test_a_save_settles_again_a_column_whose_sources_type_has_changed(monkeypatch):
+    """REQ-2320: a text[] that is an integer[] now is json either way; its casts are written from
+    the attributes recorded of it, so they follow the type recorded."""
+    now = AvailableColumnType(
+        name="tags",
+        data_type="json",
+        comment=None,
+        array_depth=1,
+        element_type="integer",
+        native_type="integer[]",
+        native_platform="postgresql",
+    )
+    _source(monkeypatch, [now], stored={"tags": "json"}, recorded={"tags": "text[]"})
+    tags = Column(name="tags", data_type="json", visible_to=[])
+    assert await _table_ops._settle_nested_columns(_Pool(), _INPUT, [tags]) is None
+    assert (tags.listed_type, tags.native_type, tags.element_type) == (
+        "integer[]",
+        "integer[]",
+        "integer",
+    )
 
 
 async def test_a_native_type_the_engine_listed_is_recorded_as_the_engines_spelling(monkeypatch):
@@ -175,7 +256,8 @@ async def test_an_embedding_column_stays_the_native_array_a_similarity_search_re
         None,
         0,
     )
-    assert asked == []
+    assert len(asked) == 1  # for the type its source gives it (REQ-2320)
+    assert columns[0].listed_type == "double precision[]"
 
 
 @pytest.mark.parametrize(

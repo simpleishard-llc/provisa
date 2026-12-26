@@ -16,7 +16,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from provisa.auth.models import AuthIdentity
+from provisa.api.errors import ApiError
+from provisa.auth.models import AuthIdentity, public_visitor_id
 from provisa.security.rights import (
     acting_claims,
     capabilities_for_claims,
@@ -72,7 +73,37 @@ def is_public_visitor(request: Any) -> bool:  # REQ-1058
     auth middleware as ``public:<org>``. It is no signed-in person."""
     identity = getattr(request.state, "identity", None)
     org_id = getattr(request.state, "active_org_id", None)
-    return org_id is not None and getattr(identity, "user_id", None) == f"public:{org_id}"
+    return org_id is not None and getattr(identity, "user_id", None) == public_visitor_id(org_id)
+
+
+def person_or_none(request: Any) -> str | None:  # REQ-1058
+    """The signed-in person making the request, by user id. None when it is nobody's: no identity,
+    the anonymous caller of a deployment with no sign-in, or the org's public visitor, one identity
+    shared by everyone who presents no credential.
+
+    For what is KEPT FOR or SHOWN TO one person. It is no gate of rights: a rights gate reads None
+    as the deployment with no sign-in, where every right is open, and a visitor is not that."""
+    user_id = getattr(getattr(request.state, "identity", None), "user_id", None)
+    if user_id is None or user_id == _ANONYMOUS or is_public_visitor(request):
+        return None
+    return str(user_id)
+
+
+def require_person(  # REQ-1058
+    request: Any, code: str, message: str, *, unsecured: str | None = None
+) -> str:
+    """The signed-in person a request acts for, or 401 ``code``: the one gate of everything that
+    belongs to a person (tests/unit/test_person_gates_guard.py holds every handler to it).
+
+    ``unsecured`` names the one caller of a deployment with no sign-in, for what is kept there
+    too; left out, that caller is refused like any other who is not signed in."""
+    person = person_or_none(request)
+    if person is not None:
+        return person
+    user_id = getattr(getattr(request.state, "identity", None), "user_id", None)
+    if unsecured is not None and user_id == _ANONYMOUS:
+        return unsecured
+    raise ApiError(401, code, message)
 
 
 def _resolved_capabilities(identity, state) -> set[str]:
@@ -277,7 +308,10 @@ def require_domain(info: "strawberry.types.Info", domain_id: str) -> None:  # RE
     """
     from provisa.api.app import state
     from provisa.core import domain_policy
+    from provisa.security.selected_domains import refuse_object
 
+    # REQ-2253, REQ-2465: an AI-assisted call acts within its domains, whoever makes it.
+    refuse_object("What this changes", {domain_id})
     identity = _identity_from_info(info)
     if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
         return

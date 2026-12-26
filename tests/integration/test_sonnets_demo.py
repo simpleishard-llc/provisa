@@ -266,6 +266,9 @@ def sandbox_tier(set_up, stack, tmp_path_factory):
         "sonnets_sandbox",
         engine="duckdb",
         config=str(config),
+        # A deployment with a data directory, and so a master key, of its own: on the session's
+        # shared plane it refuses to start once a secret is stored there under another (REQ-918).
+        control_plane="own",
         auth={"provider": "basic", "jwt_secret": _JWT_SECRET, "assignments_source": "provisa"},
         env={
             **stack.env,

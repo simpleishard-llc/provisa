@@ -16,7 +16,7 @@
 // routes' answers. Amended 2026-12-02: an identifier's kind is a select of the org's known kinds,
 // an integer key column is offered no role (there is no surrogate role) and starts as not a source,
 // and a foreign key is not listed (amended 2026-12-10: nor a number, date, time, timestamp or
-// boolean column; the entity's page shows a foreign key under Referenced by). Amended
+// boolean column; the entity's page shows a foreign key under Refers to this entity). Amended
 // 2026-12-03: an alias text column shows its separator, and an alias array column shows that it is
 // read as a list. Amended 2026-12-03 (keyed entities): an integer key column is offered only the
 // authoritative key, and a term whose one grounding is its table's key is made a keyed entity.
@@ -27,6 +27,9 @@ import { test, expect, type Page } from "./coverage";
 import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
+
+// The page reads a term again on its own: a route still answering when a test ends is waited for.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
 
 const SHOTS = process.env.PROVISA_RENDER_DIR;
 
@@ -226,7 +229,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("term-entity-role-1.id")).toHaveValue("Undecided");
     await expect(page.getByTestId("term-entity-kind-1.id")).toHaveCount(0);
     // REQ-2281 (amended 2026-12-10): only the columns that can take a role are listed: no
-    // foreign key (the entity's page shows it under Referenced by) and no date column.
+    // foreign key (the entity's page shows it under Refers to this entity) and no date column.
     await expect(page.getByTestId("term-entity-grounding-2.customer_id")).toHaveCount(0);
     await expect(page.getByTestId("term-entity-grounding-1.born")).toHaveCount(0);
     await expect(page.getByTestId("term-entity-role-1.aka")).toHaveValue("Alias");

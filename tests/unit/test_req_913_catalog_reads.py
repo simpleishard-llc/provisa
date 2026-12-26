@@ -153,7 +153,7 @@ GOLDEN = {
             ("sch", "tbl"),
         ),
         (
-            "SELECT kcu.column_name, pk.table_name, pk.column_name "
+            "SELECT kcu.constraint_name, kcu.column_name, pk.table_name, pk.column_name "
             "FROM information_schema.referential_constraints AS rc "
             "JOIN information_schema.key_column_usage AS kcu ON "
             "kcu.constraint_name = rc.constraint_name AND "
@@ -386,7 +386,7 @@ GOLDEN = {
             ("sch", "tbl"),
         ),
         (
-            "SELECT column_name, referenced_table_name, "
+            "SELECT constraint_name, column_name, referenced_table_name, "
             "referenced_column_name FROM "
             "information_schema.key_column_usage WHERE table_schema = %s "
             "AND table_name = %s AND referenced_table_name IS NOT NULL "
@@ -443,7 +443,7 @@ GOLDEN = {
             ("sch", "tbl"),
         ),
         (
-            "SELECT k.column_name, r.table_name, r.column_name FROM all_constraints c "
+            "SELECT c.constraint_name, k.column_name, r.table_name, r.column_name FROM all_constraints c "
             "JOIN all_cons_columns k ON k.owner = c.owner AND "
             "k.constraint_name = c.constraint_name JOIN all_cons_columns r ON "
             "r.owner = c.r_owner AND r.constraint_name = c.r_constraint_name AND "
@@ -514,7 +514,7 @@ GOLDEN = {
             ("sch", "tbl"),
         ),
         (
-            "SELECT a.attname, rt.relname, ra.attname FROM "
+            "SELECT c.conname, a.attname, rt.relname, ra.attname FROM "
             "pg_catalog.pg_constraint AS c JOIN pg_catalog.pg_class AS "
             "t ON t.oid = c.conrelid JOIN pg_catalog.pg_namespace AS n "
             "ON n.oid = t.relnamespace JOIN pg_catalog.pg_class AS rt "
@@ -727,7 +727,7 @@ GOLDEN = {
             ("sch", "tbl"),
         ),
         (
-            "SELECT kcu.column_name, pk.table_name, pk.column_name FROM "
+            "SELECT kcu.constraint_name, kcu.column_name, pk.table_name, pk.column_name FROM "
             "information_schema.referential_constraints AS rc JOIN "
             "information_schema.key_column_usage AS kcu ON "
             "kcu.constraint_name = rc.constraint_name AND "

@@ -176,7 +176,8 @@
       "parameter_required": "Tabel '{{table}}' vereist de parameter(s) {{parameters}}: geef elk een waarde (een WHERE-voorwaarde op de kolom in SQL, een argument in GraphQL).",
       "parameter_wrong_type": "De parameter {{parameter}} neemt een waarde van type {{type}}; '{{value}}' is dat niet.",
       "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}",
-      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is."
+      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is.",
+      "statement_not_served": "Deze instructie wordt niet ondersteund: alleen een query, een gegevensschrijfbewerking (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) en de eigen tijdelijke tabellen van een sessie worden ondersteund."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter voor '{{source_type}}' implementeert discover_schema niet",
@@ -221,7 +222,8 @@
     },
     "front_door": {
       "coordinator_waking": "De omgeving start op. Hij is over ongeveer vijf minuten klaar.",
-      "coordinator_updating": "De omgeving wordt bijgewerkt. Deze is binnenkort weer beschikbaar."
+      "coordinator_updating": "De omgeving wordt bijgewerkt. Deze is binnenkort weer beschikbaar.",
+      "coordinator_out_of_hours": "Deze omgeving draait een beperkt aantal uren per dag, en die van vandaag zijn op. De omgeving gaat weer open rond {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Goedkeuring geweigerd voor '{{name}}': {{reason}}",
@@ -1139,23 +1141,10 @@
     "entity": {
       "library_table_source": "Tabel {{table}} is een bibliotheektabel, dus kolom {{column}} kan geen entiteitsbron zijn: deze bevat geen records van de term.",
       "library_grounding_only": "Term {{term}} is alleen verankerd in bibliotheektabellen ({{tables}}): die bevatten geen records ervan, dus het kan geen entiteit zijn. Veranker het eerst aan een tabel die de records bevat.",
-      "bad_crosswalks": "Een kruisverwijzingsadapter noemt zijn tabel, zijn golden-ID-, bronsysteem- en bronsleutelkolommen en ten minste één toewijzing.",
-      "crosswalk_table_not_found": "Geen tabel {{address}} die u kunt lezen: een kruisverwijzingsadapter noemt tabellen als domain.table.",
-      "crosswalk_requires_parameters": "Tabel {{table}} is geparametriseerd (door {{parameters}}), dus een kruisverwijzingsadapter kan haar niet volledig lezen.",
-      "crosswalk_column_not_found": "Tabel {{table}} heeft geen kolom {{column}}.",
-      "crosswalk_source_table_value": "Een toewijzing noemt een brontabelwaarde precies wanneer de adapter een brontabelkolom heeft (systeem {{system}}).",
-      "crosswalk_table_without_key": "Tabel {{table}} heeft geen sleutel, gedeclareerd of afgeleid, dus geen sleuteltekst kan haar rijen vinden.",
-      "crosswalk_key_columns": "De sleutel van tabel {{table}} is {{key}}: een toewijzing noemt elk van zijn kolommen één keer, in de volgorde waarin hun delen in de sleuteltekst staan.",
-      "crosswalk_bad_separator": "Een scheidingsteken is tekst die niet leeg is.",
-      "crosswalk_separator_needed": "De sleutel van tabel {{table}} heeft meer dan één kolom: de sleuteltekst heeft een scheidingsteken nodig.",
-      "crosswalk_key_type_unsupported": "Sleutelkolom {{column}} van {{table}} is {{dataType}}: een sleuteltekst wordt alleen gedecodeerd naar een geheel-getal- of tekstkolom.",
-      "crosswalk_columns_repeat": "De golden-ID-, bronsysteem-, brontabel- en bronsleutelkolommen van {{table}} moeten verschillende kolommen zijn.",
-      "crosswalk_mapping_repeated": "Bronsysteem {{system}} is twee keer toegewezen.",
-      "crosswalk_not_held": "Entiteit {{entity}} heeft zo'n kruisverwijzingsadapter niet; noem een nieuwe via zijn tabel.",
-      "crosswalk_repeated": "Entiteit {{entity}} krijgt één kruisverwijzingstabel twee keer.",
-      "crosswalk_unreadable": "Entiteit {{entity}} heeft een kruisverwijzingsadapter die tabel {{tableId}} leest, die een build niet kan lezen (niet meer geregistreerd, ingetrokken of geparametriseerd); verwijder hem.",
-      "crosswalk_table_not_a_source": "Entiteit {{entity}} wijst een bronsysteem toe aan tabel {{table}}, die geen bron ervan is: veranker eerst een naam of identificatie van haar rijen.",
-      "crosswalk_key_changed": "De sleutel van tabel {{table}} is gewijzigd sinds entiteit {{entity}} er een bronsysteem aan toewees; wijs het opnieuw toe."
+      "record_not_found": "Er is geen {{name}}-record {{key}}, of u mag het niet lezen.",
+      "mdm_mapping_missing_column": "{{table}} kan geen MDM-koppeling zijn: de kolom {{missing}} ontbreekt. De canonieke MDM-crosswalktabel heeft de kolommen {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} kan geen MDM-koppeling zijn: om te lezen moet {{parameters}} worden opgegeven.",
+      "mdm_mapping_withdrawn": "{{table}} is gemarkeerd als MDM-koppeling en is ingetrokken. Herstel de tabel of verwijder de markering."
     },
     "channel": {
       "already_invited": "{{invitee}} heeft al een uitnodiging voor #{{channel}}",
@@ -1190,6 +1179,37 @@
       "sign_in_required": "Meld u aan om favorieten te bewaren",
       "target_invalid": "Een favoriete query bewaart een taal en de tekst; een favoriete view, metriek of rapport noemt wat hij bewaart",
       "target_not_found": "Er is geen zodanig object ({{kind}}) dat u kunt lezen"
+    },
+    "model": {
+      "metric_not_compiled": "Niet opgeslagen: deze metrics compileren niet. {{reasons}}",
+      "metric_unread": "Niet opgeslagen: een metric buiten uw rechten gebruikt wat deze opslag wijzigt."
+    },
+    "agents": {
+      "database_unavailable": "Het control plane is niet bereikbaar",
+      "not_found": "Geen agent met de naam {{name}}",
+      "invalid": "De agent is ongeldig: {{reason}}",
+      "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
+      "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
+      "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina"
+    },
+    "improvement_request": {
+      "sign_in_required": "Meld u aan om een correctie te vragen.",
+      "text_required": "Geef aan wat er fout is of ontbreekt.",
+      "kind_unknown": "{{kind}} is niet iets wat een verzoek als te wijzigen kan noemen.",
+      "object_type_unknown": "Een verzoek kan niet over {{type}} gaan.",
+      "object_not_found": "Er is geen {{name}} die u kunt zien.",
+      "agent_required": "Noem de agent om wiens instructies, skill of sjabloon het gaat.",
+      "object_required": "Noem het object waar het om gaat, of het domein waar de gegevens bij horen.",
+      "no_steward": "Domein {{domain}} en de bovenliggende domeinen hebben geen data steward om over het verzoek te beslissen.",
+      "not_found": "Er is geen verzoek #{{id}} waarop u kunt handelen.",
+      "not_pending": "Verzoek #{{id}} is al verzonden of beslist.",
+      "note_required": "Geef in een notitie aan waarom het daar hoort.",
+      "domain_not_found": "Er is geen domein {{domain}}.",
+      "change_unknown": "{{changes}} is geen wijziging die u sinds het verzenden van het verzoek hebt gemaakt."
+    },
+    "nl": {
+      "examples_not_written": "Het taalmodel heeft geen voorbeeldvragen geschreven"
     }
   }
 }

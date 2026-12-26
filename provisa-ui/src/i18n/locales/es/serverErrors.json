@@ -176,7 +176,8 @@
       "parameter_required": "La tabla '{{table}}' requiere el parámetro o los parámetros {{parameters}}: dé un valor a cada uno (una condición WHERE sobre su columna en SQL, un argumento en GraphQL).",
       "parameter_wrong_type": "El parámetro {{parameter}} toma un valor de tipo {{type}}; '{{value}}' no lo es.",
       "statement_failed": "La sentencia falló dentro del servidor ({{kind}}): {{error}}",
-      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado."
+      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado.",
+      "statement_not_served": "Esta instrucción no se admite: solo se admiten una consulta, una escritura de datos (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) y las tablas temporales propias de la sesión."
     },
     "discovery": {
       "adapter_missing_discover_schema": "El adaptador para '{{source_type}}' no implementa discover_schema",
@@ -221,7 +222,8 @@
     },
     "front_door": {
       "coordinator_waking": "El entorno se está iniciando. Estará listo en unos cinco minutos.",
-      "coordinator_updating": "El entorno se está actualizando. Volverá a estar disponible en breve."
+      "coordinator_updating": "El entorno se está actualizando. Volverá a estar disponible en breve.",
+      "coordinator_out_of_hours": "Este entorno funciona un número limitado de horas al día y las de hoy ya se han agotado. Volverá a abrir aproximadamente a esta hora: {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Aprobación denegada para '{{name}}': {{reason}}",
@@ -1139,23 +1141,10 @@
     "entity": {
       "library_table_source": "La tabla {{table}} es una tabla de biblioteca, por lo que la columna {{column}} no puede ser fuente de una entidad: no contiene registros del término.",
       "library_grounding_only": "El término {{term}} solo está anclado en tablas de biblioteca ({{tables}}): no contienen registros de él, por lo que no puede ser una entidad. Primero ánclelo a una tabla que contenga sus registros.",
-      "bad_crosswalks": "Un adaptador de referencias cruzadas indica su tabla, sus columnas de ID dorado, sistema de origen y clave de origen, y al menos una asignación.",
-      "crosswalk_table_not_found": "No hay ninguna tabla {{address}} que pueda leer: un adaptador de referencias cruzadas nombra las tablas como domain.table.",
-      "crosswalk_requires_parameters": "La tabla {{table}} está parametrizada (por {{parameters}}), por lo que un adaptador de referencias cruzadas no puede leerla completa.",
-      "crosswalk_column_not_found": "La tabla {{table}} no tiene la columna {{column}}.",
-      "crosswalk_source_table_value": "Una asignación indica un valor de tabla de origen exactamente cuando el adaptador tiene una columna de tabla de origen (sistema {{system}}).",
-      "crosswalk_table_without_key": "La tabla {{table}} no tiene clave, ni declarada ni inferida, por lo que ningún texto de clave puede localizar sus filas.",
-      "crosswalk_key_columns": "La clave de la tabla {{table}} es {{key}}: una asignación enumera cada una de sus columnas una vez, en el orden en que sus partes aparecen en el texto de clave.",
-      "crosswalk_bad_separator": "Un separador es un texto que no está vacío.",
-      "crosswalk_separator_needed": "La clave de la tabla {{table}} tiene más de una columna: su texto de clave necesita un separador.",
-      "crosswalk_key_type_unsupported": "La columna de clave {{column}} de {{table}} es {{dataType}}: un texto de clave solo se decodifica en una columna de entero o de texto.",
-      "crosswalk_columns_repeat": "Las columnas de ID dorado, sistema de origen, tabla de origen y clave de origen de {{table}} deben ser columnas distintas.",
-      "crosswalk_mapping_repeated": "El sistema de origen {{system}} está asignado dos veces.",
-      "crosswalk_not_held": "La entidad {{entity}} no tiene ese adaptador de referencias cruzadas; indique uno nuevo por su tabla.",
-      "crosswalk_repeated": "La entidad {{entity}} recibe una tabla de referencias cruzadas dos veces.",
-      "crosswalk_unreadable": "La entidad {{entity}} tiene un adaptador de referencias cruzadas que lee la tabla {{tableId}}, que una compilación no puede leer (ya no registrada, retirada o parametrizada); elimínelo.",
-      "crosswalk_table_not_a_source": "La entidad {{entity}} asigna un sistema de origen a la tabla {{table}}, que no es una de sus fuentes: primero vincule un nombre o identificador de sus filas.",
-      "crosswalk_key_changed": "La clave de la tabla {{table}} cambió desde que la entidad {{entity}} le asignó un sistema de origen; vuelva a asignarlo."
+      "record_not_found": "No hay ningún registro {{key}} de {{name}}, o usted no puede leerlo.",
+      "mdm_mapping_missing_column": "{{table}} no puede ser una asignación de MDM: no tiene la columna {{missing}}. La tabla canónica de crosswalk de MDM tiene las columnas {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} no puede ser una asignación de MDM: para leerla hay que indicar {{parameters}}.",
+      "mdm_mapping_withdrawn": "{{table}} está marcada como asignación de MDM y está retirada. Restáurela o quite la marca."
     },
     "channel": {
       "already_invited": "{{invitee}} ya tiene una invitación a #{{channel}}",
@@ -1190,6 +1179,37 @@
       "sign_in_required": "Inicie sesión para guardar favoritos",
       "target_invalid": "Un favorito de consulta guarda un lenguaje y su texto; uno de vista, métrica o informe nombra lo que guarda",
       "target_not_found": "No existe ningún objeto ({{kind}}) así que pueda leer"
+    },
+    "model": {
+      "metric_not_compiled": "No se guardó: estas métricas no compilan. {{reasons}}",
+      "metric_unread": "No se guardó: una métrica fuera de sus permisos usa lo que este guardado cambia."
+    },
+    "agents": {
+      "database_unavailable": "No se puede acceder al plano de control",
+      "not_found": "No hay ningún agente llamado {{name}}",
+      "invalid": "El agente no es válido: {{reason}}",
+      "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
+      "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
+      "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
+      "no_chat_page": "El agente {{name}} no tiene página de chat"
+    },
+    "improvement_request": {
+      "sign_in_required": "Inicie sesión para pedir una corrección.",
+      "text_required": "Indique qué está mal o falta.",
+      "kind_unknown": "{{kind}} no es algo que una solicitud pueda señalar para cambiar.",
+      "object_type_unknown": "Una solicitud no puede tratar sobre {{type}}.",
+      "object_not_found": "No hay ningún {{name}} que usted pueda ver.",
+      "agent_required": "Indique el agente de cuyas instrucciones, skill o plantilla se trata.",
+      "object_required": "Indique el objeto del que se trata o el dominio al que pertenecen los datos.",
+      "no_steward": "El dominio {{domain}} y los dominios superiores no tienen steward de datos que decida la solicitud.",
+      "not_found": "No hay ninguna solicitud n.º {{id}} sobre la que pueda actuar.",
+      "not_pending": "La solicitud n.º {{id}} ya se envió o se decidió.",
+      "note_required": "Indique en una nota por qué corresponde allí.",
+      "domain_not_found": "No existe el dominio {{domain}}.",
+      "change_unknown": "{{changes}} no es un cambio que usted haya hecho desde que se envió la solicitud."
+    },
+    "nl": {
+      "examples_not_written": "El modelo de lenguaje no escribió preguntas de ejemplo"
     }
   }
 }

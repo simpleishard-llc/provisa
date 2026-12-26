@@ -36,6 +36,7 @@ from provisa.compiler.naming import (
     hasura_root_field,
     hasura_type_name,
 )
+from provisa.compiler.drifted_columns import refuse_drifted_reads
 from provisa.compiler.native_nested import mark_native_nested_reads_tree
 from provisa.compiler.params import ParamCollector
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
@@ -47,6 +48,7 @@ from provisa.compiler.sql_where import (
     _extract_value,
     exact_decimal_value,
 )
+from provisa.core.domain_policy import STORED_NAMES
 from provisa.transpiler.native_json import NestedColumn
 
 
@@ -271,8 +273,10 @@ def _written(statement: exp.Expr, ctx: CompilationContext) -> str:
     translated on its tree here: an ISO 8601 value is written as its epoch number, and RETURNING
     reads it back as the temporal. A value written into a natively nested column is marked with
     the column's type, which its source casts it into (REQ-2320)."""
+    refuse_drifted_reads(statement, ctx.drifted_columns)
     translate_epoch_temporal_columns_tree(statement, ctx.epoch_columns)
     mark_native_nested_reads_tree(statement, ctx.nested_columns)
+    statement.meta[STORED_NAMES] = True  # REQ-039: governance binds its names as it built them
     return statement.sql(dialect="postgres")
 
 

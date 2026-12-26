@@ -58,7 +58,13 @@ _MODEL = {"vendor": "anthropic", "model": "claude-haiku-4-5-20251001"}
 
 
 #: The settings the dialog always sends, at their defaults (REQ-413, amended 2026-11-18).
-_SETTINGS = {"threshold": 0.7, "samples_per_column": 5}
+_SETTINGS = {
+    "threshold": 0.7,
+    "samples_per_column": 5,
+    "sample_size": 10_000,
+    "contained_at": 0.95,
+    "shared_ceiling": 0.6,
+}
 
 
 def _count(inst: Instance, scope: dict) -> httpx.Response:

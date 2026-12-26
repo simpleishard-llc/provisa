@@ -23,6 +23,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.context import build_context
+from tests.sql_text import lower_to_catalog_physical
 
 
 def _col(name, data_type="varchar(100)", nullable=False):
@@ -209,8 +210,9 @@ class TestOrderByColumnCasePreservation:
         doc = parse("{ orders(order_by: { mixedCase: asc }) { id mixedCase } }")
         assert not validate(schema, doc)
         result = compile_query(doc, ctx)[0]
-        # Column name must appear in ORDER BY with original case
-        assert '"mixedCase"' in result.sql
+        # Compiled by the name it is published under (REQ-040); read by its stored case.
+        assert result.sql.endswith('ORDER BY "mixed_case" ASC')
+        assert '"mixedCase" AS "mixed_case"' in lower_to_catalog_physical(result.sql, ctx)
 
 
 class TestOrderByWithPagination:

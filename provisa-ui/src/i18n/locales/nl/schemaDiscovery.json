@@ -27,6 +27,7 @@
     "selectColumnRequired": "Selecteer minstens één kolom met een naam",
     "domainTableRequired": "Domein-ID en tabelnaam zijn vereist",
     "selectAllColumns": "Alle kolommen selecteren",
+    "selectedOfAll": "{{selected}} van {{total}} kolommen geselecteerd, op alle pagina's",
     "selectColumn": "Kolom {{name}} selecteren",
     "colName": "Naam",
     "colType": "Type",

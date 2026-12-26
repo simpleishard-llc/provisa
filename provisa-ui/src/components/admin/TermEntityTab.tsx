@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { Alert, Group, Loader, Tabs } from "@mantine/core";
 import { DetailTabList } from "../detail/DetailTabList";
 import { useUrlTab } from "../list/useUrlFilter";
@@ -24,6 +25,7 @@ import { EntityEditForm } from "../../pages/context/EntityEditForm";
 import { EntityPanel } from "../../pages/context/EntityPanel";
 import { GoldenRecordsSection } from "../../pages/context/GoldenRecordsSection";
 import { PanelBody } from "../list/PanelBody";
+import { detailHref } from "../list/useDetailParam";
 
 const TERM_TABS = ["term", "entity"] as const;
 type TermTab = (typeof TERM_TABS)[number];
@@ -63,10 +65,11 @@ export function TermDetailTabs({
 
 export function TermEntityTab({ name }: { name: string }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [entity, setEntity] = useState<EntityDetail | null>(null);
   const [problem, setProblem] = useState("");
   const [editing, setEditing] = useState(false);
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState("records");
 
   const load = useCallback(
     () =>
@@ -114,6 +117,11 @@ export function TermEntityTab({ name }: { name: string }) {
             entity={entity}
             tab={tab}
             onTab={setTab}
+            // A record has one address, the entity panel's (REQ-2450): it opens there.
+            record={null}
+            onRecord={(key) => {
+              if (key !== null) navigate(detailHref("entities", name, "records", { record: key }));
+            }}
             onEdit={() => {
               setEditing(true);
             }}

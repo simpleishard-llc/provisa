@@ -775,6 +775,7 @@ Cypher 工具和代理框架在撰寫 Cypher 之前會先呼叫 APOC。例如 La
 | 內省 | `apoc.meta.data`、`apoc.meta.schema`、`apoc.schema.nodes` | `builtin` 命令，由執行角色的標籤對照表回答 |
 | 函式 | `apoc.text.join`、`capitalize`、`decapitalize`、`lpad`、`rpad`、`indexOf`；`apoc.coll.sum`、`max`、`min`、`contains`、`toSet`、`union`、`flatten`；`apoc.map.fromLists`；`apoc.date.currentTimestamp`；`apoc.convert.toString`、`toInteger`、`toFloat`、`toBoolean`、`toJson` | `sql_expression` 函式，隨查詢下推 |
 | 遍歷 | `apoc.path.expand`、`apoc.path.subgraphNodes` | 編譯為它們所走的變長模式，同樣的遞迴 SQL |
+| 路徑 | `apoc.path.spanningTree`、`apoc.algo.dijkstra`、`apoc.algo.allSimplePaths` | 一個 `builtin` 命令，以當前角色逐步讀取關係 |
 
 `builtin` 命令運行 Provisa 隨附的代碼，在它的 binding 中指名：
 

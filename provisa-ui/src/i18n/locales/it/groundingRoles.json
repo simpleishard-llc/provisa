@@ -5,7 +5,8 @@
       "identifier": "Identificatore",
       "attribute": "Attributo",
       "alias": "Alias",
-      "key": "Chiave autorevole"
+      "key": "Chiave autorevole",
+      "locator": "Relazione di identità"
     },
     "none": "Non è una fonte",
     "undecided": "Non deciso",

@@ -31,9 +31,9 @@ const SCOPE = {
   threshold: 0.7,
   samples_per_column: 5,
   measure_cutoff: null,
-  sample_size: null,
-  contained_at: null,
-  shared_ceiling: null,
+  sample_size: 10000,
+  contained_at: 0.95,
+  shared_ceiling: 0.6,
   either_way: false,
 };
 
@@ -82,10 +82,11 @@ const proposal = (id: number, column: string, kind: string, confidence: number) 
   run_id: 7,
   kind,
   score: confidence,
-  key_match: null,
+  key_match: 0.95,
   likely_coincidence: false,
-  measured: false,
+  measured: true,
   measure: null,
+  check: "passed",
   acceptable: true,
   source_table_id: 1,
   source_column: column,
@@ -108,7 +109,7 @@ const proposal = (id: number, column: string, kind: string, confidence: number) 
 
 const PROPOSALS = [
   proposal(501, "customer_id", "semantics", 0.95),
-  proposal(502, "store_id", "foreign_keys", 1),
+  { ...proposal(502, "store_id", "foreign_keys", 1), key_match: null, check: "not_checked" },
 ];
 
 // The page reads the runs once as running; each later reading has it done, with its proposals.
@@ -146,6 +147,22 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("rels-discover").click({ timeout: 90_000 });
     const row = page.getByTestId("proposal-501");
     await expect(row).toBeVisible({ timeout: 60_000 });
+    // REQ-413: each row's check stands beside its Score, in sight before the table is scrolled.
+    const table = (await page.getByTestId("discover-proposals-scroll").boundingBox())!;
+    for (const [id, said] of [
+      [501, "Passed"],
+      [502, "Not checked"],
+    ] as const) {
+      const badge = page.getByTestId(`proposal-check-${id}`).getByText(said);
+      await expect(badge).toBeVisible();
+      const box = (await badge.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(table.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(table.x + table.width);
+      expect(
+        await badge.evaluate((el) => el.scrollWidth - el.clientWidth),
+        "the badge's words are cut",
+      ).toBeLessThanOrEqual(0);
+    }
     const menu = page.getByTestId("proposal-menu-501");
     await expect(menu).toHaveAccessibleName(/^Actions for /);
     await expect(row.getByRole("button")).toHaveCount(1);

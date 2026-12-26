@@ -10,10 +10,11 @@
 
 import { useTranslation } from "react-i18next";
 import { Group, Text } from "@mantine/core";
-import type { Relationship } from "../../types/admin";
+import type { ListedTable, Relationship } from "../../types/admin";
 import { domainToSqlName } from "../../naming";
 import { DetailFields } from "../detail/DetailFields";
 import { FkBadge } from "./FkBadge";
+import { GeneratedBadge } from "./GeneratedBadge";
 import { kindReading } from "./relationship-types";
 import { EntityLink } from "../EntityLink";
 import { RelationshipEntityEdges } from "./RelationshipEntityEdges";
@@ -33,10 +34,14 @@ function ReadHeading({ children }: { children: string }) {
  */
 export function RelationshipRead({
   rel: r,
+  junction,
   tableDomainById,
   domainsEnabled,
 }: {
   rel: Relationship;
+  /** REQ-2459: the junction table the relationship is made through; undefined for one through none,
+   * or through a table the reader does not have. */
+  junction: ListedTable | undefined;
   tableDomainById: Record<string, string>;
   domainsEnabled: boolean;
 }) {
@@ -76,6 +81,11 @@ export function RelationshipRead({
       {r.autoSuggested && (
         <Group gap="xs" mb="xs" data-testid="relationship-read-fk">
           <FkBadge />
+        </Group>
+      )}
+      {r.generated && (
+        <Group gap="xs" mb="xs" data-testid="relationship-read-generated">
+          <GeneratedBadge />
         </Group>
       )}
       <DetailFields
@@ -150,7 +160,8 @@ export function RelationshipRead({
           },
         ]}
       />
-      {!isFunction && (
+      {/* REQ-2281: a generated one follows from the entities; it yields no edge of its own. */}
+      {!isFunction && !r.generated && (
         <>
           <ReadHeading>{t("entityGraph.relationshipEdges.title")}</ReadHeading>
           <RelationshipEntityEdges id={String(r.id)} kind={r.relationKind} />
@@ -191,6 +202,19 @@ export function RelationshipRead({
               },
             ]}
           />
+          {/* REQ-2459: a line drawn in place of its junction shows the junction's columns too. */}
+          {junction !== undefined && (
+            <>
+              <ReadHeading>{t("relationshipRow.junctionColumns")}</ReadHeading>
+              <DetailFields
+                testId="relationship-read-junction-columns"
+                fields={junction.columns.map((c) => ({
+                  label: c.alias || c.columnName,
+                  value: <code>{or(c.dataType)}</code>,
+                }))}
+              />
+            </>
+          )}
         </>
       )}
     </div>

@@ -1,0 +1,59 @@
+{
+  "entityRecord": {
+    "golden": "Registro maestro",
+    "goldenHelp": "Los valores conservados para este registro de todas las filas de origen asociadas a él, cada uno con la columna de la que procede y la regla que lo conservó.",
+    "value": {
+      "name": "Nombre",
+      "alias": "Otros nombres",
+      "key": "Clave autoritativa",
+      "identifier": "Identificador",
+      "attribute": "Atributo"
+    },
+    "reason": {
+      "canonical": "De la fuente canónica",
+      "authoritative": "La clave autoritativa",
+      "linked": "Un identificador de una fila asociada"
+    },
+    "nameWithheld": "El nombre de este registro procede de una fuente que no puede leer.",
+    "noName": "Ninguna fuente da nombre a este registro.",
+    "adoptedIn": "Adoptado en",
+    "sources": "Registros de origen",
+    "noSources": "No puede leer ninguna de las filas de origen asociadas a este registro.",
+    "system": "Sistema",
+    "table": "Tabla",
+    "key": "Clave",
+    "keyUnavailable": "Clave no disponible para usted",
+    "matchedBy": "Asociado por",
+    "rung": {
+      "locator": "Localizador de fila",
+      "identifier": "Identificador",
+      "key": "Clave autoritativa",
+      "name": "Coincidencia de nombre",
+      "probabilistic": "Coincidencia probabilística"
+    },
+    "ruleIn": "{{rule}} {{space}}",
+    "match": "{{rule}}, puntuación {{score}}",
+    "stewardsAlias": "«{{alias}}» es un alias de «{{canonical}}» definido por un steward",
+    "alias": "«{{alias}}» es un alias de «{{canonical}}»",
+    "reference": "ID maestro {{master}}, claves {{keys}} en",
+    "lineage": "Linaje",
+    "columnLineage": "Linaje de columnas de {{view}}:",
+    "related": "Registros relacionados",
+    "details": "Detalles",
+    "hubKey": "Clave del hub",
+    "normName": "Nombre normalizado",
+    "firstSeen": "Visto por primera vez",
+    "lastSeen": "Visto por última vez",
+    "retired": "Retirado",
+    "excluded": "Excluido",
+    "yes": "Sí",
+    "no": "No",
+    "records": "Registros",
+    "sourceRows": "Filas de origen",
+    "needReview": "Alias por revisar",
+    "keptValue": "Valor",
+    "source": "Origen",
+    "whyKept": "Motivo de conservación",
+    "valuesOf": "Valores de {{table}}, {{key}}"
+  }
+}

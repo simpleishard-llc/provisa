@@ -11,12 +11,11 @@
 
 """The unit suite's shards (unit-tests.yml), and the check that they run every test once.
 
-A run's ``plan`` job takes the seconds each test file took in the newest successful run
-(unit_seconds.sh: ``timings OUT JUNIT...`` over that run's unit-junit-N artifacts) and hands them to
-every shard, so no branch edits a record. ``files K/N
-SECONDS`` prints the test files of shard K of N: the files are dealt out longest first, each to the
+A run's ``plan`` job takes the seconds each test file took in the newest finished runs, the median
+of them (unit_seconds.sh: ``timings OUT RUN...``, a directory per run holding its unit-junit-N
+artifacts), and hands them to every shard, so no branch edits a record. ``files K/N SECONDS`` prints the test files of shard K of N: the files are dealt out longest first, each to the
 shard with the least time so far. A file costs its tests' seconds plus FILE_SECONDS for collecting
-it; a file that run did not have counts as the mean file.
+it; a file no run had counts as the mean file.
 
 Loaded as a pytest plugin (``-p unit_shard``): with PROVISA_UNIT_SHARD (K/N) and
 PROVISA_UNIT_SECONDS set it leaves out of ``pytest tests/unit`` every test file of another shard.
@@ -35,6 +34,7 @@ from __future__ import annotations
 
 import json
 import os
+import statistics
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -53,6 +53,8 @@ FILE_SECONDS = 0.2
 # pytest starts; a job that reaches it is cancelled with no test named.
 TARGET_SECONDS = 15 * 60
 BUDGET_SECONDS = 20 * 60
+# How many files the plan names whose times differ most between the runs.
+SPREAD_SHOWN = 20
 SHARD_ENV = "PROVISA_UNIT_SHARD"
 SECONDS_ENV = "PROVISA_UNIT_SECONDS"
 
@@ -99,19 +101,34 @@ def _junit_file(classname: str) -> str | None:
     return None
 
 
-def timings(junits: list[Path]) -> tuple[dict[str, float], int]:
-    """Seconds per test file over the junit files, and the number of tests left out: the junit
-    files are another commit's, so a test of a file this checkout does not have has no shard here."""
+def run_seconds(run: Path) -> tuple[dict[str, float], int]:
+    """Seconds per test file over the run's junit files, and the number of tests left out: they are
+    another commit's, so a test of a file this checkout does not have has no shard here."""
     seconds: Counter[str] = Counter()
     absent = 0
-    for junit in junits:
+    for junit in sorted(run.glob("unit-junit-*/unit-junit.xml")):
         for case in ET.parse(junit).getroot().iter("testcase"):
             file = _junit_file(case.get("classname", ""))
             if file is None:
                 absent += 1
                 continue
             seconds[file] += float(case.get("time", 0))
-    return {f: round(t, 1) for f, t in sorted(seconds.items())}, absent
+    return dict(seconds), absent
+
+
+def _by_file(runs: list[dict[str, float]]) -> dict[str, list[float]]:
+    """Each file's seconds in every run that has it."""
+    taken: dict[str, list[float]] = {}
+    for run in runs:
+        for file, seconds in run.items():
+            taken.setdefault(file, []).append(seconds)
+    return taken
+
+
+def medians(runs: list[dict[str, float]]) -> dict[str, float]:
+    """Each file's median over the runs that have it. One run's time is one machine's: the same
+    files took a shard 10:26 in one run and 15:24 in another (51506489200, 51501351673)."""
+    return {f: round(statistics.median(t), 1) for f, t in sorted(_by_file(runs).items())}
 
 
 _kept: tuple[frozenset[Path], frozenset[Path]] | None = None
@@ -142,7 +159,7 @@ def budget(taken: int) -> tuple[bool, str]:
         return False, (
             f"this shard's tests took {spent}, over the {BUDGET_SECONDS // 60}-minute budget; the "
             "job is cancelled at its timeout-minutes. The split already follows the times of "
-            "the newest green run, so the suite has outgrown the shards: add one to the matrix "
+            "the newest finished runs, so the suite has outgrown the shards: add one to the matrix "
             "in .github/workflows/unit-tests.yml."
         )
     if taken > TARGET_SECONDS:
@@ -206,12 +223,18 @@ def main(argv: list[str]) -> int:
         )
         return 0
     if argv[:1] == ["timings"] and len(argv) >= 3:
-        result, absent = timings([Path(p) for p in argv[2:]])
+        read = [run_seconds(Path(p)) for p in argv[2:]]
+        runs, absent = [seconds for seconds, _ in read], sum(left for _, left in read)
+        result = medians(runs)
         Path(argv[1]).write_text(json.dumps(result, indent=1) + "\n")
         print(
             f"{len(result)} files, {sum(result.values()):.0f} s; "
             f"{absent} tests of files not in this checkout"
         )
+        spread = {f: (min(t), max(t)) for f, t in _by_file(runs).items()}
+        for f in sorted(spread, key=lambda f: (spread[f][0] - spread[f][1], f))[:SPREAD_SHOWN]:
+            low, high = spread[f]
+            print(f"{low:.0f} to {high:.0f} s, taken as {result[f]:.0f}: {f}")
         return 0
     if argv[:1] == ["budget"] and len(argv) == 2:
         ok, line = budget(int(argv[1]))
@@ -234,7 +257,7 @@ def main(argv: list[str]) -> int:
         print(f"{count} test files listed; {len(argv) - 2} shards; {len(problems)} problems")
         return 1 if problems else 0
     print(
-        "usage: unit_shard.py files K/N SECONDS | timings OUT JUNIT... | budget SECONDS | "
+        "usage: unit_shard.py files K/N SECONDS | timings OUT RUN... | budget SECONDS | "
         "check FULL SHARD... | check-vitest FILES SHARD...",
         file=sys.stderr,
     )

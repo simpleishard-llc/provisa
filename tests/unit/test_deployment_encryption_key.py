@@ -256,6 +256,7 @@ def _check(
             re.search(r"^ENCRYPTION_KEY_SECRET=.*$", _SCRIPT.read_text(), re.M).group(0),
             _function("key_fingerprint"),
             _function("recorded_key_fingerprint"),
+            _function("held_key_fingerprint"),
             _function("release_key_matches"),
             "release_key_matches provisa-saas-coordinator-old",
             "echo KEY-MATCHES",

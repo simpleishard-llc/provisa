@@ -17,11 +17,12 @@
 // edit form's common-name threshold sits beside the fuzzy-match threshold at both widths. REQ-2281
 // (amended 2026-12-07): the Sources tab lists the attributes from the term, and the edit form
 // holds each attribute's survivorship rule. REQ-2281 (amended 2026-12-10): a foreign key adds a
-// Referenced by section to the Sources tab (entity-referenced-by-render.spec.ts); party has none.
+// Refers to this entity section to the Sources tab (entity-referenced-by-render.spec.ts); party has none.
 // REQ-2281 (amended 2026-12-16): the Overview tab holds a Defined section, the library sections
 // that define the entity's term, beside its column scan.
 
 import { test, expect } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 import { clickHeadAction } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
@@ -67,7 +68,7 @@ const PARTY = {
 };
 
 // Every field the route answers for a grounding (entities_router._grounding_row). `references` is
-// null: neither column is a foreign key, so the Sources tab draws no Referenced by section.
+// null: neither column is a foreign key, so the Sources tab draws no Refers to this entity section.
 const grounding = (s: ReturnType<typeof source>) => ({
   term_id: s.term_id,
   term_name: "party",
@@ -138,35 +139,6 @@ const DETAIL = {
       shown: { canonical: "ref.nicknames.canon", alias: "ref.nicknames.nick", score: null },
     },
   ],
-  // REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): one cross-reference table.
-  crosswalks: [
-    {
-      table_id: 6,
-      golden_column: "rowid_object",
-      system_column: "rowid_system",
-      source_table_column: null,
-      key_column: "pkey_src_object",
-      hidden: false,
-      table: "mdm.c_party_xref",
-      mappings: [
-        {
-          system: "CRM",
-          source_table: null,
-          table_id: 1,
-          separator: null,
-          columns: ["id"],
-          table: "crm.customers",
-        },
-      ],
-      shown: {
-        table: "mdm.c_party_xref",
-        golden_column: "rowid_object",
-        system_column: "rowid_system",
-        key_column: "pkey_src_object",
-        mappings: [{ system: "CRM", source_table: null, table: "crm.customers" }],
-      },
-    },
-  ],
   exclusions: [
     {
       id: 3,
@@ -199,6 +171,14 @@ const GOLDEN = {
       made_by: "steward@acme",
       made_at: "2026-12-12T10:00:00+00:00",
       refresh_interval: 900,
+      relationships: [
+        {
+          id: "entity-golden:party:golden_party:crm:customers",
+          name: "IS_GOLDEN_PARTY",
+          source: "customers",
+          target: "golden_party",
+        },
+      ],
     },
   ],
   hidden_count: 1,
@@ -297,18 +277,19 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/reference-library/terms/7/defined",
       (route) => route.fulfill({ json: DEFINED }),
     );
+    await serveRecordsTab(page, "party");
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=party");
     const panel = page.getByTestId("entity-detail-party");
     await expect(panel).toBeVisible({ timeout: 90_000 });
     await expect(panel).toHaveClass(/panel-body/);
     // Each tab holds its own sections; each is laid out at this width. The overview holds the
-    // sections defining the entity (REQ-2281, amended 2026-12-16) and its scan; matching holds the
-    // cross-reference tables (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE).
+    // sections defining the entity (REQ-2281, amended 2026-12-16) and its scan;
     const TABS: [string, number, string][] = [
+      ["records", 0, "entity-records-counts"],
       ["overview", 2, "entity-defined-party-doc-3-s-12"],
       ["sources", 3, "entity-attribute-tier"],
-      ["matching", 4, "entity-crosswalks-section"],
+      ["matching", 3, "entity-aliases"],
       ["references", 2, "entity-edge-rel-9"],
     ];
     for (const [tab, sections, shown] of TABS) {
@@ -375,21 +356,5 @@ for (const width of [1280, 1900]) {
       body: await page.screenshot({ fullPage: false }),
       contentType: "image/png",
     });
-    // REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the cross-reference
-    // tables, held ones listed above the table, column and mapping pickers.
-    const crosswalks = page.getByTestId("entity-edit-crosswalks");
-    await crosswalks.scrollIntoViewIfNeeded();
-    await expect(crosswalks.getByRole("listitem")).toHaveCount(1);
-    await page.getByTestId("entity-edit-crosswalk-add").scrollIntoViewIfNeeded();
-    await testInfo.attach(`entities-edit-crosswalks-${width}.png`, {
-      body: await page.screenshot({ fullPage: false }),
-      contentType: "image/png",
-    });
-    const crosswalkOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
-    expect(crosswalkOverflow, "cross-reference fields wider than the window").toBeLessThanOrEqual(
-      0,
-    );
   });
 }

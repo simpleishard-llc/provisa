@@ -32,6 +32,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import registered_tables, sources
 from provisa.entities import edge_derivation
 from tests.unit.test_demo_class_grounding import demo_environment
+from tests.helpers import KEYRING
 
 _REPO = Path(__file__).resolve().parents[2]
 _DEMO = _REPO / "config" / "provisa-install.yaml"
@@ -132,7 +133,7 @@ async def built(demo) -> SimpleNamespace:
     store = EngineStore(FakeRuntime(con), catalog=None, reason="test")
     book, at = ScanBook(), "2026-12-23 10:00:00"
     for plan in plans:
-        await refresh_plan(plan, store, book=book, now=at, signals=Signals())
+        await refresh_plan(plan, store, book=book, now=at, signals=Signals(), keys=KEYRING)
     await refresh_edges(edge_plan, store, book=book, now=at, signals=Signals())
 
     def stored(view) -> str:

@@ -28,7 +28,7 @@ on:
         required: false
         default: ""
 
-# actions: the unit shards' plan reads the last green Unit Tests run's artifacts.
+# actions: the unit shards' plan reads the newest finished Unit Tests runs' artifacts.
 permissions:
   contents: read
   actions: read
@@ -201,7 +201,7 @@ jobs:
           path: ${{ runner.temp }}/vm-console.log
           if-no-files-found: ignore
 
-  # The seconds each unit test file took in the newest green Unit Tests run, for the shards
+  # The seconds each unit test file took in the newest finished Unit Tests runs, for the shards
   # below to split by, as unit-tests.yml's plan reads them.
   unit-plan:
     name: plan the unit shards
@@ -210,7 +210,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Times from the newest green Unit Tests run
+      - name: Times from the newest finished Unit Tests runs
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/unit_seconds.sh unit-seconds.json
@@ -221,7 +221,7 @@ jobs:
           path: unit-seconds.json
           if-no-files-found: error
 
-  # tests/unit in the guest, in unit-tests.yml's twelve shards. In one guest the suite took over an
+  # tests/unit in the guest, in unit-tests.yml's twenty shards. In one guest the suite took over an
   # hour and the job's limit cut it off, and four xdist workers of 3 to 4.5 GB each outgrew the
   # guest's 12 GB: the kernel killed them ("node down: Not properly terminated", runs 45680556710
   # and 45720472876). Two workers per shard fit.
@@ -233,7 +233,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
       - uses: actions/checkout@v4
 
@@ -565,6 +565,7 @@ jobs:
       - uses: ./.github/actions/zaychik-image
         with:
           phase: prime
+          push-token: ${{ secrets.GHCR }}
 
   # The pgwire connector bundles each lane's guest stages (REQ-294) are asked of Maven Central once
   # per pin, here, and cached by their pins (.github/actions/pgwire-bundles). Each lane restores

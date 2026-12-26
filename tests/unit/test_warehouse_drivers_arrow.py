@@ -270,7 +270,7 @@ async def test_direct_terminal_counts_an_arrow_result_without_building_rows():
     async def _execute(*_):
         return arrow
 
-    pool = SimpleNamespace(execute=_execute)
+    pool = SimpleNamespace(execute=_execute, dialect_for=lambda _source_id: "bigquery")
     with patch("provisa.executor.direct._retry_budget", return_value=0.0):
         result = await execute_direct(pool, "src1", authored("SELECT id, price FROM t"))  # type: ignore[arg-type]
     assert result is arrow and result._rows is None

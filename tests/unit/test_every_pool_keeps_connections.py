@@ -197,6 +197,7 @@ def test_the_sqlalchemy_source_driver_obeys_the_sources_sizes(tmp_path, least, m
     from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 
     driver = SQLAlchemyDriver("sqlite")
+    (tmp_path / "source.db").touch()  # REQ-1660: connecting makes no file
     asyncio.run(
         driver.connect("", 0, str(tmp_path / "source.db"), "", "", min_pool=least, max_pool=most)
     )

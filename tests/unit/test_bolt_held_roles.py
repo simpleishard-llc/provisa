@@ -71,6 +71,7 @@ def _state(source: str, *, multitenancy: bool = False) -> SimpleNamespace:
         settings_overrides={"derived_roles": []},
         meta_roles={},
         meta_qualifiers={},
+        held_entitlements={},
     )
 
 

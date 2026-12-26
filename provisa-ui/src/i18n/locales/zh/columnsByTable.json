@@ -1,0 +1,14 @@
+{
+  "columnsByTable": {
+    "search": "搜索表和列",
+    "searchWithRole": "搜索表、列和角色",
+    "noMatch": "没有匹配的列。",
+    "open": "显示 {{table}} 的列",
+    "close": "隐藏 {{table}} 的列",
+    "restrictedTo": "限于 <roles></roles>",
+    "count_one": "{{count}} 列",
+    "count_other": "{{count}} 列",
+    "countFound_one": "{{found}} / {{count}} 列",
+    "countFound_other": "{{found}} / {{count}} 列"
+  }
+}

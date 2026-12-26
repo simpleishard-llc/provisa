@@ -43,6 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import provisa  # noqa: E402,F401
 import sqlglot  # noqa: E402
 from sqlglot import exp  # noqa: E402
+from sqlglot.errors import ErrorLevel  # noqa: E402
 
 #: What starts each mismatch row of the script's output.
 MISMATCH_PREFIX = "schema mismatch: "
@@ -116,7 +117,7 @@ def expected_columns(schema_sql: str) -> dict[str, dict[str, str]]:
     format_type() names, in statement order: CREATE TABLE, then ADD COLUMN (top level and inside
     DO blocks), DROP COLUMN and DROP TABLE."""
     tables: dict[str, dict[str, str]] = {}
-    for statement in sqlglot.parse(schema_sql, read="postgres", error_level="ignore"):
+    for statement in sqlglot.parse(schema_sql, read="postgres", error_level=ErrorLevel.IGNORE):
         if statement is None:
             continue
         if isinstance(statement, exp.Create) and (statement.kind or "").upper() == "TABLE":

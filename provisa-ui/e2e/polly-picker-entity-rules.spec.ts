@@ -17,6 +17,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 import { headActionOffered } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
@@ -89,7 +90,6 @@ const DETAIL = {
   kinds: [{ id: "tax_id", label: "tax_id", numeric: false }],
   aliases: [],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 
@@ -125,6 +125,7 @@ function lastResult(body: string): { success: boolean; message: string } {
 }
 
 async function entityRoutes(page: Page, saved: object[]) {
+  await serveRecordsTab(page, "company");
   await page.route(
     (url) => url.pathname === "/admin/entities",
     (route) =>

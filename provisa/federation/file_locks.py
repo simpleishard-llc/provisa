@@ -15,9 +15,12 @@ naming the source and that its file is locked -- no wait, no queue.
 
 A holder is registered by the file's resolved path with a context manager factory: entered, it
 lets go of the file; left, it opens it again (the engine detaches and re-attaches under its
-catalogue gate, so a query in flight finishes first and none runs while the file is away)."""
+catalogue gate, so a query in flight finishes first and none runs while the file is away).
 
-# Requirements: REQ-1997
+A SQLite write takes its own lock on the file, so it only pauses the holders (:func:`paused`): the
+compiled adapter's connections, whose SQLite does not see Python's locks (REQ-2444)."""
+
+# Requirements: REQ-1997, REQ-2444
 from __future__ import annotations
 
 import os
@@ -32,6 +35,7 @@ Pause = Callable[[], AbstractContextManager[None]]
 _guard = threading.Lock()
 _holders: dict[str, dict[int, Pause]] = {}
 _file_locks: dict[str, threading.Lock] = {}
+_writers: dict[str, int] = {}  # how many writes of this process have the file's holders paused
 
 
 class ReadHold:
@@ -141,15 +145,46 @@ def _file_lock(path: str) -> threading.Lock:
         return _file_locks.setdefault(key(path), threading.Lock())
 
 
+def _begin_write(path: str) -> list[Pause]:
+    """Counts one more write of the file, and answers the holders it is to pause."""
+    with _guard:
+        real = key(path)
+        _writers[real] = _writers.get(real, 0) + 1
+        return list(_holders.get(real, {}).values())
+
+
+def _end_write(path: str) -> None:
+    with _guard:
+        real = key(path)
+        _writers[real] -= 1
+        if not _writers[real]:
+            del _writers[real]
+
+
+def being_written(path: str) -> bool:
+    """Whether a write of this process has the file at ``path``. A holder registered while one has
+    is not among those it paused: asked after :func:`register`, this says so."""
+    with _guard:
+        return key(path) in _writers
+
+
+@contextmanager
+def paused(path: str) -> Iterator[None]:
+    """Every registered holder of the file at ``path`` paused for the block, and resumed after."""
+    with (
+        request_deadline.holding(lambda: _begin_write(path), lambda: _end_write(path)) as pauses,
+        ExitStack() as held,
+    ):
+        for pause in pauses:
+            held.enter_context(pause())
+        yield
+
+
 @contextmanager
 def exclusive(path: str) -> Iterator[None]:
     """Hold the file at ``path`` alone in this process: one write at a time, every registered
     holder paused while it runs and resumed after."""
-    with _file_lock(path), ExitStack() as paused:
-        with _guard:
-            pauses = list(_holders.get(key(path), {}).values())
-        for pause in pauses:
-            paused.enter_context(pause())
+    with _file_lock(path), paused(path):
         yield
 
 

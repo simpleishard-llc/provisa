@@ -284,8 +284,8 @@ Provisa runs a statement on its source directly only when it passes every one of
 |-------|------------|
 | one source | the statement reads more than one source, unless they share one database and one login |
 | dialect | the source's dialect cannot write a construct in the statement, including JSON path access and a SQL-expression function it cannot write |
-| access path | the source type has no direct driver (MongoDB, Cassandra, Redis, Neo4j, SQLite, JDBC, lakehouse, Kafka and a few others) |
-| not forced | an operator floor puts a table on a replica, the statement reads faked columns, or one of the reasons below applies |
+| access path | the source type has no direct driver (MongoDB, Cassandra, Redis, Neo4j, JDBC, lakehouse, Kafka and a few others) |
+| not forced | an operator floor puts a table on a replica, the statement reads faked columns, a SQLite file is remote or would answer the statement differently than the engine, or one of the reasons below applies |
 | complete dataset | the source has a proxy and it cannot plan the read as the table's complete dataset |
 
 "Not forced" also fails when a materialized view answers the statement, when the statement reads landed rows, and when a source has no direct connection on the node serving the request. A `route=engine` hint sends it to the engine without the checks. A `route=direct` hint tries them and is ignored, with the reason, when one fails.

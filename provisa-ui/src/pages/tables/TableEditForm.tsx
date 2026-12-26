@@ -76,6 +76,8 @@ interface TableEditFormProps {
   handleSaveEdit: () => void;
   /** What the page has to say of a save that did not go through; shown with Save and Cancel. */
   problem?: string | null;
+  /** The column the last Save was refused over: its page of the columns opens (REQ-2367). */
+  refusedColumn?: { column: string } | null;
   /** Whether anything of the table has been changed since the form opened. */
   dirty?: boolean;
   updateEditCol: UpdateEditCol;
@@ -115,6 +117,7 @@ export function TableEditForm({
   cancelEditing,
   handleSaveEdit,
   problem,
+  refusedColumn,
   dirty = false,
   updateEditCol,
   hidingOnly = false,
@@ -361,6 +364,7 @@ export function TableEditForm({
           }
           scanTableId={creating ? undefined : editingTable.id}
           describeColumn={describeCol}
+          refusedColumn={refusedColumn}
           onComputedChange={
             hidingOnly
               ? undefined

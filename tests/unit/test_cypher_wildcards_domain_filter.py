@@ -203,6 +203,7 @@ def test_the_selection_is_part_of_the_kept_translation():
     state = SimpleNamespace(relationships=[])
     with (
         patch.object(cypher_plan, "PlanSlot", _Slot),
+        patch.object(cypher_plan, "ModelView", lambda *_a: None),  # the slot's view of the model
         patch.object(cypher_plan, "_registry_anchors", lambda _s: ()),
     ):
         for selection in (None, SELECTED):

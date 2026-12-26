@@ -76,6 +76,7 @@ export function NativeParamsModal({ table, onClose, onSubmit }: NativeParamsModa
             <Button
               disabled={!canRun}
               onClick={() => onSubmit(values)}
+              data-changes="true"
               data-testid="native-params-run-btn"
             >
               {t("nativeParams.run")}

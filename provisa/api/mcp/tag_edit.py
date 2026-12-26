@@ -35,6 +35,7 @@ from provisa.api.engine_error_names import client_value
 # The last field takes the rest of the key, so a column name or a source id may hold a colon.
 _KEYS: dict[str, tuple[tuple[str, type], ...]] = {
     "source": (("source_id", str),),
+    "domain": (("domain_id", str),),  # REQ-1375
     "table": (("table_id", int),),
     "column": (("table_id", int), ("column_name", str)),
     "relationship": (("relationship_id", str),),
@@ -45,6 +46,7 @@ _KEYS: dict[str, tuple[tuple[str, type], ...]] = {
     "rls_rule": (("rls_rule_id", int),),
     "role": (("role_id", str),),
     "metric": (("metric_name", str),),
+    "agent": (("agent_name", str),),  # REQ-2465
     "document": (("document_id", int),),
 }
 

@@ -19,6 +19,7 @@ the next default that cannot be printed fails by the name of its field."""
 
 from __future__ import annotations
 
+import pytest
 from graphql import (
     GraphQLInputObjectType,
     GraphQLObjectType,
@@ -31,7 +32,10 @@ from graphql.utilities import ast_from_value
 
 from provisa.compiler import naming as _naming
 from provisa.compiler.introspect import ColumnMetadata
+from provisa.compiler.parser import parse_query
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
+from provisa.compiler.sql_types import CompilationContext
+from tests.steps_taken import counting_calls
 from tests.write_governance import grants_over
 
 
@@ -153,3 +157,45 @@ def test_a_data_product_saved_without_custom_properties_has_none():
         if f.python_name == "custom_properties"
     )
     assert field.default is None
+
+
+def _nested_fragments(levels: int, body: str) -> str:
+    """An introspection document of ``levels`` fragments, each holding the next one twice."""
+    nested = " ".join(
+        f"fragment F{i} on __Type {{ {body.replace('NEXT', f'...F{i + 1}')} }}"
+        for i in range(levels)
+    )
+    return (
+        f'{{ __type(name: "Query") {{ ...F0 }} }} {nested} fragment F{levels} on __Type {{ name }}'
+    )
+
+
+_TWICE = pytest.mark.parametrize(
+    "body", ["NEXT NEXT", "a: ofType { NEXT } b: ofType { NEXT }"], ids=["spread", "aliased"]
+)
+
+
+@_TWICE
+def test_reading_a_document_takes_steps_in_proportion_to_its_size(body):
+    schema, ctx = _data_schema(), CompilationContext()
+    parse_query(schema, _nested_fragments(1, body), ctx=ctx)  # what is built once is built here
+    steps = {}
+    for levels in (7, 14):
+        with counting_calls() as calls:
+            parse_query(schema, _nested_fragments(levels, body), ctx=ctx)
+        steps[levels] = calls[0]
+    assert steps[14] < 3 * steps[7], steps  # twice the document
+
+
+@_TWICE
+async def test_the_admin_schema_reads_a_document_in_proportion_to_its_size(body):
+    from provisa.api.admin.schema import admin_schema
+
+    await admin_schema.execute(_nested_fragments(1, body))
+    steps = {}
+    for levels in (7, 14):
+        with counting_calls() as calls:
+            answered = await admin_schema.execute(_nested_fragments(levels, body))
+        assert answered.errors is None, answered.errors
+        steps[levels] = calls[0]
+    assert steps[14] < 3 * steps[7], steps  # twice the document

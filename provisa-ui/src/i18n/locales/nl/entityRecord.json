@@ -1,0 +1,59 @@
+{
+  "entityRecord": {
+    "golden": "Golden record",
+    "goldenHelp": "De waarden die voor dit record zijn behouden uit alle bronrijen die eraan zijn gekoppeld, elk met de kolom waaruit de waarde komt en de regel die haar heeft behouden.",
+    "value": {
+      "name": "Naam",
+      "alias": "Andere namen",
+      "key": "Gezaghebbende sleutel",
+      "identifier": "Identificator",
+      "attribute": "Attribuut"
+    },
+    "reason": {
+      "canonical": "Uit de canonieke bron",
+      "authoritative": "De gezaghebbende sleutel",
+      "linked": "Een identificator van een gekoppelde rij"
+    },
+    "nameWithheld": "De naam van dit record komt uit een bron die u niet kunt lezen.",
+    "noName": "Geen enkele bron geeft dit record een naam.",
+    "adoptedIn": "Overgenomen in",
+    "sources": "Bronrecords",
+    "noSources": "U kunt geen van de bronrijen lezen die aan dit record zijn gekoppeld.",
+    "system": "Systeem",
+    "table": "Tabel",
+    "key": "Sleutel",
+    "keyUnavailable": "Sleutel niet beschikbaar voor u",
+    "matchedBy": "Gekoppeld op",
+    "rung": {
+      "locator": "Rijlocator",
+      "identifier": "Identificator",
+      "key": "Gezaghebbende sleutel",
+      "name": "Naamovereenkomst",
+      "probabilistic": "Probabilistische overeenkomst"
+    },
+    "ruleIn": "{{rule}} {{space}}",
+    "match": "{{rule}}, score {{score}}",
+    "stewardsAlias": "“{{alias}}” is een door een steward vastgelegde alias van “{{canonical}}”",
+    "alias": "“{{alias}}” is een alias van “{{canonical}}”",
+    "reference": "Master-ID {{master}}, sleutels {{keys}} in",
+    "lineage": "Lineage",
+    "columnLineage": "Kolom-lineage van {{view}}:",
+    "related": "Gerelateerde records",
+    "details": "Details",
+    "hubKey": "Hubsleutel",
+    "normName": "Genormaliseerde naam",
+    "firstSeen": "Eerst gezien",
+    "lastSeen": "Laatst gezien",
+    "retired": "Buiten gebruik",
+    "excluded": "Uitgesloten",
+    "yes": "Ja",
+    "no": "Nee",
+    "records": "Records",
+    "sourceRows": "Bronrijen",
+    "needReview": "Te beoordelen aliassen",
+    "keptValue": "Waarde",
+    "source": "Bron",
+    "whyKept": "Reden van behoud",
+    "valuesOf": "Waarden van {{table}}, {{key}}"
+  }
+}

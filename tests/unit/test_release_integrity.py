@@ -78,6 +78,8 @@ _LEG_INPUTS = "leg-inputs"
 #: REQ-1989 (amended 2026-12-17): a release publishing earlier runs' builds creates the draft and
 #: attaches their assets here, before any publication; every publication needs it.
 _ATTACH_FROM_RUN = "attach-from-run"
+#: What the packages leg attaches and signs only on a release, for a release of a dry run's packages.
+_ATTACH_RECORDS = "attach-records"
 #: The workflow it calls, which is also dispatched by hand for a release whose tag holds a
 #: build-dmg.yml that attaches nothing (518, REQ-1989 amended 2026-12-17).
 _ATTACH_WORKFLOW = {_ATTACH_FROM_RUN: "release-attach-from-run.yml"}
@@ -135,7 +137,7 @@ def test_build_dmg_publish_job_exists():
         for job, leg in {**_LEGS, **_INSTALL_TEST, **_ATTACH_WORKFLOW}.items()
     }
     assert set(orchestrator) == (
-        {_VERSION_CHECK, _SOURCE, _LEG_INPUTS, _ATTACH_FROM_RUN}
+        {_VERSION_CHECK, _SOURCE, _LEG_INPUTS, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
         | set(_LEGS)
         | _PUBLISH_GATES
         | set(_PYPI)
@@ -196,7 +198,7 @@ def test_build_dmg_publish_job_depends_on_all_builds():
         | _PUBLISH_GATES
         | set(_PYPI)
         | set(_IMAGE_PUSHES)
-        | {_SOURCE, _ATTACH_FROM_RUN}
+        | {_SOURCE, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
     )
     for push in _IMAGE_PUSHES:
         assert set(orchestrator[push]["needs"]) == (
@@ -371,13 +373,60 @@ def test_a_dry_run_attaches_nothing_and_keeps_each_built_asset_in_the_run():
         steps = _load(name)["jobs"][job]["steps"]
         uploads = [s for s in steps if s.get("uses") == "actions/upload-artifact@v4"]
         kept = [s for s in uploads if s["with"]["name"] in _READ_IN_THE_RUN]
-        dry = [s for s in uploads if s.get("if") == "${{ !inputs.publish }}"]
+        # The reports' own artifacts: test_a_release_of_a_dry_run_attaches_what_its_legs_would_have.
+        dry = [
+            s
+            for s in uploads
+            if s.get("if") == "${{ !inputs.publish }}" and not s["with"]["name"].endswith("-sbom")
+        ]
         where = f"{name}:{job}"
         assert len(kept) + len(dry) == 1, (where, [s["with"]["name"] for s in uploads])
         for step in kept:
             assert "if" not in step, where
         for step in dry:
             assert step["with"]["if-no-files-found"] == "error", where
+
+
+def test_a_release_of_a_dry_run_attaches_what_its_legs_would_have():
+    """A release publishes its dry run's packages, and a dry run attaches and signs nothing: the
+    SBOMs, the CVE reports and the source distributions go on the draft, and the JDBC driver is
+    signed, from the files that run kept, before the undraft."""
+    jobs = _load("build-dmg.yml")["jobs"]
+    job = jobs[_ATTACH_RECORDS]
+    assert set(job["needs"]) == {"full-set", _SOURCE, _ATTACH_FROM_RUN}
+    for need in job["needs"]:
+        assert f"needs.{need}.result == 'success'" in job["if"], need
+    # A run on the tag attached them itself, and keeps no report artifact.
+    assert f"needs.{_SOURCE}.outputs.packages_dry_run == 'true'" in job["if"]
+    assert _ATTACH_RECORDS in jobs["publish"]["needs"]
+    [download] = [s for s in job["steps"] if s.get("uses") == "actions/download-artifact@v4"]
+    assert download["with"]["run-id"] == f"${{{{ needs.{_SOURCE}.outputs.packages }}}}"
+    downloaded = set(download["with"]["pattern"].strip("{}").split(","))
+    [attest] = [s for s in job["steps"] if "attest-build-provenance" in s.get("uses", "")]
+    assert attest["with"]["subject-path"] == "records/jdbc-jar/*.jar"
+    [attach] = [s for s in job["steps"] if s.get("uses") == _ATTACH]
+    files = attach["with"]["files"].split()
+    assert {f.split("/")[1] for f in files} | {"jdbc-jar"} == downloaded
+    attached = {f.split("/")[2] for f in files}
+    packages = _load("release-packages.yml")["jobs"]
+    # Everything a leg attaches on a release that release-attach-from-run.yml does not.
+    for name in ("build-python-client", "provisa-sbom", "build-jdbc", "build-sdk-python"):
+        [step] = _attach_steps("release-packages.yml", name)
+        for path in step["with"]["files"].split():
+            if path.endswith((".json", ".tar.gz")):
+                assert path.rsplit("/", 1)[1] in attached, path
+    kept = {
+        s["with"]["name"]: s
+        for body in packages.values()
+        for s in body.get("steps") or []
+        if s.get("uses") == "actions/upload-artifact@v4"
+    }
+    assert downloaded <= set(kept)
+    for name in downloaded:
+        if name.endswith("-sbom"):
+            assert kept[name]["if"] == "${{ !inputs.publish }}"
+            assert kept[name]["with"]["path"] == "sbom/"
+            assert kept[name]["with"]["if-no-files-found"] == "error"
 
 
 def test_the_attach_action_drafts_and_uploads_and_never_undrafts():
@@ -526,7 +575,11 @@ def test_no_publication_is_reachable_without_every_build():
             _ATTACH_FROM_RUN,
         }, job
     assert set(orchestrator["publish"]["needs"]) == (
-        legs_built | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES) | {_SOURCE, _ATTACH_FROM_RUN}
+        legs_built
+        | _PUBLISH_GATES
+        | set(_PYPI)
+        | set(_IMAGE_PUSHES)
+        | {_SOURCE, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
     )
     # The image push is gated as the PyPI uploads are: never on a dry run.
     for push in _IMAGE_PUSHES:

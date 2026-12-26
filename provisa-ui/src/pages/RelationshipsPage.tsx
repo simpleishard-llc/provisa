@@ -73,6 +73,7 @@ import {
   ReverseRelationshipForm,
 } from "../components/relationships/RelationshipModals";
 import { PageLoading } from "../components/PageLoading";
+import { useCapability } from "../hooks/useCapability";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
 import { domainToSqlName } from "../naming";
 import { serverMessage } from "../i18n/serverMessage";
@@ -91,11 +92,18 @@ export function RelationshipsPage() {
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { relationships: rels, loading: relsLoading, refetch: refetchRels } = useRelationships();
-  // What the ERD draws, the system's own relationships too (REQ-2187: a line opens its panel here).
-  const { relationships: allRels } = useAllRelationships();
   const { tables, loading: tablesLoading, refetch: refetchTables } = useTables();
   // REQ-2187: the ERD in the list's place, its state in the URL.
   const erd = useErdView();
+  // What the ERD draws, the system's own relationships too (REQ-2187: a line opens its panel here).
+  // REQ-1921: and the withdrawn ones, for a person who may preview them (useShowWithdrawn), whose
+  // panel names their tables' domains.
+  const mayPreview = useCapability("table_registration");
+  const includeWithdrawn = erd.on && mayPreview;
+  const { relationships: allRels, loading: allRelsLoading } = useAllRelationships({
+    includeWithdrawn,
+  });
+  const { tables: namedTables } = useTables({ includeWithdrawn });
   const { upsertRelationship } = useUpsertRelationship();
   const saveKeySizes = useSaveKeySizes();
   const { deleteRelationship } = useDeleteRelationship();
@@ -198,8 +206,11 @@ export function RelationshipsPage() {
     tables.map((t) => [t.id, tableRef(t)]),
   );
   const tableDomainById = useMemo(
-    () => Object.fromEntries(tables.map((t) => [t.id, domainToSqlName(t.domainId)])),
-    [tables],
+    () =>
+      Object.fromEntries(
+        [...namedTables, ...tables].map((t) => [t.id, domainToSqlName(t.domainId)]),
+      ),
+    [namedTables, tables],
   );
   const listableRels = listableRelationships(rels, tables);
   // REQ-2277 rule 9: a relationship is open only while the list shows its row; the ERD in the
@@ -221,12 +232,14 @@ export function RelationshipsPage() {
   const detail = useRememberedDetail(
     "relationships",
     erd.on
-      ? detailListOf(t, relsLoading ? null : allRels, (r) => String(r.id), relName, [])
+      ? detailListOf(t, allRelsLoading ? null : allRels, (r) => String(r.id), relName, [])
       : detailListOf(t, relsLoading ? null : listableRels, (r) => String(r.id), relName, [
           ...listNarrowings,
           relTypeNarrowing,
           kindNarrowing,
         ]),
+    // REQ-2425: a favorite opens with its own panel, or none.
+    { reopen: erd.favorite === null },
   );
   const expanded = detail.id;
   const setExpanded = (id: string | null) => (id === null ? detail.close() : detail.open(id));
@@ -436,7 +449,7 @@ export function RelationshipsPage() {
         disableCypher: rel.disableCypher ?? false,
         sameEntity: rel.sameEntity,
         // REQ-2371: a suggested kind is not the steward's pick; the form shows it until one is.
-        relationKind: rel.relationKindConfirmed ? rel.relationKind : "",
+        relationKind: (rel.relationKindConfirmed && rel.relationKind) || "",
         viaTable: rel.viaTableId != null ? tableRefById[rel.viaTableId] : "",
         viaSourceColumn: rel.viaSourceColumn ?? "",
         viaTargetColumn: rel.viaTargetColumn ?? "",
@@ -468,7 +481,7 @@ export function RelationshipsPage() {
   }, []);
   const startLinkedEdit = useCallback(
     (rel: Relationship) => {
-      if (!canManage) return;
+      if (!canManage || rel.generated) return;
       setSaveProblem("");
       startEditing(rel);
     },
@@ -628,7 +641,11 @@ export function RelationshipsPage() {
   ];
   const sortGroup = useListSortGroup(filteredRels, relColumns, "relationships", "source");
   // REQ-2240: relationships selected and deleted together; a relationship is named by its tables.
-  const shownRelIds = useMemo(() => filteredRels.map((r) => String(r.id)), [filteredRels]);
+  // REQ-2281: a generated one is stored nowhere, so there is nothing to select it for.
+  const shownRelIds = useMemo(
+    () => filteredRels.filter((r) => !r.generated).map((r) => String(r.id)),
+    [filteredRels],
+  );
   const selection = useListSelection(shownRelIds);
   const deleteRelationships = useDeleteRelationships();
 
@@ -710,8 +727,9 @@ export function RelationshipsPage() {
       rel={selectedRel}
       editingRel={editingRel}
       setEditingRel={setEditingRel}
-      // A line of the system's own (the ERD draws them) is read here, never edited.
-      canManage={canManage && rels.some((r) => r.id === selectedRel.id)}
+      // A line of the system's own (the ERD draws them), and a generated relationship (REQ-2281),
+      // is read here, never edited.
+      canManage={canManage && !selectedRel.generated && rels.some((r) => r.id === selectedRel.id)}
       onStartEdit={() => {
         setSaveProblem("");
         startEditing(selectedRel);

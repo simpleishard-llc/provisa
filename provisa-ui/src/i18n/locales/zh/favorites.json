@@ -3,12 +3,13 @@
     "add": "添加到收藏",
     "added": "已将 {{label}} 添加到收藏",
     "title": "收藏",
-    "empty": "暂无收藏。使用星形按钮添加查询、视图、指标或报告。",
+    "empty": "暂无收藏。使用星形按钮添加查询、视图、指标、报告或图表。",
     "kind": {
       "query": "查询",
       "view": "视图",
       "metric": "指标",
-      "report": "报告"
+      "report": "报告",
+      "diagram": "图表"
     },
     "unavailable": "不可用",
     "unavailableHint": "您已无法打开此项：它已被删除，或超出了您的访问范围。",

@@ -57,12 +57,80 @@ _REGISTRY: dict[str, str] = {
     "gds.graph.project.cypher": "provisa.graph_analytics.procedures:graph_project_cypher",
     "gds.graph.list": "provisa.graph_analytics.procedures:graph_list",
     "gds.graph.drop": "provisa.graph_analytics.procedures:graph_drop",
-    "gds.pageRank.stream": "provisa.graph_analytics.procedures:page_rank_stream",
-    "gds.pageRank.stats": "provisa.graph_analytics.procedures:page_rank_stats",
-    "gds.pageRank.mutate": "provisa.graph_analytics.procedures:page_rank_mutate",
-    "gds.wcc.stream": "provisa.graph_analytics.procedures:wcc_stream",
-    "gds.wcc.stats": "provisa.graph_analytics.procedures:wcc_stats",
-    "gds.wcc.mutate": "provisa.graph_analytics.procedures:wcc_mutate",
+    "gds.pageRank.stream": "provisa.graph_analytics.modes:page_rank_stream",
+    "gds.pageRank.stats": "provisa.graph_analytics.modes:page_rank_stats",
+    "gds.pageRank.mutate": "provisa.graph_analytics.modes:page_rank_mutate",
+    "gds.pageRank.write": "provisa.graph_analytics.modes:page_rank_write",
+    "gds.articleRank.stream": "provisa.graph_analytics.modes:article_rank_stream",
+    "gds.articleRank.stats": "provisa.graph_analytics.modes:article_rank_stats",
+    "gds.articleRank.mutate": "provisa.graph_analytics.modes:article_rank_mutate",
+    "gds.eigenvector.stream": "provisa.graph_analytics.modes:eigenvector_stream",
+    "gds.eigenvector.stats": "provisa.graph_analytics.modes:eigenvector_stats",
+    "gds.eigenvector.mutate": "provisa.graph_analytics.modes:eigenvector_mutate",
+    "gds.betweenness.stream": "provisa.graph_analytics.modes:betweenness_stream",
+    "gds.betweenness.stats": "provisa.graph_analytics.modes:betweenness_stats",
+    "gds.betweenness.mutate": "provisa.graph_analytics.modes:betweenness_mutate",
+    "gds.closeness.stream": "provisa.graph_analytics.modes:closeness_stream",
+    "gds.closeness.stats": "provisa.graph_analytics.modes:closeness_stats",
+    "gds.closeness.mutate": "provisa.graph_analytics.modes:closeness_mutate",
+    "gds.closeness.harmonic.stream": "provisa.graph_analytics.modes:harmonic_stream",
+    "gds.closeness.harmonic.stats": "provisa.graph_analytics.modes:harmonic_stats",
+    "gds.closeness.harmonic.mutate": "provisa.graph_analytics.modes:harmonic_mutate",
+    "gds.degree.stream": "provisa.graph_analytics.modes:degree_stream",
+    "gds.degree.stats": "provisa.graph_analytics.modes:degree_stats",
+    "gds.degree.mutate": "provisa.graph_analytics.modes:degree_mutate",
+    "gds.wcc.stream": "provisa.graph_analytics.modes:wcc_stream",
+    "gds.wcc.stats": "provisa.graph_analytics.modes:wcc_stats",
+    "gds.wcc.mutate": "provisa.graph_analytics.modes:wcc_mutate",
+    "gds.wcc.write": "provisa.graph_analytics.modes:wcc_write",
+    "gds.scc.stream": "provisa.graph_analytics.modes:scc_stream",
+    "gds.scc.stats": "provisa.graph_analytics.modes:scc_stats",
+    "gds.scc.mutate": "provisa.graph_analytics.modes:scc_mutate",
+    "gds.labelPropagation.stream": "provisa.graph_analytics.modes:label_propagation_stream",
+    "gds.labelPropagation.stats": "provisa.graph_analytics.modes:label_propagation_stats",
+    "gds.labelPropagation.mutate": "provisa.graph_analytics.modes:label_propagation_mutate",
+    "gds.louvain.stream": "provisa.graph_analytics.modes:louvain_stream",
+    "gds.louvain.stats": "provisa.graph_analytics.modes:louvain_stats",
+    "gds.louvain.mutate": "provisa.graph_analytics.modes:louvain_mutate",
+    "gds.leiden.stream": "provisa.graph_analytics.modes:leiden_stream",
+    "gds.leiden.stats": "provisa.graph_analytics.modes:leiden_stats",
+    "gds.leiden.mutate": "provisa.graph_analytics.modes:leiden_mutate",
+    "gds.triangleCount.stream": "provisa.graph_analytics.modes:triangle_count_stream",
+    "gds.triangleCount.stats": "provisa.graph_analytics.modes:triangle_count_stats",
+    "gds.triangleCount.mutate": "provisa.graph_analytics.modes:triangle_count_mutate",
+    "gds.localClusteringCoefficient.stream": (
+        "provisa.graph_analytics.modes:local_clustering_coefficient_stream"
+    ),
+    "gds.localClusteringCoefficient.stats": (
+        "provisa.graph_analytics.modes:local_clustering_coefficient_stats"
+    ),
+    "gds.localClusteringCoefficient.mutate": (
+        "provisa.graph_analytics.modes:local_clustering_coefficient_mutate"
+    ),
+    "gds.kcore.stream": "provisa.graph_analytics.modes:k_core_stream",
+    "gds.kcore.stats": "provisa.graph_analytics.modes:k_core_stats",
+    "gds.kcore.mutate": "provisa.graph_analytics.modes:k_core_mutate",
+    "gds.nodeSimilarity.stream": "provisa.graph_analytics.relationship_modes:node_similarity_stream",
+    "gds.nodeSimilarity.stats": "provisa.graph_analytics.relationship_modes:node_similarity_stats",
+    "gds.nodeSimilarity.mutate": "provisa.graph_analytics.relationship_modes:node_similarity_mutate",
+    "gds.knn.stream": "provisa.graph_analytics.relationship_modes:knn_stream",
+    "gds.knn.stats": "provisa.graph_analytics.relationship_modes:knn_stats",
+    "gds.knn.mutate": "provisa.graph_analytics.relationship_modes:knn_mutate",
+    "gds.shortestPath.dijkstra.stream": "provisa.graph_analytics.relationship_modes:dijkstra_stream",
+    "gds.shortestPath.dijkstra.mutate": "provisa.graph_analytics.relationship_modes:dijkstra_mutate",
+    "gds.allShortestPaths.stream": "provisa.graph_analytics.relationship_modes:all_shortest_paths_stream",
+    "gds.bfs.stream": "provisa.graph_analytics.relationship_modes:bfs_stream",
+    "gds.bfs.stats": "provisa.graph_analytics.relationship_modes:bfs_stats",
+    "gds.bfs.mutate": "provisa.graph_analytics.relationship_modes:bfs_mutate",
+    "gds.dfs.stream": "provisa.graph_analytics.relationship_modes:dfs_stream",
+    "gds.dfs.mutate": "provisa.graph_analytics.relationship_modes:dfs_mutate",
+    "gds.spanningTree.stream": "provisa.graph_analytics.relationship_modes:spanning_tree_stream",
+    "gds.spanningTree.stats": "provisa.graph_analytics.relationship_modes:spanning_tree_stats",
+    "gds.spanningTree.mutate": "provisa.graph_analytics.relationship_modes:spanning_tree_mutate",
+    # REQ-2448: APOC's paths, read live from the caller's graph.
+    "apoc.path.spanningTree": "provisa.graph_analytics.apoc_paths:spanning_tree",
+    "apoc.algo.dijkstra": "provisa.graph_analytics.apoc_paths:dijkstra",
+    "apoc.algo.allSimplePaths": "provisa.graph_analytics.apoc_paths:all_simple_paths",
     # REQ-2167 (amended 2026-12-22): Neo4j's full-text index queries, answered by the text search
     # (provisa.search_text) over the columns the model indexes for text, as the caller.
     "db.index.fulltext.queryNodes": "provisa.bolt.fulltext:query_nodes",
@@ -196,6 +264,13 @@ def json_outputs(cypher_name: str) -> frozenset[str]:
         for column in f["output_columns"] or ()
         if column["type"] == "json"
     )
+
+
+def path_outputs(cypher_name: str) -> frozenset[str]:
+    """The result columns the shipped command Cypher calls ``cypher_name`` answers a path in
+    (REQ-2448): ``{nodes, edges}``, as a path a statement matched is answered. Neo4j names every
+    such column ``path``."""
+    return json_outputs(cypher_name) & {"path"}
 
 
 @cache

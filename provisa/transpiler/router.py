@@ -19,7 +19,7 @@ Steward override hint respected (REQ-030).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -34,6 +34,7 @@ _tracer = get_tracer(__name__)
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
+    from provisa.transpiler.sqlite_direct import FileDeclared
     from provisa.federation.engine import FederationEngine
 
 # Requirements: REQ-027, REQ-028, REQ-030, REQ-031, REQ-066, REQ-067, REQ-151, REQ-152, REQ-2378
@@ -81,6 +82,9 @@ class RouteDecision:
     source_id: str | None  # set when route=DIRECT
     dialect: str | None  # SQLGlot target dialect for DIRECT route
     reason: str
+    # REQ-1660: what the SQLite file the route names declared when the route was decided. The
+    # statement sent to it is written by this, whatever has been read of the file since.
+    declared: FileDeclared | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -146,7 +150,13 @@ def _dialect_supports(i: RouteInputs) -> str | None:
         return None  # no SQL is sent to it: its access path is the API caller
     # REQ-2100: a code source runs the statement in DuckDB over its functions' rows.
     dialect = i.source_dialects.get(sid) or ""
-    construct = unsupported(i.statement, i.tree, dialect, json_path=i.json_path)
+    construct = unsupported(
+        i.statement,
+        i.tree,
+        dialect,
+        json_path=i.json_path,
+        source_type=i.source_types.get(sid, ""),
+    )
     if construct is None:
         construct = _unwritable_function(i.statement, dialect, i.tree)  # REQ-2168
     if construct is None:

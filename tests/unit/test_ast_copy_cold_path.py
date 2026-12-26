@@ -119,9 +119,13 @@ def test_the_shape_digest_leaves_the_callers_tree_as_it_was():
 
 
 def test_the_shape_digest_is_the_text_digest():
+    """The blanked text, and of what kind each literal is (REQ-1660), in the tree's order."""
     tree = sqlglot.parse_one(_STATEMENT, read="postgres")
-    expected = hashlib.sha256(_blanked_as_written(_STATEMENT).encode()).hexdigest()
-    assert _shape_digest_from_tree(tree) == expected == sql_shape_digest(_STATEMENT)
+    kinds = ["text" if n.is_string else "number" for n in tree.dfs() if isinstance(n, exp.Literal)]
+    assert sorted(kinds) == ["number", "number", "text", "text"]
+    said = "\x00".join([_blanked_as_written(_STATEMENT), *kinds])
+    expected = hashlib.sha256(said.encode()).hexdigest()
+    assert _shape_digest_from_tree(tree) == expected == sql_shape_digest(_STATEMENT, tree)
 
 
 # -- stage 2: the governed relation's builders --------------------------------------------------------

@@ -1,6 +1,9 @@
 {
   "erdModal": {
     "title": "实体关系图",
+    "viewLabel": "图表绘制的内容",
+    "viewTables": "表",
+    "viewEntities": "实体",
     "domains": "域",
     "domainsTooltip": "显示/隐藏域",
     "columnDetailLabel": "列详情",
@@ -28,18 +31,26 @@
     "downloadJpeg": "下载 JPEG",
     "downloadJson": "将图表下载为 JSON（表、列、关系）",
     "hint": "点击域分组以折叠/展开 · 虚线连接已折叠的域",
+    "hintEntities": "每个实体是一个方框，代表包含该实体的表，点击方框上的按钮可展开为这些表 · 仅有轮廓并以虚线相连的表仅引用某个实体 · 点击域分组以折叠/展开",
     "resizeHandle": "调整域框大小（{{corner}}）",
     "focus": "聚焦",
     "addToFocus": "添加到聚焦",
     "focusDomains": "域：{{names}}",
     "focusTables": "表：{{names}}",
+    "focusEntities": "实体：{{names}}",
     "focusMissing": "未找到：{{names}}",
     "showAll": "全部显示",
     "showWithdrawn": "显示已撤回",
     "filterPlaceholder": "按名称、域、源或标签筛选表",
     "overCap": "所选内容包含 {{tables}} 张表，超过图表可绘制的 {{cap}} 张。请选择更少的域，或筛选表。",
+    "overCapEntities": "所选内容包含 {{boxes}} 个实体和表，超过图表可绘制的 {{cap}} 个。请选择更少的域，或进行筛选。",
     "overCapDomains": "选择域",
     "overCapFilter": "筛选表",
-    "cardJoin": "连接"
+    "cardJoin": "连接",
+    "cardState": "状态",
+    "cardNeedsReview": "待审核",
+    "lineChoice_one": "{{count}} 个关系",
+    "lineChoice_other": "{{count}} 个关系",
+    "lineChoiceClose": "关闭关系列表"
   }
 }

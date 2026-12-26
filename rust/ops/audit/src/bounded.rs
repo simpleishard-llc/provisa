@@ -91,6 +91,12 @@ impl<C> Bounded<C> {
         self.lock().phase == Phase::Open
     }
 
+    /// Whether the writer sleeps until records come. Read under the lock it gives up only by
+    /// sleeping, so a record accepted after a true answer finds it asleep.
+    pub fn is_waiting(&self) -> bool {
+        self.lock().wanted.is_some()
+    }
+
     /// Accepts the record, waiting for room no later than `until`; else gives it back.
     pub fn offer(&self, record: Record<C>, haste: Haste, until: Instant) -> Result<(), Box<(Record<C>, Refused)>> {
         let mut waited_from = None;
@@ -422,7 +428,7 @@ mod tests {
             let queue = Arc::clone(&queue);
             thread::spawn(move || queue.drain(100, LONG))
         };
-        while queue.lock().wanted.is_none() {
+        while !queue.is_waiting() {
             thread::yield_now();
         }
         queue.close();
@@ -437,7 +443,7 @@ mod tests {
                 let queue = Arc::clone(&queue);
                 thread::spawn(move || queue.drain(100, LONG))
             };
-            while queue.lock().wanted.is_none() {
+            while !queue.is_waiting() {
                 thread::yield_now();
             }
             drained

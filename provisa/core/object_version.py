@@ -87,8 +87,8 @@ OBJECT_ROWS: dict[str, ObjectRow] = {
     ),
 }
 
-#: What no save of the object sets: storage keys, what Provisa records of its own work on the row,
-#: and the class term, which the glossary settles.
+#: What no save of the object sets: storage keys, what Provisa records of its own work on the row
+#: or of its source (REQ-2320), and the class term, which the glossary settles.
 NOT_EDITED: tuple[str, ...] = (
     "id",
     "created_at",
@@ -96,10 +96,13 @@ NOT_EDITED: tuple[str, ...] = (
     "class_term_derived",
     "source_tags_applied",
     "source_tags",
+    "generated_kind",
     "l1_cluster",
     "l2_cluster",
     "l3_cluster",
     "clusters_computed_at",
+    "listed_type",
+    "listed_by",
 )
 
 

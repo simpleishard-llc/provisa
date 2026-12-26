@@ -388,9 +388,9 @@ _KEY_VALUES = {
 
 
 def _scope(**over: Any) -> discovery.RunScope:
-    """A run as the dialog sends it: by default Semantic with Key value overlap and its
-    settings, which are sent only while it is chosen, and the threshold and samples per column
-    always (REQ-413, amended 2026-11-18), at their defaults."""
+    """A run as the dialog sends it: by default Semantic with Key value overlap and its cutoff,
+    which is sent only while it is chosen, and the threshold, samples per column and how a pair
+    is measured always (REQ-413, amended 2026-11-18 and 2026-12-23), at their defaults."""
     body: dict[str, Any] = {
         "kinds": ["semantics", "key_values"],
         "source_domains": ["sales", "crm"],
@@ -400,8 +400,7 @@ def _scope(**over: Any) -> discovery.RunScope:
     }
     body.update(over)
     if "key_values" not in body["kinds"]:
-        for name in _KEY_VALUES:
-            body.pop(name)
+        body.pop("measure_cutoff")
     return discovery.RunScope.model_validate(body)
 
 
@@ -2083,9 +2082,9 @@ async def test_the_latest_run_a_person_started_is_listed_for_that_person(monkeyp
         "threshold": 0.7,
         "samples_per_column": 5,
         "measure_cutoff": None,
-        "sample_size": None,
-        "contained_at": None,
-        "shared_ceiling": None,
+        "sample_size": 10_000,
+        "contained_at": 0.95,
+        "shared_ceiling": 0.6,
         "either_way": False,
     }
 
@@ -3007,9 +3006,9 @@ def test_key_value_overlap_is_a_run_of_its_own_without_semantic():
     # REQ-413 (amended 2026-12-10): a run where the key match is the only test is asked as such.
     spec = _scope(kinds=["foreign_keys", "key_values"]).spec("steward", None)
     assert spec.kinds == frozenset({"foreign_keys"})
-    assert spec.key_values is not None and spec.key_values.cutoff == _KEY_VALUES["measure_cutoff"]
+    assert spec.key_values.cutoff == _KEY_VALUES["measure_cutoff"]
     alone = _scope(kinds=["key_values"]).spec("steward", None)
-    assert alone.kinds == frozenset() and alone.key_values is not None
+    assert alone.kinds == frozenset() and alone.key_values.chosen
 
 
 def _pairs(listed: list[dict]) -> dict[frozenset, dict]:
@@ -3170,36 +3169,43 @@ async def test_a_key_match_only_run_remembers_its_key_value_settings(monkeypatch
 _ALWAYS = {"threshold": 0.7, "samples_per_column": 5}
 
 
-@pytest.mark.parametrize("left_out", [None, *_KEY_VALUES])
-def test_key_value_overlap_needs_every_one_of_its_settings(left_out):
-    given = {} if left_out is None else {k: v for k, v in _KEY_VALUES.items() if k != left_out}
+#: How a pair is measured, sent for every run (REQ-413, amended 2026-12-23).
+_CHECK = {k: v for k, v in _KEY_VALUES.items() if k != "measure_cutoff"}
+
+
+def test_key_value_overlap_needs_its_cutoff():
     with pytest.raises(ApiError) as missing:
         discovery.RunScope.model_validate(
-            {"kinds": ["semantics", "key_values"], "source_domains": ["sales"], **_ALWAYS, **given}
+            {"kinds": ["semantics", "key_values"], "source_domains": ["sales"], **_ALWAYS, **_CHECK}
         ).spec("steward", None)
     assert missing.value.code == "discovery.key_values_settings_missing"
 
 
-@pytest.mark.parametrize("given", list(_KEY_VALUES))
-def test_only_key_value_overlap_takes_its_settings(given):
+def test_only_key_value_overlap_takes_a_cutoff():
     with pytest.raises(ApiError) as unchosen:
         discovery.RunScope.model_validate(
-            {
-                "kinds": ["semantics"],
-                "source_domains": ["sales"],
-                **_ALWAYS,
-                given: _KEY_VALUES[given],
-            }
+            {"kinds": ["semantics"], "source_domains": ["sales"], **_ALWAYS, **_KEY_VALUES}
         ).spec("steward", None)
     assert unchosen.value.code == "discovery.key_values_settings_unchosen"
 
 
-def test_the_cutoff_and_sample_size_reach_the_run_and_unchosen_none_is_measured():
+@pytest.mark.parametrize("kinds", [["semantics"], ["foreign_keys"], ["semantics", "key_values"]])
+@pytest.mark.parametrize("left_out", list(_CHECK))
+def test_every_run_says_how_its_pairs_are_measured(kinds, left_out):
+    # REQ-413 (amended 2026-12-23): every run measures what would start selected.
+    given = {k: v for k, v in _KEY_VALUES.items() if k != left_out}
+    with pytest.raises(ValidationError, match=left_out):
+        discovery.RunScope.model_validate(
+            {"kinds": kinds, "source_domains": ["sales"], **_ALWAYS, **given}
+        )
+
+
+def test_the_cutoff_and_sample_size_reach_the_run_and_unchosen_there_is_no_cutoff():
     spec = _scope(measure_cutoff=0.35, sample_size=500).spec("steward", None)
     assert spec.kinds == frozenset({"semantics"})
-    assert spec.key_values is not None
     assert (spec.key_values.cutoff, spec.key_values.sample_size) == (0.35, 500)
-    assert _scope(kinds=["semantics"]).spec("steward", None).key_values is None
+    unchosen = _scope(kinds=["semantics"], sample_size=500).spec("steward", None).key_values
+    assert (unchosen.chosen, unchosen.cutoff, unchosen.sample_size) == (False, None, 500)
 
 
 async def test_a_band_pair_whose_key_values_match_is_admitted_and_the_summary_states_the_settings(
@@ -3302,9 +3308,11 @@ async def test_every_setting_is_remembered_for_the_person_and_prefills_their_nex
     }
     assert await discovery.get_settings(_REQUEST) == {**kept, "defaults": defaults}
     assert await discovery.get_settings(other) == {**defaults, "defaults": defaults}
-    # Key value overlap not chosen: remembered as not chosen, its last settings kept.
+    # Key value overlap not chosen: remembered as not chosen, its last cutoff kept. How a pair
+    # is measured is sent with every run, and kept (REQ-413, amended 2026-12-23).
+    measured = {k: v for k, v in set_now.items() if k in _CHECK}
     await discovery.start_run(
-        _REQUEST, _scope(kinds=["semantics"], threshold=0.6, samples_per_column=8)
+        _REQUEST, _scope(kinds=["semantics"], threshold=0.6, samples_per_column=8, **measured)
     )
     assert await discovery.get_settings(_REQUEST) == {
         **kept,

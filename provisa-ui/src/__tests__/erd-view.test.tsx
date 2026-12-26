@@ -127,6 +127,7 @@ function table(id: number, tableName: string, domainId: string): RegisteredTable
     mvConsistency: "shared",
     mvPreprocess: null,
     mvHoldOnFailingChecks: false,
+    mdmMapping: false,
     businessKey: [],
     validTime: null,
     recordedTime: null,
@@ -149,6 +150,7 @@ function table(id: number, tableName: string, domainId: string): RegisteredTable
     live: null,
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
   };
 }
 
@@ -159,6 +161,9 @@ const relationship = (id: string, source: number, target: number) => ({
   sourceTableName: `t${source}`,
   targetTableName: `t${target}`,
   sourceDomainId: "sales",
+  relationKind: "related",
+  relationKindConfirmed: false,
+  needsReview: false,
   sourceColumn: "a",
   targetColumn: "b",
   cardinality: "many-to-one",
@@ -195,6 +200,9 @@ const TABLES = {
     // A domain of orphan tables only: no relationship touches it.
     table(5, "audit_log", "ops"),
     table(6, "scratch", "ops"),
+    // The platform's own sources' tables, which the ERD draws and the Tables list leaves out.
+    { ...table(8, "registered_tables", "meta"), sourceId: "provisa-admin" },
+    { ...table(9, "traces", "ops"), sourceId: "provisa-otel" },
   ],
   loading: false,
   refetch: REFETCH,
@@ -1017,6 +1025,72 @@ describe("Show withdrawn", () => {
           (o) => (o as { includeWithdrawn?: boolean } | undefined)?.includeWithdrawn,
         ),
       ).toBe(false);
+    } finally {
+      AUTH.capabilities = held;
+    }
+  });
+});
+
+// REQ-2187: whatever the diagram offers a click on opens its detail panel.
+describe("a click in the ERD on what its page's list leaves out", () => {
+  const asks = (testId: string) =>
+    within(screen.getByTestId("tables-split-panel")).queryByTestId(testId);
+
+  it.each([
+    [8, "registered_tables"],
+    [9, "traces"],
+  ])("opens the platform's own table %i, read only", async (id, name) => {
+    open("/tables?view=erd");
+    await diagramHolds(`t:${id}`);
+    tap(`t:${id}`);
+    expect(await screen.findByTestId("tables-split-title")).toHaveTextContent(name);
+    expect(asks("table-read-view-preview")).toBeInTheDocument();
+    for (const act of ["edit", "duplicate", "withdraw", "delete", "profile"]) {
+      expect(asks(`table-read-view-${act}`)).toBeNull();
+    }
+    // The list still leaves it out.
+    toggle("tables");
+    await screen.findByTestId("tables-list");
+    expect(screen.queryByText(name)).toBeNull();
+  });
+
+  it("offers a table of a person's own its actions", async () => {
+    open("/tables?view=erd");
+    await diagramHolds("t:1");
+    tap("t:1");
+    await screen.findByTestId("tables-split-title");
+    for (const act of ["edit", "duplicate", "withdraw", "delete", "profile"]) {
+      expect(asks(`table-read-view-${act}`)).toBeInTheDocument();
+    }
+  });
+
+  it("opens a withdrawn relationship, read only and said to be withdrawn", async () => {
+    open("/relationships?view=erd");
+    fireEvent.click(await screen.findByTestId("erd-show-withdrawn"));
+    await diagramHolds("r:orders-staging");
+    tap("r:orders-staging");
+    const panel = await screen.findByTestId("relationships-split-panel");
+    expect(within(panel).getByTestId("relationships-split-title")).toHaveTextContent(
+      "orders-staging",
+    );
+    expect(within(panel).getByTestId("relationship-detail-withdrawn")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("relationship-detail-query-links-unavailable")).toBeNull();
+    expect(within(panel).queryByTestId("relationship-detail-delete")).toBeNull();
+    // Both ends' domains are named, the withdrawn one's too.
+    expect(within(panel).getByTestId("relationship-read-target")).toHaveTextContent("sales");
+  });
+
+  it("opens nothing for a reader the item's page refuses", async () => {
+    const held = AUTH.capabilities;
+    AUTH.capabilities = ["create_relationship"];
+    try {
+      open("/relationships?view=erd");
+      await diagramHolds("t:1");
+      const before = where();
+      tap("t:1");
+      expect(where()).toBe(before);
+      tap("r:orders-customers");
+      await waitFor(() => expect(param("relationship")).toBe("orders-customers"));
     } finally {
       AUTH.capabilities = held;
     }

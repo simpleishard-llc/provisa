@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from sqlalchemy import (
     String,
     bindparam,
+    case,
     delete as _delete,
     func as _sa_func,
     insert as _insert,
@@ -33,6 +34,7 @@ from sqlalchemy import (
 from provisa.core.paging import paging_row
 from provisa.core import domain_policy
 from provisa.core.ir_types import names_null_type, unsized_numeric_column
+from provisa.core.listed_types import ColumnKey, Listed, differs
 from provisa.core.models import Column, Table, named_in_domain
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
 from provisa.core.glossary import table_business_name
@@ -136,6 +138,8 @@ _COLUMN_PROJECTION = [
     table_columns.c.element_type,
     table_columns.c.native_type,
     table_columns.c.native_platform,
+    table_columns.c.listed_type,  # REQ-2320
+    table_columns.c.listed_by,
     table_columns.c.subtype,  # REQ-2171
     table_columns.c.fake,
     table_columns.c.fake_stable,
@@ -276,6 +280,70 @@ async def stored_column_types(
         )
     )
     return {r.column_name: r.data_type for r in result.fetchall()}
+
+
+async def listed_types(  # REQ-2320
+    conn: "Connection", table: "tuple[str, str, str] | None" = None
+) -> "dict[ColumnKey, Listed]":
+    """The type recorded of each column from its source, by (source, schema, table, column): the
+    columns of ``table`` (source, schema, table), or of every table. One with none is left out."""
+    of = select(
+        registered_tables.c.source_id,
+        registered_tables.c.schema_name,
+        registered_tables.c.table_name,
+        table_columns.c.column_name,
+        table_columns.c.listed_type,
+        table_columns.c.listed_by,
+    ).select_from(
+        registered_tables.join(table_columns, table_columns.c.table_id == registered_tables.c.id)
+    )
+    if table is not None:
+        of = of.where(
+            registered_tables.c.source_id == table[0],
+            registered_tables.c.schema_name == table[1],
+            registered_tables.c.table_name == table[2],
+        )
+    rows = (await conn.execute_core(of.where(table_columns.c.listed_type.is_not(None)))).fetchall()
+    return {(r[0], r[1], r[2], r[3]): Listed(r[4], r[5]) for r in rows}
+
+
+async def record_first_listed(  # REQ-2320
+    conn: "Connection", listed: "Mapping[ColumnKey, Listed]"
+) -> None:
+    """Record each column's type at its source where none is recorded yet, never over one that is:
+    another worker's check, or a steward's save, may have recorded it since this one read. Read
+    from the source and not authored, so no change is named for it."""
+    from provisa.core import config_stamp
+
+    by_table: dict[tuple[str, str, str], dict[str, Listed]] = {}
+    for (source_id, schema_name, table_name, column), typed in listed.items():
+        by_table.setdefault((source_id, schema_name, table_name), {})[column] = typed
+    async with conn.transaction():
+        # The model's stamp first, which every writer of the model comes to hold: one part-way
+        # through a save is waited for with no row held that it has still to write.
+        await config_stamp.hold_model(conn)
+        for (source_id, schema_name, table_name), columns in by_table.items():
+            table_id = (
+                select(registered_tables.c.id)
+                .where(
+                    registered_tables.c.source_id == source_id,
+                    registered_tables.c.schema_name == schema_name,
+                    registered_tables.c.table_name == table_name,
+                )
+                .scalar_subquery()
+            )
+            name = table_columns.c.column_name
+            engines = {c: t.by for c, t in columns.items() if t.by is not None}
+            await update_column_values(
+                conn,
+                table_id,
+                sorted(columns),
+                {
+                    "listed_type": case({c: t.type for c, t in columns.items()}, value=name),
+                    "listed_by": case(engines, value=name, else_=None) if engines else None,
+                },
+                unset="listed_type",
+            )
 
 
 async def registered_columns(
@@ -634,6 +702,28 @@ def _declared_key_columns(table: Table, declared: "DeclaredKeys | None") -> set[
     return keys
 
 
+async def _holds_columns(  # REQ-1914, REQ-2248
+    conn: "Connection", table_id: int, rows: list[dict[str, Any]]
+) -> bool:
+    """Whether the columns stored of table ``table_id`` are ``rows``, in their order."""
+    held = [
+        row._mapping
+        for row in (
+            await conn.execute_core(
+                select(table_columns)
+                .where(table_columns.c.table_id == table_id)
+                .order_by(table_columns.c.id)
+            )
+        ).fetchall()
+    ]
+    # A row in service names no retirement: written, it holds none.
+    wanted = [{"retired": False, **row} for row in rows]
+    return len(held) == len(wanted) and all(
+        all(was[name] == value for name, value in row.items())
+        for was, row in zip(held, wanted, strict=True)
+    )
+
+
 async def _upsert(
     conn: "Connection",
     table: Table,
@@ -651,6 +741,15 @@ async def _upsert(
     await _require_not_retired(conn, table)
     await _require_free_sql_address(conn, table, domain_id)
     await _require_label_not_a_domain(conn, table)
+    if table.mdm_mapping:
+        # REQ-2281: a table marked as an MDM mapping has the canonical MDM crosswalk table's
+        # columns, whoever saves it: an admin, an agent or a configuration.
+        from provisa.entities.crosswalk_store import check_mapping
+
+        check_mapping(
+            f"{domain_id}.{table.alias or table.table_name}",
+            [(c.name, c.alias, c.native_filter_type is not None) for c in table.columns],
+        )
     from provisa.core.repositories.region import require_table_region
 
     await require_table_region(  # REQ-1921: a table names one of its org's regions, or none
@@ -681,6 +780,8 @@ async def _upsert(
                 table_columns.c.element_type,
                 table_columns.c.native_type,
                 table_columns.c.native_platform,
+                table_columns.c.listed_type,
+                table_columns.c.listed_by,
                 table_columns.c.subtype,
                 table_columns.c.retired,
                 table_columns.c.alias,
@@ -818,6 +919,7 @@ async def _upsert(
         "read_wait": table.read_wait,  # REQ-2224
         # REQ-1919: every setting a configuration can give a table is the store's to hold.
         "approval_hook": table.approval_hook,
+        "mdm_mapping": table.mdm_mapping,  # REQ-2281
         "hot": table.hot,
         "promotions": list(table.promotions),
         "query_template": table.query_template,
@@ -888,6 +990,7 @@ async def _upsert(
         "landing_filter",  # REQ-2062
         "read_wait",  # REQ-2224
         "approval_hook",  # REQ-1919
+        "mdm_mapping",  # REQ-2281
         "hot",
         "promotions",
         "query_template",
@@ -934,6 +1037,20 @@ async def _upsert(
         for r in _existing_rows
         if r.native_type
     }
+    # REQ-2320: the source's own type of each column persists with the column, whatever type the
+    # model gives it: only a registration that states one (a save that asked the source, a
+    # configuration that carries it) replaces it. The attributes above are of the type they were
+    # recorded with, so they are not kept over another.
+    _listed_types = {
+        r.column_name: Listed(r.listed_type, r.listed_by) for r in _existing_rows if r.listed_type
+    }
+    for col in table.columns:
+        _was_listed = _listed_types.get(col.name)
+        if col.listed_type is None:
+            continue
+        _listed_types[col.name] = Listed(col.listed_type, col.listed_by)
+        if _was_listed is not None and differs(_was_listed, _listed_types[col.name]):
+            _existing_nested.pop(col.name, None)
     # REQ-1919: a column's foreign- and alternate-key marks are derived from the relationships
     # that are keyed on it (relationship.upsert), not declared with the table. A re-registration
     # of the table — an apply of a configuration that does not restate its relationships, or an
@@ -1011,10 +1128,12 @@ async def _upsert(
         }
         for r in (
             await conn.execute_core(
-                select(table_columns).where(
+                select(table_columns)
+                .where(
                     table_columns.c.table_id == table_id,
                     table_columns.c.column_name.in_(sorted(_retired_columns | set(_dropped))),
                 )
+                .order_by(table_columns.c.id)
             )
         ).fetchall()
     ]
@@ -1082,14 +1201,13 @@ async def _upsert(
     await refuse_unreachable_masks(conn, _stored_masks)  # REQ-2059
     for _name, _masks in _stored_masks.items():  # REQ-2131
         refuse_non_text_constant(_name, _masks, _stored[_name][0])
-    # Replace columns: delete existing, insert new
-    await conn.execute_core(_delete(table_columns).where(table_columns.c.table_id == table_id))
     # REQ-2141 (FIRST REGISTRATION TAGS): each column as this registration writes it, for the tags
     # a first registration applies. A single-column unique constraint's column is a key (REQ-1093).
     _unique = {
         u.columns[0] for u in getattr(table, "unique_constraints", []) if len(u.columns) == 1
     }
     _registered: list[RegisteredColumn] = []
+    _rows: list[dict[str, Any]] = []
     for col in table.columns:
         object_fields_raw = getattr(col, "object_fields", [])
         object_fields = [
@@ -1120,8 +1238,8 @@ async def _upsert(
                     key=_is_pk or _is_fk or _config_fk or _is_ak or col.name in _unique,
                 )
             )
-        await conn.execute_core(
-            table_columns.insert().values(
+        _rows.append(
+            dict(
                 table_id=table_id,
                 domain_id=domain_id,
                 column_name=col.name,
@@ -1152,6 +1270,8 @@ async def _upsert(
                 gql_is_list=getattr(col, "gql_is_list", False),
                 epoch_unit=getattr(col, "epoch_unit", None),
                 **_nested_attributes(col, _data_type, _existing_nested.get(col.name)),
+                listed_type=_own.type if (_own := _listed_types.get(col.name)) else None,
+                listed_by=_own.by if _own else None,
                 subtype=_subtype,  # REQ-2171
                 fake=getattr(col, "fake", None),  # REQ-1494
                 fake_stable=getattr(col, "fake_stable", False),
@@ -1168,8 +1288,13 @@ async def _upsert(
                 encrypted=getattr(col, "encrypted", False),  # REQ-1919
             )
         )
-    for _row in _kept_retired:
-        await conn.execute_core(table_columns.insert().values(**_row))
+    # Those in service, then those kept retired. Rows that already are what is stored are left as
+    # they are, so a save that changes no column advances no stamp and has no worker build again.
+    _rows += _kept_retired
+    if not await _holds_columns(conn, table_id, _rows):
+        await conn.execute_core(_delete(table_columns).where(table_columns.c.table_id == table_id))
+        for _row in _rows:
+            await conn.execute_core(table_columns.insert().values(**_row))
     # REQ-2074: the table's write grants are written with it, as its columns are.
     from provisa.core.repositories import write_grant as write_grant_repo
 
@@ -1244,6 +1369,7 @@ async def _upsert(
 KEPT_ON_FORM_EDIT: tuple[str, ...] = (
     "approval_hook",  # REQ-204: kept unless the form carries it (TableInput.approval_hook)
     "hot",
+    "mdm_mapping",  # REQ-2281: kept unless the form carries it (TableInput.mdm_mapping)
     "log",  # REQ-2451: kept unless the form carries it (TableInput.log)
     "promotions",
     "relay_pagination",
@@ -1414,6 +1540,9 @@ async def require_read_version(
     transaction, and refuse (:class:`provisa.core.object_version.StaleVersion`) when it changed
     after version ``read_at``, or is no longer registered. An update that sends no write grants
     leaves them as stored, so a change to them alone does not refuse it."""
+    from provisa.core import config_stamp
+
+    await config_stamp.hold_model(conn)
     row = (
         await conn.execute_core(
             select(registered_tables.c.id)
@@ -1733,7 +1862,9 @@ async def set_clusters(  # REQ-1919, REQ-2308
     conn: "Connection", clusters: dict[int, tuple[Any, Any, Any]]
 ) -> None:
     """Store each table's computed clusters (``table_id -> (l1, l2, l3)``) and when they were
-    computed: derived at boot, not authored, so no change is named for them."""
+    computed: derived at boot, not authored, so no change is named for them. One statement a
+    table: outside a transaction no lock is held from one to the next, so a deployment of many
+    tables holds up no other writer of the model for the whole pass."""
     for table_id, (l1, l2, l3) in clusters.items():
         await conn.execute_core(
             update(registered_tables)
@@ -1763,6 +1894,30 @@ async def record_granted_roles(  # REQ-2281
         update(registered_tables)
         .where(registered_tables.c.id == table_id)
         .values(granted_roles=sorted(role_ids))
+    )
+
+
+async def record_generated_kind(  # REQ-1443
+    conn: "Connection", table_id: int, kind: str
+) -> None:
+    """Record that Provisa generated view ``table_id``, as ``kind`` (``core.derived_tags``): written
+    by its generator, not authored, so no change is named for it, and no save of the table sets or
+    clears it. The save passes the consequences gate (REQ-1969) as every save of a table does; it
+    neither deletes the view nor drops a column."""
+    from provisa.core.derived_tags import GENERATED_KINDS
+
+    if kind not in GENERATED_KINDS:
+        raise ValueError(f"view {table_id}: {kind!r} is no kind of view Provisa generates")
+    assessment = await assess(conn, Change(ObjectRef("table", table_id)))
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"view {table_id}: the consequences gate did not pass recording what generated it "
+            f"({assessment.verdict.value})"
+        )
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == table_id)
+        .values(generated_kind=kind)
     )
 
 
@@ -1834,17 +1989,19 @@ async def update_column_values(  # REQ-1919, REQ-2308
     table_id: "int | ColumnElement[int]",
     column_names: "str | list[str]",
     values: dict[str, Any],
+    *,
+    unset: str | None = None,
 ) -> int:
     """Set ``values`` on the column(s) ``column_names`` of table ``table_id`` (its id, or a scalar
     subquery that selects it by its address): a description, a key or not-null mark, nested
-    fields, a judgment's restamped reasons. Returns the row count changed, 0 when none of them is
-    registered."""
+    fields, a judgment's restamped reasons, the types its source gives them. With ``unset``, only
+    on those of them that hold nothing in that field yet. Returns the row count changed, 0 when
+    none of them is registered."""
     names = [column_names] if isinstance(column_names, str) else list(column_names)
-    result = await conn.execute_core(
-        update(table_columns)
-        .where(table_columns.c.table_id == table_id, table_columns.c.column_name.in_(names))
-        .values(**values)
-    )
+    written = [table_columns.c.table_id == table_id, table_columns.c.column_name.in_(names)]
+    if unset is not None:
+        written.append(table_columns.c[unset].is_(None))
+    result = await conn.execute_core(update(table_columns).where(*written).values(**values))
     return int(result.rowcount or 0)
 
 

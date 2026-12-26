@@ -82,11 +82,6 @@ impl<'py> Cells<'py> {
         })
     }
 
-    /// The Decimal psycopg loads from a numeric's text (pgraw: NaN and the infinities).
-    pub fn decimal_of(&self, _py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyAny>> {
-        self.decimal.call1((text,))
-    }
-
     /// A row result's batch, each row a sequence of `width` cells, as its columns' cells.
     pub fn columns(&self, rows: &Bound<'py, PyAny>, width: usize, kinds: &[Option<String>]) -> PyResult<Vec<Vec<P<'static>>>> {
         let mut columns: Vec<Vec<P<'static>>> = (0..width).map(|_| Vec::new()).collect();

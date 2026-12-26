@@ -30,7 +30,7 @@ marked ``CORRECTED (n)`` with the defect's number in rust/encoders/json/RESULTS.
 - (9) OData's Edm.Date, Edm.TimeOfDay and Edm.Boolean are typed: a value that is none raises, and
   an infinite date or timestamp is ``"infinity"`` / ``"-infinity"``;
 - (10) a float's NaN and infinities, at any depth, are the strings PostgreSQL's float8out writes of
-  them (``"NaN"``, ``"Infinity"``, ``"-Infinity"``), not null (REQ-2396);
+  them (``"NaN"``, ``"Infinity"``, ``"-Infinity"``), not null (REQ-1908, REQ-2171);
 - (11) a finite float, at any depth, is its standard JSON number (REQ-2171, REQ-1908, amended
   2026-12-11): the shortest digits that read back as the same number at its width, a real (Arrow
   float32 or float16, OData's Edm.Single) at float32's, laid out as JSON.stringify lays them out,

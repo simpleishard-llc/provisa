@@ -14,11 +14,16 @@ it is, typed by registered column metadata, never by the value."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from provisa.core.ir_types import to_ir
 from provisa.core.numeric_type import DecimalText
+
+if TYPE_CHECKING:
+    from provisa.gql.assembler import NumberTexts
 
 
 async def money_columns(result: Any, result_shape: Any) -> list[bool]:  # REQ-2171
@@ -67,6 +72,52 @@ async def decimal_arrays(result: Any, result_shape: Any) -> list[bool]:  # REQ-2
         and of.split("(", 1)[0].split("[", 1)[0] == "numeric"
         for name in result.column_names
     ]
+
+
+#: The registered types whose values are numbers that may be NaN or an infinity.
+_NON_FINITE_TYPES = frozenset({"numeric", "float", "double"})
+
+
+def _may_be_non_finite(data_type: str | None) -> bool:
+    """Whether a column registered as ``data_type``, or as an array of it, may hold one. None: a
+    column of no registered table (a session's own)."""
+    if data_type is None:
+        return False
+    return to_ir(data_type.split("[", 1)[0]) in _NON_FINITE_TYPES
+
+
+async def number_texts(
+    result: Any,
+    result_shape: Any,
+    label_map: Any,
+    column_types: Mapping[tuple[int, str], str],
+) -> NumberTexts:  # REQ-778
+    """Where a text of ``result``'s answer is a number, by the registered types
+    (``CompilationContext.column_types``)."""
+    from provisa.gql.assembler import NumberTexts
+
+    flags = await decimal_arrays(result, result_shape)
+    edges: dict[str, frozenset[str]] = {}
+    for rms in (
+        *label_map.relationships.values(),
+        *(r for rs in label_map.aliases.values() for r in rs),
+    ):
+        if rms.via is not None:
+            edges[rms.via.table_name] = edges.get(rms.via.table_name, frozenset()) | {
+                prop for prop, kind in rms.via.attribute_types if _may_be_non_finite(kind)
+            }
+    return NumberTexts(
+        columns=frozenset(n for n, held in zip(result.column_names, flags, strict=True) if held),
+        nodes={
+            nm.label: frozenset(
+                prop
+                for prop, phys in nm.physical_properties.items()
+                if _may_be_non_finite(column_types.get((nm.table_id, phys.lower())))
+            )
+            for nm in label_map.nodes.values()
+        },
+        edges=edges,
+    )
 
 
 def decimal_elements(value: Any) -> Any:  # REQ-2171
@@ -119,7 +170,8 @@ def number_graph_values(
     from provisa.gql.assembler import Edge, Node, Path
 
     if isinstance(value, Node):
-        if not value.properties:  # an end stub of an edge's id: no registered label to read
+        # An end stub of an edge's id, or a virtual node (REQ-2168): no registered label to read.
+        if not value.properties or value.virtual:
             return value
         for prop in numbered[value.label].intersection(value.properties):
             value.properties[prop] = number_value(value.properties[prop])

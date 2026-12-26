@@ -15,7 +15,7 @@ import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "../../test-utils/render";
 import { getStored, setStored } from "../../lib/browserStorage";
-import { useRememberedChoice } from "../useRememberedChoice";
+import { useRememberedChoice, useRememberedChoices } from "../useRememberedChoice";
 
 const CHOICES = ["pending", "resolved"] as const;
 const useTab = () => useRememberedChoice("filter.requests.tab", CHOICES, "pending");
@@ -52,5 +52,46 @@ describe("a remembered choice", () => {
     expect(view.result.current[0]).toBe("pending");
     act(() => view.result.current[1]("resolved"));
     expect(view.result.current[0]).toBe("resolved");
+  });
+});
+
+describe("remembered choices, a list", () => {
+  const OFFERED = ["region", "month"];
+  const useList = ({ id, offered }: { id: string; offered: readonly string[] }) =>
+    useRememberedChoices(`filter.test.${id}`, offered);
+  const shown = (id: string, offered: readonly string[] = OFFERED) =>
+    renderHook(useList, { initialProps: { id, offered } });
+
+  it("are none with nothing saved, and restored after a remount", () => {
+    const first = shown("a");
+    expect(first.result.current[0]).toEqual([]);
+    act(() => first.result.current[1](["month", "region"]));
+    first.unmount();
+    expect(shown("a").result.current[0]).toEqual(["month", "region"]);
+  });
+
+  it("are each key's own when the key changes in place", () => {
+    const view = shown("a");
+    act(() => view.result.current[1](["region"]));
+    view.rerender({ id: "b", offered: OFFERED });
+    expect(view.result.current[0]).toEqual([]);
+    act(() => view.result.current[1](["month"]));
+    view.rerender({ id: "a", offered: OFFERED });
+    expect(view.result.current[0]).toEqual(["region"]);
+  });
+
+  it("leave out one not offered, and put it back when it is offered again", () => {
+    const view = shown("a");
+    act(() => view.result.current[1](["region", "month"]));
+    view.unmount();
+    const narrowed = shown("a", ["month"]);
+    expect(narrowed.result.current[0]).toEqual(["month"]);
+    narrowed.rerender({ id: "a", offered: OFFERED });
+    expect(narrowed.result.current[0]).toEqual(["region", "month"]);
+  });
+
+  it("are none where what is saved is no list", () => {
+    setStored("filter.test.a", "null");
+    expect(shown("a").result.current[0]).toEqual([]);
   });
 });

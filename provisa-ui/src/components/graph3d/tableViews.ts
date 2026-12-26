@@ -41,7 +41,7 @@ export function viewOf(
   };
 }
 
-/** A column as PASSES_THROUGH reads it: null on a column of a table that is no view. */
+/** A column as PASSES_THROUGH reads it: false on a column of a table that is no view. */
 export interface PassesThrough {
   passesThrough?: boolean | null;
 }

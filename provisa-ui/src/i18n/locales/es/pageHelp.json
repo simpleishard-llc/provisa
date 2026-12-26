@@ -15,7 +15,7 @@
       "roles": "Defina roles: sus derechos, sus dominios y las columnas restringidas a ellos.",
       "rls": "Escriba reglas de seguridad de nivel de fila que limitan qué filas de una tabla puede leer un rol.",
       "schema": "Explore el modelo que ve su rol, como SDL de GraphQL o como un diagrama de tablas y relaciones.",
-      "nl": "Haga una pregunta en lenguaje natural y recíbala como una consulta sobre sus tablas, lista para ejecutar.",
+      "nl": "Haga una pregunta en lenguaje natural y obtenga primero la respuesta, como gráfico o tabla, con la consulta correspondiente en cada lenguaje.",
       "graphql": "Escriba y ejecute consultas GraphQL sobre el modelo tal como lo ve su rol.",
       "cypher": "Consulte el modelo como un grafo de propiedades en Cypher y explore el resultado como nodos y aristas.",
       "sparql": "Consulte el modelo como RDF en SPARQL y explore el resultado como un grafo.",
@@ -65,7 +65,9 @@
       "import": "Importe una configuración de Hasura v2 o Hasura DDN en el modelo.",
       "tags": "Defina las etiquetas que indican qué es un objeto, qué lo rige y en qué punto de su flujo de trabajo y su ciclo de vida se encuentra.",
       "contextEntities": "Vea las entidades construidas a partir de columnas etiquetadas y cree una a partir de un término del glosario.",
-      "contextSearch": "Haga una sola pregunta a todos los textos que puede leer, en tablas y documentos a la vez."
+      "contextSearch": "Haga una sola pregunta a todos los textos que puede leer, en tablas y documentos a la vez.",
+      "agents": "Abra un agente que pueda usar, o copie su dirección para un cliente MCP.",
+      "agent": "Pregunte a un agente que conoce sus propios dominios, comandos e instrucciones."
     }
   }
 }

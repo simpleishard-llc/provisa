@@ -35,6 +35,8 @@ _SOURCE = _ROOT / "provisa"
 _ADMIN = _SOURCE / "api" / "admin"
 _LOCALES = _ROOT / "provisa-ui" / "src" / "i18n" / "locales"
 _OWED = Path(__file__).with_name("admin_refusal_texts_owed.txt")
+#: The gates a router hands the code they refuse with: ``require_person(request, code, message)``.
+_REFUSING_GATES = {"require_person"}
 _CODE = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 
 
@@ -147,7 +149,7 @@ def _refusal_codes() -> set[str]:
             if isinstance(success, ast.Constant) and success.value is True:
                 continue
             called = _name(node.func)
-            if called in refusals or (admin and called in api_errors):
+            if called in refusals or (admin and called in api_errors | _REFUSING_GATES):
                 for value in node.args[:2]:
                     codes.update(_codes(value))
                 codes.update(_codes(keywords.get("code")))
@@ -187,6 +189,7 @@ def test_the_codes_are_found() -> None:
     codes = _refusal_codes()
     assert "schema.numeric_size_invalid" in codes  # a mutation's own refusal
     assert "ai_models.vendor_list_failed" in codes  # an ApiError raised in a router
+    assert "channel.sign_in_required" in codes  # the code a router hands its gate
     assert "entity.bad_kind" in codes  # a refusal raised below and answered by its code
     assert "schema.tag_saved" not in codes  # a success
 

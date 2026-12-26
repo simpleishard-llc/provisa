@@ -9,7 +9,6 @@
 // permission from the copyright holder.
 
 import type { NavigateFunction } from "react-router-dom";
-import { awaitRun } from "../dataScience/runReports";
 import { readBack } from "./readBack";
 import { readScreen } from "./screenState";
 import { personIsAsked } from "../components/modal/confirmation";
@@ -23,15 +22,6 @@ const UI_ELEMENT_WAIT_MS = 10_000;
 /** How long a page may take to show what navigate handed it. A docs frame's first load and a
  * query on a loaded demo answer in seconds, and the OpenAPI page gives each a minute. */
 const READ_BACK_WAIT_MS = 60_000;
-
-/** REQ-2071: Explore's Python and Notebook tabs, whose runs report back to the model. */
-const RUN_ROUTES: Record<string, string> = {
-  "/python": "Ran the code in the Python tab.",
-  "/notebook": "Ran the cells in the Notebook tab.",
-};
-/** How long a Python run Polly asked for may take before the tool answers without it. */
-const PYTHON_RUN_TIMEOUT_MS = 180_000;
-let pollyRuns = 0;
 
 /**
  * Client-executed MCP chat tools (REQ-1795) — the browser-only half of the tool set
@@ -155,6 +145,8 @@ async function adminRequest(
   }
 }
 
+const isImprovementPath = (path: string) => path === "/admin/improvement-requests";
+
 /** A change admin_request sends, once the user confirmed it and chose any file it uploads. */
 async function prepareChange(
   method: string,
@@ -177,7 +169,8 @@ async function prepareChange(
         )
       : [];
   const ok = await ctx.confirm({
-    title: "Make this change?",
+    // REQ-2467: a request to the data stewards changes nothing; the person sends it.
+    title: isImprovementPath(path) ? "Send this request?" : "Make this change?",
     message: summary,
     detail: [`${method} ${path}`, body ? JSON.stringify(body, null, 2) : "", ...files]
       .filter(Boolean)
@@ -243,22 +236,6 @@ export async function executeClientTool(
       input.state && typeof input.state === "object"
         ? (input.state as Record<string, unknown>)
         : undefined;
-    // REQ-2071: Python the model hands the Data Science area to run comes back as the run's
-    // output, so the model can read what its code printed, returned or raised.
-    const handed = typeof state?.code === "string" || Array.isArray(state?.cells);
-    if (route in RUN_ROUTES && state?.autoRun === true && handed) {
-      const runId = `polly-${++pollyRuns}`;
-      const report = awaitRun(runId, PYTHON_RUN_TIMEOUT_MS);
-      ctx.navigate(route, { state: { ...state, runId } });
-      const { stdout, value, error } = await report;
-      const parts = [
-        RUN_ROUTES[route],
-        stdout && `Printed:\n${stdout}`,
-        value && `Value:\n${value}`,
-        error && `Error:\n${error}`,
-      ].filter(Boolean);
-      return { success: error === null, message: parts.join("\n\n") };
-    }
     // REQ-2115: steps on the screen the route opens, each shown as it is taken.
     const actions = input.actions === undefined ? [] : parseUiActions(input.actions);
     if (typeof actions === "string") return { success: false, message: `navigate: ${actions}` };

@@ -81,6 +81,7 @@ const detailOf = (id: number) => ({
   ],
   edges_in: [],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   experts: [],
   tags: [],
@@ -222,13 +223,9 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("glossary-item-90")).toBeInViewport();
     expect(Math.abs((await scroller(page).evaluate((e) => e.scrollTop)) - left)).toBeLessThan(80);
 
-    // The link to the stewardship summary, the page's other views, and Suggest.
-    await expect(await command(page, "glossary-health-link")).toHaveAttribute(
-      "href",
-      "/context/health",
-    );
-    await page.keyboard.press("Escape");
+    // The page's other views and Suggest; Context Health is in the left menu, not here.
     await (await command(page, "glossary-generate-menu")).click();
+    await expect(page.getByTestId("glossary-health-link")).toHaveCount(0);
     await expect(page.getByTestId("glossary-find-terms-btn")).toBeVisible();
     await page.keyboard.press("Escape");
     await (await command(page, "glossary-imports-btn")).click();

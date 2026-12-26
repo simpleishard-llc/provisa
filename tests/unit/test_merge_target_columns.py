@@ -24,6 +24,8 @@ from typing import Any
 
 import duckdb
 import pytest
+import sqlglot
+from sqlglot import exp
 
 from provisa.compiler.rls import RuleMap, read_rule
 from provisa.compiler.stage2 import GovernanceContext
@@ -294,14 +296,39 @@ def test_on_reads_a_masked_column_as_its_mask(engine):
     assert _after(engine, sql.format("sX"), _gov(mask=_DIGITS)) == changed
 
 
-def test_a_by_source_merge_reads_the_targets_table_name_as_the_target():
-    """Carried in one statement, its ON reads the target under that name too."""
-    sql = (
-        "MERGE INTO sales.customer AS t USING (SELECT 2 AS id, 'q' AS ssn) AS customer "
-        "ON t.id = customer.id AND customer.ssn = 'x2' WHEN NOT MATCHED BY SOURCE THEN DELETE"
+@pytest.mark.parametrize("carried", [False, True], ids=["as written", "carried in one statement"])
+def test_a_by_source_merge_reads_a_source_by_its_name(pg, carried):
+    """A source that goes by the aliased target's table name is what that name reads, on DuckDB,
+    which has the clause, and carried to PostgreSQL 16, which has not."""
+    from provisa.pgwire._pipeline import _carry_by_source
+
+    def left(ssn: str) -> list[int]:
+        sql = (
+            "MERGE INTO sales.customer AS t USING (SELECT 2 AS id, 'q' AS ssn) AS customer "
+            f"ON t.id = customer.id AND customer.ssn = '{ssn}' "
+            "WHEN NOT MATCHED BY SOURCE THEN DELETE"
+        )
+        governed = apply_governance(sql, _gov(dialect="postgres" if carried else "duckdb"))
+        if carried:
+            statement = _carry_by_source(sqlglot.parse_one(governed, read="postgres"))
+            governed = statement.sql(dialect="postgres")
+        done = (pg if carried else _Duck()).written(governed, _TABLES)
+        return [r[0] for r in done.after["sales.customer"]]
+
+    # A table of the same name in another schema is not the target either.
+    merge = (
+        "MERGE INTO sales.customer AS t USING hr.customer ON t.id = hr.customer.id AND "
+        "hr.customer.region = 'e' WHEN NOT MATCHED BY SOURCE THEN DELETE"
     )
-    with pytest.raises(PermissionError, match="V003"):
-        apply_governance(sql, _gov())
+    statement = sqlglot.parse_one(merge, read="postgres")
+    on = _carry_by_source(statement).args["using"].find(exp.Join).args["on"]
+    assert {c.sql() for c in on.find_all(exp.Column) if c.args.get("db")} == {
+        "hr.customer.id",
+        "hr.customer.region",
+    }
+
+    assert left("q") == [2]
+    assert left("x2") == []  # the target's own value, which that name does not read
 
 
 def test_a_merge_states_its_join_in_on():
@@ -347,20 +374,30 @@ def test_a_field_of_a_column_is_read_as_the_column(target, merge, source):
         apply_governance(head + merge.format(target), _gov())
 
 
-def test_a_masked_column_is_read_masked_by_whichever_name_reads_it():
-    gov = _gov(hidden=False)
+@pytest.mark.parametrize("name", ["photo_urls", '"photo_urls"', '"photoUrls"'])
+def test_a_masked_column_is_read_masked_by_whichever_name_reads_it(name):
+    gov = _gov(hidden=False, dialect="duckdb")
     gov.all_columns[1].append(("photoUrls", "varchar"))
     gov.masking_rules[(1, "photoUrls")] = (_MASKED, "varchar")
     for operation in ("insert", "update"):
         gov.write_grants[1][operation]["columns"].append("photoUrls")
-    for name in ("photo_urls", "photourls", '"photo_urls"'):
-        for sql in (
-            f"{_ON}AND t.{name} = 'p' WHEN MATCHED {_SETS}",
-            f"{_ON}WHEN MATCHED {_SETS} RETURNING t.{name}",
-            f"{_ON}WHEN MATCHED {_SETS} RETURNING {name}",
-        ):
-            with pytest.raises(PermissionError, match="V003"):
-                apply_governance(sql, gov)
+    rows = [{**r, "photoUrls": "p"} for r in _TABLES["sales.customer"]]
+    tables = {**_TABLES, "sales.customer": rows}
+    unchanged = [(r["id"], r["region"]) for r in rows]
+
+    def regions(value: str) -> list[tuple]:
+        sql = f"{_ON}AND t.{name} = '{value}' WHEN MATCHED {_SETS}"
+        after = _Duck().written(apply_governance(sql, gov), tables).after["sales.customer"]
+        return [(r[0], r[3]) for r in after]
+
+    assert regions("p") == unchanged
+    assert regions("M") != unchanged
+    for read in (f"t.{name}", name):
+        sql = f"{_ON}WHEN MATCHED {_SETS} RETURNING {read}"
+        returned = _Duck().written(apply_governance(sql, gov), tables).returned
+        assert set(returned) == {("M",)}
+    with pytest.raises(PermissionError, match="V003"):
+        apply_governance(f"{_ON}WHEN MATCHED {_SETS} RETURNING t.photourls", gov)  # no such name
 
 
 def test_a_row_rule_of_the_target_refuses_the_merge():

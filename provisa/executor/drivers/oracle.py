@@ -137,6 +137,7 @@ class OracleDriver(DirectDriver):  # REQ-052, REQ-229, REQ-550
     #: REQ-913: python-oracledb binds a list positionally, one value per placeholder occurrence
     #: (a repeated parameter is two positions): ``:k`` for the k-th.
     bind_style = NUMERIC
+    runs_kept_reads = True  # REQ-2404
 
     def __init__(self) -> None:
         self._pool: BlockingPool[Any] | None = None

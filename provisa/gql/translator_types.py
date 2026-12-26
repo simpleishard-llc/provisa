@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import difflib
 from enum import Enum
-from typing import Any
+from typing import Any, TypedDict
 
 
 class GraphVarKind(str, Enum):
@@ -24,6 +24,9 @@ class GraphVarKind(str, Enum):
     EDGE = "EDGE"
     PATH = "PATH"
     PASSTHROUGH = "PASSTHROUGH"  # pre-built JSON from rel/node union subquery
+    # A column of a UNION that is a path in one part and another kind in another: what each value
+    # is, its JSON says.
+    ELEMENT = "ELEMENT"
     MAP = "MAP"  # a map property: a declared object column, returned as a map (REQ-1991)
     # REQ-345: a map literal -- bare, in a list, collected, or a COLLECT { } subquery's rows. Built
     # with each value JSON-encoded (so a map of several types is one engine type); the answer
@@ -53,6 +56,11 @@ class GraphVarKind(str, Enum):
 CUT_COLUMN = "__cut"
 
 
+#: Meta key on a UNION part's query: the kinds of its own graph variables. One column may be a node
+#: in one part and a relationship in another, each built as what it is there (graph_rewriter).
+PART_KINDS = "provisa_part_kinds"
+
+
 class PathDepthExceeded(RuntimeError):
     """REQ-348: a Cypher variable-length walk reached the maximum depth (graph.depth_limit) and
     could still go on. The statement fails by name rather than answer with the walk cut short."""
@@ -70,9 +78,45 @@ class PathDepthExceeded(RuntimeError):
 # in its place before the statement is governed.
 CALL_MARKER = "__provisa_command_call"
 
+#: REQ-2448: a call given nodes the statement matched has a fourth argument, where each stands in
+#: its argument values, and its rows a column of this name and the node's place among them: the
+#: graph identity of the node they are for, which the statement joins them by.
+CALL_NODE = "__call_node"
+
+
+class GivenNode(TypedDict):
+    """A node the statement matched, as a call's argument: where it stands in the argument values
+    (the keys and positions that lead to it), and whether it is a list of nodes, whose column is
+    then their JSON."""
+
+    at: list[Any]
+    listed: bool
+
+
 #: REQ-2448: the function answering the node an integer id is. The Cypher surface puts the nodes,
 #: read as the role, in its place before the statement is governed.
 AS_NODE = "gds.util.asNode"
+#: Its list form: the nodes a list of ids is, those that are nodes, in the list's order.
+AS_NODES = "gds.util.asNodes"
+#: The same with null in the place of an id that is no node: what ``[i IN ids |
+#: gds.util.asNode(i).name]`` reads its items from. No function of Cypher's.
+AS_NODE_ITEMS = "provisa.asNodeItems"
+
+#: ``id(n)`` in a translated statement (REQ-394): the number of the node whose graph identity
+#: (``Label|key``) is its argument. The numbers are the control plane's (``node_ids``), so it is
+#: put in place before the statement is governed (``graph_analytics.node_numbers``).
+NODE_NUMBER = "__provisa_node_number"
+
+#: A node's graph identity as text, which the statements the graph session's own writes make find
+#: a node again by (``ephemeral.then``). No function of Cypher's.
+NODE_IDENTITY = "provisa.nodeIdentity"
+
+#: The key column of a node read by one label, which those statements join a session's own node by:
+#: its id in the session. No function of Cypher's.
+NODE_KEY = "provisa.nodeKey"
+
+#: The functions that name a node by its id, lowercased.
+NODE_ID_FUNCTIONS = frozenset({"id", "elementid", NODE_IDENTITY.lower(), NODE_KEY.lower()})
 
 
 class CypherTranslateError(Exception):

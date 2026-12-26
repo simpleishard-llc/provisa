@@ -229,6 +229,7 @@ _VIEW_KEYS = {
     "columns": "columns",
     "preprocess": "mv_preprocess",
     "hold_on_failing_checks": "mv_hold_on_failing_checks",  # REQ-2133
+    "mdm_mapping": "mdm_mapping",  # REQ-2281: an external MDM's crosswalk, translated by a view
     # REQ-2009: a view offers the GraphQL Aggregate and GroupBy root fields as a table does.
     "enable_aggregates": "enable_aggregates",
     "enable_group_by": "enable_group_by",
@@ -2055,8 +2056,10 @@ async def _load_after_tables(  # REQ-1919
 
     # 6.6 The other tag assignments: relationships must exist first so assignment FKs resolve.
     for ta in config.tag_assignments:
-        if ta.object_type in ("column", "term", "rls_rule"):
-            continue  # REQ-2145: placed once the glossary has settled; REQ-2208: once rules are
+        if ta.object_type in ("column", "term", "rls_rule", "agent"):
+            # REQ-2145: placed once the glossary has settled; REQ-2208: once rules are; REQ-2465:
+            # once agents are.
+            continue
         await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
 
     # 7. RLS rules (tables + roles must exist first)
@@ -2097,6 +2100,15 @@ async def _load_after_tables(  # REQ-1919
         await function_repo.upsert_webhook(conn, wh)
         await cr_repo.ensure_executed(conn, "webhook", wh.name, "config")
 
+    # 9.5 Agents (REQ-2465), once the domains, roles and commands they name exist, and their tags.
+    from provisa.core.repositories import agent as agent_repo
+
+    for agent in config.agents:
+        await agent_repo.upsert(conn, agent)
+    for ta in config.tag_assignments:
+        if ta.object_type == "agent":
+            await tag_repo.assign(conn, ta)
+
     # 9a. Row rules and write grants (REQ-1676), judged once all they may name is registered.
     await _check_row_predicates(conn, config)
 
@@ -2133,7 +2145,7 @@ async def _load_after_tables(  # REQ-1919
                     f"glossary term {gt.name!r} has an edge to {edge.to!r}, "
                     "which does not exist in this config or the catalog"
                 )
-            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type, edge.alias)
+            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type)
 
     # 10.6 Class terms (REQ-2141): resolved by name, like the edges above, once every term the
     # config declares or derives exists and every table has its columns (a class needs a key).
@@ -2381,6 +2393,11 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     Returns the source ids whose change feed could not be reached (REQ-1861).
     """
     _refuse_placed_outside_one_domain(config)
+    # REQ-2438: a metric the configuration declares or breaks refuses it. Where its remote
+    # sources' tables register after it, the build that follows them compiles the metrics.
+    from provisa.api.admin._metric_compile import MetricCheck
+
+    compiled = None if defer_unregistered else await MetricCheck.begin(conn)
 
     # REQ-1591: a term's domains are derived by joining its refs to registered_tables, so the
     # snapshot step 11's sweep needs is taken here — before the column replace in _upsert_tables
@@ -2487,6 +2504,8 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     await _load_after_tables(
         conn, config, refs_before=refs_before, defer_unregistered=defer_unregistered
     )
+    if compiled is not None:
+        await compiled.require(conn, saved={m.name for m in config.metrics})
     return failed_feeds
 
 
@@ -3105,6 +3124,7 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
     from provisa.core.models import DERIVED_SOURCE_ID, DERIVED_TAG_IDS, SYSTEM_TAG_IDS
     from provisa.core.repositories.integrity import ObjectRef, discard
     from provisa.core.schema_org import (
+        agents,
         calendars,
         column_rules,
         connectors,
@@ -3195,6 +3215,7 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
             ),
         ),
         ("metric", await _ids(select(metrics.c.name).where(metrics.c.from_fact.is_(None)))),
+        ("agent", await _ids(select(agents.c.name))),  # REQ-2465: it names domains and roles
         (
             "command",
             await _ids(

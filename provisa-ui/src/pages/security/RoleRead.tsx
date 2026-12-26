@@ -9,12 +9,12 @@
 // permission from the copyright holder.
 
 import { useEffect, useState } from "react";
-import { Trans, useTranslation } from "react-i18next";
-import { Alert, Loader, Stack, Text } from "@mantine/core";
+import { useTranslation } from "react-i18next";
+import { Alert, Loader, Text } from "@mantine/core";
 import type { Role } from "../../types/auth";
 import { fetchRoleEffective } from "../../api/roleRights";
+import { ColumnsByTable, type ListedColumn } from "../../components/detail/ColumnsByTable";
 import { DetailFields } from "../../components/detail/DetailFields";
-import { EntityLink } from "../../components/EntityLink";
 import { TagControl } from "../../components/TagControl";
 import { CapabilityNames } from "./CapabilityNames";
 import { LlmBudgetRead } from "./LlmBudget";
@@ -80,7 +80,7 @@ export function RoleRead({ role: r }: { role: Role }) {
           },
         ]}
       />
-      <RoleReach role={r} domain={domain} />
+      <RoleReach key={r.id} role={r} domain={domain} />
       <Text fw={700} c="dimmed" fz="0.75rem" tt="uppercase" mb="xs">
         {t("securityPage.limitsHeading")}
       </Text>
@@ -109,24 +109,16 @@ export function RoleRead({ role: r }: { role: Role }) {
   );
 }
 
-/** One column whose restriction names the role or a role it inherits from. */
-interface RestrictedColumn {
-  tableId: number;
-  table: string;
-  column: string;
-  /** The role of the chain the restriction names. */
-  role: string;
-}
-
 /**
  * REQ-2365: the role's read constraints together -- its domains, then each column whose restriction
  * names the role or a role it inherits from (its effective rights' granted_by; a column the
  * restriction does not name, or an unrestricted one, has none). Columns are listed as far as the
- * effective rights answer them: the tables the role reaches.
+ * effective rights answer them: the tables the role reaches. The label counts them all, whatever
+ * the list's search shows.
  */
 function RoleReach({ role: r, domain }: { role: Role; domain: (d: string) => string }) {
   const { t } = useTranslation();
-  const [read, setRead] = useState<{ columns: RestrictedColumn[] | null; error: string | null }>({
+  const [read, setRead] = useState<{ columns: ListedColumn[] | null; error: string | null }>({
     columns: null,
     error: null,
   });
@@ -159,31 +151,7 @@ function RoleReach({ role: r, domain }: { role: Role; domain: (d: string) => str
   ) : read.columns === null ? (
     <Loader size="xs" data-testid={`role-reach-loading-${r.id}`} />
   ) : read.columns.length === 0 ? null : (
-    <Stack gap={2}>
-      {read.columns.map((c) => (
-        <span
-          key={`${c.tableId}.${c.column}`}
-          data-testid={`role-restricted-${c.tableId}-${c.column}`}
-        >
-          <Trans
-            i18nKey="securityPage.restrictedColumn"
-            values={{ column: `${c.table}.${c.column}`, role: c.role }}
-            components={{
-              column: (
-                <EntityLink kind="column" id={c.column} table={c.tableId}>
-                  {c.column}
-                </EntityLink>
-              ),
-              role: (
-                <EntityLink kind="role" id={c.role}>
-                  {c.role}
-                </EntityLink>
-              ),
-            }}
-          />
-        </span>
-      ))}
-    </Stack>
+    <ColumnsByTable columns={read.columns} testId={`role-restricted-${r.id}`} />
   );
   return (
     <>
@@ -201,7 +169,10 @@ function RoleReach({ role: r, domain }: { role: Role; domain: (d: string) => str
                 : t("securityPage.noDomains"),
           },
           {
-            label: t("securityPage.restrictedColumns"),
+            label:
+              read.columns !== null && read.columns.length > 0
+                ? t("securityPage.restrictedColumnsCount", { count: read.columns.length })
+                : t("securityPage.restrictedColumns"),
             value: restricted,
             testId: `role-restricted-columns-${r.id}`,
           },

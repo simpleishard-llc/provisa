@@ -13,6 +13,7 @@
 // does not read is counted, never named; a tag shows what depends on it; a link to another page is
 // drawn only when the viewer holds that page's right.
 
+import { noMetricLinks } from "../test-utils/metricLinks";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, within } from "../test-utils/render";
 import userEvent from "@testing-library/user-event";
@@ -82,6 +83,7 @@ const METRICS: Metric[] = [
     domains: ["sales"],
     owners: [],
     public: false,
+    ...noMetricLinks("SUM(orders.amount)"),
   },
 ];
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
@@ -100,6 +102,7 @@ const USES = {
     {
       id: "pii",
       usages: [{ tableId: 2, tableRef: "crm.public.customers", column: "email" }],
+      domains: [],
       hiddenUsages: 3,
       rowFilters: 0,
       classificationKinds: [
@@ -110,6 +113,7 @@ const USES = {
     {
       id: "finance",
       usages: [{ tableId: 1, tableRef: "erp.public.ledger", column: null }],
+      domains: [],
       hiddenUsages: 0,
       rowFilters: 2,
       classificationKinds: [],
@@ -172,9 +176,12 @@ describe("Context Tags (read-only TagsTab)", () => {
     );
     fireEvent.click(screen.getByTestId("tags-row-pii"));
     const pii = screen.getByTestId("tags-where-pii");
-    expect(within(pii).getByTestId("tags-where-pii-columns-source-crm")).toHaveTextContent(
-      "public.customers.email",
-    );
+    const list = within(within(pii).getByTestId("tags-where-pii-columns-list"));
+    fireEvent.click(list.getByRole("button", { name: "Show the columns of public.customers" }));
+    expect(list.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "public.customers1 columncrm",
+      "email",
+    ]);
     expect(within(pii).getByTestId("tags-where-pii-hidden")).toHaveTextContent(
       "3 more you cannot read",
     );
@@ -261,6 +268,15 @@ describe("Context Classification (ClassificationKindsTab with detections)", () =
     const detected = within(row).getByTestId("classification-kind-detected-us_ssn");
     expect(detected).toHaveTextContent("crm.public.customers.ssn");
     expect(detected).toHaveTextContent("4 more you cannot read");
+    // REQ-2277: the panel lists the columns by table, and counts the ones not read.
+    const panel = "classification-kind-read-detected-us_ssn";
+    fireEvent.click(screen.getByTestId(`${panel}-columns-toggle-2`));
+    expect(
+      within(screen.getByTestId(`${panel}-columns`))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["public.customers1 columncrm", "ssn"]);
+    expect(screen.getByTestId(panel)).toHaveTextContent("4 more you cannot read");
     expect(profilerApi.fetchClassificationKinds).not.toHaveBeenCalled();
   });
 

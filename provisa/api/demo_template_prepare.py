@@ -23,9 +23,10 @@ A sandbox tier is started on a throwaway embedded control plane under ``<work>``
 preparation (provisa.api.demo_templates), nothing of its own -- and each demo's status is asked
 until every template is ready. A template that fails to prepare fails the run by name, and so the
 job and the image; so do the templates not ready when none has changed state for ``--timeout``
-seconds. How long all of them take together is bounded by the job's own limit only. The tier is then stopped, so its
-DuckDB stores are closed, and each template is exported into ``DIR/<demo>``
-(provisa.core.template_export).
+seconds. How long all of them take together is bounded by the job's own limit only. A view whose last
+refresh failed is waited for until it is refreshed (:func:`settle_views`); one still recorded so
+fails the run by name. The tier is then stopped, so its DuckDB stores are closed, and each template
+is exported into ``DIR/<demo>`` (provisa.core.template_export).
 
 ``open`` runs in the demo image once it is built: the tier starts on a fresh control plane, imports
 every template the image holds, and a sandbox of every demo is opened and closed again in turn, so
@@ -52,7 +53,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import httpx
@@ -345,16 +346,78 @@ def prepare(work: Path, demos: list[str], init_sql: Path, out: Path, timeout: fl
     try:
         with _tier(work, demos, url, host, port, from_image=False) as (base, tier, log):
             _wait_ready(base, tier, log, demos, timeout)
+            asyncio.run(settle_views(url, demos, work / "data", timeout))
         asyncio.run(export_all(url, demos, work / "data", out))
     finally:
         _stop_control_plane(work)
 
 
+async def _views_left(platform, tenant, org_id: str, directory: Path) -> list[str]:
+    """Why template ``org_id`` of the demo at ``directory`` is not exported: each of its views whose
+    last refresh failed or has not ended (template_export.views_unsettled), and each bitemporal one
+    no finished build of is recorded (demo_replicas.unbuilt_logs)."""
+    from provisa.api.demo_replicas import unbuilt_logs
+    from provisa.api.demo_templates import portable_seed
+    from provisa.core.database import Database
+    from provisa.core.environments import org_schema
+    from provisa.core.template_export import views_unsettled
+
+    failed, under_way = await views_unsettled(platform, tenant, org_id)
+    state = Database(tenant.engine, name="org-state", search_path=org_schema(org_id), holds="state")
+    never = await unbuilt_logs(state, portable_seed(org_id, directory))
+    return [*failed, *under_way, *(f"{mv_id}: no finished build recorded" for mv_id in never)]
+
+
+async def settle_views(
+    url: str,
+    demos: list[str],
+    data: Path,
+    timeout: float,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> None:
+    """Wait, before the tier on the data directory ``data`` is stopped, until every view of every
+    template of ``demos`` is left as a sandbox is to be given it (:func:`_views_left`): the tier's
+    own loop refreshes each again when what it reads next lands, or at its next poll. The views
+    left after ``timeout`` seconds fail the run by name: a template is not exported with one."""
+    from provisa.core.database import Database, create_engine_from_url
+    from provisa.core.org_ids import TEMPLATE_PREFIX
+
+    bundles = data / "demo-bundles"
+    versions = StagedDemos.read(bundles).demos
+    engine = create_engine_from_url(url)
+    deadline = clock() + timeout
+    said: list[str] = []
+    try:
+        platform = Database(engine, name="admin")
+        tenant = Database(engine, name="tenant")
+        while True:
+            left = []
+            for name in demos:
+                views = await _views_left(
+                    platform, tenant, f"{TEMPLATE_PREFIX}{name}", bundles / name / versions[name]
+                )
+                left.extend(f"{name}: {view}" for view in views)
+            if not left:
+                return
+            if clock() >= deadline:
+                raise PrepareError(
+                    f"templates hold views not refreshed in {timeout:.0f}s: {'; '.join(left)}"
+                )
+            if left != said:
+                said = left
+                print(f"templates: waiting on views: {'; '.join(left)}", flush=True)
+            await sleep(_PLACE_POLL_S)
+    finally:
+        engine.dispose()
+
+
 def open_every_demo(work: Path, demos: list[str], init_sql: Path, timeout: float) -> None:
     """In the demo image: start the tier on a fresh control plane, as a node does, and open a
     sandbox of every demo. Each template must be ready on the first status asked (imported at the
-    start, never prepared here), each open must answer with its visitor's token, and each demo that
-    runs stores must answer its visitor's reads of them (:func:`read_stores`)."""
+    start, never prepared here), each open must answer with its visitor's token, and each demo must
+    answer its visitor's walk through its tour (:func:`read_stores`)."""
     _open_and_read(work, demos, init_sql, timeout, region=None)
 
 
@@ -402,9 +465,7 @@ def _open_and_read(
                         client,
                         demos,
                         timeout,
-                        read=lambda name, visitor: read_stores(
-                            client, directories[name], visitor, timeout
-                        ),
+                        read=lambda name, visitor: read_stores(client, directories[name], visitor),
                         log=log,
                     )
                 except httpx.TransportError as lost:
@@ -457,69 +518,29 @@ def _wait_for_place(
         sleep(_PLACE_POLL_S)
 
 
-def demo_reads(directory: Path, all_roles: str) -> list[tuple[str, str, dict, str]]:
-    """What a visitor of the demo at ``directory`` reads, as ``(what, path, body, roles)``: its
-    tour's statements (demo_warmup.tour_requests), in SQL, Cypher and GraphQL, then its example
-    queries the tour does not run. A statement that takes its parameter from an earlier one's
-    answer is left out."""
-    from provisa.api.demo_warmup import _is_subscription, tour_requests
-    from provisa.core.demo import example_queries
-
-    reads = [
-        (what, path, body, roles)
-        for what, method, path, body, travel, roles in tour_requests(directory, all_roles)
-        if method == "POST" and body is not None and not travel and "__schema" not in str(body)
-    ]
-    toured = [body.get("query") for _what, _path, body, _roles in reads]
-    reads.extend(
-        (q["name"], "/data/graphql", {"query": q["query"]}, all_roles)
-        for q in example_queries(directory)
-        if not _is_subscription(q["query"]) and q["query"] not in toured
-    )
-    return reads
-
-
 def read_stores(
     client: httpx.Client,
     directory: Path,
     visitor: dict[str, str],
-    timeout: float,
     *,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> str | None:
-    """Read the stores of the demo at ``directory`` as its visitor does (:func:`demo_reads`); None
-    when every read is answered, else the first that is not and why. An open alone reads no live
-    source: every demo opened here while affirmation and agentdata, imported from the same image,
-    refused every read on cloud.provisa.dev (2026-12-12). A demo that runs no stores is not read.
-    A read that waits on a replica still being built is sent again until ``timeout``; a
-    materialized view read outside its window is answered by the refusal naming it, as its page
-    shows (REQ-2066)."""
-    if not (directory / "docker-compose.run.yml").is_file():
-        return None
-    me = client.get("/auth/me", headers=visitor, timeout=60)
-    if me.status_code != 200:
-        return f"/auth/me answered {me.status_code} {me.text[:500]}"
-    held = {a["role_id"] for a in me.json()["assignments"]}
-    reads = demo_reads(directory, ",".join(sorted(held)))
-    if not reads:
-        return "it runs stores, and neither its tour nor its example queries read them"
-    deadline = clock() + timeout
-    for what, path, body, roles in reads:
-        while True:
-            answer = client.post(
-                path, json=body, headers={**visitor, "X-Provisa-Role": roles}, timeout=300
-            )
-            said = answer.json() if "json" in answer.headers.get("content-type", "") else {}
-            code = said.get("code") if isinstance(said, dict) else None
-            if code == "data.replica_building" and clock() < deadline:
-                sleep(_PLACE_POLL_S)
-                continue
-            break
-        if code == "data.view_outside_load_window":
-            continue
-        if answer.status_code != 200 or (isinstance(said, dict) and said.get("errors")):
-            return f"{what} ({path}) answered {answer.status_code} {answer.text[:500]}"
+    """Walk the tour of the demo at ``directory`` in its visitor's open sandbox, as the cloud
+    deploy walks it (:mod:`provisa.api.demo_walk`): None when every step is answered, else each
+    that is not and why. An open alone reads no live source: every demo opened here while
+    affirmation and agentdata, imported from the same image, refused every read on
+    cloud.provisa.dev (2026-12-12). A materialized view read outside its window is answered by the
+    refusal naming it, as its page shows (REQ-2066)."""
+    from provisa.api.demo_walk import StepFailed, Unanswered, Walk, all_roles
+
+    try:
+        roles = all_roles(client, visitor)
+        Walk(client, visitor, roles, StepFailed, any_window=True, clock=clock, sleep=sleep).run(
+            directory
+        )
+    except (StepFailed, Unanswered) as failed:
+        return str(failed)
     return None
 
 
@@ -620,7 +641,7 @@ async def export_all(url: str, demos: list[str], data: Path, out: Path) -> list[
     from provisa.core.database import Database, create_engine_from_url
     from provisa.core.demo_bundles import stores_env
     from provisa.core.org_ids import TEMPLATE_PREFIX
-    from provisa.core.template_export import export_template
+    from provisa.core.template_export import TemplateExportError, export_template
 
     engine = create_engine_from_url(url)
     try:
@@ -634,9 +655,14 @@ async def export_all(url: str, demos: list[str], data: Path, out: Path) -> list[
             org_id = f"{TEMPLATE_PREFIX}{name}"
             folder = data / "orgs" / org_id
             directory = bundles / name / versions[name]
+            if left := await _views_left(platform, tenant, org_id, directory):
+                raise PrepareError(f"{name}: views not refreshed: {'; '.join(left)}")
             await record_held(platform, org_id, folder)
             await settle(platform, tenant, org_id, folder, portable_seed(org_id, directory))
-            exported = await export_template(platform, tenant, org_id, folder, out / name)
+            try:
+                exported = await export_template(platform, tenant, org_id, folder, out / name)
+            except TemplateExportError as refused:
+                raise PrepareError(f"{name}: {refused}") from refused
             print(f"demo {name}: template exported ({exported.version})", flush=True)
             addressed, located = left_behind(out / name, stores_env(directory), directory)
             kept.extend(f"{name}: {where}" for where in addressed)
@@ -667,8 +693,8 @@ def main(argv: list[str] | None = None) -> int:
             "--timeout",
             type=float,
             default=_STALL_S,
-            help="the longest wait, in seconds, with no template changing state; when opening, "
-            "also for a place and for a read",
+            help="the longest wait, in seconds, with no template changing state; also for a view "
+            "not refreshed, and when opening for a place",
         )
         if command == "prepare":
             c.add_argument("--out", type=Path, required=True)

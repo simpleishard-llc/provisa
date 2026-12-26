@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -175,6 +175,8 @@ class CypherTranslation:
     # REQ-2426: the relationships the statement names that were left out for its reader
     # (gql.left_out), server-side only.
     left_out: tuple[Any, ...]
+    # REQ-394: the returned columns that hold node ids (graph_analytics.node_numbers.numbered).
+    node_ids: frozenset[str] = field(default=frozenset(), kw_only=True)
 
     def bind(self, params: dict[str, Any]) -> list[Any]:
         """This request's values in binding order; an unsupplied parameter is refused."""
@@ -232,6 +234,7 @@ class _ShapedTranslation(CypherTranslation):
             shape.left_out,
             shape,
             lifted,
+            node_ids=shape.node_ids,
         )
 
     @property
@@ -325,11 +328,19 @@ class TranslationRequest:
         self._cypher = cypher
         self._sent = cypher if sent is None else sent
         self._params = params
+        self._view: ModelView | None = None
         self._key = (
             surface,
             _access_key(domain_access),
             *(() if selection is None else (("provisa.wildcard_domains", sorted(selection)),)),
         )
+
+    def _model(self) -> ModelView:
+        """The model as this request found it, taken once, when it first looks for a kept
+        translation: every slot is made under it (REQ-2396)."""
+        if self._view is None:
+            self._view = ModelView(self._state, self._role_id, self._sent)
+        return self._view
 
     def _slot(self, *body: Any) -> PlanSlot:
         return PlanSlot(
@@ -343,7 +354,7 @@ class TranslationRequest:
                 *_registry_anchors(self._state),
                 self._state.relationships,
             ),
-            statement=self._sent,
+            view=self._model(),
         )
 
     async def planned(self, translate: Translate) -> Any:
@@ -424,8 +435,8 @@ class TranslationRequest:
 
     def _operands(self, made: CypherTranslation) -> dict[int, statement_shape.Operand]:
         """The values lifted from the statement's text that decide nothing, by their position."""
-        view = ModelView(self._state, self._role_id, self._cypher)
-        found = statement_shape.operands(made.semantic, statement_shape.Registered.of(view))
+        registered = statement_shape.Registered.of(self._model())
+        found = statement_shape.operands(made.semantic, registered)
         positions: dict[int, set[Any]] = {}
         for number, position in _lifted_numbers(made).items():
             positions.setdefault(position, set()).add(found.get(number))

@@ -15,6 +15,7 @@ import { concatMap, finalize, map } from "rxjs/operators";
 import { currentBearer, ENV_HEADER, ORG_HEADER, selectedEnv } from "./lib/authFetch";
 import { currentActingRoles, ROLE_HEADER } from "./lib/actingRole";
 import { asksForHosts, confirmHosts, refusedUses } from "./lib/secretHostConfirm";
+import { servedSchemasChanged } from "./api/metaGraph";
 import { getStored, removeStored, setStored, storageKey, storageScope } from "./lib/browserStorage";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
@@ -104,6 +105,30 @@ export function clearPersistedAdminCache(): void {
 export function modelReplaced(): Promise<unknown> {
   removeStored(SCHEMA_VERSION_KEY, { global: true });
   return Promise.all([dropPersistedCache(), client.resetStore().catch(() => {})]);
+}
+
+const TABLE_QUERY_NAMES = ["TablesQuery", "TableListQuery", "TableRowsQuery"];
+
+/** Forget what was read of the tables, in `held` and of the served schemas, after a write changed
+ * them; answers the table queries a view is showing, for the caller to read again. */
+export function forgetTables(held: ApolloClient): string[] {
+  // A write changed the catalog: every cached table list is stale, shown or not. A list nothing
+  // shows is not refetched by name, and a page that reads it cache-first (`inPage`) would
+  // otherwise serve the old one -- a relationship's tables missing from it hid its query links.
+  held.cache.evict({ fieldName: "tables" });
+  held.cache.gc();
+  // The server rebuilt the served schemas before it answered the write, so what each role is
+  // served -- a table's query links -- is read again.
+  servedSchemasChanged();
+  const shown = new Set([...held.getObservableQueries("active")].map((oq) => oq.queryName));
+  return TABLE_QUERY_NAMES.filter((name) => shown.has(name));
+}
+
+/** The tables may have changed outside a mutation: forget them, and read again those shown. */
+export function tablesChanged(): void {
+  // Nothing awaits it: a query that fails shows its own error where it is shown, and leaving the
+  // page mid-read rejects this promise, which would otherwise surface as an uncaught page error.
+  client.refetchQueries({ include: forgetTables(client) }).catch(() => {});
 }
 
 /** REQ-2008: the scope gate has bound the scope `scope` (lib/browserStorage's `storageKey("")`).
@@ -251,6 +276,10 @@ const schemaVersionLink = new ApolloLink((operation, forward) => {
         setStored(SCHEMA_VERSION_KEY, version, { global: true });
         markSnapshotStale();
         _scheduleActiveRefetch();
+        // REQ-2252: the server built the served schemas again after it had answered the write
+        // that led to it -- an entity's first refresh, a document's index -- so what each
+        // role is served is read again with the lists.
+        servedSchemasChanged();
       } else if (stored === null) {
         setStored(SCHEMA_VERSION_KEY, version, { global: true });
       }

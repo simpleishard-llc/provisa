@@ -797,6 +797,7 @@ functions:
 | Introspection | `apoc.meta.data`, `apoc.meta.schema`, `apoc.schema.nodes` | פקודת `builtin`, שנענית ממפת התוויות של התפקיד הפועל |
 | פונקציות | `apoc.text.join`, `capitalize`, `decapitalize`, `lpad`, `rpad`, `indexOf`; `apoc.coll.sum`, `max`, `min`, `contains`, `toSet`, `union`, `flatten`; `apoc.map.fromLists`; `apoc.date.currentTimestamp`; `apoc.convert.toString`, `toInteger`, `toFloat`, `toBoolean`, `toJson` | פונקציית `sql_expression`, שנדחפת למטה עם השאילתה |
 | מעבר | `apoc.path.expand`, `apoc.path.subgraphNodes` | מקומפלת לתבנית באורך משתנה שהן עוברות, אותו SQL רקורסיבי |
+| מסלולים | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | פקודת `builtin`, שקוראת את הקשרים צעד אחר צעד בתפקיד הפועל |
 
 פקודת `builtin` מריצה קוד שנשלח עם Provisa, הנקוב ב-binding שלה:
 

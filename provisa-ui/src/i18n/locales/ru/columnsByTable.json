@@ -1,0 +1,18 @@
+{
+  "columnsByTable": {
+    "search": "Поиск таблиц и столбцов",
+    "searchWithRole": "Поиск таблиц, столбцов и ролей",
+    "noMatch": "Нет подходящих столбцов.",
+    "open": "Показать столбцы {{table}}",
+    "close": "Скрыть столбцы {{table}}",
+    "restrictedTo": "доступ ограничен: <roles></roles>",
+    "count_one": "столбцов: {{count}}",
+    "count_few": "столбцов: {{count}}",
+    "count_many": "столбцов: {{count}}",
+    "count_other": "столбцов: {{count}}",
+    "countFound_one": "столбцов: {{found}} из {{count}}",
+    "countFound_few": "столбцов: {{found}} из {{count}}",
+    "countFound_many": "столбцов: {{found}} из {{count}}",
+    "countFound_other": "столбцов: {{found}} из {{count}}"
+  }
+}

@@ -23,8 +23,7 @@ fetched from a REAL PostgreSQL database through the actual Provisa pipeline —
         → PG binary/text-COPY encode of the fetched rows
       → DuckDB COPY decode → returned to the DuckDB client
 
-A postgres source is a DIRECT rdbms (unlike sqlite, which router.VIRTUAL_SOURCES forces
-through the federation engine), so the scan runs on the real source driver — no stub.
+A postgres source is a DIRECT rdbms, so the scan runs on the real source driver — no stub.
 A wrong route, a governance drop, a transpile error, an OID/type mismatch, or a
 COPY-encode bug all surface as a failed assertion on the DuckDB-side rows.
 

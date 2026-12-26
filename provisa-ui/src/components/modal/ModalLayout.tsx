@@ -16,6 +16,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Modal, type ModalProps } from "@mantine/core";
+import { FormReadContext } from "../form/formRead";
 import { PanelActionsContext, PanelNoticeContext } from "../list/panelActions";
 import { ModalEscapeContext, ModalFooterContext } from "./modalFooter";
 import { CONFIRMATION_ATTR } from "./confirmation";
@@ -137,22 +138,25 @@ export function ModalLayout({
       }}
     >
       {/* A dialog opened from a detail panel is not part of that panel: its forms' buttons go in
-          the dialog's bar, never in the panel's head behind it. */}
+          the dialog's bar, never in the panel's head behind it. Nor is it part of a form drawn read
+          (FormRead) it is opened from: its own form is filled in and saved. */}
       <PanelActionsContext.Provider value={undefined}>
         <PanelNoticeContext.Provider value={undefined}>
           <ModalFooterContext.Provider value={bar}>
             <ModalEscapeContext.Provider value={closeOnEscape}>
-              <div
-                ref={scroll}
-                className={join(
-                  "modal-layout__scroll",
-                  fill && "modal-layout__scroll--fill",
-                  flush && "modal-layout__scroll--flush",
-                )}
-                data-modal-scroll
-              >
-                {children}
-              </div>
+              <FormReadContext.Provider value={false}>
+                <div
+                  ref={scroll}
+                  className={join(
+                    "modal-layout__scroll",
+                    fill && "modal-layout__scroll--fill",
+                    flush && "modal-layout__scroll--flush",
+                  )}
+                  data-modal-scroll
+                >
+                  {children}
+                </div>
+              </FormReadContext.Provider>
             </ModalEscapeContext.Provider>
           </ModalFooterContext.Provider>
         </PanelNoticeContext.Provider>

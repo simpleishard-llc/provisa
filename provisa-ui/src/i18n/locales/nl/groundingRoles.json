@@ -5,7 +5,8 @@
       "identifier": "Identificatie",
       "attribute": "Attribuut",
       "alias": "Alias",
-      "key": "Gezaghebbende sleutel"
+      "key": "Gezaghebbende sleutel",
+      "locator": "Identiteitsrelatie"
     },
     "none": "Geen bron",
     "undecided": "Niet besloten",

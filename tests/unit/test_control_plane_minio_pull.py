@@ -33,6 +33,7 @@ _REPO = Path(__file__).resolve().parents[2]
 _FIRST_LAUNCH = _REPO / "packaging" / "linux" / "first-launch.sh"
 _OBS_DMG = _REPO / "packaging" / "macos" / "build-dmg-obs.sh"
 _RELEASE = _REPO / ".github" / "workflows" / "release-prebuilt.yml"
+_ZAYCHIK_ACTION = "./.github/actions/zaychik-image"
 
 # REQ-1837: both registries deny anonymous pulls on every tag of MinIO's server and client.
 _DENIED = re.compile(r"^(quay\.io/minio/|(docker\.io/)?minio/)")
@@ -67,7 +68,15 @@ def _staged_amd64_images() -> set[str]:
     images = {ref.split("@")[0] for ref in re.findall(r'"([^"]+)"', pulled.group(1))}
     images |= set(re.findall(r"docker build [^\n]*?-t (\S+)", step))
     images |= set(re.findall(r"^\s*-t (\S+) \.$", step, re.M))
-    images |= set(re.findall(r"^\s*tags: (\S+)$", step, re.M))
+    # The zaychik image is put on the runner by its action, whose image.sh tags what it pulled (or
+    # built) as the step's `tag`; the job then saves that tag into a tarball.
+    for given in yaml.safe_load(workflow)["jobs"]["pull-images-core-amd64"]["steps"]:
+        if given.get("uses") == _ZAYCHIK_ACTION:
+            tag = given["with"]["tag"]
+            assert re.search(rf"docker save --platform linux/amd64 {re.escape(tag)} \|", step), (
+                f"{tag} is put on the runner and never saved"
+            )
+            images.add(tag)
     return images
 
 

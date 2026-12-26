@@ -57,6 +57,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import names_a_cte_in_scope
+from provisa.compiler.metric_dimensions import columns_by_name, table_names
 from provisa.compiler.sql_types import key_list
 from provisa.core.schema_org import metadata
 from provisa.core.view_builds import built_view, view_build_id
@@ -75,6 +76,7 @@ class Match(Enum):
     EQUALS = "equals"  # the column holds the object's key
     MEMBER = "member"  # the column holds a JSON list (or, with ``path``, an object holding one)
     MENTIONS = "mentions"  # the column holds SQL text that names the object
+    MENTIONS_ANY = "mentions_any"  # SQL text that names the object by any of its names
     MASK_TO = "mask_to"  # the column holds a mask list (REQ-2059); an entry's ``to`` names it
 
 
@@ -99,8 +101,8 @@ class Reference:
     """One column that refers to objects of kind ``to``.
 
     ``by`` is which attribute of the referred object the column holds (``"key"``, ``"name"``, or
-    for a table ``"view_mv_id"`` or ``"schema_table"``). A DEPENDENT reference names the object the referring row is,
-    or belongs to: its kind ``of`` and the column ``owner`` holding that object's key. A PART
+    for a table ``"view_mv_id"`` or ``"schema_table"``). A DEPENDENT reference names the object the
+    referring row is, or belongs to: its kind ``of`` and the column ``owner`` holding that object's key. A PART
     reference names them only when the part is itself an object with parts of its own, which
     then go too. ``ends`` groups the columns of one row that are the ends of a link; a row all
     of whose ends are the same object is that object's reference to itself, and goes with it.
@@ -158,6 +160,7 @@ KINDS: dict[str, Kind] = {
     "command": Kind("tracked_functions", "name"),
     "webhook": Kind("tracked_webhooks", "name"),
     "data_product": Kind("data_products", "id"),
+    "agent": Kind("agents", "name"),  # REQ-2465
     "glossary_term": Kind("glossary_terms", "id"),
     "entity": Kind("entities", "name"),  # REQ-2281
     "entity_exclusion": Kind("entity_exclusions", "id"),  # REQ-2281
@@ -209,6 +212,8 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("registered_tables", "domain_id", "domain", "table", "id"),
     _dep("table_columns", "domain_id", "domain", "table", "table_id"),
     _dep("data_products", "domain_id", "domain", "data_product", "id"),
+    _dep("agents", "domain_id", "domain", "agent", "name"),  # REQ-2465
+    _dep("agents", "other_domains", "domain", "agent", "name", match=Match.MEMBER),
     _dep("rls_rules", "domain_id", "domain", "row_filter", "id"),
     _dep("roles", "domain_access", "domain", "role", "id", match=Match.MEMBER),
     _dep("sources", "allowed_domains", "domain", "source", "id", match=Match.MEMBER),
@@ -300,7 +305,7 @@ REFERENCES: tuple[Reference, ...] = (
         match=Match.MENTIONS,
         by="name",
     ),
-    _dep("metrics", "expression", "table", "metric", "name", match=Match.MENTIONS, by="name"),
+    _dep("metrics", "expression", "table", "metric", "name", match=Match.MENTIONS_ANY, by="name"),
     _dep("metrics", "from_fact", "table", "metric", "name", by="name"),
     # A command or webhook that returns the table's rows names it as "schema.table".
     _dep("tracked_functions", "returns", "table", "command", "name", by="schema_table"),
@@ -322,6 +327,7 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("tracked_functions", "visible_to", "role", "command", "name", match=Match.MEMBER),
     _dep("tracked_webhooks", "visible_to", "role", "webhook", "name", match=Match.MEMBER),
     _dep("data_products", "team_role", "role", "data_product", "id"),
+    _dep("agents", "roles", "role", "agent", "name", match=Match.MEMBER),  # REQ-2465
     # --- to a metric ---------------------------------------------------------------------------
     _dep(
         "registered_tables",
@@ -358,6 +364,10 @@ REFERENCES: tuple[Reference, ...] = (
     _part("glossary_term_refs", "command_name", "webhook"),
     _part("profiler_classifications", "command_name", "command"),
     _part("profiler_classifications", "command_name", "webhook"),
+    # REQ-2465: an agent features it: whoever removes it is told which agents do, and takes it off
+    # them first. A name is one command, whichever registry holds it (REQ-1385).
+    _dep("agents", "commands", "command", "agent", "name", match=Match.MEMBER),
+    _dep("agents", "commands", "webhook", "agent", "name", match=Match.MEMBER),
     # --- to a data product ---------------------------------------------------------------------
     # REQ-1634: a product's member tables and commands block it; a membership row is a part of its
     # member, and goes with it.
@@ -407,6 +417,8 @@ REFERENCES: tuple[Reference, ...] = (
     _part("tag_assignments", "rls_rule_id", "row_filter"),
     _part("tag_assignments", "role_id", "role"),
     _part("tag_assignments", "metric_name", "metric"),
+    _part("tag_assignments", "agent_name", "agent"),  # REQ-2465
+    _part("agent_setting_values", "agent_name", "agent"),  # REQ-2465
     # REQ-2185 (GRAPH RETRIEVAL): a term's embedding goes with the term.
     _part("glossary_term_vectors", "term_id", "glossary_term"),
     _part("glossary_term_domains", "term_id", "glossary_term"),
@@ -556,6 +568,8 @@ def _matches(reference: Reference, value: Any, wanted: Any) -> bool:
     if reference.match is Match.MASK_TO:
         return any(wanted in (entry.get("to") or ()) for entry in value)
     relations, metric_names = names_in_sql(value)
+    if reference.match is Match.MENTIONS_ANY:
+        return bool(relations & wanted)
     return wanted in (metric_names if reference.to == "metric" else relations)
 
 
@@ -567,7 +581,7 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
     table = metadata.tables[kind.table]
     columns = [table.c[kind.key]] + ([table.c[kind.name]] if kind.name else [])
     if ref.kind == "table":
-        columns.append(table.c.schema_name)
+        columns += [table.c.schema_name, table.c.alias]
     row = (await conn.execute_core(select(*columns).where(table.c[kind.key] == ref.id))).fetchone()
     if row is None:
         raise LookupError(f"no {ref.kind} {ref.id!r}")
@@ -577,7 +591,16 @@ async def _attributes(conn: "Connection", ref: ObjectRef) -> dict[str, Any]:
     if ref.kind == "table":
         attributes["view_mv_id"] = view_build_id(row[2], row[1])
         attributes["schema_table"] = f"{row[2]}.{row[1]}"
+        attributes["names"] = table_names({"table_name": row[1], "alias": row[3]})
     return attributes
+
+
+def _sought(reference: Reference, attributes: Mapping[str, Any]) -> Any:
+    """What ``reference``'s column holds when it refers to the object of ``attributes``: with
+    ``MENTIONS_ANY``, any of the names a metric may give it (REQ-2438)."""
+    if reference.match is Match.MENTIONS_ANY:
+        return attributes["names"]
+    return attributes[reference.by]
 
 
 async def _referring_rows(
@@ -782,7 +805,7 @@ async def _blocking(
         if reference.to != ref.kind or reference.standing is not Standing.DEPENDENT:
             continue
         assert reference.of is not None and reference.owner is not None
-        for row in await _referring_rows(conn, reference, attributes[reference.by]):
+        for row in await _referring_rows(conn, reference, _sought(reference, attributes)):
             if _is_its_own(reference, row, ref):
                 continue
             referrer = ObjectRef(reference.of, row[reference.owner])
@@ -992,11 +1015,18 @@ async def rekey(conn: "Connection", kind: str, old: Any, new: Any) -> None:  # R
     else changes, so ``old`` is free afterwards. The caller holds the transaction.
 
     A retired source or domain is kept under a key of its own this way, which leaves its id free
-    for reuse; its restore moves it back."""
+    for reuse; its restore moves it back. A command's row has a serial beside its name, so its
+    name is changed in the row itself."""
     table = metadata.tables[KINDS[kind].table]
     key = table.c[KINDS[kind].key]
-    row = (await conn.execute_core(select(table).where(key == old))).one()._mapping
-    await conn.execute_core(table.insert().values({**row, key.name: new}))
+    # No foreign key refers to a key that is not the row's primary key, so the row can take the new
+    # one in place; a copy would hold the same serial twice.
+    in_place = key.name not in {c.name for c in table.primary_key.columns}
+    if in_place:
+        await conn.execute_core(table.update().where(key == old).values({key.name: new}))
+    else:
+        row = (await conn.execute_core(select(table).where(key == old))).one()._mapping
+        await conn.execute_core(table.insert().values({**row, key.name: new}))
     for reference in REFERENCES:
         if reference.to != kind or reference.by != "key":
             continue
@@ -1024,7 +1054,18 @@ async def rekey(conn: "Connection", kind: str, old: Any, new: Any) -> None:  # R
                         .where(*(c == found._mapping[c.name] for c in pk))
                         .values({column.name: [new if m == old else m for m in members]})
                     )
-    await conn.execute_core(table.delete().where(key == old))
+    if not in_place:
+        await conn.execute_core(table.delete().where(key == old))
+
+
+def _metric_names_column(expression: str, tables: set[str], columns: set[str]) -> bool:
+    """Whether a metric's expression names one of ``columns`` (in lower case) of the table it may
+    call by any of ``tables``: its every column is qualified by its table (REQ-1317)."""
+    try:
+        parsed = sqlglot.parse_one(expression)
+    except SqlglotError as e:
+        raise ValueError(f"SQL could not be parsed, so what it reads is unknown: {e}") from e
+    return any(c.table in tables and c.name.lower() in columns for c in parsed.find_all(exp.Column))
 
 
 def _names_column(sql: str, table_name: str, column: str) -> bool:
@@ -1076,6 +1117,19 @@ async def column_dependents(conn: "Connection", table_id: int, column: str) -> l
                         f"relationships.{named}"
                     )
 
+    # A metric names a table and its columns by any of their names (REQ-2438).
+    tc = metadata.tables["table_columns"]
+    held = await conn.execute_core(
+        select(tc.c.column_name, tc.c.alias).where(tc.c.table_id == table_id)
+    )
+    called = {
+        said
+        for said, name in columns_by_name(
+            {"columns": [dict(r._mapping) for r in held.fetchall()]}
+        ).items()
+        if name == column
+    }
+
     texts = (
         ("registered_tables", "view_sql", "table", "id"),
         ("materialized_views", "custom_sql", "materialized_view", "id"),
@@ -1089,7 +1143,13 @@ async def column_dependents(conn: "Connection", table_id: int, column: str) -> l
         for owner, text in found.fetchall():
             if kind == "table" and owner == table_id:
                 continue
-            if text and _names_column(text, table_name, column):
+            if not text:
+                continue
+            if (
+                _metric_names_column(text, attributes["names"], called)
+                if kind == "metric"
+                else _names_column(text, table_name, column)
+            ):
                 blocking.setdefault(ObjectRef(kind, owner), set()).add(f"{table}.{text_column}")
 
     # A row filter defined on the table whose predicate names the column: it would fail for

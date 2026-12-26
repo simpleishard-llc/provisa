@@ -121,7 +121,6 @@
     "openAsQueryNoSparql": "This query has no SPARQL form.",
     "openAsQuerySparqlRoots": "Each root of this query is its own SPARQL query: open the GraphQL to read them one by one.",
     "status_approved": "Approved",
-    "lane_entity": "Entities",
     "lane_term": "Terms",
     "lane_column": "Columns",
     "lane_table": "Tables",
@@ -160,6 +159,14 @@
     "lateral": "Associations",
     "lateralHelp": "Show the lines that link terms without ranking them: related, synonym, preferred term, translation and antonym.",
     "grounding_grounded": "Grounded",
-    "grounding_grounded_pending": "Grounded, via a draft"
+    "grounding_grounded_pending": "Grounded, via a draft",
+    "section_source": "Sources",
+    "section_reference": "Refers to this entity",
+    "section_referenceMany": "Refers to an entity",
+    "section_other": "Other",
+    "refersTo": "REFERS TO",
+    "sourceTable": "Source",
+    "sourcesUnread": "Tables that feed an entity are not told apart from tables that refer to it: {{error}}",
+    "sourcesHidden": "Some of the entity’s sources are in domains you cannot read. A table that may be one of them is not marked."
   }
 }

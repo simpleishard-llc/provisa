@@ -65,8 +65,8 @@ vi.mock("../ontologyCypher", async (importOriginal) => ({
     // Each label's properties as the server serves them (snake_case here).
     properties: {
       "Ontology:Terms": ["id", "name", "term_domains"],
-      "Meta:TableColumns": ["column_key", "domain_id"],
-      "Meta:RegisteredTables": ["id", "domain_id", "table_name"],
+      "Meta:TableColumns": ["column_key", "domain_id", "passes_through"],
+      "Meta:RegisteredTables": ["id", "domain_id", "table_name", "parameterized", "passes_through"],
       "Meta:DataProducts": ["id", "domain_id", "name"],
       "Meta:Domains": ["id"],
     },
@@ -140,20 +140,25 @@ describe("a product's graph with the rest of the model and a node focused, at Al
     // From the focus's terms -- the product's own (species, breed) and breed -- over the term
     // links to the end of the connected part: habitat, one step from species; and from each
     // term a single hop to the meta elements the graph's layers draw (Ontology, Columns, Data):
-    // its columns and their tables, its class tables, and those tables' products (REQ-2136).
+    // its columns and their tables, its class tables, and those tables' products (REQ-2136), no
+    // parameterized table and no pass-through view, as the graph draws (REQ-2174).
     expect(query).toBe(
       "MATCH (t:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..1]-(a:Ontology:Terms) " +
         "WHERE t.id IN [15, 16] " +
         "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
         "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) " +
         `WHERE NOT ct.domain_id IN ${INTERNAL} ` +
+        "AND c.passes_through = false AND ct.parameterized = false AND ct.passes_through = false " +
         "OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)" +
         "<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) " +
         `WHERE NOT pt.domain_id IN ${INTERNAL} AND NOT p.domain_id IN ${INTERNAL} ` +
+        "AND pc.passes_through = false AND pt.parameterized = false AND pt.passes_through = false " +
         "OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) " +
         `WHERE NOT g.domain_id IN ${INTERNAL} ` +
+        "AND g.parameterized = false AND g.passes_through = false " +
         "OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) " +
         `WHERE NOT gt.domain_id IN ${INTERNAL} AND NOT gp.domain_id IN ${INTERNAL} ` +
+        "AND gt.parameterized = false AND gt.passes_through = false " +
         "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
         "WHERE EXISTS { MATCH (u:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..1]-(b:Ontology:Terms) WHERE u.id IN [15, 16] } " +
         "RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp",

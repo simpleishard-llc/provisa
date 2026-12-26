@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "מקרא",
+    "expandBox": "הרחבת {{name}} לטבלאות",
+    "collapseBox": "כיווץ {{name}}",
     "hint": "גררו להזזה · גללו לתנועה · Ctrl/⌘ + גלילה להגדלה",
     "layingOut": "מסדר את הפריסה…",
     "type": {
       "product": "מוצר נתונים",
+      "entity": "ישות",
       "source": "מקור",
       "domain": "תחום",
       "group": "קבוצה",
@@ -34,8 +37,10 @@
     "overCapDomains": "בחירת דומיינים",
     "overCapFilter": "סינון",
     "includeParameterized": "לכלול טבלאות עם פרמטרים",
-    "parameterizedHidden": "טבלאות עם פרמטרים מוסתרות: {{n}}",
     "includeViews": "לכלול תצוגות (Views)",
-    "viewsHidden": "תצוגות (Views) מוסתרות: {{n}}"
+    "standing": {
+      "source": "מקור של הישות",
+      "reference": "מפנה לישות"
+    }
   }
 }

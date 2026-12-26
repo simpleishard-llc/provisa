@@ -21,11 +21,14 @@ export function useShowWithdrawn(): {
   include: boolean;
   /** The switch, for a person who may preview withdrawn objects; undefined for anyone else. */
   control: ShowWithdrawn | undefined;
+  /** Sets the switch (a favorite opened, REQ-2425): it includes nothing for anyone else. */
+  set: (shown: boolean) => void;
 } {
   const allowed = useCapability("table_registration");
   const [shown, setShown] = useState(false);
   return {
     include: allowed && shown,
     control: allowed ? { shown, onChange: setShown } : undefined,
+    set: setShown,
   };
 }

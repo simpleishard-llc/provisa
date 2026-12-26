@@ -41,7 +41,16 @@ from provisa.ephemeral.then import Answered, counters
 from provisa.ephemeral.write import Created, Read, Write, create, create_bound
 from provisa.pgwire import temp_exec
 
-__all__ = ["Answered", "answered", "counters", "expand", "label_map", "rows_of", "write"]
+__all__ = [
+    "Answered",
+    "answered",
+    "counters",
+    "expand",
+    "identified",
+    "label_map",
+    "rows_of",
+    "write",
+]
 
 
 def label_map(model: Any, session: TempSession | None) -> Any:
@@ -151,11 +160,14 @@ async def _write(
     return None if done is None else done[0]
 
 
-def rows_of(made: Any, session: TempSession | None = None) -> tuple[list[str], list[list[Any]]]:
+async def rows_of(
+    made: Any, state: Any, session: TempSession, model: Any
+) -> tuple[list[str], list[list[Any]]]:
     """A write's answer as columns and rows of values: a write followed by reads answers with
-    the rest's (its session nodes as :func:`answered` gives them); any other with none."""
+    the rest's, each node and relationship as :func:`identified` gives it; any other with none.
+    ``model``: the role's label map."""
     if isinstance(made, Answered):
-        rows = answered(made.rows, session) if session is not None else made.rows
+        rows = await identified(made.rows, state, session, label_map(model, session))
         return list(made.columns), [[row.get(c) for c in made.columns] for row in rows]
     return [], []
 
@@ -204,4 +216,46 @@ def _answered(value: Any, graph: store.Graph) -> Any:
             held = _session_node_id(out.get(end), graph)
             if held is not None:
                 out[end] = held
+    return out
+
+
+async def identified(
+    rows: list[dict[str, Any]], state: Any, session: TempSession | None, compiled_over: Any
+) -> list[dict[str, Any]]:
+    """``rows`` (an answer's, serialized) with each node and relationship by its number, the one a
+    graph client, ``id(n)`` and a gds procedure know it by on every worker (REQ-394, REQ-2448): a
+    model one's registered id; one of the session's own, its number in the session negated, and
+    the node as the session holds it (:func:`answered`). ``compiled_over``: the label map the
+    rows were read through (:func:`label_map`)."""
+    from provisa.gql.assembler import register_node_ids, register_rel_ids
+
+    labels: frozenset[str] = frozenset()
+    types: frozenset[str] = frozenset()
+    if session is not None and read.involved(session):
+        labels, types = read.overlaid(compiled_over)
+        graph = store.graph(session)
+        rows = [{k: _numbered(v, graph) for k, v in row.items()} for row in answered(rows, session)]
+    await register_node_ids(rows, state.model_db, overlaid_labels=labels)
+    await register_rel_ids(rows, state.model_db, overlaid_types=types)
+    return rows
+
+
+def _numbered(value: Any, graph: store.Graph) -> Any:
+    """``value`` with the id of each of the session's own nodes and relationships its number."""
+    if isinstance(value, list):
+        return [_numbered(v, graph) for v in value]
+    if not isinstance(value, dict):
+        return value
+    out = {k: _numbered(v, graph) if isinstance(v, (dict, list)) else v for k, v in value.items()}
+    if "startNode" in value and "type" in value:
+        if value.get("identity") in graph.rel_ends:
+            out["identity"] = store.session_node_number(value["identity"])
+        named = ("start", "end")
+    elif "label" in value and "properties" in value:
+        named = ("id",)
+    else:
+        return out
+    for name in named:
+        if isinstance(out.get(name), str) and out[name] in graph.node_keys:
+            out[name] = store.session_node_number(out[name])
     return out

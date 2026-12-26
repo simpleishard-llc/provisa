@@ -1,0 +1,59 @@
+{
+  "entityRecord": {
+    "golden": "Golden Record",
+    "goldenHelp": "Die Werte, die für diesen Datensatz aus allen zugeordneten Quellzeilen behalten wurden, jeweils mit der Spalte, aus der sie stammen, und der Regel, nach der sie behalten wurden.",
+    "value": {
+      "name": "Name",
+      "alias": "Weitere Namen",
+      "key": "Maßgeblicher Schlüssel",
+      "identifier": "Identifikator",
+      "attribute": "Attribut"
+    },
+    "reason": {
+      "canonical": "Aus der kanonischen Quelle",
+      "authoritative": "Der maßgebliche Schlüssel",
+      "linked": "Ein Identifikator einer zugeordneten Zeile"
+    },
+    "nameWithheld": "Der Name dieses Datensatzes stammt aus einer Quelle, die Sie nicht lesen können.",
+    "noName": "Keine Quelle gibt diesem Datensatz einen Namen.",
+    "adoptedIn": "Übernommen in",
+    "sources": "Quelldatensätze",
+    "noSources": "Sie können keine der Quellzeilen lesen, die diesem Datensatz zugeordnet sind.",
+    "system": "System",
+    "table": "Tabelle",
+    "key": "Schlüssel",
+    "keyUnavailable": "Schlüssel für Sie nicht verfügbar",
+    "matchedBy": "Zugeordnet durch",
+    "rung": {
+      "locator": "Zeilenlokator",
+      "identifier": "Identifikator",
+      "key": "Maßgeblicher Schlüssel",
+      "name": "Namensübereinstimmung",
+      "probabilistic": "Probabilistischer Abgleich"
+    },
+    "ruleIn": "{{rule}} {{space}}",
+    "match": "{{rule}}, Bewertung {{score}}",
+    "stewardsAlias": "„{{alias}}“ ist ein vom Steward festgelegter Alias von „{{canonical}}“",
+    "alias": "„{{alias}}“ ist ein Alias von „{{canonical}}“",
+    "reference": "Master-ID {{master}}, Schlüssel {{keys}} in",
+    "lineage": "Lineage",
+    "columnLineage": "Spalten-Lineage von {{view}}:",
+    "related": "Verbundene Datensätze",
+    "details": "Details",
+    "hubKey": "Hub-Schlüssel",
+    "normName": "Normalisierter Name",
+    "firstSeen": "Zuerst gesehen",
+    "lastSeen": "Zuletzt gesehen",
+    "retired": "Außer Dienst",
+    "excluded": "Ausgeschlossen",
+    "yes": "Ja",
+    "no": "Nein",
+    "records": "Datensätze",
+    "sourceRows": "Quellzeilen",
+    "needReview": "Zu prüfende Aliasse",
+    "keptValue": "Wert",
+    "source": "Quelle",
+    "whyKept": "Grund für die Übernahme",
+    "valuesOf": "Werte von {{table}}, {{key}}"
+  }
+}

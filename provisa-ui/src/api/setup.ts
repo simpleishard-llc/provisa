@@ -10,6 +10,7 @@
 
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
 import type { DemoLanding, DemoTourStepDef } from "../tour/demoTour";
+import { changesTables } from "./servedTables";
 
 export interface SetupStatus {
   needs_setup: boolean;
@@ -60,11 +61,13 @@ export async function runSetup(body: {
   use_domains?: boolean | null;
   default_domain?: string;
 }): Promise<{ success: boolean; provider: string }> {
-  const res = await fetch("/setup", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const res = await changesTables(
+    fetch("/setup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
   if (!res.ok) {
     const data = await res.json().catch(() => ({ detail: res.statusText }));
     throw new Error(serverMessage(data, requestFailed("Setup", res.status)));

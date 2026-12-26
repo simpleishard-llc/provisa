@@ -102,36 +102,40 @@ const SCREENS: Screen[] = [
     label: "Natural Language Query",
     prep: async (page) => {
       // Navigate once and let the schema load — NL generation needs it, and a
-      // fresh reload before each attempt produces empty branches. Then retry
-      // generation in place until the GraphQL and Cypher branches populate
-      // (their result tables make the most compelling shot). Generation streams
-      // from a non-deterministic LLM, so some runs leave branches empty.
+      // fresh reload before each attempt produces empty branches. Then ask again
+      // in place until the answer has rows and the GraphQL and Cypher tabs are
+      // ready. Generation streams from a non-deterministic LLM, so some runs
+      // leave branches empty.
       await page.goto(`${FRONTEND_URL}/nl`, { waitUntil: "networkidle", timeout: 20_000 }).catch(() => {});
       await page.waitForTimeout(3500);
-      await page.fill(".nl-textarea", NL_PROMPT);
+      await page.getByTestId("nl-question-input").fill(NL_PROMPT);
       for (let attempt = 1; attempt <= 6; attempt++) {
-        await page.click(".nl-submit-btn");
+        await page.getByTestId("nl-submit-button").click();
         await page
           .waitForFunction(
             () => {
-              const btn = document.querySelector(".nl-submit-btn");
-              const idle = !!btn && !/Generating/.test(btn.textContent || "");
-              return idle && !document.querySelector(".nl-branch-loading");
+              const states = Array.from(document.querySelectorAll("[data-testid^='nl-tab-state-']"));
+              return (
+                states.length > 0 && states.every((s) => s.getAttribute("data-state") !== "working")
+              );
             },
+            undefined,
             { timeout: 90_000 },
           )
           .catch(() => {});
         await page.waitForTimeout(2000);
-        const ready = await page.evaluate(() => {
-          const panels = Array.from(document.querySelectorAll(".nl-branch-panel"));
-          // graphql is panel 1, cypher is panel 2 (order: sql, graphql, cypher, …)
-          return [1, 2].every((i) => {
-            const q = panels[i] && panels[i].querySelector(".nl-branch-query");
-            return !!q && (q.textContent || "").trim().length > 10;
-          });
-        });
+        const ready = await page.evaluate(
+          () =>
+            !!document.querySelector("[data-testid='nl-answer-facts']") &&
+            ["graphql", "cypher"].every(
+              (t) =>
+                document
+                  .querySelector(`[data-testid='nl-tab-state-${t}']`)
+                  ?.getAttribute("data-state") === "ready",
+            ),
+        );
         if (ready) break;
-        console.log(`  …NL branches incomplete, regenerating (attempt ${attempt})`);
+        console.log(`  …NL branches incomplete, asking again (attempt ${attempt})`);
         // Let the shared query connection settle before re-submitting.
         await page.waitForTimeout(3000);
       }

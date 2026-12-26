@@ -14,6 +14,7 @@
 
 import { ENV_HEADER } from "../lib/authFetch";
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 const BASE = `${API_BASE}/admin/synthetic-datasets`;
@@ -121,19 +122,23 @@ export const fetchRelationships = (env: string) =>
   call<DatasetRelationship[]>("fetchRelationships", env, "/-/relationships");
 
 export const generateDataset = (env: string, id: string) =>
-  call<{ id: string; status: string }>(
-    "generateDataset",
-    env,
-    `/${encodeURIComponent(id)}/generate`,
-    {
-      method: "POST",
-    },
+  changesTables(
+    call<{ id: string; status: string }>(
+      "generateDataset",
+      env,
+      `/${encodeURIComponent(id)}/generate`,
+      {
+        method: "POST",
+      },
+    ),
   );
 
 export const fetchReport = (env: string, id: string) =>
   call<ReportRow[]>("fetchReport", env, `/${encodeURIComponent(id)}/report`);
 
 export const dropDataset = (env: string, id: string) =>
-  call<{ id: string; dropped: boolean }>("dropDataset", env, `/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
+  changesTables(
+    call<{ id: string; dropped: boolean }>("dropDataset", env, `/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  );

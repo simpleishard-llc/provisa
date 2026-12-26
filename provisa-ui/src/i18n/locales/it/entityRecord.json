@@ -1,0 +1,59 @@
+{
+  "entityRecord": {
+    "golden": "Golden record",
+    "goldenHelp": "I valori conservati per questo record tra tutte le righe di origine abbinate, ciascuno con la colonna da cui proviene e la regola che l'ha conservato.",
+    "value": {
+      "name": "Nome",
+      "alias": "Altri nomi",
+      "key": "Chiave autorevole",
+      "identifier": "Identificatore",
+      "attribute": "Attributo"
+    },
+    "reason": {
+      "canonical": "Dalla fonte canonica",
+      "authoritative": "La chiave autorevole",
+      "linked": "Un identificatore di una riga abbinata"
+    },
+    "nameWithheld": "Il nome di questo record proviene da una fonte che non potete leggere.",
+    "noName": "Nessuna fonte dà un nome a questo record.",
+    "adoptedIn": "Adottato in",
+    "sources": "Record di origine",
+    "noSources": "Non potete leggere nessuna delle righe di origine abbinate a questo record.",
+    "system": "Sistema",
+    "table": "Tabella",
+    "key": "Chiave",
+    "keyUnavailable": "Chiave non disponibile per voi",
+    "matchedBy": "Abbinato da",
+    "rung": {
+      "locator": "Localizzatore di riga",
+      "identifier": "Identificatore",
+      "key": "Chiave autorevole",
+      "name": "Corrispondenza del nome",
+      "probabilistic": "Corrispondenza probabilistica"
+    },
+    "ruleIn": "{{rule}} {{space}}",
+    "match": "{{rule}}, punteggio {{score}}",
+    "stewardsAlias": "«{{alias}}» è un alias di «{{canonical}}» definito da uno steward",
+    "alias": "«{{alias}}» è un alias di «{{canonical}}»",
+    "reference": "ID master {{master}}, chiavi {{keys}} in",
+    "lineage": "Derivazione",
+    "columnLineage": "Derivazione delle colonne di {{view}}:",
+    "related": "Record correlati",
+    "details": "Dettagli",
+    "hubKey": "Chiave dell'hub",
+    "normName": "Nome normalizzato",
+    "firstSeen": "Visto per la prima volta",
+    "lastSeen": "Visto per l'ultima volta",
+    "retired": "Ritirato",
+    "excluded": "Escluso",
+    "yes": "Sì",
+    "no": "No",
+    "records": "Record",
+    "sourceRows": "Righe di origine",
+    "needReview": "Alias da esaminare",
+    "keptValue": "Valore",
+    "source": "Origine",
+    "whyKept": "Motivo della conservazione",
+    "valuesOf": "Valori di {{table}}, {{key}}"
+  }
+}

@@ -32,7 +32,9 @@ from typing import Any, Protocol, cast
 import sqlglot.expressions as exp
 
 from provisa.compiler.params import IMPLIED_VALUE
+from provisa.core.cypher_refusal import arithmetic_refusal, conversion_refusal
 from provisa.gql.mistakes import invalid_regex, regex_problem, type_mismatch
+from provisa.gql import virtual
 from provisa.gql.expr_ast import (
     Binary,
     Case,
@@ -66,7 +68,8 @@ from provisa.gql.expr_ast import (
 from provisa.gql import spatial, temporal
 from provisa.gql.terms import axiom_table_iri
 from provisa.gql.translator_helpers import _and_all, _json_valued
-from provisa.gql.translator_types import UNION_NODE, CypherTranslateError
+from provisa.gql.translator_types import NODE_ID_FUNCTIONS, UNION_NODE, CypherTranslateError
+from provisa.transpiler.quantified_lists import uncast
 
 #: A regex's leading inline flags, which PostgreSQL takes only at the regex's start.
 _REGEX_FLAGS = re.compile(r"^\(\?[a-zA-Z]+\)")
@@ -215,6 +218,25 @@ class ExprContext(Protocol):
         self, name: str, args: list[exp.Expression], *, distinct: bool
     ) -> exp.Expression:
         """A function call after its args are lowered (Cypher→engine renames/casts live here)."""
+        ...
+
+    def resolve_node_id(
+        self, name: str, var: str | None, lowered: exp.Expression
+    ) -> exp.Expression:
+        """id(), elementId() of the node ``var`` names, or of the one ``lowered`` is."""
+        ...
+
+    def resolve_node(
+        self, expr: CypherExpr, lower: Callable[[CypherExpr], exp.Expression]
+    ) -> tuple[exp.Expression, exp.Expression] | None:
+        """The graph identity and the JSON object of the node ``expr`` is, null in rows where it
+        is bound to none; None where ``expr`` is no node (REQ-2168)."""
+        ...
+
+    def resolve_path(
+        self, expr: CypherExpr, lower: Callable[[CypherExpr], exp.Expression]
+    ) -> exp.Expression:
+        """The JSON object of the path ``expr`` is; anything else is refused (REQ-2168)."""
         ...
 
     def element_list_kind(self, expr: CypherExpr) -> str | None:
@@ -671,22 +693,6 @@ def _json_refused(item: exp.Expression, refused: frozenset[str]) -> exp.Expressi
     return either
 
 
-#: What each conversion takes, as its refusal names it.
-_CONVERSION_TAKES = {
-    "tointeger": "a number, a string or a boolean",
-    "tofloat": "a number or a string",
-    "toboolean": "a boolean, a string or an integer",
-    "tostring": "a number, a string, a boolean or a temporal value",
-}
-
-
-def _conversion_refusal(name: str, kind: str) -> str:
-    return (
-        f"TypeError (InvalidArgumentValue): {name}() takes no {kind}; it converts "
-        f"{_CONVERSION_TAKES[name.lower()]}"
-    )
-
-
 #: A value kind (_value_kind) as json_kind names it, and the type its JSON is read as.
 _JSON_KIND = {
     "number": ("number", "DOUBLE"),
@@ -783,6 +789,12 @@ def _literal_kind(item: CypherExpr) -> str | None:
         if isinstance(item.value, float):
             return "float"
         return "string"
+    if isinstance(item, Unary) and item.op == "-":
+        # A negative number is its sign and a number.
+        number = _literal_kind(item.operand)
+        return number if number in ("integer", "float") else None
+    if isinstance(item, FunctionCall) and item.name.lower() in _FLOAT_FUNCTIONS:
+        return "float"
     if isinstance(item, ListLiteral):
         # A list of its items' type: [1] and ['a'] are lists of two types; [] is a list of any.
         inner = {k for k in map(_literal_kind, item.items) if k is not None}
@@ -905,7 +917,7 @@ class ExprLowering:
         given = node.args[0]
         kind = self._static_kind(given)
         if kind in refused:
-            raise CypherTranslateError(_conversion_refusal(node.name, kind))
+            raise CypherTranslateError(conversion_refusal(node.name, kind))
         if not isinstance(given, Variable):
             return None
         held = self._item_kinds.get(given.name, frozenset()) & refused
@@ -915,7 +927,7 @@ class ExprLowering:
         test = _json_refused(item, frozenset(k for k in held if k is not None))
         if test is None:
             return None
-        message = _conversion_refusal(node.name, " or ".join(sorted(k for k in held if k)))
+        message = conversion_refusal(node.name, " or ".join(sorted(k for k in held if k)))
         return exp.Case(
             ifs=[exp.If(this=test, true=_anon("type_refused", exp.Literal.string(message)))],
             default=self._lower_call(node),
@@ -953,6 +965,7 @@ class ExprLowering:
         if isinstance(node.obj, Variable) and self._element_vars.get(node.obj.name) in (
             "node",
             "rel",
+            "element",
         ):
             # A property of a collected node or relationship: its value in the element's JSON,
             # of the one type its labels give it, else its text.
@@ -1005,7 +1018,16 @@ class ExprLowering:
     def _lower_Unary(self, node: Unary) -> exp.Expression:
         operand = self.lower(node.operand)
         if node.op == "NOT":
+            # A built tree (SPARQL's !(a && b)) holds no Paren of its own: rendered bare, the NOT
+            # would bind to the first side alone.
+            if isinstance(operand, exp.Connector):
+                operand = exp.Paren(this=operand)
             return exp.Not(this=operand)
+        if self._json_item(node.operand):
+            zero = Literal(value=0, kind="number")
+            computed = self._json_arithmetic(Binary(op="-", left=zero, right=node.operand))
+            assert computed is not None, "a value held as its JSON is computed as its number"
+            return computed
         return exp.Neg(this=operand)
 
     def _is_text_identity(self, node: CypherExpr) -> bool:
@@ -1128,6 +1150,105 @@ class ExprLowering:
             )
         return exp.Case(ifs=ifs, default=exp.Null())
 
+    def _json_arithmetic(self, node: Binary) -> exp.Expression | None:  # REQ-2448
+        """Arithmetic on values held as their JSON (a key of a map a command answered), its result
+        as JSON: of integers an integer, of any float a float, + of a string and a value the two
+        as one string, null of null, and any other kind a type error. None where neither side is
+        held so, or a side is known to be text or a list, which + joins it to."""
+        if not (self._json_item(node.left) or self._json_item(node.right)) or any(
+            self._ctx.is_text(side) or self._ctx.is_list(side) for side in (node.left, node.right)
+        ):
+            return None
+        leaves: list[tuple[exp.Expression, bool]] = []  # each value computed on; whether its JSON
+        ops: list[str] = []
+
+        def gather(part: CypherExpr) -> Any:
+            """``part`` as (op, left, right) of its values, each by its place in ``leaves``."""
+            while isinstance(part, Paren):
+                part = part.inner
+            if isinstance(part, Unary) and part.op == "-":
+                part = Binary(op="-", left=Literal(value=0, kind="number"), right=part.operand)
+            if isinstance(part, Binary) and (part.op in _BINARY_ARITH or part.op == "^"):
+                if part is node or self._json_item(part):
+                    ops.append(part.op)
+                    return part.op, gather(part.left), gather(part.right)
+            leaves.append((self.lower(part), self._json_item(part)))
+            floats.append(self._is_float(part))
+            return len(leaves) - 1
+
+        floats: list[bool] = []
+        tree = gather(node)
+        items = [value for value, js in leaves if js]
+
+        def text(item: exp.Expression) -> exp.Expression:
+            return _anon("JSON_EXTRACT_SCALAR", item.copy(), exp.Literal.string("$"))
+
+        def of_kind(item: exp.Expression, *kinds: str) -> exp.Expression:
+            return exp.In(
+                this=_anon("json_kind", item.copy()),
+                expressions=[exp.Literal.string(k) for k in kinds],
+            )
+
+        def made(part: Any, kind: str) -> exp.Expression:
+            """The arithmetic in ``kind``, each value of it read so."""
+            if isinstance(part, int):
+                value, js = leaves[part]
+                if not js and kind == "BIGINT":
+                    return exp.Paren(this=value.copy())
+                read = text(value) if js else exp.Paren(this=value.copy())
+                return exp.Cast(this=read, to=exp.DataType.build(kind))
+            op, left, right = part
+            a, b = made(left, kind), made(right, kind)
+            if op == "^":
+                out: exp.Expression = exp.Pow(this=a, expression=b)
+            elif op == "/" and kind == "BIGINT":
+                out = exp.Div(this=a, expression=b, typed=True)
+            elif op == "/":
+                out = _float_division(a, b)
+            elif op == "%" and kind == "DOUBLE":
+                # Not every engine has % of floats.
+                times = exp.Trunc(this=exp.Div(this=a.copy(), expression=b.copy()))
+                out = exp.Sub(this=a, expression=exp.Mul(this=b, expression=times))
+            else:
+                out = _BINARY_ARITH[op](this=a, expression=b)
+            return exp.Paren(this=out)
+
+        def as_json(value: exp.Expression) -> exp.Expression:
+            return _anon("TO_JSON", value)
+
+        absent = [exp.Is(this=exp.Paren(this=v.copy()), expression=exp.Null()) for v, _ in leaves]
+        absent += [of_kind(i, "null") for i in items]
+        null = exp.Cast(this=exp.Null(), to=exp.DataType.build("JSON"))
+        ifs = [exp.If(this=exp.or_(*absent), true=null)]
+        numbers = [of_kind(i, "number") for i in items]
+        if "^" not in ops and not any(floats):
+            # A float is a JSON number written with a fraction or an exponent (1.0, 1e+20).
+            fraction = exp.Literal.string("[.eE]")
+            whole = [
+                exp.Not(
+                    this=exp.Paren(this=exp.RegexpLike(this=text(i), expression=fraction.copy()))
+                )
+                for i in items
+            ]
+            ifs.append(exp.If(this=exp.and_(*numbers, *whole), true=as_json(made(tree, "BIGINT"))))
+        ifs.append(
+            exp.If(this=exp.and_(*(n.copy() for n in numbers)), true=as_json(made(tree, "DOUBLE")))
+        )
+        if ops == ["+"]:
+            a, b = (
+                text(v) if js else exp.Cast(this=v.copy(), to=exp.DataType.build("TEXT"))
+                for v, js in leaves
+            )
+            joined = [exp.or_(*(of_kind(i, "string") for i in items))]
+            joined += [of_kind(i, "string", "number") for i in items]
+            both = exp.DPipe(safe=True, this=a, expression=b)
+            ifs.append(exp.If(this=exp.and_(*joined), true=as_json(both)))
+        message = arithmetic_refusal(ops[0])
+        refused = _anon("type_refused", exp.Literal.string(message))
+        value = exp.Case(ifs=ifs, default=exp.Cast(this=refused, to=exp.DataType.build("JSON")))
+        # Read as a key is: one JSON value, which the answer decodes.
+        return _anon("JSON_EXTRACT", value, exp.Literal.string("$"))
+
     def _value_kind(self, node: CypherExpr) -> str | None:
         """A value's kind as the statement writes it -- "number", "text" or "boolean" -- where it
         is known when the query is read, else None."""
@@ -1216,6 +1337,9 @@ class ExprLowering:
             )
             if timed is not None:
                 return timed
+            computed = self._json_arithmetic(node)
+            if computed is not None:
+                return computed
             if op == "/" and (self._is_float(node.left) or self._is_float(node.right)):
                 return _float_division(left, right)
             if op == "+" and (self._ctx.is_text(node.left) or self._ctx.is_text(node.right)):
@@ -1265,7 +1389,8 @@ class ExprLowering:
         if op in _BINARY_CMP:
             return _BINARY_CMP[op](this=left, expression=right)
         if op == "^":
-            return exp.Pow(this=left, expression=right)
+            computed = self._json_arithmetic(node)
+            return exp.Pow(this=left, expression=right) if computed is None else computed
         if op == "AND":
             # An OR operand is bracketed: SQL binds AND tighter, and an IR built with no Paren
             # (the SPARQL front end's) would otherwise read ``a AND b OR c``.
@@ -1291,6 +1416,19 @@ class ExprLowering:
                 "any_match", right, _lam("_in", exp.EQ(this=exp.column("_in"), expression=left))
             )
         if op == "IN":
+            read_as = (
+                temporal.SQL_TYPES[left_kind]
+                if left_kind in temporal.POINTS_IN_TIME
+                else "UUID"
+                if self._is_uuid(node.left)
+                else None
+            )
+            if read_as is not None and isinstance(right, exp.Parameter):
+                # The client may give a date or a UUID as its text (JSON has no other): the list is
+                # read as the column's type, as an engine reads one text beside the column but not
+                # a list.
+                listed = exp.DataType.build(f"{read_as}[]", "postgres")
+                right = exp.Cast(this=right, to=listed)
             return self._lower_in(left, node.right, right)
         if op in ("STARTS WITH", "ENDS WITH", "CONTAINS") and {
             self._value_kind(node.left),
@@ -1363,18 +1501,27 @@ class ExprLowering:
             same = exp.Case(ifs=[exp.If(this=either_null, true=exp.Null())], default=exp.false())
         return same if node.op == "=" else exp.Not(this=exp.Paren(this=same))
 
+    def _is_uuid(self, node: CypherExpr) -> bool:
+        """Whether ``node`` is a registered column of UUIDs."""
+        if not (isinstance(node, Property) and isinstance(node.obj, Variable)):
+            return False
+        registered = self._ctx.property_type(exp.column(node.obj.name), node.name)
+        return registered is not None and registered.lower() == "uuid"
+
     def _lower_in(
         self, left: exp.Expression, raw_right: CypherExpr, right: exp.Expression
     ) -> exp.Expression:
         # IN over a literal list becomes an IN (...) tuple; otherwise a membership over an array value:
-        # `x IN list`, or for a list computed by an operator `x = ANY((a + b))` (SQL reads no
-        # `x IN a + b`), bracketed as the comparison it is in SQL.
+        # `x IN list`, or for a list computed by an operator or given by the client
+        # `x = ANY((a + b))`, `x = ANY($1)` (SQL reads no `x IN a + b` and PostgreSQL no `x IN $1`),
+        # bracketed as the comparison it is in SQL. Which list the client gives is not read here: a
+        # translation is kept for every list (cypher_plan.parameter_shape).
         if isinstance(raw_right, ListLiteral):
             return exp.In(this=left, expressions=[self.lower(i) for i in raw_right.items])
         if isinstance(right.unnest(), exp.Array) and right.unnest().expressions:
             # A list the statement writes wholly once read ([3] + [4]): its items, as a tuple.
             return exp.In(this=left, expressions=list(right.unnest().expressions))
-        if isinstance(right.unnest(), exp.Binary):
+        if isinstance(right.unnest(), exp.Binary) or isinstance(uncast(right), exp.Parameter):
             member = exp.EQ(this=left, expression=exp.Any(this=exp.Paren(this=right.unnest())))
             return exp.Paren(this=member)
         return exp.In(this=left, field=right)
@@ -1444,9 +1591,35 @@ class ExprLowering:
         checked = self._checked_conversion(node)
         return checked if checked is not None else self._lower_call(node)
 
+    def _virtual(self, node: FunctionCall) -> exp.Expression:
+        """A virtual node or relationship, or a path's elements (REQ-2168, gql/virtual.py)."""
+
+        def element(expr: CypherExpr) -> exp.Expression | None:
+            if not isinstance(expr, Variable):
+                return None
+            if expr.name in self._element_vars:
+                return exp.column(expr.name)
+            return self._ctx.resolve_element_value(expr.name)
+
+        if virtual.is_path_elements(node):
+            (path,) = virtual.checked_args(node)
+            return virtual.path_elements(node, self._ctx.resolve_path(path, self.lower))
+
+        def bound(expr: CypherExpr) -> tuple[exp.Expression, exp.Expression] | None:
+            if isinstance(expr, Variable) and expr.name in self._element_vars:
+                if self._element_vars[expr.name] != "node":
+                    return None
+                held = exp.column(expr.name)
+                return virtual.identity_in(held), held
+            return self._ctx.resolve_node(expr, self.lower)
+
+        return virtual.Made(node, self.lower, bound, element, self._ctx.given_value).sql()
+
     def _lower_call(self, node: FunctionCall) -> exp.Expression:
         if node.star:
             return exp.Count(big_int=True, this=exp.Star())
+        if virtual.called(node) is not None:
+            return self._virtual(node)
         if (
             node.name.lower() in ("nodes", "relationships")
             and len(node.args) == 1
@@ -1594,6 +1767,14 @@ class ExprLowering:
             and self._ctx.temporal_kind(node.args[0]) == temporal.DURATION
         ):
             return temporal.iso_text(self.lower(node.args[0]))
+        if node.name.lower() in NODE_ID_FUNCTIONS and len(node.args) == 1:
+            given = node.args[0]
+            # A variable is named, never lowered to where its row is held; one a comprehension
+            # binds is its item, read from its JSON.
+            var = given.name if isinstance(given, Variable) else None
+            if var in self._element_vars or var in self._json_vars:
+                var = None
+            return self._ctx.resolve_node_id(node.name.lower(), var, self.lower(given))
         args = [self.lower(a) for a in node.args]
         if (
             node.name.lower() == "range"
@@ -1637,6 +1818,16 @@ class ExprLowering:
             for i in node.items
         ]
         graph = [isinstance(i, Variable) and self._ctx.graph_kind(i.name) for i in node.items]
+        if any(virtual.kind_of(i) is not None for i in node.items):
+            # A virtual node or relationship (REQ-2168) is its JSON object, and so is each item
+            # beside it.
+            return exp.Array(
+                value_constructor=False,
+                expressions=[
+                    _anon("to_json", self.lower(i) if e is None else e)
+                    for i, e in zip(node.items, elements, strict=True)
+                ],
+            )
         if all(e is None for e in elements) and (all(graph) or not any(graph)):
             if _mixed_literal_kinds(node.items):
                 # [1, 'a', true]: one engine type only as each value's JSON (GraphVarKind.JSON_LIST).

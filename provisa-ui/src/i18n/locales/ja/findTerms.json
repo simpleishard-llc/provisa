@@ -71,6 +71,7 @@
     "failed": "スキャンが停止しました：{{error}}",
     "summary": "{{passages}} 件のパッセージを読み取り、{{mentions}} 件の言及、{{candidates}} 件の候補用語。",
     "leftOut": "除外：オントロジーの概念ではないもの {{count}} 件（特定の人物や企業など）、パッセージから引用されていないもの {{misquoted}} 件、用語に解決されなかったもの {{unresolved}} 件。",
+    "leftOutEveryday": "使われているが説明されていない日常語: {{n}}。",
     "filterToReview": "レビュー待ち",
     "filterAll": "すべて",
     "selectAll": "レビュー待ちのドラフトをすべて選択",

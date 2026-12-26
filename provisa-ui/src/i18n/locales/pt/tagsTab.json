@@ -20,6 +20,7 @@
     "scope_rls_rule": "Regra de linha",
     "scope_role": "Função",
     "scope_metric": "Métrica",
+    "scope_agent": "Agente",
     "scope_document": "Documento",
     "scope_section": "Seção do documento",
     "idLabel": "ID da tag",
@@ -64,13 +65,14 @@
     "derivedTag": "derivada",
     "derivedTagHelp": "Derivada do próprio registro de cada objeto e nunca atribuída",
     "purposeTitle": "Para que servem as tags",
-    "purposeBody": "Uma tag é um rótulo único em toda a organização com significado fixo, aplicado a fontes, tabelas, colunas, relacionamentos ou comandos. As tags mudam o comportamento: technical mantém uma coluna fora da exportação do produto de dados, entity transforma os valores de uma coluna em vocabulário de recuperação, deprecated avisa os consumidores para migrarem.",
+    "purposeBody": "Uma tag é um rótulo único em toda a organização com significado fixo, aplicado a fontes, domínios, tabelas, colunas, relacionamentos ou comandos. As tags mudam o comportamento: technical mantém uma coluna fora da exportação do produto de dados, entity transforma os valores de uma coluna em vocabulário de recuperação, deprecated avisa os consumidores para migrarem.",
     "purposeAdd": "Uma tag que se aplica a vários tipos de objeto é uma única tag, então editá-la em qualquer uma das listas com escopo a edita em todas.",
     "purposeAria": "Sobre as tags",
     "outsideTitle": "Atribuições fora dos domínios permitidos",
     "outsideBody": "Ao salvar, estas atribuições foram mantidas. Retire a tag de um objeto ao qual ela já não pertence.",
     "outsideItem": "{{kind}} {{name}}, em {{domains}}",
     "templateSection": "Modelo",
-    "noMatch": "Nenhuma tag corresponde ao filtro"
+    "noMatch": "Nenhuma tag corresponde ao filtro",
+    "scope_domain": "Domínio"
   }
 }

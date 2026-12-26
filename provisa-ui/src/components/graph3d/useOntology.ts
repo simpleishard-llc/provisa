@@ -30,6 +30,7 @@ import {
   type CountRow,
   type OntologyRows,
 } from "./ontologyData";
+import { EVERY_TABLE, type Included } from "./included";
 import {
   tableColumnsField,
   tableColumnsQuery,
@@ -37,7 +38,7 @@ import {
   type TableColumnsRow,
 } from "./tableColumns";
 import { readOntology } from "./ontologyRead";
-import { allHopsCypher, drawnCypher, termsCypherGraph, type Shown } from "./ontologyCypher";
+import { allHopsCypher, drawnCypher, termsCypherGraph, type Drawn } from "./ontologyCypher";
 import { GRAPH_NODE_CAPS } from "../provisa-graph/cap";
 import { scopeOf, type OntologyPreset } from "./ontologyPresets";
 
@@ -50,13 +51,22 @@ export type QueryLanguage = "graphql" | "cypher";
  * root was within the budget, and its hops (All's, or a few hops of a dense part) took it past, so
  * it would draw more than the budget, ``over``. ``walk``: the view's terms as one Cypher query
  * reads them, whatever its Hops (allHopsCypher); null when it reads no term (the Product map's
- * products apart). */
+ * products apart). ``openAs``: ``query`` by a graph's Include options (REQ-2174), which the read
+ * does not state: it reads every table, and the graph says how many it leaves out. */
 export type Loaded =
-  | { data: GraphData; query: string; language: QueryLanguage; walk: Walk | null; over?: undefined }
+  | {
+      data: GraphData;
+      query: string;
+      openAs: (include: Included) => string;
+      language: QueryLanguage;
+      walk: Walk | null;
+      over?: undefined;
+    }
   | {
       over: number;
       rows: CountRow[];
       query: string;
+      openAs: (include: Included) => string;
       language: "graphql";
       walk: Walk | null;
       hops?: true;
@@ -70,13 +80,13 @@ export interface Walk {
   depth: number;
   edgeTypes: string[];
   /** The meta elements the view draws with its terms, each a single hop from a term (REQ-2136). */
-  shown: Shown;
+  shown: Drawn;
 }
 
 /** What ``scope`` draws besides its terms (REQ-2136): a class term's tables under Ontology, the
  * columns a term is and their tables under Columns, the data products holding the tables drawn
  * under Data, the terms' domains under Domains, each in the domains it keeps. */
-export function shownOf(scope: QueryScope): Shown {
+export function shownOf(scope: QueryScope): Drawn {
   return {
     tables: scope.layers.has("ontology"),
     columns: scope.layers.has("columns"),
@@ -102,6 +112,16 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
   const terms = readsTerms(scope);
   const count = terms ? ontologyCountQuery(m, scope) : null;
   if (query === null || (terms && count === null)) return null;
+  // The query read, by the Include options: with ``some`` term at its root or without.
+  const graphqlAs =
+    (some: boolean) =>
+    (include: Included): string => {
+      const asked = { ...scope, include };
+      // Nothing to read without a term: it opens as the terms' query, as readOntology says.
+      const text = ontologyQuery(m, asked, some) ?? ontologyQuery(m, asked);
+      if (text === null) throw new Error("the ontology was read, but not by its Include options");
+      return text;
+    };
   const budget = readBudget(scope);
   const counted =
     count === null ? [] : (await dataGraphql<{ _terms: CountRow[] }>(count, {}, role))._terms;
@@ -118,7 +138,14 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
       : null;
   // Past the budget at the root, the view draws the terms counted alone (the overview's).
   if (counted.length > budget)
-    return { over: counted.length, rows: counted, query, language: "graphql", walk: walk(0) };
+    return {
+      over: counted.length,
+      rows: counted,
+      query,
+      openAs: graphqlAs(true),
+      language: "graphql",
+      walk: walk(0),
+    };
   // No term at the root, so no hop past it: a product with no terms (a new one) reads itself
   // alone. Else a search's or a focus's neighbourhood is kept by its root's where, one read; All's
   // is walked a hop at a time, each term once.
@@ -142,6 +169,7 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
     over: budget,
     rows: counted,
     query,
+    openAs: graphqlAs(true),
     language: "graphql",
     walk: walked,
     hops: true,
@@ -151,20 +179,19 @@ export async function loadOntology(role: string, scope: QueryScope): Promise<Loa
   // its hops its reach filter; All's, the Cypher variable-length query from its root's terms.
   const data = ontologyGraph(rows, scope);
   if (levels > 0 && data.nodes.length > budget) return past;
-  const said =
-    opened.language === "graphql"
-      ? { query: opened.query, language: opened.language, walk: walked }
-      : {
-          query: allHopsCypher(
-            await termsCypherGraph(role),
-            opened.roots,
-            opened.depth,
-            scope.edgeTypes,
-            shownOf(scope),
-          ),
-          language: opened.language,
-          walk: walked,
-        };
+  let openAs = graphqlAs(counted.length > 0);
+  if (opened.language === "cypher") {
+    const graph = await termsCypherGraph(role);
+    const { roots, depth } = opened;
+    openAs = (include) =>
+      allHopsCypher(graph, roots, depth, scope.edgeTypes, { ...shownOf(scope), include });
+  }
+  const said = {
+    query: opened.language === "graphql" ? opened.query : openAs(EVERY_TABLE),
+    openAs,
+    language: opened.language,
+    walk: walked,
+  };
   // Only the Product map reads products apart, and draws their lineage.
   const products = rows.data_products ?? [];
   if (!scope.products || !scope.layers.has("lineage")) return { data, ...said };
@@ -208,11 +235,11 @@ function everything(preset: OntologyPreset, on: readonly LayerId[], lanes: boole
 
 /** The view's terms as one Cypher query, written when it is asked for (Open as query): the walk
  * the view's read states (``walk``), or the terms a focus draws within it (``drawn``). ``key``
- * names the walk, so a query written is the view's while the key holds. */
+ * names the walk, so a query written is the view's while the key and the Include options hold. */
 export interface ViewCypher {
   key: string;
-  walk: () => Promise<string>;
-  drawn: (terms: readonly number[]) => Promise<string>;
+  walk: (include: Included) => Promise<string>;
+  drawn: (terms: readonly number[], include: Included) => Promise<string>;
 }
 
 /** What a read came to, and how the view says it. */
@@ -374,19 +401,21 @@ export function useOntology(preset: OntologyPreset, enabled: boolean) {
         : overview && scoped.over !== undefined
           ? overviewGraph(scoped.rows, said)
           : EMPTY;
-  const columnsField =
-    shownTables.length === 0 || columnsReader === null
-      ? null
-      : tableColumnsField(columnsReader, shownTables);
   // REQ-2136: Open as query hands over the query of the scope now asked for, never the one before:
   // none while that scope's read is in flight.
   // A Cypher query (All hops) reads no columns on asking: they are a GraphQL root of their own.
+  // It is written by the graph's Include options (REQ-2174), which the read does not state.
   const text =
-    scoped?.query === undefined || scopedFor !== scope
+    scoped === null || scopedFor !== scope
       ? null
-      : columnsField === null || scoped.language === "cypher"
-        ? scoped.query
-        : scoped.query.replace(/\n}$/, `\n  ${columnsField}\n}`);
+      : (include: Included): string => {
+          const read = scoped.openAs(include);
+          const columnsField =
+            shownTables.length === 0 || columnsReader === null || scoped.language === "cypher"
+              ? null
+              : tableColumnsField(columnsReader, shownTables, include);
+          return columnsField === null ? read : read.replace(/\n}$/, `\n  ${columnsField}\n}`);
+        };
   // The language ``text`` is written in; none while there is no text.
   const language: QueryLanguage | null = text === null || scoped === null ? null : scoped.language;
   // REQ-2136, REQ-2174: the view opens as Cypher in every state: its terms walked as its read
@@ -398,10 +427,16 @@ export function useOntology(preset: OntologyPreset, enabled: boolean) {
     const w = JSON.parse(walkKey) as Walk;
     return {
       key: walkKey,
-      walk: async () =>
-        allHopsCypher(await termsCypherGraph(actingRoles), w.roots, w.depth, w.edgeTypes, w.shown),
-      drawn: async (terms) =>
-        drawnCypher(await termsCypherGraph(actingRoles), terms, w.edgeTypes, w.shown),
+      walk: async (include) =>
+        allHopsCypher(await termsCypherGraph(actingRoles), w.roots, w.depth, w.edgeTypes, {
+          ...w.shown,
+          include,
+        }),
+      drawn: async (terms, include) =>
+        drawnCypher(await termsCypherGraph(actingRoles), terms, w.edgeTypes, {
+          ...w.shown,
+          include,
+        }),
     };
   }, [walkKey, actingRoles]);
   const notice =

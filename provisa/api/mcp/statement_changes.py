@@ -387,7 +387,7 @@ def _judge_graphql(state: Any, role: str, text: str, *, whole: bool = False) -> 
         }
         mutation = operation.operation == OperationType.MUTATION
         commands = _command_fields(state, role, "Mutation" if mutation else "Query")
-        for field in _root_fields(operation, fragments):
+        for field in _root_fields(operation, fragments, set()):
             assert isinstance(field, FieldNode)
             command = commands.get(field.name.value)
             if command is not None:
@@ -409,8 +409,9 @@ def _command_fields(state: Any, role: str, root: str) -> dict[str, dict]:
     return {f.field_name: f.definition for f in command_fields(schema) if f.root == root}
 
 
-def _root_fields(selecting: Any, fragments: dict[str, Any], seen: tuple = ()) -> Iterator[Any]:
-    """The root fields an operation selects, those of the fragments it spreads included."""
+def _root_fields(selecting: Any, fragments: dict[str, Any], read: set[str]) -> Iterator[Any]:
+    """The root fields an operation selects, those of the fragments it spreads included. ``read``
+    holds the names of the operation's fragments already read: each is read once."""
     from graphql import FieldNode, FragmentSpreadNode
 
     for selection in selecting.selection_set.selections:
@@ -418,10 +419,11 @@ def _root_fields(selecting: Any, fragments: dict[str, Any], seen: tuple = ()) ->
             yield selection
         elif isinstance(selection, FragmentSpreadNode):
             name = selection.name.value
-            if name in fragments and name not in seen:
-                yield from _root_fields(fragments[name], fragments, (*seen, name))
+            if name in fragments and name not in read:
+                read.add(name)
+                yield from _root_fields(fragments[name], fragments, read)
         else:
-            yield from _root_fields(selection, fragments, seen)
+            yield from _root_fields(selection, fragments, read)
 
 
 # --- SPARQL ------------------------------------------------------------------------------------

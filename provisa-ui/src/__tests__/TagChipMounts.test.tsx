@@ -117,6 +117,17 @@ vi.mock("../api/referenceLibrary", async (importOriginal) => ({
   fetchLibrary: vi.fn(async () => [DOC]),
   fetchLibraryDocument: vi.fn(async () => DETAIL),
   fetchCitedBy: vi.fn(async () => ({ terms: [], drifted: 0 })),
+  fetchDocumentTerms: vi.fn(async () => ({
+    state: "done",
+    reason: null,
+    step: null,
+    batch: null,
+    batches: null,
+    scan_id: null,
+    found: 0,
+    waiting: 0,
+    terms: [],
+  })),
   fetchCollections: vi.fn(async () => ({
     collections: [],
     defaults: { glob: "**/*", exclude_dirs: [".git"] },

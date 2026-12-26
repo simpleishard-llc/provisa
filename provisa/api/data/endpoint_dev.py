@@ -309,9 +309,10 @@ async def _typed_rows(result) -> list[list]:  # REQ-1867, REQ-1961
     ]
 
 
-async def _json_answer(result, state) -> tuple[Any, Any, Any]:  # REQ-1867, REQ-1961
+async def _json_answer(result, state) -> tuple[Any, Any, Any, str | None]:  # REQ-1867, REQ-1961
     """A JSON answer's rows (each a dict of its columns, a registered column written as its
-    registered type), its columns and their types.
+    registered type), its columns and their types; and the field its encoded form is kept as
+    beside a response-cache hit, None when none is.
 
     On a response-cache hit they are the bytes kept beside its entry (``json_response.Fragment``
     each, written as they are), or encoded once from the Arrow entry and kept (REQ-1867, ENCODED
@@ -323,20 +324,22 @@ async def _json_answer(result, state) -> tuple[Any, Any, Any]:  # REQ-1867, REQ-
 
     entry = result.cache_entry
     if entry is None:
-        return await _answer_values(result)
+        return *await _answer_values(result), None
     exact = exact_decimals()  # REQ-2171: the form a decimal has in this answer
     field = encoded.shape_field("sql_http", "json", exact)
     kept = await encoded.served(state, entry, field)
+    held = kept is not None
     if kept is None:
         raised_before = raised()
+        values = await _answer_values(result)
         kept = encoded.Encoded(
-            tuple(dumps(v, exact_decimals=exact) for v in await _answer_values(result)),
-            {},
+            tuple(dumps(v, exact_decimals=exact) for v in values),
+            {"rows": len(values[0])},  # REQ-2404: the adapter's record of a request it answers
             encoded.warnings_since(raised_before),
         )
-        await encoded.keep(state, entry, field, kept)
+        held = await encoded.keep(state, entry, field, kept)
     rows, columns, types = (Fragment(p) for p in kept.parts)
-    return rows, columns, types
+    return rows, columns, types, field if held else None
 
 
 async def _answer_values(result) -> tuple[list[dict], list[str], list[str] | None]:
@@ -495,7 +498,10 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
         _qs_mod.begin(plan_entries=True)
     _t0 = _time.perf_counter()
 
+    encoded_as: str | None = None  # the field a response-cache hit's encoded form is kept as
+
     async def _finalize(result):
+        nonlocal encoded_as
         # REQ-536: HIT (with the entry's age) when the pipeline served this result from the
         # response cache, else MISS — reported on every response shape below.
         from provisa.cache.middleware import build_cache_headers
@@ -512,7 +518,7 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
         # Read only by the JSON answers below.
         rows_as_dicts = json_columns = json_types = None
         if output_format == "json":
-            rows_as_dicts, json_columns, json_types = await _json_answer(result, state)
+            rows_as_dicts, json_columns, json_types, encoded_as = await _json_answer(result, state)
         if stats_enabled:
             # REQ-1517: the entries and the execution DAG are recorded by the pipeline terminal
             # (provisa.executor.plan_stats), which knows the real route, source and optimizations.
@@ -638,7 +644,7 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
     response = await _finalize(result)
     if observed is not None and output_format == "json" and not stats_enabled:
         plain = result.redirect is None and result.cache_entry is None
-        written = await _written_as(result) if plain else None
+        written = await _written_as(result) if plain else encoded_as
         await observed.keep(
             raw_request, state, role_id, request.sql, request.params, response, written
         )

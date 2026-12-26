@@ -195,7 +195,6 @@ async def test_a_mutation_of_one_setting_is_held_to_the_fixed_value(
 ):
     from unittest.mock import AsyncMock, MagicMock
 
-    import provisa.api.admin.schema_mutation as schema_mutation
     from provisa.api.admin.schema_mutation import Mutation
     from provisa.api.admin.types import MutationResult
     from tests.unit.gate_identity import grant
@@ -213,9 +212,7 @@ async def test_a_mutation_of_one_setting_is_held_to_the_fixed_value(
     acquire.__aenter__ = AsyncMock(return_value=conn)
     acquire.__aexit__ = AsyncMock(return_value=None)
     monkeypatch.setattr(values, "fixed_refusal_by_id", refused)
-    monkeypatch.setattr(
-        schema_mutation, "_get_pool", AsyncMock(return_value=MagicMock(acquire=lambda: acquire))
-    )
+    monkeypatch.setattr("provisa.api.app.state.model_db", MagicMock(acquire=lambda: acquire))
     info = grant(monkeypatch, "source_registration", state=app_mod.state)[0]
 
     result = await getattr(Mutation(), mutation)(info, **arguments)
@@ -272,9 +269,7 @@ async def test_update_source_is_held_by_the_stored_mapping(monkeypatch):
     acquire.__aexit__ = AsyncMock(return_value=None)
     stored = {"connector": "crm"}
     monkeypatch.setattr(values, "fixed_refusal", refused)
-    monkeypatch.setattr(
-        schema_mutation, "_get_pool", AsyncMock(return_value=MagicMock(acquire=lambda: acquire))
-    )
+    monkeypatch.setattr("provisa.api.app.state.model_db", MagicMock(acquire=lambda: acquire))
     monkeypatch.setattr(source_repo, "get", AsyncMock(return_value={"mapping": stored}))
     monkeypatch.setattr(schema_mutation, "engine_unreachable", lambda *a: None)
     monkeypatch.setattr(schema_mutation, "landing_ttl_refusal", AsyncMock(return_value=None))

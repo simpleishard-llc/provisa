@@ -90,6 +90,13 @@ def _flat(entry: str, out: IdpLists) -> None:
     kinds[kind] = (*held, identifier) if identifier else held
 
 
+def flat_entries(claim: object) -> list[str]:
+    """The entries of ``claim`` in the flat form; none when it is no list."""
+    if not isinstance(claim, list):
+        return []
+    return [entry for entry in claim if isinstance(entry, str) and entry.startswith(FLAT_PREFIX)]
+
+
 def parse_idp_entitlements(claims: Mapping | None, nested_claim: str | None) -> IdpLists:
     """The lists a token carries, per role and kind: the claim its provider names for the nested
     form (``nested_claim``; None reads no nested lists) and every flat entry of its list claims,
@@ -101,10 +108,8 @@ def parse_idp_entitlements(claims: Mapping | None, nested_claim: str | None) -> 
         else {}
     )
     for name, value in claims.items():
-        if name == nested_claim or not isinstance(value, list):
-            continue
-        for entry in value:
-            if isinstance(entry, str) and entry.startswith(FLAT_PREFIX):
+        if name != nested_claim:
+            for entry in flat_entries(value):
                 _flat(entry, out)
     return out
 

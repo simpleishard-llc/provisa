@@ -71,13 +71,13 @@
     "failed": "A análise parou: {{error}}",
     "summary": "{{passages}} trechos lidos, {{mentions}} menções, {{candidates}} termos candidatos.",
     "leftOut": "Deixados de fora: {{count}} que não são conceitos da ontologia (como pessoas ou empresas nomeadas), {{misquoted}} não citados do seu trecho, {{unresolved}} não resolvidos em um termo.",
+    "leftOutEveryday": "Palavras comuns usadas, mas não explicadas: {{n}}.",
     "filterToReview": "A revisar",
     "filterAll": "Todos",
     "selectAll": "Selecionar todos os rascunhos a revisar",
     "acceptSelected": "Aceitar selecionados",
     "acceptSelectedHint": "Cada rascunho selecionado é decidido conforme propõe: um novo termo é adicionado, uma correspondência é mesclada ao termo correspondente.",
     "bulkDone_one": "{{count}} rascunho decidido.",
-    "bulkDone_many": "{{count}} de rascunhos decididos.",
     "bulkDone_other": "{{count}} rascunhos decididos.",
     "bulkRefused": "{{name}}: {{message}}",
     "proposeRelationships": "Propor relações",
@@ -113,7 +113,6 @@
     "variantReference": "referência",
     "noSynonyms": "Nenhum encontrado.",
     "passages_one": "{{count}} trecho de origem",
-    "passages_many": "{{count}} de trechos de origem",
     "passages_other": "{{count}} trechos de origem",
     "passageWhere": "{{document}}, {{where}}",
     "section": "seção {{section}}",
@@ -135,6 +134,8 @@
     "name": "Nome",
     "acceptDone": "{{name}} adicionado à ontologia.",
     "mergeDone": "{{name}} mesclado.",
-    "rejectDone": "{{name}} rejeitado."
+    "rejectDone": "{{name}} rejeitado.",
+    "bulkDone_many": "{{count}} de rascunhos decididos.",
+    "passages_many": "{{count}} de trechos de origem"
   }
 }

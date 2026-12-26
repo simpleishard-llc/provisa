@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+// REQ-2450 (amended 2026-12-23): a record view's Related records, or why there are none.
 // REQ-2281 (amended 2026-12-03, ENTITY MAP AND INSTANCE GRAPH): the actual graph of one hub row --
 // the row and its neighbours one hop out, expanded a hop at a time, drawn by the one 2D graph
 // (REQ-2239). Parallel edges are one line with their count; picking it lists them with their
@@ -15,7 +16,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Anchor, Button, Group, Loader, Text } from "@mantine/core";
+import { Alert, Anchor, Button, Group, Loader, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import {
   branchesOf,
@@ -27,8 +28,9 @@ import {
   type HubRow,
 } from "../../api/entityInstances";
 import { entityHref } from "../../lib/entityHref";
+import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { SidePanel } from "../collapsible/SidePanel";
-import { EntityLink } from "../EntityLink";
+import { EntityLink, EntityPageLink } from "../EntityLink";
 import { BreakableName } from "../list/BreakableName";
 import { ProvisaGraph } from "../provisa-graph/ProvisaGraph";
 import {
@@ -62,22 +64,8 @@ function Facts({ values, testId }: { values: Record<string, unknown>; testId: st
   );
 }
 
-/** A hub row picked: its properties as the reader reads them, and its ways on. */
-function RowDetail({
-  graph,
-  row,
-  expanded,
-  onToggle,
-  onMap,
-}: {
-  graph: HubGraph;
-  row: HubRow;
-  /** null: the row has no way out to expand. */
-  expanded: boolean | null;
-  onToggle: () => void;
-  onMap: () => void;
-}) {
-  const { t } = useTranslation();
+/** A hub row's own fields as the reader reads them. */
+function RowFacts({ graph, row }: { graph: HubGraph; row: HubRow }) {
   const [values, setValues] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -94,11 +82,55 @@ function RowDetail({
       live = false;
     };
   }, [graph, row]);
+  if (error !== null)
+    return (
+      <Alert color="red" data-testid="entity-instance-row-error">
+        {error}
+      </Alert>
+    );
+  if (values === null) return <Loader size="sm" />;
+  return <Facts values={values} testId="entity-instance-row-facts" />;
+}
+
+function OnMap({ onMap }: { onMap: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Button size="xs" variant="default" onClick={onMap} data-testid="entity-instance-on-map">
+      {t("entityGraph.instance.showOnMap")}
+    </Button>
+  );
+}
+
+/** A record picked: its own view, its ways on, and its hub row's fields under Details. */
+function RowDetail({
+  graph,
+  row,
+  href,
+  expanded,
+  onToggle,
+  onMap,
+}: {
+  graph: HubGraph;
+  row: HubRow;
+  /** The address of its record view; null for the record whose view this is. */
+  href: string | null;
+  /** null: the row has no way out to expand. */
+  expanded: boolean | null;
+  onToggle: () => void;
+  onMap: () => void;
+}) {
+  const { t } = useTranslation();
   return (
     <section data-testid="entity-instance-row" aria-live="polite">
       <div className="p3d-col-head">
         <h4>
-          <BreakableName name={rowName(row)} />
+          {href === null ? (
+            <BreakableName name={rowName(row)} />
+          ) : (
+            <Anchor component={Link} to={href} inherit data-testid="entity-instance-open">
+              <BreakableName name={rowName(row)} />
+            </Anchor>
+          )}
         </h4>
         <span className="p3d-kind">
           <Anchor component={Link} to={entityHref("entity", row.entity)} size="xs">
@@ -117,18 +149,21 @@ function RowDetail({
             {t(expanded ? "entityGraph.instance.collapse" : "entityGraph.instance.expand")}
           </Button>
         )}
-        <Button size="xs" variant="default" onClick={onMap} data-testid="entity-instance-on-map">
-          {t("entityGraph.instance.showOnMap")}
-        </Button>
+        <OnMap onMap={onMap} />
       </Group>
-      {error !== null ? (
-        <Alert color="red" data-testid="entity-instance-row-error">
-          {error}
-        </Alert>
-      ) : values === null ? (
-        <Loader size="sm" />
-      ) : (
-        <Facts values={values} testId="entity-instance-row-facts" />
+      {/* The record whose view this is has its own Details there. */}
+      {href !== null && (
+        <Collapsibles id="entities.related">
+          <CollapsibleItem
+            value="details"
+            title={t("entityRecord.details")}
+            controlTestId="entity-instance-details-toggle"
+            defaultOpen={false}
+            mountWhenOpen
+          >
+            <RowFacts graph={graph} row={row} />
+          </CollapsibleItem>
+        </Collapsibles>
       )}
     </section>
   );
@@ -214,15 +249,19 @@ const readHops = (graph: HubGraph, row: HubRow): Promise<Hop[]> =>
     })),
   );
 
-/** The graph of hub row ``root``, opened on it and its neighbours one hop out. A view of one row:
- * the caller keys it by the row. */
+/** The records of other entities hub row ``root`` is connected to: its graph, opened on it and its
+ * neighbours one hop out, or why there is none to draw. A view of one row: the caller keys it by
+ * the row. */
 export function EntityInstanceGraph({
   graph,
   root,
+  hrefOf,
   onMap,
 }: {
   graph: HubGraph;
   root: HubRow;
+  /** The address of a record's own view. */
+  hrefOf: (row: HubRow) => string;
   /** Show an entity's place on the map. */
   onMap: (entity: string) => void;
 }) {
@@ -329,8 +368,30 @@ export function EntityInstanceGraph({
   };
   const row = picked?.kind === "row" ? drawn.rows.get(picked.id) : undefined;
   const line = picked?.kind === "edge" ? drawn.edges.get(picked.id) : undefined;
+  const rootId = rowId(root);
+  // Why there is nothing to draw: the entity has no relationships, or this record no connection.
+  const none = !canExpand(root)
+    ? "noRelationships"
+    : expanded.get(rootId)?.every((h) => h.neighbours.length === 0)
+      ? "noConnections"
+      : null;
+  if (none !== null)
+    return (
+      <Stack gap="xs" align="flex-start">
+        <Text fz="sm" c="dimmed" data-testid="entity-instances-none">
+          {t(`entityGraph.instance.${none}`, { entity: root.entity, name: rowName(root) })}{" "}
+          {none === "noRelationships" && (
+            <EntityPageLink href="/relationships" inherit testId="entity-instances-add">
+              {t("entityGraph.instance.addRelationship")}
+            </EntityPageLink>
+          )}
+        </Text>
+        <OnMap onMap={() => onMap(root.entity)} />
+      </Stack>
+    );
+  const expandable = [...drawn.rows].some(([id, r]) => id !== rootId && canExpand(r));
   return (
-    <div className="p3d g3d is-expanded" data-testid="entity-instances">
+    <div className="p3d g3d g3d-related" data-testid="entity-instances">
       {error !== null && (
         <Alert color="red" data-testid="entity-instances-error">
           {error}
@@ -341,6 +402,7 @@ export function EntityInstanceGraph({
           <ProvisaGraph
             graph={drawn.spec}
             preset="force"
+            opensOn={rootId}
             testId="entity-instances-graph"
             ariaLabel={t("entityGraph.instance.graphLabel", { name: rowName(root) })}
             exportName={`${root.entity}-records`}
@@ -357,7 +419,7 @@ export function EntityInstanceGraph({
                 <Loader size="sm" data-testid="entity-instances-reading" />
               )
             }
-            hint={t("entityGraph.instance.hint")}
+            hint={expandable ? t("entityGraph.instance.hint") : undefined}
           />
         </div>
         <SidePanel view="entity-instances" reveal={picks} testId="entity-instances-side-panel">
@@ -367,6 +429,7 @@ export function EntityInstanceGraph({
                 key={rowId(row)}
                 graph={graph}
                 row={row}
+                href={rowId(row) === rootId ? null : hrefOf(row)}
                 expanded={canExpand(row) ? expanded.has(rowId(row)) : null}
                 onToggle={() => toggle(rowId(row))}
                 onMap={() => onMap(row.entity)}

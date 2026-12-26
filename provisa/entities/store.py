@@ -54,6 +54,7 @@ from provisa.entities.model import (
     AliasesRefused,
     EntityRefused,
 )
+from provisa.entities.reading import in_one_reading, once
 from provisa.entities.normalize import (
     NAME_RULES,
     effective_rules,
@@ -152,6 +153,60 @@ def normalization_of(raw: Any) -> dict:
     return out
 
 
+@once
+async def _entity_names(conn: "Connection") -> list[tuple[str, int]]:
+    """Every entity's name and term, retired ones included: a name stays taken."""
+    rows = (await conn.execute_core(select(entities.c.name, entities.c.term_id))).fetchall()
+    return [(r.name, r.term_id) for r in rows]
+
+
+async def refuse_term(conn: "Connection", term_id: int, name: str) -> None:
+    """Refuse, by name, glossary term ``term_id`` named ``name`` where it can be no entity whatever
+    roles its groundings take: its name is reserved or taken, or it is grounded only on library
+    tables. What :func:`create_entity` asks of a term, and what the terms offered by + Entity are
+    listed with (:func:`term_refusals`)."""
+    from provisa.entities.groundings import refuse_library_grounding_only
+    from provisa.entities.text.builtin import is_builtin
+
+    if is_builtin(name):
+        # REQ-2282 (amended 2026-12-02): text_<type> is a built-in text entity's name.
+        raise EntityRefused(
+            f"{name!r} is the name of a built-in text entity",
+            "entity.name_reserved",
+            name=name,
+        )
+    for taken, of_term in await _entity_names(conn):
+        if taken == name or of_term == term_id:
+            raise EntityRefused(
+                f"An entity named {taken!r} already exists: entity names are org-wide",
+                "entity.name_taken",
+                name=taken,
+            )
+    # REQ-2281 (amended 2026-12-16): a term grounded only on library tables has no data grounding.
+    await refuse_library_grounding_only(conn, term_id)
+
+
+@in_one_reading
+async def term_refusals(
+    conn: "Connection", terms: "Iterable[tuple[int, str]]"
+) -> dict[int, EntityRefused | None]:
+    """REQ-2281 (amended 2026-12-24, AN ENTITY CAN ALSO BE STARTED FROM THE ENTITIES PAGE): for
+    each term (its id and name), the refusal Make an entity would answer whatever roles were
+    confirmed, or None for a term that can become an entity."""
+    from provisa.entities.groundings import refuse_without_usable_grounding
+
+    out: dict[int, EntityRefused | None] = {}
+    for term_id, name in terms:
+        try:
+            await refuse_term(conn, term_id, name)
+            await refuse_without_usable_grounding(conn, term_id, name)
+        except EntityRefused as refusal:
+            out[term_id] = refusal
+        else:
+            out[term_id] = None
+    return out
+
+
 async def create_entity(
     conn: "Connection",
     term_id: int,
@@ -175,7 +230,6 @@ async def create_entity(
     authoritative key grounding. Returns the entity's name."""
     from provisa.entities.groundings import (
         refuse_key_on_resolved,
-        refuse_library_grounding_only,
         refuse_without_authoritative_key,
         refuse_without_name_or_identifier,
     )
@@ -201,30 +255,7 @@ async def create_entity(
             "entity.term_not_found",
             termId=term_id,
         )
-    from provisa.entities.text.builtin import is_builtin
-
-    if is_builtin(term.name):
-        # REQ-2282 (amended 2026-12-02): text_<type> is a built-in text entity's name.
-        raise EntityRefused(
-            f"{term.name!r} is the name of a built-in text entity",
-            "entity.name_reserved",
-            name=term.name,
-        )
-    taken = (
-        await conn.execute_core(
-            select(entities.c.name).where(
-                (entities.c.name == term.name) | (entities.c.term_id == term_id)
-            )
-        )
-    ).fetchone()
-    if taken is not None:
-        raise EntityRefused(
-            f"An entity named {taken.name!r} already exists: entity names are org-wide",
-            "entity.name_taken",
-            name=taken.name,
-        )
-    # REQ-2281 (amended 2026-12-16): a term grounded only on library tables has no data grounding.
-    await refuse_library_grounding_only(conn, term_id)
+    await refuse_term(conn, term_id, term.name)
     canonical: list[dict] = []
     if kind == "keyed":
         key = await refuse_without_authoritative_key(conn, term_id)
@@ -260,7 +291,6 @@ def _entity_row(row: Any) -> dict:
     out["canonical"] = list(out["canonical"] or [])
     out["attribute_survivorship"] = dict(out["attribute_survivorship"])
     out["alias_lists"] = list(out["alias_lists"])
-    out["crosswalks"] = list(out["crosswalks"])
     out["value_sources"] = list(out["value_sources"])
     return out
 
@@ -367,17 +397,15 @@ async def update_entity(
     closed: bool | None = None,
     attribute_survivorship: "dict[str, str] | None" = None,
     alias_lists: "list[dict] | None" = None,
-    crosswalks: "list[dict] | None" = None,
 ) -> None:
     """Change an entity's normalization, disclosure, survivorship rule, fuzzy-matching threshold,
     name frequency threshold, blocking keys, block size limit, canonical sources, whether it is
     closed or the survivorship rule of each of its attributes (``attribute_survivorship``,
     {attribute name: rule}, replacing the rules chosen before; REQ-2281 amended 2026-12-07) or its
     alias lists (``alias_lists``, as :func:`check_alias_lists` returns them, replacing the lists
-    before; amended 2026-12-08) or its cross-reference adapters (``crosswalks``, as
-    :func:`provisa.entities.crosswalk_store.check_crosswalks` returns them, replacing those before;
-    amended 2026-12-20); None leaves one as it is. ``no_fuzzy`` turns fuzzy matching off, ``no_name_frequency`` lets every
-    equal name merge, ``default_blocking`` blocks by the roles' defaults (REQ-2374)."""
+    before; amended 2026-12-08); None leaves one as it is. ``no_fuzzy`` turns fuzzy matching off,
+    ``no_name_frequency`` lets every equal name merge, ``default_blocking`` blocks by the roles'
+    defaults (REQ-2374)."""
     await _require(conn, name)
     values: dict[str, Any] = {}
     if normalization is not None:
@@ -415,8 +443,6 @@ async def update_entity(
         )
     if alias_lists is not None:
         values["alias_lists"] = alias_lists
-    if crosswalks is not None:
-        values["crosswalks"] = crosswalks
     if closed is not None or canonical is not None:
         held = await _require(conn, name)
         if values.get("closed", held["closed"]) and not values.get("canonical", held["canonical"]):

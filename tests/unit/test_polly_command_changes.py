@@ -218,7 +218,8 @@ class TestWhichAreChanges:
             asks = command_tools.change(state, "analyst", name) is not None
             (confirmed if asks else at_once).add(command["name"])
         mutations = {c["name"] for c in builtin_commands.declared() if c["kind"] == "mutation"}
-        assert confirmed == mutations - {"provisa.graph_clear"}
+        own = {"provisa.graph_clear", "gds_page_rank_write", "gds_wcc_write"}
+        assert confirmed == mutations - own
         assert {"provisa.remove_table", "provisa.refresh_mv"} <= confirmed
         assert "gds_graph_project" in at_once
 

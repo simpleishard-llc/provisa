@@ -15,6 +15,8 @@ diagrams (mermaid in Analyze) are not graph views.
   ("+N columns"); clicking it is the view's `onMore`.
 - `edges`: `{ id, source, target, label?, arrow?, dashed?, tone?, data? }`.
 - `groups`: `{ id, label, description?, collapsed? }`.
+- `boxes`, `onToggleBox`: the nodes that stand for others (REQ-2459, the ERD's entities), each
+  `{ id, name, expanded }`: a node while collapsed, a group round its members while expanded.
 - `preset`: `"layered"` (ELK layered, groups packed), `"lanes"` (fixed lanes left to right,
   sorted and placed by the component, no layout library), `"flow"` (ELK layered left to right,
   lineage's and a role's inheritance graph's; its lines are bezier unless the view's `options`
@@ -84,6 +86,13 @@ weight 700.
 - A term's status: draft italic, deprecated at 55% opacity, retired at 35%.
 - A withdrawn table (`withdrawn`, REQ-1921) keeps its box with its border dashed; its lines are
   dashed too.
+- What a node is to an entity (`standing`, REQ-2459, amended 2026-12-24). A `source`, whose rows
+  feed the entity, is solid: filled with its type's colour at 30% inside a 1.5px border of it, its
+  band kept. A `reference`, which only refers to the entity, is an outline: a 1px border in its
+  type's colour on the canvas's own (so a line behind it does not cross its name), no band, no
+  under-glow, its lines dashed. Fill, border weight and band
+  tell the two apart without color. The view decides which is which, from the entity's confirmed
+  sources.
 
 ## Edges
 
@@ -92,7 +101,7 @@ weight 700.
 - Arrowheads only where direction means something: `arrow: "target" | "source" | "both"`
   (ontology relationships, lineage, an ERD's cardinality). The default is none.
 - `dashed`: pending or indirect (a line to a collapsed group, a line to a fold node, a line of a
-  withdrawn relationship).
+  withdrawn relationship, a line of a table that only refers to an entity).
 - One colour: every edge of every view, an ERD's included (its cardinality arrows kept), is the
   edge token; only hover, selection and a search match light it in the accent.
 - Lines whose direction carries meaning (the lane diagram's term links, lineage, ontology
@@ -106,6 +115,11 @@ hue, the label uppercase on the top border, on a canvas-coloured backing. The hu
 the group's id (one hue per domain, everywhere). A collapsed group keeps its box, empty, at its
 least size; lines to its members end on it, dashed. Under the lanes preset each lane is boxed and
 titled the same way.
+
+A box that stands for other nodes (`boxes`, REQ-2459) has a control of its own on its right edge
+(`BoxToggles.tsx`): a 16px round button, `+` to expand it and `−` to collapse it, named for what it
+does and reached by the keyboard. A click on the box itself opens its detail and never expands it.
+Expanded, it is drawn as a group is, in its type's colour.
 
 A group's box is at least as wide as its title, with 8px clear of the rounded corners each side
 (`groupMinWidth`; REQ-2239, amended 2026-11-28). ELK is given that width as the group's least
@@ -178,7 +192,8 @@ neighbour never touches the box.
   explorer's lane diagram keeps its toolbar Reset view: it folds every table back as well as
   fitting (`fitClear`), where the stack's fit fits the whole image (`fitWhole`).
 - One legend, top-right (clear of the application's floating buttons at the bottom-right): the
-  types drawn, each a band swatch, icon and name.
+  types drawn, each a band swatch, icon and name; then, where nodes have a `standing`, a source's
+  solid box and a reference's outline with a dashed line.
 - Top-left: what the view lays over the canvas (the ERD's tables new since a save), then the hint.
 - One hover state: the node hovered and what it brings forward lit (accent), the rest faded to
   20%. What a node brings forward is its own lines and their ends, unless the view says more
@@ -225,14 +240,15 @@ above for the title), and at least its title's width (`groupMinWidth`, under Gro
   block moves round the terms already level. Every term has its own row, `NODE_GAP` apart. The
   lines between two terms (rank lines and the arcs laid over them) run beside the lane, on its
   right, as right-angled segments, never through a term's row (`besideRoutes`). Each such line's
-  name (J1227) is drawn right of its run down its track, growing away from the lane, centred on
-  the middle of that run (`besideNames`); a name never lies on a node, another name or any line's
-  route: it moves along its own run a name's height at a time (nearest the middle first, above
-  before below) to the first clear place, and where its run has none it moves right past what it
-  meets. Names are placed from the track nearest the lane outward, each track top to bottom. Other
-  lines keep the generic edge label. Crossings that no placement removes are accepted. The same
+  name is on its own run across from its node to its track, before the first track (`besideNames`).
+  A node's runs leave its side one under another (`sidePorts`), those going up above those going
+  down, so no line runs behind another's name; a node with more of them than its height takes is
+  drawn taller. Other lines keep the generic edge label. Crossings that no placement removes are
+  accepted. The same
   graph is always drawn the same way. Each lane's box bounds its own nodes (and the term lane's
-  lines beside it and their names), its title above them, the boxes `LANE_GAP` apart.
+  lines beside it and their names), its title above them, the boxes `LANE_GAP` apart. A lane may be
+  in sections (`LanesOptions.sections`, REQ-2459): its nodes are sorted within their section, the
+  sections in the order given, each titled over its first node.
 - `flow` (REQ-2239, amended 2026-11-27: lineage works like the 2D ontology graph): ELK layered,
   left to right, the read order of lineage (`flow.ts`). A group's nodes are one column in the
   order the view gives (a relation's fields); every group is laid out, and what no line reaches (a
@@ -244,7 +260,10 @@ above for the title), and at least its title's width (`groupMinWidth`, under Gro
   reported by OpenLineage). A click on a group or a collapsed relation's node toggles it, a double
   click opens where the relation is defined (`onDoubleClick`); hovering a field lights everything
   upstream and downstream of it.
-- `force`: fCoSE.
+- `force`: fCoSE, each line asked to be as long as its name. Each name is then drawn on its own
+  line, the place nearest its middle that is clear of every node, every other name and every other
+  line (`names.ts`). Where one has no clear place, the nodes stand apart about their middle by the
+  least that gives it one. After a drag the names are placed again and no node moves.
 
 ## Owned by the component
 

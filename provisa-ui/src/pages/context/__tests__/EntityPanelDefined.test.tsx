@@ -74,13 +74,8 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
   ...textApi,
 }));
 
-// REQ-2281 (amended 2026-12-03): the map tab draws the ontology graph flipped (EntityMap), stood in
-// for here by what it is opened on.
-vi.mock("../../../components/graph3d/OntologyGraph", () => ({
-  EntityMap: ({ focus }: { focus: string | null }) => (
-    <div data-testid="entity-map-stub">{focus ?? "every entity"}</div>
-  ),
-}));
+// REQ-2459: the ERD, drawn in the list's place, stood in for by what it is opened on.
+vi.mock("../../../components/erd/ErdView", () => import("../../../test-utils/erdViewStub"));
 
 import { EntitiesPage } from "../EntitiesPage";
 
@@ -159,7 +154,6 @@ const PARTY: EntityDetail = {
   kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 
@@ -189,7 +183,9 @@ describe("EntityPanel defining sections", () => {
     ]);
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     api.fetchEntity.mockResolvedValue(PARTY);
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=overview"],
+    });
     const panel = await screen.findByTestId("entity-detail-party");
     const section = within(panel).getByTestId("entity-defined");
     expect(section.textContent).toContain("Defined in");
@@ -202,7 +198,9 @@ describe("EntityPanel defining sections", () => {
     libraryApi.fetchTermDefiningSections.mockResolvedValue([]);
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     api.fetchEntity.mockResolvedValue(PARTY);
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=overview"],
+    });
     const panel = await screen.findByTestId("entity-detail-party");
     expect(await within(panel).findByTestId("entity-defined-party-empty")).toHaveTextContent(
       "No document section defines it yet",

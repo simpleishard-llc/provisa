@@ -198,7 +198,7 @@ def _configure(
             _assignment("RELEASE_PHASES"),
             f'RELEASE_DIR="{tmp_path}" RELEASE_STATE="{tmp_path}/state"',
             "TAG=v0.1.0-alpha.519 SLOT=v0-1-0-alpha-519 OLD_SLOT=base CTL_COPY='' OBJ_COPY='' "
-            "HAS_SANDBOX=1 PHASE=created CUTOVER_AT=''",
+            "HAS_SANDBOX=1 PHASE=created CUTOVER_AT='' TIER_RESET=''",
             "NODE=coord SANDBOX_NODE=sandbox STARTUP_AT_STACK=''",
             _function("phase_index"),
             _function("phase_reached"),

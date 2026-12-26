@@ -177,10 +177,7 @@ async def test_a_reload_reads_the_spec_with_the_stored_credential(monkeypatch):
 
     lookup = _Lookup(None)
 
-    async def _pool():
-        return _Pool(lookup)
-
-    monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool(lookup))
     from provisa.api.app import state
 
     monkeypatch.setattr(state, "openapi_specs", held_remote({}), raising=False)

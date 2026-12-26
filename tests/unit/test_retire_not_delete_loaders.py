@@ -12,7 +12,7 @@
 amended 2026-11-15: "The config loader, metric removal and deploy/undo retire a model object;
 they no longer delete it"), and so does a person's delete of a glossary term."""
 
-# Requirements: REQ-2248
+# Requirements: REQ-2248, REQ-2438
 
 from __future__ import annotations
 
@@ -23,10 +23,11 @@ from sqlalchemy import insert, select
 
 from provisa.core import model_change
 from provisa.core.database import Database
-from provisa.core.env_deploy import land
+from provisa.core.env_deploy import DeployError, land
 from provisa.core.env_project import project
-from provisa.core.models import Column, Table
+from provisa.core.models import Column, Metric, Table
 from provisa.core.repositories import glossary as glossary_repo
+from provisa.core.repositories import metric as metric_repo
 from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import (
     domains,
@@ -133,6 +134,25 @@ async def test_an_undo_to_a_commit_holding_the_file_restores_the_same_table(plan
         after = await _orders(conn)
     assert after["id"] == before["id"]
     assert after["retired"] is False
+
+
+async def test_a_load_refused_for_its_metric_writes_nothing(plane):
+    """A load whose metric does not compile (REQ-2438) is refused whole, whether or not its
+    caller holds a transaction: the table its tree lacks is not retired."""
+    async with model_change.scope("deploy", actor=lambda: "ada"), plane.acquire() as conn:
+        await metric_repo.upsert(
+            conn, Metric(name="spent", expression="SUM(customers.amount)", visible_to=["seller"])
+        )
+        tree = await project(conn, SCHEMA)
+        del tree[ORDERS]
+        spent = tree["metrics/spent.yaml"]
+        tree["metrics/spent.yaml"] = {**spent, "expression": "SUM(customers.missing)"}
+        with pytest.raises(DeployError, match="metric 'spent'"):
+            await _deploy(conn, tree)
+        after = await _orders(conn)
+        held = await metric_repo.get(conn, "spent")
+    assert after["retired"] is False
+    assert held is not None and held["expression"] == "SUM(customers.amount)"
 
 
 async def test_deleting_a_glossary_term_retires_it_with_who_and_why(plane):

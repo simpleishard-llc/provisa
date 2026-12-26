@@ -12,6 +12,7 @@
 // row click opens the detail panel (Edit/Delete live inside it, REQ-1317);
 // the create/edit dialog composes AGG(fact.column) from the fact registry (REQ-1320).
 
+import { noMetricLinks } from "../../test-utils/metricLinks";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, within } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
@@ -114,6 +115,8 @@ const METRICS: Metric[] = [
     domains: ["sales"],
     owners: ["ana"],
     public: false,
+    ...noMetricLinks("SUM(orders.amount)"),
+    dependentViews: [{ tableId: 3, name: "revenue_by_region" }],
   },
 ];
 
@@ -134,7 +137,7 @@ const TABLES: RegisteredTable[] = [
 
 // The page's export panel writes a dbt sources file for the role in use (REQ-1967).
 vi.mock("../../context/AuthContext", () => ({
-  useAuth: () => ({ role: { id: "analyst" }, domainAccess: ["*"] }),
+  useAuth: () => ({ role: { id: "analyst" }, domainAccess: ["*"], capabilities: [] }),
 }));
 
 // Spread the real module: vmThreads + fileParallelism:false share one module registry, so a
@@ -420,6 +423,7 @@ describe("MetricsPage filter", () => {
     domains: ["sales"],
     owners: [],
     public: false,
+    ...noMetricLinks("SUM(orders.amount)"),
   } as Metric;
 
   it("finds each metric by every text its row shows", async () => {

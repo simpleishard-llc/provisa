@@ -47,7 +47,8 @@ _SANDBOX_ARMS = {"api", "cfg", "all", "patch", "sandbox", "sandbox-reset"}
 _HOLDS_SANDBOX = _SANDBOX_ARMS | {"verify-demos"}
 # REQ-2421: the release arms wake the pairs they reach themselves (deploy-cloud.sh release_*): which
 # coordinator is the old one is known only from the release's record.
-_RELEASE_ARMS = {"release", "release-rollback", "release-finish"}
+# release-check wakes nothing (test_deploy_cloud_release_check.py records its every call).
+_RELEASE_ARMS = {"release", "release-rollback", "release-finish", "release-check"}
 
 # gcloud, as the wake sees it: describe answers the next status of $STATUSES (the last one
 # repeats), resume/start answer $VERB_RC (on success the instance is RUNNING; on a refusal with

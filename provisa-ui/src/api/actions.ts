@@ -11,6 +11,7 @@
 import type { MutationResult } from "../types/admin";
 import type { MaskEntry } from "../lib/masks";
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -177,11 +178,13 @@ export async function saveFunction(
    *  refuses a name that exists). */
   existingName: string | null,
 ): Promise<MutationResult> {
-  const resp = await fetch(actionUrl("functions", existingName), {
-    method: existingName === null ? "POST" : "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
+  const resp = await changesTables(
+    fetch(actionUrl("functions", existingName), {
+      method: existingName === null ? "POST" : "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+  );
   if (!resp.ok) throw await refusedSave(resp, "Save function");
   const result: MutationResult = await resp.json();
   return { ...result, message: serverMessage(result, result.message) };
@@ -206,20 +209,24 @@ export async function saveWebhook(
   /** The name of the webhook saved over (an update), or null for a new one. */
   existingName: string | null,
 ): Promise<MutationResult> {
-  const resp = await fetch(actionUrl("webhooks", existingName), {
-    method: existingName === null ? "POST" : "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
+  const resp = await changesTables(
+    fetch(actionUrl("webhooks", existingName), {
+      method: existingName === null ? "POST" : "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+  );
   if (!resp.ok) throw await refusedSave(resp, "Save webhook");
   const result: MutationResult = await resp.json();
   return { ...result, message: serverMessage(result, result.message) };
 }
 
 export async function deleteFunction(name: string): Promise<MutationResult> {
-  const resp = await fetch(`${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}`, {
-    method: "DELETE",
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+  );
   if (!resp.ok) throw new Error(requestFailed("Delete function", resp.status));
   const result: MutationResult = await resp.json();
   return { ...result, message: serverMessage(result, result.message) };
@@ -228,13 +235,12 @@ export async function deleteFunction(name: string): Promise<MutationResult> {
 /** REQ-1008 (amended 2026-12-02): grant a system command to `visibleTo` in this org, in place of
  *  its shipped grant. Its definition is not touched. */
 export async function setSystemGrant(name: string, visibleTo: string[]): Promise<MutationResult> {
-  const resp = await fetch(
-    `${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}/grant`,
-    {
+  const resp = await changesTables(
+    fetch(`${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}/grant`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ visibleTo }),
-    },
+    }),
   );
   if (!resp.ok) throw await refusedSave(resp, "Save grant");
   const result: MutationResult = await resp.json();
@@ -244,9 +250,10 @@ export async function setSystemGrant(name: string, visibleTo: string[]): Promise
 /** REQ-1008 (amended 2026-12-02): drop this org's grant of a system command: its shipped grant
  *  applies again. */
 export async function removeSystemGrant(name: string): Promise<MutationResult> {
-  const resp = await fetch(
-    `${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}/grant`,
-    { method: "DELETE" },
+  const resp = await changesTables(
+    fetch(`${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}/grant`, {
+      method: "DELETE",
+    }),
   );
   if (!resp.ok) throw await refusedSave(resp, "Reset grant");
   const result: MutationResult = await resp.json();
@@ -254,9 +261,11 @@ export async function removeSystemGrant(name: string): Promise<MutationResult> {
 }
 
 export async function deleteWebhook(name: string): Promise<MutationResult> {
-  const resp = await fetch(`${API_BASE}/admin/actions/webhooks/${encodeURIComponent(name)}`, {
-    method: "DELETE",
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE}/admin/actions/webhooks/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+  );
   if (!resp.ok) throw new Error(requestFailed("Delete webhook", resp.status));
   const result: MutationResult = await resp.json();
   return { ...result, message: serverMessage(result, result.message) };

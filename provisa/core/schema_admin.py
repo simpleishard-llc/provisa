@@ -200,6 +200,27 @@ user_profiles = Table(
     Column("last_seen", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
+# REQ-1263, REQ-2219: what each person's last sign-in with the identity provider said that a personal
+# access token of theirs is held to (provisa/auth/owner_sign_ins.py): the role claims and the
+# entitlement lists it carried, the lists NULL when they could not be read, until ``ends_at``; and
+# the name they signed in by, which a directory that can be asked again is asked by. ``read_by`` is
+# the digest of the provider settings it was read under, ``said`` of what it said. ``issued_at``
+# says which of two sign-ins is the later one, NULL where the credential does not say when it was
+# issued. Kept where the credential is validated, on every transport; never administered.
+user_sign_ins = Table(
+    "user_sign_ins",
+    metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("provider", Text, nullable=False),
+    Column("read_by", Text, nullable=False),
+    Column("said", Text, nullable=False),
+    Column("login_name", Text),
+    Column("roles", JSON, nullable=False),
+    Column("lists", JSON(none_as_null=True)),
+    Column("issued_at", DateTime(timezone=True)),
+    Column("ends_at", DateTime(timezone=True)),
+)
+
 user_org_memberships = Table(
     "user_org_memberships",
     metadata,
@@ -1142,6 +1163,7 @@ REGISTRY_TABLES = [
     orgs,
     org_encryption_keys,
     user_profiles,
+    user_sign_ins,
     user_org_memberships,
     org_auto_join_optouts,
     local_users,

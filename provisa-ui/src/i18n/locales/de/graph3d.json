@@ -121,7 +121,6 @@
     "openAsQueryNoSparql": "Diese Abfrage hat keine SPARQL-Form.",
     "openAsQuerySparqlRoots": "Jede Wurzel dieser Abfrage ist eine eigene SPARQL-Abfrage: Öffnen Sie das GraphQL, um sie einzeln zu lesen.",
     "status_approved": "Freigegeben",
-    "lane_entity": "Entitäten",
     "lane_term": "Begriffe",
     "lane_column": "Spalten",
     "lane_table": "Tabellen",
@@ -160,6 +159,14 @@
     "lateral": "Assoziationen",
     "lateralHelp": "Zeigt die Linien, die Begriffe ohne Rangfolge verbinden: verwandt, Synonym, Vorzugsbenennung, Übersetzung und Antonym.",
     "grounding_grounded": "Verankert",
-    "grounding_grounded_pending": "Verankert, über einen Entwurf"
+    "grounding_grounded_pending": "Verankert, über einen Entwurf",
+    "section_source": "Quellen",
+    "section_reference": "Verweist auf diese Entität",
+    "section_referenceMany": "Verweist auf eine Entität",
+    "section_other": "Sonstige",
+    "refersTo": "VERWEIST AUF",
+    "sourceTable": "Quelle",
+    "sourcesUnread": "Tabellen, die eine Entität speisen, werden nicht von Tabellen unterschieden, die auf sie verweisen: {{error}}",
+    "sourcesHidden": "Einige Quellen der Entität liegen in Domänen, die Sie nicht lesen können. Eine Tabelle, die eine davon sein könnte, ist nicht markiert."
   }
 }

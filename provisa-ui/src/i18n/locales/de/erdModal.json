@@ -1,6 +1,9 @@
 {
   "erdModal": {
     "title": "Entity-Relationship-Diagramm",
+    "viewLabel": "Was das Diagramm zeichnet",
+    "viewTables": "Tabellen",
+    "viewEntities": "Entitäten",
     "domains": "Domänen",
     "domainsTooltip": "Domänen ein-/ausblenden",
     "columnDetailLabel": "Spaltendetail",
@@ -28,18 +31,26 @@
     "downloadJpeg": "JPEG herunterladen",
     "downloadJson": "Diagramm als JSON herunterladen (Tabellen, Spalten, Beziehungen)",
     "hint": "Klicken Sie auf eine Domänengruppe zum Ein-/Ausklappen · gestrichelte Linien verbinden eingeklappte Domänen",
+    "hintEntities": "Jede Entität ist ein Kasten für die Tabellen, die sie enthalten; die Schaltfläche am Kasten klappt sie aus · eine nur umrandete Tabelle an einer gestrichelten Linie verweist nur auf eine Entität · klicken Sie auf eine Domänengruppe zum Ein-/Ausklappen",
     "resizeHandle": "Domänenrahmen skalieren ({{corner}})",
     "focus": "Fokussieren",
     "addToFocus": "Zum Fokus hinzufügen",
     "focusDomains": "Domänen: {{names}}",
     "focusTables": "Tabellen: {{names}}",
+    "focusEntities": "Entitäten: {{names}}",
     "focusMissing": "Nicht gefunden: {{names}}",
     "showAll": "Alle anzeigen",
     "showWithdrawn": "Zurückgezogene anzeigen",
     "filterPlaceholder": "Tabellen nach Name, Domäne, Quelle oder Tag filtern",
     "overCap": "Die Auswahl enthält {{tables}} Tabellen, mehr als die {{cap}}, die das Diagramm zeichnet. Wählen Sie weniger Domänen aus oder filtern Sie die Tabellen.",
+    "overCapEntities": "Die Auswahl enthält {{boxes}} Entitäten und Tabellen, mehr als die {{cap}}, die das Diagramm zeichnet. Wählen Sie weniger Domänen aus oder filtern Sie.",
     "overCapDomains": "Domänen auswählen",
     "overCapFilter": "Tabellen filtern",
-    "cardJoin": "Join"
+    "cardJoin": "Join",
+    "cardState": "Zustand",
+    "cardNeedsReview": "Zu prüfen",
+    "lineChoice_one": "{{count}} Beziehung",
+    "lineChoice_other": "{{count}} Beziehungen",
+    "lineChoiceClose": "Liste der Beziehungen schließen"
   }
 }

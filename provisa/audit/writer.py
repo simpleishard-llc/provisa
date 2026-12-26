@@ -58,8 +58,9 @@ No record is lost quietly:
   has room for (:meth:`StoreWriter._take_queued`).
 
 The writer's lifetime is the application's: ``start_audit_writer`` at startup (the lifespan),
-``shutdown_audit_writer`` at shutdown. A request only enqueues; it never starts the writer, and an
-enqueue with no writer running raises.
+``shutdown_audit_writer`` at shutdown. The thread of an org's store starts when the org's runtime is
+built. A request only enqueues; it never starts the writer, and an enqueue with no writer running
+raises.
 
 Durability: a record is in memory from the enqueue until its batch commits, so a hard crash
 (SIGKILL, power loss) loses the records enqueued within the last batch window — at most
@@ -313,45 +314,25 @@ class AuditRecord:
             )
         )
 
-    def with_event(
+    def answered_age(
         self,
-        user_id: str,
-        status_code: int,
-        duration_ms: int,
-        logged_at: datetime,
-        trace_id: str | None,
-        row_count: int | None,
-        region: str | None,
         cache_age: int | None,
         cache_reads: str | None,
         replicas: "Sequence[tuple[Sequence[str], int, bool]]",
-    ) -> "AuditRecord":
-        """This record, made before its request's outcome was known, with that outcome. Called by
-        the queue on the writer's thread. ``region`` None: the region this record names.
-        ``cache_age``: how old the rows are, in seconds, when the response cache answered it
-        (``provenance.data_age``); None: what this record says. ``cache_reads``: what each
-        statement the record is of was read from for that answer, a list, as the JSON its entry
-        keeps (``cache.store.CachedResult.reads``). ``replicas``: those the request was answered
-        from (``provenance.answered_from``), in place of this record's; none: it reads none."""
+    ) -> dict[str, Any] | None:
+        """The ``data_age`` of a later request of this record's, answered from the response cache or
+        from replicas. Called by the queue on the writer's thread, which makes that request's record
+        of this one and its event. ``cache_age``: how old the rows are, in seconds, when the
+        response cache answered it (``provenance.data_age``). ``cache_reads``: what each statement
+        the record is of was read from for that answer, a list, as the JSON its entry keeps
+        (``cache.store.CachedResult.reads``). ``replicas``: those the request was answered from
+        (``provenance.answered_from``), in place of this record's."""
         from provisa.audit.provenance import answered_from, cached_age
 
-        data_age = self.data_age
         if cache_age is not None:
             assert cache_reads is not None  # the adapter gives both, or neither (hit.rs)
-            data_age = cached_age(cache_age, json.loads(cache_reads))
-        elif replicas:
-            data_age = answered_from(data_age, replicas)
-        return replace(
-            self,
-            user_id=user_id,
-            status_code=status_code,
-            duration_ms=duration_ms,
-            logged_at=logged_at,
-            trace_id=trace_id,
-            row_count=row_count,
-            region=self.region if region is None else region,
-            data_age=data_age,
-        )
+            return cached_age(cache_age, json.loads(cache_reads))
+        return answered_from(self.data_age, replicas)
 
     @property
     def name(self) -> str:
@@ -1677,8 +1658,9 @@ class AuditWriter:
         thread."""
         # REQ-1882 sanctioned hop: the INSERT of an audit row is the one piece of a request's
         # work nothing in the request reads back, so it is handed here to the writer's own thread
-        # (maintainer decision 2026-10-01). The request does the queue put; the first record of a
-        # store starts its thread.
+        # (maintainer decision 2026-10-01). The request does the queue put and nothing else: the
+        # thread of an org served here was started when its runtime was built (provisa/api/app.py).
+        # Only a store let go since (:meth:`_let_go`) has its thread started again by a record.
         # REQ-596: the writer's thread is not woken for a record that appends no row. What else
         # comes of it (a meter, a grant marked used, a Hot count) is the same a poll later.
         # REQ-2403: a record nothing comes of (no row, no meter, no grant to mark, no Hot count)
@@ -1692,7 +1674,8 @@ class AuditWriter:
             enqueued.append(record)
 
     def store(self, record_db: Any) -> StoreWriter:
-        """The writer of ``record_db``, running."""
+        """The writer of ``record_db``, running. The build of an org's runtime calls this, so no
+        request for that org starts a thread (REQ-1882)."""
         found = self._stores.get(id(record_db))
         if found is not None:
             return found

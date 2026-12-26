@@ -424,14 +424,20 @@ Tre cicli di generazione (Cypher, GraphQL, SQL) vengono eseguiti in parallelo, c
   "job_id": "<id>",
   "state": "complete",
   "branches": {
-    "cypher":  {"query": "MATCH ...", "result": [...], "error": null},
-    "graphql": {"query": "{ ... }",   "result": {...}, "error": null},
-    "sql":     {"query": "SELECT ...", "result": [...], "error": null}
+    "cypher":  {"query": "MATCH ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "graphql": {"query": "{ ... }",   "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "sql":     {"query": "SELECT ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"}
   }
 }
 ```
 
+`elapsed_ms` indica la durata di esecuzione della query e `route` come è stata risolta: `direct` (dalla sua sorgente), `engine` (dal motore di federazione) o `cache`. Entrambi sono `null` per un ramo senza query; `route` è `null` anche per una lettura di righe JSON:API o OpenAPI, a cui risponde il suo endpoint.
+
 Un ramo che esaurisce le iterazioni restituisce `query: null`, `result: null` e una stringa `error`. Ogni query generata gira con i diritti del consumatore e la governance della fase 2 applicata; il servizio non aggira mai la governance.
+
+#### La pagina Interroga i tuoi dati {: #the-ask-your-data-page }
+
+La pagina **Interroga i tuoi dati**, in Explore, invia qui la sua domanda, entro i domini e il ruolo scelti nel riquadro della domanda. Si invia con il pulsante di invio o con Cmd/Ctrl+Invio. Prima arriva la risposta: il risultato SQL, o quello Cypher quando SQL non ne ha. È un grafico quando ha una colonna di categoria e una colonna numerica, altrimenti una tabella. Sotto, ogni linguaggio ha una scheda che indica se la sua query è in generazione, pronta o non disponibile. Si apre la prima pronta, a meno che non sia già stato scelto un linguaggio.
 
 #### NL Group-By con dettagli di dimensione {: #nl-group-by-with-dimension-details }
 

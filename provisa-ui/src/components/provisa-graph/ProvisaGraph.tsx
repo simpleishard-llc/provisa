@@ -33,7 +33,7 @@ import {
   useDirection,
   type FloatingPosition,
 } from "@mantine/core";
-import type { CyInstance } from "../graph/cytoscape-types";
+import type { CyElement, CyInstance } from "../graph/cytoscape-types";
 import { TIP_MAX_WIDTH, TipSurface } from "../Tip";
 import { arrangeLayered, nodesWithEdges, placeIsolatedGrid } from "./arrange";
 import {
@@ -48,6 +48,7 @@ import { exportJpeg, exportJson, exportPng, exportSvg } from "./exportImage";
 import { flowLayout, flowParts, foldsLast, labelsAtTargets, layerGap, packUnder } from "./flow";
 import { GraphControls, type GraphCommandButton, type GraphCopy } from "./GraphControls";
 import { GraphLegend } from "./GraphLegend";
+import { BoxToggles, type GraphBox } from "./BoxToggles";
 import { GroupResize } from "./GroupResize";
 import { runLanes, type LanesOptions } from "./lanes";
 import {
@@ -59,10 +60,11 @@ import {
   type Neighbourhood,
 } from "./marks";
 import { GRAPH_NODE_CAPS, graphNodeCount, type CappedGraph } from "./cap";
-import { graphElements, typesDrawn, type Detail, type GraphSpec } from "./model";
+import { graphElements, standingsDrawn, typesDrawn, type Detail, type GraphSpec } from "./model";
 import { readPlaces, standPlaces, type GraphPlaces, type Pt, type StandPlaces } from "./places";
 import { GROUPED_ELK_LAYOUT } from "./presets";
 import { graphStylesheet } from "./stylesheet";
+import { drawNames, lineLength } from "./names";
 import { bendPairs } from "./pairs";
 import { applyTaxiLanes, clearTaxiLanes } from "./taxi";
 import { linePath } from "./linePath";
@@ -135,6 +137,10 @@ export interface ProvisaGraphProps {
   /** The groups drawn collapsed; a click on a group toggles it. */
   collapsed?: ReadonlySet<string>;
   onCollapsedChange?: (next: Set<string>) => void;
+  /** REQ-2459: the boxes that expand and collapse by a control of their own on the box; a click on
+   * one, expanded (a group) or not, is a node's click and opens its detail. */
+  boxes?: readonly GraphBox[];
+  onToggleBox?: (id: string) => void;
   /** The node picked (its detail open). */
   selected?: string | null;
   onNodeClick?: (id: string, data: (key: string) => unknown) => void;
@@ -223,6 +229,7 @@ function drawnGraph(cy: Core, stage: DOMRect): DrawnGraph {
 
 const NO_IDS: string[] = [];
 const NO_GROUPS: ReadonlySet<string> = new Set();
+const NO_BOXES: readonly GraphBox[] = [];
 
 /** REQ-2368: the graph, or -- capped and holding more nodes than its kind's cap -- its header over
  * a canvas that draws nothing and says so. The library is never started for a graph over the cap. */
@@ -277,6 +284,8 @@ function GraphCanvas({
   options,
   collapsed = NO_GROUPS,
   onCollapsedChange,
+  boxes = NO_BOXES,
+  onToggleBox,
   selected = null,
   onNodeClick,
   onEdgeClick,
@@ -328,6 +337,7 @@ function GraphCanvas({
     onArrange,
     onCollapsedChange,
     collapsed,
+    boxes,
     options,
     places,
     opensOn,
@@ -345,6 +355,7 @@ function GraphCanvas({
       onArrange,
       onCollapsedChange,
       collapsed,
+      boxes,
       options,
       places,
       opensOn,
@@ -522,6 +533,10 @@ function GraphCanvas({
       latest.current.onDoubleClick?.(evt.target.id(), (k) => evt.target.data(k)),
     );
     cy.on("tap", 'node[kind = "group"]', (evt: EventObject) => {
+      if (latest.current.boxes.some((b) => b.id === evt.target.id())) {
+        latest.current.onNodeClick?.(evt.target.id(), (k) => evt.target.data(k));
+        return;
+      }
       const change = latest.current.onCollapsedChange;
       if (!change) return;
       const id = evt.target.id() as string;
@@ -637,15 +652,18 @@ function GraphCanvas({
           placed,
         );
       } else if (preset === "force") {
-        // A move turns the line between a pair of nodes, which decides which way its lines bend.
-        cy.on("dragfree", 'node[kind = "node"]', () => bendPairs(c));
+        // A move turns the lines of the node moved, and their names go with them.
+        cy.on("dragfree", 'node[kind = "node"], node[kind = "more"]', () => drawNames(c, false));
         laying.run(
-          cy.layout({ name: "fcose", animate: false, padding: 24 } as Parameters<
-            typeof cy.layout
-          >[0]),
+          cy.layout({
+            name: "fcose",
+            animate: false,
+            padding: 24,
+            idealEdgeLength: (e: CyElement) => lineLength(String(e.data("label") ?? "")),
+          } as unknown as Parameters<typeof cy.layout>[0]),
           () => {
-            // The lines between one pair of nodes bend apart, their labels clear of each other.
-            bendPairs(c);
+            // Every name on its own line, where it can be read.
+            drawNames(c, true);
             fitClear(cy as unknown as CyInstance);
             finish();
           },
@@ -903,6 +921,7 @@ function GraphCanvas({
   /** A group's card is always its name: a view's card is for nodes and lines. */
   const isGroup = (id: string) => groupIds.includes(id);
   const drawnTypes = useMemo(() => typesDrawn(graph), [graph]);
+  const drawnStandings = useMemo(() => standingsDrawn(graph), [graph]);
   const own = tip && hoverCard && !isGroup(tip.h.id) ? hoverCard(tip.h) : undefined;
   const body = !tip ? null : own !== undefined ? (
     own
@@ -969,6 +988,14 @@ function GraphCanvas({
             {hint && !bare && <div className="pg-hint">{hint}</div>}
           </div>
         )}
+        {boxes.length > 0 && onToggleBox && !layingOut && (
+          <BoxToggles
+            cyRef={cyRef as MutableRefObject<CyInstance | null>}
+            boxes={boxes}
+            drawnAt={drawnAt}
+            onToggle={onToggleBox}
+          />
+        )}
         {preset === "layered" && onCollapsedChange && (
           <GroupResize
             cyRef={cyRef as MutableRefObject<CyInstance | null>}
@@ -993,7 +1020,7 @@ function GraphCanvas({
               commands={commands}
               testId={testId}
             />
-            <GraphLegend types={drawnTypes} typeName={typeName} />
+            <GraphLegend types={drawnTypes} standings={drawnStandings} typeName={typeName} />
           </>
         )}
         {tip && body && (

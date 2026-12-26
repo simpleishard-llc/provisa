@@ -77,8 +77,8 @@ type Counted =
   | { state: "failed"; error: string };
 
 /** The run's settings as the form starts them: the defaults after "Reset to defaults", else as
- *  the person last set them. Key value overlap is the run "New run" left: a run that did not
- *  choose it keeps the person's last settings, unchosen. */
+ *  the person last set them. Key value overlap and how a pair is measured are the run's "New run"
+ *  left: a setting it did not record keeps the person's last. */
 function startingSettings(
   read: DiscoveryRunSettings & { defaults: DiscoveryRunSettings },
   initial: LastRun | null,
@@ -92,25 +92,17 @@ function startingSettings(
   };
   if (initial === null) return own;
   const { kinds, measure_cutoff, sample_size, contained_at, shared_ceiling } = initial.scope;
-  if (
-    kinds.includes("key_values") &&
-    measure_cutoff != null &&
-    sample_size != null &&
-    contained_at != null &&
-    shared_ceiling != null
-  ) {
-    return {
-      ...own,
-      key_values: {
-        chosen: true,
-        cutoff: measure_cutoff,
-        sample_size,
-        contained_at,
-        shared_ceiling,
-      },
-    };
-  }
-  return { ...own, key_values: { ...read.key_values, chosen: false } };
+  const recorded = sample_size != null && contained_at != null && shared_ceiling != null;
+  return {
+    ...own,
+    key_values: {
+      ...read.key_values,
+      ...(recorded ? { sample_size, contained_at, shared_ceiling } : {}),
+      ...(kinds.includes("key_values") && measure_cutoff != null
+        ? { chosen: true, cutoff: measure_cutoff }
+        : { chosen: false }),
+    },
+  };
 }
 
 /** A setting from 0 to 1, entered as a whole percentage. */
@@ -369,9 +361,9 @@ export function DiscoverScopeForm({
           threshold: settings.threshold,
           samples_per_column: settings.samples_per_column,
           measure_cutoff: measures ? settings.key_values.cutoff : null,
-          sample_size: measures ? settings.key_values.sample_size : null,
-          contained_at: measures ? settings.key_values.contained_at : null,
-          shared_ceiling: measures ? settings.key_values.shared_ceiling : null,
+          sample_size: settings.key_values.sample_size,
+          contained_at: settings.key_values.contained_at,
+          shared_ceiling: settings.key_values.shared_ceiling,
           either_way: eitherWay && !sameAsSource,
         };
   const scopeKey = scope === null ? null : JSON.stringify(scope);
@@ -589,14 +581,17 @@ export function DiscoverScopeForm({
           />
         )}
         {measures && (
+          <PercentField
+            label={t("discoverDialog.cutoff")}
+            hint={t("discoverDialog.cutoffHint")}
+            testId="discover-measure-cutoff"
+            value={keyValues.cutoff}
+            onChange={(cutoff) => setKeyValues({ cutoff })}
+          />
+        )}
+        {/* Every run measures what would start selected (REQ-413, amended 2026-12-23). */}
+        {keyValues !== null && (
           <>
-            <PercentField
-              label={t("discoverDialog.cutoff")}
-              hint={t("discoverDialog.cutoffHint")}
-              testId="discover-measure-cutoff"
-              value={keyValues.cutoff}
-              onChange={(cutoff) => setKeyValues({ cutoff })}
-            />
             <CountField
               label={t("discoverDialog.sampleSize")}
               hint={t("discoverDialog.sampleSizeHint")}
@@ -758,6 +753,7 @@ export function DiscoverScopeForm({
                 counted.state === "failed" ||
                 starting
               }
+              data-changes="true"
               data-testid="discover-run"
             >
               {t("discoverDialog.run")}

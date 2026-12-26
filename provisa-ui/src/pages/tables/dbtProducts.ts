@@ -13,6 +13,7 @@
 // with no groups.
 
 import { requestFailed, serverMessage } from "../../i18n/serverMessage";
+import { changesTables } from "../../api/servedTables";
 
 export interface DbtProductModel {
   unique_id: string;
@@ -58,11 +59,13 @@ export async function fetchDbtProductsPreview(sourceId: string): Promise<DbtProd
 /** Registers every public model and creates the draft products; the ids of those created. */
 export async function registerDbtProducts(sourceId: string, domainId: string): Promise<string[]> {
   const said = await readJson<{ data_products: string[] }>(
-    await fetch(productsUrl(sourceId), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ domain_id: domainId }),
-    }),
+    await changesTables(
+      fetch(productsUrl(sourceId), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain_id: domainId }),
+      }),
+    ),
     "dbt products",
   );
   return said.data_products;

@@ -152,7 +152,7 @@ describe("Polly and the pickers built on Combobox", () => {
     ]);
     render(
       <FormLayout>
-        <KaggleFormSection onSourcesRegistered={vi.fn()} />
+        <KaggleFormSection onSourceCreated={vi.fn()} />
       </FormLayout>,
     );
     fireEvent.change(screen.getByTestId("kaggle-token-input"), { target: { value: "t" } });

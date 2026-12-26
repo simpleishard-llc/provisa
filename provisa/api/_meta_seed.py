@@ -1061,6 +1061,31 @@ META_RELATIONSHIPS: list[tuple[str, str, str, str, str, str, str, str, str | Non
         None,
         None,
     ),
+    # REQ-1375: a domain and the tags on it.
+    (
+        "meta:domains:tag_assignments",
+        _ADMIN,
+        "domains",
+        "id",
+        "domain_id",
+        "one-to-many",
+        _ADMIN,
+        "tag_assignments",
+        "TAGGED",
+        "tags",
+    ),
+    (
+        "meta:tag_assignments:domains",
+        _ADMIN,
+        "tag_assignments",
+        "domain_id",
+        "id",
+        "many-to-one",
+        _ADMIN,
+        "domains",
+        None,
+        None,
+    ),
     # REQ-1634: membership's GraphQL path. The junction-backed edges below are Cypher's alone
     # (REQ-1586), so a reader reaches a member or a product through the junction row: a table's
     # dataProductTables { dataProduct }, a product's dataProductTables { registeredTable } and

@@ -21,12 +21,13 @@ transport layers), over MCP and in SQL."""
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import threading
 import time
 from contextlib import aclosing
 from types import SimpleNamespace
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -37,6 +38,8 @@ from provisa.pgwire.client_statement import ClientStatement
 from provisa.entities.text import patterns as pl
 from provisa.vector import by_source, name_vocabulary, text_runtime, text_search
 from provisa.vector.by_source import Piece, Room, as_sources_finish
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
+from tests.live_deadlines import end_those_left, live_deadlines
 
 QUESTION = "late payment"
 SECRET = 'relation "payroll.salaries" does not exist'
@@ -224,6 +227,14 @@ def _limit(monkeypatch, seconds: float) -> None:
     monkeypatch.setenv("PROVISA_TEXT_SEARCH_TIME_LIMIT", str(seconds))
 
 
+@pytest.fixture
+def worker_heap_frozen() -> Iterator[None]:
+    """For a test that bounds a search's time: a full collection of what the unit worker's earlier
+    tests left, which takes seconds, is no part of it."""
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        yield
+
+
 # -- one final answer: SQL and MCP ---------------------------------------------------------------
 
 
@@ -233,7 +244,9 @@ _UNFINISHED = {
 }
 
 
-async def test_sql_gives_one_ranked_answer_within_the_limit(databases, state, monkeypatch):
+async def test_sql_gives_one_ranked_answer_within_the_limit(
+    databases, state, worker_heap_frozen, monkeypatch
+):
     from provisa.pgwire.function_call import maybe_invoke_registered_function
 
     _limit(monkeypatch, 1)
@@ -288,7 +301,9 @@ async def test_the_mcp_tool_names_the_unfinished(databases, state, monkeypatch):
     assert databases.none_running()
 
 
-async def test_a_search_leaves_its_request_time_to_answer(databases, state, monkeypatch):
+async def test_a_search_leaves_its_request_time_to_answer(
+    databases, state, worker_heap_frozen, monkeypatch
+):
     _limit(monkeypatch, 60)
     with request_deadline.within(2) as deadline:
         found = await text_runtime.search_as(state, "analyst", QUESTION, k=3)
@@ -443,17 +458,57 @@ async def test_each_source_is_sent_as_it_finishes_and_a_cancel_stops_the_rest(da
     assert databases.cancelled == ["slow"]
 
 
+class _Clock:
+    """The search's clock: it stands still while ``turns`` sources answer, however long the machine
+    takes, and has then moved on by ``then`` seconds. It is read once as the search begins and
+    once before each wait for a source."""
+
+    def __init__(self, turns: int, then: float) -> None:
+        self._still = 1 + turns
+        self._then = then
+        self._read = 0
+
+    def monotonic(self) -> float:
+        self._read += 1
+        return 0.0 if self._read <= self._still else self._then
+
+
 async def test_the_stream_ends_with_the_request_time_naming_the_unfinished(
     databases, app, monkeypatch
 ):
-    monkeypatch.setattr("provisa.core.limits.request_timeout_for", lambda transport: 2.0)
+    monkeypatch.setattr("provisa.core.limits.request_timeout_for", lambda transport: 60.0)
+    monkeypatch.setattr(by_source, "time", _Clock(turns=2, then=60.0))
     client, request = _ask(app, {"question": QUESTION})
-    await asyncio.wait_for(request, 10)
+    await asyncio.wait_for(request, 30)
     *_, slow, done = client.messages
     assert slow["source"] == "MySQL" and slow["remaining"] == []
     assert [r["not_searched"] for r in slow["rows"]] == [text_search.TOO_SLOW]
     assert done == {"type": "done"}
     assert await asyncio.to_thread(databases.none_running)
+
+
+async def test_a_request_time_over_before_the_first_message_is_one_timeout(
+    databases, app, monkeypatch
+):
+    """The request's time ends as the search is being set up: the answer is the time-out alone, no
+    database is asked, and no deadline of the search is left live."""
+    kinds = databases.source_kinds
+    before = live_deadlines()
+
+    async def the_last_of_the_time(conn: Any, ids: Any) -> Any:
+        deadline = request_deadline.current()
+        assert deadline is not None
+        deadline.spent()
+        return await kinds(conn, ids)
+
+    monkeypatch.setattr(text_runtime, "source_kinds", the_last_of_the_time)
+    client, request = _ask(app, {"question": QUESTION})
+    await asyncio.wait_for(request, 10)
+    assert client.status == 504, client.raw
+    (answer,) = client.messages
+    assert answer["code"] == "data.query_timeout"
+    assert databases.began == []
+    assert end_those_left(before) == []
 
 
 async def test_a_stream_no_database_answers_ends_in_an_error(databases, app):
@@ -847,6 +902,52 @@ async def test_a_waiting_column_never_starts_after_a_cancel(monkeypatch):
     assert began.count("held") <= 1
 
 
+async def test_a_search_begun_after_its_request_time_leaves_no_deadline_live():
+    """No column is asked for, and none has a deadline left live."""
+    began = []
+
+    async def column() -> None:
+        began.append("column")
+
+    before = live_deadlines()
+    with request_deadline.within(30) as deadline:
+        deadline.spent()
+        with pytest.raises(TimeoutError) as failed:
+            async with aclosing(
+                as_sources_finish([Piece("a", column), Piece("b", column)], 10)
+            ) as (answers):
+                await anext(answers)
+    # ``failed`` holds the search's frames, and so each of its deadlines, for this to find.
+    assert end_those_left(before) == [], failed
+    assert began == [] and by_source.ROOM.taken == 0
+
+
+async def test_a_request_that_ends_as_its_columns_are_asked_for_asks_for_no_more(monkeypatch):
+    with request_deadline.within(30) as deadline:
+
+        class EndsTheRequest(Room):
+            def ask(self, *asked: Any) -> None:
+                super().ask(*asked)
+                deadline.expire("the client disconnected")
+
+        monkeypatch.setattr(by_source, "ROOM", EndsTheRequest(2, 3))
+        began = []
+
+        async def column(name: str) -> None:
+            began.append(name)
+            ended = threading.Event()
+            with request_deadline.cancel_on_deadline(ended.set):
+                assert ended.wait(_RUNAWAY_S)
+
+        before = live_deadlines()
+        pieces = [Piece(name, functools.partial(column, name)) for name in ("a", "b")]
+        with pytest.raises(TimeoutError) as failed:
+            async with aclosing(as_sources_finish(pieces, 10)) as answers:
+                await anext(answers)
+        assert end_those_left(before) == [], failed
+    assert "b" not in began and by_source.ROOM.taken == 0
+
+
 def test_a_request_that_ends_early_ends_the_tighter_budget_inside_it():
     """A role's own statement limit binds a budget inside the request's, and its statement's cancel
     there: a client that leaves stops that statement too."""
@@ -868,7 +969,7 @@ async def _search_as(org: str, pieces: list[Piece], seconds: float) -> list[Any]
         return [answer async for answer in answers]
 
 
-async def test_another_org_gets_places_while_one_holds_them_all(monkeypatch):
+async def test_another_org_gets_places_while_one_holds_them_all(worker_heap_frozen, monkeypatch):
     """Two orgs share the room: the first, alone, takes every place with slow columns; the second
     then gets places at once and answers, while the first still holds what it took."""
     monkeypatch.setattr(by_source, "ROOM", Room(4, 4))

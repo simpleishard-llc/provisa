@@ -24,7 +24,7 @@ graph into a Neo4j server.
 
 # Requirements: REQ-027, REQ-219, REQ-222, REQ-331, REQ-345, REQ-414, REQ-536, REQ-537, REQ-539,
 # Requirements: REQ-594, REQ-598, REQ-670, REQ-713, REQ-717, REQ-719, REQ-720, REQ-750, REQ-777,
-# Requirements: REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2448
+# Requirements: REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2168, REQ-2448
 
 from __future__ import annotations
 
@@ -183,6 +183,71 @@ def test_a_path_is_answered_with_its_nodes_and_edges(instance):
     assert all(e["type"] == "HAS_PETS" for e in path["edges"]), path
 
 
+def test_a_path_collapsed_to_one_virtual_edge(instance):
+    """REQ-2168: from a pet through its breed and an assignment to the employee, one edge, over
+    HTTP and Bolt; it is the pets' and employees' own values, and no write."""
+    from neo4j import GraphDatabase
+
+    # The statement docs/commands.md gives.
+    path = (
+        "MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->"
+        "(e:Employees) "
+    )
+    query = path + "RETURN DISTINCT p, e, apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e) AS r"
+    wanted = {
+        (row["p"], row["e"])
+        for row in _cypher_ok(instance, path + "RETURN p.id AS p, e.id AS e")["rows"]
+    }
+    assert wanted
+    rows = _cypher_ok(instance, query)["rows"]
+    assert len(rows) == len(wanted)
+    for row in rows:
+        edge = row["r"]
+        assert (edge["type"], edge["virtual"], edge["properties"]) == ("CARED_FOR_BY", True, {})
+        assert (edge["start"], edge["end"]) == (row["p"]["id"], row["e"]["id"]), row
+    assert {(r["p"]["properties"]["id"], r["e"]["properties"]["id"]) for r in rows} == wanted
+    assert len({r["r"]["identity"] for r in rows}) == len(rows)
+    with GraphDatabase.driver(
+        f"bolt://127.0.0.1:{instance.bolt}", auth=("org_admin", "")
+    ) as driver:
+        with driver.session() as session:
+            records = list(session.run(query))
+    assert {(r["p"]["id"], r["e"]["id"]) for r in records} == wanted
+    for record in records:
+        assert record["r"].type == "CARED_FOR_BY"
+        assert record["r"].start_node.element_id == record["p"].element_id
+        assert record["r"].end_node.element_id == record["e"].element_id
+
+
+def test_a_label_dropped_on_a_collapsed_path_keeps_its_virtual_edges(instance):
+    """REQ-2135, REQ-2168: the statement the Graph page writes for AnimalBreeds dropped on the
+    collapsed path (provisa-ui/src/__tests__/GraphDropShortLabels.test.ts) answers the same virtual
+    relationships, each pet joined to its breed beside them."""
+    call = "apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e)"
+    path = "MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->"
+    before = _cypher_ok(instance, f"{path}(e:Employees) RETURN p, e, {call}")
+    dropped = _cypher_ok(
+        instance,
+        "MATCH (p:PetStore:Pets)-[:BREED_INFO]->(:Shelter:AnimalBreeds)"
+        "-[:BREED_ASSIGNMENTS]->(:Shelter:Assignments)"
+        "-[:ASSIGNMENT_EMPLOYEE]->(e:Shelter:Employees)\n"
+        "OPTIONAL MATCH (p)-[rAnimalBreeds:BREED_INFO]-(mAnimalBreeds:Shelter:AnimalBreeds)\n"
+        f"RETURN p, e, {call}, rAnimalBreeds, mAnimalBreeds",
+    )
+
+    def virtual(body: dict) -> set[int]:
+        edges = [row[body["columns"][2]] for row in body["rows"]]
+        assert all(e["virtual"] and e["type"] == "CARED_FOR_BY" for e in edges), edges
+        return {e["identity"] for e in edges}
+
+    assert virtual(before)
+    assert virtual(dropped) == virtual(before)
+    for row in dropped["rows"]:
+        assert row["mAnimalBreeds"]["label"] == "Shelter:AnimalBreeds"
+        assert row["rAnimalBreeds"]["start"] == row["p"]["id"]
+        assert row["rAnimalBreeds"]["end"] == row["mAnimalBreeds"]["id"]
+
+
 @pytest.mark.parametrize(
     "cypher",
     [
@@ -266,13 +331,25 @@ def test_the_graph_analytics_example_in_the_docs_answers_what_the_page_says(inst
     page = (Path(__file__).resolve().parents[2] / "docs" / "cypher.md").read_text(encoding="utf-8")
     section = page.split("\n### Graph Analytics\n", 1)[1].split("\n---\n", 1)[0]
     statements = re.findall(r"```cypher\n(.*?)```", section, re.DOTALL)
-    project, stream, read_back, drop = (_cypher_ok(instance, s)["rows"] for s in statements)
+    try:
+        project, stream, read_back, write, kept, drop = (
+            _cypher_ok(instance, s)["rows"] for s in statements
+        )
+    finally:
+        cleared = httpx.delete(
+            f"{instance.url}/data/cypher/session", headers=_ADMIN, timeout=_TIMEOUT
+        )
+    assert cleared.status_code == 200, cleared.text
     assert project == [{"graphName": "companions", "nodeCount": 7, "relationshipCount": 6}]
     assert all(type(r["nodeId"]) is int for r in stream)
     assert len({r["nodeId"] for r in stream}) == 7
     answered = [f"| {r['name']} | {r['score']:.3f} |" for r in read_back]
     assert "\n".join(["| name | score |", "| --- | --- |", *answered]) in section
     assert len(answered) == 3
+    assert write == [{"nodePropertiesWritten": 7}]
+    assert [(r["name"], r["score"]) for r in kept] == [
+        (r["name"], pytest.approx(r["score"])) for r in read_back
+    ]
     assert drop == [{"graphName": "companions"}]
 
 

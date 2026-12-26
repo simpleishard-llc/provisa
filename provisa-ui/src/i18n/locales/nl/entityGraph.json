@@ -8,24 +8,24 @@
       "states": "Van {{from}} naar {{to}}:"
     },
     "instance": {
-      "entity": "Entiteit",
-      "entityPlaceholder": "Kies een entiteit",
       "record": "Een record zoeken",
       "recordPlaceholder": "Naam, alias of identificator",
       "recordMore": "Er komen meer records overeen: typ meer van de naam.",
       "searching": "Zoeken...",
       "noRecord": "Geen record komt overeen.",
       "gone": "Dit record bestaat niet, of u mag het niet lezen.",
-      "backToMap": "Terug naar kaart",
       "graphLabel": "{{name}} en zijn buren",
       "expand": "Uitvouwen",
       "collapse": "Samenvouwen",
-      "showOnMap": "Op kaart tonen",
+      "showOnMap": "Tonen in ERD",
       "edges": "randen: {{count}}",
       "edgeLabel": "{{type}} ×{{count}}",
       "moreOf": "Meer {{type}}",
       "moreEdges": "Meer tonen",
       "hint": "Dubbelklik op een record om het uit of samen te vouwen",
+      "noRelationships": "{{entity}} heeft geen relaties met andere entiteiten.",
+      "addRelationship": "Voeg er een toe op de pagina Relaties.",
+      "noConnections": "{{name}} is met geen enkel ander record verbonden.",
       "pickHint": "Kies een record of een lijn om de details te zien.",
       "fromRelationship": "Uit relatie"
     }

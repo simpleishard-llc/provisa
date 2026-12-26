@@ -17,49 +17,30 @@
 // focus's hops are counted before the lanes (graphModel's reach: each hop a step between terms,
 // amended 2026-11-12), in 2D as in 3D. Pure data: LaneStage draws what this decides.
 
-import type { StatingRelationship } from "../../api/entityGraph";
 import type { GraphData, GraphEdge, GraphNode } from "./graphModel";
 import { edgeClass } from "./layeredLayout";
+import {
+  bindingSources,
+  tableStandings,
+  type SourcesByEntity,
+  type Standing,
+} from "./entitySources";
 
-export type Lane = "entity" | "term" | "column" | "table" | "product";
+export type Lane = "term" | "column" | "table" | "product";
 
 /** The lanes as drawn, left to right. */
 export const LANES: Lane[] = ["product", "table", "column", "term"];
 
-/** REQ-2281 (amended 2026-12-03, THE ENTITY MAP IS THE ONTOLOGY GRAPH FLIPPED): the Entities map's
- * lanes, left to right -- the ontology's reversed and filtered: the terms that have an entity block,
- * then the other terms, then columns, then tables. */
-export const ENTITY_LANES: Lane[] = ["entity", "term", "column", "table"];
+/** REQ-2459 (amended 2026-12-24): the parts of the table and column lanes, top to bottom, while an
+ * entity is drawn: the tables that feed it, those that only refer to it, and any other. */
+export type Section = Standing | "other";
+export const SECTIONS: Section[] = ["source", "reference", "other"];
 
-/** REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES): an edge between two
- * entities, their terms' node ids, as the table relationship stating it is named. */
-export interface EntityLink {
-  name: string;
-  from: string;
-  to: string;
-  hierarchical: boolean;
-}
-
-/** ``stating``, the table relationships that are entity edges, between ``g``'s entities, each found
- * by its term's name; two relationships of one name between one pair are one edge. An entity ``g``
- * lacks (one the reader's domains leave out) has none. */
-export function entityLinks(g: GraphData, stating: readonly StatingRelationship[]): EntityLink[] {
-  const terms = new Map(
-    g.nodes.filter((n) => n.type === "term" && n.entity).map((n) => [n.label, n.id]),
-  );
-  const out = new Map<string, EntityLink>();
-  for (const r of stating) {
-    const from = terms.get(r.from_entity);
-    const to = terms.get(r.to_entity);
-    if (from === undefined || to === undefined) continue;
-    out.set(`${from}>${to}:${r.edge_type}`, {
-      name: r.edge_type,
-      from,
-      to,
-      hierarchical: r.hierarchical,
-    });
-  }
-  return [...out.values()];
+/** The entities' confirmed sources, and the nodes focused: the tables are told apart for the entities
+ * focused, or, none focused, for every entity drawn. */
+export interface Feeding {
+  sources: SourcesByEntity;
+  focus: readonly string[];
 }
 
 /** A table's columns tied to no term drawn, drawn as one node until the table is expanded. */
@@ -82,11 +63,6 @@ export interface LaneLink {
 }
 
 export interface LaneDiagram {
-  /** Its lanes, left to right: the ontology's (LANES) or the entity map's (ENTITY_LANES). */
-  lanes: Lane[];
-  /** The lane whose own links (between two of its nodes) are drawn beside it: the ontology's term
-   * lane, the entity map's entity lane. */
-  beside: Lane;
   /** The things drawn and the edges between them, as the detail panel lists them. */
   graph: GraphData;
   lane: Map<string, Lane>;
@@ -97,6 +73,14 @@ export interface LaneDiagram {
   /** The term links that are not rank edges (lateral, flow): drawn over the laid-out term lane,
    * never placing a node. */
   arcs: LaneLink[];
+  /** The part of its lane each table, column and fold node stands in; empty where no table drawn
+   * feeds or refers to an entity. */
+  section: Map<string, Section>;
+  /** The lines of what only refers to an entity: from the entity to the column holding its key, and
+   * from a referring table to its columns. */
+  refers: Set<string>;
+  /** How many entities the sections are told apart for. */
+  entities: number;
   /** The whole graph read, where each node's facts are found (nodeFacts). */
   data: GraphData;
 }
@@ -105,16 +89,13 @@ export const moreId = (table: string) => `more:${table}`;
 
 /** The lane diagram of ``shown`` (the graph the view's layers, filters and focus keep). Columns
  * are read from ``data``, since a table's columns fold into it there; ``expanded`` holds the
- * tables whose columns are drawn one by one. ``entities``: the entity map (REQ-2281, amended
- * 2026-12-03) -- the same diagram flipped (ENTITY_LANES) and filtered: the terms that have an
- * entity block in the first lane, joined by ``entities``, their table relationships (amended
- * 2026-12-23: a term link between two entities joins no records, so it draws no line); the terms
- * they reach in the next, with their columns and those columns' tables; no products. */
+ * tables whose columns are drawn one by one. ``feeding`` (REQ-2459, amended 2026-12-24): the tables that feed an entity first in their lane, with their
+ * columns, then those that refer to it. */
 export function laneDiagram(
   shown: GraphData,
   data: GraphData,
   expanded: ReadonlySet<string>,
-  entities: readonly EntityLink[] | null = null,
+  feeding: Feeding | null = null,
 ): LaneDiagram {
   const byId = new Map(data.nodes.map((n) => [n.id, n]));
   const node = (id: string): GraphNode => {
@@ -134,13 +115,11 @@ export function laneDiagram(
   const terms: GraphNode[] = [];
   const addTerm = (id: string) => {
     if (lane.has(id)) return;
-    // On the entity map a term with an entity block stands in the entity lane.
-    lane.set(id, entities && node(id).entity ? "entity" : "term");
+    lane.set(id, "term");
     terms.push(node(id));
   };
   for (const n of shown.nodes) if (n.type === "term") addTerm(n.id);
-  /** A term's lane, either: the ontology's term lane, or the entity map's entity or term lane. */
-  const isTerm = (id: string) => lane.get(id) === "term" || lane.get(id) === "entity";
+  const isTerm = (id: string) => lane.get(id) === "term";
   // The tables drawn, and those of the columns a drawn term binds (a preset without tables draws
   // the columns alone); a column drawn only as lineage's end brings no table.
   for (const n of shown.nodes) if (n.type === "table") addTable(n.id);
@@ -149,6 +128,19 @@ export function laneDiagram(
     const parent = node(e.b).parent;
     if (node(e.b).type === "column" && parent) addTable(parent);
   }
+
+  // The entities the tables are told apart for, and what each table drawn is to them.
+  const drawnEntities = terms.filter((n) => n.entity).map((n) => n.id);
+  const focused = drawnEntities.filter((id) => feeding?.focus.includes(id));
+  const told = focused.length > 0 ? focused : drawnEntities;
+  const standing = feeding
+    ? tableStandings(data, feeding.sources, told)
+    : new Map<string, Standing>();
+  const sectioned = tables.some((id) => standing.has(id));
+  const sectionOf = (table: string | undefined): Section =>
+    (table === undefined ? undefined : standing.get(table)) ?? "other";
+  if (sectioned)
+    tables.sort((a, b) => SECTIONS.indexOf(sectionOf(a)) - SECTIONS.indexOf(sectionOf(b)));
 
   const edges: GraphEdge[] = [];
   const links: LaneLink[] = [];
@@ -170,33 +162,12 @@ export function laneDiagram(
     const id = edgeId(e);
     if (seenLink.has(id)) continue;
     seenLink.add(id);
-    if (entities && lane.get(e.a) !== lane.get(e.b)) {
-      // On the entity map a link from an entity to a term it reaches runs across, entity side
-      // first, as a line between lanes.
-      const [from, to] = lane.get(e.a) === "entity" ? [e.a, e.b] : [e.b, e.a];
-      add({ a: e.a, b: e.b, kind: e.kind, label: e.label }, from, to);
-    } else if (entities) {
-      // Inside a lane the entity map draws the entities' own links alone (below); the links among
-      // its terms are the ontology's.
-      continue;
-    } else if (edgeClass(e) === "rank")
-      add({ a: e.a, b: e.b, kind: e.kind, label: e.label }, e.b, e.a);
+    if (edgeClass(e) === "rank") add({ a: e.a, b: e.b, kind: e.kind, label: e.label }, e.b, e.a);
     else {
       edges.push({ a: e.a, b: e.b, kind: e.kind, label: e.label, id });
       arcs.push({ id, from: e.a, to: e.b, ...(e.label ? { label: e.label } : {}) });
     }
   }
-  // Between two entities drawn, each relationship by its name: two between one pair are two lines.
-  // A hierarchy sets the levels, the parent above; any other, and a hierarchy within one entity,
-  // is an arc.
-  for (const { name, from, to, hierarchical } of entities ?? []) {
-    if (lane.get(from) !== "entity" || lane.get(to) !== "entity") continue;
-    const id = `relationship:${from}>${to}:${name}`;
-    edges.push({ a: from, b: to, kind: "relationship", label: name, id });
-    if (hierarchical && from !== to) links.push({ id, from: to, to: from, label: name });
-    else arcs.push({ id, from, to, label: name });
-  }
-
   // A term's line ends at the columns tied to it: those drawn, or of a table drawn. A term that IS
   // a table (a class) ends at the table.
   const bound = new Set<string>();
@@ -234,77 +205,46 @@ export function laneDiagram(
     if (c.parent) add({ a: c.parent, b: c.id, kind: "has_column" }, c.id, c.parent);
   for (const m of more) links.push({ id: `${m.id}>${m.table}`, from: m.id, to: m.table });
 
+  const section = new Map<string, Section>();
+  const refers = new Set<string>();
+  if (sectioned) {
+    for (const id of tables) section.set(id, sectionOf(id));
+    for (const c of columns) section.set(c.id, sectionOf(c.parent));
+    for (const m of more) section.set(m.id, sectionOf(m.table));
+  }
+  for (const e of edges) {
+    const only =
+      e.kind === "has_column"
+        ? section.get(e.a) === "reference"
+        : bindingSources(e, feeding?.sources ?? null)?.length === 0;
+    if (only) refers.add(e.id);
+  }
+
   // Every product the tables belong to, read from the graph whatever its layers draw (the
   // glossary's Data layer off); a graph of products alone draws those drawn.
   const members = data.edges.filter(
     (e) => e.kind === "member" && node(e.a).type === "product" && lane.get(e.b) === "table",
   );
   const alone = terms.length === 0 && tables.length === 0;
-  // The entity map draws no products.
-  const products = entities
-    ? []
-    : alone
-      ? shown.nodes.filter((n) => n.type === "product")
-      : [...new Set(members.map((e) => e.a))].map(node);
+  const products = alone
+    ? shown.nodes.filter((n) => n.type === "product")
+    : [...new Set(members.map((e) => e.a))].map(node);
   for (const p of products) lane.set(p.id, "product");
-  if (!entities) for (const e of members) add({ a: e.a, b: e.b, kind: "member" }, e.b, e.a);
+  for (const e of members) add({ a: e.a, b: e.b, kind: "member" }, e.b, e.a);
 
   // In lane order, left to right.
-  const nodes = entities
-    ? [
-        ...terms.filter((n) => lane.get(n.id) === "entity"),
-        ...terms.filter((n) => lane.get(n.id) === "term"),
-        ...columns,
-        ...tables.map(node),
-      ]
-    : [...products, ...tables.map(node), ...columns, ...terms];
+  const nodes = [...products, ...tables.map(node), ...columns, ...terms];
   return {
-    lanes: entities ? ENTITY_LANES : LANES,
-    beside: entities ? "entity" : "term",
     graph: { nodes, edges },
     lane,
     more,
     links,
     arcs,
+    section,
+    refers,
+    entities: told.length,
     data,
   };
-}
-
-/** REQ-2281 (amended 2026-12-03): the terms of ``g`` that have an entity block: what the entity map
- * draws with no focus. */
-export function entitiesOnly(g: GraphData): GraphData {
-  return { nodes: g.nodes.filter((n) => n.type === "term" && n.entity), edges: [] };
-}
-
-/** The entities of ``all`` that ``foci``'s entities reach in ``depth`` steps over ``links``, either
- * way, the foci aside. */
-export function relatedEntities(
-  all: GraphData,
-  foci: readonly string[],
-  links: readonly EntityLink[],
-  depth: number,
-): GraphNode[] {
-  const reached = new Set(foci);
-  let step = [...foci];
-  for (let d = 0; d < depth && step.length > 0; d++) {
-    const next = new Set<string>();
-    for (const k of links)
-      for (const [a, b] of [
-        [k.from, k.to],
-        [k.to, k.from],
-      ])
-        if (step.includes(a) && !reached.has(b)) next.add(b);
-    step = [...next];
-    for (const id of step) reached.add(id);
-  }
-  return all.nodes.filter((n) => reached.has(n.id) && !foci.includes(n.id));
-}
-
-/** ``g`` with those of ``nodes`` it lacks. */
-export function withNodes(g: GraphData, nodes: readonly GraphNode[]): GraphData {
-  const had = new Set(g.nodes.map((n) => n.id));
-  const more = nodes.filter((n) => !had.has(n.id));
-  return more.length === 0 ? g : { ...g, nodes: [...g.nodes, ...more] };
 }
 
 /** A point on the drawing. */
@@ -356,10 +296,8 @@ export interface Connected {
  * broader and narrower terms. */
 export function connectedTo(d: LaneDiagram, id: string): Connected {
   const moreIds = new Set(d.more.map((m) => m.id));
-  const at = (x: string) => d.lanes.indexOf(moreIds.has(x) ? "column" : (d.lane.get(x) as Lane));
-  const term = d.lanes.indexOf(d.beside);
-  // Which way the data lies from the beside lane: left in the ontology, right on the entity map.
-  const toData: 1 | -1 = term === 0 ? 1 : -1;
+  const at = (x: string) => LANES.indexOf(moreIds.has(x) ? "column" : (d.lane.get(x) as Lane));
+  const term = LANES.indexOf("term");
   const nodes = new Set([id]);
   const links = new Set<string>();
   /** Follows the lines ``next`` picks from each node of ``from``; returns the nodes reached. */
@@ -417,20 +355,22 @@ export function connectedTo(d: LaneDiagram, id: string): Connected {
       const to = other(x, k);
       return to !== null && Math.sign(at(to) - at(x)) === dir ? to : null;
     });
-  if (at(id) === term) across(terms(id), toData);
+  if (at(id) === term) across(terms(id), -1);
   else {
-    across([id], toData);
-    chain(across([id], toData === 1 ? -1 : 1).filter((x) => at(x) === term));
+    across([id], -1);
+    chain(across([id], 1).filter((x) => at(x) === term));
   }
   return { nodes, links };
 }
 
 /** The diagram as Mermaid ``flowchart LR`` text, one subgraph per lane drawn, left to right; a
- * term link is dotted and named by its type. */
+ * term link is dotted and named by its type, and so is a line of what only refers to an entity. A lane
+ * in sections holds one subgraph for each. */
 export function laneMermaid(
   d: LaneDiagram,
   laneTitle: (lane: Lane) => string,
   moreLabel: (count: number) => string,
+  sectionTitle: (section: Section) => string,
 ): string {
   const ids = new Map<string, string>();
   const idOf = (id: string) => {
@@ -443,23 +383,36 @@ export function laneMermaid(
   };
   const quote = (s: string) => `"${s.replace(/"/g, "#quot;")}"`;
   const out = ["flowchart LR"];
-  for (const l of d.lanes) {
+  for (const l of LANES) {
     const members: [string, string][] = d.graph.nodes
       .filter((n) => d.lane.get(n.id) === l)
       .map((n) => [n.id, n.label]);
     if (l === "column") for (const m of d.more) members.push([m.id, moreLabel(m.count)]);
     if (members.length === 0) continue;
     out.push(`  subgraph lane_${l}[${quote(laneTitle(l))}]`);
-    if (l === d.beside) out.push("    direction TB");
-    for (const [id, label] of members) out.push(`    ${idOf(id)}[${quote(label)}]`);
+    if (l === "term") out.push("    direction TB");
+    const box = ([id, label]: [string, string]) => `${idOf(id)}[${quote(label)}]`;
+    if (members.some(([id]) => d.section.has(id)))
+      for (const s of SECTIONS) {
+        const inSection = members.filter(([id]) => d.section.get(id) === s);
+        if (inSection.length === 0) continue;
+        out.push(`    subgraph lane_${l}_${s}[${quote(sectionTitle(s))}]`);
+        for (const m of inSection) out.push(`      ${box(m)}`);
+        out.push("    end");
+      }
+    else for (const m of members) out.push(`    ${box(m)}`);
     out.push("  end");
   }
-  const inTerms = (k: LaneLink) => d.lane.get(k.from) === d.beside && d.lane.get(k.to) === d.beside;
+  const inTerms = (k: LaneLink) => d.lane.get(k.from) === "term" && d.lane.get(k.to) === "term";
   // A term link runs in its own direction: the narrower term KIND_OF the broader one.
   const dotted = (from: string, to: string, label?: string) =>
     `  ${idOf(from)} -.->${label ? `|${quote(label)}|` : ""} ${idOf(to)}`;
   for (const k of d.links)
-    out.push(inTerms(k) ? dotted(k.to, k.from, k.label) : `  ${idOf(k.to)} --> ${idOf(k.from)}`);
+    out.push(
+      inTerms(k)
+        ? dotted(k.to, k.from, k.label)
+        : `  ${idOf(k.to)} ${d.refers.has(k.id) ? "-.->" : "-->"} ${idOf(k.from)}`,
+    );
   for (const k of d.arcs) out.push(dotted(k.from, k.to, k.label));
   return out.join("\n");
 }

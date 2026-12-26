@@ -589,10 +589,11 @@
       that accept writes can be written to. Relationships cannot be written, and DETACH DELETE is refused.
       The result reports the rows affected.
   - id: cypher-and-graph-analytics-analytics
-    text: PageRank and weakly connected components are called from Cypher under their Neo4j Graph Data
-      Science names, over a named graph projected from the model or from your own queries. The graph
-      holds only what your role may read and lasts as long as your graph session. The Graph Explorer
-      shows each node's degree and centrality and the statistics of the graph on screen.
+    text: Centrality and community algorithms, PageRank, betweenness, Louvain and Leiden among them, are
+      called from Cypher under their Neo4j Graph Data Science names, over a named graph projected from
+      the model or from your own queries. The graph holds only what your role may read and lasts as long
+      as your graph session. The Graph Explorer shows each node's degree and centrality and the statistics
+      of the graph on screen.
 - id: sparql
   name: SPARQL
   section: Query it any way
@@ -1104,8 +1105,8 @@
       and its matplotlib figures. It holds several scripts as tabs, each with its own code and last
       output, kept in your browser across reloads. The Notebook tab is a Jupyter notebook (cells, and %%sql, %%graphql and
       %%cypher magics) that reads as you the same way. Both stay as you left them while you visit other
-      pages, open to 95% of the window, and Polly can write code into either, run it and read what it
-      returned. Python and its packages
+      pages, open to 95% of the window, and Polly can write code into either, unrun, for you to
+      press Run. Python and its packages
       (pandas, pyarrow, scikit-learn, matplotlib, networkx) are served by Provisa itself, so it works with no
       internet access. They come with every install; an install missing them says so.
 - id: chat-assistant

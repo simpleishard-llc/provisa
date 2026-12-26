@@ -26,10 +26,11 @@ from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.role_surface import role_surface
 
 
-# Requirements: REQ-345, REQ-346, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-352, REQ-353, REQ-392, REQ-398
+# Requirements: REQ-345, REQ-346, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-352, REQ-353, REQ-392, REQ-398, REQ-778
 
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 import logging
 import time as _time
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -44,6 +45,7 @@ from pydantic import BaseModel
 import sqlglot.expressions as exp
 
 if TYPE_CHECKING:
+    from provisa.gql.assembler import NumberTexts
     from provisa.gql.label_map import CypherLabelMap  # noqa: F401
     from provisa.api.app import AppState  # noqa: F401
     from provisa.compiler.sql_validator import ValidationViolation
@@ -51,15 +53,11 @@ if TYPE_CHECKING:
     from provisa.gql.translator_types import CypherMistake  # noqa: F401
     from provisa.pgwire.governed_plan import ModelView
 
-import re as _re
-from sqlalchemy import select
-
 from provisa.core import request_deadline
 from provisa.core.parameter_binding import ParameterBindingRefused, ParameterRequired
 from provisa.api.errors import ApiError
 from provisa.core.read_refusal import ReadRefused
 from provisa.executor.result import QueryResult
-from provisa.core.schema_org import node_ids
 from provisa.api.rest.registered_call import (
     _detect_procedure,  # noqa: F401 — re-exported for tests
     _handle_procedure,  # noqa: F401 — re-exported for tests
@@ -83,71 +81,14 @@ from provisa.api.rest.cypher_exec import (
     _build_label_map,
     _resolve_role_id,
 )
-from provisa.api.rest.cypher_plan import record_unserved_hop
+from provisa.api.rest.cypher_plan import CypherTranslation, record_unserved_hop
 from provisa.compiler.complexity import ComplexityLimitExceeded
 from provisa.gql.mistakes import UnservedHopRefused
+from provisa.graph_analytics import node_numbers
 
 log = logging.getLogger(__name__)
 
 router = APIRouter()
-
-_ID_IN_LIST_RE = _re.compile(
-    r"id\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)\s+IN\s+\[([^\]]+)\]",
-    _re.IGNORECASE,
-)
-
-
-async def _resolve_id_references(query: str, model_db: Any, label_map: "CypherLabelMap") -> str:
-    """Rewrite id(var) IN [int1, int2, ...] replacing stable node ids with the
-    id-column value looked up from node_ids.properties via the label_map."""
-
-    all_ints: set[int] = set()
-    for m in _ID_IN_LIST_RE.finditer(query):
-        for item in m.group(2).split(","):
-            try:
-                all_ints.add(int(item.strip()))
-            except ValueError:
-                pass
-    if not all_ints:
-        return query
-
-    async with model_db.acquire() as _conn:
-        _result = await _conn.execute_core(
-            select(node_ids.c.id, node_ids.c.composite_id, node_ids.c.label).where(
-                node_ids.c.id.in_(sorted(all_ints))
-            )
-        )
-        rows = [dict(r._mapping) for r in _result.fetchall()]
-
-    nm_by_label = {nm.label: nm for nm in label_map.nodes.values()}
-    # Also index by table_label for nodes stored with just the table label
-    for nm in label_map.nodes.values():
-        nm_by_label.setdefault(nm.table_label, nm)
-    id_to_val: dict[int, int] = {}
-    for r in rows:
-        nm = nm_by_label.get(r["label"])
-        if nm is None:
-            continue
-        # composite_id is stored as "Label|rawPk" — extract the physical PK from it
-        parts = r["composite_id"].split("|", 1)
-        if len(parts) == 2:
-            try:
-                id_to_val[int(r["id"])] = int(parts[1])
-            except ValueError:
-                pass
-
-    def _replace(m: _re.Match) -> str:
-        new_items: list[str] = []
-        for item in m.group(2).split(","):
-            item = item.strip()
-            try:
-                val = id_to_val.get(int(item))
-                new_items.append(str(val) if val is not None else item)
-            except ValueError:
-                new_items.append(item)
-        return f"id({m.group(1)}) IN [{', '.join(new_items)}]"
-
-    return _ID_IN_LIST_RE.sub(_replace, query)
 
 
 def _federation_error(exc: Exception) -> str:
@@ -232,24 +173,34 @@ async def _call_block(
     role_id: str,
     surface: Any,
     view: ModelView,
-) -> tuple[list[dict], dict] | Response:
-    """The rows and graph variables of one independent CALL block, or its refusal: the block is
+) -> tuple[list[dict], dict, NumberTexts, frozenset[str]] | Response:
+    """The rows and graph variables of one independent CALL block, with where a text of it is a
+    number (REQ-778) and its node id columns (REQ-394), or its refusal: the block is
     checked, governed and run by the stages a statement of its own is, so a role is refused it
     under the same status, code and text, its denial recorded once, under the
     statement the client sent (``view.statement``)."""
     from provisa.compiler.params import entry_statement
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.cypher.params import bind_params
-    from provisa.executor.money_typing import money_rows
+    from provisa.executor.money_typing import money_rows, number_texts
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.translator import cypher_to_sql
 
     try:
         sql_ast, ordered_params, graph_vars = cypher_to_sql(call_body, label_map, params)
         sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
-        semantic = make_semantic_sql(sql_ast, surface.context)
         # An unsupplied parameter is refused, never bound as NULL.
-        values = bind_params(list(ordered_params), params)
+        bind_params(list(ordered_params), params)
+        put = await node_numbers.put(  # REQ-394
+            make_semantic_sql(sql_ast, surface.context),
+            state,
+            role_id,
+            label_map,
+            ordered_params,
+            params,
+        )
+        semantic = put.tree
+        values = bind_params(list(put.ordered_params), params)
     except UnservedHopRefused as refused:
         return await _unserved_hop(refused, view.statement, role_id, state)
     except (ApiError, ReadRefused):
@@ -276,7 +227,9 @@ async def _call_block(
     if isinstance(result, Response):
         return result
     # REQ-2171: a money column is its number, typed by the statement's result shape.
-    return await money_rows(result, plan.result_shape), graph_vars
+    rows = await money_rows(result, plan.result_shape)
+    texts = await number_texts(result, plan.result_shape, label_map, surface.context.column_types)
+    return rows, graph_vars, texts, put.columns
 
 
 async def _execute_multi_call(
@@ -289,26 +242,34 @@ async def _execute_multi_call(
     assemble_rows: Any,
     to_serializable: Any,
     view: ModelView,
+    temp: Any,
 ) -> Response:
     """Execute independent (non-correlated) CALL subqueries and CROSS JOIN results. ``view``: the
-    model as the request took it, under whose statement a refusal is recorded."""
+    model as the request took it, under whose statement a refusal is recorded. ``temp``: the
+    graph session ``label_map`` holds the objects of (REQ-2176)."""
+    from provisa.ephemeral import seam
+    from provisa.gql.assembler import NumberTexts, take_overrun
+
     all_rows: list[list[dict]] = []
     merged_graph_vars: dict = {}
+    texts = NumberTexts()
+    node_id_columns: frozenset[str] = frozenset()  # REQ-394
     for call_sq in non_corr_calls:
         block = await _call_block(
             call_sq.body, label_map, body.params, state, role_id, surface, view
         )
         if isinstance(block, Response):
             return block
-        rows_i, gvars_i = block
+        rows_i, gvars_i, texts_i, ids_i = block
+        node_id_columns |= ids_i
         all_rows.append(rows_i)
+        # Its nodes and relationships are the one label map's, whichever block they are of.
+        texts = replace(texts_i, columns=texts.columns | texts_i.columns)
         merged_graph_vars.update(gvars_i)
 
     combined: list[dict] = [{}]
     for rs in all_rows:
         combined = [{**a, **b} for a in combined for b in (rs or [{}])]
-    from provisa.gql.assembler import take_overrun
-
     combined = take_overrun(combined)
 
     from provisa.executor.money_typing import (
@@ -320,10 +281,11 @@ async def _execute_multi_call(
     numbered = number_properties(label_map, surface.context.number_columns)  # REQ-2171
     numbered_edges = number_attributes(label_map)
     try:
-        assembled = [
-            number_graph_values(r, numbered, numbered_edges)
-            for r in assemble_rows(combined, merged_graph_vars)
-        ]
+        assembled = assemble_rows(combined, merged_graph_vars)
+        refusal = _number_refusal(assembled, texts)
+        if refusal is not None:
+            return refusal
+        assembled = [number_graph_values(r, numbered, numbered_edges) for r in assembled]
     except Exception as exc:
         return cypher_error(
             500, "cypher.assembly_failed", f"Assembly failed: {exc}", error=str(exc)
@@ -336,6 +298,9 @@ async def _execute_multi_call(
         return cypher_error(
             500, "cypher.serialization_failed", f"Serialization failed: {exc}", error=str(exc)
         )
+    # REQ-394: a node it returns and an id(n) of it are one number.
+    serializable_rows = await seam.identified(serializable_rows, state, temp, label_map)
+    serializable_rows = await node_numbers.numbered(serializable_rows, node_id_columns, state)
     return JSONResponse(
         content={"columns": columns, "rows": serializable_rows, "type": "cypher"},
         headers=build_cache_headers(None),  # REQ-536
@@ -598,18 +563,21 @@ def _serialize_rows(
     *,
     numbered: dict[str, frozenset[str]],
     numbered_edges: dict[str, frozenset[str]],
+    texts: NumberTexts,
 ) -> tuple[list[str], list] | Response:
     """Assemble and serialize rows. Returns (columns, serializable_rows) or error Response;
     ``columns_of_none`` names the columns where there are no rows; ``numbered``, each node label's
     number-declared properties and ``numbered_edges`` each junction table's number-declared
-    attributes (REQ-2171: written as numbers)."""
+    attributes (REQ-2171: written as numbers); ``texts``, where a text is a number
+    (``money_typing.number_texts``)."""
     from provisa.executor.money_typing import number_graph_values
 
     try:
-        assembled = [
-            number_graph_values(r, numbered, numbered_edges)
-            for r in assemble_rows(rows, graph_vars)
-        ]
+        assembled = assemble_rows(rows, graph_vars)
+        refusal = _number_refusal(assembled, texts)
+        if refusal is not None:
+            return refusal
+        assembled = [number_graph_values(r, numbered, numbered_edges) for r in assembled]
     except Exception as exc:
         return cypher_error(
             500, "cypher.assembly_failed", f"Assembly failed: {exc}", error=str(exc)
@@ -623,41 +591,25 @@ def _serialize_rows(
         return cypher_error(
             500, "cypher.serialization_failed", f"Serialization failed: {exc}", error=str(exc)
         )
-
-    found = _non_finite(serializable_rows)
-    if found is not None:
-        # REQ-778: JSON has no Infinity or NaN (t.id / 0, log(0)): the answer is refused, naming
-        # the column, rather than failing as it is written.
-        column, value = found
-        return cypher_error(
-            400,
-            "cypher.non_finite_number",
-            f"The answer holds a number JSON cannot carry: {column} is {value}",
-            column=column,
-            value=value,
-        )
     return columns, serializable_rows
 
 
-def _non_finite(rows: list) -> tuple[str, str] | None:
-    """The first column holding Infinity or NaN anywhere in its value, and which it is."""
-    import math
+def _number_refusal(rows: list[dict], texts: NumberTexts) -> Response | None:
+    """REQ-778: JSON has no Infinity or NaN (t.id / 0, log(0)): an answer of assembled ``rows``
+    holding one is refused, naming the column, rather than failing as it is written."""
+    from provisa.gql.assembler import non_finite, non_finite_message
 
-    def _in(value: Any) -> str | None:
-        if isinstance(value, float) and not math.isfinite(value):
-            return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
-        if isinstance(value, dict):
-            return next((v for v in map(_in, value.values()) if v is not None), None)
-        if isinstance(value, (list, tuple)):
-            return next((v for v in map(_in, value) if v is not None), None)
+    found = non_finite(rows, texts)
+    if found is None:
         return None
-
-    for row in rows:
-        for column, value in row.items() if isinstance(row, dict) else enumerate(row):
-            held = _in(value)
-            if held is not None:
-                return str(column), held
-    return None
+    column, value = found
+    return cypher_error(
+        400,
+        "cypher.non_finite_number",
+        non_finite_message(column, value),
+        column=column,
+        value=value,
+    )
 
 
 def statement_stats(field: str, rows: int, physical_sql: str, t0: float) -> dict | None:
@@ -728,9 +680,12 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
     statement's wildcards -- a node no label names, a hop no type names, a walk of no type --
     reach only those domains and the system domains (REQ-2376); what it names is governed by the
     role alone. A request sending none is narrowed by nothing."""
+    from provisa.api import http_cypher
+    from provisa.api.app import state
     from provisa.api.rest import cypher_session
     from provisa.security.selected_domains import wildcards_within
 
+    observed = await http_cypher.observe(request)  # REQ-2404
     if query_id:
         return cypher_error(
             410,
@@ -742,6 +697,8 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
     with wildcards_within(None if domains is None else frozenset(domains)):
         async with cypher_session.statement(request, body.query) as held:
             response = await _answer(body, request, x_provisa_stats)
+    if observed is not None:
+        await observed.keep(request, state, body, response)
     return cypher_session.answered(response, held)
 
 
@@ -759,6 +716,7 @@ async def _session_write(
     """REQ-2176: a statement of the principal's graph session the governing rule does not make wholly the
     governed write is done by the ephemeral layer (its governed parts through this route's own
     governed write); None for every other statement."""
+    from provisa.api import graph_session
     from provisa.compiler import temp_tables
     from provisa.cypher.parser import CypherParseError
     from provisa.ephemeral import seam
@@ -805,12 +763,13 @@ async def _session_write(
 
     from provisa.cypher.counters import counting
 
+    model_map = _build_label_map(surface.context, role_id, state, body.query)
     try:
         with counting() as counted:
-            made = await seam.write(
+            made = await graph_session.write(
                 body.query,
                 body.params,
-                _build_label_map(surface.context, role_id, state, body.query),
+                model_map,
                 temp,
                 state,
                 run_read,
@@ -822,15 +781,9 @@ async def _session_write(
         return cypher_error(400, "cypher.refused", str(exc), reason=str(exc))
     if made is None:
         return None
-    if any(seam.counters(made).values()):
-        from provisa.api import graph_session
-
-        held = graph_session.bound()
-        assert held is not None, "an ephemeral write is made in the principal's graph session"
-        held.wrote = True
     # A write followed by reads answers with the rest's rows (REQ-2176), as a read answers them:
     # each row keyed by the names returned, and the columns drawn as the rest's read draws them.
-    columns, rows = seam.rows_of(made, temp)
+    columns, rows = await seam.rows_of(made, state, temp, model_map)
     return JSONResponse(
         content={
             "type": "cypher",
@@ -982,6 +935,14 @@ class PlannedRead:
     number_columns: frozenset[tuple[int, str]]
     #: REQ-2426: the relationships left out for the reader (CypherTranslation.left_out).
     left_out: tuple[Any, ...] = ()
+    #: REQ-394: the returned columns that hold node ids (CypherTranslation.node_ids).
+    node_ids: frozenset[str] = frozenset()
+    #: REQ-778: the role's registered columns' types (CompilationContext.column_types), by which a
+    #: number JSON cannot carry is told from a text inside a returned node.
+    column_types: Mapping[tuple[int, str], str] = field(kw_only=True)
+    #: REQ-2404: the translation, when every request like it is given the same one; None for one
+    #: made for this request alone, whose read the compiled adapter is not given.
+    shared: CypherTranslation | None = None
 
 
 async def planned_read(  # REQ-345, REQ-2222
@@ -1033,7 +994,7 @@ async def planned_read(  # REQ-345, REQ-2222
 
     temp = temp_tables.current()
     involved = ephemeral_read.involved(temp)
-    from provisa.api.rest.cypher_plan import CypherTranslation, GraphModel, TranslationRequest
+    from provisa.api.rest.cypher_plan import GraphModel, TranslationRequest
 
     # The role as this request reads it, taken once: one removed later is read nowhere else.
     view = GraphModel(state, role_id, ctx, sent, surface)
@@ -1045,10 +1006,14 @@ async def planned_read(  # REQ-345, REQ-2222
         if _pre is not None:
             return _pre
 
-    # Resolve stable node ids in id(var) IN [...] to id-column values
-    query_text = body.query
-    if state.model_db is not None:
-        query_text = await _resolve_id_references(query_text, state.model_db, model_map)
+    # Stage 4 (its delivery): REQ-1194: a redirect the request forces (X-Provisa-Redirect*), landed
+    # by the pipeline's materialize stage; else REQ-1224's threshold decides (a buffered
+    # transport), when the operator has enabled it. A header that cannot be read is refused (400)
+    # here.
+    from provisa.api.redirect_headers import delivery_from_headers
+
+    delivery = None if explain is not None else delivery_from_headers(request.headers, role_id)
+    landed = delivery is not None and not delivery.over_threshold
 
     # REQ-1877: a read this role already translated and was admitted for under this schema
     # generation is not parsed, translated or validated again — only its values are bound.
@@ -1056,12 +1021,15 @@ async def planned_read(  # REQ-345, REQ-2222
         state,
         role_id,
         context=ctx,
-        surface="http",
+        # REQ-394: a file's node ids are the engine's own column, never numbered as an answer's.
+        surface="http-landed" if landed else "http",
         domain_access=view.role.get("domain_access"),
-        cypher=query_text,
+        cypher=body.query,
         params=body.params,
         sent=sent,
     )
+
+    shared = not involved  # one found kept is, and translate() says of the one it makes
 
     # REQ-2404: the translation and whether it is one to keep, or what answers in its place: a
     # refusal, or the independent CALL blocks to run.
@@ -1134,21 +1102,35 @@ async def planned_read(  # REQ-345, REQ-2222
             semantic = await put_command_rows(
                 semantic, role_id, state, [params.get(p) for p in ordered_params]
             )
-        _refusal = await recorded_refusal(semantic, surface, view)
+        # REQ-394: id(n), the number every graph client knows the node by.
+        put = await node_numbers.put(
+            semantic,
+            state,
+            role_id,
+            label_map,
+            ordered_params,
+            params,
+            landed=landed,
+            reads=explain is None,
+        )
+        _refusal = await recorded_refusal(put.tree, surface, view)
         if _refusal is not None:
             return _refusal, False
 
+        nonlocal shared
+        shared = put.kept and not composed
         made = CypherTranslation(
-            semantic=semantic,
-            ordered_params=tuple(ordered_params),
+            semantic=put.tree,
+            ordered_params=put.ordered_params,
             param_names=tuple(param_names),
             graph_vars=graph_vars,
             left_out=tuple(left_out),  # REQ-2426
+            node_ids=put.columns,
         )
-        return made, not composed
+        return made, shared
 
     translation = (
-        (await translate(query_text, body.params))[0] if involved else await kept.planned(translate)
+        (await translate(body.query, body.params))[0] if involved else await kept.planned(translate)
     )
     if isinstance(translation, Response):
         return translation
@@ -1163,6 +1145,7 @@ async def planned_read(  # REQ-345, REQ-2222
             assemble_rows,
             to_serializable,
             view,
+            temp,
         )
 
     graph_vars = translation.graph_vars
@@ -1177,14 +1160,11 @@ async def planned_read(  # REQ-345, REQ-2222
         return cypher_error(400, "cypher.refused", str(exc), reason=str(exc))
 
     # Stage 4: Pipeline (governance + routing)
-    from provisa.api.redirect_headers import delivery_from_headers
-
-    # REQ-1194: a redirect the request forces (X-Provisa-Redirect*), landed by the pipeline's
-    # materialize stage; else REQ-1224's threshold decides (a buffered transport), when the
-    # operator has enabled it. A header that cannot be read is refused (400) here.
-    delivery = None if explain is not None else delivery_from_headers(request.headers, role_id)
-    if drawn and delivery is not None and delivery.over_threshold:
-        delivery = None  # a threshold, the request's own included, is a rule for rows
+    # A drawing, and a read whose node ids are numbered as it is answered (REQ-394), are answered
+    # inline: a threshold, the request's own included, is a rule for rows.
+    inline = bool(drawn or translation.node_ids)
+    if inline and not landed:
+        delivery = None
     # REQ-544: the request's `// @provisa cache` opt-in, its x-provisa-cache headers and its
     # Cache-Control header; two that disagree are refused (400), naming them.
     try:
@@ -1195,8 +1175,7 @@ async def planned_read(  # REQ-345, REQ-2222
         translation.statement(resolved_params),
         role_id,
         deliver=delivery,
-        # A drawing is never delivered to a file: the redirect threshold is a rule for rows.
-        buffered=not drawn and explain is None,
+        buffered=not inline and explain is None,
         cache_hint=cache_hint,
         # REQ-030: the statement's own `// @provisa route=...` comment.
         steward_hint=extract_directives_from_cypher_comments(body.query).steward_hint,
@@ -1216,6 +1195,9 @@ async def planned_read(  # REQ-345, REQ-2222
         temp,
         frozenset(ctx.number_columns),
         translation.left_out,
+        translation.node_ids,
+        column_types=ctx.column_types,
+        shared=translation if shared else None,
     )
 
 
@@ -1234,6 +1216,8 @@ async def _answered_read(
 ) -> Response:
     """Stage 5 of a read: the planned statement run and its rows answered; ``for_write``, with the
     values themselves (:class:`RowsAnswer`)."""
+    from provisa.api import http_cypher
+
     plan, drawn = planned.plan, planned.drawn
 
     stats_enabled = (x_provisa_stats or "").lower() == "true"
@@ -1270,6 +1254,9 @@ async def _answered_read(
             "cypher_http", body.query, sorted(body.params.items()), internal, drawn, exact
         )
         kept = await encoded.served(state, entry, encoded_field)
+    observed = http_cypher.observed_request()  # REQ-2404
+    if observed is not None and not internal and not for_write:
+        observed.read(planned, _executed, encoded_field)
     if kept is None:
         raised_before = raised()
         answered = await _answered_rows(_executed, planned, internal, state)
@@ -1306,13 +1293,17 @@ async def _answered_rows(
 ) -> tuple[list[str], list] | Response:
     """A read's columns and rows as it answers them: assembled, serialized and with its nodes and
     relationships registered under their stable ids."""
-    from provisa.ephemeral import read as ephemeral_read
     from provisa.ephemeral import seam
     from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
 
-    from provisa.executor.money_typing import money_rows, number_attributes, number_properties
+    from provisa.executor.money_typing import (
+        money_rows,
+        number_attributes,
+        number_properties,
+        number_texts,
+    )
 
-    graph_vars, involved = planned.graph_vars, planned.involved
+    graph_vars = planned.graph_vars
     label_map, temp = planned.label_map, planned.temp
     # REQ-2171: a money column is its number, typed by the statement's result shape.
     rows = take_overrun(await money_rows(_executed, planned.plan.result_shape))
@@ -1326,28 +1317,17 @@ async def _answered_rows(
         _answered_columns(_executed),
         numbered=number_properties(label_map, planned.number_columns),
         numbered_edges=number_attributes(label_map),
+        texts=await number_texts(
+            _executed, planned.plan.result_shape, label_map, planned.column_types
+        ),
     )
     if isinstance(_ser_result, Response):
         return _ser_result
     columns, serializable_rows = _ser_result
 
-    # Register nodes and relationships, replacing composite string IDs with stable integers
-    from provisa.gql.assembler import register_node_ids, register_rel_ids
-
     if not internal:
-        # REQ-2176: an ephemeral node is the session's alone, never registered in the model's
-        # node ids: a label or type the session overlays keeps its graph identities. Every other
-        # label is read as without the session, its nodes registered as then (REQ-394).
-        kept_labels, kept_types = (
-            ephemeral_read.overlaid(label_map) if involved else (frozenset(), frozenset())
-        )
-        await register_node_ids(serializable_rows, state.model_db, kept_labels=kept_labels)
-        await register_rel_ids(
-            serializable_rows, state.model_db, kept_types=kept_types, kept_labels=kept_labels
-        )
-        if involved and temp is not None:
-            # The session's own nodes as the session holds them: every label, no built-in _id.
-            serializable_rows = seam.answered(serializable_rows, temp)
+        serializable_rows = await seam.identified(serializable_rows, state, temp, label_map)
+    serializable_rows = await node_numbers.numbered(serializable_rows, planned.node_ids, state)
     return columns, serializable_rows
 
 

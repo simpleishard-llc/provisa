@@ -20,11 +20,19 @@ import { Anchor } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { entityHref } from "../../lib/entityHref";
 import type { GraphData, GraphNode } from "./graphModel";
-import { entityMapHref, nodeHref } from "./nodeHref";
+import { entityErdHref, nodeHref } from "./nodeHref";
+import { useIsHere } from "./useIsHere";
 import { BreakableName } from "../list/BreakableName";
 
-/** A link to ``to``, named ``name``. */
+/** A link to ``to``, named ``name``; its name alone where ``to`` is the address already shown. */
 function Named({ to, name, testId }: { to: string; name: string; testId?: string }) {
+  const isHere = useIsHere();
+  if (isHere(to))
+    return (
+      <span data-testid={testId}>
+        <BreakableName name={name} />
+      </span>
+    );
   return (
     <Anchor component={Link} to={to} size="xs" data-testid={testId}>
       <BreakableName name={name} />
@@ -83,12 +91,12 @@ export function NodeFacts({
         info.stewards.length === 0 ? t("graph3d.factNone") : info.stewards.join(", "),
       ]);
     // REQ-2281 (amended 2026-12-03): a term with an entity block names its kind, a link to the
-    // entity map opened on it.
+    // ERD's Entities view narrowed to it (REQ-2459).
     if (node.entity)
       rows.push([
         t("termEntity.tabEntity"),
         <Named
-          to={entityMapHref(node.label)}
+          to={entityErdHref(node.label)}
           name={t(`termEntity.kind_${node.entity}`)}
           testId={`${testId}-entity`}
         />,

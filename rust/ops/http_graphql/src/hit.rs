@@ -6,11 +6,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ops_redis::{Lent, Link};
 
 use crate::answer::{timings, Caller, Read};
-use crate::core::{pending, record, Pending, Recorder, Short};
-use crate::front::{Adapter, Cached, CachedTimes, Served};
-use crate::json::{self, Segment};
+use crate::core::{pending, record, Pending, Recorder, Short, Why};
+use crate::front::{Adapter, Cached, CachedTimes, Encoded, Served};
+use crate::json::{self, Encoding, Kept, Segment};
 use crate::core::{Client, Limits};
 use crate::sending::Sending;
+use crate::stats::provisa_stats;
 
 /// What is written of a long answer before it is sent on.
 const CHUNK: usize = 256 * 1024;
@@ -59,31 +60,33 @@ impl Owed<'_> {
 
 impl Adapter {
     /// The answer `cached` names, when the store keeps it now. Python answers the request when it
-    /// does not, and keeps the answer again.
+    /// does not, and keeps the answer again. `shown`: the answer carries its query stats (REQ-2441).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn hit<C: Client>(
         &self,
         cached: &Cached,
         served: &Served,
         caller: Caller,
         started: Instant,
+        shown: bool,
         limits: &mut Limits<'_, C>,
         sending: &mut Sending<'_>,
     ) -> Result<Read, Short> {
         let begun = Instant::now();
-        let mut lent: Lent = within(limits, cached.store.lend()).await.map_err(|_| Short::Python)?;
-        let link = lent.link().ok_or(Short::Python)?;
-        let held = within(limits, link.values(&[&cached.entry, &cached.meta])).await.map_err(|_| Short::Python)?;
+        let mut lent: Lent = within(limits, cached.store.lend()).await.map_err(|_| Short::Python(Why::Cache))?;
+        let link = lent.link().ok_or(Short::Python(Why::Cache))?;
+        let held = within(limits, link.values(&[&cached.entry, &cached.meta])).await.map_err(|_| Short::Python(Why::Cache))?;
         let [Some(entry), Some(meta)] = &held[..] else {
             lent.give_back();
-            return Err(Short::Python);
+            return Err(Short::Python(Why::Cache));
         };
-        let (outer, kept) = (json::outer(entry).ok_or(Short::Python)?, json::kept(meta).ok_or(Short::Python)?);
+        let (outer, kept) = (json::outer(entry).ok_or(Short::Python(Why::Cache))?, json::kept(meta).ok_or(Short::Python(Why::Cache))?);
         if outer.roots != cached.names.len() || kept.reads.len() != outer.roots {
-            return Err(Short::Python);
+            return Err(Short::Python(Why::Cache));
         }
         // REQ-2441: the document's time is written before its closing brace, which its last text holds.
         if !matches!(outer.segments.last(), Some(Segment::Text(text)) if text.ends_with('}')) {
-            return Err(Short::Python);
+            return Err(Short::Python(Why::Cache));
         }
         let lists: Vec<(&str, u64)> = outer
             .segments
@@ -95,15 +98,14 @@ impl Adapter {
             .collect();
         if !lists.is_empty() {
             let keys: Vec<&str> = lists.iter().map(|(key, _)| *key).collect();
-            let lengths = within(limits, link.lists(&keys)).await.map_err(|_| Short::Python)?;
+            let lengths = within(limits, link.lists(&keys)).await.map_err(|_| Short::Python(Why::Cache))?;
             // One the store no longer holds whole is not the answer (PartsStore.kept).
             if lists.iter().zip(&lengths).any(|((_, count), length)| count != length) {
-                return Err(Short::Python);
+                return Err(Short::Python(Why::Cache));
             }
         }
         let (read, writing) = (begun.elapsed(), Instant::now());
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-        let age = (now - kept.at) as u64; // whole seconds; 0 for one kept by a clock ahead of this one
+        let age = age(&kept);
         sending.frame.cache_age = Some(age);
 
         // Each field's record says what its own rows were read from; the request's, what they all were.
@@ -143,7 +145,7 @@ impl Adapter {
             };
             if let Err(why) = written {
                 if !sending.begun {
-                    return Err(Short::Python);
+                    return Err(Short::Python(Why::Cache));
                 }
                 if let Broken::Store(said) = why {
                     self.cut_short("the response cache's answer".into(), said);
@@ -159,10 +161,77 @@ impl Adapter {
         let closing = sending.text.pop();
         debug_assert_eq!(closing, Some(b'}'));
         let (audit, read) = (owed.1, begun.elapsed());
-        let timings = timings(started, read.saturating_sub(audit), audit, sending.took);
-        sending.text.extend_from_slice(&[b",\"extensions\":{", timings.as_bytes(), b"}}"].concat());
+        sending.text.extend_from_slice(b",\"extensions\":{");
+        let collecting = Instant::now();
+        if shown {
+            // No statement ran: as Python's, they name none.
+            let total = started.elapsed().saturating_sub(sending.took);
+            sending.text.extend_from_slice(provisa_stats(total, &[]).as_bytes());
+            sending.text.push(b',');
+        }
+        let stats = collecting.elapsed();
+        let timings = timings(started, read.saturating_sub(audit), audit, stats, sending.took);
+        sending.text.extend_from_slice(&[timings.as_bytes(), b"}}"].concat());
         Ok(answer)
     }
+}
+
+impl Adapter {
+    /// The answer to a SQL or a Cypher request, as Python kept it encoded. Python's when the store does not
+    /// hold its entry and this form of it now, or it says something of itself.
+    pub(crate) async fn encoded<C: Client>(
+        &self,
+        held: &Encoded,
+        served: &Served,
+        caller: Caller,
+        started: Instant,
+        limits: &mut Limits<'_, C>,
+        sending: &mut Sending<'_>,
+    ) -> Result<Read, Short> {
+        let begun = Instant::now();
+        let mut lent: Lent = within(limits, held.store.lend()).await.map_err(|_| Short::Python(Why::Cache))?;
+        let link = lent.link().ok_or(Short::Python(Why::Cache))?;
+        let beside = link.beside(&held.entry, &held.meta, (&held.beside, &held.field));
+        let (meta, data) = within(limits, beside).await.map_err(|_| Short::Python(Why::Cache))?;
+        lent.give_back();
+        let (meta, data) = (meta.ok_or(Short::Python(Why::Cache))?, data.ok_or(Short::Python(Why::Cache))?);
+        let kept = json::kept(&meta).ok_or(Short::Python(Why::Cache))?;
+        let (last, before) = held.around.split_last().ok_or(Short::Python(Why::Cache))?;
+        let Encoding { rows: count, parts } = json::encoded(&data, before.len()).ok_or(Short::Python(Why::Cache))?;
+        let (read, writing) = (begun.elapsed(), Instant::now());
+        let age = age(&kept);
+        sending.frame.cache_age = Some(age);
+        for (before, part) in before.iter().zip(parts) {
+            sending.text.extend_from_slice(before);
+            sending.text.extend_from_slice(part);
+        }
+        sending.text.extend_from_slice(last);
+        let written = writing.elapsed();
+        // The statement's record is the request's, as a run statement's is (sql.rs).
+        let owed = Pending {
+            cache_age: Some(age),
+            cache_reads: Some(kept.all.into()),
+            ..pending(&caller, started, 200, Some(count))
+        };
+        let took = owed.duration;
+        if let Some(recorder) = served.recorder.as_deref() {
+            record(recorder, owed)?;
+        }
+        Ok(Read {
+            org: caller.org.id.clone(),
+            whole: true,
+            reads: vec![took],
+            rows: count,
+            cached: Some(CachedTimes { read, written }),
+            tracer: served.tracer.clone(),
+        })
+    }
+}
+
+/// How old an answer is, in whole seconds; 0 for one kept by a clock ahead of this one.
+fn age(kept: &Kept<'_>) -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    (now - kept.at) as u64
 }
 
 /// Writes the store's next list, sending what is written of a long one. The outer error is the

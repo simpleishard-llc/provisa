@@ -18,7 +18,7 @@ checked first, by the steps the Cypher endpoint runs before executing anything: 
 run never reaches the page, and Polly is answered with the real error.
 """
 
-# Requirements: REQ-1848, REQ-1795, REQ-2376
+# Requirements: REQ-1848, REQ-1795, REQ-2376, REQ-2168
 
 from __future__ import annotations
 
@@ -173,6 +173,25 @@ async def test_a_path_returning_only_its_nodes_is_refused(state):
     assert "OF_PRODUCT, ON_ORDER" in problem and "return it" in problem
 
 
+async def test_a_path_collapsed_to_a_virtual_relationship_is_drawn(state):
+    """REQ-2168, REQ-2472: asked to see a path as one edge, Polly answers with a virtual
+    relationship: her instructions name the function, and the statement is a read that runs."""
+    from provisa.api.mcp import chat
+    from provisa.cypher.parser import writes_in
+
+    assert "apoc.create.vRelationship(p, 'SHIPS_TO', {}, t) AS r" in chat._SYSTEM
+    label = await _labels(state)
+    query = (
+        f"MATCH (i:{label['order_items']})-[:ON_ORDER]->(:{label['orders']})-[:PLACED_BY]->"
+        f"(c:{label['customers']}) "
+        "RETURN i, c, apoc.create.vRelationship(i, 'BOUGHT_BY', {}, c) AS r LIMIT 25"
+    )
+    assert not writes_in(query)
+    read = await check_graph_read(state, _ROLE, query)
+    assert read.problem is None
+    assert read.columns == {"i": "node", "c": "node", "r": "edge"}
+
+
 async def test_a_bound_path_returned_whole_draws_its_relationships(state):
     label = await _labels(state)
     query = f"MATCH p = (o:{label['orders']})-[:PLACED_BY]->(c:{label['customers']}) RETURN p"
@@ -238,3 +257,18 @@ def test_only_a_graph_navigate_with_a_query_is_checked():
     assert graph_query(call("/graph", {"view": {"groupBy": "region"}})) is None
     assert graph_query(call("/sql", {"sql": "SELECT 1"})) is None
     assert graph_query({"id": "c", "name": "present_choice", "input": {}}) is None
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "RETURN id(o) AS id, o.status AS status",
+        "WHERE id(o) = 4 RETURN o",
+        "WHERE id(o) IN [4, 5] RETURN o ORDER BY id(o)",
+        "RETURN gds.util.asNode(id(o)) AS o",
+    ],
+)
+async def test_a_read_of_node_ids_has_no_problem(state, asked):
+    """REQ-394: id(n) is put in place when the statement runs; its check accepts it."""
+    orders = (await _labels(state))["orders"]
+    assert await cypher_read_problem(state, _ROLE, f"MATCH (o:{orders}) {asked}") is None

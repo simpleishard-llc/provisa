@@ -11,10 +11,9 @@
 import { RestrictedToCell } from "../components/RestrictedToCell";
 import { FunctionRead, WebhookRead } from "./commands/CommandRead";
 import { CommandQueryLinks } from "../components/commands/CommandQueryLinks";
-import { servedSchemasChanged } from "../api/metaGraph";
 import React, { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ActionIcon,
   Alert,
@@ -61,15 +60,29 @@ import type { Role } from "../types/auth";
 import { PanelDelete } from "../components/list/PanelDelete";
 import { PanelDuplicate } from "../components/list/PanelDuplicate";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
-import { commandId, readCommandId, useRememberedDetail } from "../components/list/useDetailParam";
+import {
+  commandId,
+  readCommandId,
+  useRememberedDetail,
+  type CommandKind,
+} from "../components/list/useDetailParam";
 import {
   detailListOf,
   domainNarrowing,
+  filterNarrowing,
   searchNarrowing,
   shownBy,
 } from "../components/list/leftOut";
 import { TagControl } from "../components/TagControl";
 import { entityName } from "../components/entityName";
+import { fetchMcpServer, type McpServerStatus } from "../api/admin";
+import { fetchAgentDefinitions, type AgentDefinition } from "../api/agents";
+import { AgentCommandList, AgentCreate, AgentPanel } from "./agents/AgentCommands";
+import { EMPTY_AGENT, draftOf, type AgentSection } from "./agents/agentDraft";
+import { mcpAddressOf } from "./agents/agentPage";
+import { CountStrip } from "../components/list/CountStrip";
+import { FilterLine } from "../components/list/FilterLine";
+import { useUrlFilter } from "../components/list/useUrlFilter";
 import type { ActionType, FormState } from "./commands/types";
 import {
   EMPTY_FORM,
@@ -123,6 +136,7 @@ const returnsTitle = (fn: TrackedFunction) => {
 };
 
 interface CommandRow {
+  kind: CommandKind;
   /** Its `commands` id (commandId). */
   id: string;
   name: string;
@@ -145,6 +159,25 @@ export function CommandsPage() {
   // REQ-1327: authoring a command asks table_registration; a role holding only command_execution
   // is shown the read-only list of the commands assigned to it.
   const mayAuthor = useCapability("table_registration");
+  // REQ-2465, REQ-2478: an agent is a command too, defined by a right of its own.
+  const mayDefineAgents = useCapability("agent_rw");
+  const mayChat = useCapability("chat");
+  const [agents, setAgents] = useState<AgentDefinition[]>([]);
+  const [mcpServer, setMcpServer] = useState<McpServerStatus | null>(null);
+  // The Agents page's links here open an agent to be edited, or the form of a new one.
+  const arrived = useLocation();
+  const navigate = useNavigate();
+  const arrival = arrived.state as { editAgent?: string; newAgent?: boolean } | null;
+  const [editingAgent, setEditingAgent] = useState<string | null>(arrival?.editAgent ?? null);
+  const [newAgent, setNewAgent] = useState<AgentDefinition | null>(
+    arrival?.newAgent ? EMPTY_AGENT : null,
+  );
+  // Taken once: a reload shows the page, not the form again.
+  useEffect(() => {
+    if (arrival?.editAgent === undefined && !arrival?.newAgent) return;
+    navigate(`${arrived.pathname}${arrived.search}`, { replace: true, state: null });
+  }, [arrival, arrived.pathname, arrived.search, navigate]);
+  const [typeShown, setTypeShown] = useUrlFilter("type");
   const orgId = activeOrgId ?? "root";
   const domainHints = domains.map((d) => d.id);
   const [functions, setFunctions] = useState<TrackedFunction[]>([]);
@@ -192,19 +225,34 @@ export function CommandsPage() {
   ];
   const commandRows: CommandRow[] = [
     ...functions.map((f) => ({
+      kind: "function" as const,
       id: commandId("function", f.name),
       name: f.name,
       domainId: f.domainId,
       texts: functionRowTexts(f),
     })),
     ...webhooks.map((w) => ({
+      kind: "webhook" as const,
       id: commandId("webhook", w.name),
       name: w.name,
       domainId: w.domainId,
       texts: webhookRowTexts(w),
     })),
+    ...agents.map((a) => ({
+      kind: "agent" as const,
+      id: commandId("agent", a.name),
+      name: a.name,
+      domainId: a.domainId,
+      texts: [
+        a.name,
+        a.domainId,
+        a.purpose,
+        a.chatPage ? t("agents.hasChatPage") : t("agents.headless"),
+        a.roles.join(", ") || t("restrictedToCell.noRole"),
+      ],
+    })),
   ];
-  const commandNarrowings = [
+  const untyped = [
     domainNarrowing<CommandRow>(
       t,
       checkedDomains.size > 0 ? checkedDomains : null,
@@ -218,6 +266,23 @@ export function CommandsPage() {
       (c) => c.texts,
     ),
   ];
+  // REQ-2478: the type of command, shown and filtered.
+  const commandNarrowings = [
+    ...untyped,
+    filterNarrowing<CommandRow>(
+      t,
+      typeShown !== "",
+      t("commandsPage.typeLabel"),
+      (c) => c.kind === typeShown,
+      () => setTypeShown(""),
+    ),
+  ];
+  const typesHeld: { value: CommandKind; label: string }[] = [
+    { value: "function", label: t("commandsPage.typeFunction") },
+    { value: "webhook", label: t("commandsPage.typeWebhook") },
+    { value: "agent", label: t("commandsPage.typeAgent") },
+  ];
+  const showsType = (kind: CommandKind) => typeShown === "" || typeShown === kind;
   const shownCommands = new Set(shownBy(commandRows, commandNarrowings).map((c) => c.id));
   const detail = useRememberedDetail(
     "commands",
@@ -235,7 +300,7 @@ export function CommandsPage() {
   const [searchParams] = useSearchParams();
   const columnParam = searchParams.get("column") ?? undefined;
   const setFnSection = detail.setTab;
-  const openCommand = (kind: ActionType, name: string | null) =>
+  const openCommand = (kind: CommandKind, name: string | null) =>
     name === null ? detail.close() : detail.open(commandId(kind, name));
   const opened = detail.id === null ? null : readCommandId(detail.id);
   const [availableFunctions, setAvailableFunctions] = useState<TableMetadata[]>([]);
@@ -245,7 +310,13 @@ export function CommandsPage() {
     setLoading(true);
     setError("");
     try {
-      const actions = await fetchActions();
+      const [actions, defined, server] = await Promise.all([
+        fetchActions(),
+        mayDefineAgents ? fetchAgentDefinitions() : [],
+        mayDefineAgents ? fetchMcpServer() : null,
+      ]);
+      setAgents(defined);
+      setMcpServer(server);
       setFunctions(actions.functions);
       setWebhooks(actions.webhooks);
       return actions;
@@ -255,7 +326,7 @@ export function CommandsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [mayDefineAgents]);
 
   /* eslint-disable react-hooks/set-state-in-effect -- mount data-fetch: load() sets loading state synchronously by design */
   useEffect(() => {
@@ -386,9 +457,38 @@ export function CommandsPage() {
 
   // "+ Command": the create form, empty whatever command was open or edited before it.
   const openCreate = () => {
+    setEditingAgent(null);
+    if (!mayAuthor) {
+      setNewAgent(EMPTY_AGENT);
+      return;
+    }
     setForm({ ...EMPTY_FORM });
     setEditingName(null);
     setShowForm(true);
+  };
+
+  // The create form's type: a function or a webhook is made in this page's form, an agent in its own.
+  const typeField = (type: CommandKind) => (
+    <FormField size="medium">
+      <Select
+        label={t("commandsPage.typeLabel")}
+        data={typesHeld.filter((k) => (k.value === "agent" ? mayDefineAgents : mayAuthor))}
+        value={type}
+        onChange={(v) => {
+          setNewAgent(v === "agent" ? EMPTY_AGENT : null);
+          setShowForm(v !== "agent");
+          if (v !== "agent") setForm({ ...EMPTY_FORM, actionType: v as ActionType });
+        }}
+        allowDeselect={false}
+        data-testid="command-type"
+      />
+    </FormField>
+  );
+
+  const agentChoices = {
+    domains: domainHints,
+    roles: roles.map((r) => r.id),
+    commands: [...functions, ...webhooks].map((c) => c.name),
   };
 
   // Duplicate: the same create form, filled with the command's definition and language bindings
@@ -473,9 +573,6 @@ export function CommandsPage() {
           editingName,
         );
       }
-      // REQ-2252, REQ-1159: the server rebuilt the served schemas before it answered the save, so
-      // what each role is served -- the command's Query it line -- is read again.
-      servedSchemasChanged();
       notifySuccess(t("commandsPage.savedMessage", { type: form.actionType, name: form.name }));
       setShowForm(false);
       setForm({ ...EMPTY_FORM });
@@ -512,7 +609,6 @@ export function CommandsPage() {
     setError("");
     try {
       await setSystemGrant(grantEdit.name, grantEdit.roles);
-      servedSchemasChanged();
       notifySuccess(t("commandsPage.savedMessage", { type: "function", name: grantEdit.name }));
       setGrantEdit(null);
       await load();
@@ -527,7 +623,6 @@ export function CommandsPage() {
     setError("");
     try {
       await removeSystemGrant(name);
-      servedSchemasChanged();
       notifySuccess(t("commandsPage.grantResetMessage", { name }));
       await load();
     } catch (err) {
@@ -645,8 +740,24 @@ export function CommandsPage() {
     opened?.kind === "function" ? (functions.find((f) => f.name === opened.name) ?? null) : null;
   const selectedWh =
     opened?.kind === "webhook" ? (webhooks.find((w) => w.name === opened.name) ?? null) : null;
+  const selectedAgent =
+    opened?.kind === "agent" ? (agents.find((a) => a.name === opened.name) ?? null) : null;
   const panelBody: React.ReactNode =
-    showForm && !editingName ? (
+    newAgent !== null ? (
+      <AgentCreate
+        start={newAgent}
+        taken={new Set(agents.map((a) => a.name))}
+        type={typeField("agent")}
+        choices={agentChoices}
+        onCreated={async (name) => {
+          await load();
+          setNewAgent(null);
+          openCommand("agent", name);
+          setEditingAgent(name);
+        }}
+        onCancel={() => setNewAgent(null)}
+      />
+    ) : showForm && !editingName ? (
       <Card component="form" id="commands-form" withBorder onSubmit={handleSave}>
         <Stack gap="sm">
           <FormLayout>
@@ -664,20 +775,7 @@ export function CommandsPage() {
                 />
               </FormField>
             </FormIdentifiers>
-            <FormField size="medium">
-              <Select
-                label={t("commandsPage.typeLabel")}
-                data={[
-                  { value: "function", label: t("commandsPage.typeFunction") },
-                  { value: "webhook", label: t("commandsPage.typeWebhook") },
-                ]}
-                value={form.actionType}
-                onChange={(v) =>
-                  setForm({ ...EMPTY_FORM, actionType: (v ?? "function") as ActionType })
-                }
-                allowDeselect={false}
-              />
-            </FormField>
+            {typeField(form.actionType)}
           </FormLayout>
           {/* Only what a command needs in order to exist; the rest is set in the edit form
             the new command opens in. */}
@@ -835,7 +933,6 @@ export function CommandsPage() {
                       testId={`command-delete-fn-${fn.name}`}
                       onDelete={async () => {
                         await deleteFunction(fn.name);
-                        servedSchemasChanged();
                         await load();
                         detail.close({ only: commandId("function", fn.name) });
                       }}
@@ -893,7 +990,6 @@ export function CommandsPage() {
                       testId={`command-delete-wh-${wh.name}`}
                       onDelete={async () => {
                         await deleteWebhook(wh.name);
-                        servedSchemasChanged();
                         await load();
                         detail.close({ only: commandId("webhook", wh.name) });
                       }}
@@ -904,14 +1000,37 @@ export function CommandsPage() {
             </Stack>
           </>
         ))(selectedWh)
+    ) : selectedAgent ? (
+      <AgentPanel
+        key={selectedAgent.name}
+        agent={selectedAgent}
+        editing={editingAgent === selectedAgent.name}
+        onEditing={(editing) => setEditingAgent(editing ? selectedAgent.name : null)}
+        section={(detail.tab ?? "command") as AgentSection}
+        onSection={detail.setTab}
+        choices={agentChoices}
+        mcpAddress={mcpServer === null ? null : mcpAddressOf(mcpServer, selectedAgent.name)}
+        mayChat={mayChat}
+        onSaved={async () => void (await load())}
+        onDuplicate={() =>
+          setNewAgent({ ...draftOf(selectedAgent), name: `${selectedAgent.name}_copy`, roles: [] })
+        }
+        onDeleted={async () => {
+          await load();
+          detail.close({ only: commandId("agent", selectedAgent.name) });
+        }}
+      />
     ) : null;
-  const panelIsReadOnly = !showForm && editingName === null;
+  const panelIsReadOnly =
+    !showForm && editingName === null && newAgent === null && editingAgent === null;
   const panelTitle =
-    showForm && !editingName
+    newAgent !== null || (showForm && !editingName)
       ? t("commandsPage.panelNewCommand")
-      : (selectedFn?.name ?? selectedWh?.name ?? "");
+      : (selectedFn?.name ?? selectedWh?.name ?? selectedAgent?.name ?? "");
   const closePanel = () => {
     if (showForm || editingName) handleCancel();
+    setNewAgent(null);
+    setEditingAgent(null);
     detail.close();
   };
 
@@ -920,15 +1039,31 @@ export function CommandsPage() {
   return (
     <div className="page page-sticky-head">
       <div className="page-header">
-        <FilterInput
-          value={cmdSearch}
-          onChange={(v) => {
-            setCmdSearch(v);
-          }}
-          placeholder={t("commandsPage.filterPlaceholder")}
+        <FilterLine
+          filter={
+            <FilterInput
+              value={cmdSearch}
+              onChange={(v) => {
+                setCmdSearch(v);
+              }}
+              placeholder={t("commandsPage.filterPlaceholder")}
+            />
+          }
+          counts={
+            <CountStrip
+              items={shownBy(commandRows, untyped)}
+              status={{
+                of: (c) => c.kind,
+                values: typesHeld,
+                active: typeShown,
+                onSelect: setTypeShown,
+              }}
+              testId="commands-counts"
+            />
+          }
         />
         <PageActions>
-          {mayAuthor && !editingName && !showForm && (
+          {(mayAuthor || mayDefineAgents) && panelIsReadOnly && (
             <PageCommand
               description={t("pageCommands.addCommand")}
               docs="commands/#authoring-a-command"
@@ -969,185 +1104,210 @@ export function CommandsPage() {
           // Each list is the pane's own child: it scrolls sideways under the panel's edge,
           // where a wrapper would let it hang out from under it.
           <>
-            <Title order={3} mb="sm">
-              {t("commandsPage.dbFunctionsHeading")}
-            </Title>
-            <ListTable minWidth={720} testId="commands-functions-list">
-              <ListHead
-                sortGroup={fnSortGroup}
-                columns={[
-                  { col: "name" },
-                  { col: "source" },
-                  { col: "domain" },
-                  // The columns of detail give way, first to last, when the detail panel leaves
-                  // the list too little room.
-                  { col: "function", hide: 4 },
-                  { col: "returns", hide: 2 },
-                  { col: "args", hide: 1 },
-                  { col: "visibleTo", hide: 3 },
-                ]}
-              />
-              <Table.Tbody>
-                {filteredFunctions.length === 0 && (
-                  <ListEmpty colSpan={7} testId="commands-functions-empty">
-                    {/* A list a filter emptied says so, never that nothing is registered. */}
-                    {functions.length === 0
-                      ? t("commandsPage.noFunctions")
-                      : t("commandsPage.noFunctionsMatch")}
-                  </ListEmpty>
-                )}
-                <ListItems
-                  state={fnSortGroup}
-                  colSpan={7}
-                  rowKey={(fn) => `fn:${fn.name}`}
-                  render={(fn) => {
-                    const isExpanded = selectedFn?.name === fn.name;
-                    const isEditing = editingName === fn.name;
-                    return (
-                      <React.Fragment key={fn.name}>
-                        <ListRow
-                          testId={`commands-fn-row-${fn.name}`}
-                          selected={isExpanded}
-                          onClick={() => {
-                            openCommand("function", isExpanded ? null : fn.name);
-                            if (isEditing) setEditingName(null);
-                          }}
-                        >
-                          <Table.Td>
-                            <Group gap="xs" wrap="wrap">
-                              {fn.name}
-                              {fn.system && (
+            {showsType("function") && (
+              <>
+                <Title order={3} mb="sm">
+                  {t("commandsPage.dbFunctionsHeading")}
+                </Title>
+                <ListTable minWidth={720} testId="commands-functions-list">
+                  <ListHead
+                    sortGroup={fnSortGroup}
+                    columns={[
+                      { col: "name" },
+                      { col: "source" },
+                      { col: "domain" },
+                      // The columns of detail give way, first to last, when the detail panel leaves
+                      // the list too little room.
+                      { col: "function", hide: 4 },
+                      { col: "returns", hide: 2 },
+                      { col: "args", hide: 1 },
+                      { col: "visibleTo", hide: 3 },
+                    ]}
+                  />
+                  <Table.Tbody>
+                    {filteredFunctions.length === 0 && (
+                      <ListEmpty colSpan={7} testId="commands-functions-empty">
+                        {/* A list a filter emptied says so, never that nothing is registered. */}
+                        {functions.length === 0
+                          ? t("commandsPage.noFunctions")
+                          : t("commandsPage.noFunctionsMatch")}
+                      </ListEmpty>
+                    )}
+                    <ListItems
+                      state={fnSortGroup}
+                      colSpan={7}
+                      rowKey={(fn) => `fn:${fn.name}`}
+                      render={(fn) => {
+                        const isExpanded = selectedFn?.name === fn.name;
+                        const isEditing = editingName === fn.name;
+                        return (
+                          <React.Fragment key={fn.name}>
+                            <ListRow
+                              testId={`commands-fn-row-${fn.name}`}
+                              selected={isExpanded}
+                              onClick={() => {
+                                openCommand("function", isExpanded ? null : fn.name);
+                                if (isEditing) setEditingName(null);
+                              }}
+                            >
+                              <Table.Td>
+                                <Group gap="xs" wrap="wrap">
+                                  {fn.name}
+                                  {fn.system && (
+                                    <Badge
+                                      size="sm"
+                                      variant="light"
+                                      color="gray"
+                                      data-testid={`commands-fn-system-${fn.name}`}
+                                    >
+                                      {t("commandsPage.system")}
+                                    </Badge>
+                                  )}
+                                  <TagControl objectType="command" commandName={fn.name} />
+                                </Group>
+                              </Table.Td>
+                              <Table.Td>{entityName("source", fn.sourceId)}</Table.Td>
+                              <Table.Td>
+                                {entityName("domain", fn.domainId) ?? t("commandsPage.dash")}
+                              </Table.Td>
+                              <Table.Td>
+                                {fn.schemaName}.{fn.functionName}
+                              </Table.Td>
+                              <Table.Td
+                                data-testid={`commands-fn-returns-${fn.name}`}
+                                title={returnsTitle(fn)}
+                              >
+                                {returnsCell(fn, t("commandsPage.dash"))}
+                              </Table.Td>
+                              <Table.Td>{fn.arguments.length}</Table.Td>
+                              <Table.Td>
+                                <RestrictedToCell
+                                  entries={fn.visibleTo}
+                                  roles={roles}
+                                  testId={`commands-fn-restricted-${fn.name}`}
+                                />
+                              </Table.Td>
+                            </ListRow>
+                          </React.Fragment>
+                        );
+                      }}
+                    />
+                  </Table.Tbody>
+                </ListTable>
+                <ListPager state={fnSortGroup} />
+              </>
+            )}
+            {showsType("webhook") && (
+              <>
+                <Title order={3} mt="md">
+                  {t("commandsPage.webhooksHeading")}
+                </Title>
+                <ListTable minWidth={720} testId="commands-webhooks-list">
+                  <ListHead
+                    sortGroup={whSortGroup}
+                    columns={[
+                      { col: "name" },
+                      { col: "status" },
+                      { col: "domain" },
+                      { col: "url", hide: 6 },
+                      { col: "method", hide: 3 },
+                      { col: "timeout", hide: 4 },
+                      { col: "returns", hide: 2 },
+                      { col: "args", hide: 1 },
+                      { col: "visibleTo", hide: 5 },
+                    ]}
+                  />
+                  <Table.Tbody>
+                    {filteredWebhooks.length === 0 && (
+                      <ListEmpty colSpan={9} testId="commands-webhooks-empty">
+                        {webhooks.length === 0
+                          ? t("commandsPage.noWebhooks")
+                          : t("commandsPage.noWebhooksMatch")}
+                      </ListEmpty>
+                    )}
+                    <ListItems
+                      state={whSortGroup}
+                      colSpan={9}
+                      rowKey={(wh) => `wh:${wh.name}`}
+                      render={(wh) => {
+                        const isExpanded = selectedWh?.name === wh.name;
+                        const isEditing = editingName === wh.name;
+                        return (
+                          <React.Fragment key={wh.name}>
+                            <ListRow
+                              testId={`commands-wh-row-${wh.name}`}
+                              selected={isExpanded}
+                              onClick={() => {
+                                openCommand("webhook", isExpanded ? null : wh.name);
+                                if (isEditing) setEditingName(null);
+                              }}
+                            >
+                              <Table.Td>
+                                <Group gap="xs" wrap="wrap">
+                                  {wh.name}
+                                  <TagControl objectType="command" commandName={wh.name} />
+                                </Group>
+                              </Table.Td>
+                              <Table.Td>
                                 <Badge
                                   size="sm"
                                   variant="light"
-                                  color="gray"
-                                  data-testid={`commands-fn-system-${fn.name}`}
+                                  color={wh.approved === false ? "yellow" : "green"}
+                                  data-testid={`webhook-status-${wh.name}`}
                                 >
-                                  {t("commandsPage.system")}
+                                  {wh.approved === false
+                                    ? t("commandsPage.statusPending")
+                                    : t("commandsPage.statusApproved")}
                                 </Badge>
-                              )}
-                              <TagControl objectType="command" commandName={fn.name} />
-                            </Group>
-                          </Table.Td>
-                          <Table.Td>{entityName("source", fn.sourceId)}</Table.Td>
-                          <Table.Td>
-                            {entityName("domain", fn.domainId) ?? t("commandsPage.dash")}
-                          </Table.Td>
-                          <Table.Td>
-                            {fn.schemaName}.{fn.functionName}
-                          </Table.Td>
-                          <Table.Td
-                            data-testid={`commands-fn-returns-${fn.name}`}
-                            title={returnsTitle(fn)}
-                          >
-                            {returnsCell(fn, t("commandsPage.dash"))}
-                          </Table.Td>
-                          <Table.Td>{fn.arguments.length}</Table.Td>
-                          <Table.Td>
-                            <RestrictedToCell
-                              entries={fn.visibleTo}
-                              roles={roles}
-                              testId={`commands-fn-restricted-${fn.name}`}
-                            />
-                          </Table.Td>
-                        </ListRow>
-                      </React.Fragment>
-                    );
+                              </Table.Td>
+                              <Table.Td>
+                                {entityName("domain", wh.domainId) ?? t("commandsPage.dash")}
+                              </Table.Td>
+                              <Table.Td>{wh.url}</Table.Td>
+                              <Table.Td>{wh.method}</Table.Td>
+                              <Table.Td>{wh.timeoutMs}ms</Table.Td>
+                              <Table.Td>
+                                {wh.returns ||
+                                  t("commandsPage.inlineReturns", {
+                                    count: wh.inlineReturnType.length,
+                                  })}
+                              </Table.Td>
+                              <Table.Td>{wh.arguments.length}</Table.Td>
+                              <Table.Td>
+                                <RestrictedToCell
+                                  entries={wh.visibleTo}
+                                  roles={roles}
+                                  testId={`commands-wh-restricted-${wh.name}`}
+                                />
+                              </Table.Td>
+                            </ListRow>
+                          </React.Fragment>
+                        );
+                      }}
+                    />
+                  </Table.Tbody>
+                </ListTable>
+                <ListPager state={whSortGroup} />
+              </>
+            )}
+            {mayDefineAgents && showsType("agent") && (
+              <>
+                <Title order={3} mt="md">
+                  {t("agents.title")}
+                </Title>
+                <AgentCommandList
+                  agents={agents.filter((a) => shownCommands.has(commandId("agent", a.name)))}
+                  held={agents.length}
+                  roles={roles}
+                  selected={selectedAgent?.name ?? null}
+                  onSelect={(name) => {
+                    setEditingAgent(null);
+                    openCommand("agent", selectedAgent?.name === name ? null : name);
                   }}
+                  onCreate={() => setNewAgent(EMPTY_AGENT)}
                 />
-              </Table.Tbody>
-            </ListTable>
-            <ListPager state={fnSortGroup} />
-
-            <Title order={3} mt="md">
-              {t("commandsPage.webhooksHeading")}
-            </Title>
-            <ListTable minWidth={720} testId="commands-webhooks-list">
-              <ListHead
-                sortGroup={whSortGroup}
-                columns={[
-                  { col: "name" },
-                  { col: "status" },
-                  { col: "domain" },
-                  { col: "url", hide: 6 },
-                  { col: "method", hide: 3 },
-                  { col: "timeout", hide: 4 },
-                  { col: "returns", hide: 2 },
-                  { col: "args", hide: 1 },
-                  { col: "visibleTo", hide: 5 },
-                ]}
-              />
-              <Table.Tbody>
-                {filteredWebhooks.length === 0 && (
-                  <ListEmpty colSpan={9} testId="commands-webhooks-empty">
-                    {webhooks.length === 0
-                      ? t("commandsPage.noWebhooks")
-                      : t("commandsPage.noWebhooksMatch")}
-                  </ListEmpty>
-                )}
-                <ListItems
-                  state={whSortGroup}
-                  colSpan={9}
-                  rowKey={(wh) => `wh:${wh.name}`}
-                  render={(wh) => {
-                    const isExpanded = selectedWh?.name === wh.name;
-                    const isEditing = editingName === wh.name;
-                    return (
-                      <React.Fragment key={wh.name}>
-                        <ListRow
-                          testId={`commands-wh-row-${wh.name}`}
-                          selected={isExpanded}
-                          onClick={() => {
-                            openCommand("webhook", isExpanded ? null : wh.name);
-                            if (isEditing) setEditingName(null);
-                          }}
-                        >
-                          <Table.Td>
-                            <Group gap="xs" wrap="wrap">
-                              {wh.name}
-                              <TagControl objectType="command" commandName={wh.name} />
-                            </Group>
-                          </Table.Td>
-                          <Table.Td>
-                            <Badge
-                              size="sm"
-                              variant="light"
-                              color={wh.approved === false ? "yellow" : "green"}
-                              data-testid={`webhook-status-${wh.name}`}
-                            >
-                              {wh.approved === false
-                                ? t("commandsPage.statusPending")
-                                : t("commandsPage.statusApproved")}
-                            </Badge>
-                          </Table.Td>
-                          <Table.Td>
-                            {entityName("domain", wh.domainId) ?? t("commandsPage.dash")}
-                          </Table.Td>
-                          <Table.Td>{wh.url}</Table.Td>
-                          <Table.Td>{wh.method}</Table.Td>
-                          <Table.Td>{wh.timeoutMs}ms</Table.Td>
-                          <Table.Td>
-                            {wh.returns ||
-                              t("commandsPage.inlineReturns", {
-                                count: wh.inlineReturnType.length,
-                              })}
-                          </Table.Td>
-                          <Table.Td>{wh.arguments.length}</Table.Td>
-                          <Table.Td>
-                            <RestrictedToCell
-                              entries={wh.visibleTo}
-                              roles={roles}
-                              testId={`commands-wh-restricted-${wh.name}`}
-                            />
-                          </Table.Td>
-                        </ListRow>
-                      </React.Fragment>
-                    );
-                  }}
-                />
-              </Table.Tbody>
-            </ListTable>
-            <ListPager state={whSortGroup} />
+              </>
+            )}
           </>
         }
       >

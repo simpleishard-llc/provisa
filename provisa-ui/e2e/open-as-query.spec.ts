@@ -77,6 +77,29 @@ async function filteredView(page: Page) {
 const sameRead = (q: string, viewed: string) =>
   ontologyRead(q) && print(parse(q)) === print(parse(viewed));
 
+/** Both Include options on: the view draws every table it read, so its query is its read. With one
+ * off, the query leaves out the tables the view does (REQ-2174, maintainer 2026-12-23). The graph
+ * shown holds a parameterized table and a view: with none of a kind it has no option for it
+ * (amended 2026-12-24). */
+async function includeEveryTable(page: Page) {
+  for (const what of ["parameterized", "views"]) {
+    const option = page.getByTestId(`ontology-include-${what}`);
+    await option.check({ timeout: 60_000 });
+    await expect(option).toBeChecked();
+  }
+}
+
+/** Every table name in ``v``, at any depth: the tables a Cypher answer holds. */
+function tableNames(v: unknown, out = new Set<string>()): Set<string> {
+  if (Array.isArray(v)) for (const x of v) tableNames(x, out);
+  else if (v && typeof v === "object")
+    for (const [k, x] of Object.entries(v)) {
+      if (/^table_?name$/i.test(k) && typeof x === "string") out.add(x);
+      else tableNames(x, out);
+    }
+  return out;
+}
+
 /** Every string value in ``v``, at any depth. */
 function strings(v: unknown, out = new Set<string>()): Set<string> {
   if (typeof v === "string") out.add(v);
@@ -104,6 +127,7 @@ test.describe("Open as query", () => {
     page,
   }) => {
     const viewed = await filteredView(page);
+    await includeEveryTable(page);
 
     // REQ-2376 (amended 2026-12-23): the ontology domain is a system one, not selected by default.
     // The query opened brings it in, so its fields are in the schema the page reads.
@@ -174,13 +198,17 @@ test.describe("Open as query", () => {
     await expect(page.locator('[data-testid="ontology-stage"][data-ready]')).toBeVisible({
       timeout: 60_000,
     });
+    // clinic's graph has no view and no parameterized table, so no Include option (REQ-2174, amended
+    // 2026-12-24): both are turned on where the term animal breed's has them, and stay on.
+    await page.getByTestId("glossary-search").fill("animal breed");
+    await includeEveryTable(page);
     // REQ-2143: the search is the query's root filter. REQ-2174 (amended 2026-11-26): its
     // neighbourhood is nested under it, both ways, one root field read in one round trip. "clinic"
     // has a neighbourhood whatever else the org holds: the config makes it PART_OF referral, and
     // this suite's beforeEach relates it to specialty.
     const viewed = await nextRead(
       page,
-      (q) => ontologyRead(q) && q.includes("ilike"),
+      (q) => ontologyRead(q) && q.includes("%clinic%"),
       () => page.getByTestId("glossary-search").fill("clinic"),
     );
     expect(viewed.query).toContain('ilike: "%clinic%"');
@@ -191,6 +219,8 @@ test.describe("Open as query", () => {
     expect(terms.map((t) => t.name)).toContain("clinic");
     // The neighbourhood is nested in the one read: a term a step from clinic is answered in it.
     expect(strings(viewed.data)).toContain("referral");
+    for (const what of ["parameterized", "views"])
+      await expect(page.getByTestId(`ontology-include-${what}`)).toHaveCount(0);
 
     // Open as query is offered once the search's read is in: what it opens is what it read.
     await expect(page.getByTestId("ontology-open-as-query")).toBeEnabled({ timeout: 60_000 });
@@ -250,6 +280,56 @@ test.describe("Open as query", () => {
     for (const t of terms) expect(said, `term ${t.name}`).toContain(t.name);
     for (const e of terms.flatMap((t) => t.edgesOut ?? []))
       expect(said, `edge ${e.relType}`).toContain(e.relType);
+  });
+
+  test("department's graph at All hops opens as Cypher answering the tables it draws, no parameterized one", async ({
+    page,
+  }) => {
+    // REQ-2136, REQ-2174 (maintainer 2026-12-23): the demo's term department is a column of the
+    // table employees and of employee, the single-record lookup, which the graph leaves out.
+    await page.goto("/context/ontology");
+    await expect(page.getByTestId("glossary-search")).toBeVisible({ timeout: 90_000 });
+    await page.getByTestId("glossary-ontology-toggle").click();
+    await expect(page.locator('[data-testid="ontology-stage"][data-ready]')).toBeVisible({
+      timeout: 60_000,
+    });
+    await page.getByTestId("ontology-layers-menu").click();
+    const columns = page.getByTestId("ontology-layers-menu-option-columns");
+    await expect(columns).toBeVisible({ timeout: 30_000 });
+    if ((await columns.getAttribute("data-combobox-active")) !== "true") await columns.click();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("glossary-search").fill("department");
+    await page
+      .getByTestId("ontology-depth")
+      .getByText("All", { exact: true })
+      .click({ timeout: 60_000 });
+    await expect(page.getByTestId("ontology-include-parameterized")).not.toBeChecked();
+    await expect(page.getByTestId("ontology-include-parameterized")).toHaveAccessibleName(
+      /\(\d+\)$/,
+      { timeout: 60_000 },
+    );
+
+    await expect(page.getByTestId("ontology-open-as-query")).toBeEnabled({ timeout: 60_000 });
+    await page.getByTestId("ontology-open-as-query").click();
+    const cypher = page.getByTestId("ontology-open-as-cypher");
+    await expect(cypher).toBeEnabled({ timeout: 60_000 });
+    await cypher.click();
+    await page.waitForURL("**/graph", { timeout: 60_000 });
+    const asked = page.waitForRequest(
+      (r: Request) => new URL(r.url()).pathname === "/data/cypher" && r.method() === "POST",
+      { timeout: 60_000 },
+    );
+    await page.locator(".graph-run-btn").click();
+    const response = await (await asked).response();
+    expect(response?.status(), "the Cypher is answered").toBe(200);
+    const { results } = (await response?.json()) as {
+      results: { status: number; body: { error?: unknown; rows?: unknown } }[];
+    };
+    expect(results).toHaveLength(1);
+    expect(results[0].body.error).toBeUndefined();
+    const tables = tableNames(results[0].body.rows);
+    expect(tables).toContain("employees");
+    expect(tables).not.toContain("employee");
   });
 
   test("its SPARQL, written from the view's own Cypher, run on the SPARQL page, answers its terms and links", async ({

@@ -107,6 +107,8 @@ def test_the_site_serves_while_its_engine_never_comes(plane, tmp_path):
     assert (outcome["pages"], outcome["pages_errors"]) == (200, None), outcome
     # The sandbox org was built and its administrator seated, with no engine.
     assert outcome["sandbox_built"] and outcome["seats"] == ["sandbox"], outcome
+    # REQ-1882: each org's audit log has its writer from the build of its runtime, engine or not.
+    assert outcome["writes_audit_log"] and outcome["sandbox_writes_audit_log"], outcome
     # A query waits for the engine, and is refused naming it once its time is up.
     status, body = outcome["query"]
     assert (status, body.get("code")) == (503, "query.engine_starting"), outcome

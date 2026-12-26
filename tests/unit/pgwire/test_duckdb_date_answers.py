@@ -28,7 +28,7 @@ import duckdb
 import pytest
 from psycopg import pq
 
-from provisa.core.pg_error import from_engine
+from provisa.core.pg_error import END, MARK, from_engine
 
 from provisa.transpiler.polyfill.duckdb_literals import INFINITE_AGE, INFINITE_EXTRACT
 from tests.unit.pgwire.test_type_conversions import conn, pgwire  # noqa: F401
@@ -178,7 +178,7 @@ def test_a_mark_in_the_column_duckdb_echoes_is_no_raise():
     echoed = duckdb.ConversionException(
         "Conversion Error: Type INT128 with value 4294967280 can't be cast because the value is "
         "out of range for the destination type INT32 when casting from source column "
-        'sum((CASE WHEN (c1 IS NULL) THEN (CAST("error"(\'postgresql-error 0A000: extract() of '
-        "an infinite value that is no literal has no form on duckdb') AS BIGINT)) ELSE 1 END))"
+        f'sum((CASE WHEN (c1 IS NULL) THEN (CAST("error"(\'{MARK} 0A000: extract() of '
+        f"an infinite value that is no literal has no form on duckdb{END}') AS BIGINT)) ELSE 1 END))"
     )
     assert from_engine(echoed) is None

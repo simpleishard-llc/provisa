@@ -44,6 +44,7 @@ def _rcol(name, data_type: str | None = "bigint", pk=False, nf=None):
         "data_type": data_type,
         "is_primary_key": pk,
         "native_filter_type": nf,
+        "embedding": False,
     }
 
 

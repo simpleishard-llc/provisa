@@ -17,6 +17,7 @@ import {
   DeleteMetric as DELETE_METRIC_MUTATION,
   TableMetricsQuery as TABLE_METRICS_QUERY,
 } from "./admin.graphql";
+import { useShownTableQueries } from "./useTableQueries";
 
 // REQ-1317: registered semantic metrics.
 const NO_METRICS: Metric[] = [];
@@ -55,8 +56,12 @@ export function useTableMetrics(tableId: number) {
 }
 
 export function useUpsertMetric() {
+  const refetchTables = useShownTableQueries();
   // The save is done when the list holds the metric: the page opens it straight away.
-  const saved = { refetchQueries: [{ query: METRICS_QUERY }], awaitRefetchQueries: true };
+  const saved = {
+    refetchQueries: () => [{ query: METRICS_QUERY }, ...refetchTables()],
+    awaitRefetchQueries: true,
+  };
   const [createMetric, { loading: creating }] = useMutation<{ createMetric: MutationResult }>(
     CREATE_METRIC_MUTATION,
     saved,
@@ -80,9 +85,10 @@ export function useUpsertMetric() {
 }
 
 export function useDeleteMetric() {
+  const refetchTables = useShownTableQueries();
   const [deleteMetric, { loading }] = useMutation<{ deleteMetric: MutationResult }>(
     DELETE_METRIC_MUTATION,
-    { refetchQueries: [{ query: METRICS_QUERY }] },
+    { refetchQueries: () => [{ query: METRICS_QUERY }, ...refetchTables()] },
   );
   return {
     deleteMetric: async (name: string) => {

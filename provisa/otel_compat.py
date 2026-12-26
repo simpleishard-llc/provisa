@@ -595,12 +595,49 @@ class RecordedSpan:
         )
 
 
+def _sampled(trace_id: int) -> bool:
+    return (trace_id & _TRACE_ID_LIMIT) < cast(int, _recorded_sample)
+
+
+def record_server_span(
+    name: str,
+    scope: str,
+    attributes: dict[str, Any],
+    start_ns: int,
+    end_ns: int,
+    *,
+    shown_to: str,
+) -> None:  # REQ-2442
+    """Record the server span of a request already answered, with no parent, sampled as every
+    request span is. It was started for no org; ``shown_to`` is the org whose recent spans show
+    it."""
+    import random
+
+    # Requests have server spans only once setup_otel has put the recorder in use.
+    assert _recorded_sample is not None
+    trace_id = random.getrandbits(128) or 1
+    if _sampled(trace_id):
+        span_id = random.getrandbits(64) or 1
+        _record(
+            name,
+            scope,
+            _SERVER_KIND,
+            trace_id,
+            span_id,
+            None,
+            start_ns,
+            end_ns,
+            attributes,
+            shown_to=shown_to,
+        )
+
+
 @contextmanager
 def _recorded_request_span(tracer: Any, name: str, transport: str) -> "Iterator[Any]":
     import random
 
     trace_id = random.getrandbits(128) or 1
-    if (trace_id & _TRACE_ID_LIMIT) >= cast(int, _recorded_sample):
+    if not _sampled(trace_id):
         # Not sampled: the request has no span, as one the sampler dropped.
         from opentelemetry.trace import INVALID_SPAN
 

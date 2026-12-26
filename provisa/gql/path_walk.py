@@ -203,9 +203,9 @@ def _node_object(walk: SessionWalk, nm: NodeMapping) -> exp.Expression:  # pyrig
 
     props: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     for prop in sorted(nm.properties):
-        # As a node union's arm reads it (translator_union): its physical column, null with none.
-        phys = nm.physical_properties.get(prop)
-        props += [exp.Literal.string(prop), _col(phys) if phys else exp.null()]
+        # As a node union's arm reads it (translator_union): its column, null with none.
+        held = nm.physical_properties.get(prop)
+        props += [exp.Literal.string(prop), _col(nm.properties[prop]) if held else exp.null()]
     return exp.Anonymous(
         this="JSON_OBJECT",
         expressions=[
@@ -615,6 +615,8 @@ class SessionWalkMixin:  # REQ-348
         alias: str,
         undirected: bool,
         loop: bool,
+        src_keys: bool = False,
+        tgt_keys: bool = False,
     ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """One hop of a graph session's pattern read from its one relationships relation (REQ-348,
         REQ-2176): every relationship of one of ``types`` (any, for None), its own way and, where
@@ -622,7 +624,8 @@ class SessionWalkMixin:  # REQ-348
         ends at, carrying all of its labels and properties. The columns are those of a read of
         every relationship (translator_union._build_all_rels_union): each end's node, the edge,
         and the edge's own properties, under the hop's ``alias``. ``loop``: a relationship from
-        a node to itself."""
+        a node to itself. ``src_keys`` / ``tgt_keys``: an end's key beside it, its graph identity
+        (translator_union.key_names)."""
         from provisa.gql.translator_helpers import edge_properties_column
 
         walk = self._lm.session_walk
@@ -736,6 +739,9 @@ class SessionWalkMixin:  # REQ-348
         ]
         if conditions:
             select = select.where(exp.and_(*conditions))
+        for wanted, col, end in ((src_keys, src_col, ns), (tgt_keys, tgt_col, nt)):
+            if wanted:
+                select = select.select(exp.alias_(_col(GRAPH_ID, end), f"{col}__key0"))
         # What a property read of each end or of the edge takes its one type from.
         self._all_rels_ends.setdefault(src_col, []).extend(
             self._session_hop_ends(src_type, src_domain)

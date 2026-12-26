@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from provisa.entitlements.index import (
+    AGENT,
     COLUMN,
     COMMAND,
     DATA_PRODUCT,
@@ -51,7 +52,8 @@ _CAPABILITY_KINDS: dict[str, frozenset[str]] = {
     "traverse": frozenset({RELATIONSHIP}),
     "execute": frozenset({COMMAND}),
     "consume": frozenset({DATA_PRODUCT}),
-    "*": frozenset({TABLE, COLUMN, METRIC, RELATIONSHIP, COMMAND, DATA_PRODUCT}),
+    "use": frozenset({AGENT}),
+    "*": frozenset({TABLE, COLUMN, METRIC, RELATIONSHIP, COMMAND, DATA_PRODUCT, AGENT}),
 }
 
 #: The lists an object's reach passes through, nearest first.
@@ -62,6 +64,7 @@ _CHAIN: dict[str, tuple[str, ...]] = {
     RELATIONSHIP: ("relationships", "tables", "domains"),
     COMMAND: ("commands", "domains"),
     DATA_PRODUCT: ("data_products", "domains"),
+    AGENT: ("agents", "domains"),
 }
 
 
@@ -105,6 +108,10 @@ class EntitlementMask:
 
     def covers(self, kind: str, oid: str) -> bool:
         return self._has(self.index.bit_of(kind, oid))
+
+    def agents_covered(self) -> tuple[str, ...]:
+        """The agents the person is entitled to (REQ-2465)."""
+        return tuple(o.oid for o in self.index.objects if o.kind == AGENT and self._has(o.bit))
 
     def knows_table(self, table_id: int) -> bool:
         """Whether the index holds this table: a table the names table does not name (a built-in
@@ -163,7 +170,7 @@ def _member_reach(
             return o.table_id in tables_ok
         if o.kind in (COLUMN, METRIC):
             return o.table_id in tables_ok and allowed(LIST_OF[o.kind], o)
-        if o.kind in (COMMAND, DATA_PRODUCT):
+        if o.kind in (COMMAND, DATA_PRODUCT, AGENT):
             return domain_ok(o) and allowed(LIST_OF[o.kind], o)
         return True  # a relationship: judged below, once the tables it joins are settled
 
@@ -235,7 +242,11 @@ def index_version(index: ObjectIndex) -> str:
 
 class MaskCache:
     """Masks and the indexes they are over, bounded, per org. Key: (role, IdP lists hash,
-    Provisa-held version, model version). A mask past its next expiry is recomputed."""
+    Provisa-held version, model version). A mask past its next expiry is recomputed.
+
+    An org is served one model version at a time, so an entry of a new version puts out those of
+    every other: an index is an object per table, column and relationship of a role's schema, and
+    each rebuild of the model left one per role behind (REQ-2149)."""
 
     def __init__(self, max_entries: int = _MAX_ENTRIES) -> None:
         self._max = max_entries
@@ -253,17 +264,22 @@ class MaskCache:
                 return kept
         mask = build()
         with self._lock:
+            for stale in [k for k in self._masks if k[-1] != key[-1]]:
+                del self._masks[stale]
             self._masks[key] = mask
             self._bound(self._masks)
         return mask
 
     def index(self, key: tuple, build: Callable[[], ObjectIndex]) -> ObjectIndex:
+        """The index under ``key``: (model version, role)."""
         with self._lock:
             kept = self._indexes.get(key)
         if kept is not None:
             return kept
         built = build()
         with self._lock:
+            for stale in [k for k in self._indexes if k[0] != key[0]]:
+                del self._indexes[stale]
             self._indexes[key] = built
             self._bound(self._indexes)
         return built

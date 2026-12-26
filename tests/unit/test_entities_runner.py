@@ -29,8 +29,9 @@ from provisa.entities.model import Entity
 from provisa.entities.plans import EntityPlan, GroundedColumn, ListedTable
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.entities.served import LINK_TABLE, hub_table, link_table
+from provisa.federation.backend import EngineBackend
 from provisa.federation.replica_address import ReplicaAddress
-from tests.helpers import place_in_duckdb, store_ref
+from tests.helpers import KEYRING, place_in_duckdb, store_ref
 
 PARTY = Entity(name="party")
 CRM = GroundedColumn(
@@ -117,6 +118,8 @@ class FakeRuntime:
     def replica_address(self, *, source_id, schema_name, table_name):
         return ReplicaAddress("store", f"{source_id}__{schema_name}__{table_name}")
 
+    takes_arrow = False
+
     async def landed_table_exists(self, *, schema, table):
         return bool(
             self.con.execute(
@@ -127,6 +130,10 @@ class FakeRuntime:
 
     async def place_rows(self, placed, *, reason) -> None:
         place_in_duckdb(self.con, placed)
+
+    async def write_store(self, statements, placed, *, reason) -> None:
+        backend = object.__new__(EngineBackend)
+        await backend.write_store(None, self, statements, placed, reason=reason)
 
     async def lays_out_placed_rows(self, *, schema, table) -> bool:
         return True
@@ -161,7 +168,7 @@ class Signals:
 
 
 def _run(plan, store, book, signals, at="2026-11-30 10:00:00"):
-    return asyncio.run(refresh_plan(plan, store, book=book, now=at, signals=signals))
+    return asyncio.run(refresh_plan(plan, store, book=book, now=at, signals=signals, keys=KEYRING))
 
 
 def _hub_rows(runtime_con, ref):
@@ -289,7 +296,8 @@ def test_a_failed_refresh_is_recorded_with_its_error(con):
         _run(_plan(), store, book, Signals())
     status = book.status("party")
     assert status.state == "failed"
-    assert status.error is not None and "accounts" in status.error
+    # REQ-2394: the entity and the kind of failure, never the engine's text.
+    assert status.error == "entity 'party': CatalogException"
 
 
 def test_an_entity_never_refreshed_has_no_status():
@@ -530,12 +538,12 @@ def test_a_refresh_that_fails_leaves_the_old_links(linked, monkeypatch):
         nth += every
         stopped = refresh_stopped_at(nth)
     # Only once the step was taken did a reader see another state, and that one is the whole new
-    # one: the refresh was stopped dropping its stage tables.
+    # one: the refresh was stopped reading which source rows are gone, or dropping its stage tables.
     changed = linked.links()
     linked.refresh(billing_gone)
     assert changed == linked.links(), stopped
     assert changed["billing"] == [] and "fuzzy" in {how for *_, how in changed["crm"]}
-    assert stopped.startswith("DROP TABLE") and nth > 10
+    assert stopped.startswith(("DROP TABLE", "SELECT DISTINCT k.locator")) and nth > 10
 
 
 def test_the_built_links_are_read_back_from_the_store(con, tmp_path: Path):

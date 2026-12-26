@@ -28,6 +28,9 @@ import functools
 import hashlib
 import json
 from collections.abc import Mapping
+from typing import Any
+
+from provisa.core.pg_error import as_any_process_writes
 
 # Session-resolved marker: an RLS predicate containing current_setting(...) is
 # evaluated per-session by the database, so its per-identity value is NOT present
@@ -52,6 +55,7 @@ def _normalize_sql(sql: str) -> str:  # REQ-864
     from sqlglot.errors import SqlglotError
     from sqlglot.optimizer.simplify import simplify
 
+    sql = as_any_process_writes(sql)
     try:
         return simplify(sqlglot.parse_one(sql)).sql(normalize=True, comments=False)
     except (SqlglotError, RecursionError):
@@ -83,6 +87,7 @@ def raw_sql_cache_key(  # REQ-1897
     session: list[tuple[str, str]] | None = None,
     mask_hash: str = "",
     zone: str | None = None,
+    computed: list[Any] | None = None,
 ) -> str:
     """The key of a plan's cached result — the one response cache's key, whichever surface sent
     the statement (REQ-1897).
@@ -103,7 +108,10 @@ def raw_sql_cache_key(  # REQ-1897
     (``temp_tables.slot_key``, REQ-2176): none for a statement that read none. ``mask_hash`` is
     the reader's entitlement mask (REQ-2219), empty when it narrows nothing: no answer reaches a
     narrower mask. ``zone`` is the TimeZone it is answered in (REQ-2171), which the governed text
-    does not show either: None on UTC. Callers MUST gate on ``is_cacheable`` first (REQ-866)."""
+    does not show either: None on UTC. ``computed`` is what is computed of its rows once they are
+    read (an ``embed()`` of rows, with its models as they are registered; a column transform),
+    which the governed text does not show: empty where nothing is. Callers MUST gate on
+    ``is_cacheable`` first (REQ-866)."""
     parts = {
         "namespace": "raw_sql_rows",
         "sql": _normalize_sql(sql),
@@ -114,6 +122,8 @@ def raw_sql_cache_key(  # REQ-1897
     }
     if travel:
         parts["travel"] = sorted(travel.items())
+    if computed:
+        parts["computed"] = computed
     if session:
         parts["session"] = session
     if mask_hash:

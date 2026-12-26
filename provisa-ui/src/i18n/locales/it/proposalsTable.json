@@ -1,6 +1,6 @@
 {
   "proposalsTable": {
-    "intro": "Seleziona la prima casella di una riga per accettarla quando applichi, oppure «Non suggerire mai» perché non venga mai più suggerita. Le righe con punteggio almeno pari alla soglia partono selezionate per l'accettazione, a meno che il punteggio venga solo da una corrispondenza di chiavi o che siano probabilmente una coincidenza. Una riga senza caselle selezionate resta indecisa.",
+    "intro": "Seleziona la prima casella di una riga per accettarla quando applichi, oppure «Non suggerire mai» perché non venga mai più suggerita. Le righe con punteggio almeno pari alla soglia e i cui valori hanno superato la verifica sui dati partono selezionate per l'accettazione, a meno che il punteggio venga solo da una corrispondenza di chiavi o che siano probabilmente una coincidenza. Una riga senza caselle selezionate resta indecisa.",
     "colScore": "Punteggio",
     "colKeyMatch": "Corrispondenza di chiavi",
     "colConfidence": "Attendibilità",
@@ -11,6 +11,11 @@
     "colNote": "Nota",
     "colNotAgain": "Non suggerire mai",
     "notAgainAria": "Non suggerire mai più {{name}}",
+    "check": {
+      "passed": "Superata",
+      "failed": "Non superata",
+      "not_checked": "Non verificata"
+    },
     "kind": {
       "foreign_keys": "Vincolo",
       "semantics": "Semantica",
@@ -63,8 +68,14 @@
         "key_names": "Due corrispondenze del nome tramite {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "foreign_keys": "Due chiavi esterne dichiarate tramite {{table}}: {{sourceLeg}}, {{targetLeg}}.",
         "semantics": "Due suggerimenti del modello tramite {{table}}: {{sourceLeg}}, {{targetLeg}}.",
-        "reach": "Ogni riga di {{source}} raggiunge molte righe di {{target}} tramite {{table}}."
-      }
+        "reach": "Ogni riga di {{source}} raggiunge molte righe di {{target}} tramite {{table}}.",
+        "notChecked": "Uno dei suoi due tratti non è stato misurato. Un tratto già registrato non viene misurato di nuovo."
+      },
+      "notChecked": "Non verificata sui dati.",
+      "unreadable": "Impossibile leggerla ({{reason}}).",
+      "stopped": "L'esecuzione è stata interrotta prima della misurazione.",
+      "underMeasured": "Il suo punteggio è inferiore al valore da cui questa esecuzione misura.",
+      "failed": "Verifica sui dati non superata."
     },
     "dimensionMade": "Accettandola si crea la dimensione condivisa {{name}}, a cui si uniscono entrambe le colonne.",
     "dimensionJoined": "Accettandola, entrambe le colonne si uniscono alla dimensione condivisa {{name}}.",

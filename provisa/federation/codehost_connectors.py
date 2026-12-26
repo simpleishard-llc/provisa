@@ -103,13 +103,15 @@ class DevSource:
 @dataclass(frozen=True)
 class ServedCode:
     """What an engine's attach of a dev-mode source's sidecar was made of: the code the sidecar
-    serves and the schemas it serves it in. The address is the source's own, and the rest of the
+    serves, what that code reads with (``Prepared.reads_with``: its credential's reference is no
+    part of the code, REQ-1914) and the schemas it serves it in. The address is the source's own, and the rest of the
     source's row (its mapping, its base URL) is no part of the attach."""
 
     connector: CodeHost
     org_id: str
     source_id: str
     content_hash: str
+    reads_with: str
     schemas: str
 
     def stands(self) -> bool:
@@ -250,7 +252,8 @@ class CodeHost:
             dev = _DEV.get(self._key(org_id), {}).get(source_id)
         if dev is None:
             return None
-        return ServedCode(self, org_id, source_id, dev.prepared.content_hash, dev.schemas)
+        code = dev.prepared
+        return ServedCode(self, org_id, source_id, code.content_hash, code.reads_with, dev.schemas)
 
     def dev_source(self, source_id: str) -> DevSource:
         org_id = _org()

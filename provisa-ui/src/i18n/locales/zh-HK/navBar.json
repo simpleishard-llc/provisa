@@ -112,6 +112,7 @@
     "shortContainerRegistries": "容器",
     "shortObservability": "遙測",
     "shortPlatformObservability": "平台遙測",
-    "shortRequests": "要求"
+    "shortRequests": "要求",
+    "itemAgents": "代理"
   }
 }

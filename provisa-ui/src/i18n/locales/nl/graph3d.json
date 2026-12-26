@@ -121,7 +121,6 @@
     "openAsQueryNoSparql": "Deze query heeft geen SPARQL-vorm.",
     "openAsQuerySparqlRoots": "Elke root van deze query is een eigen SPARQL-query: open de GraphQL om ze een voor een te lezen.",
     "status_approved": "Goedgekeurd",
-    "lane_entity": "Entiteiten",
     "lane_term": "Termen",
     "lane_column": "Kolommen",
     "lane_table": "Tabellen",
@@ -160,6 +159,14 @@
     "lateral": "Associaties",
     "lateralHelp": "Toont de lijnen die termen verbinden zonder ze te rangschikken: verwant, synoniem, voorkeursterm, vertaling en antoniem.",
     "grounding_grounded": "Verankerd",
-    "grounding_grounded_pending": "Verankerd, via een concept"
+    "grounding_grounded_pending": "Verankerd, via een concept",
+    "section_source": "Bronnen",
+    "section_reference": "Verwijst naar deze entiteit",
+    "section_referenceMany": "Verwijst naar een entiteit",
+    "section_other": "Overig",
+    "refersTo": "VERWIJST NAAR",
+    "sourceTable": "Bron",
+    "sourcesUnread": "Tabellen die een entiteit voeden, worden niet onderscheiden van tabellen die ernaar verwijzen: {{error}}",
+    "sourcesHidden": "Sommige bronnen van de entiteit staan in domeinen die u niet kunt lezen. Een tabel die er een van kan zijn, is niet gemarkeerd."
   }
 }

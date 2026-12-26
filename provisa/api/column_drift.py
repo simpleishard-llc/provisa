@@ -8,37 +8,44 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A natively nested column whose type at its source is no longer the one recorded when it was
-registered (REQ-2320, json-columns-design section 5.4).
+"""A column whose type at its source is no longer the one recorded of it (REQ-2320,
+json-columns-design section 5.4).
 
-Every cast of such a column is written from its recorded native type. After a model build, the
-sources of the tables that have one list their columns again (:func:`found`); where a listed type
-differs from the recorded one the finding is kept on the runtime and the model is built once more
-with the column marked (:func:`apply`), so every read that references it is refused by name
-(``model.json_column_drift``). A finding holds for the type it was recorded against: the column
-registered again at its present type is read again by that registration's own build.
+The source's own type of each column is recorded (``table_columns.listed_type``) apart from the
+type the model gives it, which a steward or a configuration may set to another. Registering or
+saving the table records it; a table loaded from a configuration states none, and the first check
+its source answers records it. A change made before that check is not seen.
 
-The check runs after the build's answer, detached: no build waits on a source. A source that does
-not answer says nothing of its columns, and what was last found of them stands."""
+After a model build, and every :data:`MINUTES` minutes, the sources of the registered tables list
+their columns again (:func:`found`); where a listed type differs from the recorded one the finding
+is kept on the runtime and the model is built once more with the column marked (:func:`apply`), so
+every read that references it is refused by name (``model.json_column_drift``), as is every view
+and metric that reads it. A check never records over a recorded type: a finding holds until the
+table is registered or saved again, whose own build reads the column.
+
+The check is detached: no build or startup waits on a source. It starts once a build's
+after-answer pass has run, and one runtime runs one check at a time: builds published while it
+runs are followed by one more check, not one each. A source that does not answer says
+nothing of its columns, and what was last found of them stands."""
 
 # Requirements: REQ-2320
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
-import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
-
-from provisa.core.native_types import natively_nested
+from provisa.core.listed_types import ColumnKey, Listed, differs, listed_of, states_types
 
 log = logging.getLogger(__name__)
 
-#: A column, as the model names it: its source, schema, table and name.
-ColumnKey = tuple[str, str, str, str]
+#: How often every source's columns are listed again, beside after each build.
+MINUTES = 15
+JOB_ID = "column_drift"
 
 
 @dataclass(frozen=True)
@@ -54,83 +61,99 @@ Drifts = dict[ColumnKey, Drift]
 Lister = Callable[[str, str, str], Awaitable[Iterable[Any]]]
 
 
-def _nested_of(table: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """The columns of ``table`` that are recorded with a native type a source states: registration
-    settles the same ones (``_settle_nested_columns``)."""
+class Found(NamedTuple):
+    """What a check found: the columns that have drifted, and the type of each that had none
+    recorded."""
+
+    drifts: Drifts
+    first: dict[ColumnKey, Listed]
+
+
+def _checked_of(table: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The columns of ``table`` a source states the type of: a parameter is an argument
+    (REQ-1986)."""
     if table.get("query_template") or table.get("view_sql"):
         return []
-    return [
-        c
-        for c in table.get("columns") or []
-        if natively_nested(c.get("native_type"))
-        and c.get("native_filter_type") is None
-        and not c.get("embedding")
-    ]
+    return [c for c in table.get("columns") or [] if c.get("native_filter_type") is None]
 
 
-def _same_type(recorded: str, current: str, platform: str) -> bool:
-    """Whether two spellings of ``platform`` are one type: ``varchar[]`` is ``character
-    varying[]``."""
-    if recorded.strip().lower() == current.strip().lower():
-        return True
-    from provisa.core.source_registry import engine_dialect
-
-    dialect = engine_dialect(platform)
-    if dialect is None:
-        return False
-    try:
-        return exp.DataType.build(recorded, dialect=dialect) == exp.DataType.build(
-            current, dialect=dialect
-        )
-    except SqlglotError:
-        return False  # a type sqlglot has no node of is its spelling
-
-
-def _drift(column: Mapping[str, Any], listed: Any) -> Drift | None:
-    recorded = column["native_type"]
-    if not natively_nested(listed.native_type):
-        if not listed.data_type:
-            return None  # listed untyped: the source states nothing to compare
-        return Drift(recorded, listed.native_type or listed.data_type)
-    if listed.native_platform == column.get("native_platform"):
-        if _same_type(recorded, listed.native_type, listed.native_platform or ""):
-            return None
-        return Drift(recorded, listed.native_type)
-    # Listed through another system than the one it was recorded from (the engine, where the
-    # source's driver did): the spellings do not compare, what they say of the array does.
-    shape = (column.get("array_depth") or 0, column.get("element_type"))
-    if shape == (listed.array_depth or 0, listed.element_type):
-        return None
-    return Drift(recorded, listed.native_type)
+async def found(
+    tables: Iterable[Mapping[str, Any]],
+    listing: Lister,
+    held: Drifts,
+    recorded: Mapping[ColumnKey, Listed],
+) -> Found:
+    """What a check of ``tables`` finds, each asked of its source and compared with what is
+    ``recorded`` of it; what is ``held`` of a table whose source did not answer. Sources are asked
+    beside each other, so one that is down delays no other."""
+    by_source: dict[str, list[Mapping[str, Any]]] = {}
+    for table in tables:
+        if _checked_of(table):
+            by_source.setdefault(table["source_id"], []).append(table)
+    out = Found({}, {})
+    for of_source in await asyncio.gather(
+        *(_found_of(asked, listing, held, recorded) for asked in by_source.values())
+    ):
+        out.drifts.update(of_source.drifts)
+        out.first.update(of_source.first)
+    return out
 
 
-async def found(tables: Iterable[Mapping[str, Any]], listing: Lister, held: Drifts) -> Drifts:
-    """What has drifted of ``tables``, each asked of its source; what is ``held`` of a table whose
-    source did not answer."""
+async def _found_of(
+    tables: list[Mapping[str, Any]],
+    listing: Lister,
+    held: Drifts,
+    recorded: Mapping[ColumnKey, Listed],
+) -> Found:
+    """:func:`found` of one source's ``tables``, listed one after another through one attach of
+    it: a check follows every save, and an engine instance opened for each of a large source's
+    tables took every core from the requests beside it."""
+    from provisa.federation.listing_attach import one_attach
+
+    async with one_attach():
+        return await _found_through(tables, listing, held, recorded)
+
+
+async def _found_through(
+    tables: list[Mapping[str, Any]],
+    listing: Lister,
+    held: Drifts,
+    recorded: Mapping[ColumnKey, Listed],
+) -> Found:
     from provisa.api.admin.introspect import SourceNotListable
 
-    out: Drifts = {}
+    out = Found({}, {})
     for table in tables:
-        nested = _nested_of(table)
-        if not nested:
-            continue
         place = (table["source_id"], table["schema_name"], table["table_name"])
         try:
-            listed = {c.name: c for c in await listing(*place)}
+            listed = {c.name: listed_of(c) for c in await listing(*place)}
         except SourceNotListable:
             continue  # its columns are what its registration says: nothing to drift from
         except Exception:  # allow-ble: one unreachable source must not hide another's drift
             log.exception(
                 "the columns of %s.%s could not be listed to check their types", *place[1:]
             )
-            out.update({key: drift for key, drift in held.items() if key[:3] == place})
+            listed = {}
+        if not listed:
+            # No answer: an engine's listing of a source it cannot reach is empty.
+            out.drifts.update({key: drift for key, drift in held.items() if key[:3] == place})
             continue
-        for column in nested:
-            name = column["column_name"]
-            # A column its source no longer lists is the source's own error when it is read.
-            drift = _drift(column, listed[name]) if name in listed else None
-            if drift is not None:
-                out[(*place, name)] = drift
+        for column in _checked_of(table):
+            key = (*place, column["column_name"])
+            # A column its source no longer lists is the source's own error when it is read, and
+            # one listed untyped is stated no type to compare.
+            now = listed.get(column["column_name"])
+            if now is None:
+                continue
+            was = recorded.get(key)
+            if was is None:
+                out.first[key] = now
+                continue
+            changed = differs(was, now)
+            if changed:
+                out.drifts[key] = Drift(was.type, now.type)
+            elif changed is None and key in held:
+                out.drifts[key] = held[key]
     return out
 
 
@@ -148,18 +171,61 @@ def apply(tables: Iterable[Mapping[str, Any]], drifts: Drifts) -> None:
                 column["column_name"],
             )
             drift = drifts.get(key)
-            if drift is not None and drift.recorded == column.get("native_type"):
+            if drift is not None and drift.recorded == column["listed_type"]:
                 column["drifted_to"] = drift.current
 
 
+def driver_down(state: Any, source_id: str) -> bool:
+    """Whether ``source_id`` has a driver of its own that is not up. The engine that attaches it
+    then lists its columns, in types of the engine's: they are not recorded, as the driver's
+    answers could not be compared with them."""
+    from provisa.api.app_loaders import kind_takes_pool
+
+    kind = state.source_types.get(source_id)
+    return kind is not None and kind_takes_pool(kind) and not state.source_pools.has(source_id)
+
+
+def _asked(state: Any) -> list[Mapping[str, Any]]:
+    """The bound runtime's tables whose source states their columns' types."""
+    types = state.source_types
+    return [
+        table
+        for table in state._active_runtime().tables
+        if _checked_of(table)
+        and states_types(table["source_id"], table["schema_name"], types.get(table["source_id"]))
+    ]
+
+
 async def settle_column_drift(state: Any) -> None:
-    """Ask the bound runtime's sources, keep what has drifted, and build the model again where
-    that is not what it was built with."""
+    """Ask the bound runtime's sources, record each type none is recorded of, keep what has
+    drifted, and build the model again where that is not what it was built with."""
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
     from provisa.api.app import _rebuild_schemas
+    from provisa.core import model_change
+    from provisa.core.repositories.table import listed_types, record_first_listed
+    from provisa.synthetic.datasets import synthetic_sources
 
     runtime = state._active_runtime()
-    now = await found(runtime.tables, resolve_available_columns_metadata, runtime.column_drift)
+    async with state.model_db.acquire() as conn:
+        # From the store, not the model in force: another worker's check may have recorded them.
+        recorded = await listed_types(conn)
+        # REQ-1942: a source bound to a synthetic store lists the store's types, not its own.
+        synthetic = await synthetic_sources(conn)
+    asked = [table for table in _asked(state) if table["source_id"] not in synthetic]
+    # Before they are listed: one whose driver comes up meanwhile may have been listed by the engine.
+    down = {t["source_id"] for t in asked if driver_down(state, t["source_id"])}
+    now, first = await found(
+        asked, resolve_available_columns_metadata, runtime.column_drift, recorded
+    )
+    # Such a source's types are recorded by the first check that finds its driver up.
+    first = {key: listed for key, listed in first.items() if key[0] not in down}
+    if first:
+        # REQ-1524: the check is detached, so what it writes of the model is a change of its own.
+        async with (
+            model_change.scope("the types the sources give their columns"),
+            state.model_db.acquire() as conn,
+        ):
+            await record_first_listed(conn, first)
     if now == runtime.column_drift:
         return
     for (source, schema, table, name), drift in now.items():
@@ -181,12 +247,79 @@ async def _check_logged(state: Any) -> None:
     try:
         await settle_column_drift(state)
     except Exception:  # allow-ble: detached; the next build checks again
-        log.exception("the natively nested columns could not be checked against their sources")
+        log.exception("the columns' types could not be checked against their sources")
+
+
+_guard = threading.Lock()
+#: The runtimes whose columns are being checked (by identity; the check holds the runtime), each
+#: with whether another check was asked for since the running one began.
+_checking: dict[int, bool] = {}
+
+
+async def _check_one_at_a_time(state: Any) -> None:
+    """Check the bound runtime, or have the check it is running run once more after."""
+    runtime = state._active_runtime()
+    with _guard:
+        if id(runtime) in _checking:
+            _checking[id(runtime)] = True
+            return
+        _checking[id(runtime)] = False
+    try:
+        while True:
+            await _check_logged(state)
+            with _guard:
+                if not _checking[id(runtime)]:
+                    del _checking[id(runtime)]
+                    return
+                _checking[id(runtime)] = False
+    except BaseException:
+        with _guard:
+            del _checking[id(runtime)]
+        raise
 
 
 def start(state: Any) -> None:
-    """Check the bound runtime's columns, detached, where a build read any from a source."""
+    """Check the bound runtime's columns after a build of its model, detached: no one waits."""
     from provisa.core.connection_loop import spawn_background
 
-    if any(_nested_of(table) for table in state._active_runtime().tables):
-        spawn_background(_check_logged(state), name="column-drift")
+    if _asked(state):
+        spawn_background(_check_one_at_a_time(state), name="column-drift")
+
+
+async def check_every_runtime() -> None:
+    """Check the columns of each org environment this process serves."""
+    from provisa.api.app import state
+    from provisa.core.environments import PROD
+    from provisa.core.request_context import (
+        reset_current_env,
+        reset_current_org,
+        set_current_env,
+        set_current_org,
+    )
+
+    for runtime in state.org_registry.runtimes():
+        if runtime.model_db is None:
+            continue  # dropped since listed
+        org = set_current_org(runtime.org_id)
+        env = set_current_env(None if runtime.env == PROD else runtime.env)
+        try:
+            await _check_one_at_a_time(state)
+        finally:
+            reset_current_env(env)
+            reset_current_org(org)
+
+
+def schedule(scheduler: Any) -> None:
+    """Check every column again every :data:`MINUTES` minutes, in every worker: each refuses the
+    reads of what it found."""
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    scheduler.add_job(
+        check_every_runtime,
+        trigger=IntervalTrigger(minutes=MINUTES),
+        id=JOB_ID,
+        name="sources:column-types",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )

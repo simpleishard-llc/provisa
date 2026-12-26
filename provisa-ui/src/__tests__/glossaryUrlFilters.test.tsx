@@ -15,7 +15,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useLocation } from "react-router-dom";
-import { fireEvent, render, screen, waitFor } from "../test-utils/render";
+import { fireEvent, render, screen, waitFor, within } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
 import type { ListedGlossaryTerm } from "../api/glossary";
 
@@ -36,6 +36,12 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   addGlossaryEdge: vi.fn(),
   listTermTables: vi.fn(async () => []),
   fetchGlossaryFindings: vi.fn(async () => []),
+}));
+vi.mock("../api/termFinding", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/termFinding")>()),
+  fetchScannableDocuments: vi.fn(async () => []),
+  fetchScans: vi.fn(async () => []),
+  fetchScan: vi.fn(),
 }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
@@ -69,7 +75,9 @@ const filter = {
 vi.mock("../context/DomainFilterContext", () => ({ useDomainFilter: () => filter }));
 
 import { fetchGlossaryTerm, listGlossaryTerms } from "../api/glossary";
+import { fetchScan } from "../api/termFinding";
 import { storageKey as scopedKey } from "../lib/browserStorage";
+import { termReviewHref } from "../lib/entityHref";
 import { TEST_VIEWER } from "../test-setup";
 
 const mockList = vi.mocked(listGlossaryTerms);
@@ -128,6 +136,9 @@ const TERMS = [
 const listed = () =>
   TERMS.map((t) => t.id).filter((id) => screen.queryByTestId(`glossary-item-${id}`) !== null);
 
+const toReviewPill = () =>
+  within(screen.getByTestId("glossary-counts-to-review")).getByRole("checkbox");
+
 function Where() {
   const location = useLocation();
   return <output data-testid="where">{location.search}</output>;
@@ -161,6 +172,7 @@ describe("the term list filtered by its URL", () => {
     ["/context/ontology?panel=terms&status=approved&grounding=grounded", [1, 2]],
     ["/context/ontology?panel=terms&status=approved&grounding=not_grounded", [3]],
     ["/context/ontology?panel=terms&status=draft", [4, 5, 6]],
+    ["/context/ontology?panel=terms&status=draft,deprecated", [4, 5, 6, 7]],
     ["/context/ontology?panel=terms&toReview=1", [4]],
   ])("%s lists exactly %j", async (url, ids) => {
     await open(url);
@@ -170,7 +182,7 @@ describe("the term list filtered by its URL", () => {
   it("shows the filters the link names", async () => {
     await open("/context/ontology?panel=terms&agentVisible=1&toReview=1");
     expect(screen.getByTestId("glossary-agent-visible-only")).toBeChecked();
-    expect(screen.getByTestId("glossary-to-review-only")).toBeChecked();
+    expect(toReviewPill()).toBeChecked();
     expect(screen.getByTestId("glossary-related-to-only")).not.toBeChecked();
   });
 
@@ -228,5 +240,50 @@ describe("the term list filtered by its URL", () => {
     window.localStorage.setItem(REMEMBERED, "1");
     await open("/context/ontology");
     await waitFor(() => expect(where()).toBe("?term=1"));
+  });
+
+  // REQ-2185 (amended 2026-12-24): a waiting term in a document's panel links to its place in the
+  // review queue, which the dialog's address names until it is closed.
+  it("opens the review at the draft its link names, and closing it leaves neither in the address", async () => {
+    const draft = (id: number) => ({
+      id,
+      scan_id: 7,
+      name: `d${id}`,
+      category: "business concept",
+      sense: "",
+      definition: null,
+      definition_kind: "missing",
+      proposal: "new",
+      match: null,
+      match_kind: null,
+      status: "draft",
+      term: null,
+      decided_by: null,
+      decided_at: null,
+      passages: [],
+      variants: [],
+      conflicts: [],
+      homonyms: [],
+      matches: [],
+    });
+    vi.mocked(fetchScan).mockResolvedValue({
+      scan: {
+        id: 7,
+        document_title: "test",
+        document_source: "test.md",
+        document_removed: false,
+        domains: [],
+        status: "done",
+        summary: null,
+        counts: {},
+      },
+      drafts: [draft(11), draft(12)],
+    } as unknown as Awaited<ReturnType<typeof fetchScan>>);
+    await open(termReviewHref(7, 12));
+    expect(await screen.findByTestId("find-terms-draft-12")).toHaveAttribute("data-at", "true");
+    expect(screen.getByTestId("find-terms-draft-11")).not.toHaveAttribute("data-at");
+    expect(fetchScan).toHaveBeenCalledWith(7);
+    fireEvent.keyDown(screen.getByTestId("find-terms-draft-12"), { key: "Escape" });
+    await waitFor(() => expect(where()).not.toContain("findTerms"));
   });
 });

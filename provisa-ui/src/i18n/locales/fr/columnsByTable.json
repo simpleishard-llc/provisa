@@ -1,0 +1,16 @@
+{
+  "columnsByTable": {
+    "search": "Rechercher des tables et des colonnes",
+    "searchWithRole": "Rechercher des tables, des colonnes et des rôles",
+    "noMatch": "Aucune colonne ne correspond.",
+    "open": "Afficher les colonnes de {{table}}",
+    "close": "Masquer les colonnes de {{table}}",
+    "restrictedTo": "restreintes à <roles></roles>",
+    "count_one": "{{count}} colonne",
+    "count_many": "{{count}} de colonnes",
+    "count_other": "{{count}} colonnes",
+    "countFound_one": "{{found}} sur {{count}} colonne",
+    "countFound_many": "{{found}} sur {{count}} de colonnes",
+    "countFound_other": "{{found}} sur {{count}} colonnes"
+  }
+}

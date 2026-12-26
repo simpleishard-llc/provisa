@@ -91,6 +91,7 @@ import { CreateButton } from "../CreateButton";
 // reference library document and its sections are tagged as the other objects are.
 const SCOPES: TagObjectType[] = [
   "source",
+  "domain", // REQ-1375: technical on one covers its tables; any tag of the org's own may too
   "table",
   "column",
   "relationship",
@@ -101,6 +102,7 @@ const SCOPES: TagObjectType[] = [
   "rls_rule",
   "role",
   "metric",
+  "agent", // REQ-2465
   "document",
   "section",
 ];
@@ -1020,8 +1022,8 @@ function TagUsesRead({ tag, uses }: { tag: Tag; uses: Map<string, ContextTagUse>
   );
 }
 
-/** REQ-2259, REQ-2208: a tag's tables and columns and what depends on it, on the Context Tags page,
- * one line each: the counts; the panel names them. A derived tag is computed off each table's
+/** REQ-2259, REQ-2208: a tag's tables, columns and domains and what depends on it, on the
+ * Context Tags page, one line each: the counts; the panel names them. A derived tag is computed off each table's
  * registration and never assigned, so it is applied nowhere by name. */
 function ContextColumns({ tag, uses }: { tag: Tag; uses: Map<string, ContextTagUse> | null }) {
   const { t } = useTranslation();
@@ -1037,7 +1039,10 @@ function ContextColumns({ tag, uses }: { tag: Tag; uses: Map<string, ContextTagU
   return (
     <>
       <Table.Td data-testid={`tags-where-summary-${tag.id}`}>
-        <Text size="xs" c={use.usages.length + use.hiddenUsages === 0 ? "dimmed" : undefined}>
+        <Text
+          size="xs"
+          c={use.usages.length + use.domains.length + use.hiddenUsages === 0 ? "dimmed" : undefined}
+        >
           {whereAppliedSummary(use, t)}
         </Text>
       </Table.Td>

@@ -9,22 +9,32 @@
 // permission from the copyright holder.
 
 // REQ-2239: a graph's one legend, bottom-right: each type drawn, as its node shows it -- the band's
-// colour (a diamond for the junction), the icon, the type's name.
+// colour (a diamond for the junction), the icon, the type's name. REQ-2459 (amended 2026-12-24): and,
+// where tables are told apart by what they are to an entity, a source's solid box and a reference's
+// outline with its dashed line.
 
 import { useTranslation } from "react-i18next";
 import { NODE_TYPES, typeIcon, typeShape, type NodeType } from "./tokens";
+import type { Standing } from "./model";
 
 export function GraphLegend({
   types,
+  standings,
   typeName,
 }: {
   types: NodeType[];
+  standings: Standing[];
   typeName: (type: NodeType) => string;
 }) {
   const { t } = useTranslation();
   if (types.length === 0) return null;
   return (
-    <div className="pg-legend" role="list" aria-label={t("provisaGraph.legend")} data-testid="graph-legend">
+    <div
+      className="pg-legend"
+      role="list"
+      aria-label={t("provisaGraph.legend")}
+      data-testid="graph-legend"
+    >
       {types.map((type) => (
         <span key={type} className="pg-legend-item" role="listitem">
           <i
@@ -33,6 +43,19 @@ export function GraphLegend({
           />
           <img src={typeIcon(type)} width={12} height={12} alt="" />
           {typeName(type)}
+        </span>
+      ))}
+      {standings.map((s) => (
+        <span
+          key={s}
+          className="pg-legend-item"
+          role="listitem"
+          data-testid={`graph-legend-${s}`}
+          style={{ ["--pg-standing" as string]: NODE_TYPES.table.colour }}
+        >
+          <i className={`pg-legend-standing pg-legend-standing--${s}`} />
+          {s === "reference" && <i className="pg-legend-dashes" />}
+          {t(`provisaGraph.standing.${s}`)}
         </span>
       ))}
     </div>

@@ -48,6 +48,11 @@ async def review(request: Request) -> dict:
     reaches and from columns it reads as they are; the names seen only elsewhere are counted. The
     suggestions are the stewards' to decide: another reader of the Entities domain is told it
     is not one of them, and no name."""
+    return await suggested(request)
+
+
+async def suggested(request: Request, name: str | None = None) -> dict:
+    """:func:`review` of every resolved entity, or of ``name`` alone (REQ-2450)."""
     from provisa.api import _entity_tables
     from provisa.api._entity_admission import ALIASED, NAMED, kept_reads
     from provisa.api._entity_text import load_settings
@@ -68,7 +73,7 @@ async def review(request: Request) -> dict:
             listed = [
                 (e["term_id"], await store.entity_for_build(c, e["name"]))
                 for e in await store.list_entities(c)
-                if e["kind"] == "resolved"
+                if e["kind"] == "resolved" and name in (None, e["name"])
             ]
         except EntityRefused as exc:
             raise await _refused_to(request, c, exc) from exc

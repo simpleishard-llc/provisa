@@ -13,6 +13,7 @@
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import { selectedDomainsQuery } from "./selectedDomains";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 const BASE = `${API_BASE}/admin/reference-library/documents`;
@@ -39,7 +40,8 @@ export interface LibraryDocument {
   index_step: string | null;
   index_done: number | null;
   index_total: number | null;
-  /** Why its terms were not looked for once it was ready. */
+  /** Why its terms were not looked for once it was ready; its panel reads it with what came of the
+   * search (`fetchDocumentTerms`). */
   terms_note: string | null;
   domains: string[];
   passages: number;
@@ -219,7 +221,7 @@ export async function addLibraryDocument(doc: NewDocument): Promise<LibraryDocum
         ? { markdown: doc.markdown }
         : await upload(doc.file);
   return ok(
-    await fetch(BASE, send("POST", { ...source, ...title, domains: doc.domains })),
+    await changesTables(fetch(BASE, send("POST", { ...source, ...title, domains: doc.domains }))),
     "Add document",
   );
 }
@@ -281,12 +283,45 @@ export async function fetchCitedBy(id: number): Promise<LibraryCitedBy> {
   return ok(await fetch(`${BASE}/${id}/cited-by`), "Document citations");
 }
 
+/** REQ-2185 (amended 2026-12-24): a term the last finished search found in a document. */
+export interface DocumentTerm {
+  name: string;
+  state: "in_ontology" | "waiting" | "other_name";
+  /** The ontology term it is, or is another name for. */
+  term_id: number | null;
+  term: string | null;
+  /** Its draft in the review queue, while it waits for review. */
+  draft_id: number | null;
+}
+
+/** What came of a document's last search for terms, and what the last finished one found. */
+export interface DocumentTerms {
+  state: "running" | "done" | "failed" | "not_run";
+  /** Why the search failed or was not run; null when none was asked for. */
+  reason: string | null;
+  step: "reading" | "merging" | null;
+  batch: number | null;
+  batches: number | null;
+  /** The last finished search, which the counts and the terms are of. */
+  scan_id: number | null;
+  found: number;
+  waiting: number;
+  terms: DocumentTerm[];
+}
+
+export async function fetchDocumentTerms(id: number): Promise<DocumentTerms> {
+  return ok(await fetch(`${BASE}/${id}/terms`), "Document terms");
+}
+
 export async function retryLibraryDocument(id: number): Promise<LibraryDocument> {
-  return ok(await fetch(`${BASE}/${id}/retry`, send("POST")), "Retry document");
+  return ok(await changesTables(fetch(`${BASE}/${id}/retry`, send("POST"))), "Retry document");
 }
 
 export async function setLibraryDomains(id: number, domains: string[]): Promise<LibraryDocument> {
-  return ok(await fetch(`${BASE}/${id}`, send("PATCH", { domains })), "Change domains");
+  return ok(
+    await changesTables(fetch(`${BASE}/${id}`, send("PATCH", { domains }))),
+    "Change domains",
+  );
 }
 
 /** REQ-2282: ask the org admins to set a document's domains to `domains` -- the ordinary request a
@@ -315,7 +350,10 @@ export async function saveLibraryMarkdown(
   stamp: string | null = null,
 ): Promise<LibraryDocument & { stamp: string | null }> {
   const body = stamp === null ? { markdown } : { markdown, stamp };
-  return ok(await fetch(`${BASE}/${id}/markdown`, send("PUT", body)), "Save document");
+  return ok(
+    await changesTables(fetch(`${BASE}/${id}/markdown`, send("PUT", body))),
+    "Save document",
+  );
 }
 
 /** A document's new title. */
@@ -328,12 +366,12 @@ export async function keepLibraryDocument(id: number): Promise<LibraryDocument> 
 }
 
 export async function refreshLibraryDocument(id: number): Promise<LibraryDocument> {
-  return ok(await fetch(`${BASE}/${id}/refresh`, send("POST")), "Refresh document");
+  return ok(await changesTables(fetch(`${BASE}/${id}/refresh`, send("POST"))), "Refresh document");
 }
 
 export async function uploadLibraryVersion(id: number, file: File): Promise<LibraryDocument> {
   return ok(
-    await fetch(`${BASE}/${id}/version`, send("POST", await upload(file))),
+    await changesTables(fetch(`${BASE}/${id}/version`, send("POST", await upload(file)))),
     "Upload new version",
   );
 }
@@ -345,13 +383,13 @@ export async function correctReadingProfile(
   profile: ReadingProfile,
 ): Promise<{ reading: LibraryReading }> {
   return ok(
-    await fetch(`${BASE}/${id}/reading-profile`, send("PUT", { profile })),
+    await changesTables(fetch(`${BASE}/${id}/reading-profile`, send("PUT", { profile }))),
     "Correct reading profile",
   );
 }
 
 export async function removeLibraryDocument(id: number): Promise<void> {
-  await ok(await fetch(`${BASE}/${id}`, send("DELETE")), "Remove document");
+  await ok(await changesTables(fetch(`${BASE}/${id}`, send("DELETE"))), "Remove document");
 }
 
 /** REQ-2259, REQ-2208: a document the caller reads whose citations hold review items. */
@@ -577,13 +615,16 @@ export async function fetchCollection(id: number): Promise<LibraryCollectionDeta
 }
 
 export async function addLibraryCollection(c: NewCollection): Promise<LibraryCollection> {
-  return ok(await fetch(COLLECTIONS, send("POST", c)), "Add folder or repository");
+  return ok(await changesTables(fetch(COLLECTIONS, send("POST", c))), "Add folder or repository");
 }
 
 export async function rescanLibraryCollection(id: number): Promise<LibraryCollection> {
-  return ok(await fetch(`${COLLECTIONS}/${id}/rescan`, send("POST")), "Rescan");
+  return ok(await changesTables(fetch(`${COLLECTIONS}/${id}/rescan`, send("POST"))), "Rescan");
 }
 
 export async function removeLibraryCollection(id: number): Promise<void> {
-  await ok(await fetch(`${COLLECTIONS}/${id}`, send("DELETE")), "Remove folder or repository");
+  await ok(
+    await changesTables(fetch(`${COLLECTIONS}/${id}`, send("DELETE"))),
+    "Remove folder or repository",
+  );
 }

@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from psycopg import pq
 
+from provisa.core.pg_error import END, MARK
 from provisa.pgwire.cast_types import statement_casts
 from provisa.federation import duckdb_pg_xml as xml
 from provisa.compiler import xml_mapping
@@ -257,7 +258,7 @@ class _FixtureReads:
 
     def _cursor(self, name: str) -> None:
         if name != "cx":
-            raise ValueError(f'postgresql-error 34000: cursor "{name}" does not exist')
+            raise ValueError(f'{MARK} 34000: cursor "{name}" does not exist{END}')
 
     def cursor_rows(self, name: str, count: int) -> tuple[list[Column], list[Any]]:
         self._cursor(name)
@@ -579,6 +580,7 @@ def governed(pgwire):
     import psycopg
 
     from provisa.compiler.sql_gen import CompilationContext
+    from provisa.core.source_indexes import SourceIndexes
     from provisa.pgwire import _pipeline
     from provisa.pgwire.server import ProvisaSession
     from provisa.security.masking import MaskingRule, MaskType
@@ -615,6 +617,8 @@ def governed(pgwire):
     state.org_id = "org"
     state.schema_build_cache = {"column_types": {}}
     state.federation_engine = None
+    # As the real state: its runtime always holds what is known of the sources' tables, none yet.
+    state.source_indexes = SourceIndexes()
     assert isinstance(state.contexts["analyst"], CompilationContext)
 
     class Reached(Exception):

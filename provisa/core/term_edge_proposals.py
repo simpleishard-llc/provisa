@@ -18,7 +18,8 @@ term) proposes one term edge whose type follows from the relationship's kind alo
   referencing side's;
 * hierarchical proposes PART_OF, from the child's term to the parent's, the parent being the one
   side by cardinality (:func:`provisa.core.models.hierarchy_parent_end`);
-* related proposes RELATED_TO, from the source table's term to the target table's;
+* related proposes none (THE GLOSSARY SAYS WHAT THINGS MEAN, THE TABLES SAY HOW THEY CONNECT): the
+  term's page lists the table relationship itself, by its own name;
 * identity proposes none (it resolves).
 
 However many table relationships state it, a pair of terms has one term edge of a type: a pair
@@ -37,12 +38,15 @@ from typing import Any
 
 from provisa.core.models import Cardinality, RelationKind, hierarchy_parent_end
 
-#: REQ-2281 rule 2: the term edge type each relationship kind proposes (identity proposes none).
+#: REQ-2281 rule 2: the term edge type each relationship kind proposes (related and identity
+#: propose none).
 KIND_TERM_EDGE: dict[RelationKind, str] = {
     RelationKind.lookup: "VALID_VALUE_OF",
     RelationKind.hierarchical: "PART_OF",
-    RelationKind.related: "RELATED_TO",
 }
+
+#: The term edge types some relationship kind proposes.
+PROPOSED_TYPES: frozenset[str] = frozenset(KIND_TERM_EDGE.values())
 
 #: A term edge's state (REQ-2281 rule 2): proposed by a table relationship's kind, confirmed by a
 #: steward (every edge a person states is confirmed), or rejected by a steward -- kept so the kind
@@ -61,8 +65,8 @@ def _one_end(cardinality: str, *, junction: bool) -> str:
 
 def proposed_edge(rel: Mapping[str, Any], terms: tuple[int, int]) -> tuple[int, int, str] | None:
     """The term edge relationship ``rel`` proposes between its source table's term and its target
-    table's (``terms``), as (from term, to term, type); None for an identity relationship, one
-    with no kind, or a one-to-one hierarchical one (refused, REQ-2371)."""
+    table's (``terms``), as (from term, to term, type); None for a related or identity
+    relationship, one with no kind, or a one-to-one hierarchical one (refused, REQ-2371)."""
     if rel["relation_kind"] is None:
         return None
     kind = RelationKind(rel["relation_kind"])
@@ -71,8 +75,6 @@ def proposed_edge(rel: Mapping[str, Any], terms: tuple[int, int]) -> tuple[int, 
         return None
     junction = rel.get("via_table_id") is not None
     source, target = terms
-    if kind is RelationKind.related:
-        return (source, target, rel_type)
     if kind is RelationKind.hierarchical:
         if not junction and Cardinality(rel["cardinality"]) is Cardinality.one_to_one:
             return None

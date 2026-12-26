@@ -28,7 +28,7 @@
     "addEnvironment": "Erstellen Sie eine Umgebung: eine Kopie des Modells, die Sie vor dem Merge ändern und testen.",
     "addSyncTarget": "Fügen Sie einen Katalog hinzu, in dem das Modell veröffentlicht wird.",
     "addTerm": "Fügen Sie einen Begriff von Hand hinzu, für ein Konzept, das keine einzelne Spalte trägt.",
-    "termStewardship": "Öffnen Sie den Kontextzustand. Dort zeigt die Stewardship-Übersicht, was Agenten sehen und was auf eine Freigabe wartet.",
+    "addEntity": "Eine Entität aus einem Glossarbegriff erstellen, damit ihre Datensätze quellenübergreifend abgeglichen werden.",
     "ontologyView": "Zeichnen Sie die Begriffe und ihre Beziehungen als Graph anstelle der Liste.",
     "ontologyImports": "Importieren Sie eine Ontologie-Datei und prüfen Sie die Begriffe und Zuordnungen, die sie mitbringt.",
     "ontologyGenerate": "Entwerfen Sie mit KI Begriffe aus einem Dokument oder Beziehungen und Definitionen für Ihre Begriffe.",

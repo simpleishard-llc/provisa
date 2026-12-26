@@ -1,6 +1,9 @@
 {
   "erdModal": {
     "title": "ER図",
+    "viewLabel": "図に描画する内容",
+    "viewTables": "テーブル",
+    "viewEntities": "エンティティ",
     "domains": "ドメイン",
     "domainsTooltip": "ドメインの表示／非表示",
     "columnDetailLabel": "列の詳細",
@@ -28,18 +31,26 @@
     "downloadJpeg": "JPEGをダウンロード",
     "downloadJson": "図を JSON でダウンロード（テーブル、列、リレーションシップ）",
     "hint": "ドメイングループをクリックで折りたたみ／展開 · 破線は折りたたまれたドメインを接続します",
+    "hintEntities": "各エンティティは、それを保持するテーブルをまとめた1つのボックスです。ボックスのボタンでテーブルに展開します · 破線でつながる枠線だけのテーブルはエンティティを参照するだけです · ドメイングループをクリックで折りたたみ／展開",
     "resizeHandle": "ドメインボックスのサイズ変更（{{corner}}）",
     "focus": "フォーカス",
     "addToFocus": "フォーカスに追加",
     "focusDomains": "ドメイン: {{names}}",
     "focusTables": "テーブル: {{names}}",
+    "focusEntities": "エンティティ: {{names}}",
     "focusMissing": "見つかりません: {{names}}",
     "showAll": "すべて表示",
     "showWithdrawn": "取り下げ中を表示",
     "filterPlaceholder": "名前、ドメイン、ソース、タグでテーブルを絞り込む",
     "overCap": "選択には {{tables}} 個のテーブルが含まれており、図に描画できる {{cap}} 個を超えています。ドメインを減らすか、テーブルを絞り込んでください。",
+    "overCapEntities": "選択には {{boxes}} 個のエンティティとテーブルが含まれており、図に描画できる {{cap}} 個を超えています。ドメインを減らすか、絞り込んでください。",
     "overCapDomains": "ドメインを選択",
     "overCapFilter": "テーブルを絞り込む",
-    "cardJoin": "結合"
+    "cardJoin": "結合",
+    "cardState": "状態",
+    "cardNeedsReview": "要確認",
+    "lineChoice_one": "{{count}} 件のリレーションシップ",
+    "lineChoice_other": "{{count}} 件のリレーションシップ",
+    "lineChoiceClose": "リレーションシップの一覧を閉じる"
   }
 }

@@ -16,7 +16,6 @@
 //! (`rows::RowsShape`), and its cell is the text of its JSON.
 
 use std::borrow::Cow;
-use std::cell::Cell;
 use std::ffi::{c_int, c_void};
 
 use ops_pgexec::libpq::Libpq;
@@ -24,7 +23,7 @@ use ops_pgexec::RawResult;
 use pyo3::prelude::*;
 use pyo3::types::PyList;
 
-use crate::pyrows::{clock_us, days, Cells, DAY_US};
+use crate::pyrows::{clock_us, days, DAY_US};
 use crate::pyval::{Dec, Dt, Error, Res, Tz, Zone, P};
 use crate::rows::Kind;
 
@@ -59,7 +58,7 @@ pub const RAW_OIDS: &[u32] = &[
 ];
 
 /// The kind of a column psycopg reads as its text: the value is that text.
-pub const TEXT_KIND: i64 = 25;
+const TEXT_KIND: i64 = 25;
 
 /// box[]'s type oid.
 const BOX_ARRAY: u32 = 1020;
@@ -135,6 +134,8 @@ fn result_ptr(r: &Bound<'_, PyAny>) -> PyResult<*const c_void> {
     Ok(addr as *const c_void)
 }
 
+/// What cannot be read, in words that never hold the value: the message reaches a client and the log
+/// (REQ-2087).
 fn refused(m: impl Into<String>) -> Error {
     Error::Value(m.into())
 }
@@ -179,30 +180,6 @@ impl PgRead {
             kinds,
         })
     }
-}
-
-thread_local!(static WITHOUT_PYTHON: Cell<bool> = const { Cell::new(false) });
-
-/// `f`, where such a cell is refused instead (REQ-2404: the caller never takes the GIL).
-pub fn without_python<T>(f: impl FnOnce() -> T) -> T {
-    let outer = WITHOUT_PYTHON.replace(true);
-    let out = f();
-    WITHOUT_PYTHON.set(outer);
-    out
-}
-
-/// A cell PostgreSQL's text alone cannot give (a numeric NaN or infinity), read as the row reader
-/// reads the Python value psycopg loads: the one place the reader takes the GIL, and
-/// only for such a cell.
-fn through_python(f: impl for<'py> FnOnce(Python<'py>, &Cells<'py>) -> PyResult<P<'static>>) -> Res<P<'static>> {
-    if WITHOUT_PYTHON.get() {
-        return Err(refused("a value only Python reads"));
-    }
-    Python::with_gil(|py| {
-        let cells = Cells::new(py)?;
-        f(py, &cells)
-    })
-    .map_err(|e| Error::Value(e.to_string()))
 }
 
 /// Bytes a result's cells hold that are not one run in libpq's text (a fraction's digits, a
@@ -340,7 +317,7 @@ fn cell(oid: i64, text: &'static [u8], tz: Aware, arena: &mut Arena, element: bo
         20 | 21 | 23 | 26 => P::Int(integer(text)?),
         700 | 701 => {
             let s = ascii(text)?;
-            let v: f64 = s.parse().map_err(|_| refused(format!("not a float: {s:?}")))?;
+            let v: f64 = s.parse().map_err(|_| refused("not a float"))?;
             // psycopg loads a real as a Python float (the double of its text); the row reader
             // writes it at a real's width (REQ-2171).
             if oid == 700 {
@@ -356,7 +333,7 @@ fn cell(oid: i64, text: &'static [u8], tz: Aware, arena: &mut Arena, element: bo
         1083 => time(text)?,
         1266 => timetz(text)?,
         1186 => interval(text)?,
-        18 | 19 | 25 | 114 | 1042 | 1043 | 3802 => {
+        18 | 19 | TEXT_KIND | 114 | 1042 | 1043 | 3802 => {
             ascii(text)?; // psycopg decodes the text; text that is not UTF-8 is refused there too
             P::Str(Cow::Borrowed(text))
         }
@@ -375,23 +352,33 @@ fn integer(text: &[u8]) -> Res<i128> {
         _ => (false, text),
     };
     if digits.is_empty() || digits.len() > 38 || !digits.iter().all(u8::is_ascii_digit) {
-        return Err(refused(format!("not an integer: {:?}", String::from_utf8_lossy(text))));
+        return Err(refused("not an integer"));
     }
     let v = digits.iter().fold(0i128, |a, b| a * 10 + (b - b'0') as i128);
     Ok(if neg { -v } else { v })
 }
 
 /// A numeric: its digits and exponent, as Decimal(text).as_tuple() gives them (pyrows::decimal).
-/// NaN and the infinities are read as the Decimal they are, by the row reader's own rule.
+/// NaN and the infinities are PostgreSQL's text of them, as the row reader writes such a Decimal.
+/// PostgreSQL writes every digit; CockroachDB writes a small or a large one with an exponent.
 fn numeric(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     let s = ascii(text)?;
     let (neg, body) = match s.as_bytes().first() {
         Some(b'-') => (true, &s[1..]),
         _ => (false, s),
     };
+    let (body, power) = match body.split_once('E') {
+        Some((mantissa, power)) => match exponent(power) {
+            Some(power) => (mantissa, power),
+            None => return Err(refused("not a numeric")),
+        },
+        None => (body, 0),
+    };
     if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        // NaN, Infinity, -Infinity
-        return through_python(|py, cells| cells.read(&cells.decimal_of(py, s)?, None));
+        return match s {
+            "NaN" | "Infinity" | "-Infinity" => Ok(P::Str(Cow::Borrowed(text))),
+            _ => Err(refused("not a numeric")),
+        };
     }
     let (int, frac) = match body.split_once('.') {
         Some((i, f)) => (i, f),
@@ -411,7 +398,19 @@ fn numeric(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     };
     let coef = if coef.is_empty() { Cow::Borrowed("0") } else { coef };
     let neg = neg && coef != "0";
-    Ok(P::Dec(Dec { neg, coef, exp: -(frac.len() as i32) }))
+    let Some(exp) = power.checked_sub(frac.len() as i32) else {
+        return Err(refused("not a numeric"));
+    };
+    Ok(P::Dec(Dec { neg, coef, exp }))
+}
+
+/// The exponent CockroachDB writes after a numeric's `E`: always signed.
+fn exponent(text: &str) -> Option<i32> {
+    let digits = text.strip_prefix(['+', '-'])?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 fn hex(b: u8) -> Res<u8> {
@@ -608,7 +607,7 @@ pub(crate) fn calendar_text(text: &[u8]) -> Res<P<'static>> {
 /// coefficient (provisa.core.pg_money.cash_in, ported rule for rule).
 fn money(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     const SPACES: &[u8] = b" \t\n\r\x0c\x0b";
-    let invalid = || refused(format!("invalid input syntax for type money: {:?}", String::from_utf8_lossy(text)));
+    let invalid = || refused("invalid input syntax for type money");
     let at_byte = |at: usize| text.get(at).copied();
     let skip = |mut at: usize| {
         while at < text.len() && SPACES.contains(&text[at]) {
@@ -638,7 +637,7 @@ fn money(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
                 decimals += 1;
             }
             if value > i64::MAX as i128 * 10 {
-                return Err(refused(format!("value {:?} is out of range for type money", String::from_utf8_lossy(text))));
+                return Err(refused("value is out of range for type money"));
             }
         } else if c == b'.' && !dot {
             dot = true;
@@ -665,7 +664,7 @@ fn money(text: &'static [u8], arena: &mut Arena) -> Res<P<'static>> {
     }
     let cents = if negative { -value } else { value };
     if cents < i64::MIN as i128 || cents > i64::MAX as i128 {
-        return Err(refused(format!("value {:?} is out of range for type money", String::from_utf8_lossy(text))));
+        return Err(refused("value is out of range for type money"));
     }
     let mut b = itoa::Buffer::new();
     let digits = arena.push(&[b.format(cents.unsigned_abs()).as_bytes()])?;
@@ -773,7 +772,7 @@ fn interval(text: &[u8]) -> Res<P<'static>> {
         if !names.contains(&&after[..word_end]) {
             return Ok(0);
         }
-        let n: i64 = num.trim_start_matches('+').parse().map_err(|_| refused(format!("can't parse interval {s:?}")))?;
+        let n: i64 = num.trim_start_matches('+').parse().map_err(|_| refused("not an interval"))?;
         rest = after[word_end..].trim_start();
         Ok(n)
     };
@@ -788,7 +787,7 @@ fn interval(text: &[u8]) -> Res<P<'static>> {
             _ => (false, rest),
         };
         let mut parts = t.splitn(3, ':');
-        let bad = || refused(format!("can't parse interval {s:?}"));
+        let bad = || refused("not an interval");
         let h: i64 = parts.next().ok_or_else(bad)?.parse().map_err(|_| bad())?;
         let m: i64 = parts.next().ok_or_else(bad)?.parse().map_err(|_| bad())?;
         let sec = parts.next().ok_or_else(bad)?;
@@ -815,7 +814,7 @@ fn interval(text: &[u8]) -> Res<P<'static>> {
         let back = if total < 0 { (-(d as i64), -(us as i64)) } else { (d as i64, us as i64) };
         if back == (days, micros) {
             if d > MAX_DAYS as i128 {
-                return Err(refused(format!("interval {s:?} is past a timedelta")));
+                return Err(refused("an interval is past a timedelta"));
             }
             return Ok(P::Td(total));
         }
@@ -901,6 +900,44 @@ fn level(elem: i64, delim: u8, text: &'static [u8], mut at: usize, tz: Aware, ar
             Some(&c) if c == delim => at += 1,
             Some(b'}') => return Ok((P::List(items), at + 1)),
             _ => return Err(bad()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_numeric_that_is_no_number_is_its_text() {
+        let mut arena = Arena::with_capacity(16);
+        for text in [&b"NaN"[..], b"Infinity", b"-Infinity"] {
+            let Ok(P::Str(read)) = numeric(text, &mut arena) else { panic!("{text:?}") };
+            assert_eq!(&*read, text);
+        }
+        assert!(matches!(numeric(b"-1.50", &mut arena), Ok(P::Dec(Dec { neg: true, exp: -2, .. }))));
+        for text in [&b""[..], b"-", b"-NaN", b"nan", b"1e5"] {
+            assert!(numeric(text, &mut arena).is_err(), "{text:?}");
+        }
+    }
+
+    /// CockroachDB writes a numeric below 1E-6, or of a positive exponent, in scientific notation;
+    /// each reads as Decimal(text).as_tuple() gives it.
+    #[test]
+    fn a_numeric_with_an_exponent_is_its_digits_and_exponent() {
+        let mut arena = Arena::with_capacity(64);
+        for (text, neg, coef, exp) in [
+            (&b"1.0E-9"[..], false, "10", -10),
+            (b"-1.25E-7", true, "125", -9),
+            (b"1E+20", false, "1", 20),
+            (b"1.5E+20", false, "15", 19),
+            (b"0E-10", false, "0", -10),
+        ] {
+            let Ok(P::Dec(read)) = numeric(text, &mut arena) else { panic!("{text:?}") };
+            assert_eq!((read.neg, &*read.coef, read.exp), (neg, coef, exp), "{text:?}");
+        }
+        for text in [&b"E-9"[..], b"1E", b"1E+", b"1E-", b"1E9", b"1E+-9", b"1E+9.5", b"1E+99999999999", b"NaNE+1"] {
+            assert!(numeric(text, &mut arena).is_err(), "{text:?}");
         }
     }
 }

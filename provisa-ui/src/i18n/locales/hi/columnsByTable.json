@@ -1,0 +1,14 @@
+{
+  "columnsByTable": {
+    "search": "टेबल और कॉलम खोजें",
+    "searchWithRole": "टेबल, कॉलम और भूमिकाएँ खोजें",
+    "noMatch": "कोई कॉलम मेल नहीं खाता।",
+    "open": "{{table}} के कॉलम दिखाएँ",
+    "close": "{{table}} के कॉलम छिपाएँ",
+    "restrictedTo": "<roles></roles> तक सीमित",
+    "count_one": "{{count}} कॉलम",
+    "count_other": "{{count}} कॉलम",
+    "countFound_one": "{{count}} में से {{found}} कॉलम",
+    "countFound_other": "{{count}} में से {{found}} कॉलम"
+  }
+}

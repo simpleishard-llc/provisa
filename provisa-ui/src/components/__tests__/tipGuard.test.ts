@@ -89,7 +89,9 @@ describe("the tooltip rules fail what they are meant to fail", () => {
  */
 const TIPS_INSIDE_TRIGGERS: Readonly<Record<string, number>> = {
   "components/GrantPicker.tsx": 1, // a column grant's "combine roles" popover
-  "components/TagControl.tsx": 2, // the tag picker's toggle; a chip, which opens its detail
+  // the tag picker's toggle; a chip, which opens its detail; a panel field's details mark, drawn in
+  // the chip's place (MetricDetailPanel.test.tsx clicks it open)
+  "components/TagControl.tsx": 3,
   "pages/tables/profile3d/ExportMenu.tsx": 1, // every 3D view's Export (graph-export.cjs)
   "components/graph3d/OpenAsQuery.tsx": 1, // a graph view's Open as query (open-as-query.cjs)
   "components/graph/GraphFrame.tsx": 1, // the frame's download menu
@@ -99,6 +101,7 @@ const TIPS_INSIDE_TRIGGERS: Readonly<Record<string, number>> = {
   "components/provisa-graph/GraphControls.tsx": 1, // every 2D graph's download (the J562 render harness)
   "components/erd/ErdLayoutMenu.tsx": 1, // the ERD's Layout menu (erd-saved-layout.test.tsx)
   "components/MermaidDiagram.tsx": 1, // the plan diagram's download (J1260 render harness, plan.cjs)
+  "pages/tables/DerivedTagFilter.tsx": 1, // the lists' derived tag filter (tables-history.test.tsx clicks it open)
   "components/EmojiPicker.tsx": 1, // Polly's emoji picker (EmojiPickerReplies.test.tsx clicks it open)
 };
 
@@ -136,6 +139,20 @@ describe("a hint on a menu's or popover's trigger", () => {
         `const x = <Menu><Menu.Target><ActionIcon /></Menu.Target></Menu>;`,
       ),
     ).toEqual([]);
+  });
+
+  it("is found in each branch of a condition inside the trigger", () => {
+    const tags = (inside: string) =>
+      tipsInsideTriggers(
+        "Sample.tsx",
+        `const x = <Popover><Popover.Target>${inside}</Popover.Target></Popover>;`,
+      ).map((f) => f.tag);
+    expect(
+      tags(`{a ? (<Tip text="t"><b /></Tip>) : (<TipSurface content="c"><b /></TipSurface>)}`),
+    ).toEqual(["Tip", "TipSurface"]);
+    expect(tags(`{a && <HelpBubble text="t" />}`)).toEqual(["HelpBubble"]);
+    expect(tags(`{a ? <Button /> : <Tip text="t"><b /></Tip>}`)).toEqual(["Tip"]);
+    expect(tags(`{/* a comment */}<Button />`)).toEqual([]);
   });
 });
 

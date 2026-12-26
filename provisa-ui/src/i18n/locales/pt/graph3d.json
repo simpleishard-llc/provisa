@@ -123,7 +123,6 @@
     "openAsQueryNoSparql": "Esta consulta não tem forma SPARQL.",
     "openAsQuerySparqlRoots": "Cada raiz desta consulta é sua própria consulta SPARQL: abra o GraphQL para lê-las uma a uma.",
     "status_approved": "Aprovado",
-    "lane_entity": "Entidades",
     "lane_term": "Termos",
     "lane_column": "Colunas",
     "lane_table": "Tabelas",
@@ -163,6 +162,14 @@
     "lateral": "Associações",
     "lateralHelp": "Mostra as linhas que ligam termos sem os hierarquizar: relacionado, sinônimo, termo preferido, tradução e antônimo.",
     "grounding_grounded": "Ancorado",
-    "grounding_grounded_pending": "Ancorado, por meio de um rascunho"
+    "grounding_grounded_pending": "Ancorado, por meio de um rascunho",
+    "section_source": "Fontes",
+    "section_reference": "Faz referência a esta entidade",
+    "section_referenceMany": "Faz referência a uma entidade",
+    "section_other": "Outras",
+    "refersTo": "FAZ REFERÊNCIA A",
+    "sourceTable": "Fonte",
+    "sourcesUnread": "As tabelas que alimentam uma entidade não são distinguidas das que fazem referência a ela: {{error}}",
+    "sourcesHidden": "Algumas fontes da entidade estão em domínios que você não pode ler. Uma tabela que pode ser uma delas não é marcada."
   }
 }

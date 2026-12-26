@@ -394,6 +394,16 @@ def core_target(stmt: Any) -> tuple[str, str, str | None] | None:
     return None
 
 
+def updated_columns(stmt: Any, params: Any) -> frozenset[str] | None:
+    """The columns a SQLAlchemy Core UPDATE sets, or None when ``stmt`` is not one or does not say:
+    one that names none, or is run with ``params``, which may name more."""
+    from sqlalchemy.sql.dml import Update
+
+    if not isinstance(stmt, Update) or params or not stmt._values:
+        return None
+    return frozenset(c if isinstance(c, str) else c.key for c in stmt._values)
+
+
 def commits_itself(fn: Callable[..., Any]) -> Callable[..., Any]:
     """Mark an async function as a path that commits the model itself: its body runs inside
     :func:`committed_by_caller`."""

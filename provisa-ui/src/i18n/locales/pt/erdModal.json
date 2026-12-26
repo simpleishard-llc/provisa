@@ -1,6 +1,9 @@
 {
   "erdModal": {
     "title": "Diagrama entidade-relacionamento",
+    "viewLabel": "O que o diagrama desenha",
+    "viewTables": "Tabelas",
+    "viewEntities": "Entidades",
     "domains": "Domínios",
     "domainsTooltip": "Mostrar / ocultar domínios",
     "columnDetailLabel": "Detalhe de colunas",
@@ -28,18 +31,27 @@
     "downloadJpeg": "Baixar JPEG",
     "downloadJson": "Baixar o diagrama como JSON (tabelas, colunas, relacionamentos)",
     "hint": "Clique em um grupo de domínio para recolher / expandir · linhas tracejadas conectam domínios recolhidos",
+    "hintEntities": "Cada entidade é uma caixa que representa as tabelas que a contêm, e o botão da caixa a expande · uma tabela só com contorno, ligada por uma linha tracejada, apenas faz referência a uma entidade · clique em um grupo de domínio para recolher / expandir",
     "resizeHandle": "Redimensionar caixa do domínio ({{corner}})",
     "focus": "Focar",
     "addToFocus": "Adicionar ao foco",
     "focusDomains": "Domínios: {{names}}",
     "focusTables": "Tabelas: {{names}}",
+    "focusEntities": "Entidades: {{names}}",
     "focusMissing": "Não encontrado: {{names}}",
     "showAll": "Mostrar tudo",
     "showWithdrawn": "Mostrar retirados",
     "filterPlaceholder": "Filtrar tabelas por nome, domínio, origem ou tag",
     "overCap": "A seleção contém {{tables}} tabelas, acima das {{cap}} que o diagrama desenha. Selecione menos domínios ou filtre as tabelas.",
+    "overCapEntities": "A seleção contém {{boxes}} entidades e tabelas, acima das {{cap}} que o diagrama desenha. Selecione menos domínios ou filtre.",
     "overCapDomains": "Selecionar domínios",
     "overCapFilter": "Filtrar tabelas",
-    "cardJoin": "Join"
+    "cardJoin": "Join",
+    "cardState": "Estado",
+    "cardNeedsReview": "Para revisão",
+    "lineChoice_one": "{{count}} relacionamento",
+    "lineChoice_many": "{{count}} relacionamentos",
+    "lineChoice_other": "{{count}} relacionamentos",
+    "lineChoiceClose": "Fechar a lista de relacionamentos"
   }
 }

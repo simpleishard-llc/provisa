@@ -1,0 +1,59 @@
+{
+  "entityRecord": {
+    "golden": "ゴールデンレコード",
+    "goldenHelp": "このレコードに一致したすべてのソース行から残された値です。それぞれに、元の列と、その値を残したルールを示します。",
+    "value": {
+      "name": "名前",
+      "alias": "その他の名前",
+      "key": "権威キー",
+      "identifier": "識別子",
+      "attribute": "属性"
+    },
+    "reason": {
+      "canonical": "正規ソースから",
+      "authoritative": "権威キー",
+      "linked": "一致した行の識別子"
+    },
+    "nameWithheld": "このレコードの名前は、読み取れないソースのものです。",
+    "noName": "このレコードに名前を与えるソースはありません。",
+    "adoptedIn": "採用先：",
+    "sources": "ソースレコード",
+    "noSources": "このレコードに一致したソース行は、どれも読み取れません。",
+    "system": "システム",
+    "table": "テーブル",
+    "key": "キー",
+    "keyUnavailable": "キーは表示できません",
+    "matchedBy": "一致の根拠",
+    "rung": {
+      "locator": "行ロケーター",
+      "identifier": "識別子",
+      "key": "権威キー",
+      "name": "名前の一致",
+      "probabilistic": "確率的一致"
+    },
+    "ruleIn": "{{rule}} {{space}}",
+    "match": "{{rule}}、スコア {{score}}",
+    "stewardsAlias": "「{{alias}}」はスチュワードが定めた「{{canonical}}」の別名です",
+    "alias": "「{{alias}}」は「{{canonical}}」の別名です",
+    "reference": "マスター ID {{master}}、キー {{keys}}、テーブル",
+    "lineage": "リネージ",
+    "columnLineage": "{{view}} の列リネージ：",
+    "related": "関連レコード",
+    "details": "詳細",
+    "hubKey": "ハブキー",
+    "normName": "正規化名",
+    "firstSeen": "最初の確認",
+    "lastSeen": "最後の確認",
+    "retired": "廃止済み",
+    "excluded": "除外",
+    "yes": "はい",
+    "no": "いいえ",
+    "records": "レコード",
+    "sourceRows": "ソース行",
+    "needReview": "確認待ちの別名",
+    "keptValue": "値",
+    "source": "ソース",
+    "whyKept": "残した理由",
+    "valuesOf": "{{table}}、{{key}} の値"
+  }
+}

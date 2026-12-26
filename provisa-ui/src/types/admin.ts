@@ -193,6 +193,7 @@ export type TagObjectType =
   | "rls_rule"
   | "role"
   | "metric"
+  | "agent" // REQ-2465
   | "document"
   | "section";
 
@@ -280,6 +281,16 @@ export interface TechnicalScope {
   removedTableIds: number[];
 }
 
+/** Whether a table is technical by being in a technical domain, no person having taken it off. */
+export const isTechnicalThroughDomain = (
+  scope: TechnicalScope,
+  domainId: string | null | undefined,
+  tableId: number | undefined,
+): boolean =>
+  domainId != null &&
+  scope.domains.includes(domainId) &&
+  !scope.removedTableIds.includes(tableId as number);
+
 /** An assignment a save of the tag's allowed domains left outside them; it stays. */
 export interface TagOutsideAssignment {
   tagId: string;
@@ -310,6 +321,7 @@ export interface TagAssignment {
   rlsRuleId?: number | null;
   roleId?: string | null;
   metricName?: string | null;
+  agentName?: string | null; // REQ-2465: the agent an assignment is on
   // REQ-1375 (amended 2026-12-08): the domain an objectType "domain" assignment is on.
   domainId?: string | null;
   // REQ-2145: on a column, put the tag on the column's term instead.
@@ -649,11 +661,15 @@ export interface RegisteredTable {
   enableAggregates: boolean;
   enableGroupBy: boolean;
   approvalHook: boolean; // REQ-204: the approval hook is asked for it
+  mdmMapping: boolean; // REQ-2281: entity builds read it as the canonical MDM crosswalk table
   canDeployToDb: boolean;
   writeOps: string[]; // the data writes the table's source can take (insert, update, delete)
   live: LiveDeliveryConfig | null;
   delta?: DeltaConfig | null; // REQ-874: incremental-reload declaration (absent on older fixtures)
   modelingRole?: "fact" | "dimension" | null; // REQ-1322: star-schema role for the Explore browser
+  // REQ-1443: what the table already is, computed by the server (fact, dimension, data_quality,
+  // entity_links, library, parameterized): never assigned, stored or edited.
+  derivedTags: string[];
   modelingHistory?: unknown; // REQ-1322: server-owned modeling audit trail (shape not consumed by UI)
   viewMetrics?: ViewMetricsSpec | null; // REQ-1318: declarative metric-composed view (null = free-hand SQL)
   implicitMeasures: ImplicitMeasure[]; // REQ-1360: metadata-only, populated only when enableAggregates
@@ -683,6 +699,7 @@ export const LISTED_TABLE_FIELDS = [
   "timeTravel",
   "apiEndpoint",
   "modelingRole",
+  "derivedTags",
   "registeredAt",
   "viewMetrics",
   // REQ-2141 (amended 2026-12-07): a single-column unique constraint's column is a key its
@@ -873,7 +890,40 @@ export const DERIVED_SOURCE_ID = "__derived__";
 
 // REQ-1317: a registered semantic metric. `fromFact` names the source fact when the
 // metric was auto-derived from a fact registration (REQ-1320); null for hand-authored.
-export interface Metric {
+/** A run of a metric's expression text: the table it names, and the column when it names one of its
+ * columns; both null for any other text, and for a table or column the caller is not answered. */
+export interface MetricExpressionPart {
+  text: string;
+  tableId: number | null;
+  column: string | null;
+}
+
+/** REQ-1319: a dimension by what it is a column of; `path` the foreign keys naming a role-playing
+ * dimension's path, empty for any other. */
+export interface MetricDimension {
+  name: string;
+  tableId: number;
+  table: string;
+  column: string;
+  path: string[];
+}
+
+/** REQ-2259: what a metric's panel links to, by the server's ids: each narrowed to what the caller
+ * is answered. */
+export interface MetricLinks {
+  termId: number | null;
+  factTableId: number | null;
+  /** Those of the metric's domains the caller is listed. */
+  listedDomains: string[];
+  /** The whole expression, in order. */
+  expressionParts: MetricExpressionPart[];
+  /** `dimensions`, each by its table and column. */
+  dimensionColumns: MetricDimension[];
+  /** REQ-1318: the views composed from the metric. */
+  dependentViews: { tableId: number; name: string }[];
+}
+
+export interface Metric extends MetricLinks {
   name: string;
   expression: string;
   datatype: string | null;
@@ -950,9 +1000,12 @@ export interface Relationship {
   /** REQ-2141: the rows it joins are the same entity (two tables one term grounds, keys 1:1). */
   sameEntity: boolean;
   /** REQ-2371: identity, lookup, hierarchical or related: the suggested kind until a steward
-   * confirms it. */
-  relationKind: RelationKind;
+   * confirms it; null on a generated one, which carries none. */
+  relationKind: RelationKind | null;
   relationKindConfirmed: boolean;
+  /** REQ-1531, REQ-020: it waits for a review: the other domain has not reviewed it, or a column it
+   * joins on changed since it was last saved. */
+  needsReview: boolean;
   // REQ-1586: junction declaration. Present only on a junction-backed edge; viaLabelSource says
   // where the exposed Cypher type name comes from (column | table | fixed).
   // The ERD keys its nodes by registered-table id, so it needs the id as well as the name
@@ -974,6 +1027,8 @@ export interface Relationship {
   codeResolver?: string | null;
   /** REQ-1921: an end or its junction is withdrawn (listed only with includeWithdrawn). */
   withdrawn: boolean;
+  /** REQ-2281: made by the schema build, stored nowhere: read, never edited or deleted. */
+  generated?: boolean;
 }
 
 /** REQ-2249: a code resolver set as the form saves and shows it. */

@@ -23,13 +23,14 @@ REQ-2216 names), ``events`` (Provisa sends no notice; a workflow tool subscribes
 or ``both``.
 """
 
-# Requirements: REQ-2215, REQ-2216, REQ-2217, REQ-1327, REQ-1948, REQ-1022, REQ-2340
+# Requirements: REQ-2215, REQ-2216, REQ-2217, REQ-1327, REQ-1948, REQ-1022, REQ-2340, REQ-2467
 
 from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from provisa.api.errors import refuse_shared_visitor
 from provisa.core.role_members import (
     ProvisaAssignmentsResolver,
     RoleMemberResolver,
@@ -77,7 +78,20 @@ DECIDING_RIGHT: dict[str, str] = {
     # columns by the steward of their domain (provisa.api.admin.access_requests).
     "role": "user_management",
     "columns": "domain_steward",
+    # REQ-2467: what gave a wrong or missing answer, fixed by the stewards of the domains it is
+    # with (provisa.api.admin.improvement_requests).
+    "improvement": "domain_steward",
 }
+
+
+def steward_domains(request_type: str, payload: dict) -> list[str] | None:
+    """The domains whose data stewards decide a request (REQ-2340, REQ-2467); None for a type that
+    the holders of a right decide wherever they hold it."""
+    if request_type == "columns":
+        return [payload["domain_id"]]
+    if request_type == "improvement":
+        return payload["domains"]
+    return None
 
 
 def deciding_right(request_type: str) -> str:
@@ -161,21 +175,24 @@ async def store_request(  # REQ-2215, REQ-2216, REQ-2217, REQ-2340
     state: Any,
     request_id: str | None = None,
     waits_on: int | None = None,
+    held: bool = False,
 ) -> "tuple[int, Callable[[], Awaitable[None]]]":
     """Persist the request :func:`raise_request` raises; its id, and the call that tells the
     members it is addressed to, for once the caller's transaction has committed. ``waits_on``
-    holds it until that request is approved, so there is no one to tell yet."""
+    holds it until that request is approved, and ``held`` until its requester sends it (REQ-2467),
+    so there is no one to tell yet."""
     from provisa.core.repositories import creation_request as cr_repo
     from provisa.core.request_context import active_env, require_current_org
 
+    refuse_shared_visitor(requested_by)  # a request is its requester's, who is told of it
     assert state.model_db is not None, "the org's model store is bound with its runtime"
     org_id = require_current_org()
     environment = active_env()
     capability = deciding_right(request_type)
-    domain_id = payload["domain_id"] if request_type == "columns" else None
-    if domain_id is not None:  # REQ-2340: people, not a role: the domain's data stewards
+    stewarded = steward_domains(request_type, payload)
+    if stewarded is not None:  # REQ-2340: people, not a role: the domains' data stewards
         role_ids, unresolved = [], []
-        members = await steward_members(conn, domain_id)
+        members = await steward_members(conn, *stewarded, own=request_type == "improvement")
     else:
         role_ids = addressed_roles(capability, state.roles)
         resolved = await resolve_addressees(
@@ -193,6 +210,7 @@ async def store_request(  # REQ-2215, REQ-2216, REQ-2217, REQ-2340
         addressed_roles=role_ids,
         addressed_members=members,
         unresolved_roles=unresolved,
+        held=held,
         **({} if request_id is None else {"request_id": request_id, "waits_on": waits_on}),
     )
     for role_id in unresolved:
@@ -214,7 +232,7 @@ async def store_request(  # REQ-2215, REQ-2216, REQ-2217, REQ-2340
     }
 
     async def tell() -> None:
-        if waits_on is None:
+        if waits_on is None and not held:
             await tell_members(state, org_id, raised)
 
     return rid, tell
@@ -231,18 +249,27 @@ async def tell_members(state: Any, org_id: str, row: dict) -> None:
         requested_by=row["requested_by"],
         role_ids=row["addressed_roles"],
         members=row["addressed_members"],
-        domain_id=row["payload"]["domain_id"] if row["request_type"] == "columns" else None,
+        domain_ids=steward_domains(row["request_type"], row["payload"]),
     )
 
 
-async def steward_members(conn: "Connection", domain_id: str) -> list[dict]:  # REQ-2340
-    """The domain's data stewards, as a request keeps the members it is addressed to."""
+async def steward_members(  # REQ-2340
+    conn: "Connection", *domain_ids: str, own: bool = False
+) -> list[dict]:
+    """The domains' data stewards, as a request keeps the members it is addressed to. ``own``: a
+    domain with stewards of its own is theirs, not also those of the domains above it (REQ-2467)."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import user_directory
     from provisa.entitlements.owners import DOMAINS, holders
 
-    people = sorted((await holders(conn, DOMAINS)).get(domain_id, ()))
+    held = await holders(conn, DOMAINS)
+    if own:
+        held = {
+            **held,
+            **{d: p for d, p in (await holders(conn, DOMAINS, exact=True)).items() if p},
+        }
+    people = sorted({person for d in domain_ids for person in held.get(d, ())})
     if not people:
         return []
     rows = await conn.execute_core(
@@ -271,7 +298,7 @@ def notice_text(  # REQ-1022
     requested_by: str | None,
     role_ids: list[str],
     base_url: str,
-    domain_id: str | None = None,
+    domain_ids: list[str] | None = None,
 ) -> tuple[str, str]:
     """The subject and body of the email telling a member of a new request, with its approve and
     deny links (REQ-1022): each opens the request at the org's own host with that decision in
@@ -281,8 +308,8 @@ def notice_text(  # REQ-1022
     who = requested_by or "an anonymous user"
     addressed = (
         f"to the role(s) {', '.join(role_ids)}, which you hold"
-        if domain_id is None
-        else f"to the data stewards of the domain {domain_id}, of whom you are one"
+        if domain_ids is None
+        else f"to the data stewards of the domain {' and '.join(domain_ids)}, of whom you are one"
     )
     return (
         f"Request #{rid} ({request_type}) in {org_id} awaits a decision",
@@ -310,7 +337,7 @@ async def _notify(
     requested_by: str | None,
     role_ids: list[str],
     members: list[dict],
-    domain_id: str | None = None,
+    domain_ids: list[str] | None = None,
 ) -> None:
     """Email each member with an address, unless :func:`_mail_on` says none is sent."""
     if not await _mail_on(state):
@@ -323,7 +350,7 @@ async def _notify(
         requested_by=requested_by,
         role_ids=role_ids,
         base_url=state.config.mail.base_url,
-        domain_id=domain_id,
+        domain_ids=domain_ids,
     )
     for member in members:
         to = member["email"]
@@ -345,7 +372,7 @@ async def _mail_on(state: Any) -> bool:
 async def tell_decision(  # REQ-2340
     conn: "Connection", state: Any, org_id: str, row: dict, *, outcome: str, by: str | None
 ) -> None:
-    """Email a role or column request's outcome (approved, declined, withdrawn) to its requester and
+    """Email the outcome of a role, column or improvement request to its requester and
     the people it was addressed to, but for the one whose act it was."""
     from provisa.auth.role_grants import emails_of
 

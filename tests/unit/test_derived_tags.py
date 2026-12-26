@@ -44,34 +44,64 @@ async def _conn(control_plane):
 
 
 def test_a_modeling_role_derives_its_own_tag():
-    assert derived_tags_for_table({"modeling_role": "fact"}, "postgresql") == ("fact",)
-    assert derived_tags_for_table({"modeling_role": "dimension"}, "postgresql") == ("dimension",)
+    assert derived_tags_for_table({"modeling_role": "fact"}, "postgresql", []) == ("fact",)
+    assert derived_tags_for_table({"modeling_role": "dimension"}, "postgresql", []) == (
+        "dimension",
+    )
 
 
 def test_a_role_that_names_no_tag_derives_nothing():
-    assert derived_tags_for_table({"modeling_role": "bridge"}, "postgresql") == ()
-    assert derived_tags_for_table({"modeling_role": None}, "postgresql") == ()
+    assert derived_tags_for_table({"modeling_role": "bridge"}, "postgresql", []) == ()
+    assert derived_tags_for_table({"modeling_role": None}, "postgresql", []) == ()
 
 
 def test_data_quality_needs_both_a_checker_source_and_a_contract():
     contract = {"modeling_role": None, "dq_contract": "checks: []"}
-    assert derived_tags_for_table(contract, "soda") == ("data_quality",)
-    assert derived_tags_for_table(contract, "great_expectations") == ("data_quality",)
+    assert derived_tags_for_table(contract, "soda", []) == ("data_quality",)
+    assert derived_tags_for_table(contract, "great_expectations", []) == ("data_quality",)
     # A checker source whose table carries no contract is not a results table.
-    assert derived_tags_for_table({"modeling_role": None, "dq_contract": None}, "soda") == ()
+    assert derived_tags_for_table({"modeling_role": None, "dq_contract": None}, "soda", []) == ()
     # A contract on a non-checker source cannot have produced these rows.
-    assert derived_tags_for_table(contract, "postgresql") == ()
+    assert derived_tags_for_table(contract, "postgresql", []) == ()
 
 
 def test_a_results_table_can_also_carry_a_modeling_role():
     assert derived_tags_for_table(
-        {"modeling_role": "fact", "dq_contract": "checks: []"}, "soda"
+        {"modeling_role": "fact", "dq_contract": "checks: []"}, "soda", []
     ) == ("fact", "data_quality")
+
+
+def _parameter(required: bool, steward: bool = False) -> dict:
+    return {
+        "column_name": "_nf_status",
+        "native_filter_type": "query_param",
+        "native_filter_required": required,
+        "required_by_steward": steward,
+    }
+
+
+@pytest.mark.parametrize(
+    ("columns", "tags"),
+    [
+        ([], ()),
+        ([{"column_name": "id", "native_filter_type": None}], ()),
+        ([_parameter(False)], ()),  # every parameter optional: read whole
+        ([_parameter(True)], ("parameterized",)),
+        ([_parameter(False, steward=True)], ("parameterized",)),
+        ([_parameter(False), _parameter(True)], ("parameterized",)),
+    ],
+)
+def test_a_table_is_parameterized_where_a_read_of_it_is_refused_without_a_value(columns, tags):
+    """REQ-1443 (amended 2026-12-24): the tag and the refusal of a read are one rule."""
+    from provisa.core.parameters import missing_parameters
+
+    assert derived_tags_for_table({"modeling_role": None}, "openapi", columns) == tags
+    assert bool(missing_parameters(columns, None, lambda _column: False)) is bool(tags)
 
 
 def test_every_derivable_id_is_a_registered_derived_tag():
     """A rule that derives a tag the registry does not carry would publish an unresolvable id."""
-    derivable = {"fact", "dimension", "data_quality"}
+    derivable = {"fact", "dimension", "data_quality", "entity_links", "library", "parameterized"}
     assert derivable == set(DERIVED_TAG_IDS)
     assert all(tag.derived for tag in DERIVED_TAGS)
     assert not any(tag.derived for tag in SYSTEM_TAGS)

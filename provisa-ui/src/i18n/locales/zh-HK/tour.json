@@ -141,7 +141,7 @@
       },
       "step13": {
         "title": "為你編寫查詢的介面",
-        "description": "💬 <em>「每個品種有多少隻寵物」</em><p><strong>以自然語言發問</strong>，Provisa 會將問題同時編譯成全部七種形式。下方每個面板都是這句話對應的 SQL、GraphQL、Cypher、gRPC、JSON:API 和 REST。</p><p>它無法直接開啟 Python 或 Notebook，但你隨時可以請 Polly 將查詢移至其中任何一個。</p><p>🔑 即時自然語言查詢使用你自己的 LLM 金鑰；這裡是預設示例。</p><p>✅ 一個模型支撐全部<strong>九個介面</strong>，由自然語言為你編寫查詢。</p><div class='tour-tags'><span>自然語言</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
+        "description": "💬 <em>「每個品種有多少隻寵物」</em><p><strong>以自然語言發問</strong>，Provisa 會將問題同時編譯成全部七種形式。首先顯示答案（圖表或表格），其下每個分頁都是這句話對應的 SQL、GraphQL、Cypher、gRPC、JSON:API 和 REST。</p><p>它無法直接開啟 Python 或 Notebook，但你隨時可以請 Polly 將查詢移至其中任何一個。</p><p>🔑 即時自然語言查詢使用你自己的 LLM 金鑰；這裡是預設示例。</p><p>✅ 一個模型支撐全部<strong>九個介面</strong>，由自然語言為你編寫查詢。</p><div class='tour-tags'><span>自然語言</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
       },
       "step14": {
         "title": "這就是五分鐘的核心內容",

@@ -27,6 +27,7 @@ from provisa.compiler.definitions import NotAvailableHere
 from provisa.compiler.name_binding import NameNotBound
 from provisa.compiler.naming import physical_relation_name, source_to_catalog
 from provisa.compiler.sql_rewrite import RULE_FREE
+from provisa.core.json_refusal import JsonColumnDrift
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 
@@ -319,15 +320,20 @@ def _view_under(
 
 
 class RefusedView(str):
-    """The SQL of a view whose names cannot be bound (:class:`NameNotBound`), as its administrator
-    wrote it: what the model holds in the place of its lowered SQL, so the views beside it are
+    """The SQL of a view whose names cannot be bound (:class:`NameNotBound`), or that reads a column
+    whose type at its source has changed (REQ-2320, ``drift``), as its administrator wrote it: what the model holds in the place of its lowered SQL, so the views beside it are
     lowered and read, and a statement that reads this one is refused by its name."""
 
     why: str
+    drift: JsonColumnDrift | None = None
 
     @classmethod
-    def of(cls, view: str, sql: str, unbound: NameNotBound) -> RefusedView:
+    def of(cls, view: str, sql: str, unbound: NameNotBound | JsonColumnDrift) -> RefusedView:
         refused = cls(sql)
+        if isinstance(unbound, JsonColumnDrift):
+            refused.drift = unbound.of("view", view_table(view))
+            refused.why = str(refused.drift)
+            return refused
         reason = str(unbound).removeprefix("[V006] ")
         refused.why = f"[V006] view {view!r} cannot be read as it is defined: {reason}"
         return refused
@@ -336,6 +342,8 @@ class RefusedView(str):
 def readable_view(body: str | exp.Expr) -> str | exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """``body``, a view's, for a statement that reads the view: refused for a refused one."""
     if isinstance(body, RefusedView):
+        if body.drift is not None:
+            raise body.drift.of("view", body.drift.params["view"])
         raise NameNotBound(body.why)
     return body
 
@@ -344,7 +352,7 @@ def lowered_view(view: str, sql: str, lower: Callable[[str], str]) -> str:
     """The SQL of ``view`` as ``lower`` gives it, or the :class:`RefusedView` it is."""
     try:
         return lower(sql)
-    except NameNotBound as unbound:
+    except (NameNotBound, JsonColumnDrift) as unbound:
         return RefusedView.of(view, sql, unbound)
 
 

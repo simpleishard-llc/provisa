@@ -191,11 +191,13 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
     enableAggregates: true, // REQ-2400: on by default; the Query section turns it off
     enableGroupBy: false,
     approvalHook: false,
+    mdmMapping: false,
     canDeployToDb: false,
     writeOps: [],
     live: null,
     delta: null,
     modelingRole: null,
+    derivedTags: [],
     viewMetrics: (i.viewMetrics as ViewMetricsSpec | undefined) ?? null,
     implicitMeasures: [],
     implicitDimensions: [],

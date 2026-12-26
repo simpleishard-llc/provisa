@@ -28,7 +28,7 @@
     "addEnvironment": "Crea un ambiente: una copia del modello da modificare e testare prima del merge.",
     "addSyncTarget": "Aggiungi un catalogo in cui il modello viene pubblicato.",
     "addTerm": "Aggiungi un termine a mano, per un concetto che nessuna singola colonna contiene.",
-    "termStewardship": "Apri Stato del contesto, dove il riepilogo di stewardship mostra cosa vedono gli agenti e cosa attende un’approvazione.",
+    "addEntity": "Crea un'entità da un termine del glossario, per abbinare i suoi record tra le fonti.",
     "ontologyView": "Disegna i termini e le loro relazioni come grafo al posto dell’elenco.",
     "ontologyImports": "Importa un file di ontologia ed esamina i termini e gli allineamenti che porta.",
     "ontologyGenerate": "Crea con l’IA bozze di termini da un documento, o di relazioni e definizioni per i tuoi termini.",

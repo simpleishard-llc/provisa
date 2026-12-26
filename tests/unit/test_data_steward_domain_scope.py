@@ -49,6 +49,7 @@ from tests.unit.gate_identity import serve_every_column
 STEWARD_RIGHTS = [
     "command_execution",  # REQ-870, through analyst
     "dq_read",  # REQ-2155 (amended 2026-11-20), through analyst
+    "chat",  # REQ-2469, through viewer
     "environment_switch",  # REQ-2155 (amended 2026-11-20), through viewer
     "catalog_read",
     "access_config",
@@ -193,19 +194,12 @@ async def plane(request, monkeypatch, control_plane):
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
 
-    async def _pool():
-        return db
-
-    async def _rebuild() -> None:
+    async def _rebuild(*, if_stale: bool = False) -> None:
         return None
 
     async def _refresh() -> None:
         return None
 
-    from provisa.api.admin import schema_helpers
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
-    monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _refresh)
     monkeypatch.setattr(appmod, "_rebuild_schemas", _rebuild)
@@ -236,8 +230,10 @@ M = schema_mutation.Mutation
 
 
 def test_data_steward_holds_the_governance_rights():
-    """REQ-1944, REQ-2155: its own and its ancestors' (security_admin, analyst)."""
-    assert set(STANDARD_ROLE_RIGHTS["data_steward"]) == set(STEWARD_RIGHTS) - {"data_product_rw"}
+    """REQ-1944, REQ-2155: its own and its ancestors' (security_admin, analyst). REQ-2465: a
+    domain's stewards own its agents."""
+    held = set(STANDARD_ROLE_RIGHTS["data_steward"])
+    assert held == (set(STEWARD_RIGHTS) - {"data_product_rw"}) | {"agent_rw"}
 
 
 def test_data_steward_holds_nothing_operational():

@@ -37,6 +37,7 @@ from provisa.core.schema_org import (
     table_columns,
 )
 from provisa.entities import groundings
+from provisa.entities.crosswalk import COLUMNS
 from provisa.entities.served import hub_table
 
 if TYPE_CHECKING:
@@ -46,6 +47,12 @@ ROLES = {
     "entity_steward": {
         "id": "entity_steward",
         "capabilities": ["table_registration"],
+        "own_domain_access": ["entities", "crm"],
+        "domain_access": ["entities", "crm"],
+    },
+    "term_steward": {
+        "id": "term_steward",
+        "capabilities": ["table_registration", "create_relationship", "glossary_read"],
         "own_domain_access": ["entities", "crm"],
         "domain_access": ["entities", "crm"],
     },
@@ -760,6 +767,7 @@ async def test_a_terms_detail_names_its_entity_and_who_may_make_one(plane, monke
         metric=lambda row: True,
         term=lambda term_domains: True,
         command=lambda name: True,
+        agent=lambda row: True,
     )
     monkeypatch.setattr(glossary_router, "_pool", _pool)
     monkeypatch.setattr(glossary_router, "_require_glossary_read", lambda request: None)
@@ -2190,12 +2198,11 @@ async def test_a_held_list_is_kept_when_sent_back_as_stored(plane):
     assert refused.value.code == "entity.alias_list_not_held"
 
 
-# -- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the cross-reference adapter -
+# -- REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): the rows a build does not apply -------
 
 
-async def _xref_table() -> int:
-    """crm.party_xref: an MDM hub's cross-reference table, a golden id, a source system and a
-    source key per row (Informatica's ROWID_OBJECT, ROWID_SYSTEM, PKEY_SRC_OBJECT)."""
+async def _marked_table() -> int:
+    """crm.party_xref: a table in the canonical MDM crosswalk table's shape, marked as one."""
     async with appmod.state.model_db.acquire() as conn:
         table_id = await conn.insert_returning(
             registered_tables,
@@ -2204,10 +2211,11 @@ async def _xref_table() -> int:
                 "domain_id": "crm",
                 "schema_name": "public",
                 "table_name": "party_xref",
+                "mdm_mapping": True,
             },
             returning="id",
         )
-        for column in ("rowid_object", "rowid_system", "pkey_src_object"):
+        for column in COLUMNS:
             await conn.execute_core(
                 insert(table_columns).values(
                     table_id=table_id, domain_id="crm", column_name=column, data_type="varchar"
@@ -2216,67 +2224,13 @@ async def _xref_table() -> int:
     return table_id
 
 
-XREF = {
-    "table": "crm.party_xref",
-    "golden_column": "rowid_object",
-    "system_column": "rowid_system",
-    "key_column": "pkey_src_object",
-    "mappings": [{"system": "CRM", "table": "crm.customers"}],
-}
-
-
-async def _set_crosswalks(walks: list, role: str = "entity_steward") -> dict:
-    return await entities_router.update_entity(
-        _request(role, {"crosswalks": walks}),  # type: ignore[arg-type]
-        "party",
-    )
-
-
-async def test_a_steward_declares_a_crosswalk_and_a_reader_of_its_domain_sees_it(plane):
-    term_id, ids = plane
+async def test_an_entity_shows_and_takes_no_crosswalk_of_its_own(plane):
+    """The mark is the table's: an entity's form has no section for it."""
+    term_id, _ids = plane
     await _create(term_id)
-    xref = await _xref_table()
-    await _set_crosswalks([XREF])
+    await _marked_table()
     read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
-    stored = {
-        "table_id": xref,
-        "golden_column": "rowid_object",
-        "system_column": "rowid_system",
-        "source_table_column": None,
-        "key_column": "pkey_src_object",
-    }
-    mapping = {
-        "system": "CRM",
-        "source_table": None,
-        "table_id": ids["customers"],
-        "separator": None,
-        "columns": ["id"],
-    }
-    assert read["crosswalks"] == [
-        {
-            **stored,
-            "hidden": False,
-            "table": "crm.party_xref",
-            "mappings": [{**mapping, "table": "crm.customers"}],
-            "shown": {
-                "table": "crm.party_xref",
-                "golden_column": "rowid_object",
-                "system_column": "rowid_system",
-                "key_column": "pkey_src_object",
-                "mappings": [{"system": "CRM", "source_table": None, "table": "crm.customers"}],
-            },
-        }
-    ]
-    # A reader who cannot read crm is shown the adapter in its place, unnamed.
-    [shown] = (await entities_router.get_entity(_request("entity_reader"), "party"))["crosswalks"]  # type: ignore[arg-type]
-    assert shown["hidden"] is True and "table" not in shown
-    # A held adapter sent back as stored is kept; none sent removes it.
-    await _set_crosswalks([{**stored, "mappings": [mapping]}])
-    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
-    assert [w["table"] for w in read["crosswalks"]] == ["crm.party_xref"]
-    await _set_crosswalks([])
-    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
-    assert read["crosswalks"] == []
+    assert "crosswalks" not in read
 
 
 async def _alias(table_id: int, alias: str, columns: dict[str, str]) -> None:
@@ -2294,14 +2248,12 @@ async def _alias(table_id: int, alias: str, columns: dict[str, str]) -> None:
             )
 
 
-async def test_alias_lists_crosswalks_and_exclusions_are_shown_by_the_names_sql_serves(plane):
+async def test_alias_lists_and_exclusions_are_shown_by_the_names_sql_serves(plane):
     """What an edit sends back stays the registered address; beside it is what a person reads."""
     term_id, ids = plane
     await _create(term_id)
     await _alias(await _nicknames_table(), "known_as", {"nick": "nickname"})
-    await _alias(await _xref_table(), "party_links", {"rowid_object": "golden_id"})
     await _set_lists([NICKNAMES])
-    await _set_crosswalks([XREF])
     await _alias(ids["customers"], "buyers", {"email": "email_address"})
     body = {
         "hub_key": "k1",
@@ -2320,84 +2272,19 @@ async def test_alias_lists_crosswalks_and_exclusions_are_shown_by_the_names_sql_
         "alias": "crm.known_as.nickname",
         "score": None,
     }
-    [walk] = read["crosswalks"]
-    assert (walk["table"], walk["golden_column"]) == ("crm.party_xref", "rowid_object")
-    assert walk["shown"] == {
-        "table": "crm.party_links",
-        "golden_column": "golden_id",
-        "system_column": "rowid_system",
-        "key_column": "pkey_src_object",
-        "mappings": [{"system": "CRM", "source_table": None, "table": "crm.buyers"}],
-    }
     [excluded] = read["exclusions"]
     assert (excluded["table_name"], excluded["column_name"]) == ("customers", "email")
     assert (excluded["alias"], excluded["column_alias"]) == ("buyers", "email_address")
 
 
-async def test_an_entity_is_made_with_its_crosswalks(plane):
-    term_id, _ids = plane
-    await _xref_table()
-    await entities_router.create_entity(
-        _request("entity_steward", {"term_id": term_id, "crosswalks": [XREF]})  # type: ignore[arg-type]
-    )
-    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
-    assert [w["table"] for w in read["crosswalks"]] == ["crm.party_xref"]
-
-
-_MAPPED = XREF["mappings"][0]
-
-
-@pytest.mark.parametrize(
-    ("walk", "code"),
-    [
-        ({**XREF, "table": "crm.nowhere"}, "entity.crosswalk_table_not_found"),
-        # A table of a domain the steward cannot read does not resolve for it.
-        (
-            {**XREF, "mappings": [{**_MAPPED, "table": "billing.accounts"}]},
-            "entity.crosswalk_table_not_found",
-        ),
-        ({**XREF, "golden_column": "missing"}, "entity.crosswalk_column_not_found"),
-        ({**XREF, "system_column": "rowid_object"}, "entity.crosswalk_columns_repeat"),
-        ({**XREF, "mappings": [_MAPPED, _MAPPED]}, "entity.crosswalk_mapping_repeated"),
-        (
-            {**XREF, "mappings": [{**_MAPPED, "source_table": "C_CUST"}]},
-            "entity.crosswalk_source_table_value",
-        ),
-        ({**XREF, "mappings": [{**_MAPPED, "columns": ["email"]}]}, "entity.crosswalk_key_columns"),
-        ({**XREF, "mappings": [{**_MAPPED, "separator": ""}]}, "entity.crosswalk_bad_separator"),
-        ({**XREF, "mappings": []}, "entity.bad_crosswalks"),
-        ("crm.party_xref", "entity.bad_crosswalks"),
-    ],
-)
-async def test_a_crosswalk_is_refused_by_name(plane, walk, code):
-    term_id, _ids = plane
-    await _create(term_id)
-    await _xref_table()
-    with pytest.raises(ApiError) as refused:
-        await _set_crosswalks([walk])
-    assert refused.value.code == code
-    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
-    assert read["crosswalks"] == []
-
-
-async def test_a_crosswalk_given_twice_is_refused(plane):
-    term_id, _ids = plane
-    await _create(term_id)
-    await _xref_table()
-    with pytest.raises(ApiError) as refused:
-        await _set_crosswalks([XREF, XREF])
-    assert refused.value.code == "entity.crosswalk_repeated"
-
-
 @pytest.fixture
 async def refused_rows(plane, monkeypatch):
-    """party with crm.party_xref declared, and one refused row of it read back from the build."""
+    """party with crm.party_xref marked, and one row of it that is not applied, as the build says."""
     from provisa.api import _entity_tables
 
     term_id, ids = plane
     await _create(term_id)
-    xref = await _xref_table()
-    await _set_crosswalks([XREF])
+    xref = await _marked_table()
     asked: list[tuple[str, list[str]]] = []
 
     async def crosswalk_refusals(name, domains):
@@ -2407,11 +2294,9 @@ async def refused_rows(plane, monkeypatch):
                 "entity": name,
                 "domain_id": "crm",
                 "table_name": "party_xref",
-                "reason": "unmapped_system",
-                "system": "LEGACY",
-                "source_table": None,
-                "key_text": "99",
-                "golden_id": "G4",
+                "reason": "unknown_key",
+                "record": 'pg.customers ["id"] = [99]',
+                "master_id": "M-4",
             }
         ]
 
@@ -2422,8 +2307,8 @@ async def refused_rows(plane, monkeypatch):
 async def test_a_steward_is_shown_each_refused_crosswalk_row(refused_rows, monkeypatch):
     serve_as(monkeypatch, refused_rows.ids)
     out = await entities_router.crosswalk_refusals(_request("entity_steward"))  # type: ignore[arg-type]
-    assert [(r["reason"], r["system"], r["key_text"]) for r in out["refusals"]] == [
-        ("unmapped_system", "LEGACY", "99")
+    assert [(r["reason"], r["record"], r["master_id"]) for r in out["refusals"]] == [
+        ("unknown_key", 'pg.customers ["id"] = [99]', "M-4")
     ]
     assert out["hidden_count"] == 0
     assert refused_rows.asked == [("party", ["crm"])]
@@ -2433,7 +2318,7 @@ async def test_a_refused_row_the_steward_does_not_read_as_it_is_is_counted(
     refused_rows, monkeypatch
 ):
     xref = refused_rows.ids["party_xref"]
-    serve_as(monkeypatch, refused_rows.ids, visible_columns={xref: frozenset({"rowid_object"})})
+    serve_as(monkeypatch, refused_rows.ids, visible_columns={xref: frozenset({"master_id"})})
     out = await entities_router.crosswalk_refusals(_request("entity_steward"))  # type: ignore[arg-type]
     assert out == {"refusals": [], "hidden_count": 1}
 
@@ -2447,17 +2332,304 @@ async def test_a_refused_row_of_a_domain_not_selected_is_not_counted(refused_row
     assert out == {"refusals": [], "hidden_count": 0}
 
 
-async def test_a_refused_row_of_a_derived_cross_reference_table_is_not_read(
-    refused_rows, monkeypatch
-):
-    """REQ-1387 (amended 2026-12-15): Context Health reads no table of a derived source."""
+async def _change_marked(table_id: int, **values: Any) -> None:
     async with appmod.state.model_db.acquire() as conn:
         await conn.execute_core(
-            registered_tables.update()
-            .where(registered_tables.c.id == refused_rows.ids["party_xref"])
-            .values(source_id=DERIVED_SOURCE_ID)
+            registered_tables.update().where(registered_tables.c.id == table_id).values(**values)
         )
+
+
+async def test_a_refused_row_of_a_marked_view_is_shown(refused_rows, monkeypatch):
+    """An external MDM is mapped by a view, a derived table: its unapplied rows are told here."""
+    await _change_marked(refused_rows.ids["party_xref"], source_id=DERIVED_SOURCE_ID)
+    serve_as(monkeypatch, refused_rows.ids)
+    out = await entities_router.crosswalk_refusals(_request("entity_steward"))  # type: ignore[arg-type]
+    assert [r["reason"] for r in out["refusals"]] == ["unknown_key"]
+
+
+@pytest.mark.parametrize("change", [{"domain_id": "ops"}, {"mdm_mapping": False}])
+async def test_a_table_of_a_system_domain_or_with_no_mark_is_not_read(
+    refused_rows, monkeypatch, change
+):
+    """REQ-1387 (amended 2026-12-15): Context Health reads no table of a system domain."""
+    await _change_marked(refused_rows.ids["party_xref"], **change)
     serve_as(monkeypatch, refused_rows.ids)
     out = await entities_router.crosswalk_refusals(_request("entity_steward"))  # type: ignore[arg-type]
     assert out == {"refusals": [], "hidden_count": 0}
     assert refused_rows.asked == []
+
+
+async def test_a_marked_table_no_build_can_read_is_named(refused_rows, monkeypatch):
+    await _change_marked(refused_rows.ids["party_xref"], withdrawn=True)
+    serve_as(monkeypatch, refused_rows.ids)
+    with pytest.raises(ApiError) as refused:
+        await entities_router.crosswalk_refusals(_request("entity_steward"))  # type: ignore[arg-type]
+    assert refused.value.code == "entity.mdm_mapping_withdrawn"
+    assert refused.value.params == {"table": "crm.party_xref"}
+
+
+async def _grounded(name: str, table_id: int, column: str, data_type: str | None) -> int:
+    """A new term ``name`` grounded to ``column``, a new column of ``data_type`` (None: one the
+    table has already), with no role confirmed."""
+    async with appmod.state.model_db.acquire() as conn:
+        term_id = await glossary_repo.create_abstract_term(
+            conn, name, definition=f"What a {name} is", domains={"crm"}
+        )
+        if data_type is not None:
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=table_id, domain_id="crm", column_name=column, data_type=data_type
+                )
+            )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=term_id, table_id=table_id, column_name=column
+            )
+        )
+    return term_id
+
+
+async def _entity_terms(role: str = "term_steward", domains: list[str] | None = None) -> list[dict]:
+    out = await entities_router.list_entity_terms(_request(role), domains)  # type: ignore[arg-type]
+    return out["terms"]
+
+
+@pytest.fixture
+def served(monkeypatch, plane):
+    """The caller is served the customers table's columns, and none of accounts'."""
+    from provisa.api.admin.read_rights import DependentsReader
+
+    _term_id, ids = plane
+    reader = DependentsReader(
+        column=lambda table_id, column: table_id == ids["customers"],
+        metric=lambda row: True,
+        term=lambda term_domains: True,
+        command=lambda name: True,
+        agent=lambda row: True,
+    )
+    monkeypatch.setattr("provisa.api.admin.read_rights.reader_for_request", lambda r: reader)
+    return plane
+
+
+async def test_the_terms_an_entity_can_be_made_of_come_first_and_the_others_say_why(served):
+    """REQ-2281 (amended 2026-12-24, AN ENTITY CAN ALSO BE STARTED FROM THE ENTITIES PAGE): a term
+    whose grounding can take a role is offered with none confirmed, and a term grounded only on its
+    table's integer key too; one that cannot carries the refusal Make an entity gives it."""
+    term_id, ids = served
+    named = await _grounded("vessel", ids["customers"], "vessel_name", "varchar")
+    keyed = await _grounded("inquiry", ids["customers"], "id", None)
+    number = await _grounded("balance", ids["customers"], "balance", "numeric")
+    async with appmod.state.model_db.acquire() as conn:
+        bare = await glossary_repo.create_abstract_term(
+            conn, "harbor", definition=None, domains={"crm"}
+        )
+    await _create(term_id)
+    listed = await _entity_terms()
+    assert [t["term_id"] for t in listed] == [keyed, named, number, bare, term_id]
+    assert [t["refusal"] for t in listed[:2]] == [None, None]
+    for term in listed[2:]:
+        with pytest.raises(ApiError) as refused:
+            await _create(term["term_id"])
+        assert term["refusal"] == {
+            "code": refused.value.code,
+            "params": refused.value.params,
+            "message": refused.value.detail,
+        }
+    assert [t["refusal"]["code"] for t in listed[2:]] == [
+        "entity.term_without_name_or_identifier",
+        "entity.term_without_name_or_identifier",
+        "entity.name_taken",
+    ]
+    assert [t["entity"] for t in listed] == [None, None, None, None, "party"]
+
+
+async def test_a_term_offered_for_an_entity_makes_one(served):
+    """What the listing offers, Make an entity takes: a text column as the name, a key as keyed."""
+    _term_id, ids = served
+    named = await _grounded("vessel", ids["customers"], "vessel_name", "varchar")
+    keyed = await _grounded("inquiry", ids["customers"], "id", None)
+    for term_id, column, role, kind in (
+        (named, "vessel_name", "name", "resolved"),
+        (keyed, "id", "key", "keyed"),
+    ):
+        [offered] = [t for t in await _entity_terms() if t["term_id"] == term_id]
+        assert offered["refusal"] is None
+        source = {"table_id": ids["customers"], "column_name": column, "role": role}
+        await entities_router.create_entity(
+            _request("term_steward", {"term_id": term_id, "kind": kind, "sources": [source]})  # type: ignore[arg-type]
+        )
+
+
+async def test_the_terms_for_an_entity_name_only_the_tables_the_caller_is_served(served):
+    term_id, ids = served
+    [party] = await _entity_terms()
+    assert party == {
+        "term_id": term_id,
+        "name": "party",
+        "definition": "Someone we deal with",
+        "domains": ["billing", "crm"],
+        "tables": [{"table_id": ids["customers"], "name": "crm.customers"}],
+        "hidden_tables": 1,
+        "entity": None,
+        "refusal": None,
+    }
+
+
+async def test_the_terms_for_an_entity_are_those_of_the_domains_in_view(served):
+    _term_id, ids = served
+    await _grounded("vessel", ids["customers"], "vessel_name", "varchar")
+    assert [t["name"] for t in await _entity_terms(domains=["crm"])] == ["party", "vessel"]
+    assert await _entity_terms(domains=["entities"]) == []
+
+
+async def test_a_term_of_the_same_name_as_a_retired_entity_is_listed_with_no_entity_to_open(served):
+    from provisa.core.schema_org import entities as entities_t
+
+    term_id, _ids = served
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        await conn.execute_core(update(entities_t).values(retired=True))
+    [party] = await _entity_terms()
+    assert party["refusal"]["code"] == "entity.name_taken"
+    assert party["entity"] is None
+
+
+@pytest.mark.parametrize("role", ["entity_reader", "outsider", "entity_steward"])
+async def test_the_terms_for_an_entity_need_the_right_to_make_one_and_to_read_the_glossary(
+    served, role
+):
+    with pytest.raises(ApiError) as refused:
+        await _entity_terms(role)
+    assert refused.value.status_code == 403
+
+
+# -- REQ-2459: what each table is to an entity, for the ERD's Entities view -----------------------
+
+
+async def _register(conn, name: str, domain_id: str = "crm", **attrs) -> int:
+    """A keyed table with an ``id`` and a ``party_id`` column."""
+    await conn.execute_core(
+        insert(registered_tables).values(
+            source_id="pg", domain_id=domain_id, schema_name="public", table_name=name, **attrs
+        )
+    )
+    table_id = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(registered_tables.c.table_name == name)
+        )
+    ).scalar_one()
+    for column, primary in (("id", True), ("party_id", False)):
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=table_id,
+                domain_id=domain_id,
+                column_name=column,
+                data_type="integer",
+                is_primary_key=primary,
+            )
+        )
+    return table_id
+
+
+def _reads(monkeypatch, *table_ids: int) -> None:
+    """The caller reads exactly ``table_ids``."""
+    monkeypatch.setattr(
+        "provisa.api.admin.entities_router.catalog_scope",
+        lambda _info: types.SimpleNamespace(lists_table=lambda t: t in table_ids),
+    )
+
+
+async def test_an_entitys_box_holds_its_sources_and_not_a_table_that_refers_to_it(
+    plane, monkeypatch
+):
+    from provisa.core.schema_org import relationships
+
+    term_id, ids = plane
+    await _create(term_id)
+    async with appmod.state.model_db.acquire() as conn:
+        inquiries = await _register(conn, "inquiries")
+        visits = await _register(conn, "visits")
+        other = await _register(conn, "other")
+        for rel_id, source, target in (
+            ("inquiry-party", (inquiries, "party_id"), (ids["customers"], "id")),
+            # Declared from the party's side: the visit holds the key all the same.
+            ("party-visits", (ids["customers"], "id"), (visits, "party_id")),
+        ):
+            await conn.execute_core(
+                insert(relationships).values(
+                    id=rel_id,
+                    source_table_id=source[0],
+                    source_column=source[1],
+                    target_table_id=target[0],
+                    target_column=target[1],
+                    cardinality="many-to-one",
+                    relation_kind="related",
+                    relation_kind_confirmed=True,
+                )
+            )
+    _reads(monkeypatch, *ids.values(), inquiries, visits, other)
+    out = await entities_router.entity_tables(_request("entity_steward"))  # type: ignore[arg-type]
+    [party] = out["entities"]
+    assert party == {
+        "name": "party",
+        "definition": "Someone we deal with",
+        "hub_table_id": None,
+        "tables": sorted(ids.values()),
+        "references": sorted([inquiries, visits]),
+    }
+
+
+async def test_a_table_the_reader_may_not_see_is_not_in_the_box_nor_counted(plane, monkeypatch):
+    term_id, ids = plane
+    await _create(term_id)
+    _reads(monkeypatch, ids["customers"])
+    out = await entities_router.entity_tables(_request("entity_steward"))  # type: ignore[arg-type]
+    [party] = out["entities"]
+    assert party["tables"] == [ids["customers"]]
+    assert "hidden" not in str(out)
+    # None of its tables: the entity is not named.
+    _reads(monkeypatch)
+    out = await entities_router.entity_tables(_request("entity_steward"))  # type: ignore[arg-type]
+    assert out == {"entities": [], "views": []}
+
+
+async def test_the_erds_reader_with_no_access_to_the_entities_is_answered_none(plane, monkeypatch):
+    term_id, ids = plane
+    await _create(term_id)
+    _reads(monkeypatch, *ids.values())
+    out = await entities_router.entity_tables(_request("outsider"))  # type: ignore[arg-type]
+    assert out == {"entities": [], "views": []}
+
+
+async def test_an_entitys_hub_is_its_box_and_its_views_are_named(plane, monkeypatch):
+    term_id, ids = plane
+    await _create(term_id)
+    view = hub_table("party")
+    hub_row = {
+        "id": 9001,
+        "source_id": DERIVED_SOURCE_ID,
+        "schema_name": view.schema_name,
+        "table_name": view.table_name,
+        "alias": view.alias,
+        "domain_id": view.domain_id,
+        "columns": [],
+    }
+    monkeypatch.setattr(appmod.state, "tables", [hub_row], raising=False)
+    # Read by a reader of the hub alone: the box stands, and holds no table.
+    _reads(monkeypatch, 9001)
+    out = await entities_router.entity_tables(_request("entity_reader"))  # type: ignore[arg-type]
+    assert out["views"] == [9001]
+    [party] = out["entities"]
+    assert (party["hub_table_id"], party["tables"]) == (9001, [])
+
+
+async def test_a_table_feeding_a_broader_entity_too_is_in_the_narrower_ones_box():
+    from provisa.entities.diagram import _row_entity
+
+    closures = {"person": {1, 2}, "employee": {2}, "order": {3}}
+    terms = {"person": 1, "employee": 2, "order": 3}
+    assert _row_entity({"person", "employee"}, None, closures, terms) == "employee"
+    # Its Class says what its rows are: an order holding its customer's email is an order.
+    assert _row_entity({"person", "order"}, 3, closures, terms) == "order"
+    # Nothing says which: no box holds it.
+    assert _row_entity({"person", "order"}, None, closures, terms) is None

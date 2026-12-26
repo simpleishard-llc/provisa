@@ -13,7 +13,13 @@
 // Person/Company queries are the ones tests/unit/test_cypher_sidebar_shapes.py runs.
 
 import { describe, expect, it } from "vitest";
-import { allNodesQuery, allRelsQuery, propertyKeyQuery, relTypeQuery } from "../sidebarQueries";
+import {
+  allNodesQuery,
+  allRelsQuery,
+  propertyKeyQuery,
+  relTypeQuery,
+  sessionRelTypeQuery,
+} from "../sidebarQueries";
 import type { SchemaNodeLabel, SchemaRel } from "../graph-schema-types";
 
 const label = (
@@ -128,5 +134,34 @@ describe("the sidebar's chips name every label and type (REQ-2376)", () => {
     expect(allNodesQuery([])).toBeNull();
     expect(allRelsQuery(LABELS, [])).toBeNull();
     expect(propertyKeyQuery("missing", LABELS, RELS)).toBeNull();
+  });
+});
+
+// The queries tests/unit/test_session_type_pill.py runs.
+describe("a session relationship type's pill (REQ-2176)", () => {
+  it("returns the relationships with both ends, whatever they are", () => {
+    expect(sessionRelTypeQuery("KNOWS", [rel("LIVES", "City", "Person")])).toBe(
+      "MATCH (a)-[r:KNOWS]->(b) RETURN a, r, b LIMIT 25",
+    );
+  });
+
+  it("reads a type the model holds too as the model's relationships and the session's", () => {
+    const ofModel = "(a:Sales:City AND b:Sales:Person) OR (a:Sales:Pet AND b:Sales:Person)";
+    expect(
+      sessionRelTypeQuery("LIVES", [
+        rel("LIVES", "Sales:Pet", "Sales:Person"),
+        rel("LIVES", "Sales:City", "Sales:Person"),
+        rel("KNOWS", "Sales:Person", "Sales:Person"),
+      ]),
+    ).toBe(
+      `MATCH (a)-[r:LIVES]->(b) WHERE (${ofModel}) RETURN a, r, b LIMIT 25\nUNION ALL\n` +
+        `MATCH (a)-[r:LIVES]->(b) WHERE NOT (${ofModel}) RETURN a, r, b LIMIT 25`,
+    );
+  });
+
+  it("writes a type that is no plain name in backticks", () => {
+    expect(sessionRelTypeQuery("likes `a` lot", [])).toBe(
+      "MATCH (a)-[r:`likes ``a`` lot`]->(b) RETURN a, r, b LIMIT 25",
+    );
   });
 });

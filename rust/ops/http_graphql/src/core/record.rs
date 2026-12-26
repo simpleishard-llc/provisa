@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::core::org::{locked, Caller};
 use crate::core::source::Short;
+use crate::core::why::Why;
 
 /// One record a request owes.
 #[derive(Debug)]
@@ -50,7 +51,7 @@ pub fn pending<S>(caller: &Caller<S>, begun: Instant, status: u16, rows: Option<
 /// Hands a finished read's record to the audit queue. When nothing drains it, Python reads again,
 /// and raises what it raises for a queue it cannot use.
 pub fn record(recorder: &dyn Recorder, pending: Pending) -> Result<(), Short> {
-    recorder.record(pending).then_some(()).ok_or(Short::Python)
+    recorder.record(pending).then_some(()).ok_or(Short::Python(Why::Unrecorded))
 }
 
 /// The bytes of the answers sent to each org's clients, which Python's meter drains.

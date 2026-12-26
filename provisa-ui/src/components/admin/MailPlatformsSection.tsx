@@ -22,7 +22,6 @@ import {
   Button,
   Card,
   Checkbox,
-  CopyButton,
   Group,
   PasswordInput,
   Stack,
@@ -41,6 +40,7 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { draftOf, needsClient, platformMissing, type Draft } from "./mailPlatformDraft";
+import { CopyButton } from "../CopyButton";
 import { FieldGroup, FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 
 export function MailPlatformsSection() {
@@ -199,17 +199,12 @@ export function MailPlatformsSection() {
                       data-testid={`${id}-organisation-scopes`}
                     />
                   </FormField>
-                  <CopyButton value={p.organisation_scopes.join(",")}>
-                    {({ copied, copy }) => (
-                      <Button
-                        variant="default"
-                        onClick={copy}
-                        data-testid={`${id}-organisation-scopes-copy`}
-                      >
-                        {copied ? t("mailPlatforms.copied") : t("mailPlatforms.copy")}
-                      </Button>
-                    )}
-                  </CopyButton>
+                  <CopyButton
+                    text={p.organisation_scopes.join(",")}
+                    className="field-copy"
+                    hint={t("mailPlatforms.copy")}
+                    testId={`${id}-organisation-scopes-copy`}
+                  />
                 </FieldGroup>
               )}
               {/* One person signing in returns to this address: it goes into the platform. */}
@@ -229,13 +224,12 @@ export function MailPlatformsSection() {
                           data-testid={`${id}-redirect`}
                         />
                       </FormField>
-                      <CopyButton value={state.redirect_address}>
-                        {({ copied, copy }) => (
-                          <Button variant="default" onClick={copy} data-testid={`${id}-copy`}>
-                            {copied ? t("mailPlatforms.copied") : t("mailPlatforms.copy")}
-                          </Button>
-                        )}
-                      </CopyButton>
+                      <CopyButton
+                        text={state.redirect_address}
+                        className="field-copy"
+                        hint={t("mailPlatforms.copy")}
+                        testId={`${id}-copy`}
+                      />
                     </FieldGroup>
                     <FormField size="full">
                       <Text size="xs" c="dimmed" data-testid={`${id}-same-address`}>

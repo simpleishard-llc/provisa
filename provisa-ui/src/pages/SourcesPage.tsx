@@ -83,6 +83,7 @@ import { hasSetupFlow } from "./sources/descriptor";
 import { salesforceMappingJson } from "./sources/salesforce";
 import { quickbooksMappingJson } from "./sources/quickbooks";
 import { useDbtSourceForm, warehousesToCreate } from "./sources/dbt";
+import { DbtWarehousesNotice, type DbtWarehousesCreated } from "./sources/DbtWarehousesNotice";
 import { cloudopsMappingJson } from "./sources/cloudops";
 import { sparqlCredentials, sparqlMappingJson } from "./sources/sparqlReasoner";
 import { GOOGLE_WORKSPACE, gwMapping } from "./sources/googleWorkspace";
@@ -100,6 +101,7 @@ import { QDRANT, qdrantHints } from "./sources/qdrant";
 import { CODE_SOURCE_TYPES, codeMappingJson } from "./sources/codeSource";
 import { SPARK, sparkHints } from "./sources/spark";
 import { fetchConnectors, type Connector } from "../api/connectors";
+import { changesTables } from "../api/servedTables";
 import {
   connectorChose,
   connectorFields,
@@ -156,6 +158,7 @@ import { PanelWorking } from "./sources/PanelWorking";
 import { SourceSetupStepper } from "./sources/SourceSetupStepper";
 import { PanelBody, PanelStrip } from "../components/list/PanelBody";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
+import { usePanelLeave } from "../components/list/panelLeave";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
 import { CountStrip } from "../components/list/CountStrip";
@@ -436,6 +439,7 @@ export function SourcesPage() {
       { replace: true },
     );
   };
+  const leave = usePanelLeave();
   const updateExpanded = (v: string | null) => (v === null ? detail.close() : detail.open(v));
 
   // A new source's description is filled from what it is until one is typed; a registered source
@@ -1130,6 +1134,8 @@ export function SourcesPage() {
   const [refreshingSourceId, setRefreshingSourceId] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [keptTables, setKeptTables] = useState<KeptTable[]>([]);
+  // REQ-2234: the warehouse sources the last dbt source created beside itself, each set up in turn.
+  const [dbtWarehouses, setDbtWarehouses] = useState<DbtWarehousesCreated | null>(null);
 
   // OpenAPI-specific state
   const [openapiSpecPath, setOpenapiSpecPath] = useState("");
@@ -1174,7 +1180,7 @@ export function SourcesPage() {
             : sourceType === "grpc"
               ? `/admin/grpc-remote/refresh/${sourceId}`
               : `/admin/sources/graphql-remote/${sourceId}/refresh`;
-      const resp = await fetch(url, { method: "POST" });
+      const resp = await changesTables(fetch(url, { method: "POST" }));
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("Schema refresh", resp.status)));
@@ -1239,20 +1245,23 @@ export function SourcesPage() {
     e.preventDefault();
     setError(null);
     try {
-      for (const warehouse of warehousesToCreate(dbt.preview, dbt.fills)) {
+      const warehouses = warehousesToCreate(dbt.preview, dbt.fills);
+      for (const warehouse of warehouses) {
         const created = await createSource(warehouse);
         if (!created.success) throw refusalError(created);
       }
-      const resp = await fetch("/admin/dbt/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...dbt.specBody(),
-          source_id: form.id,
-          description: form.description,
-          command_line: dbt.commandLine,
+      const resp = await changesTables(
+        fetch("/admin/dbt/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...dbt.specBody(),
+            source_id: form.id,
+            description: form.description,
+            command_line: dbt.commandLine,
+          }),
         }),
-      });
+      );
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("dbt register", resp.status)));
@@ -1261,6 +1270,9 @@ export function SourcesPage() {
       const created = editingSourceId ? null : form.id.trim();
       handleCancelForm();
       load();
+      if (warehouses.length > 0) {
+        setDbtWarehouses({ dbtSource: form.id.trim(), warehouses: warehouses.map((w) => w.id) });
+      }
       if (created) await openCreated(created);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1278,26 +1290,28 @@ export function SourcesPage() {
         form.type in BRAND_CARRIER &&
         !brandCredentialTyped(form.type, authFields);
       if (!keepsStored) {
-        const resp = await fetch("/admin/openapi/register", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            form.type in BRAND_CARRIER
-              ? // REQ-1923: a branded source sends its brand, its setup and a credential; the
-                // spec and the address are the brand's, and no tables are registered by adding it.
-                openapiBrandRegistration(form.id, form.type, brandSetup, authFields)
-              : {
-                  ...(openapiSpecMode === "inline"
-                    ? { spec_content: openapiSpecInline }
-                    : { spec_path: openapiSpecPath }),
-                  base_url: openapiBaseUrl || undefined,
-                  source_id: form.id,
-                  domain_id: "",
-                  auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
-                  cache_ttl: parseInt(openapiCacheTtl, 10) || 300,
-                },
-          ),
-        });
+        const resp = await changesTables(
+          fetch("/admin/openapi/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(
+              form.type in BRAND_CARRIER
+                ? // REQ-1923: a branded source sends its brand, its setup and a credential; the
+                  // spec and the address are the brand's, and no tables are registered by adding it.
+                  openapiBrandRegistration(form.id, form.type, brandSetup, authFields)
+                : {
+                    ...(openapiSpecMode === "inline"
+                      ? { spec_content: openapiSpecInline }
+                      : { spec_path: openapiSpecPath }),
+                    base_url: openapiBaseUrl || undefined,
+                    source_id: form.id,
+                    domain_id: "",
+                    auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
+                    cache_ttl: parseInt(openapiCacheTtl, 10) || 300,
+                  },
+            ),
+          }),
+        );
         if (!resp.ok) {
           const body = await resp.json().catch(() => ({ detail: resp.statusText }));
           throw new Error(serverMessage(body, requestFailed("OpenAPI register", resp.status)));
@@ -1326,26 +1340,28 @@ export function SourcesPage() {
       // itself with the real SourceType, "grpc_remote" — the same pattern
       // register_graphql_remote_source uses), so there is no separate createSource call here,
       // matching handleGraphqlRegister just above.
-      const resp = await fetch("/admin/grpc-remote/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          source_id: form.id,
-          proto_path: grpcProtoPath,
-          server_address: grpcServerAddress,
-          namespace: grpcNamespace,
-          domain_id: "",
-          import_paths: grpcImportPaths
-            ? grpcImportPaths
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : [],
-          tls: grpcTls,
-          auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
-          cache_ttl: parseInt(grpcCacheTtl, 10) || 300,
+      const resp = await changesTables(
+        fetch("/admin/grpc-remote/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source_id: form.id,
+            proto_path: grpcProtoPath,
+            server_address: grpcServerAddress,
+            namespace: grpcNamespace,
+            domain_id: "",
+            import_paths: grpcImportPaths
+              ? grpcImportPaths
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+              : [],
+            tls: grpcTls,
+            auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
+            cache_ttl: parseInt(grpcCacheTtl, 10) || 300,
+          }),
         }),
-      });
+      );
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("gRPC register", resp.status)));
@@ -1370,33 +1386,35 @@ export function SourcesPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const resp = await fetch("/admin/sources/graphql-remote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          form.type in BRAND_CARRIER
-            ? {
-                // REQ-1923: a branded source sends its brand and a credential; the endpoint
-                // is the brand's, and no tables are registered by adding it.
-                source_id: form.id,
-                brand: form.type,
-                setup: brandSetup,
-                namespace: gqlNamespace,
-                domain_id: "",
-                auth: { type: "bearer", token: authFields.token ?? "" },
-                description: form.description,
-              }
-            : {
-                source_id: form.id,
-                url: form.host,
-                namespace: gqlNamespace,
-                domain_id: "",
-                auth: authType !== "none" ? { type: authType, ...authFields } : null,
-                cache_ttl: parseInt(gqlCacheTtl, 10) || 300,
-                description: form.description,
-              },
-        ),
-      });
+      const resp = await changesTables(
+        fetch("/admin/sources/graphql-remote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            form.type in BRAND_CARRIER
+              ? {
+                  // REQ-1923: a branded source sends its brand and a credential; the endpoint
+                  // is the brand's, and no tables are registered by adding it.
+                  source_id: form.id,
+                  brand: form.type,
+                  setup: brandSetup,
+                  namespace: gqlNamespace,
+                  domain_id: "",
+                  auth: { type: "bearer", token: authFields.token ?? "" },
+                  description: form.description,
+                }
+              : {
+                  source_id: form.id,
+                  url: form.host,
+                  namespace: gqlNamespace,
+                  domain_id: "",
+                  auth: authType !== "none" ? { type: authType, ...authFields } : null,
+                  cache_ttl: parseInt(gqlCacheTtl, 10) || 300,
+                  description: form.description,
+                },
+          ),
+        }),
+      );
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("GraphQL register", resp.status)));
@@ -1441,6 +1459,7 @@ export function SourcesPage() {
       handleCancelForm();
       detail.open(id, { tab: "settings" });
     },
+    onNewSource: openEmptyForm,
     cdc,
     setCdc,
     domainsEnabled,
@@ -1519,12 +1538,17 @@ export function SourcesPage() {
     rssUseSsl,
     setRssUseSsl,
     // REQ-1780/1783: kaggle has no createSource of its own to run on the outer form's submit (it
-    // is not a real SourceType) — KaggleFormSection stages+registers its own csv/parquet
-    // Sources/Tables and calls this when done, same close+refresh handleOpenapiRegister/
-    // handleGrpcRegister already do for their own server-side-registration types.
-    onKaggleSourcesRegistered: () => {
+    // is not a real SourceType) — KaggleFormSection stages the dataset, creates its one `files`
+    // source and calls this when done: the form closes and that source's setup opens (REQ-2234),
+    // as for every other type.
+    onKaggleSourceCreated: async (sourceId) => {
       handleCancelForm();
       load();
+      try {
+        await openCreated(sourceId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     },
   };
 
@@ -1683,6 +1707,8 @@ export function SourcesPage() {
       // REQ-2234: no way back of its own: Finish later is in the setup's command bar (the head).
       <div className="split-pane__working">
         <SourceSetupStepper
+          // One source's setup opened from another's starts afresh.
+          key={selectedSource.id}
           sourceId={selectedSource.id}
           outcomes={selectedSource.setupOutcomes}
           open
@@ -1949,15 +1975,27 @@ export function SourcesPage() {
     showForm && !editingSourceId
       ? t("sourcesPage.panelNewSource")
       : (selectedSource?.id ?? discoverSourceId ?? mappingSourceId ?? "");
-  const closePanel = () => {
+  // What the panel is working on, dropped: its source's read is what is left.
+  const endPanelWork = () => {
     setSetup(null);
     setDiscoverSourceId(null);
     setDiscoverSourceType(null);
     setMappingSourceId(null);
     setMappingSourceType(null);
     if (showForm || editingSourceId) handleCancelForm();
+  };
+  const closePanel = () => {
+    endPanelWork();
     updateExpanded(null);
   };
+  /** Another source's setup, opened from a link outside the panel: as a row, it asks first when
+   *  what the panel holds would be lost. */
+  const openSetupOf = (id: string) =>
+    leave.guard(() => {
+      endPanelWork();
+      updateExpanded(id);
+      setSetup({ sourceId: id, step: null });
+    });
 
   return (
     <div className="page page-sticky-head">
@@ -2032,9 +2070,15 @@ export function SourcesPage() {
         </Alert>
       )}
       <KeptTablesNotice kept={keptTables} onClose={() => setKeptTables([])} />
+      <DbtWarehousesNotice
+        created={dbtWarehouses}
+        onOpen={openSetupOf}
+        onClose={() => setDbtWarehouses(null)}
+      />
 
       <SplitPane
         outOfList={detail.outOfList}
+        leave={leave}
         testId="sources-split"
         storageKey="provisa.sources.detailWidth"
         title={panelTitle}

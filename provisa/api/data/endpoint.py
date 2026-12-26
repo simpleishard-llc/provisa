@@ -531,6 +531,8 @@ async def _answer_graphql(
     )
     plan = plan_request.cached()
 
+    from provisa.audit.graphql import unoffered_writes_recorded
+
     fed_read = None
     if plan is not None:
         document = None
@@ -541,7 +543,8 @@ async def _answer_graphql(
         # REQ-2167: a document that does not parse or validate is a GraphQL error, answered as the
         # media type asks (graphql_http.negotiated).
         try:
-            document = plan_request.document(schema, request.query, ctx, parse_query)
+            with unoffered_writes_recorded(request.query, role_id, ctx, state):  # REQ-1386
+                document = plan_request.document(schema, request.query, ctx, parse_query)
         except GraphQLValidationError as e:
             raise GraphQLDocumentError([err.message for err in e.errors]) from e
         except GraphQLSyntaxError as e:

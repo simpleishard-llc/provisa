@@ -136,7 +136,7 @@ const NL_BRANCHES_BACKUP_KEY = "nl-branches-backup";
 
 /**
  * Canned "how many pets per species" result — the six compiled query forms the
- * NL page renders. Matches the demo dataset so the panels look live without an
+ * NL page renders. Matches the demo dataset so the answer and tabs look live without an
  * LLM call. `null` result = query-only branch (no inline table).
  */
 const NL_DEMO_QUESTION = "how many pets per species";

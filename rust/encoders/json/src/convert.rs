@@ -195,11 +195,23 @@ fn walk<'a>(v: P<'a>, field: &str, paths: &JsonPaths, path: &mut Vec<u8>) -> Res
     })
 }
 
+/// `integer(p)` for a data route's column. A numeric's NaN or infinity comes as its text, which a
+/// text column may hold too: `integer_value` refuses the one and passes the other, so either is
+/// refused here, for Python to decide.
+fn response_integer<'a>(p: P<'a>, field: &str) -> Res<P<'a>> {
+    match p {
+        P::Str(s) if matches!(&*s, b"NaN" | b"Infinity" | b"-Infinity") => {
+            err(format!("field '{field}' is typed integer but holds {}", String::from_utf8_lossy(&s)))
+        }
+        other => integer(other, field),
+    }
+}
+
 /// `p` with each float the text a data route's response has of it.
 fn response_floats(p: P<'_>) -> P<'_> {
     let spelled = |f: f64, real: bool| match fmt::response_float(f, real) {
         Some(t) => P::JNum(Cow::Owned(String::from_utf8(t).expect("a number is ASCII"))),
-        None => P::None,
+        None => P::Str(Cow::Borrowed(text::float_special(f).expect("a float with no number has a text"))),
     };
     match p {
         P::Float(f) => spelled(f, false),
@@ -219,7 +231,7 @@ pub fn column_value<'a>(p: P<'a>, mode: &Mode, field: &str) -> Res<P<'a>> {
         Mode::Integer => integer(p, field),
         Mode::Number => Ok(number(p)),
         Mode::Response { integer: whole, exact } => {
-            Ok(response_floats(convert(if *whole { integer(p, field)? } else { p }, *exact)))
+            Ok(response_floats(convert(if *whole { response_integer(p, field)? } else { p }, *exact)))
         }
         Mode::Json(paths) | Mode::Built { paths, .. } => json_value(p, field, paths),
     }
@@ -245,6 +257,22 @@ mod tests {
         assert_eq!(column(held, &[], true), held);
         // a list at the top: the value itself
         assert_eq!(column(r#"["1.10",["2.20"]]"#, &[""], false), "[1.10,[2.20]]");
+    }
+
+    #[test]
+    fn what_is_no_number_is_its_text_in_a_data_routes_answer_and_no_integer() {
+        let read = |p, integer| column_value(p, &Mode::Response { integer, exact: false }, "f");
+        let written = |p| {
+            let mut out = Vec::new();
+            pywrite::write(&mut out, &read(p, false).unwrap(), 0).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(written(P::Float(f64::NAN)), r#""NaN""#);
+        assert_eq!(written(P::Float4(f32::NEG_INFINITY)), r#""-Infinity""#);
+        assert_eq!(written(P::List(vec![P::Float(5.0), P::Float(f64::INFINITY)])), r#"[5.0,"Infinity"]"#);
+        assert_eq!(written(P::Str(Cow::Borrowed(b"NaN"))), r#""NaN""#);
+        assert!(read(P::Str(Cow::Borrowed(b"NaN")), true).is_err());
+        assert!(matches!(read(P::Str(Cow::Borrowed(b"n")), true), Ok(P::Str(_))));
     }
 
     #[test]

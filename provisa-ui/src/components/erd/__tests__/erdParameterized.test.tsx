@@ -35,7 +35,7 @@ vi.mock("../../provisa-graph/ProvisaGraph", () => ({
   ),
 }));
 
-import { ErdPanel } from "../ErdPanel";
+import { ErdPanelAt } from "../../../test-utils/ErdPanelAt";
 
 const column = (columnName: string, nativeFilterType: string | null = null) => ({
   columnName,
@@ -72,13 +72,18 @@ const rel = (id: number, source: number, target: number) =>
   }) as unknown as Relationship;
 const RELATIONSHIPS = [rel(1, 1, 2), rel(2, 1, 3)];
 
-function open(highlightTableIds?: number[]) {
+function open(
+  highlightTableIds?: number[],
+  tables = TABLES,
+  checkedDomains: Set<string> | null = null,
+) {
   return render(
-    <ErdPanel
-      tables={TABLES}
+    <ErdPanelAt
+      tables={tables}
       relationships={RELATIONSHIPS}
       domains={[{ id: "sales", description: "" } as never]}
-      checkedDomains={null}
+      checkedDomains={checkedDomains}
+      opens={{ table: () => true, relationships: true, entities: true }}
       onTableClick={() => undefined}
       highlightTableIds={highlightTableIds}
     />,
@@ -94,9 +99,10 @@ describe("REQ-2174: the ERD and parameterized tables", () => {
     expect(screen.getByTestId("drawn-lines").textContent).toBe("1");
     const box = screen.getByTestId("erd-include-parameterized") as HTMLInputElement;
     expect(box.checked).toBe(false);
-    expect(screen.getByTestId("erd-parameterized-hidden").textContent).toBe(
-      "Parameterized tables hidden: 2",
+    expect(screen.getByTestId("erd-include-parameterized")).toHaveAccessibleName(
+      "Include parameterized tables (2)",
     );
+    expect(screen.queryByText(/hidden/)).toBeNull();
   });
 
   it("draws them when the box is checked, and keeps the choice in the browser", () => {
@@ -104,7 +110,9 @@ describe("REQ-2174: the ERD and parameterized tables", () => {
     fireEvent.click(screen.getByTestId("erd-include-parameterized"));
     expect(drawn()).toBe("t:1,t:2,t:3,t:4");
     expect(screen.getByTestId("drawn-lines").textContent).toBe("2");
-    expect(screen.queryByTestId("erd-parameterized-hidden")).toBeNull();
+    expect(screen.getByTestId("erd-include-parameterized")).toHaveAccessibleName(
+      "Include parameterized tables",
+    );
     unmount();
 
     open();
@@ -117,8 +125,24 @@ describe("REQ-2174: the ERD and parameterized tables", () => {
   it("always draws the parameterized table it is centred on", () => {
     open([3]);
     expect(drawn()).toBe("t:1,t:2,t:3");
-    expect(screen.getByTestId("erd-parameterized-hidden").textContent).toBe(
-      "Parameterized tables hidden: 1",
+    expect(screen.getByTestId("erd-include-parameterized")).toHaveAccessibleName(
+      "Include parameterized tables (1)",
     );
+  });
+
+  // Amended 2026-12-24, AN OPTION WITH NOTHING TO SHOW IS NOT DRAWN.
+  it("draws no option where the diagram has no parameterized table", () => {
+    open(undefined, TABLES.slice(0, 2));
+    expect(drawn()).toBe("t:1,t:2");
+    expect(screen.queryByTestId("erd-include-parameterized")).toBeNull();
+  });
+
+  it("draws no option for one in a domain the page's filter leaves out", () => {
+    const away = { ...TABLES[2], domainId: "hr" } as ListedTable;
+    const { unmount } = open(undefined, [TABLES[0], away], new Set(["sales"]));
+    expect(screen.queryByTestId("erd-include-parameterized")).toBeNull();
+    unmount();
+    open(undefined, [TABLES[0], away], new Set(["sales", "hr"]));
+    expect(screen.getByTestId("erd-include-parameterized")).toBeInTheDocument();
   });
 });

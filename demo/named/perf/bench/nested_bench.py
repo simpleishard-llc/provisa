@@ -88,6 +88,8 @@ SEQUENCE = 4_096
 LARGE_SEQUENCE = 256
 LARGE = 2_500
 WARM_ROUNDS = 8
+# How much of an answer a warm-up keeps, to show two that differ: every request's first is held.
+WARM_KEEP_BYTES = 256 * 1024
 SLOW_DRAW_MS = 2_000.0
 LONGEST_WINDOW_S = 40.0
 # How long a request that fails is sampled.
@@ -376,7 +378,7 @@ def ask(
     headers: Mapping[str, str],
     limit_s: float = loadgen.LIMIT_S,
 ) -> tuple[dict[str, Any], int, float]:
-    """One request: its data, the bytes of its answer and its milliseconds."""
+    """One request: its data, the bytes of its answer before its ``extensions`` and its milliseconds."""
     with httpx.Client(timeout=httpx.Timeout(limit_s, connect=30.0)) as client:
         try:
             ms, status, answer = ct.timed_request(client, stack.url(product), body, headers)
@@ -388,7 +390,7 @@ def ask(
         raise Unanswered(
             f"{product}: HTTP {status}: {answer[:600].decode(errors='replace')} to {body}"
         )
-    return json.loads(answer)["data"], len(answer), ms
+    return json.loads(answer)["data"], ct.data_size(answer), ms
 
 
 def mask_failure(kind: nf.Kind, answer: Any) -> str | None:
@@ -609,13 +611,31 @@ class Player:
             {},
             limit_s=self.limit_s,
             grace_s=self.grace_s,
+            keep_bytes=WARM_KEEP_BYTES,
         )
         if not row["errors"]:
             return row["requests"], None
         first = sent[0].request.partition(b"\r\n\r\n")[2][:200].decode()
         counts = {k: row[k] for k in ("requests", "errors", "error_samples")}
         said = {"product": self.product, "setup": self.how.name, "first": first} | counts
-        return row["requests"], said
+        return row["requests"], said | self._kept_answers(row["differing"])
+
+    def _kept_answers(self, differing: Sequence[loadgen.Differing]) -> dict[str, Any]:
+        """Both answers of each pair in a file of its own among the run's results, and where they
+        part: nothing for a round that failed of something else."""
+        if not differing:
+            return {}
+        held = self.stack.out / "warm-up-answers"
+        held.mkdir(exist_ok=True)
+        files = []
+        for pair in differing:
+            nth = sum(1 for _ in held.iterdir()) // 2  # two files a pair
+            name = f"{nth}-{self.how.name}-{self.product}-{pair.request}"
+            for which, body in (("checked", pair.checked), ("answered", pair.answered)):
+                path = held / f"{name}.{which}.json"
+                path.write_bytes(body)
+                files.append(path.name)
+        return {"differing": [pair.told() for pair in differing], "answers": files}
 
     def step(
         self,
@@ -1287,7 +1307,10 @@ class Run:
         self.up(how)
         keys, cpu, rows = self.keys(False), stack.postgresql_cpu_seconds, []
         for cell in self.cells():
-            (asked,) = nf.alone(cell, keys, "timed", 1)
+            if self.args.sparse_zone:
+                asked = nf.sparse_zone(cell, keys)
+            else:
+                (asked,) = nf.alone(cell, keys, "timed", 1)
             body = nf.spelled("provisa", how.forms[cell.kind], asked.values, False)
             headers = how.headers("provisa")
 
@@ -1315,6 +1338,11 @@ class Run:
                 {
                     "form": cell.key,
                     "values": asked.values,
+                    "zone_trips": [
+                        {"pickups": z.pickups, "dropoffs": z.dropoffs}
+                        for z in keys.zones
+                        if z.id == asked.values.get("zone")
+                    ],
                     "runs": n,
                     "begun": [s.sql for s in begun],
                     "ended": [s.sql for s in ended],
@@ -1459,8 +1487,18 @@ def first_cpus(cpus: Sequence[int], n: int) -> tuple[int, ...]:
     return tuple(sorted(pairs[:n]))
 
 
+def sparse_refusal(args: argparse.Namespace) -> str | None:
+    """Why ``--sparse-zone`` cannot be played: it is a draw of the part sent on two_lists."""
+    if args.sparse_zone and (args.parts != ["sent"] or args.forms != ["two_lists"]):
+        return "--sparse-zone is of --parts sent --forms two_lists alone"
+    return None
+
+
 def run_all(args: argparse.Namespace) -> int:
     competitors_of(args)  # before anything is started
+    refused = sparse_refusal(args)
+    if refused:
+        raise ValueError(refused)
     with NestedStack(args) as stack:
         run = Run(args, stack, loadgen.build(stack.out.resolve()))
         parts: dict[str, Callable[[], None]] = {
@@ -1515,6 +1553,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--earlier", nargs="*", default=[], help="runs of competitor_timing.py")
     run.add_argument("--statement-s", type=float, default=1.0)
     run.add_argument("--sent-runs", type=int, default=SENT_RUNS, help="of each measure of sent")
+    run.add_argument(
+        "--sparse-zone",
+        action="store_true",
+        help="sent: a zone with fewer trips than the limit (two_lists)",
+    )
     run.add_argument(
         "--cores-s",
         type=float,

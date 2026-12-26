@@ -15,6 +15,7 @@
 // copy's, with nothing pushing the page wider than the window.
 
 import { test, expect, type Route } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 import { clickHeadAction } from "./source-to-query-helpers";
 import { modelColumnName, modelTableLabel } from "../src/naming";
 
@@ -60,7 +61,6 @@ const DETAIL = {
   // A typed alias opens the Aliases fold, where the alias table pickers sit.
   aliases: [{ alias: "bob@old.com", canonical: "bob@new.com", negative: false, reason: null }],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 
@@ -134,6 +134,7 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/entities/party/references",
       (route) => route.fulfill({ json: { references: {}, hidden_count: 0 } }),
     );
+    await serveRecordsTab(page, "party");
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=party");
     const panel = page.getByTestId("entity-detail-party");

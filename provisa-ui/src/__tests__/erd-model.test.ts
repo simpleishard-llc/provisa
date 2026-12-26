@@ -82,6 +82,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     columns: [],
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
     apiEndpoint: null,
     apiEndpointError: null,
     viewSql: null,
@@ -95,6 +96,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     mvConsistency: "shared",
     mvPreprocess: null,
     mvHoldOnFailingChecks: false,
+    mdmMapping: false,
     businessKey: [],
     validTime: null,
     recordedTime: null,
@@ -150,6 +152,7 @@ function makeRel(overrides: Partial<Relationship> = {}): Relationship {
     sameEntity: false,
     relationKind: "identity",
     relationKindConfirmed: false,
+    needsReview: false,
     withdrawn: false,
     // REQ-1586: an FK/PK relationship declares no junction.
     viaTableId: null,
@@ -187,6 +190,10 @@ const DOMAIN_HR: Domain = {
 const NO_HIDDEN = new Set<string>();
 
 // ── buildTableLabel ───────────────────────────────────────────────────────────
+
+/** The domain of a table's node or a domain's own; the Tables view draws no entity's box. */
+const domainIdOf = ({ data }: ReturnType<typeof buildErdElements>["nodes"][number]) =>
+  data.type === "entity" ? undefined : data.domainId;
 
 describe("buildTableLabel", () => {
   const cols = [
@@ -264,7 +271,7 @@ describe("buildErdElements", () => {
   it("creates domain nodes for each used domain", () => {
     const { nodes } = buildErdElements(tables, [intraRel], domains, new Set(), NO_HIDDEN, "none");
     const domainNodes = nodes.filter((n) => n.classes === "erd-domain");
-    expect(domainNodes.map((n) => n.data.domainId)).toEqual(
+    expect(domainNodes.map((n) => domainIdOf(n))).toEqual(
       expect.arrayContaining(["sales", "hr"]),
     );
   });
@@ -296,8 +303,8 @@ describe("buildErdElements", () => {
     );
     const domainNodes = nodes.filter((n) => n.classes === "erd-domain");
     const tableNodes = nodes.filter((n) => n.classes === "erd-table");
-    expect(domainNodes.map((n) => n.data.domainId)).toContain("sales");
-    expect(tableNodes.every((n) => n.data.domainId !== "sales")).toBe(true);
+    expect(domainNodes.map((n) => domainIdOf(n))).toContain("sales");
+    expect(tableNodes.every((n) => domainIdOf(n) !== "sales")).toBe(true);
   });
 
   it("collapsed source domain produces proxy edge from domain node to target table", () => {
@@ -383,8 +390,8 @@ describe("buildErdElements", () => {
     );
     const domainNodes = nodes.filter((n) => n.classes === "erd-domain");
     const tableNodes = nodes.filter((n) => n.classes === "erd-table");
-    expect(domainNodes.every((n) => n.data.domainId !== "hr")).toBe(true);
-    expect(tableNodes.every((n) => n.data.domainId !== "hr")).toBe(true);
+    expect(domainNodes.every((n) => domainIdOf(n) !== "hr")).toBe(true);
+    expect(tableNodes.every((n) => domainIdOf(n) !== "hr")).toBe(true);
     expect(edges).toHaveLength(0);
   });
 
@@ -404,7 +411,7 @@ describe("buildErdElements", () => {
 
   it("domain node carries description from Domain list", () => {
     const { nodes } = buildErdElements(tables, [], domains, new Set(), NO_HIDDEN, "none");
-    const salesNode = nodes.find((n) => n.classes === "erd-domain" && n.data.domainId === "sales");
+    const salesNode = nodes.find((n) => n.classes === "erd-domain" && domainIdOf(n) === "sales");
     expect(salesNode?.data.description).toBe("Sales domain");
   });
 

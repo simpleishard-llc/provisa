@@ -95,6 +95,20 @@
     "withdrawn": "נמשכה",
     "withdrawnTitle": "מחוץ לייצור: אף תפקיד לא קורא אותה עד שתוחזר",
     "sourceWithdrawnTitle": "המקור שלה {{source}} נמשך: אף תפקיד לא קורא אותה עד שהמקור יוחזר",
-    "suggestProduct": "הצעת מוצר"
+    "suggestProduct": "הצעת מוצר",
+    "tagFilter": "תג",
+    "tagName": {
+      "fact": "עובדה",
+      "dimension": "ממד",
+      "data_quality": "איכות נתונים",
+      "entity_links": "קישורי ישויות",
+      "library": "ספרייה",
+      "parameterized": "עם פרמטרים",
+      "not_generated": "לא נוצרו אוטומטית"
+    },
+    "generatedTitle": {
+      "entity_links": "נוצר על ידי Provisa: קישורי הישויות של התחום והקשתות בין הישויות שלו",
+      "library": "נוצר על ידי Provisa: המסמכים בספריית התחום והמקטעים שלהם"
+    }
   }
 }

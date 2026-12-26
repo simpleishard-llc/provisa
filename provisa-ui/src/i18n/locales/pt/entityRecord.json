@@ -1,0 +1,59 @@
+{
+  "entityRecord": {
+    "golden": "Registro mestre",
+    "goldenHelp": "Os valores mantidos para este registro entre todas as linhas de origem associadas a ele, cada um com a coluna de onde veio e a regra que o manteve.",
+    "value": {
+      "name": "Nome",
+      "alias": "Outros nomes",
+      "key": "Chave autoritativa",
+      "identifier": "Identificador",
+      "attribute": "Atributo"
+    },
+    "reason": {
+      "canonical": "Da fonte canônica",
+      "authoritative": "A chave autoritativa",
+      "linked": "Um identificador de uma linha associada"
+    },
+    "nameWithheld": "O nome deste registro vem de uma fonte que você não pode ler.",
+    "noName": "Nenhuma fonte dá nome a este registro.",
+    "adoptedIn": "Adotado em",
+    "sources": "Registros de origem",
+    "noSources": "Você não pode ler nenhuma das linhas de origem associadas a este registro.",
+    "system": "Sistema",
+    "table": "Tabela",
+    "key": "Chave",
+    "keyUnavailable": "Chave não disponível para você",
+    "matchedBy": "Associado por",
+    "rung": {
+      "locator": "Localizador de linha",
+      "identifier": "Identificador",
+      "key": "Chave autoritativa",
+      "name": "Correspondência de nome",
+      "probabilistic": "Correspondência probabilística"
+    },
+    "ruleIn": "{{rule}} {{space}}",
+    "match": "{{rule}}, pontuação {{score}}",
+    "stewardsAlias": "“{{alias}}” é um alias de “{{canonical}}” definido por um steward",
+    "alias": "“{{alias}}” é um alias de “{{canonical}}”",
+    "reference": "ID mestre {{master}}, chaves {{keys}} em",
+    "lineage": "Linhagem",
+    "columnLineage": "Linhagem de colunas de {{view}}:",
+    "related": "Registros relacionados",
+    "details": "Detalhes",
+    "hubKey": "Chave do hub",
+    "normName": "Nome normalizado",
+    "firstSeen": "Visto pela primeira vez",
+    "lastSeen": "Visto pela última vez",
+    "retired": "Retirado",
+    "excluded": "Excluído",
+    "yes": "Sim",
+    "no": "Não",
+    "records": "Registros",
+    "sourceRows": "Linhas de origem",
+    "needReview": "Aliases a revisar",
+    "keptValue": "Valor",
+    "source": "Origem",
+    "whyKept": "Motivo da manutenção",
+    "valuesOf": "Valores de {{table}}, {{key}}"
+  }
+}

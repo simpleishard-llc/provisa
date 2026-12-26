@@ -26,6 +26,7 @@ import duckdb
 import pytest
 
 from provisa.discovery import fk_introspect as fk
+from provisa.discovery.declared_keys import ForeignKey
 from provisa.transpiler.bind_style import DOLLAR, BoundStatement
 from provisa.transpiler.catalog_read import catalog_statement
 
@@ -70,15 +71,18 @@ def keyed():
 @pytest.mark.asyncio
 async def test_a_single_column_key_is_paired_with_the_column_it_references(keyed):
     rows = (await keyed.execute(_keys_of(fk._PG_OUTBOUND, "s", "child"))).rows
-    assert ("r", "ref", "id") in rows
+    assert ("r", "ref", "id") in [r[1:] for r in rows]
 
 
 @pytest.mark.asyncio
 async def test_a_composite_key_keeps_its_pairing_column_by_column(keyed):
     """Two pairs, not the four that listing the referenced columns without pairing gave."""
     rows = (await keyed.execute(_keys_of(fk._PG_OUTBOUND, "s", "child"))).rows
-    assert [r for r in rows if r[1] == "parent"] == [("pa", "parent", "a"), ("pb", "parent", "b")]
-    assert not [r for r in rows if r[1] == "other"]
+    to_parent = [r for r in rows if r[2] == "parent"]
+    assert [r[1:] for r in to_parent] == [("pa", "parent", "a"), ("pb", "parent", "b")]
+    # Both columns come under their constraint's one name, which is what makes them one key.
+    assert len({r[0] for r in to_parent}) == 1
+    assert not [r for r in rows if r[2] == "other"]
 
 
 @pytest.mark.asyncio
@@ -154,7 +158,10 @@ async def test_a_pgwire_adapter_source_is_read_through_its_servers_endpoint(
     # The govdata server signs the connection in with the source's key; the others check none.
     password = "aa-key" if stype == "govdata" else ""
     assert dialled == [("127.0.0.1", 5440, "provisa", "provisa", password)]
-    assert {"column_name": "r", "referenced_table": "ref", "referenced_column": "id"} in found
+    assert set(found) == {
+        ForeignKey(("r",), "ref", ("id",)),
+        ForeignKey(("pa", "pb"), "parent", ("a", "b")),
+    }
     assert keyed.closed  # a connection of its own, closed when the keys are read
 
 
@@ -162,7 +169,7 @@ async def test_a_pgwire_adapter_source_is_read_through_its_servers_endpoint(
 @pytest.mark.parametrize("stype", ["mysql", "mariadb", "openapi", "mongodb"])
 async def test_a_source_that_is_not_postgres_wire_is_not_read_by_the_postgres_query(stype, keyed):
     assert await fk._constraint_driver(_pools(src=keyed), stype, "src") == (None, None)
-    assert await fk.introspect_fk_constraints(_pools(src=keyed), stype, "src", "s", "child") == []
+    assert await fk.introspect_fk_constraints(_pools(src=keyed), stype, "src", "s", "child") == ()
 
 
 @pytest.mark.asyncio
@@ -177,7 +184,7 @@ async def test_a_starting_adapter_yields_no_candidates_and_is_not_an_error(monke
 
     monkeypatch.setattr("provisa.api.admin.schema_query._source_for_introspection", _source)
     monkeypatch.setattr(pr, "ensure_endpoint_for_discovery", _starting)
-    assert await fk.introspect_fk_constraints(_pools(), "govdata", "src", "sec", "t") == []
+    assert await fk.introspect_fk_constraints(_pools(), "govdata", "src", "sec", "t") == ()
 
 
 @pytest.mark.asyncio

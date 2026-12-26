@@ -12,7 +12,7 @@
    A prev-value ref gates the documented render-phase setState that resyncs the
    alias inputs when the selected edge changes; this is intentional. */
 
-import { useRef, useState, useMemo, useCallback } from "react";
+import { useRef, useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActionIcon,
@@ -25,7 +25,7 @@ import {
   TextInput,
   useComputedColorScheme,
 } from "@mantine/core";
-import { Braces, Check, ChevronRight, Copy, ExternalLink, X } from "lucide-react";
+import { Braces, Check, ChevronRight, ExternalLink, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { entityHref } from "../../lib/entityHref";
 import type { Relationship } from "../../types/admin";
@@ -35,6 +35,7 @@ import type { CanvasHighlight } from "./canvas/canvas-types";
 import CodeMirror from "@uiw/react-codemirror";
 import { json as jsonLang } from "@codemirror/lang-json";
 import { oneDark } from "@codemirror/theme-one-dark";
+import { CopySymbolButton } from "../CopyButton";
 import { Tip } from "../Tip";
 import { PropBadge, RelShapeBadge } from "../relationships/RelShape";
 
@@ -91,10 +92,11 @@ export function Inspector({
   const [savingAlias, setSavingAlias] = useState(false);
   // Why the aliases were not saved: the server's refusal, or the error it raised.
   const [aliasError, setAliasError] = useState("");
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const matchedRel = useMemo(() => {
     if (!selected || selected.kind !== "edge" || !relationships) return null;
+    // REQ-2168: a virtual edge is no declared relationship's, whatever type it was given.
+    if (selected.data.virtual) return null;
     const edgeType = (selected.data as GEdge).type;
     // REQ-1586: a junction-backed row is exposed under its nomination, not its alias, so matching
     // on the alias would leave every junction edge without its relationship row here.
@@ -112,12 +114,6 @@ export function Inspector({
     setEdgeCql("");
     setEdgeGql("");
   }
-
-  const handleCopy = useCallback((key: string, value: string) => {
-    navigator.clipboard.writeText(value).catch(() => {});
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1200);
-  }, []);
 
   // An Overview pill picks out its label's nodes (or its type's edges) in the frame's graph; the
   // same pill again clears it (GraphCanvas.highlight).
@@ -168,13 +164,6 @@ export function Inspector({
       ...Object.entries(props).sort(([a], [b]) => a.localeCompare(b)),
     ] as [string, unknown][];
   }, [selected, isN]);
-
-  const handleCopyAll = useCallback(() => {
-    const obj = Object.fromEntries(propRows);
-    navigator.clipboard.writeText(JSON.stringify(obj, null, 2)).catch(() => {});
-    setCopiedKey("__all__");
-    setTimeout(() => setCopiedKey(null), 1200);
-  }, [propRows]);
 
   if (!selected) {
     return (
@@ -301,18 +290,12 @@ export function Inspector({
           {headerLabel}
         </Text>
         <div className="gf-insp-header-actions">
-          <Tip text={t("graphInspector.copyAll")} named>
-            <ActionIcon
-              variant="subtle"
-              size="sm"
-              className={`gf-insp-viewbtn gf-insp-copy-all${copiedKey === "__all__" ? " active" : ""}`}
-              aria-label={t("graphInspector.copyAll")}
-              onClick={handleCopyAll}
-              data-testid="inspector-copy-all"
-            >
-              <Copy size={12} />
-            </ActionIcon>
-          </Tip>
+          <CopySymbolButton
+            text={JSON.stringify(Object.fromEntries(propRows), null, 2)}
+            title={t("graphInspector.copyAll")}
+            className="gf-insp-copy-all"
+            testId="inspector-copy-all"
+          />
           <Tip
             text={
               inspView === "json" ? t("graphInspector.showDetails") : t("graphInspector.showJson")
@@ -418,6 +401,11 @@ export function Inspector({
           </Tip>
         )}
       </div>
+      {selected.data.virtual && (
+        <div className="gf-inspector-endpoints" data-testid="inspector-virtual">
+          {t("graphInspector.virtual")}
+        </div>
+      )}
 
       {!isN && (
         <>
@@ -531,15 +519,12 @@ export function Inspector({
                           <Table.Td className="gf-prop-key">{k}</Table.Td>
                           <Table.Td className="gf-prop-val">{vs}</Table.Td>
                           <Table.Td className="gf-prop-copy-cell">
-                            <ActionIcon
-                              variant="subtle"
-                              size="xs"
-                              className={`gf-prop-copy${copiedKey === `stats:${k}` ? " copied" : ""}`}
-                              aria-label={t("graphInspector.copyValue")}
-                              onClick={() => handleCopy(`stats:${k}`, vs)}
-                            >
-                              <Copy size={12} />
-                            </ActionIcon>
+                            <CopySymbolButton
+                              text={vs}
+                              title={t("graphInspector.copyValue")}
+                              className="gf-prop-copy"
+                              testId="inspector-copy-value"
+                            />
                           </Table.Td>
                         </Table.Tr>
                       );
@@ -578,15 +563,12 @@ export function Inspector({
                       {vs}
                     </Table.Td>
                     <Table.Td className="gf-prop-copy-cell">
-                      <ActionIcon
-                        variant="subtle"
-                        size="xs"
-                        className={`gf-prop-copy${copiedKey === k ? " copied" : ""}`}
-                        aria-label={t("graphInspector.copyValue")}
-                        onClick={() => handleCopy(k, vs)}
-                      >
-                        <Copy size={12} />
-                      </ActionIcon>
+                      <CopySymbolButton
+                        text={vs}
+                        title={t("graphInspector.copyValue")}
+                        className="gf-prop-copy"
+                        testId="inspector-copy-value"
+                      />
                     </Table.Td>
                   </Table.Tr>
                 );

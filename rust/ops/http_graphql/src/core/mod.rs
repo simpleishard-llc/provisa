@@ -6,22 +6,26 @@
 // the queue before the first byte is sent. It names no protocol: each front reads its own
 // requests and writes its own documents around the rows.
 
+pub mod file;
 pub mod org;
 pub mod out;
 pub mod record;
 pub mod replicas;
 pub mod run;
 pub mod source;
+pub mod why;
 
+pub use file::{param, CellEncoder, CellWriting, FileRead};
 pub use org::{Caller, Named, Org, Servable};
 pub use out::{Frame, Out};
 pub use record::{pending, record, Meter, Pending, Recorder};
 pub use replicas::{judged, Judged, Judges, Replica};
 pub use run::{Client, Limits};
 pub use source::{
-    bind, Cancel, Connection, Connections, Encoder, Fault, Lending, Part, Ready, Run, Said, Short, Source, Started,
-    Statements, Stopped, Thrown, Unwritten, Writing,
+    bind, Cancel, Connection, Connections, Encoder, Fault, Lending, Part, Ready, Run, Said, Saying, Short, Source,
+    Started, Statements, Stopped, Teller, Thrown, Untold, Unwritten, Writing,
 };
+pub use why::{Passes, Why};
 
 #[cfg(test)]
 mod tests {
@@ -138,7 +142,8 @@ mod tests {
             let Some(Value::Int(id)) = values.first() else { return None };
             let text = format!("[[{id}]]");
             self.asked.lock().unwrap().push(values);
-            give.try_send(Part::Done { text: text.into_bytes(), read: 1, rows: 1, warnings: Vec::new() }).unwrap();
+            let (warnings, joined) = (Vec::new(), Vec::new());
+            give.try_send(Part::Done { text: text.into_bytes(), read: 1, rows: 1, warnings, joined }).unwrap();
             Some(Started { parts, run: Box::new(Ended), taken_by: until })
         }
 

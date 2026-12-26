@@ -23,8 +23,10 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 
+from provisa.compiler.temp_tables import TempSession
+from provisa.ephemeral import seam, store
 from provisa.ephemeral.read import SESSION_CATALOG, overlaid
-from provisa.gql.assembler import register_node_ids, register_rel_ids
+from provisa.gql.assembler import register_node_ids
 
 
 class _Conn:
@@ -35,6 +37,7 @@ class _Conn:
     def __init__(self, ids: dict[str, int]) -> None:
         self.ids = ids
         self.upserted: list[str] = []
+        self.written: list[tuple[str, str, dict]] = []
 
     async def execute_core(self, stmt: Any) -> Any:
         asked = next(v for k, v in stmt.compile().params.items() if k.startswith("composite_id"))
@@ -47,6 +50,8 @@ class _Conn:
             cid = row.get("composite_id")
             if cid is not None and cid not in self.ids:
                 self.upserted.append(cid)
+                kind = row["label"] if "label" in row else row["rel_type"]
+                self.written.append((cid, kind, row["properties"]))
                 self.ids[cid] = 100 + len(self.ids)
 
     @asynccontextmanager
@@ -67,13 +72,52 @@ def _node(label: str, key: str) -> dict:
     return {"id": f"{label}|{key}", "label": label, "tableLabel": label, "properties": {"k": key}}
 
 
-async def test_a_model_node_beside_the_session_is_registered():
+def _held() -> tuple[TempSession, Any]:
+    """A session with a node ``e:1`` of Person and one, ``e:2``, of no label, a relationship
+    ``r:3`` between them, and Person given to a model node too; with what a read compiles over."""
+    session = TempSession(id="s")
+    graph = store.graph(session)
+    graph.node_keys = {"e:1": ("Person",), "e:2": ("",)}
+    graph.labels = {"Person"}
+    graph.rel_ends = {"r:3": ("KNOWS", ("Person",), ("",))}
+    label_map = SimpleNamespace(
+        nodes={"Person": SimpleNamespace(label="Person", catalog_name=SESSION_CATALOG)},
+        relationships={
+            "knows": SimpleNamespace(
+                rel_type="KNOWS", via=SimpleNamespace(catalog_name=SESSION_CATALOG)
+            )
+        },
+    )
+    return session, label_map
+
+
+async def _identified(rows: list[dict]) -> tuple[list[dict], _ModelDb]:
     db = _ModelDb()
-    rows = [{"n": _node("SalesAnalytics:Orders", "1"), "m": _node("Person", "e:1")}]
-    await register_node_ids(rows, db, kept_labels=frozenset({"Person"}))
+    session, label_map = _held()
+    state = SimpleNamespace(model_db=db)
+    return await seam.identified(rows, state, session, label_map), db
+
+
+async def test_a_model_node_beside_the_session_is_registered():
+    (row,), db = await _identified(
+        [{"n": _node("SalesAnalytics:Orders", "1"), "m": _node("Person", "e:1")}]
+    )
     assert db.conn.upserted == ["SalesAnalytics:Orders|1"]
-    assert isinstance(rows[0]["n"]["id"], int)
-    assert rows[0]["m"]["id"] == "Person|e:1"
+    assert row["n"]["id"] == db.conn.ids["SalesAnalytics:Orders|1"]
+    assert (row["m"]["id"], row["m"]["labels"]) == (-1, ["Person"])
+
+
+async def test_a_model_node_read_by_a_label_of_the_sessions_is_registered_by_its_identity():
+    """Its number is the one it has read by its own label; nothing the session holds is kept."""
+    tagged = {**_node("Person", "x"), "id": "SalesAnalytics:Customers|7"}
+    (row,), db = await _identified([{"n": tagged}])
+    assert row["n"]["id"] == db.conn.ids["SalesAnalytics:Customers|7"]
+    assert db.conn.written == [("SalesAnalytics:Customers|7", "SalesAnalytics:Customers", {})]
+
+
+async def test_a_model_nodes_text_key_spelled_as_a_sessions_is_its_own():
+    (row,), db = await _identified([{"n": _node("SalesAnalytics:Codes", "e:foo")}])
+    assert row["n"]["id"] == db.conn.ids["SalesAnalytics:Codes|e:foo"] > 0
 
 
 async def test_with_no_session_every_node_is_registered():
@@ -95,27 +139,27 @@ def _edge(rel_type: str, start: dict, end: dict) -> dict:
     }
 
 
-async def test_a_session_relationship_keeps_its_identity():
-    db = _ModelDb()
-    order, customer, note = (
-        _node("SalesAnalytics:Orders", "1"),
-        _node("SalesAnalytics:Customers", "7"),
-        _node("Note", "e:2"),
+async def test_a_session_relationship_is_its_number_negated():
+    order, customer = _node("SalesAnalytics:Orders", "1"), _node("SalesAnalytics:Customers", "7")
+    own = {**_edge("KNOWS", _node("Person", "e:1"), _node("", "e:2")), "identity": "r:3"}
+    (row,), db = await _identified(
+        [{"model": _edge("PLACED_BY", order, customer), "own": own, "path": {"edges": [own]}}]
     )
-    rows = [
-        {
-            "model": _edge("PLACED_BY", order, customer),
-            "typed": _edge("ABOUT", order, customer),
-            "ended": _edge("PLACED_BY", order, note),
-        }
-    ]
-    await register_rel_ids(
-        rows, db, kept_types=frozenset({"ABOUT"}), kept_labels=frozenset({"Note"})
-    )
-    assert db.conn.upserted == ["PLACED_BY:SalesAnalytics:Orders|1-SalesAnalytics:Customers|7"]
-    assert isinstance(rows[0]["model"]["identity"], int)
-    assert isinstance(rows[0]["typed"]["identity"], str)
-    assert isinstance(rows[0]["ended"]["identity"], str)
+    placed = "PLACED_BY:SalesAnalytics:Orders|1-SalesAnalytics:Customers|7"
+    assert "r:3" not in db.conn.ids
+    assert row["model"]["identity"] == db.conn.ids[placed]
+    assert row["model"]["start"] == row["model"]["startNode"]["id"]
+    assert (row["own"]["identity"], row["own"]["start"], row["own"]["end"]) == (-3, -1, -2)
+    assert (row["own"]["startNode"]["id"], row["own"]["endNode"]["id"]) == (-1, -2)
+    assert row["path"]["edges"][0]["identity"] == -3
+
+
+async def test_a_model_relationship_of_a_type_the_session_holds_is_registered_without_its_values():
+    order, customer = _node("SalesAnalytics:Orders", "1"), _node("SalesAnalytics:Customers", "7")
+    edge = {**_edge("KNOWS", order, customer), "properties": {"secret": 1}}
+    (row,), db = await _identified([{"r": edge}])
+    assert isinstance(row["r"]["identity"], int)
+    assert (edge["identity"], "KNOWS", {}) in db.conn.written
 
 
 def test_overlaid_names_what_the_session_reads():

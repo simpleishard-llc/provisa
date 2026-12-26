@@ -410,3 +410,166 @@ async def test_a_view_over_old_stored_rows_is_built_again_once_they_are_replaced
     await _run_started(recorded)
     assert (await recorded.refresh("views.top")).status == MVStatus.FRESH
     assert recorded.rows("views.top") == [(2, "WEST")]
+
+
+# --- another refresh of it holds the view's claim -------------------------------------------------
+
+
+async def _claimed_elsewhere(model, mv: MVDefinition, *, seconds: int) -> None:
+    """``mv``'s claim, held by another process for ``seconds`` more."""
+    from provisa.mv.coordination import claim_refresh, stored_version
+
+    held = await stored_version(model, mv.id)
+    assert await claim_refresh(
+        model,
+        mv.id,
+        "another-process",
+        None,
+        lease_seconds=seconds,
+        definition_version=mv.definition.version,
+        replaces=held,
+    )
+
+
+async def _redefined_after_a_restart(recorded, model, monkeypatch, *, seconds: int) -> None:
+    """``views.t`` built, redefined, and its rebuild claimed by a process that is no more: this
+    one has just started."""
+    await recorded.save("views.t", TRANSFORM)
+    await _build_model(recorded)
+    await _built(recorded, "views.t")
+    await recorded.save("views.t", f"{TRANSFORM} WHERE id = 2")
+    _restarted(recorded, monkeypatch)
+    await recorded.build()
+    await _claimed_elsewhere(model, recorded.mv("views.t"), seconds=seconds)
+    assert await _build_model(recorded) == ["view-views.t"]
+
+
+def _claims_won(monkeypatch) -> list[float]:
+    """When this process won each claim it wins from here on."""
+    import time
+
+    import provisa.mv.coordination as coordination
+
+    won: list[float] = []
+    real = coordination.claim_refresh
+
+    async def claim(*args: Any, **kwargs: Any) -> bool:
+        mine = await real(*args, **kwargs)
+        if mine:
+            won.append(time.time())
+        return mine
+
+    monkeypatch.setattr(coordination, "claim_refresh", claim)
+    return won
+
+
+async def test_a_rebuild_waits_for_a_crashed_process_claim_to_run_out(
+    recorded, model, monkeypatch
+) -> None:
+    """A process killed outright releases nothing: its lease is live when the next one starts."""
+    await _redefined_after_a_restart(recorded, model, monkeypatch, seconds=2)
+    async with model.acquire() as conn:
+        lease = (await conn.execute_core(select(mv_build_state.c.lease_until))).scalar_one()
+    won = _claims_won(monkeypatch)
+    await _run_started(recorded)
+    mv = recorded.mv("views.t")
+    assert mv.last_error is None
+    assert mv.holds_its_own and mv.status == MVStatus.FRESH
+    assert recorded.rows("views.t") == [(2, "WEST")]
+    assert len(won) == 1 and won[0] >= lease.timestamp()
+
+
+async def test_a_rebuild_takes_the_build_the_claim_holder_finishes(
+    recorded, model, monkeypatch
+) -> None:
+    """The holder is alive and commits the definition of now: its rows are the view's, and it is
+    not built twice."""
+    import asyncio
+
+    from provisa.mv.coordination import commit_refresh
+
+    await _redefined_after_a_restart(recorded, model, monkeypatch, seconds=60)
+    mv = recorded.mv("views.t")
+    won = _claims_won(monkeypatch)
+
+    async def finishes() -> None:
+        await asyncio.sleep(0.5)
+        assert not mv.holds_its_own
+        assert await commit_refresh(
+            model,
+            mv.id,
+            "another-process",
+            row_count=1,
+            input_version=None,
+            definition_version=mv.definition.version,
+            snapshot_id=None,
+        )
+
+    await asyncio.wait_for(asyncio.gather(_run_started(recorded), finishes()), 30)
+    assert mv.last_error is None
+    assert mv.holds_its_own and mv.status == MVStatus.FRESH and mv.row_count == 1
+    assert won == []
+
+
+async def test_a_rebuild_follows_a_claim_holder_that_fails(recorded, model, monkeypatch) -> None:
+    import asyncio
+
+    from provisa.mv.coordination import release_refresh
+
+    await _redefined_after_a_restart(recorded, model, monkeypatch, seconds=60)
+    mv = recorded.mv("views.t")
+
+    async def fails() -> None:
+        await asyncio.sleep(0.5)
+        written = mv.definition.version
+        assert await release_refresh(model, mv.id, "another-process", "boom", written=written)
+
+    await asyncio.wait_for(asyncio.gather(_run_started(recorded), fails()), 30)
+    assert mv.last_error is None and mv.holds_its_own
+    assert recorded.rows("views.t") == [(2, "WEST")]
+
+
+async def test_a_rebuild_that_outlives_its_claim_records_its_error(
+    recorded, model, monkeypatch
+) -> None:
+    """Its result is discarded; built again it would outlive the next claim too."""
+    import provisa.mv.coordination as coordination
+
+    await recorded.save("views.t", TRANSFORM)
+    await _build_model(recorded)
+    real = coordination.claim_refresh
+    won = _claims_won(monkeypatch)
+    counted = coordination.claim_refresh
+
+    async def ran_out(*args: Any, **kwargs: Any) -> bool:
+        return await counted(*args, **{**kwargs, "lease_seconds": -1})
+
+    monkeypatch.setattr(coordination, "claim_refresh", ran_out)
+    from provisa.mv.view_rebuild import rebuild
+
+    mv = recorded.mv("views.t")
+    await rebuild(recorded.state, mv.id)
+    assert mv.status == MVStatus.STALE
+    assert mv.last_error is not None and "claim" in mv.last_error
+    assert len(won) == 1
+
+    monkeypatch.setattr(coordination, "claim_refresh", real)
+    await _built(recorded, "views.t")
+
+
+async def test_a_rebuild_whose_claim_is_never_won_records_its_error(recorded, monkeypatch) -> None:
+    """No refresh holds it, and the record names no build of the view as it is defined now."""
+    import provisa.mv.coordination as coordination
+    from provisa.mv.view_rebuild import rebuild
+
+    await recorded.save("views.t", TRANSFORM)
+    await _build_model(recorded)
+
+    async def refused(*_args: Any, **_kwargs: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(coordination, "claim_refresh", refused)
+    mv = recorded.mv("views.t")
+    await rebuild(recorded.state, mv.id)
+    assert mv.status == MVStatus.STALE
+    assert mv.last_error is not None and "claim" in mv.last_error

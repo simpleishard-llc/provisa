@@ -236,7 +236,8 @@ async def rebuild(state: Any, mv_id: str) -> None:
             if running is None:
                 mine = _RUNNING[key] = concurrent.futures.Future()
                 break
-        await asyncio.wrap_future(running)
+        # Shielded: cancelling a wrapped future cancels the one it wraps, the running rebuild's own.
+        await asyncio.shield(asyncio.wrap_future(running))
         mv = state.mv_registry.get(mv_id)
         if mv is None or mv.holds_its_own:
             return
@@ -248,19 +249,37 @@ async def rebuild(state: Any, mv_id: str) -> None:
         mine.set_result(None)
 
 
+#: The failure of a build whose result was discarded: its lease ran out before it ended.
+_CLAIM_LOST = "its build outlived its claim on the view, so its result was discarded"
+#: The failure of a rebuild that could not claim the view though no other refresh held it.
+_CLAIM_NOT_WON = "its build could not claim the view, though no other refresh of it holds the claim"
+
+
 async def _build_until_current(state: Any, mv_id: str) -> None:
+    """Build the view ``mv_id`` until its rows are its own, or its build failed, which is recorded
+    on it, or it was built over a view still being rebuilt. A refresh of it that holds the fleet's
+    claim (REQ-879: another worker's, or that of a process that crashed, until its lease runs out)
+    is waited for: its rows are taken when they are the view's own, else the view is built."""
+    from provisa.mv.coordination import (  # noqa: PLC0415
+        INSTANCE_WRITER,
+        claim_holder,
+        wait_for_claim,
+    )
+    from provisa.mv.models import MVStatus  # noqa: PLC0415
     from provisa.mv.refresh import refresh_mv  # noqa: PLC0415
     from provisa.mv.view_read import definition_read  # noqa: PLC0415
 
+    ledger = state.tenant_db
+    refused = False  # the claim was not won, though no refresh held it by the time it was asked
     while (mv := state.mv_registry.get(mv_id)) is not None:
-        tried, replaced = mv.definition, mv.built_for_another
-        # REQ-879: the fleet's claim is taken in it; another worker's build is not raced.
+        tried, replaced, refreshed_at = mv.definition, mv.built_for_another, mv.last_refresh_at
+        mv.last_error = None  # answered by the refresh below, whose own outcome is read next
         await refresh_mv(
             state.federation_engine,
             mv,
             state.mv_registry,
             store=state.model_db,
-            ledger=state.tenant_db,
+            ledger=ledger,
         )
         if mv.holds_its_own:
             if replaced:
@@ -269,10 +288,46 @@ async def _build_until_current(state: Any, mv_id: str) -> None:
         now = state.mv_registry.get(mv_id)
         if now is None:
             return
-        # Built over rows another build has replaced since: what it would read now is its own.
-        over_old_rows = now.last_error is None and now.built is not None and now.built != tried
-        if now.definition == tried and not (over_old_rows and definition_read(now, state) == tried):
-            return  # it failed, or another worker has it, or a view it reads is still being rebuilt
+        if now.definition != tried:
+            continue
+        if now.last_error is not None:
+            return
+        if now.last_refresh_at != refreshed_at:
+            # Built, over stored rows of another definition. Where those have been replaced since,
+            # what it would read now is its own.
+            if definition_read(now, state) != tried:
+                return
+            continue
+        # Nothing was built: the claim was not won, or its lease ran out before the build ended.
+        holder = await claim_holder(ledger, mv_id)
+        discarded = now.status == MVStatus.REFRESHING and holder != INSTANCE_WRITER
+        if holder is not None:
+            await wait_for_claim(ledger, mv_id)
+            refused = False
+        if await _take_recorded(state, now):
+            return
+        if discarded:  # built again, it would outlive the next claim too
+            state.mv_registry.mark_refresh_failed(mv_id, _CLAIM_LOST)
+            return
+        if holder is None:
+            if refused:
+                state.mv_registry.mark_refresh_failed(mv_id, _CLAIM_NOT_WON)
+                return
+            refused = True  # its holder may have ended between the claim and the question
+
+
+async def _take_recorded(state: Any, mv: "MVDefinition") -> bool:
+    """Whether the region's record holds a finished build of ``mv`` as it is defined now, which
+    another refresh ran: it is then registered as built."""
+    from provisa.mv.coordination import fresh_builds  # noqa: PLC0415
+
+    build = (await fresh_builds(state.tenant_db, [mv.id])).get(mv.id)
+    if build is None or build["materialized_definition_version"] != mv.definition.version:
+        return False
+    if await _settle_by(state, state.tenant_db, [mv], ours=True):
+        return False  # defined otherwise, or built again, since
+    state.mv_registry.restore(mv.id, build)
+    return True
 
 
 async def rebuild_redefined(state: Any) -> list[str]:

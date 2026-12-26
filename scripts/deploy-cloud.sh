@@ -47,6 +47,9 @@
 #   scripts/deploy-cloud.sh release <tag>  # REQ-2421: the release blue/green on new instances, tested
 #                                          # on their private addresses, the front door switched,
 #                                          # the old pair deleted after the rollback window
+#   scripts/deploy-cloud.sh release-check <ref>  # before a release is published: what 'release' checks
+#                                          # first, for a branch or full sha with no tag yet.
+#                                          # Read-only: wakes, creates and records nothing
 #   scripts/deploy-cloud.sh release-rollback  # within the window: back to the old pair
 #   scripts/deploy-cloud.sh release-finish    # the inactive pair deleted (after the window or a
 #                                             # rollback)
@@ -114,15 +117,15 @@ trap 'report_stop "${BASH_SOURCE[0]}" "$LINENO" "$?" "$BASH_COMMAND"' ERR
 # the shared library, which every arm here uses, the release arms included.
 # shellcheck source=cloud-node-lib.sh
 . "$REPO/scripts/cloud-node-lib.sh"
-trap 'release_awake; close_private_site; end_run' EXIT
 
 TARGET="${1:-}"
-# The tag a release deploys (release <tag>).
+# The tag a release deploys (release <tag>), or the branch or commit release-check checks.
 RELEASE_TAG="${2:-}"
 case "$TARGET" in
   ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|commerce|release-rollback|release-finish) ;;
   release) [ -n "$RELEASE_TAG" ] || { echo "usage: $(basename "$0") release <tag, e.g. v0.1.0-alpha.519>" >&2; exit 2; } ;;
-  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|commerce|release <tag>|release-rollback|release-finish}" >&2; exit 2 ;;
+  release-check) [ -n "$RELEASE_TAG" ] || { echo "usage: $(basename "$0") release-check <branch or full sha>" >&2; exit 2; } ;;
+  *) echo "usage: $(basename "$0") {ui|api|cfg|all|reset|patch|sandbox|sandbox-reset|verify-demos|commerce|release <tag>|release-check <ref>|release-rollback|release-finish}" >&2; exit 2 ;;
 esac
 
 # Runs one local build command in the machine-wide slot (heavy.sh), which every local build, test and
@@ -1406,6 +1409,22 @@ sandbox_tier_digest() {
     | tr -d '\r' | cut -d' ' -f1
 }
 
+# The SQL file $1, which drops sandbox schemas, run in every database of the regions tier's stores on
+# $NODE, the databases each store itself lists.
+region_stores_sql() {
+  local b64 running store databases database
+  b64="$(base64 < "$1" | tr -d '\n')"
+  running="$(ssh_node "sudo docker ps --format '{{.Names}}'" | tr -d '\r')" || return 1
+  for store in $(grep -E 'region-pg-(eu|us)' <<<"$running"); do
+    databases="$(ssh_node "sudo docker exec $store psql -U provisa -d provisa -tAc 'SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname'" | tr -d '\r')" || return 1
+    [ -n "$databases" ] || { echo "sandbox VM: $store lists no database" >&2; return 1; }
+    for database in $databases; do
+      ssh_node "set -e; echo $b64 | base64 -d | sudo docker exec -i $store psql -U provisa -d $database -v ON_ERROR_STOP=1 -q -f -" || return 1
+      echo "   $store/$database: sandbox schemas dropped"
+    done
+  done
+}
+
 # The sandbox tier back to no orgs of its own but its demo templates still good: every sandbox
 # (ids sbx*, REQ-2006) and every other template out of the control plane, their schemas out of it
 # and out of the regions tier's two stores, and their folders off the VM. There are no migrations
@@ -1471,17 +1490,7 @@ SELECT format('DROP SCHEMA IF EXISTS %I CASCADE', nspname)
    AND NOT EXISTS (SELECT 1 FROM unnest($keep) k
                     WHERE nspname = 'org_' || k OR nspname LIKE 'org\_' || k || '\_%') \gexec
 SQL
-  local b64 store
-  b64="$(base64 < "$STAGE/reset_sandbox_store.sql" | tr -d '\n')"
-  local databases database
-  for store in $(ssh_node "sudo docker ps --format '{{.Names}}'" | tr -d '\r' | grep -E 'region-pg-(eu|us)'); do
-    databases="$(ssh_node "sudo docker exec $store psql -U provisa -d provisa -tAc 'SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname'" | tr -d '\r')"
-    [ -n "$databases" ] || { echo "sandbox VM: $store lists no database" >&2; exit 1; }
-    for database in $databases; do
-      ssh_node "set -e; echo $b64 | base64 -d | sudo docker exec -i $store psql -U provisa -d $database -v ON_ERROR_STOP=1 -q -f -"
-      echo "   $store/$database: sandbox schemas dropped"
-    done
-  done
+  region_stores_sql "$STAGE/reset_sandbox_store.sql"
   # Their folders (provisa.core.org_files: <data dir>/orgs/<org>; first-launch.sh mounts the
   # tiers' data dirs from these), but a kept template's. Only orgs/sbx*: demo-bundles/ beside it is
   # the demo stores unit's. Expanded as root: the login user cannot list /root, where its own shell
@@ -1515,8 +1524,7 @@ verify_sandbox_demos() {
 # (sandbox.unknown_org), and walked main's tours against 519's demos. Prints the demo/named directory.
 release_demos() {
   local out="$STAGE/release-demos"
-  git -C "$REPO" fetch -q origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" \
-    || { echo "release demos: cannot fetch tag $RELEASE_TAG" >&2; exit 1; }
+  fetch_release_tag "$RELEASE_TAG" || exit 1
   rm -rf "$out" && mkdir -p "$out"
   git -C "$REPO" archive "$RELEASE_TAG" demo/named | tar -x -C "$out" \
     || { echo "release demos: cannot read demo/named at $RELEASE_TAG" >&2; exit 1; }
@@ -2064,6 +2072,9 @@ end_run() {
   fi
   echo "resume: $TARGET stopped${RUN_STEP:+ in step $RUN_STEP}; what it completed is recorded in $RUN_DIR. Run scripts/deploy-cloud.sh $TARGET again on this tree to go on from there." >&2
 }
+# Set here, once end_run exists: set at the top, a refused command line (exit 2) ended in this trap's
+# "end_run: command not found", exit 127. Nothing before this line holds or opens anything.
+trap 'release_awake; close_private_site; end_run' EXIT
 
 # The sandbox arm builds nothing: it deploys this tree's package, configs and dependency set as a
 # code arm built them (kept in BUILD_DIR), so the sandbox tier can be brought to the release alone.
@@ -2100,17 +2111,20 @@ GITHUB_REPO="${GITHUB_REPO:-simpleishard-llc/provisa}"
 # Where the deployment is applied from: its terraform.tfvars, state and initialised providers, in
 # the primary checkout.
 CLOUD_TF_DIR="${CLOUD_TF_DIR:-$(git -C "$REPO" worktree list --porcelain | sed -n '1s/^worktree //p')/terraform/gcp-saas}"
+# The release arms apply the released tag's own module (release_module) with these; the directory's
+# own .tf files, whatever the primary checkout has checked out, are not applied.
 # var.coordinator_slots and var.active_slot, which only this script writes.
 SLOTS_FILE="$CLOUD_TF_DIR/blue-green.auto.tfvars.json"
 ROLLBACK_WINDOW_SECONDS="${ROLLBACK_WINDOW_SECONDS:-7200}"
 RELEASE_DIR="$STATE_ROOT/release"
 RELEASE_STATE="$RELEASE_DIR/state"
 # What the state records, in its order: the tag and its slot, the slot it replaces, the test copies,
-# whether the deployment has a sandbox VM, the phase and when the front door switched.
-RELEASE_KEYS="TAG SLOT OLD_SLOT CTL_COPY OBJ_COPY HAS_SANDBOX PHASE CUTOVER_AT"
+# whether the deployment has a sandbox VM, the phase, when the front door switched and the control
+# DB the demo tier was last reset on (release_reset_demo_tier: copy, then live).
+RELEASE_KEYS="TAG SLOT OLD_SLOT CTL_COPY OBJ_COPY HAS_SANDBOX PHASE CUTOVER_AT TIER_RESET"
 # The phases, in order. rolled-back ends a release as finished does, once release-finish has run.
 RELEASE_PHASES="created configured verified closed switched live recorded finished"
-TAG="" SLOT="" OLD_SLOT="" CTL_COPY="" OBJ_COPY="" HAS_SANDBOX="" PHASE="" CUTOVER_AT=""
+TAG="" SLOT="" OLD_SLOT="" CTL_COPY="" OBJ_COPY="" HAS_SANDBOX="" PHASE="" CUTOVER_AT="" TIER_RESET=""
 
 # The local clock time of epoch second $1.
 clock_time() {
@@ -2224,14 +2238,66 @@ slot_address() {
     --project "$PROJECT" --format='value(address)'
 }
 
-# Each variable the module in CLOUD_TF_DIR requires (a variable block with no default) that nothing
+# The fetched tag $1 is on this machine: a release's module and its demos are read from it. A full
+# sha is release-check's commit, which has no tag yet.
+fetch_release_tag() {
+  local ref="refs/tags/$1:refs/tags/$1"
+  [[ ! "$1" =~ ^[0-9a-f]{40}$ ]] || ref="$1"
+  git -C "$REPO" fetch -q origin "$ref" \
+    || { echo "release: cannot fetch tag $1" >&2; return 1; }
+}
+
+# The deployment's var files in CLOUD_TF_DIR, as terraform loads them by itself, linked into the
+# tag's module. Before every apply: slots_json replaces SLOTS_FILE, and a first release makes it.
+link_deployment_vars() {
+  local f
+  for f in "$CLOUD_TF_DIR"/terraform.tfvars "$CLOUD_TF_DIR"/terraform.tfvars.json \
+    "$CLOUD_TF_DIR"/*.auto.tfvars "$CLOUD_TF_DIR"/*.auto.tfvars.json; do
+    [ ! -f "$f" ] || ln -sf "$f" "$1/" || return 1
+  done
+}
+
+# TF_MODULE_DIR: tag $1's (or release-check's commit's) own terraform/gcp-saas, extracted in $STAGE with the files it reads
+# outside itself (sandbox.tf, the front door's link into the splash), on the deployment's state and var files. The state stays the one file
+# in CLOUD_TF_DIR, locked and written there (a local backend naming its path), never a copy; the
+# providers are the ones initialised there. Each failure is named and returns 1 (callers test it, so
+# set -e does not reach in here), and leaves TF_MODULE_DIR empty.
+release_module() {
+  local tag="$1" ref="refs/tags/$1" src="$STAGE/tag-module" tf="$STAGE/tag-module/terraform/gcp-saas"
+  [[ ! "$tag" =~ ^[0-9a-f]{40}$ ]] || ref="$tag"
+  TF_MODULE_DIR=""
+  # The backend's path and the links are read from the module's own directory.
+  [[ "$CLOUD_TF_DIR" = /* ]] || { echo "release: CLOUD_TF_DIR is not an absolute path: $CLOUD_TF_DIR" >&2; return 1; }
+  { rm -rf "$src" && mkdir -p "$src"; } || { echo "release: cannot make $src" >&2; return 1; }
+  git -C "$REPO" archive "$ref" terraform/gcp-saas scripts/demo_stores.py packaging/linux/demo-stores provisa-ui/splash/binary-streams.js \
+    | tar -x -C "$src" \
+    || { echo "release: cannot read terraform/gcp-saas at $tag" >&2; return 1; }
+  printf 'terraform {\n  backend "local" {\n    path = "%s/terraform.tfstate"\n  }\n}\n' "$CLOUD_TF_DIR" \
+    > "$tf/backend_override.tf" || { echo "release: cannot write $tf/backend_override.tf" >&2; return 1; }
+  link_deployment_vars "$tf" || { echo "release: cannot link the var files of $CLOUD_TF_DIR into $tf" >&2; return 1; }
+  (cd "$tf" && terraform init -input=false -no-color -reconfigure -plugin-dir="$CLOUD_TF_DIR/.terraform/providers") \
+    > "$STAGE/tf-init.log" 2>&1 \
+    || { echo "release: terraform init of $tag's module failed:" >&2; tail -n 30 "$STAGE/tf-init.log" >&2; return 1; }
+  TF_MODULE_DIR="$tf"
+}
+
+# tf_apply of the tag's module. A release arm that has not prepared it is refused: tf_apply alone
+# would apply whatever module the primary checkout has checked out.
+release_apply() {
+  [ -n "$TF_MODULE_DIR" ] || { echo "release: the released tag's terraform module is not prepared; nothing applied" >&2; exit 1; }
+  link_deployment_vars "$TF_MODULE_DIR" || { echo "release: cannot link the var files of $CLOUD_TF_DIR" >&2; exit 1; }
+  tf_apply "$@"
+}
+
+# Each variable the tag's module (TF_MODULE_DIR) requires (a variable block with no default) that nothing
 # sets, one per line: neither the var files terraform loads there by itself (terraform.tfvars,
-# terraform.tfvars.json, *.auto.tfvars, *.auto.tfvars.json) nor a TF_VAR_<name> in the environment.
-# The plan runs in CLOUD_TF_DIR with no -var-file, so these are every source it reads (the 519
+# terraform.tfvars.json, *.auto.tfvars, *.auto.tfvars.json: the deployment's, linked) nor a
+# TF_VAR_<name> in the environment.
+# The plan runs there with no -var-file, so these are every source it reads (the 519
 # release's plan stopped on tls_domain, acme_email and askamerica_api_key, 2026-12-19, after its
 # test copies were made).
 tf_unset_variables() {
-  python3 - "$CLOUD_TF_DIR" <<'PY'
+  python3 - "$TF_MODULE_DIR" <<'PY'
 import glob, json, os, re, sys
 
 tf_dir = sys.argv[1]
@@ -2291,24 +2357,48 @@ print(value)
 PY
 }
 
-# The deployment's terraform, as the release's applies run it in CLOUD_TF_DIR: its state with
-# initialised providers, its terraform.tfvars, and a value for every variable the module requires,
+# A value for every variable the tag's module requires, each missing one named. Also before a rollback
+# and a finish, which may run in another shell than the release did: TF_VAR_encryption_key unset, the
+# plan would fail only once the disks and the front door had moved, or the slot had left SLOTS_FILE.
+release_variables_set() {
+  local ok=0 name unset
+  unset="$(tf_unset_variables)" \
+    || { echo "release: cannot read the variables of the module in $TF_MODULE_DIR" >&2; return 1; }
+  for name in $unset; do
+    echo "release: terraform variable $name has no value: set it in $CLOUD_TF_DIR/terraform.tfvars (or TF_VAR_$name)" >&2
+    ok=1
+  done
+  # A tls_domain with no value is named above.
+  if ! grep -qx tls_domain <<<"$unset"; then
+    base="$(org_base_domain)" || exit 1
+    domain="$(tf_variable_value tls_domain)" \
+      || { echo "release: cannot read terraform variable tls_domain in $CLOUD_TF_DIR" >&2; return 1; }
+    [ "$domain" = "$base" ] || {
+      echo "release: terraform variable tls_domain is '$domain', not '$base', the org base domain of $SITE: the slot would carry VITE_ORG_BASE_DOMAIN=$domain and PROVISA_PUBLIC_URL=https://cloud.$domain" >&2
+      ok=1
+    }
+  fi
+  return "$ok"
+}
+
+# The deployment's terraform, as the release's applies run it: its state with initialised
+# providers and its terraform.tfvars in CLOUD_TF_DIR, the tag's own module on them (release_module),
+# complete (terraform validate, before any test copy is made), and a value for every variable it requires,
 # tls_domain the org base domain of $SITE: the new slot's startup derives VITE_ORG_BASE_DOMAIN and
 # PROVISA_PUBLIC_URL (https://cloud.<tls_domain>) from it (main.tf base_startup), and the 519 slot,
 # created with tls_domain=cloud.provisa.dev, carried cloud.provisa.dev and
 # https://cloud.cloud.provisa.dev (2026-12-19).
 release_terraform_ready() {
-  local ok=0 unset name base domain
+  local ok=0 unset base domain
   [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] && [ -d "$CLOUD_TF_DIR/.terraform/providers" ] \
     || { echo "release: no terraform state with initialised providers in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; ok=1; }
   [ -f "$CLOUD_TF_DIR/terraform.tfvars" ] \
     || { echo "release: no terraform.tfvars in $CLOUD_TF_DIR (CLOUD_TF_DIR): the deployment's variables" >&2; ok=1; }
-  unset="$(tf_unset_variables)" \
-    || { echo "release: cannot read the variables of the module in $CLOUD_TF_DIR" >&2; return 1; }
-  for name in $unset; do
-    echo "release: terraform variable $name has no value: set it in $CLOUD_TF_DIR/terraform.tfvars (or TF_VAR_$name)" >&2
-    ok=1
-  done
+  { fetch_release_tag "$RELEASE_TAG" && release_module "$RELEASE_TAG"; } || return 1
+  (cd "$TF_MODULE_DIR" && terraform validate -no-color) > "$STAGE/tf-validate.log" 2>&1 \
+    || { echo "release: $RELEASE_TAG's terraform module is not valid:" >&2; grep -A12 '^Error' "$STAGE/tf-validate.log" >&2; ok=1; }
+  release_variables_set || ok=1
+  unset="$(tf_unset_variables)" || return 1
   # A tls_domain with no value is named above.
   if ! grep -qx tls_domain <<<"$unset"; then
     base="$(org_base_domain)" || exit 1
@@ -2332,7 +2422,9 @@ release_terraform_ready() {
 # control DB inside it: the new coordinator's startup script refuses that layout.
 release_disks_ready() {
   local coordinator="$1" ok=0 state pair disk resource user
-  state="$(cd "$CLOUD_TF_DIR" && terraform state list)" \
+  # The deployment's state, read through the release's own module as its applies do.
+  [ -n "$TF_MODULE_DIR" ] || { echo "release: the disks were not checked: the release's terraform module is not prepared" >&2; return 1; }
+  state="$(cd "$TF_MODULE_DIR" && terraform state list)" \
     || { echo "release: cannot list terraform's state in $CLOUD_TF_DIR" >&2; return 1; }
   for pair in "$CONTROL_DB_DISK google_compute_disk.control_db" "$OBJECT_STORE_DISK google_compute_disk.coordinator_data"; do
     disk="${pair% *}" resource="${pair#* }"
@@ -2354,20 +2446,14 @@ release_disks_ready() {
   return "$ok"
 }
 
-# Every check before anything is created, all of them, then the refusal: the tag is a published
-# release; its engine, Zaychik and demo images are on the registry; the deployment's terraform is
-# where the apply runs, with a value for every variable; the front door is there; no other release
-# is in flight; the tag's slot is not the active one; and, for a release that has not made its test
-# copies yet, both data disks are there to copy, on the active coordinator.
-release_preflight() {
-  local failed="" image active slot
-  slot="$(release_slot "$RELEASE_TAG")" || exit 2
-  echo "== release preflight: $RELEASE_TAG (slot $slot)"
-  gh release view "$RELEASE_TAG" --repo "$GITHUB_REPO" --json tagName >/dev/null \
-    || { echo "release: $RELEASE_TAG is not a release of $GITHUB_REPO" >&2; failed="$failed release"; }
-  for image in $(engine_images "$RELEASE_TAG") "$DEMO_IMAGE_REPO:$RELEASE_TAG"; do
-    registry_has "$image" || failed="$failed image"
-  done
+# What the release arm and release-check both require of the deployment, for the release whose slot is
+# $1 (empty for a commit with no tag, which has none): its terraform is where the apply runs, with a
+# value for every variable of the release's own module; the front door is there; no other release is
+# in flight; the slot is not the active one; and, for a release that has not made its test copies
+# yet, both data disks are there to copy, on the active coordinator. Each failure is named and added
+# to the caller's $failed. Read-only.
+release_deployment_ready() {
+  local slot="$1" active
   release_terraform_ready || failed="$failed terraform"
   gce_exists instances "$FRONT_DOOR" --zone "$ZONE" \
     || { echo "release: no front door $FRONT_DOOR" >&2; failed="$failed front-door"; }
@@ -2386,10 +2472,89 @@ release_preflight() {
   if [ "$TAG" != "$RELEASE_TAG" ] || [ "$PHASE" = finished ] || [ -z "$CTL_COPY" ]; then
     release_disks_ready "$(slot_coordinator "$active")" || failed="$failed disks"
   fi
+}
+
+# Every check before anything is created, all of them, then the refusal: the tag is a published
+# release; its engine, Zaychik and demo images are on the registry; and the deployment is ready for
+# it (release_deployment_ready). release-check makes the same checks before there is a tag.
+release_preflight() {
+  local failed="" image slot
+  slot="$(release_slot "$RELEASE_TAG")" || exit 2
+  echo "== release preflight: $RELEASE_TAG (slot $slot)"
+  gh release view "$RELEASE_TAG" --repo "$GITHUB_REPO" --json tagName >/dev/null \
+    || { echo "release: $RELEASE_TAG is not a release of $GITHUB_REPO" >&2; failed="$failed release"; }
+  for image in $(engine_images "$RELEASE_TAG") "$DEMO_IMAGE_REPO:$RELEASE_TAG"; do
+    registry_has "$image" || failed="$failed image"
+  done
+  release_deployment_ready "$slot"
   if [ -n "$failed" ]; then
     echo "release preflight: refused before anything was created; failed:$failed (each named above)" >&2
     exit 1
   fi
+}
+
+# The jobs of a dry run of the release build (build-dmg.yml, publish off) that build the images a
+# release pushes: the demo image, every demo opened in it, and the Zaychik image. Its engine image is
+# built only by a publishing run.
+DRY_RUN_IMAGE_JOBS="Prebuilt inputs / Demo image (amd64)
+Attach and publish / Publish Arrow Flight SQL proxy image"
+
+# The image checks of a commit that is not published: nothing of it is on the registry, so the green
+# dry runs of the release build on that very commit answer for its images.
+dry_run_images() {
+  local sha="$1" runs id jobs="" job ok=0
+  echo "   engine image: not checked; no dry run builds it, the publishing run does"
+  runs="$(gh run list --repo "$GITHUB_REPO" --workflow build-dmg.yml --commit "$sha" --status success \
+    --limit 100 --json databaseId --jq '.[].databaseId')" \
+    || { echo "release-check: cannot list the dry runs of $sha" >&2; return 1; }
+  [ -n "$runs" ] || { echo "release-check: no green dry run of build-dmg.yml on $sha: nothing shows its images build" >&2; return 1; }
+  for id in $runs; do
+    jobs="$jobs$(gh run view "$id" --repo "$GITHUB_REPO" --json jobs --jq '.jobs[] | select(.conclusion == "success") | .name')
+" || { echo "release-check: cannot read dry run $id" >&2; return 1; }
+  done
+  while IFS= read -r job; do
+    if grep -qxF "$job" <<<"$jobs"; then
+      echo "   $job: built by the dry run of $sha"
+    else
+      echo "release-check: no green dry run of $sha built \"$job\"" >&2
+      ok=1
+    fi
+  done <<<"$DRY_RUN_IMAGE_JOBS"
+  return "$ok"
+}
+
+# The commit release-check's argument names: a full sha as it is, a branch as origin has it now
+# (never a local branch of that name).
+release_check_commit() {
+  local answer
+  if [[ "$1" =~ ^[0-9a-f]{40}$ ]]; then echo "$1"; return 0; fi
+  answer="$(git -C "$REPO" ls-remote --heads origin "refs/heads/$1")" \
+    || { echo "release-check: cannot read origin's branches" >&2; return 1; }
+  [ -n "$answer" ] || { echo "release-check: origin has no branch $1 (give a branch or a full sha)" >&2; return 1; }
+  printf '%s\n' "${answer%%[[:space:]]*}"
+}
+
+# release-check <ref>: whether a deploy of this commit would be refused, before it is tagged and
+# published (520 was published, then refused by its own deploy's first check, 2026-12-23). What
+# needs the published release says so; everything else is the release arm's own checks. The checks
+# are this checkout's: scripts/release_cut_gate.py runs it from a checkout of the commit.
+release_check() {
+  local failed="" ref="$RELEASE_TAG" held
+  RELEASE_TAG="$(release_check_commit "$ref")" || exit 1
+  echo "== release check: $ref at $RELEASE_TAG (read-only)"
+  echo "   published release: not checked; the cut makes it"
+  dry_run_images "$RELEASE_TAG" || failed="$failed image"
+  release_deployment_ready ""
+  if held="$(held_key_fingerprint)"; then
+    echo "   encryption key: the secret holds the key with fingerprint $held; not compared with the one the control plane records, which only an awake coordinator answers (the release compares them before it creates anything)"
+  else
+    failed="$failed encryption-key"
+  fi
+  if [ -n "$failed" ]; then
+    echo "release check: $RELEASE_TAG would be refused; failed:$failed (each named above)" >&2
+    exit 1
+  fi
+  echo "== release check: $RELEASE_TAG passed"
 }
 
 # REQ-918 (amended 2026-12-20, ONE DEPLOYMENT KEY OUTSIDE THE VMS): every VM of a slot is given
@@ -2437,14 +2602,19 @@ SQL
   esac
 }
 
+# The fingerprint of the key the secret holds.
+held_key_fingerprint() {
+  gcloud secrets versions access latest --secret="$ENCRYPTION_KEY_SECRET" --project="$PROJECT" | key_fingerprint \
+    || { echo "release: Secret Manager secret $ENCRYPTION_KEY_SECRET holds no 32-byte base64 key: set it to the deployment's key before the slot is created (docs/ops/release-deploy.md, \"The deployment's encryption key\")" >&2; return 1; }
+}
+
 # The secret's key checked against the fingerprint the control plane of $1, the active
 # coordinator, records. Nothing recorded: no secret has been stored, and the slot's first stored
 # secret records the key it is given.
 release_key_matches() {
   local coordinator="$1" held recorded
   echo "== release: the deployment's encryption key"
-  held="$(gcloud secrets versions access latest --secret="$ENCRYPTION_KEY_SECRET" --project="$PROJECT" | key_fingerprint)" \
-    || { echo "release: Secret Manager secret $ENCRYPTION_KEY_SECRET holds no 32-byte base64 key: set it to the deployment's key before the slot is created (docs/ops/release-deploy.md, \"The deployment's encryption key\")" >&2; exit 1; }
+  held="$(held_key_fingerprint)" || exit 1
   recorded="$(recorded_key_fingerprint "$coordinator")" || { echo "release: nothing was created" >&2; exit 1; }
   if [ "$recorded" = none ]; then
     echo "   encryption key: fingerprint $held; the control plane on $coordinator records none yet"
@@ -2496,7 +2666,7 @@ release_begin() {
   old="$(slots_json active)"
   SANDBOX_NODE="$(slot_sandbox "$old")" NODE="$(slot_coordinator "$old")" sandbox_on_own_vm && has=1
   release_set TAG "$RELEASE_TAG" SLOT "$(release_slot "$RELEASE_TAG")" OLD_SLOT "$old" CTL_COPY "" OBJ_COPY "" \
-    HAS_SANDBOX "$has" PHASE "" CUTOVER_AT ""
+    HAS_SANDBOX "$has" PHASE "" CUTOVER_AT "" TIER_RESET ""
   echo "== release: $TAG, slot $SLOT, replacing slot $OLD_SLOT"
 }
 
@@ -2513,7 +2683,7 @@ release_create() {
   slots_json add "$SLOT" "$TAG" "$CTL_COPY" "$OBJ_COPY"
   echo "== release: creating slot $SLOT"
   # shellcheck disable=SC2086  # SLOT_RESOURCES is a list of addresses, one argument each
-  tf_apply "$(slot_actions "$SLOT" create)" $SLOT_RESOURCES
+  release_apply "$(slot_actions "$SLOT" create)" $SLOT_RESOURCES
   release_set PHASE created
 }
 
@@ -2598,6 +2768,48 @@ release_site_env() {
   done
 }
 
+# What the demo tier wrote into the control DB from another sandbox VM, removed so that the new
+# slot's tier writes its own at its start: the regions tier's own two orgs (first-launch.sh ORG_ID),
+# whose region stores a release before 521 saved with that VM's generated password (retail, 519:
+# sandbox.failed_to_start), and every demo template, whose replacement drops it from those stores
+# and is refused by the same password (region_purge); the tier imports each again from its image.
+# People's and visitors' sandboxes are left, unlike sandbox-reset, which removes every sbx* org: a
+# rollback goes back to the same control DB.
+# $1 is the control DB the new pair is on: `copy`, the test copy, before the first walk; `live`, the
+# disk itself, once the cutover has moved it, before the second (the copy's reset went with the
+# copy). Each once a release (TIER_RESET), so a rerun keeps what the tier has built since. Every step
+# runs on $SANDBOX_NODE, the new slot's; the old pair, stopped by the second, is never reached.
+DEMO_TIER_ORGS="id LIKE 'sbxtpl%' OR id IN ('sbxrtier', 'sbxrtierwh')"
+DEMO_TIER_SCHEMAS="nspname LIKE 'org\_sbxtpl%' OR nspname ~ '^org_sbxrtier(wh)?(_|\$)'"
+release_reset_demo_tier() {
+  [ "$TIER_RESET" != "$1" ] || return 0
+  local containers failed=""
+  echo "== demo tier on $SANDBOX_NODE: its templates and the regions tier's orgs reset ($1 control DB)"
+  # The stack's start, if the VM's boot is still at it, waited for: it would start what this stops.
+  NODE="$SANDBOX_NODE" ssh_node "sudo systemctl start provisa" \
+    || { echo "demo tier: provisa.service did not start on $SANDBOX_NODE" >&2; exit 1; }
+  containers="$(NODE="$SANDBOX_NODE" sandbox_containers)" \
+    || { echo "demo tier: no sandbox tier container on $SANDBOX_NODE" >&2; exit 1; }
+  NODE="$SANDBOX_NODE" ssh_node "sudo docker stop $containers >/dev/null"
+  drop_demo_tier || failed=1
+  # Started again whatever became of the reset.
+  NODE="$SANDBOX_NODE" ssh_node "sudo docker start $containers >/dev/null"
+  [ -z "$failed" ] || { echo "demo tier: the reset on $SANDBOX_NODE failed" >&2; exit 1; }
+  release_set TIER_RESET "$1"
+}
+
+# release_reset_demo_tier's removal, the tier stopped: the schemas (one a statement, each its own
+# transaction, as reset_sandbox_state) and rows in the control DB, the schemas in the region stores,
+# and the folders. Returns 1 at the first that fails.
+drop_demo_tier() {
+  local drops="SELECT format('DROP SCHEMA IF EXISTS %I CASCADE', nspname) FROM pg_namespace WHERE $DEMO_TIER_SCHEMAS \\gexec"
+  printf '%s\n' "$drops" "DELETE FROM public.orgs WHERE $DEMO_TIER_ORGS;" > "$STAGE/reset_demo_tier.sql" || return 1
+  printf '%s\n' "$drops" > "$STAGE/reset_demo_tier_store.sql" || return 1
+  NODE="$SANDBOX_NODE" API_CONTAINER=compose-provisa-sandbox-1 run_sql "$STAGE/reset_demo_tier.sql" reset-demo-tier || return 1
+  NODE="$SANDBOX_NODE" region_stores_sql "$STAGE/reset_demo_tier_store.sql" || return 1
+  NODE="$SANDBOX_NODE" ssh_node "sudo sh -c 'rm -rf /root/.provisa/sandbox-data/orgs/sbxtpl* /root/.provisa/sandbox-regions-data/orgs/sbxtpl* /root/.provisa/sandbox-regions-data/orgs/sbxrtier /root/.provisa/sandbox-regions-warehouse-data/orgs/sbxtpl* /root/.provisa/sandbox-regions-warehouse-data/orgs/sbxrtierwh'"
+}
+
 # The deploy's verify steps, against the new pair's private addresses. The cutover is reached only
 # when every one of them passed.
 release_verify() {
@@ -2612,7 +2824,7 @@ release_verify() {
   verify_engine
   verify_org_base
   verify_commerce
-  [ -z "$HAS_SANDBOX" ] || verify_sandbox_demos
+  [ -z "$HAS_SANDBOX" ] || { release_reset_demo_tier copy; verify_sandbox_demos; }
   close_private_site
   release_set PHASE verified
 }
@@ -2656,7 +2868,7 @@ release_verify_live() {
   if [ -n "$HAS_SANDBOX" ]; then wake_and_hold "$NODE" "$SANDBOX_NODE"; else wake_and_hold "$NODE"; fi
   verify
   verify_api
-  [ -z "$HAS_SANDBOX" ] || verify_sandbox_demos
+  [ -z "$HAS_SANDBOX" ] || { release_reset_demo_tier live; verify_sandbox_demos; }
   release_set PHASE live
 }
 
@@ -2665,7 +2877,7 @@ release_verify_live() {
 release_record() {
   phase_reached recorded && return 0
   slots_json activate "$SLOT"
-  tf_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
+  release_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
   release_set PHASE recorded
 }
 
@@ -2710,10 +2922,11 @@ release_finish() {
     [ "$user" = "$keep_c" ] \
       || { echo "release-finish: $disk is not on $keep_c, the active coordinator; nothing deleted" >&2; exit 1; }
   done
+  { release_module "$TAG" && release_variables_set; } || { echo "release-finish: nothing deleted" >&2; exit 1; }
   coord="$(slot_coordinator "$doomed")" sandbox="$(slot_sandbox "$doomed")"
   echo "== release-finish: deleting slot $doomed ($coord${HAS_SANDBOX:+, $sandbox})"
   slots_json remove "$doomed"
-  tf_apply "$(slot_actions "$doomed" delete)" \
+  release_apply "$(slot_actions "$doomed" delete)" \
     "google_compute_address.coordinator_internal[\"$doomed\"]" "google_compute_instance.coordinator[\"$doomed\"]" \
     "google_compute_address.sandbox_internal[\"$doomed\"]" "google_compute_instance.sandbox[\"$doomed\"]" \
     "google_compute_instance_iam_member.sandbox_power[\"$doomed\"]"
@@ -2755,6 +2968,8 @@ release_rollback() {
   esac
   old_c="$(slot_coordinator "$OLD_SLOT")" new_c="$(slot_coordinator "$SLOT")"
   old_s="$(slot_sandbox "$OLD_SLOT")" new_s="$(slot_sandbox "$SLOT")"
+  # Before anything moves: a rollback recorded as done is not run again for its last apply.
+  { release_module "$TAG" && release_variables_set; } || { echo "release-rollback: nothing was moved" >&2; exit 1; }
   echo "== release-rollback: $new_c -> $old_c"
   release_awake
   close_private_site
@@ -2773,7 +2988,7 @@ release_rollback() {
   verify
   verify_api
   slots_json activate "$OLD_SLOT"
-  tf_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
+  release_apply '^google_compute_instance\.front_door update$' google_compute_instance.front_door
   echo "== release-rollback: $SITE runs on $old_c again; release-finish deletes $new_c"
 }
 
@@ -2792,6 +3007,12 @@ esac
 if [ "$TARGET" = release ] || [ "$TARGET" = release-rollback ] || [ "$TARGET" = release-finish ]; then
   STAGE="$RELEASE_DIR/stage"
   mkdir -p "$STAGE"
+  release_load
+elif [ "$TARGET" = release-check ]; then
+  # It records nothing: a scratch directory of its own (a release in flight has the one above), gone
+  # on exit. The record of the release in flight is read.
+  STAGE="$(mktemp -d)"
+  trap 'release_awake; rm -rf "$STAGE"' EXIT
   release_load
 elif [ "$TARGET" != verify-demos ]; then
   begin_run
@@ -2855,6 +3076,10 @@ case "$TARGET" in
     release_create; { phase_reached closed || release_wake_slot; }; release_configure; release_site_env; release_verify; release_cutover; release_verify_live; release_record
     release_wait_window
     [ "$PHASE" != recorded ] || release_finish ;;
+  release-check)
+    # Wakes, creates and records nothing: every step is a read.
+    release_check
+    exit 0 ;;
   release-rollback)
     release_rollback ;;
   release-finish)

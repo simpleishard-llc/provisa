@@ -48,7 +48,9 @@ def _label_map() -> SimpleNamespace:
         table_id=7,
         physical_properties={"price": "price", "total": "total", "name": "name"},
     )
-    via = SimpleNamespace(table_name="order_items", number_attributes=frozenset({"amount"}))
+    via = SimpleNamespace(
+        table_name="order_items", number_attributes=frozenset({"amount"}), attribute_types=()
+    )
     return SimpleNamespace(
         nodes={"Order": nm}, relationships={"PLACED": SimpleNamespace(via=via)}, aliases={}
     )
@@ -67,7 +69,7 @@ async def _http_rows(result: QueryResult, plan: _Plan, graph_vars: dict) -> list
     from provisa.api.rest.cypher_router import PlannedRead, _answered_rows
 
     planned = PlannedRead(
-        plan, graph_vars, [], False, _label_map(), None, frozenset({(7, "price")})
+        plan, graph_vars, [], False, _label_map(), None, frozenset({(7, "price")}), column_types={}
     )
     answered = await _answered_rows(result, planned, True, SimpleNamespace())
     assert isinstance(answered, tuple), answered

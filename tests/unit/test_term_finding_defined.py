@@ -116,6 +116,8 @@ def _answer(prompt: str) -> str:
                     "passage": ordinals[m["section"]],
                     "name": m["name"],
                     "category": "business concept",
+                    "everyday": False,
+                    "explained": True,
                     "sense": "",
                     "quote": m["quote"],
                     "explicit": m["explicit"],

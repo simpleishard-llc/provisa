@@ -3,6 +3,37 @@
 All notable changes to Provisa are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## v0.1.0-alpha.521
+
+Released 2026-12-24.
+
+### Changes
+
+#### cloud
+
+- One deployment encryption key outside the VMs
+- Patch arms check the deployment key; fingerprint read is positive
+- The deployment key's secret and its one reader
+- A release slot carries the site's org base domain and public address
+
+#### demos
+
+- No rule-change build of an entity view as a sandbox opens
+- Region stores stored as written; a release walks its tag's demos
+
+#### deploy
+
+- Ui and commerce arms check the deployment key before recreating
+- startup_stopped_at_stack matches the journal locally, not with grep -q on the node
+- A release wakes and holds its slot pair before any ssh
+- A release applies its tag's terraform module and resets the demo tier
+- A rollback and a finish check the module's variables before anything moves
+- The released module carries the file its front door links to
+
+#### deploy-cloud
+
+- Mount the private plugin on a release slot so a recreate keeps it
+
 ## v0.1.0-alpha.520
 
 Released 2026-12-23.

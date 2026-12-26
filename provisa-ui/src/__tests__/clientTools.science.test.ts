@@ -4,12 +4,15 @@
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
 
-// REQ-2071: Polly's navigate to the Data Science area with code and autoRun waits for the run and
-// answers with what it printed, its value and its error.
+// REQ-2071 (amended 2026-12-24): Polly's navigate to the Python or Notebook tab hands over the code
+// and answers with what the screen shows. The person runs it, so there is no run to wait for.
 
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
-import { reportRun, summarise } from "../dataScience/runReports";
+import { readBack } from "../mcp/readBack";
+import { summarise } from "../dataScience/runReports";
+
+vi.mock("../mcp/readBack", () => ({ readBack: vi.fn() }));
 
 type Go = (route: string, options?: { state: Record<string, unknown> }) => void;
 
@@ -28,84 +31,52 @@ function ctx() {
   return { c, go };
 }
 
-/** The router state the area was handed. */
-const handed = (go: ReturnType<typeof vi.fn<Go>>) =>
-  go.mock.calls[0][1]?.state as { code: string; autoRun: boolean; runId: string };
-
-afterEach(() => vi.useRealTimers());
+beforeEach(() => vi.mocked(readBack).mockReset());
 
 describe("navigate to the Python tab", () => {
-  it("hands the area the code under a run id and answers with the run's outcome", async () => {
+  it("hands over the code as it is, with no run to report, and answers once it is shown", async () => {
+    vi.mocked(readBack).mockResolvedValue({ shown: true, screen: null });
     const { c, go } = ctx();
-    const pending = executeClientTool(
-      "navigate",
-      { route: "/python", state: { code: "print(1)\ndf", autoRun: true } },
-      c,
-    );
-    expect(go.mock.calls[0][0]).toBe("/python");
-    const state = handed(go);
-    expect(state).toMatchObject({ code: "print(1)\ndf", autoRun: true });
-    reportRun(state.runId, { stdout: "1\n", value: 'columns: ["n"]', error: null });
-    const out = await pending;
-    expect(out.success).toBe(true);
-    expect(out.message).toContain("Ran the code in the Python tab.");
-    expect(out.message).toContain("Printed:\n1");
-    expect(out.message).toContain('Value:\ncolumns: ["n"]');
+    const state = { code: "print(1)\ndf" };
+    const out = await executeClientTool("navigate", { route: "/python", state }, c);
+    expect(go).toHaveBeenCalledWith("/python", { state });
+    expect(out).toEqual({ success: true, message: "Navigated to /python" });
   });
 
-  it("answers a failed run as a failure carrying the error", async () => {
-    const { c, go } = ctx();
-    const pending = executeClientTool(
-      "navigate",
-      { route: "/python", state: { code: "x", autoRun: true } },
-      c,
-    );
-    const { runId } = handed(go);
-    reportRun(runId, { stdout: "", value: "", error: "NameError: name 'x' is not defined" });
-    const out = await pending;
-    expect(out.success).toBe(false);
-    expect(out.message).toContain("Error:\nNameError");
-  });
-
-  it("answers after its timeout when no run reports", async () => {
-    vi.useFakeTimers();
+  it("answers a page that did not take the code as a failure saying why", async () => {
+    const difference = 'the editor shows "", not the code handed to it';
+    vi.mocked(readBack).mockResolvedValue({ shown: false, difference, screen: null });
     const { c } = ctx();
-    const pending = executeClientTool(
-      "navigate",
-      { route: "/python", state: { code: "while True: pass", autoRun: true } },
-      c,
-    );
-    await vi.advanceTimersByTimeAsync(180_000);
-    const out = await pending;
+    const out = await executeClientTool("navigate", { route: "/python", state: { code: "x" } }, c);
     expect(out.success).toBe(false);
-    expect(out.message).toContain("No result within 180 s.");
+    expect(out.message).toContain(difference);
+  });
+
+  it("waits for no run even when the state asks for one", async () => {
+    vi.mocked(readBack).mockResolvedValue({ shown: true, screen: null });
+    const { c, go } = ctx();
+    const state = { code: "while True: pass", autoRun: true };
+    const out = await executeClientTool("navigate", { route: "/python", state }, c);
+    expect(go.mock.calls[0][1]?.state).not.toHaveProperty("runId");
+    expect(out.message).toBe("Navigated to /python");
   });
 
   it("navigates without waiting when there is no code to run", async () => {
     const { c } = ctx();
     const out = await executeClientTool("navigate", { route: "/python" }, c);
     expect(out).toEqual({ success: true, message: "Navigated to /python" });
+    expect(readBack).not.toHaveBeenCalled();
   });
 });
 
 describe("navigate to the Notebook tab", () => {
-  it("hands over cells under a run id and answers with the notebook's outcome", async () => {
+  it("hands over the cells as they are, with no run to report", async () => {
+    vi.mocked(readBack).mockResolvedValue({ shown: true, screen: null });
     const { c, go } = ctx();
-    const pending = executeClientTool(
-      "navigate",
-      {
-        route: "/notebook",
-        state: { cells: ["%%sql eu\nSELECT 1"], autoRun: true },
-      },
-      c,
-    );
-    expect(go.mock.calls[0][0]).toBe("/notebook");
-    const state = handed(go) as unknown as { cells: string[]; runId: string };
-    expect(state.cells).toEqual(["%%sql eu\nSELECT 1"]);
-    reportRun(state.runId, { stdout: "", value: "   n\n0  1", error: null });
-    const out = await pending;
-    expect(out.message).toContain("Ran the cells in the Notebook tab.");
-    expect(out.message).toContain("Value:\n   n\n0  1");
+    const state = { cells: ["%%sql eu\nSELECT 1"] };
+    const out = await executeClientTool("navigate", { route: "/notebook", state }, c);
+    expect(go).toHaveBeenCalledWith("/notebook", { state });
+    expect(out).toEqual({ success: true, message: "Navigated to /notebook" });
   });
 });
 

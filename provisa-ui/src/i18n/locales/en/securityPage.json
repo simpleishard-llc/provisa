@@ -127,6 +127,7 @@
     },
     "reachHeading": "Reach",
     "restrictedColumns": "Restricted columns",
+    "restrictedColumnsCount": "Restricted columns ({{count}})",
     "reachError": "The role's column restrictions could not be read: {{reason}}",
     "restrictedColumn": "<column>{{column}}</column>, restricted to <role>{{role}}</role>"
   }

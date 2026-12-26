@@ -17,10 +17,11 @@ from fastapi import FastAPI
 
 from provisa.auth.models import AuthProvider
 from provisa.auth.superuser import resolve_superuser_config
+from provisa.core.assignments_source import CLAIMS
 from provisa.core.secrets import resolve_secrets
 from provisa.entitlements.lists import nested_claim_name
 
-# Requirements: REQ-120, REQ-121, REQ-122, REQ-123, REQ-124, REQ-125
+# Requirements: REQ-120, REQ-121, REQ-122, REQ-123, REQ-124, REQ-125, REQ-2440
 
 
 # auth.provider: basic — reads the local_users table, which lives in the
@@ -44,10 +45,38 @@ def build_auth_provider(
 
     provider = _construct_provider(auth_config, admin_pool)
     if admin_pool is not None:
+        from provisa.auth.owner_sign_ins import OwnerSignIns
         from provisa.auth.pat import PersonalAccessTokenStore
 
         provider.pat_store = PersonalAccessTokenStore(admin_pool)
+        provider.pat_store.owners = provider
+        provider.sign_ins = OwnerSignIns(admin_pool)
+        provider.superuser = auth_config.get("superuser")
+        provider.supplies_roles = auth_config.get("assignments_source", CLAIMS) == CLAIMS
+    if auth_config.get("directory") is not None:
+        _attach_directory(provider, auth_config["directory"])
     return provider
+
+
+def _attach_directory(provider: AuthProvider, block: dict) -> None:  # REQ-2440
+    """Have ``provider`` ask the directory ``auth.directory`` names for each token's subject."""
+    from provisa.auth.directory_lookup import DirectoryLdapSettings, lookup_for
+    from provisa.security.role_probe import IDP_SIGNED
+
+    if provider.provider_name not in IDP_SIGNED:
+        # REQ-2440 asks after an identity provider's token is validated. The block waits for such a
+        # provider to be chosen, as the blocks of the providers not chosen do.
+        return
+    unknown = set(block) - {"ldap"}
+    if unknown or not block.get("ldap"):
+        raise ValueError(
+            "auth.directory takes an ldap block"
+            + (f", not {', '.join(sorted(unknown))}" if unknown else ", which is missing")
+        )
+    ldap = dict(block["ldap"])
+    if "bind_password" in ldap:
+        ldap["bind_password"] = resolve_secrets(ldap["bind_password"], credential=True)
+    provider.directory = lookup_for(_settings(DirectoryLdapSettings, ldap, "directory.ldap"))
 
 
 def _construct_provider(auth_config: dict, admin_pool) -> AuthProvider:
@@ -92,7 +121,11 @@ def _construct_provider(auth_config: dict, admin_pool) -> AuthProvider:
         from provisa.auth.providers.firebase import FirebaseAuthProvider
 
         fb = auth_config.get("firebase", {})
-        return FirebaseAuthProvider(fb, entitlements_claim=nested_claim_name(fb))
+        return FirebaseAuthProvider(
+            fb,
+            entitlements_claim=nested_claim_name(fb),
+            mapped_claims=[rule["claim"] for rule in auth_config.get("role_mapping", [])],
+        )
     if provider_name == "keycloak":
         from provisa.auth.providers.keycloak import KeycloakAuthProvider
 

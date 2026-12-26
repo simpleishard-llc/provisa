@@ -213,6 +213,7 @@ async def index_statement(statement: str, label_map: Any, session: TempSession, 
             held_as = name if name in graph.indexes else (same[0] if same else name)
             raise CypherParseError(f"An index {held_as} already exists")
         graph.indexes[name] = (kind, of, props)
+        store.note_written(session)
         await store.build_indexes(
             session, store.index_table(graph, kind, of), temp_exec.in_place(state)
         )
@@ -239,6 +240,7 @@ async def index_statement(statement: str, label_map: Any, session: TempSession, 
                 return Indexed(0, 0)
             raise CypherParseError(f"No session index is named {name}")
     kind, of, props = graph.indexes.pop(name)
+    store.note_written(session)
     table = store.index_table(graph, kind, of)
     writer = temp_exec.in_place(state)
     held = {c for c, _ in session.tables[table].columns} if table in session.tables else set()

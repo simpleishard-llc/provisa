@@ -325,15 +325,16 @@ jobs:
   # Maven Central is asked for the pinned Trino plugin jars once per pin, here: each job that
   # mounts them needs this one and restores its cache (.github/actions/trino-plugins), so
   # parallel jobs never fetch at once (release 510: HTTP 429 mid-collection, run 44081179966).
-  # The zaychik image the core services start is built here too, once per change to zaychik/, and
+  # The zaychik image the core services start is pulled here too, by the content of zaychik/, and
   # every lane loads it (.github/actions/zaychik-image): a lane that built it asked Maven Central
-  # for its Maven plugins and the kafka lane's lookup failed (run 44379779451).
+  # for its Maven plugins and the kafka lane's lookup failed (run 44379779451). The lanes are given
+  # no token that pushes it: an absent one is built here and handed to the run.
   trino-plugins:
     name: Trino plugins
     # A targeted warehouse UI run starts no job that mounts them.
     if: inputs.ui_specs == ''
     runs-on: ubuntu-latest
-    # A miss of all three caches builds the plugin, the zaychik image and the duckdb-ext wheels.
+    # A miss of all three builds the plugin, the zaychik image and the duckdb-ext wheels.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -886,8 +887,10 @@ jobs:
       working-directory: provisa-ui
       # Playwright stops itself after 50 minutes, inside the job's bound, so it still writes its
       # reports. PROVISA_UI_SPECS (inputs.ui_specs) names the specs of a targeted run, split on
-      # spaces without globbing; empty, the whole project runs.
+      # spaces without globbing; empty, the whole project runs. A file:line target no test of the
+      # project starts at fails the run (require-line-targets.sh), also beside targets that match.
       run: >-
+        bash ../scripts/ci/lanes/require-line-targets.sh "$PROVISA_UI_SPECS" --project=warehouse;
         read -ra specs <<< "$PROVISA_UI_SPECS";
         PLAYWRIGHT_JSON_OUTPUT_NAME=playwright-results.json
         npx playwright test --project=warehouse --global-timeout=3000000 --reporter=line,html,json

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from provisa.core import refresh_gate
 from provisa.events import injector, queue
 from provisa.events.calendars import Window
 from provisa.events.deadlines import DeadlineSource, LiveDebounce
@@ -297,6 +298,12 @@ class TableProcessor(ABC):
 
     # -- processor side (claim → handle → complete → re-post) ------------------
     async def process_pending(self, conn: Any) -> int | None:
+        """:meth:`_process_pending`, unless this process is stopping (``core.refresh_gate``): the
+        work then stays pending, unclaimed, for the next one."""
+        with refresh_gate.refresh() as admitted:
+            return await self._process_pending(conn) if admitted else None
+
+    async def _process_pending(self, conn: Any) -> int | None:
         """Claim this node's pending work (exactly-once via the lease), coalesce, ``handle`` it,
         complete the drained set, and — if the node's table actually changed — re-post the node's OWN
         change event to its dependents (self-feeding DAG). Returns the re-posted event id, or None.

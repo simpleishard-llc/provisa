@@ -18,7 +18,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import insert, select
 
-from provisa.api.admin.capabilities import require_capability_request
+from provisa.api.admin.capabilities import require_capability_request, require_person
 from provisa.api.errors import ApiError
 from provisa.core.schema_org import user_directory, email_send_authority_audit
 
@@ -49,17 +49,20 @@ def _pool(_request: Request) -> Database:  # pyright: ignore[reportUnusedParamet
     return state.model_db
 
 
+def _person(request: Request) -> str:
+    """Whose preferences they are; with sign-in off, its one caller."""
+    return require_person(
+        request, "auth.required", "Authentication required", unsecured="anonymous"
+    )
+
+
 @router.get("/preferences", response_model=EmailPreference)
 async def get_email_preferences(request: Request) -> EmailPreference:
-    identity = getattr(request.state, "identity", None)
-    if not identity:
-        raise ApiError(401, "auth.required", "Authentication required")
+    person = _person(request)
 
     pool = _pool(request)
     async with pool.acquire() as conn:
-        stmt = select(user_directory.c.email_opt_in).where(
-            user_directory.c.user_id == identity.user_id
-        )
+        stmt = select(user_directory.c.email_opt_in).where(user_directory.c.user_id == person)
         row = await conn.execute_core(stmt)
         result = row.fetchone()
         if not result:
@@ -69,15 +72,13 @@ async def get_email_preferences(request: Request) -> EmailPreference:
 
 @router.patch("/preferences", response_model=EmailPreference)
 async def update_email_preferences(pref: EmailPreference, request: Request) -> EmailPreference:
-    identity = getattr(request.state, "identity", None)
-    if not identity:
-        raise ApiError(401, "auth.required", "Authentication required")
+    person = _person(request)
 
     pool = _pool(request)
     async with pool.acquire() as conn:
         stmt = (
             insert(user_directory)
-            .values(user_id=identity.user_id, email_opt_in=pref.email_opt_in)
+            .values(user_id=person, email_opt_in=pref.email_opt_in)
             .on_conflict_do_update(  # pyright: ignore[reportAttributeAccessIssue]
                 index_elements=[user_directory.c.user_id],
                 set_={"email_opt_in": pref.email_opt_in},

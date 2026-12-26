@@ -1,0 +1,59 @@
+{
+  "entityRecord": {
+    "golden": "רשומת זהב",
+    "goldenHelp": "הערכים שנשמרו לרשומה זו מכל שורות המקור שהותאמו לה, כל אחד עם העמודה שממנה הגיע והכלל שלפיו נשמר.",
+    "value": {
+      "name": "שם",
+      "alias": "שמות נוספים",
+      "key": "מפתח סמכותי",
+      "identifier": "מזהה",
+      "attribute": "מאפיין"
+    },
+    "reason": {
+      "canonical": "מהמקור הקנוני",
+      "authoritative": "המפתח הסמכותי",
+      "linked": "מזהה של שורה שהותאמה"
+    },
+    "nameWithheld": "שם הרשומה מגיע ממקור שאינכם יכולים לקרוא.",
+    "noName": "אף מקור אינו נותן שם לרשומה זו.",
+    "adoptedIn": "אומצה ב-",
+    "sources": "רשומות מקור",
+    "noSources": "אינכם יכולים לקרוא אף אחת משורות המקור שהותאמו לרשומה זו.",
+    "system": "מערכת",
+    "table": "טבלה",
+    "key": "מפתח",
+    "keyUnavailable": "המפתח אינו זמין לכם",
+    "matchedBy": "הותאמה לפי",
+    "rung": {
+      "locator": "מאתר שורה",
+      "identifier": "מזהה",
+      "key": "מפתח סמכותי",
+      "name": "התאמת שם",
+      "probabilistic": "התאמה הסתברותית"
+    },
+    "ruleIn": "{{rule}} {{space}}",
+    "match": "{{rule}}, ציון {{score}}",
+    "stewardsAlias": "\"{{alias}}\" הוא כינוי של \"{{canonical}}\" שקבע Steward",
+    "alias": "\"{{alias}}\" הוא כינוי של \"{{canonical}}\"",
+    "reference": "מזהה מאסטר {{master}}, מפתחות {{keys}} בטבלה",
+    "lineage": "Data Lineage",
+    "columnLineage": "Data Lineage של העמודות של {{view}}:",
+    "related": "רשומות קשורות",
+    "details": "פרטים",
+    "hubKey": "מפתח המרכז",
+    "normName": "שם מנורמל",
+    "firstSeen": "נראתה לראשונה",
+    "lastSeen": "נראתה לאחרונה",
+    "retired": "הוצא משימוש",
+    "excluded": "הוחרג",
+    "yes": "כן",
+    "no": "לא",
+    "records": "רשומות",
+    "sourceRows": "שורות מקור",
+    "needReview": "כינויים לבדיקה",
+    "keptValue": "ערך",
+    "source": "מקור",
+    "whyKept": "סיבת השמירה",
+    "valuesOf": "הערכים של {{table}}, {{key}}"
+  }
+}

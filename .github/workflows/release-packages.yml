@@ -91,6 +91,17 @@ jobs:
       # The SBOM and CVE report are kept OUT of provisa-client/dist/ (a sibling sbom/ dir):
       # pypa/gh-action-pypi-publish globs packages-dir for everything to upload to PyPI, and these
       # attestation-adjacent JSON files are not packages -- they attach to the GitHub Release only.
+      # Kept in the run on a dry run: a release publishing that run's builds attaches them from there
+      # (build-dmg.yml attach-records).
+      - name: Keep the SBOM and CVE report in the run
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-client-sbom
+          path: sbom/
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Attach the wheel, SBOM and CVE report to the draft release
         if: inputs.publish
         uses: ./.github/actions/attach-release-assets
@@ -354,6 +365,17 @@ jobs:
             --extra-index-url https://download.pytorch.org/whl/cpu -f json \
             | tee sbom/provisa-cve-report.json || status=$?
           python3 scripts/ci/pip_audit_gate.py sbom/provisa-cve-report.json "$status"
+
+      # Kept in the run on a dry run: a release publishing that run's builds attaches them from there
+      # (build-dmg.yml attach-records).
+      - name: Keep the SBOM and CVE report in the run
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-sbom
+          path: sbom/
+          if-no-files-found: error
+          retention-days: 1
 
       # Kept OUT of dist/ (a sibling sbom/ dir): these attestation-adjacent JSON files are not
       # packages -- they attach to the GitHub Release only.
@@ -825,6 +847,17 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: "jdbc-driver/target/${{ needs.metadata.outputs.jdbc_name }}"
+
+      # Kept in the run on a dry run: a release publishing that run's builds attaches them from there
+      # (build-dmg.yml attach-records).
+      - name: Keep the SBOM and CVE report in the run
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: jdbc-sbom
+          path: sbom/
+          if-no-files-found: error
+          retention-days: 1
 
       # A dry run keeps it in the run (its only home: nothing is attached); a release attaches it
       # to the draft directly, never through an artifact.

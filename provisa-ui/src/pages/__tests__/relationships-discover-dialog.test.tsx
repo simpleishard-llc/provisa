@@ -878,6 +878,7 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
         target: side(100, true),
         source_in_target: 30,
         target_in_source: 30,
+        unreadable: null,
       },
     }),
     // A shared neighborhood, a key of neither table: many-to-many, under the threshold. It is
@@ -893,12 +894,14 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
       reason: "below_threshold",
       suggested_name: "neighborhood",
       dimension: { name: "neighborhood", reused: false },
+      check: "failed",
       measure: {
         bound: 10000,
         source: side(5, false),
         target: side(5, false),
         source_in_target: 5,
         target_in_source: 5,
+        unreadable: null,
       },
     }),
     // A table that requires a parameter: only the target was read.
@@ -908,6 +911,7 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
       confidence: 0.8,
       score: 0.8,
       measured: false,
+      check: "not_checked",
       reduced_information: true,
       measure: {
         bound: 10000,
@@ -915,6 +919,7 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
         target: side(100, true),
         source_in_target: null,
         target_in_source: null,
+        unreadable: null,
       },
     }),
     proposal({
@@ -924,6 +929,13 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
       score: 0.55,
       measured: true,
       reason: "below_threshold",
+    }),
+    proposal({
+      id: 607,
+      source_column: "region_ref",
+      confidence: 0.8,
+      score: 0.8,
+      measured: true,
     }),
   ];
 
@@ -952,6 +964,7 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
     expect(screen.getByTestId("proposal-measure-602")).toHaveTextContent(
       "Neither column is a key.",
     );
+    expect(screen.getByTestId("proposal-check-603")).toHaveTextContent("Not checked");
     expect(screen.getByTestId("proposal-measure-603")).toHaveTextContent(
       "The source was not read: its table requires a parameter. " +
         "The target is a key. Scored by the model: no values were compared.",
@@ -962,8 +975,8 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
     runMock.mockResolvedValue(runOf({ status: "done", report: REPORT }));
     proposalsMock.mockResolvedValue({
       proposals: [
-        proposal({ id: 701, kind: "foreign_keys", measured: false, measure: null }),
-        proposal({ id: 702, kind: "key_names", measured: false, measure: null }),
+        proposal({ id: 701, kind: "foreign_keys", check: "not_checked" }),
+        proposal({ id: 702, kind: "key_names", check: "not_checked" }),
       ],
       threshold: 0.7,
       kept_at: 0.7,
@@ -992,7 +1005,7 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
     );
     expect(notAgainBox(602)).toBeInTheDocument();
     fireEvent.click(acceptBox(601));
-    fireEvent.click(acceptBox(603));
+    fireEvent.click(acceptBox(607));
     fireEvent.click(acceptBox(602));
     fireEvent.click(screen.getByTestId("discover-apply"));
     // No name is sent (REQ-415): the server names the dimension as the row says.
@@ -1060,15 +1073,18 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
     const threshold = screen.getByTestId("discover-threshold") as HTMLInputElement;
     expect(threshold.value).toBe("70%");
     expect(acceptBox(601).checked).toBe(true);
-    expect(acceptBox(603).checked).toBe(true);
+    expect(acceptBox(607).checked).toBe(true);
+    // Not checked against the data: ticked at no threshold (REQ-413, amended 2026-12-23).
+    expect(acceptBox(603).checked).toBe(false);
     expect(acceptBox(604).checked).toBe(false);
     fireEvent.change(threshold, { target: { value: "50" } });
     // Under the run's own bar but above the person's: it starts ticked now.
     await waitFor(() => expect(acceptBox(604).checked).toBe(true));
+    expect(acceptBox(603).checked).toBe(false);
     await waitFor(() => expect(saveThresholdMock).toHaveBeenCalledWith(0.5), SLOW);
     expect(saveThresholdMock).toHaveBeenCalledTimes(1);
     fireEvent.change(threshold, { target: { value: "90" } });
-    await waitFor(() => expect(acceptBox(603).checked).toBe(false));
+    await waitFor(() => expect(acceptBox(607).checked).toBe(false));
     expect(acceptBox(601).checked).toBe(true);
   });
 
@@ -1076,6 +1092,6 @@ describe("Discovery dialog: each pair measured on its data, ticked from the pers
     await measuredRun(0.9);
     expect((screen.getByTestId("discover-threshold") as HTMLInputElement).value).toBe("90%");
     expect(acceptBox(601).checked).toBe(true);
-    expect(acceptBox(603).checked).toBe(false);
+    expect(acceptBox(607).checked).toBe(false);
   });
 });

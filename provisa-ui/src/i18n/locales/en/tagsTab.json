@@ -20,6 +20,7 @@
     "scope_rls_rule": "Row rule",
     "scope_role": "Role",
     "scope_metric": "Metric",
+    "scope_agent": "Agent",
     "scope_document": "Document",
     "scope_section": "Document section",
     "idLabel": "Tag ID",
@@ -64,13 +65,14 @@
     "derivedTag": "derived",
     "derivedTagHelp": "Derived from each object's own registration and never assigned",
     "purposeTitle": "What tags are for",
-    "purposeBody": "A tag is one org-wide label with fixed meaning, applied to sources, tables, columns, relationships, or commands. Tags change behavior: technical keeps a column out of the Data Product export, entity turns a column's values into retrieval vocabulary, deprecated tells consumers to migrate off.",
+    "purposeBody": "A tag is one org-wide label with fixed meaning, applied to sources, domains, tables, columns, relationships, or commands. Tags change behavior: technical keeps a column out of the Data Product export, entity turns a column's values into retrieval vocabulary, deprecated tells consumers to migrate off.",
     "purposeAdd": "A tag that applies to several object types is one tag, so editing it in any of the scoped lists edits it in all of them.",
     "purposeAria": "About tags",
     "outsideTitle": "Assignments outside the allowed domains",
     "outsideBody": "The save kept these assignments. Take the tag off an object where it no longer belongs.",
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Template",
-    "noMatch": "No tags match the filter"
+    "noMatch": "No tags match the filter",
+    "scope_domain": "Domain"
   }
 }

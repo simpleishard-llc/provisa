@@ -127,6 +127,7 @@
     },
     "reachHeading": "可达范围",
     "restrictedColumns": "受限列",
+    "restrictedColumnsCount": "受限列 ({{count}})",
     "reachError": "无法读取该角色的列限制：{{reason}}",
     "restrictedColumn": "<column>{{column}}</column>，限于 <role>{{role}}</role>"
   }

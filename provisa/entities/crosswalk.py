@@ -8,36 +8,42 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2281 (amended 2026-12-05, CROSS-REFERENCE ADAPTER AND ALIAS BACKPORT; amended 2026-12-20,
-THE MDM ADAPTER IS BACK IN SCOPE, THE WIZARD STAYS DEFERRED): the cross-reference adapter.
 
-An MDM hub that publishes its decisions as one cross-reference table with source keys as text
-(Informatica MDM's XREF: ``ROWID_SYSTEM`` + ``PKEY_SRC_OBJECT`` text, ``ROWID_OBJECT`` golden id)
-is declared directly by a steward on its entity (:class:`Crosswalk`): its golden-id column, its
-source-system column (and its source-table column where the hub has one), a map from each
-source-system (and source-table) value to a registered table (:class:`CrosswalkMapping`), and how
-each key text decodes into that table's key columns: a cast for a single column, or a separator
-and the column order for a composite key.
+"""REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE, AND EVERY EXTERNAL MDM IS MAPPED INTO IT;
+THE CANONICAL MDM TABLE'S COLUMNS): the canonical MDM crosswalk table, read exactly.
 
-For each mapped table Provisa generates one view (:func:`mapped_view`): the cross-reference rows
-of that system, the key text decoded to the table's typed key and joined to the table (the
-identity relationship), the golden id beside it as the authoritative key. Each row of that view is
-one row locator observation (:func:`crosswalk_observations`) of the mapped table's row, in the
-adapter's own space (:meth:`Crosswalk.space`): rows of every mapped table sharing a golden id are
-one entity and merge at the crosswalk rung (rung 1, ``build.RUNG_LOCATOR``), and the per-source
-link tables record that rung with the adapter's space. A locator is never itself a link.
+One shape says who is the same as whom, one row per source record (:data:`COLUMNS`): the entity,
+the MDM's master id, the source and table of the record by the names SQL serves, and the columns
+that identify its row with their values, two JSON arrays of one length::
 
-REFUSED BY NAME. A cross-reference row is never dropped silently: a row with no golden id, one
-whose source system (and source table) no mapping names, one whose key text does not decode into
-its table's key (a piece missing, empty or extra, or not a number for an integer key column) and
-one whose decoded key holds no row of its table is one observation of role :data:`REFUSED_ROLE`
-in the cross-reference table's domain (:func:`refused_observations`), which resolution never
-reads and Context Health lists (``runner.read_crosswalk_refusals``)."""
+    company | M-1 | erp | vendors | ["country","vendor_no"] | ["US",88]
+
+An external MDM is translated into it by one view, marked as an MDM mapping on the Tables page
+(:mod:`provisa.entities.crosswalk_store`). Nothing here knows an MDM's own tables or keys.
+
+Rows of one table sharing an entity and a master id are one record. Each row found is one row
+locator observation (:func:`crosswalk_observations`) of the source row it names, in the space of
+its own table (:attr:`Crosswalk.space`), so rows of any source sharing a master id merge at the
+crosswalk rung (``build.RUNG_LOCATOR``). ``master_id`` ties them and is never a hub key.
+
+The columns are named by the data, so a build first reads the distinct sets named
+(:func:`named_sets`), reads each against the model (:func:`resolved`: a column a statement names
+is always the registry's, never text of a row), then finds the rows of each set in one join.
+
+A value is compared as its column's type: 1007, "1007" and "01007" find the same row of a numeric
+column. A null among the keys matches nothing. A crosswalk row that finds no single row is never
+dropped silently: it is one observation of role :data:`REFUSED_ROLE` in the crosswalk table's
+domain with why (:data:`REFUSALS`), which resolution never reads and Context Health lists
+(``runner.read_crosswalk_refusals``). Two crosswalk tables that disagree about a record are found
+by the resolution (``build.Resolution``), which applies neither to it."""
 
 # Requirements: REQ-2281
 
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from sqlglot import exp
@@ -50,13 +56,16 @@ from provisa.entities.sql_tree import (
     cast,
     col,
     concat,
+    count,
+    derived,
     eq,
     func,
+    gt,
     is_not_null,
     is_null,
     join,
+    like,
     lit,
-    not_,
     null_of,
     num,
     or_all,
@@ -64,245 +73,511 @@ from provisa.entities.sql_tree import (
     query,
     row_key_expr,
     table_as,
+    union_all,
 )
 
 __all__ = [
-    "DECODINGS",
+    "COLUMNS",
+    "DISAGREE",
+    "KINDS",
     "REFUSALS",
     "REFUSED_ROLE",
+    "SPACE_PREFIX",
     "Crosswalk",
-    "CrosswalkMapping",
+    "MappedTable",
+    "NamedSet",
+    "ResolvedCrosswalk",
     "crosswalk_observations",
-    "mapped_view",
+    "input_select",
+    "names_row",
+    "named_columns",
+    "named_sets",
     "refused_observations",
+    "resolved",
 ]
 
-#: The observation role of a cross-reference row the adapter refuses: never a node, a link or a
-#: value; Context Health lists it by name.
+#: The columns of the canonical MDM crosswalk table.
+COLUMNS: tuple[str, ...] = ("entity", "master_id", "source", "table", "columns", "keys")
+
+#: The observation role of a crosswalk row that is not applied: never a node, a link or a value;
+#: Context Health lists it by name.
 REFUSED_ROLE = "crosswalk_refused"
 
-#: Why a cross-reference row is refused (the refusal's ``key_space``).
-NO_GOLDEN_ID = "no_golden_id"
-UNMAPPED_SYSTEM = "unmapped_system"
-UNDECODABLE_KEY = "undecodable_key"
-NO_SOURCE_ROW = "no_source_row"
-REFUSALS: tuple[str, ...] = (NO_GOLDEN_ID, UNMAPPED_SYSTEM, UNDECODABLE_KEY, NO_SOURCE_ROW)
+#: Why a crosswalk row is not applied (the refusal's ``key_space``).
+NO_MASTER_ID = "no_master_id"
+UNKNOWN_TABLE = "unknown_table"
+UNKNOWN_COLUMNS = "unknown_columns"
+BAD_KEYS = "bad_keys"
+UNKNOWN_KEY = "unknown_key"
+SEVERAL_ROWS = "several_rows"
+DISAGREE = "mdms_disagree"
+REFUSALS: tuple[str, ...] = (
+    NO_MASTER_ID,
+    UNKNOWN_TABLE,
+    UNKNOWN_COLUMNS,
+    BAD_KEYS,
+    UNKNOWN_KEY,
+    SEVERAL_ROWS,
+    DISAGREE,
+)
 
-#: How a key column's piece of key text decodes: as an integer (digits, an optional leading minus,
-#: at most 18 digits so it fits a BIGINT) or as text (any piece that is not empty).
-DECODINGS: tuple[str, ...] = ("integer", "text")
+#: What the key space of every crosswalk table starts with (:attr:`Crosswalk.space`).
+SPACE_PREFIX = "crosswalk:"
 
-#: The most digits an integer key piece may hold and still decode: every value of that many digits
-#: fits a BIGINT.
-MAX_DIGITS = 18
+#: How a key value and its column's are compared: a whole number and any other number by value,
+#: a boolean and a UUID in one case, a timestamp with or without its ``T``, all else as text.
+KINDS: tuple[str, ...] = ("integer", "number", "boolean", "uuid", "timestamp", "text")
+
+# A JSON array is read by regular expressions, the one form every engine writes: an engine without
+# a guarded JSON parse fails the whole build on one malformed row. The escapes of a string are
+# stood in for by two control characters first (JSON allows neither unescaped), so a string ends
+# at the next quote.
+_QUOTE, _BACKSLASH = "\x02", "\x01"
+_SPACE = r"[ \t\r\n]*"
+_VALUE = r'(?:"[^"\\]*"|-?[0-9][0-9.eE+-]*|true|false|null)'
+_ANY = r'"?[^"]*"?'
+_ZEROS_AFTER = (("([.][0-9]*[1-9])0+$", "\\1"), ("[.]0+$", ""))
+_ZEROS_BEFORE = ("^(-?)0+([0-9])", "\\1\\2")
 
 
 @dataclass(frozen=True)
-class CrosswalkMapping:
-    """One source-system (and source-table) value of a cross-reference table mapped to a
-    registered table: its domain, registered name and the node the serving engine reads it by, and
-    its key columns in the order their pieces appear in the key text, each with its decoding
-    (:data:`DECODINGS`). ``separator`` splits a composite key's text; None: the text is the one key
-    column's value, cast."""
+class MappedTable:
+    """A table feeding an entity, as a crosswalk row may name it: its source and the name SQL
+    serves it by, its domain, registered name, the node the serving engine reads it by and the key
+    columns that locate its rows, and each column by the name SQL serves it, with its registered
+    name and how its values are compared (:data:`KINDS`)."""
 
-    system: str
-    source_table: str | None
+    source_id: str
+    name: str
     domain_id: str
     table_name: str
     table_ref: exp.Table
-    columns: tuple[tuple[str, str], ...]
-    separator: str | None = None
+    key_columns: tuple[str, ...]
+    columns: tuple[tuple[str, str, str], ...]
 
 
 @dataclass(frozen=True)
 class Crosswalk:
-    """A cross-reference table declared on an entity: its domain, registered name and table node,
-    its golden-id, source-system, optional source-table and source-key columns, and its
-    mappings."""
+    """A table or view marked as an MDM mapping, as one entity's build reads it: its domain,
+    registered name and table node, the registered name of each of :data:`COLUMNS` in that order,
+    and the tables feeding the entity."""
 
     domain_id: str
     table_name: str
     table_ref: exp.Table
-    golden_column: str
-    system_column: str
-    key_column: str
-    mappings: tuple[CrosswalkMapping, ...]
-    source_table_column: str | None = None
+    columns: tuple[str, ...]
+    tables: tuple[MappedTable, ...]
 
     @property
     def space(self) -> str:
-        """The key space its golden ids are compared in: the adapter's own, so no other row
-        locator's values meet them."""
-        return f"crosswalk:{self.table_name}.{self.golden_column}"
+        """The key space its master ids are compared in: its own, so no other table's meet them."""
+        return f"{SPACE_PREFIX}{self.domain_id}.{self.table_name}"
 
     @property
-    def source_ref(self) -> str:
-        return f"{self.table_name}.{self.golden_column}"
+    def domains(self) -> frozenset[str]:
+        """The domains its observations are written to: its own (what is not applied) and that of
+        each table its rows may name."""
+        return frozenset({self.domain_id, *(t.domain_id for t in self.tables)})
+
+    def column(self, name: str) -> str:
+        """The registered name of canonical column ``name``."""
+        return self.columns[COLUMNS.index(name)]
 
 
-def _text(column: str, alias: str = "x") -> exp.Expr:
-    return cast(col(column, alias, quoted=True), "TEXT")
+@dataclass(frozen=True)
+class NamedSet:
+    """One source, table and set of columns a crosswalk table's rows name, as they write it, read
+    against the model: the table and its columns (registered name and kind, in the order named),
+    or why there are none."""
+
+    source: str | None
+    table: str | None
+    columns: str | None
+    reason: str | None = None
+    mapped: MappedTable | None = None
+    held: tuple[tuple[str, str], ...] = ()
 
 
-def _matches(crosswalk: Crosswalk, mapping: CrosswalkMapping) -> exp.Expr:
-    """A cross-reference row (``x``) of ``mapping``'s system (and source table)."""
-    parts = [eq(_text(crosswalk.system_column), lit(mapping.system))]
-    if crosswalk.source_table_column is not None:
-        assert mapping.source_table is not None
-        parts.append(eq(_text(crosswalk.source_table_column), lit(mapping.source_table)))
-    return and_all(parts)
+@dataclass(frozen=True)
+class ResolvedCrosswalk:
+    """A crosswalk table with the sets its rows name now."""
+
+    crosswalk: Crosswalk
+    sets: tuple[NamedSet, ...]
 
 
-def _piece(crosswalk: Crosswalk, mapping: CrosswalkMapping, position: int) -> exp.Expr:
-    """The text of the ``position``-th (from 1) key piece of a cross-reference row."""
-    key = _text(crosswalk.key_column)
-    if mapping.separator is None:
-        return key
-    return func("split_part", key, lit(mapping.separator), num(position))
+def _text(crosswalk: Crosswalk, name: str, alias: str = "x") -> exp.Expr:
+    return cast(col(crosswalk.column(name), alias, quoted=True), "TEXT")
 
 
-def _digits(value: exp.Expr) -> exp.Expr:
-    """Whether ``value`` (not empty) holds digits only."""
-    return eq(func("translate", value, lit("0123456789"), lit("")), lit(""))
+def _of(entity: Entity, crosswalk: Crosswalk) -> exp.Expr:
+    return eq(_text(crosswalk, "entity"), lit(entity.name))
 
 
-def _decodes(piece: exp.Expr, decoding: str) -> exp.Expr:
-    """Whether a key ``piece`` decodes by ``decoding``: not empty, and for an integer an optional
-    leading minus and at most :data:`MAX_DIGITS` digits."""
-    held = and_all([is_not_null(piece.copy()), not_(eq(piece.copy(), lit("")))])
-    if decoding == "text":
-        return held
-    unsigned = func("ltrim", piece.copy(), lit("-"))
-    return and_all(
+def input_select(crosswalk: Crosswalk, columns: Iterable[tuple[str, str]]) -> exp.Select:
+    """The crosswalk table as an input of a link view it feeds, in the view's ``columns``: what
+    the view's definition says it reads."""
+    return query(
         [
-            held,
-            not_(eq(unsigned.copy(), lit(""))),
-            # A minus only as the first character: the text is the digits, or minus and digits.
-            paren(
-                or_all(
-                    [
-                        eq(piece.copy(), unsigned.copy()),
-                        eq(piece.copy(), concat([lit("-"), unsigned.copy()])),
-                    ]
-                )
-            ),
-            _digits(unsigned.copy()),
-            exp.LTE(this=func("length", unsigned), expression=num(MAX_DIGITS)),
+            aliased(
+                _text(crosswalk, "master_id") if name == "raw_value" else null_of(kind),
+                name,
+            )
+            for name, kind in columns
+        ],
+        table_as(crosswalk.table_ref, "x"),
+    )
+
+
+def named_sets(entity: Entity, crosswalk: Crosswalk) -> exp.Select:
+    """Each source, table and set of columns the rows of ``entity`` name, once."""
+    return query(
+        [aliased(_text(crosswalk, n), f"x_{n}") for n in ("source", "table", "columns")],
+        table_as(crosswalk.table_ref, "x"),
+        where=_of(entity, crosswalk),
+        distinct=True,
+    )
+
+
+def named_columns(text: str | None) -> tuple[str, ...] | None:
+    """The column names of the JSON array ``text``; None where it is not an array of one or more
+    different names."""
+    if text is None:
+        return None
+    try:
+        names = json.loads(text)
+    except json.JSONDecodeError:
+        return None  # a row's own text: refused by name (UNKNOWN_COLUMNS), never dropped
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        return None
+    return tuple(names) if len(set(names)) == len(names) else None
+
+
+def _resolved_set(
+    crosswalk: Crosswalk, source: str | None, table: str | None, columns: str | None
+) -> NamedSet:
+    found = [t for t in crosswalk.tables if (t.source_id, t.name) == (source, table)]
+    if len(found) != 1:
+        return NamedSet(source, table, columns, reason=UNKNOWN_TABLE)
+    [mapped] = found
+    served = {name: (registered, kind) for name, registered, kind in mapped.columns}
+    names = named_columns(columns)
+    if names is None or not set(names) <= set(served):
+        return NamedSet(source, table, columns, reason=UNKNOWN_COLUMNS)
+    return NamedSet(source, table, columns, mapped=mapped, held=tuple(served[n] for n in names))
+
+
+def resolved(crosswalk: Crosswalk, rows: Iterable[Sequence[str | None]]) -> ResolvedCrosswalk:
+    """``crosswalk`` with ``rows`` (what :func:`named_sets` reads) against the tables feeding its
+    entity: a set naming no single one of them, or a column it does not have, says why."""
+    ordered = sorted(rows, key=lambda r: tuple(v or "" for v in r))
+    return ResolvedCrosswalk(crosswalk, tuple(_resolved_set(crosswalk, *r) for r in ordered))
+
+
+# -- a key value, as SQL compares it ---------------------------------------------------------------
+
+
+def _replaced(value: exp.Expr, pairs: Iterable[tuple[str, str]]) -> exp.Expr:
+    for old, new in pairs:
+        value = func("replace", value, lit(old), lit(new))
+    return value
+
+
+def _rewritten(value: exp.Expr, pattern: str, new: str) -> exp.Expr:
+    return func("regexp_replace", value, lit(pattern), lit(new))
+
+
+def _standing(keys: exp.Expr) -> exp.Expr:
+    """The JSON text ``keys`` with each escaped quote and backslash stood in for."""
+    return _replaced(keys, [("\\\\", _BACKSLASH), ('\\"', _QUOTE), ("\\/", "/")])
+
+
+def _array(items: Sequence[str]) -> str:
+    return f"^{_SPACE}\\[" + ",".join(f"{_SPACE}{i}{_SPACE}" for i in items) + f"\\]{_SPACE}$"
+
+
+def _is_array(standing: exp.Expr, length: int) -> exp.Expr:
+    """Whether ``standing`` is a JSON array of ``length`` values, none an array or an object."""
+    return exp.RegexpLike(this=standing, expression=lit(_array([_VALUE] * length)))
+
+
+def _item(standing: exp.Expr, length: int, position: int) -> exp.Expr:
+    """The JSON text of the value at ``position`` of ``standing``, an array of ``length``."""
+    items = [f"({_ANY})" if i == position else _ANY for i in range(length)]
+    return func("trim", _rewritten(standing, _array(items), "\\1"))
+
+
+def _said(item: exp.Expr) -> exp.Expr:
+    """The text of a JSON value: a string's without its quotes and escapes, a number's or a
+    boolean's as written, and NULL for null."""
+    unquoted = func(
+        "substring",
+        item.copy(),
+        num(2),
+        exp.Sub(this=func("length", item.copy()), expression=num(2)),
+    )
+    return case(
+        [
+            (eq(item.copy(), lit("null")), null_of("TEXT")),
+            (like(item.copy(), '"%'), _replaced(unquoted, [(_QUOTE, '"'), (_BACKSLASH, "\\")])),
+        ],
+        item,
+    )
+
+
+def _compared(value: exp.Expr, kind: str) -> exp.Expr:
+    """A key value's text ``value`` as it is compared with a column of ``kind``."""
+    if kind in ("integer", "number"):
+        for pattern, new in (*_ZEROS_AFTER, _ZEROS_BEFORE):
+            value = _rewritten(value, pattern, new)
+        return value
+    if kind in ("boolean", "uuid"):
+        return func("lower", value)
+    if kind == "timestamp":
+        return func("replace", value, lit("T"), lit(" "))
+    return value
+
+
+def _held(column: str, kind: str) -> exp.Expr:
+    """A source column (of ``t``) of ``kind`` as a key value is compared with it: a whole number's
+    text is already the one its value has."""
+    text = cast(col(column, "t", quoted=True), "TEXT")
+    return text if kind == "integer" else _compared(text, kind)
+
+
+def _numeric_text(text: str) -> str:
+    for pattern, new in (*_ZEROS_AFTER, _ZEROS_BEFORE):
+        text = re.sub(pattern, new, text)
+    return text
+
+
+def _same(kind: str, said: str, held: str) -> bool:
+    if kind in ("integer", "number"):
+        return _numeric_text(said) == _numeric_text(held)
+    if kind in ("boolean", "uuid"):
+        return said.lower() == held.lower()
+    if kind == "timestamp":
+        return said.replace("T", " ") == held.replace("T", " ")
+    return said == held
+
+
+def names_row(keys: str | None, held: Sequence[tuple[str, str | None]]) -> bool:
+    """REQ-2450: whether the JSON array ``keys`` names the row whose columns, in the order the
+    crosswalk row names them, are of these kinds and hold these values as text: the comparison the
+    build makes in SQL, of one row already read."""
+    if keys is None:
+        return False
+    try:
+        # Each number as it is written: 0.10 and 1e3 are compared as their text, as in SQL.
+        values = json.loads(keys, parse_int=str, parse_float=str)
+    except json.JSONDecodeError:
+        return False  # such a row was refused by the build (BAD_KEYS) and named no row
+    if not isinstance(values, list) or len(values) != len(held):
+        return False
+    for value, (kind, text) in zip(values, held, strict=True):
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        if not isinstance(value, str) or text is None or not _same(kind, value, text):
+            return False
+    return True
+
+
+# -- the observations ------------------------------------------------------------------------------
+
+
+def _part(value: exp.Expr) -> exp.Expr:
+    return func("coalesce", value, lit(""))
+
+
+def _record(crosswalk: Crosswalk) -> exp.Expr:
+    """What a crosswalk row says it names, as a person reads it:
+    ``erp.vendors ["country","vendor_no"] = ["US",88]``."""
+    return concat(
+        [
+            _part(_text(crosswalk, "source")),
+            lit("."),
+            _part(_text(crosswalk, "table")),
+            lit(" "),
+            _part(_text(crosswalk, "columns")),
+            lit(" = "),
+            _part(_text(crosswalk, "keys")),
         ]
     )
 
 
-def _decodable(crosswalk: Crosswalk, mapping: CrosswalkMapping) -> exp.Expr:
-    """Whether a cross-reference row's key text decodes into ``mapping``'s key columns: each piece
-    decodes by its column's decoding and, split on a separator, no piece is left over."""
-    parts = [
-        _decodes(_piece(crosswalk, mapping, i), decoding)
-        for i, (_column, decoding) in enumerate(mapping.columns, start=1)
-    ]
-    if mapping.separator is not None:
-        extra = _piece(crosswalk, mapping, len(mapping.columns) + 1)
-        parts.append(paren(or_all([is_null(extra.copy()), eq(extra, lit(""))])))
-    return and_all(parts)
+def _names(crosswalk: Crosswalk, named: NamedSet) -> exp.Expr:
+    """A crosswalk row (``x``) that writes the source, table and columns of ``named``."""
+    said = (("source", named.source), ("table", named.table), ("columns", named.columns))
+    return and_all(
+        [
+            is_null(_text(crosswalk, name))
+            if value is None
+            else eq(_text(crosswalk, name), lit(value))
+            for name, value in said
+        ]
+    )
 
 
-def _decoded(crosswalk: Crosswalk, mapping: CrosswalkMapping, position: int) -> exp.Expr:
-    """The ``position``-th key piece decoded into its column's type, NULL where the key text does
-    not decode (a CASE, so the cast never runs on text that is not a number)."""
-    _column, decoding = mapping.columns[position - 1]
-    piece = _piece(crosswalk, mapping, position)
-    typed = cast(piece, "BIGINT") if decoding == "integer" else piece
-    return case([(_decodable(crosswalk, mapping), typed)], null_of(_KINDS[decoding]))
-
-
-_KINDS = {"integer": "BIGINT", "text": "TEXT"}
-
-
-def _decoded_name(position: int) -> str:
+def _key(position: int) -> str:
     return f"k{position}"
 
 
-def _keyed_rows(crosswalk: Crosswalk, mapping: CrosswalkMapping) -> exp.Select:
-    """The cross-reference rows of ``mapping``'s system, each with its golden id, its key text,
-    whether that text decodes and its decoded key pieces (``k1``, ``k2``...)."""
-    return query(
+def _rows_of(entity: Entity, crosswalk: Crosswalk, named: NamedSet) -> exp.Select:
+    """The crosswalk rows of ``entity`` that name ``named``: each its master id, what it names
+    and, where the set was read, whether its keys are an array of as many values (``ok``) and each
+    value as its column is compared (``k0``, ``k1``...)."""
+    rows = query(
         [
-            aliased(_text(crosswalk.golden_column), "golden_id"),
-            aliased(_text(crosswalk.key_column), "key_text"),
-            aliased(case([(_decodable(crosswalk, mapping), lit("1"))], lit("0")), "decodes"),
-            *(
-                aliased(_decoded(crosswalk, mapping, i), _decoded_name(i))
-                for i in range(1, len(mapping.columns) + 1)
-            ),
+            aliased(_text(crosswalk, "master_id"), "master_id"),
+            aliased(_record(crosswalk), "record"),
+            aliased(_standing(_text(crosswalk, "keys")), "j"),
         ],
         table_as(crosswalk.table_ref, "x"),
-        where=_matches(crosswalk, mapping),
+        where=and_all([_of(entity, crosswalk), _names(crosswalk, named)]),
     )
-
-
-def _joined(mapping: CrosswalkMapping, alias: str = "d") -> exp.Expr:
-    """A mapped table's row (``t``) holding the decoded key of a cross-reference row (``alias``):
-    an integer key column compared as a number, a text one as its text."""
-    parts = []
-    for i, (column, decoding) in enumerate(mapping.columns, start=1):
-        held = col(column, "t", quoted=True)
-        left = cast(held, "BIGINT") if decoding == "integer" else cast(held, "TEXT")
-        parts.append(eq(left, col(_decoded_name(i), alias)))
-    return and_all(parts)
-
-
-def mapped_view(entity: Entity, crosswalk: Crosswalk, mapping: CrosswalkMapping) -> exp.Select:
-    """The view Provisa generates for ``mapping``'s table: each cross-reference row of its system
-    whose key text decodes and holds a row of the table, with that row's key (``row_key``,
-    exactly the key the table's own observations locate the row by) and the golden id, its
-    authoritative key, beside it."""
-    key = row_key_expr(
-        entity.name,
-        mapping.table_name,
-        [c for c, _ in mapping.columns],
-        lambda c: col(c, "t", quoted=True),
-    )
-    decoded = exp.Subquery(
-        this=_keyed_rows(crosswalk, mapping), alias=exp.TableAlias(this=exp.to_identifier("d"))
+    if named.reason is not None:
+        return query([col("master_id", "a"), col("record", "a")], derived(rows, "a"))
+    n = len(named.held)
+    items = query(
+        [
+            col("master_id", "a"),
+            col("record", "a"),
+            aliased(case([(_is_array(col("j", "a"), n), num(1))], num(0)), "ok"),
+            *(aliased(_item(col("j", "a"), n, i), f"e{i}") for i in range(n)),
+        ],
+        derived(rows, "a"),
     )
     return query(
-        [aliased(key, "row_key"), aliased(col("golden_id", "d"), "golden_id")],
-        decoded,
-        joins=[join(table_as(mapping.table_ref, "t"), _joined(mapping))],
-        where=and_all(
-            [
-                eq(col("decodes", "d"), lit("1")),
-                is_not_null(col("golden_id", "d")),
-                not_(eq(col("golden_id", "d"), lit(""))),
-            ]
-        ),
+        [
+            col("master_id", "b"),
+            col("record", "b"),
+            col("ok", "b"),
+            *(
+                aliased(
+                    case(
+                        [(eq(col("ok", "b"), num(1)), _compared(_said(col(f"e{i}", "b")), kind))],
+                        null_of("TEXT"),
+                    ),
+                    _key(i),
+                )
+                for i, (_column, kind) in enumerate(named.held)
+            ),
+        ],
+        derived(items, "b"),
+    )
+
+
+def _found(entity: Entity, crosswalk: Crosswalk, named: NamedSet) -> exp.Select:
+    """Each set of key values the rows naming ``named`` give, once, with how many rows of its
+    table hold it (``n``) and the key of one (``row_key``), exactly the key the table's own
+    observations locate the row by."""
+    mapped = named.mapped
+    assert mapped is not None  # asked of a set that was read against the model
+    keys = [col(_key(i), "g") for i in range(len(named.held))]
+    given = query(
+        [col(_key(i), "d") for i in range(len(named.held))],
+        derived(_rows_of(entity, crosswalk, named), "d"),
+        where=eq(col("ok", "d"), num(1)),
         distinct=True,
+    )
+    row_key = row_key_expr(
+        entity.name, mapped.table_name, mapped.key_columns, lambda c: col(c, "t", quoted=True)
+    )
+    rows = query(
+        [
+            *(aliased(k.copy(), k.name) for k in keys),
+            aliased(row_key, "row_key"),
+        ],
+        derived(given, "g"),
+        joins=[
+            join(
+                table_as(mapped.table_ref, "t"),
+                and_all(
+                    [
+                        eq(_held(column, kind), key.copy())
+                        for (column, kind), key in zip(named.held, keys, strict=True)
+                    ]
+                ),
+            )
+        ],
+    )
+    held = [col(_key(i), "h") for i in range(len(named.held))]
+    return query(
+        [
+            *held,
+            aliased(func("min", col("row_key", "h")), "row_key"),
+            aliased(count(col("row_key", "h"), distinct=True), "n"),
+        ],
+        derived(rows, "h"),
+        group=[h.copy() for h in held],
+    )
+
+
+def _outcomes(entity: Entity, crosswalk: Crosswalk, named: NamedSet) -> exp.Select:
+    """Each crosswalk row naming ``named``: its master id, what it names, the key of the one row
+    it finds, or why it is not applied (``reason``), the first in :data:`REFUSALS`' order."""
+    master = col("master_id", "d")
+    no_master = paren(or_all([is_null(master.copy()), eq(master.copy(), lit(""))]))
+    if named.reason is not None:
+        return query(
+            [
+                col("master_id", "d"),
+                col("record", "d"),
+                aliased(null_of("TEXT"), "row_key"),
+                aliased(case([(no_master, lit(NO_MASTER_ID))], lit(named.reason)), "reason"),
+            ],
+            derived(_rows_of(entity, crosswalk, named), "d"),
+        )
+    reason = case(
+        [
+            (no_master, lit(NO_MASTER_ID)),
+            (eq(col("ok", "d"), num(0)), lit(BAD_KEYS)),
+            (is_null(col("n", "f")), lit(UNKNOWN_KEY)),
+            (gt(col("n", "f"), num(1)), lit(SEVERAL_ROWS)),
+        ],
+        null_of("TEXT"),
+    )
+    return query(
+        [
+            col("master_id", "d"),
+            col("record", "d"),
+            col("row_key", "f"),
+            aliased(reason, "reason"),
+        ],
+        derived(_rows_of(entity, crosswalk, named), "d"),
+        joins=[
+            join(
+                derived(_found(entity, crosswalk, named), "f"),
+                and_all([eq(col(_key(i), "f"), col(_key(i), "d")) for i in range(len(named.held))]),
+                side="LEFT",
+            )
+        ],
     )
 
 
 def _observation(
     entity: Entity,
+    crosswalk: Crosswalk,
     *,
     row_key: exp.Expr,
-    source_ref: str,
     source_table: str,
-    source_column: exp.Expr,
     role: str,
     key_space: exp.Expr,
     raw_value: exp.Expr,
-    norm_value: exp.Expr,
     canonical: exp.Expr,
 ) -> list[exp.Expr]:
     """An observation row's columns, in the observation table's order (``build.OBS_COLUMNS``)."""
+    master = crosswalk.column("master_id")
     return [
         aliased(lit(entity.name), "entity"),
         aliased(row_key, "row_key"),
-        aliased(lit(source_ref), "source_ref"),
+        aliased(lit(f"{crosswalk.table_name}.{master}"), "source_ref"),
         aliased(lit(source_table), "source_table"),
-        aliased(source_column, "source_column"),
+        aliased(lit(master), "source_column"),
         aliased(lit(role), "role"),
         aliased(key_space, "key_space"),
         aliased(raw_value, "raw_value"),
-        aliased(norm_value, "norm_value"),
+        aliased(raw_value.copy(), "norm_value"),
         aliased(null_of("TIMESTAMP"), "seen_at"),
         aliased(canonical, "canonical"),
         aliased(null_of("DOUBLE PRECISION"), "score"),
@@ -310,161 +585,86 @@ def _observation(
 
 
 def crosswalk_observations(
-    entity: Entity, crosswalks: "list[Crosswalk]", domain_id: str
+    entity: Entity, crosswalks: "Iterable[ResolvedCrosswalk]", domain_id: str
 ) -> list[exp.Select]:
-    """Domain ``domain_id``'s row locator observations from ``crosswalks``: one per row of each
-    mapped table of the domain that its mapped view (:func:`mapped_view`) names, its value the
-    golden id in the adapter's space."""
+    """Domain ``domain_id``'s row locator observations from ``crosswalks``: one per master id of
+    each row of the domain's tables they name, its value the master id and beside it
+    (``canonical``) what the crosswalk row names."""
     out: list[exp.Select] = []
-    for crosswalk in crosswalks:
-        for mapping in crosswalk.mappings:
-            if mapping.domain_id != domain_id:
-                continue
-            view = mapped_view(entity, crosswalk, mapping)
+    for r in crosswalks:
+        by_table: dict[str, list[NamedSet]] = {}
+        for named in r.sets:
+            if named.mapped is not None and named.mapped.domain_id == domain_id:
+                by_table.setdefault(named.mapped.table_name, []).append(named)
+        for table_name, sets in sorted(by_table.items()):
+            outcomes = union_all([_outcomes(entity, r.crosswalk, named) for named in sets])
+            found = query(
+                [
+                    aliased(col("master_id", "o"), "master_id"),
+                    aliased(col("row_key", "o"), "row_key"),
+                    aliased(func("min", col("record", "o")), "record"),
+                ],
+                derived(outcomes, "o"),
+                where=is_null(col("reason", "o")),
+                group=[col("master_id", "o"), col("row_key", "o")],
+            )
             out.append(
                 query(
                     _observation(
                         entity,
+                        r.crosswalk,
                         row_key=col("row_key", "v"),
-                        source_ref=crosswalk.source_ref,
-                        source_table=mapping.table_name,
-                        source_column=lit(crosswalk.golden_column),
+                        source_table=table_name,
                         role=LOCATOR_ROLE,
-                        key_space=lit(crosswalk.space),
-                        raw_value=col("golden_id", "v"),
-                        norm_value=col("golden_id", "v"),
-                        canonical=null_of("TEXT"),
+                        key_space=lit(r.crosswalk.space),
+                        raw_value=col("master_id", "v"),
+                        canonical=col("record", "v"),
                     ),
-                    exp.Subquery(this=view, alias=exp.TableAlias(this=exp.to_identifier("v"))),
+                    derived(found, "v"),
                 )
             )
     return out
 
 
-def _refused_select(
-    entity: Entity,
-    crosswalk: Crosswalk,
-    reason: exp.Expr,
-    source: exp.Expr,
-    *,
-    joins: "list[exp.Join] | None" = None,
-    where: exp.Expr,
-) -> exp.Select:
-    """The refusal observations of the cross-reference rows (``x``) ``where`` holds, each for
-    ``reason``: its row located by its values, its key text, its system (``norm_value``), its
-    source table where the hub has one (``source_column``) and its golden id (``canonical``)."""
-    system = _text(crosswalk.system_column)
-    table = (
-        null_of("TEXT")
-        if crosswalk.source_table_column is None
-        else _text(crosswalk.source_table_column)
-    )
-    located = func(
-        "md5",
-        concat(
-            [
-                lit(f"{entity.name}|{crosswalk.table_name}|"),
-                func("coalesce", system.copy(), lit("")),
-                lit("|"),
-                func("coalesce", table.copy(), lit("")),
-                lit("|"),
-                func("coalesce", _text(crosswalk.key_column), lit("")),
-                lit("|"),
-                func("coalesce", _text(crosswalk.golden_column), lit("")),
-            ]
-        ),
-    )
-    return query(
-        _observation(
-            entity,
-            row_key=located,
-            source_ref=f"{crosswalk.table_name}.{crosswalk.key_column}",
-            source_table=crosswalk.table_name,
-            source_column=table,
-            role=REFUSED_ROLE,
-            key_space=reason,
-            raw_value=_text(crosswalk.key_column),
-            norm_value=system,
-            canonical=_text(crosswalk.golden_column),
-        ),
-        source,
-        joins=joins or [],
-        where=where,
-    )
+def refusal_key(
+    entity: Entity, table_name: str, reason: exp.Expr, parts: Sequence[exp.Expr]
+) -> exp.Expr:
+    """What locates a refusal: its entity, crosswalk table, reason and values, hashed."""
+    pieces: list[exp.Expr] = [lit(f"{entity.name}|{table_name}|"), reason]
+    for part in parts:
+        pieces += [lit("|"), _part(part)]
+    return func("md5", concat(pieces))
 
 
 def refused_observations(
-    entity: Entity, crosswalks: "list[Crosswalk]", domain_id: str
+    entity: Entity, crosswalks: "Iterable[ResolvedCrosswalk]", domain_id: str
 ) -> list[exp.Select]:
-    """Domain ``domain_id``'s refusals: each row of a cross-reference table of the domain that no
-    mapped view takes, with why (:data:`REFUSALS`), the first reason in that order."""
+    """Domain ``domain_id``'s refusals: each row of a crosswalk table of the domain that is not
+    applied, with why, what it names (``raw_value``) and its master id (``canonical``)."""
     out: list[exp.Select] = []
-    for crosswalk in crosswalks:
-        if crosswalk.domain_id != domain_id:
+    for r in crosswalks:
+        if r.crosswalk.domain_id != domain_id or not r.sets:
             continue
-        golden = _text(crosswalk.golden_column)
-        no_golden = paren(or_all([is_null(golden.copy()), eq(golden.copy(), lit(""))]))
-        whens: list[tuple[exp.Expr, exp.Expr]] = [(no_golden, lit(NO_GOLDEN_ID))]
-        mapped = [_matches(crosswalk, m) for m in crosswalk.mappings]
-        whens.append(
-            (
-                not_(paren(or_all(mapped))) if mapped else eq(num(1), num(1)),
-                lit(UNMAPPED_SYSTEM),
-            )
-        )
-        whens.extend(
-            (
-                and_all([_matches(crosswalk, m), not_(paren(_decodable(crosswalk, m)))]),
-                lit(UNDECODABLE_KEY),
-            )
-            for m in crosswalk.mappings
-        )
-        reason = case(whens)
+        outcomes = union_all([_outcomes(entity, r.crosswalk, named) for named in r.sets])
         out.append(
-            _refused_select(
-                entity,
-                crosswalk,
-                reason,
-                table_as(crosswalk.table_ref, "x"),
-                where=is_not_null(reason.copy()),
+            query(
+                _observation(
+                    entity,
+                    r.crosswalk,
+                    row_key=refusal_key(
+                        entity,
+                        r.crosswalk.table_name,
+                        col("reason", "o"),
+                        [col("master_id", "o"), col("record", "o")],
+                    ),
+                    source_table=r.crosswalk.table_name,
+                    role=REFUSED_ROLE,
+                    key_space=col("reason", "o"),
+                    raw_value=col("record", "o"),
+                    canonical=col("master_id", "o"),
+                ),
+                derived(outcomes, "o"),
+                where=is_not_null(col("reason", "o")),
             )
         )
-        # A decodable key of a mapped system whose table holds no row with that key.
-        for m in crosswalk.mappings:
-            decoded = exp.Subquery(
-                this=query(
-                    [
-                        exp.Star(),
-                        *(
-                            aliased(_decoded(crosswalk, m, i), _decoded_name(i))
-                            for i in range(1, len(m.columns) + 1)
-                        ),
-                    ],
-                    table_as(crosswalk.table_ref, "x"),
-                ),
-                alias=exp.TableAlias(this=exp.to_identifier("x")),
-            )
-            held = exp.Exists(
-                this=query(
-                    [num(1)],
-                    table_as(m.table_ref, "t"),
-                    where=_joined(m, "x"),
-                )
-            )
-            out.append(
-                _refused_select(
-                    entity,
-                    crosswalk,
-                    lit(NO_SOURCE_ROW),
-                    decoded,
-                    where=and_all(
-                        [
-                            not_(no_golden.copy()),
-                            _matches(crosswalk, m),
-                            _decodable(crosswalk, m),
-                            not_(held),
-                        ]
-                    ),
-                )
-            )
     return out

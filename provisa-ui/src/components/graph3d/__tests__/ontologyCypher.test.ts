@@ -24,6 +24,8 @@ import {
   type TermsGraph,
 } from "../ontologyCypher";
 import { glossaryGraph, termEdges, type TermRow } from "../ontologyData";
+import { withoutParameterized, withoutViews } from "../graphModel";
+import { DERIVED_SOURCE_ID } from "../../../types/admin";
 import WALKS from "./ontologyWalks.json";
 
 vi.mock("../../../api/metaGraph", async (importOriginal) => ({
@@ -469,6 +471,13 @@ function termRows(terms: number[], shown: Shown, edgeTypes: string[]): TermRow[]
           }))
       : [];
   const tableOf = (id: number) => d.tables.find((t) => t[0] === id)!;
+  // A table's parameters and whether it is a view passing its columns through, as the view reads
+  // them (tableParameters.ts, tableViews.ts).
+  const marks = (t: (typeof d.tables)[number]) => ({
+    tableColumns: t[4] ? [{ columnKey: `${t[0]}:_nf_id`, parameterOpaque: true }] : [],
+    sourceId: t[6] ? DERIVED_SOURCE_ID : "erp",
+    passesThrough: t[5] as boolean,
+  });
   return terms.map((id) => ({
     id,
     name: d.terms.find((t) => t[0] === id)![1] as string,
@@ -504,6 +513,7 @@ function termRows(terms: number[], shown: Shown, edgeTypes: string[]): TermRow[]
               tableName: t[1] as string,
               domainId: t[2] as string,
               dataProductTables: products(t[0] as number),
+              ...marks(t),
             })),
         }
       : {}),
@@ -520,9 +530,13 @@ function termRows(terms: number[], shown: Shown, edgeTypes: string[]): TermRow[]
                 tableId: t[0] as number,
                 tableName: t[1] as string,
                 domainId: t[2] as string,
+                column: {
+                  passesThrough: d.columns.find((c) => `${c[0]}:${c[1]}` === r[1])![2] as boolean,
+                },
                 registeredTable: {
                   id: t[0] as number,
                   dataProductTables: products(t[0] as number),
+                  ...marks(t),
                 },
               };
             })
@@ -541,7 +555,12 @@ describe("the nodes and edges a walk's Cypher reads", () => {
   it.each(drawnWalks.map((w) => [w.name, w] as const))("%s are what the view draws", (_n, w) => {
     const terms = w.nodes.filter((n) => n.startsWith("term:")).map((n) => Number(n.slice(5)));
     const rows = termRows(terms, w.shown, w.edgeTypes);
-    const g = glossaryGraph(rows, termEdges(rows));
+    // As the graph draws it: by its Include options, a centre always kept (REQ-2174).
+    const { parameterized, views, centres } = w.shown.include;
+    const keep = new Set<string>(centres);
+    const read = glossaryGraph(rows, termEdges(rows));
+    const params = parameterized ? read : withoutParameterized(read, keep).graph;
+    const g = views ? params : withoutViews(params, keep).graph;
     expect(g.nodes.map((n) => n.id).sort()).toEqual([...w.nodes].sort());
     const pair = (a: string, b: string) => [a, b].sort().join(" ");
     expect([...new Set(g.edges.map((e) => pair(e.a, e.b)))].sort()).toEqual(

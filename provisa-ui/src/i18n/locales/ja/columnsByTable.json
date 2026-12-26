@@ -1,0 +1,14 @@
+{
+  "columnsByTable": {
+    "search": "テーブルと列を検索",
+    "searchWithRole": "テーブル、列、ロールを検索",
+    "noMatch": "一致する列はありません。",
+    "open": "{{table}} の列を表示",
+    "close": "{{table}} の列を非表示",
+    "restrictedTo": "<roles></roles> に制限",
+    "count_one": "{{count}} 列",
+    "count_other": "{{count}} 列",
+    "countFound_one": "{{count}} 列中 {{found}} 列",
+    "countFound_other": "{{count}} 列中 {{found}} 列"
+  }
+}

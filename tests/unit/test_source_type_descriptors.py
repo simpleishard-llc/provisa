@@ -176,8 +176,8 @@ class TestGeneratedSetsEqualTheHandKept:
     def test_routed_through_the_engine(self):
         from provisa.transpiler.router import VIRTUAL_SOURCES
 
+        # REQ-1660 (amended 2026-12-23): a SQLite file is read directly where it answers alike.
         assert VIRTUAL_SOURCES == {
-            "sqlite",
             "mongodb",
             "cosmosdb",
             "jdbc",

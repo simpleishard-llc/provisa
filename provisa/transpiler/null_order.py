@@ -141,13 +141,13 @@ def _held_in(relation: exp.Expr, name: str) -> bool:
     if not isinstance(relation, exp.Table):
         return False
     if not relation.db:
-        cte = _cte_of(relation)
+        cte = cte_of(relation)
         if cte is not None:
             return not cte.args["alias"].columns and _answered(cte.this, name)
     return name in relation.meta.get(_REQUIRED, ())
 
 
-def _cte_of(table: exp.Table) -> exp.CTE | None:
+def cte_of(table: exp.Table) -> exp.CTE | None:
     """The CTE ``table`` names, the nearest of the statements it is in: one named before the CTE
     ``table`` is in itself, never that one."""
     scope, within = table.parent, None

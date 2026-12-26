@@ -95,6 +95,20 @@
     "withdrawn": "Retirada",
     "withdrawnTitle": "Fora de produção: nenhum papel a lê até que seja restabelecida",
     "sourceWithdrawnTitle": "Sua fonte {{source}} está retirada: nenhum papel a lê até que a fonte seja restabelecida",
-    "suggestProduct": "Sugerir um produto"
+    "suggestProduct": "Sugerir um produto",
+    "tagFilter": "Tag",
+    "tagName": {
+      "fact": "fato",
+      "dimension": "dimensão",
+      "data_quality": "qualidade de dados",
+      "entity_links": "vínculos de entidade",
+      "library": "biblioteca",
+      "parameterized": "parametrizada",
+      "not_generated": "Não geradas"
+    },
+    "generatedTitle": {
+      "entity_links": "Gerada pelo Provisa: os vínculos de entidade do domínio e as arestas entre suas entidades",
+      "library": "Gerada pelo Provisa: os documentos da biblioteca do domínio e suas seções"
+    }
   }
 }

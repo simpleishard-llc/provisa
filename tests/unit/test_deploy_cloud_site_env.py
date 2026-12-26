@@ -83,10 +83,15 @@ def _ready(tmp_path: Path, *, tfvars: str = "", files: dict | None = None, env: 
     script = f"""
 set -Eeuo pipefail
 SITE=https://cloud.provisa.dev
-CLOUD_TF_DIR={tf}
+CLOUD_TF_DIR={tf} STAGE={tmp_path} RELEASE_TAG=v0.1.0-alpha.519
+# The tag's own module (test_deploy_cloud_release_module.py) is stood in for by this directory.
+fetch_release_tag() {{ :; }}
+release_module() {{ TF_MODULE_DIR="$CLOUD_TF_DIR"; }}
+terraform() {{ [ "$1" = validate ]; }}
 {_function("org_base_domain")}
 {_function("tf_unset_variables")}
 {_function("tf_variable_value")}
+{_function("release_variables_set")}
 {_function("release_terraform_ready")}
 release_terraform_ready
 echo READY

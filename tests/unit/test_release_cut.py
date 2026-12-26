@@ -9,9 +9,9 @@
 # permission from the copyright holder.
 
 """A release is cut by the "Release: cut" workflow, from its own branch release/<version>: the
-suites and the dry-run build pass on that branch first, its notes are generated and committed
-before its tag is made, a generation failure leaves no commit and no tag, no hand-written release
-page is overwritten, and the cut starts the release workflows on the new tag, which itself starts nothing. Once published,
+suites pass on that branch, "Release: package" generates and commits its notes there and starts the
+dry-run build on that commit, a generation failure leaves no commit, no hand-written release page is
+overwritten, and the cut tags the very commit that build passed on and starts the release workflows on the new tag, which itself starts nothing. Once published,
 the branch merges to main and to dev and is deleted.
 
 The preflight runs against a real temporary Git repository; the workflow is read as YAML."""
@@ -19,6 +19,7 @@ The preflight runs against a real temporary Git repository; the workflow is read
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 from pathlib import Path
 
@@ -182,21 +183,31 @@ def test_a_cut_is_run_by_hand_with_a_version_and_never_cancelled():
     assert checkout["with"] == {"fetch-depth": 0}  # the run's own commit, all of its history
 
 
-def test_the_notes_are_generated_and_checked_before_anything_is_committed_or_tagged():
-    runs = [step.get("run", "") for step in _steps()]
-    order = [
-        next(i for i, r in enumerate(runs) if needle in r)
-        for needle in (
+def _package_steps() -> list[dict]:
+    return _load("release-package.yml")["jobs"]["package"]["steps"]
+
+
+def _order_of(steps: list[dict], needles: tuple[str, ...]) -> list[int]:
+    runs = [step.get("run", "") for step in steps]
+    return [next(i for i, r in enumerate(runs) if needle in r) for needle in needles]
+
+
+def test_the_notes_are_generated_and_checked_and_committed_before_the_dry_run():
+    order = _order_of(
+        _package_steps(),
+        (
+            'release_cut_check.py --ref "$GITHUB_REF" --version "$VERSION"',
             "release_cut_check.py --version",
             'gen_release_notes.py --from "$PREVIOUS" --to HEAD --version "$VERSION"',
             "--written",
             "git commit",
-            'git tag -a "$VERSION"',
-            'git push --atomic origin "HEAD:refs/heads/release/$VERSION" "refs/tags/$VERSION"',
-            "gh workflow run build-dmg.yml",
-        )
-    ]
+            'git push origin "HEAD:refs/heads/release/$VERSION"',
+            'gh workflow run build-dmg.yml --ref "release/$VERSION" -f version="$VERSION" '
+            "-f publish=false",
+        ),
+    )
     assert order == sorted(order)
+    runs = [step.get("run", "") for step in _package_steps()]
     generate = next(r for r in runs if "gen_release_notes.py" in r)
     assert generate.startswith("set -euo pipefail")  # its exit 2 stops the job here
     assert 'if [ ! -f "docs/releases/$VERSION.md" ]' in generate
@@ -206,8 +217,78 @@ def test_the_notes_are_generated_and_checked_before_anything_is_committed_or_tag
         "git add -A provisa-ui/src/generated/releaseNotes.json docs/releases mkdocs.yml CHANGELOG.md"
         in commit
     )
-    assert 'git commit -m "chore(release): $VERSION notes"' in commit
+    # Empty when no note changed: the cut takes only a branch that ends in this commit.
+    assert 'git commit --allow-empty -m "chore(release): $VERSION notes"' in commit
     assert cut.cut_subject("$VERSION") == "chore(release): $VERSION notes"
+    # It makes no tag and publishes nothing.
+    assert not any("git tag" in r or "publish=true" in r or "--force" in r for r in runs)
+
+
+def test_packaging_is_run_by_hand_and_never_beside_a_cut():
+    workflow = _load("release-package.yml")
+    assert set(_on(workflow)) == {"workflow_dispatch"}
+    assert set(_on(workflow)["workflow_dispatch"]["inputs"]) == {"version"}
+    assert workflow["concurrency"] == _load("release-cut.yml")["concurrency"]
+    assert workflow["permissions"] == {"contents": "write", "actions": "write"}
+    assert "if" not in workflow["jobs"]["package"]  # a skipped job refuses nothing
+    assert _package_steps()[0]["with"] == {"fetch-depth": 0}
+
+
+def test_the_cut_tags_the_packaged_commit_and_commits_nothing():
+    """521 was built twice: the cut committed the notes after the dry run, so the commit it tagged
+    was not the one that had passed."""
+    order = _order_of(
+        _steps(),
+        (
+            "release_cut_check.py --version",
+            "git log -1 --format=%s",
+            "scripts/release_gate.py",
+            "publish_from_run.py dry-runs",
+            'git tag -a "$VERSION"',
+            'gate-failures.md" >>',
+            "gh workflow run build-dmg.yml",
+        ),
+    )
+    assert order == sorted(order) and len(set(order)) == len(order)
+    text = "\n".join(step.get("run", "") for step in _steps())
+    assert "git commit" not in text and "gen_release_notes" not in text
+    assert (
+        'git push --atomic origin "HEAD:refs/heads/release/$VERSION" "refs/tags/$VERSION"' in text
+    )
+
+
+@pytest.mark.parametrize(
+    ("subjects", "accepted"),
+    [
+        ((cut.cut_subject("v0.1.0-alpha.480"),), True),
+        ((), False),
+        ((cut.cut_subject("v0.1.0-alpha.480"), "fix: after the packages"), False),
+        ((cut.cut_subject("v0.1.0-alpha.479"),), False),
+    ],
+)
+def test_a_branch_that_does_not_end_in_this_versions_notes_is_not_cut(repo, subjects, accepted):
+    for subject in subjects:
+        _commit(repo, subject, **{"docs/releases/v0.1.0-alpha.480.md": subject})
+    step = next(s for s in _steps() if "git log -1 --format=%s" in s.get("run", ""))
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=repo,
+        env={**os.environ, "VERSION": "v0.1.0-alpha.480", "GITHUB_REF_NAME": "release/x"},
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode == 0) is accepted, done.stdout
+    assert accepted or "run Release: package on it" in done.stdout
+
+
+def test_the_cut_publishes_the_dry_run_of_its_commit():
+    """The packages that passed are published, built once."""
+    [found] = [s for s in _steps() if "publish_from_run.py dry-runs" in s.get("run", "")]
+    assert "if" not in found
+    assert '--sha "$GITHUB_SHA"' in found["run"] and '>> "$GITHUB_OUTPUT"' in found["run"]
+    [publish] = [s for s in _steps() if "gh workflow run" in s.get("run", "")]
+    assert publish["env"]["RUNS"] == f"${{{{ steps.{found['id']}.outputs.runs }}}}"
+    assert '-f publish=true -f publish_from_run="$RUNS"' in publish["run"]
 
 
 _RELEASE_WORKFLOWS = (
@@ -328,7 +409,6 @@ def test_the_ref_is_refused_before_anything_else_runs():
 
 def test_the_tag_comes_after_the_suites_and_the_dry_run_build_passed_on_the_branch():
     gate = _index("scripts/release_gate.py")
-    assert _index('gen_release_notes.py --from "$PREVIOUS"') > gate
     assert _index('git tag -a "$VERSION"') > gate
     script = _steps()[gate]["run"]
     assert script.startswith("set -euo pipefail")
@@ -336,12 +416,13 @@ def test_the_tag_comes_after_the_suites_and_the_dry_run_build_passed_on_the_bran
     assert "if" not in _steps()[gate]  # a beta or production release cannot waive it
 
 
-def test_the_notes_commit_and_the_tag_reach_the_branch_together_and_nothing_is_forced():
+def test_the_tag_is_refused_when_the_branch_has_moved_and_nothing_is_forced():
     push = _steps()[_index('git tag -a "$VERSION"')]["run"]
     assert push.count("git push") == 1
     assert "HEAD:main" not in push
     for path in (
         _WORKFLOWS / "release-cut.yml",
+        _WORKFLOWS / "release-package.yml",
         _WORKFLOWS / "release-publish.yml",
     ):
         text = path.read_text()

@@ -52,19 +52,19 @@ class _FakeAcquire:
 async def test_available_schemas_uses_engine_reachable_on_wrapped_engine(monkeypatch):
     # native_schemas returns None -> forces the engine-reachability branch (line 324).
     reachable = SimpleNamespace(reachable=lambda source_type: False)
+    fake_pool = SimpleNamespace(acquire=lambda: _FakeAcquire(object()))
     fake_state = SimpleNamespace(
+        model_db=fake_pool,
         source_types={"warehouse": "snowflake"},
         source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         federation_engine=SimpleNamespace(engine=reachable),
     )
-    fake_pool = SimpleNamespace(acquire=lambda: _FakeAcquire(object()))
 
     from tests.unit.gate_identity import grant
 
     info, _ = grant(monkeypatch, "table_registration", state=fake_state)
     with (
         patch("provisa.api.app.state", fake_state),
-        patch("provisa.api.admin.schema_query._get_pool", new=AsyncMock(return_value=fake_pool)),
         patch("provisa.api.admin.introspect.native_schemas", new=AsyncMock(return_value=None)),
     ):
         result = await Query().available_schemas(info, source_id="warehouse")
@@ -98,15 +98,15 @@ async def test_suggest_table_alias_defaults_to_snake_case(monkeypatch):  # REQ-1
     # suggest_table_alias's own docstring promises "a plain snake_case alias" — it used to
     # instead read the SOURCE's gql_naming_convention (default "apollo_graphql", a camelCase
     # convention), producing e.g. "irisIris" instead of "iris_iris" for a two-word table name.
-    fake_state = SimpleNamespace()  # no global_sql_naming_convention set -> getattr default "snake"
     fake_pool = SimpleNamespace(acquire=lambda: _FakeAcquire(_FakeConn()))
+    # no global_sql_naming_convention set -> getattr default "snake"
+    fake_state = SimpleNamespace(model_db=fake_pool)
 
     from tests.unit.gate_identity import grant
 
     info, _ = grant(monkeypatch, "table_registration", state=fake_state)
     with (
         patch("provisa.api.app.state", fake_state),
-        patch("provisa.api.admin.schema_query._get_pool", new=AsyncMock(return_value=fake_pool)),
     ):
         result = await Query().suggest_table_alias(
             info, table_name="IrisSpecies", domain_id="shelter", source_id="kaggle-iris-dataset"
@@ -120,15 +120,14 @@ async def test_suggest_table_alias_prefix_is_a_sql_identifier(monkeypatch):  # R
     # A taken name gets the source in front: its catalog name, since a hyphen in the id is no SQL
     # identifier character. Run 42541883433 offered "kg_1_iris-flower-dataset_iris__iris", which
     # the SQL page then could not parse.
-    fake_state = SimpleNamespace()
     fake_pool = SimpleNamespace(acquire=lambda: _FakeAcquire(_FakeConn(("iris",))))
+    fake_state = SimpleNamespace(model_db=fake_pool)
 
     from tests.unit.gate_identity import grant
 
     info, _ = grant(monkeypatch, "table_registration", state=fake_state)
     with (
         patch("provisa.api.app.state", fake_state),
-        patch("provisa.api.admin.schema_query._get_pool", new=AsyncMock(return_value=fake_pool)),
     ):
         result = await Query().suggest_table_alias(
             info, table_name="iris", domain_id="shelter", source_id="kaggle-iris-dataset"
@@ -146,8 +145,8 @@ async def test_suggest_table_alias_honors_the_orgs_sql_naming_convention(
     # process-wide value: REQ-1327 makes naming the org's, read from the org the call is bound to.
     from provisa.core import request_context
 
-    fake_state = SimpleNamespace()
     fake_pool = SimpleNamespace(acquire=lambda: _FakeAcquire(_FakeConn()))
+    fake_state = SimpleNamespace(model_db=fake_pool)
 
     from tests.unit.gate_identity import grant
 
@@ -159,9 +158,6 @@ async def test_suggest_table_alias_honors_the_orgs_sql_naming_convention(
     try:
         with (
             patch("provisa.api.app.state", fake_state),
-            patch(
-                "provisa.api.admin.schema_query._get_pool", new=AsyncMock(return_value=fake_pool)
-            ),
         ):
             result = await Query().suggest_table_alias(
                 info,
@@ -180,8 +176,8 @@ async def test_suggest_table_alias_honors_the_orgs_sql_naming_convention(
 async def test_suggest_table_alias_is_the_naming_authoritys(monkeypatch):  # REQ-2361, REQ-194
     # The suggestion comes from naming.suggest_table_alias, asked with the names other sources'
     # tables hold in the domain and the org's SQL convention; the resolver composes nothing.
-    fake_state = SimpleNamespace()
     fake_pool = SimpleNamespace(acquire=lambda: _FakeAcquire(_FakeConn(("orders", "pg_orders"))))
+    fake_state = SimpleNamespace(model_db=fake_pool)
     asked: list[tuple] = []
 
     def _authority(table_name, source_id, taken, convention):
@@ -193,7 +189,6 @@ async def test_suggest_table_alias_is_the_naming_authoritys(monkeypatch):  # REQ
     info, _ = grant(monkeypatch, "table_registration", state=fake_state)
     with (
         patch("provisa.api.app.state", fake_state),
-        patch("provisa.api.admin.schema_query._get_pool", new=AsyncMock(return_value=fake_pool)),
         patch("provisa.compiler.naming.suggest_table_alias", new=_authority),
     ):
         result = await Query().suggest_table_alias(

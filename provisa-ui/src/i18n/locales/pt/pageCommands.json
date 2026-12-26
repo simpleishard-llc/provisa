@@ -28,7 +28,7 @@
     "addEnvironment": "Crie um ambiente: uma cópia do modelo para alterar e testar antes de mesclá-la.",
     "addSyncTarget": "Adicione um catálogo no qual o modelo é publicado.",
     "addTerm": "Adicione um termo manualmente, para um conceito que nenhuma coluna sozinha contém.",
-    "termStewardship": "Abra Saúde do contexto, onde o resumo de stewardship mostra o que os agentes veem e o que aguarda uma aprovação.",
+    "addEntity": "Criar uma entidade a partir de um termo do glossário, para que seus registros sejam correspondidos entre as fontes.",
     "ontologyView": "Desenhe os termos e as suas relações como um grafo no lugar da lista.",
     "ontologyImports": "Importe um arquivo de ontologia e revise os termos e os alinhamentos que ele traz.",
     "ontologyGenerate": "Rascunhe com IA termos a partir de um documento, ou relações e definições para os seus termos.",

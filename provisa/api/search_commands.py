@@ -310,9 +310,11 @@ async def generate_explore_queries(  # REQ-1852
     llm: Any = ProvisaLLMClient("sql_generation", config=cfg, api_keys=api_keys)
 
     from provisa.nl.scope import selected_scope
+    from provisa.security.selected_domains import narrowed
     from provisa.security.rights import require_role as _role_of
 
-    scope = selected_scope(_role_of(state.roles, role), domains)
+    # REQ-2465: at an agent's address, its domains bound the ones asked for.
+    scope = narrowed(selected_scope(_role_of(state.roles, role), domains))
     await run_nl_job(
         job_id, question, role, state, job_store, llm, strict=strict, deliver=None, scope=scope
     )

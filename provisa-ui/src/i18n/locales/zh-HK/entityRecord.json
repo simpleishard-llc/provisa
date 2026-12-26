@@ -1,0 +1,59 @@
+{
+  "entityRecord": {
+    "golden": "黃金記錄",
+    "goldenHelp": "從與此記錄配對的所有來源列中為其保留的值，每個值都註明其來源欄位以及保留它的規則。",
+    "value": {
+      "name": "名稱",
+      "alias": "其他名稱",
+      "key": "權威鍵",
+      "identifier": "識別碼",
+      "attribute": "屬性"
+    },
+    "reason": {
+      "canonical": "來自規範來源",
+      "authoritative": "權威鍵",
+      "linked": "已配對列的識別碼"
+    },
+    "nameWithheld": "此記錄的名稱來自您無法讀取的來源。",
+    "noName": "沒有來源為此記錄提供名稱。",
+    "adoptedIn": "採用於",
+    "sources": "來源記錄",
+    "noSources": "您無法讀取與此記錄配對的任何來源列。",
+    "system": "系統",
+    "table": "表",
+    "key": "鍵",
+    "keyUnavailable": "鍵對您不可用",
+    "matchedBy": "配對依據",
+    "rung": {
+      "locator": "行定位符",
+      "identifier": "識別碼",
+      "key": "權威鍵",
+      "name": "名稱配對",
+      "probabilistic": "概率匹配"
+    },
+    "ruleIn": "{{rule}} {{space}}",
+    "match": "{{rule}}，分數 {{score}}",
+    "stewardsAlias": "「{{alias}}」是數據管家為「{{canonical}}」設定的別名",
+    "alias": "「{{alias}}」是「{{canonical}}」的別名",
+    "reference": "主 ID {{master}}，鍵 {{keys}}，所在表",
+    "lineage": "血緣",
+    "columnLineage": "{{view}} 的欄位血緣：",
+    "related": "相關記錄",
+    "details": "詳細資料",
+    "hubKey": "中心表鍵",
+    "normName": "規範化名稱",
+    "firstSeen": "首次出現",
+    "lastSeen": "最近出現",
+    "retired": "已停用",
+    "excluded": "已排除",
+    "yes": "是",
+    "no": "否",
+    "records": "記錄",
+    "sourceRows": "來源列",
+    "needReview": "待審核的別名",
+    "keptValue": "值",
+    "source": "來源",
+    "whyKept": "保留原因",
+    "valuesOf": "{{table}}，{{key}} 的值"
+  }
+}

@@ -93,10 +93,12 @@ OUT_OF_SCOPE: dict[str, str] = {
     "admin_request": "UI confirmation passthrough",
     "upload_code": "hands written files to the browser as an admin request the person confirms",
     "request_credentials": "chat UI: the form a person enters a source's credentials in",
+    "request_improvement": "hands a drafted request to the browser for the person to confirm",
     "source_types": "static metadata",
     "navigate": "UI route change",
     "present_choice": "UI widget",
     "show_plan": "chat UI: the plan Polly shows for the turn",
+    "run_helpers": "chat only: Polly's own model working on independent parts at once",
     "read_screen": "UI state",
     "web_search": "hosted by the model vendor",
     "web_fetch": "hosted by the model vendor",
@@ -206,6 +208,8 @@ _JOBS: dict[str, tuple[str, ...]] = {
         "read_channel",
         "list_channels",
     ),
+    # REQ-2467: the signed-in person's own requests.
+    "MCP-CMD-IMPROVEMENTS": ("draft_improvement_request", "list_improvement_requests"),
 }
 
 PENDING: dict[str, str] = {tool: job for job, tools in _JOBS.items() for tool in tools}

@@ -20,6 +20,7 @@
     "scope_rls_rule": "行规则",
     "scope_role": "角色",
     "scope_metric": "指标",
+    "scope_agent": "代理",
     "scope_document": "文档",
     "scope_section": "文档章节",
     "idLabel": "标签 ID",
@@ -64,13 +65,14 @@
     "derivedTag": "派生",
     "derivedTagHelp": "由每个对象自身的注册推导而来，从不手动分配",
     "purposeTitle": "标签的作用",
-    "purposeBody": "标签是组织范围内具有固定含义的标记，可应用于数据源、表、列、关系或命令。标签会改变行为：technical 将列排除在数据产品导出之外，entity 将列的值作为检索词汇，deprecated 提示使用者迁移。",
+    "purposeBody": "标签是组织范围内具有固定含义的标记，可应用于数据源、域、表、列、关系或命令。标签会改变行为：technical 将列排除在数据产品导出之外，entity 将列的值作为检索词汇，deprecated 提示使用者迁移。",
     "purposeAdd": "适用于多种对象类型的标签仍是同一个标签，因此在任一限定范围的列表中编辑它，所有列表都会同步更改。",
     "purposeAria": "关于标签",
     "outsideTitle": "允许的域之外的分配",
     "outsideBody": "保存后保留了这些分配。请从不再适用的对象上移除此标签。",
     "outsideItem": "{{kind}} {{name}}，位于 {{domains}}",
     "templateSection": "模板",
-    "noMatch": "没有符合筛选条件的标签"
+    "noMatch": "没有符合筛选条件的标签",
+    "scope_domain": "域"
   }
 }

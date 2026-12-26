@@ -149,6 +149,23 @@ def test_a_filter_the_table_cannot_hold_refuses(ingest, predicate):
     assert ingest.rows() == []
 
 
+def test_each_refused_push_is_one_denial(ingest, monkeypatch):
+    """REQ-1386: a row outside the hook's filter, or a table out of service."""
+    recorded: list[tuple] = []
+
+    async def _write(pending, status, *_args, **_named):
+        recorded.append((status, pending.query_text, pending.table_ids, pending.role_id))
+
+    monkeypatch.setattr("provisa.audit.pipeline.write_audit", _write)
+    said = "INGEST pushed.events"
+    assert ingest.push(_Hook(additional_filter="region = 'east'"), _WEST).status_code == 403
+    assert recorded == [(403, said, [9], "analyst")]
+    recorded.clear()
+    ingest.take_out_of_service()
+    assert ingest.push(_Hook(), _EAST).status_code == 403
+    assert recorded == [(403, said, [], "analyst")]
+
+
 def test_a_table_the_hook_does_not_cover_is_not_asked_for(ingest):
     ingest.tables = {1: True}
     hook = _Hook(approved=False)

@@ -32,7 +32,10 @@ from provisa.federation.replica_address import view_table_name
 from provisa.mv.view_read import build_of
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from provisa.core.database import Connection
+    from provisa.core.models import Metric
 
 log = logging.getLogger(__name__)
 
@@ -75,10 +78,10 @@ def _stored_target(state: Any, row: dict) -> tuple[str, str, str]:
     """Where the registered view ``row``'s build stores it: the store the active engine
     materializes into, under the view's one stored name (``view_table_name``); an entity view
     (REQ-2281, amended 2026-12-01) where the entity build writes it (``views.stored_target``)."""
-    from provisa.entities.served import view_of
+    from provisa.entities.served import stored_view_of
     from provisa.entities.views import stored_target
 
-    entity = view_of(row)
+    entity = stored_view_of(row)
     if entity is not None:
         return stored_target(state, entity)
     catalog, schema = state.federation_engine.materialize_store_target(state.active_org_id)
@@ -89,16 +92,18 @@ def lower_mv_to_physical(mv, ctx) -> None:
     """Lower ``mv``'s SQL to a physical plan in place, keeping the plan's tree on the view
     (``MVDefinition.lower``, REQ-913): its readers read that tree, never its text again.
 
-    One whose names cannot be bound (REQ-2204) keeps its SQL as written and is reported by name:
-    its build is governed from that SQL and refused, and no other view's is."""
+    One whose names cannot be bound (REQ-2204), or that reads a column whose type at its source has
+    changed (REQ-2320), keeps its SQL as written and is reported by name: its build is governed
+    from that SQL and refused, and no other view's is."""
     from provisa.compiler import temp_tables
     from provisa.compiler.name_binding import NameNotBound
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
+    from provisa.core.json_refusal import JsonColumnDrift
 
     try:
         with temp_tables.outside_sessions():
             mv.lower(lowered_to_catalog_physical(mv.tree.copy(), ctx))
-    except NameNotBound as unbound:
+    except (NameNotBound, JsonColumnDrift) as unbound:
         log.error("materialized view %r cannot be built as it is defined: %s", mv.name, unbound)
 
 
@@ -140,6 +145,161 @@ async def start_org_live_engine(scheduler: Any) -> None:  # REQ-286, REQ-1266
         await _reconcile_live_engine(conn)
 
 
+async def _landing_names(conn: "Connection") -> tuple[set[str], set[str]]:
+    """What a view's definition names to be landed (``mv.view_read.lands_stored_read``): the
+    org's column transforms and its code commands."""
+    from provisa.codesource.columns import COLUMN_TRANSFORM
+    from provisa.codesource.commands import CODE_COMMAND
+    from provisa.core.command_bindings import binding_name
+    from provisa.core.schema_org import tracked_functions as _tracked_functions_t
+
+    # REQ-2131: the org's column transforms, by name: a view applying one is landed (built as
+    # a materialized view, declared or not) and read only from its stored table.
+    transforms = {
+        _r.name
+        for _r in (
+            await conn.execute_core(
+                select(_tracked_functions_t.c.name).where(
+                    _tracked_functions_t.c.impl_kind == COLUMN_TRANSFORM
+                )
+            )
+        ).fetchall()
+    }
+    # REQ-2249: the org's code commands, by the name a statement calls them by: a view whose
+    # definition calls one is landed as well, and read only from its stored table.
+    code_commands = {
+        _name
+        for _r in (
+            await conn.execute_core(
+                select(_tracked_functions_t.c.name, _tracked_functions_t.c.language_bindings).where(
+                    _tracked_functions_t.c.impl_kind == CODE_COMMAND
+                )
+            )
+        ).fetchall()
+        if (_name := binding_name(dict(_r._mapping), "sql")) is not None
+    }
+    return transforms, code_commands
+
+
+def _defined_sql(row: dict) -> str:
+    """The registered view ``row``'s SQL as defined, in the model's terms."""
+    return row["view_sql"].rstrip().rstrip(";")
+
+
+def _stored_alone(row: dict, transforms: set[str], code_commands: set[str]) -> bool:
+    """Whether the registered view ``row`` is landed, declared materialized or not, and read from
+    its stored table alone."""
+    from provisa.entities.served import stored_view_of
+    from provisa.mv.view_read import lands_stored_read
+    from provisa.reference_library.domain_tables import owned_kind
+
+    return (
+        lands_stored_read(_defined_sql(row), transforms, code_commands)
+        # REQ-2282: a domain's library documents and sections are read from their stored
+        # tables alone, as tables the domain owns (mv.view_read: owned views).
+        or owned_kind(row) is not None
+        # REQ-2281: an entity view's rows are its build's, in its stored table alone.
+        or stored_view_of(row) is not None
+    )
+
+
+def _default_ttl() -> int:
+    """How often a stored view declaring no interval is refreshed, in seconds (REQ-199)."""
+    from provisa.core import settings_registry  # REQ-1913: an operator setting
+
+    return int(settings_registry.value("materialized_views.default_ttl"))
+
+
+def _defined_build(state: Any, row: dict) -> dict[str, Any]:
+    """What the registered view ``row`` defines of its build, as ``MVDefinition`` takes it: what
+    its definition row holds and its registry entry starts from."""
+    # The store the ACTIVE engine materializes into (DuckDB attaches its store as ``mat_store``,
+    # not ``postgresql``), matching _sync_view_mv.
+    catalog, schema, table = _stored_target(state, row)
+    return {
+        "id": view_build_id(row["schema_name"], row["table_name"]),
+        "source_tables": [],
+        "target_catalog": catalog,
+        "target_schema": schema,
+        "target_table": table,
+        # REQ-199: MVs without an explicit interval fall back to the configured default TTL.
+        "refresh_interval": int(row["mv_refresh_interval"] or _default_ttl()),
+        # REQ-1921: a withdrawn view's build is kept, unscheduled.
+        "enabled": not row["withdrawn"],
+        "sql": _defined_sql(row),
+    }
+
+
+def _stated_definition(row: dict) -> dict[str, Any]:
+    """What the registered view ``row`` itself states of its definition row. The target, and the
+    interval of a view declaring none, are the running process's (its engine, its settings): the
+    row is shared by the org's regions and workers, and two that differ would rewrite it in turn,
+    each write a model change the other rebuilds on."""
+    stated: dict[str, Any] = {
+        "source_tables": [],
+        "enabled": not row["withdrawn"],
+        "custom_sql": _defined_sql(row),
+    }
+    if row["mv_refresh_interval"]:
+        stated["refresh_interval"] = int(row["mv_refresh_interval"])
+    return stated
+
+
+async def register_view_definitions(conn: "Connection", state: Any) -> None:
+    """Write the definition row (``materialized_views``) of each registered view that is built and
+    has none yet, entity and library views among them, and bring each row already held in step
+    with its view as it is defined now, still built or not. Run by a schema build before it reads the
+    model stamp (REQ-1914): written by the view's first build instead, the row advanced the stamp
+    past the one the runtime was just loaded at."""
+    from provisa.mv.coordination import defined, redefine, register_definitions
+    from provisa.mv.models import MVDefinition
+
+    t = _registered_tables_t.c
+    rows = [
+        dict(r._mapping)
+        for r in (
+            await conn.execute_core(
+                select(
+                    t.source_id,
+                    t.domain_id,
+                    t.schema_name,
+                    t.table_name,
+                    t.alias,
+                    t.view_sql,
+                    t.materialize,
+                    t.mv_refresh_interval,
+                    t.withdrawn,
+                ).where(
+                    t.source_id == DERIVED_SOURCE_ID,
+                    t.view_sql.is_not(None),
+                    t.retired.is_(False),
+                )
+            )
+        ).fetchall()
+    ]
+    if not rows:
+        return
+    held = await defined(conn)
+    absent = []
+    for r in rows:
+        definition = held.get(view_build_id(r["schema_name"], r["table_name"]))
+        if definition is None:
+            absent.append(r)
+        else:
+            await redefine(conn, definition, _stated_definition(r))
+    if not absent:
+        return
+    names = await _landing_names(conn)
+    await register_definitions(
+        conn,
+        [
+            MVDefinition(**_defined_build(state, r))
+            for r in absent
+            if r["materialize"] or _stored_alone(r, *names)
+        ],
+    )
+
+
 async def _register_user_views_in_state(
     conn: "Connection", raw_config: dict | None, tables: list[dict], withdrawn_tables: list[dict]
 ) -> None:
@@ -151,38 +311,7 @@ async def _register_user_views_in_state(
     from provisa.api.app import state
 
     with tolerate_startup_failure("user views for inline expansion") as _registration:
-        # REQ-2131: the org's column transforms, by name: a view applying one is landed (built as
-        # a materialized view, declared or not) and read only from its stored table.
-        from provisa.codesource.columns import COLUMN_TRANSFORM
-        from provisa.mv.view_read import lands_stored_read
-        from provisa.core.schema_org import tracked_functions as _tracked_functions_t
-
-        _transforms = {
-            _r.name
-            for _r in (
-                await conn.execute_core(
-                    select(_tracked_functions_t.c.name).where(
-                        _tracked_functions_t.c.impl_kind == COLUMN_TRANSFORM
-                    )
-                )
-            ).fetchall()
-        }
-        # REQ-2249: the org's code commands, by the name a statement calls them by: a view whose
-        # definition calls one is landed as well, and read only from its stored table.
-        from provisa.codesource.commands import CODE_COMMAND
-        from provisa.core.command_bindings import binding_name
-
-        _code_commands = {
-            _name
-            for _r in (
-                await conn.execute_core(
-                    select(
-                        _tracked_functions_t.c.name, _tracked_functions_t.c.language_bindings
-                    ).where(_tracked_functions_t.c.impl_kind == CODE_COMMAND)
-                )
-            ).fetchall()
-            if (_name := binding_name(dict(_r._mapping), "sql")) is not None
-        }
+        _transforms, _code_commands = await _landing_names(conn)
         # REQ-1914: built aside and published in one assignment below; requests run while this
         # build reads, and one finding the set empty would expand a stored view's read of its
         # stored table into the statement (V006).
@@ -190,7 +319,7 @@ async def _register_user_views_in_state(
         # REQ-2282: the stored views a domain owns (its library documents and sections): read from
         # their stored tables, their definitions judged for no reader.
         _owned_reads: set[str] = set()
-        from provisa.entities.served import view_of as _entity_view_of
+        from provisa.entities.served import stored_view_of as _entity_view_of
         from provisa.reference_library.domain_tables import owned_kind
 
         # The view map and the bitemporal reads are built aside too, from copies, and published in
@@ -247,10 +376,6 @@ async def _register_user_views_in_state(
         from provisa.core.repositories import data_product as _data_product_repo
 
         _view_products = await _data_product_repo.table_memberships(conn)
-        # REQ-199: MVs without an explicit interval fall back to the configured default TTL.
-        from provisa.core import settings_registry  # REQ-1913: an operator setting
-
-        _mv_default_ttl = settings_registry.value("materialized_views.default_ttl")
         # Each view's declared columns: a snapshot bitemporal view's read compares them.
         _view_columns: dict[int, list[str]] = {}
         for _c in (
@@ -269,7 +394,7 @@ async def _register_user_views_in_state(
             # redirects to the materialized table. Without the view_sql_map entry a materialized-but-unrefreshed view
             # is unqueryable: its raw source catalog (e.g. __derived__) reaches the engine and fails
             # with "Catalog __derived__ does not exist".
-            _semantic_sql = _vr["view_sql"].rstrip().rstrip(";")
+            _semantic_sql = _defined_sql(_vr)
             # Keyed by its schema and name: a reference is the view only under its own schema.
             _key = view_key(_vr["schema_name"], _vr["table_name"])
             # REQ-1162, REQ-2109: reconstruct the bitemporal spec from the persisted declaration;
@@ -317,13 +442,7 @@ async def _register_user_views_in_state(
                     with_inherited_read_columns(
                         next(t for t in tables if t["id"] == _vr["id"]), _bt_spec
                     )
-            elif lands_stored_read(_semantic_sql, _transforms, _code_commands) or (
-                # REQ-2282: a domain's library documents and sections are read from their stored
-                # tables alone, as tables the domain owns (mv.view_read: owned views).
-                owned_kind(_vr) is not None
-                # REQ-2281: an entity view's rows are its build's, in its stored table alone.
-                or _entity_view_of(_vr) is not None
-            ):
+            elif _stored_alone(_vr, _transforms, _code_commands):
                 # REQ-2131, REQ-2249: its outputs exist only in its stored table, so that is what
                 # it reads.
                 from provisa.mv.models import stored_table_ref
@@ -364,9 +483,6 @@ async def _register_user_views_in_state(
                 _entity_key = None if _entity is None else (_entity.kind, _entity.key)
                 _existing = state.mv_registry.get(_mv_id)
                 if _existing is None:
-                    # Target the store the ACTIVE engine materializes into (DuckDB attaches its store
-                    # as ``mat_store``, not ``postgresql``), matching _sync_view_mv.
-                    _tgt_cat, _tgt_schema, _tgt_table = _stored_target(state, _vr)
                     # A saved view coming back into memory, not a save: registered as it is.
                     # If an input has since stopped being readable (a table switched to
                     # row-level replication) its refresh fails with that reason, shown as the
@@ -374,18 +490,10 @@ async def _register_user_views_in_state(
                     # here would fail every later change to the org, the one that fixes it too.
                     state.mv_registry.register(
                         MVDefinition(
-                            id=_mv_id,
-                            source_tables=[],
-                            target_catalog=_tgt_cat,
-                            target_schema=_tgt_schema,
+                            **_defined_build(state, _vr),
                             target_catalog_qualified=(
                                 state.federation_engine.engine.catalog_qualified
                             ),
-                            target_table=_tgt_table,
-                            refresh_interval=int(_vr.get("mv_refresh_interval") or _mv_default_ttl),
-                            # REQ-1921: a withdrawn view's build is kept, unscheduled.
-                            enabled=not _vr["withdrawn"],
-                            sql=_semantic_sql,
                             semantic_sql=_semantic_sql,  # REQ-1921/1922
                             region=_vr.get("region"),  # REQ-1921
                             view_schema=_vr["schema_name"],
@@ -495,7 +603,7 @@ async def _register_user_views_in_state(
         # captures, an MV of its own refreshed on that MV's interval.
         from provisa.mv.bitemporal_capture import register_logs
 
-        register_logs(state, [*tables, *withdrawn_tables], int(_mv_default_ttl))
+        register_logs(state, [*tables, *withdrawn_tables], _default_ttl())
     # Held for the boot's check of the config's views, which names it as the reason a view is
     # missing (mv/readable_inputs.config_table_views).
     state.view_registration_failure = _registration.failure
@@ -582,14 +690,36 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
     )
 
 
+def compile_model_metrics(  # REQ-2438
+    state: Any,
+    metrics: "Mapping[str, Metric]",
+    registered: list[dict],
+    relationships: list[dict],
+) -> None:
+    """Compile every metric of the model being built, before the contexts that serve them: one
+    that no longer compiles fails the build, naming it, and the model in force stays.
+
+    ``registered``: every registered table, those the build withdraws (REQ-1921) or leaves out of
+    its schemas among them -- such a metric is answered again when its table is served."""
+    from provisa.compiler.metric_expand import compile_metrics
+
+    compile_metrics(
+        metrics,
+        [*registered, *state.class_tables.values()],
+        relationships,
+    )
+
+
 def lower_view_sql(state: Any) -> None:
     """Lower every view's SQL of the model being built against the model-wide context the build
     made for exactly this (api/app_loaders.py) -- never a role's -- before the model is in force:
     a request reads a view under the masks of the build that gave it its SQL.
 
-    A view whose names cannot be bound (REQ-2204) is reported by name and held as refused
+    A view whose names cannot be bound (REQ-2204), or that reads a column whose type at its source
+    has changed (REQ-2320: one answered from its store too), is reported by name and held as refused
     (``view_expand.RefusedView``): a statement that reads it is refused, and every other is read."""
     from provisa.compiler.view_expand import RefusedView, lowered_view
+    from provisa.mv.view_read import build_of
 
     if not state.contexts:
         return
@@ -600,10 +730,25 @@ def lower_view_sql(state: Any) -> None:
     # semantic view SQL needs compiling.
     # REQ-2131: a view applying a column transform reads its stored table, already physical.
     physical = {*state.bitemporal_view_reads, *state.stored_view_reads}
+
+    def lowered(name: str, sql: str) -> str:
+        return lowered_view(name, sql, lambda said: compile_view_sql_to_physical(said, ctx))
+
+    def stored(name: str, read: str) -> str:
+        mv = build_of(name, state) if ctx.drifted_columns else None
+        if (
+            mv is None
+            or mv.semantic_sql is None
+            or mv.entity_view is not None  # its definition names its inputs and is never run
+            or name in state.owned_view_reads  # REQ-2282: Provisa's own, over its system tables
+        ):
+            return read
+        defined = lowered(name, mv.semantic_sql.rstrip().rstrip(";"))
+        drifted = isinstance(defined, RefusedView) and defined.drift is not None
+        return defined if drifted else read
+
     state.view_sql_map = {
-        name: sql
-        if name in physical
-        else lowered_view(name, sql, lambda said: compile_view_sql_to_physical(said, ctx))
+        name: stored(name, sql) if name in physical else lowered(name, sql)
         for name, sql in state.view_sql_map.items()
     }
     for sql in state.view_sql_map.values():

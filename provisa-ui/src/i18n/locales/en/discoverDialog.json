@@ -7,7 +7,7 @@
     "semanticsNoKey": "Semantics: not available. No AI vendor has a key. Set one under Admin, AI Models.",
     "keyValues": "Key value overlap",
     "threshold": "Tick from",
-    "thresholdHint": "Suggestions scoring this or more start ticked. The model is told it.",
+    "thresholdHint": "Suggestions scoring this or more are checked against their data, and those that pass start ticked. The model is told it.",
     "samplesPerColumn": "Sample values per column",
     "samplesPerColumnHint": "The distinct values of each compared column the model is shown.",
     "cutoff": "Measure from",

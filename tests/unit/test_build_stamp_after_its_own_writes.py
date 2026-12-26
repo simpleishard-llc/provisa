@@ -26,3 +26,11 @@ def test_the_build_stores_effective_names_before_it_reads_the_model_stamp():
     stored = source.index("store_effective_names(")
     stamped = source.index("read_build_stamps(")
     assert stored < stamped
+
+
+def test_the_build_writes_view_definitions_with_the_registrations_before_the_stamp():
+    source = inspect.getsource(app_module._rebuild_schemas_impl)
+    defined = source.index("register_view_definitions(")
+    for registration in ("_sync_library_tables(", "_sync_held_logs(", "_sync_entity_views("):
+        assert source.index(registration) < defined
+    assert defined < source.index("read_build_stamps(")

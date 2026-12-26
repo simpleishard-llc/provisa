@@ -15,7 +15,7 @@
       "roles": "Definieren Sie Rollen: ihre Rechte, ihre Domänen und die auf sie beschränkten Spalten.",
       "rls": "Schreiben Sie Regeln für Sicherheit auf Zeilenebene, die begrenzen, welche Zeilen einer Tabelle eine Rolle lesen kann.",
       "schema": "Durchsuchen Sie das Modell, das Ihre Rolle sieht, als GraphQL-SDL oder als Diagramm aus Tabellen und Beziehungen.",
-      "nl": "Stellen Sie eine Frage in natürlicher Sprache und erhalten Sie sie als ausführbereite Abfrage über Ihre Tabellen zurück.",
+      "nl": "Stellen Sie eine Frage in natürlicher Sprache und erhalten Sie zuerst die Antwort, als Diagramm oder Tabelle, mit der zugehörigen Abfrage in jeder Sprache.",
       "graphql": "Schreiben und führen Sie GraphQL-Abfragen gegen das Modell aus, so wie Ihre Rolle es sieht.",
       "cypher": "Fragen Sie das Modell als Property Graph in Cypher ab und erkunden Sie das Ergebnis als Knoten und Kanten.",
       "sparql": "Fragen Sie das Modell als RDF in SPARQL ab und erkunden Sie das Ergebnis als Graph.",
@@ -65,7 +65,9 @@
       "import": "Importieren Sie eine Hasura-v2- oder Hasura-DDN-Konfiguration in das Modell.",
       "tags": "Definieren Sie die Tags, die kennzeichnen, was ein Objekt ist, was es regelt und wo es in seinem Workflow und Lebenszyklus steht.",
       "contextEntities": "Sehen Sie die aus gekennzeichneten Spalten gebauten Entitäten und erstellen Sie eine aus einem Glossarbegriff.",
-      "contextSearch": "Stellen Sie eine Frage an alle Texte, die Sie lesen dürfen, in Tabellen und Dokumenten zugleich."
+      "contextSearch": "Stellen Sie eine Frage an alle Texte, die Sie lesen dürfen, in Tabellen und Dokumenten zugleich.",
+      "agents": "Öffnen Sie einen Agenten, den Sie verwenden dürfen, oder kopieren Sie seine Adresse für einen MCP-Client.",
+      "agent": "Fragen Sie einen Agenten, der seine eigenen Domänen, Befehle und Anweisungen kennt."
     }
   }
 }

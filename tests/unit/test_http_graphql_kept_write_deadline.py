@@ -85,7 +85,14 @@ class _Job:
         self.sent.append(text)
         return True
 
-    def done(self, text: bytes, read: int, rows: int, warnings: list[str]) -> bool:  # noqa: ARG002
+    def done(
+        self,
+        text: bytes,
+        read: int,  # noqa: ARG002
+        rows: int,  # noqa: ARG002
+        warnings: list[str],  # noqa: ARG002
+        joined: dict[str, int],  # noqa: ARG002
+    ) -> bool:
         raise AssertionError("the run was answered after its deadline's raise")
 
     def expired(self) -> bool:

@@ -736,19 +736,23 @@ coordinator_test_copies() {
   printf '%s %s\n' "$ctl" "$obj"
 }
 
-# A terraform apply in CLOUD_TF_DIR (the caller's) of the targets $2..., refused before anything changes when the
+# The module directory a release applies: the released tag's own (deploy-cloud.sh release_module).
+# Empty, tf_apply runs the deployment's own directory, CLOUD_TF_DIR: move-control-db.sh's.
+TF_MODULE_DIR=""
+
+# A terraform apply (in TF_MODULE_DIR or CLOUD_TF_DIR, above) of the targets $2..., refused before anything changes when the
 # plan would change anything but what $1 allows: a jq regex over "<address> <actions>" lines. A
 # refused update names each attribute it would change, live value first: the 519 move's plan
 # would have changed the base coordinator's machine_type (e2-standard-4 -> e2-standard-2, a stale
 # terraform.tfvars), which GCE refuses on a running instance. Every failure exits.
 tf_apply() {
-  local allowed="$1" plan="$STAGE/release.tfplan" args=() t bad
+  local allowed="$1" plan="$STAGE/release.tfplan" args=() t bad dir="${TF_MODULE_DIR:-$CLOUD_TF_DIR}"
   shift
   for t in "$@"; do args+=("-target=$t"); done
   [ -f "$CLOUD_TF_DIR/terraform.tfstate" ] || { echo "terraform: no terraform.tfstate in $CLOUD_TF_DIR (CLOUD_TF_DIR)" >&2; exit 1; }
-  (cd "$CLOUD_TF_DIR" && terraform plan -input=false -no-color -out="$plan" "${args[@]}") > "$STAGE/tf-plan.log" 2>&1 \
+  (cd "$dir" && terraform plan -input=false -no-color -out="$plan" "${args[@]}") > "$STAGE/tf-plan.log" 2>&1 \
     || { echo "terraform: plan failed:" >&2; grep -A12 '^Error' "$STAGE/tf-plan.log" >&2; exit 1; }
-  (cd "$CLOUD_TF_DIR" && terraform show -json "$plan") > "$STAGE/tf-plan.json" \
+  (cd "$dir" && terraform show -json "$plan") > "$STAGE/tf-plan.json" \
     || { echo "terraform: cannot read the plan" >&2; exit 1; }
   bad="$(jq -r --arg allowed "$allowed" '.resource_changes[]
     | select(("\(.address) \(.change.actions | join(","))" | (endswith(" no-op") or endswith(" read"))) | not)
@@ -765,7 +769,7 @@ tf_apply() {
   fi
   jq -r '.resource_changes[] | "\(.address) \(.change.actions | join(","))"
     | select((endswith(" no-op") or endswith(" read")) | not) | "   \(.)"' "$STAGE/tf-plan.json"
-  (cd "$CLOUD_TF_DIR" && terraform apply -input=false -no-color "$plan") > "$STAGE/tf-apply.log" 2>&1 \
+  (cd "$dir" && terraform apply -input=false -no-color "$plan") > "$STAGE/tf-apply.log" 2>&1 \
     || { echo "terraform: apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-apply.log" >&2; exit 1; }
 }
 

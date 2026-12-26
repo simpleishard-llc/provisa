@@ -80,7 +80,8 @@ class _Deployment:
         orders["columns"][0]["is_primary_key"] = True
         orders["write_grants"] = config_write_grants([_ROLE], ["id", "region"])
         self.files = Path(tempfile.mkdtemp(prefix="provisa-audit-files-"))
-        self.on_file("CREATE TABLE parcels (id integer PRIMARY KEY, region text)")
+        # REQ-1660: a column declared INT8 is read by the engine alone.
+        self.on_file("CREATE TABLE parcels (id INT8 PRIMARY KEY, region text)")
         self.on_file(f"INSERT INTO parcels VALUES {', '.join(map(str, _SEED))}")
         columns = [{k: v for k, v in c.items() if k != "write_grants"} for c in orders["columns"]]
         columns[1]["visible_to"] = [_ROLE]  # the analyst's read of it is a denial

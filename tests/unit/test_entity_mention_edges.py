@@ -23,7 +23,6 @@ import duckdb
 import pytest
 from sqlglot import exp
 
-from provisa.core.glossary import edge_alias_refusal
 from provisa.entities.build import Exclusion, Grounding
 from provisa.entities.governance import edge_inputs, with_link_masks
 from provisa.entities.graph import EDGE_COLUMNS, MENTIONS, EdgeExclusion, MentionSource
@@ -31,19 +30,19 @@ from provisa.entities.mention_edges import documents_of, mention_rows
 from provisa.entities.model import Entity
 from provisa.entities.plans import DocumentTexts, EdgePlan, EntityPlan, GroundedColumn
 from provisa.entities.runner import ScanBook, mentions_table, refresh_edges, refresh_plan
-from provisa.entities.served import EDGES, HUB, edge_relationships, edge_table
+from provisa.entities.served import EDGES, HUB, edge_relationships, edge_table, hub_table
 from provisa.entities.text import mentions
 from provisa.entities.text.matcher import Mention
-from provisa.entities.text.patterns import ENTITY, PatternKey, hub_key
+from provisa.entities.text.patterns import ENTITY, PatternKey
 from provisa.entities.text.scope import ScanTarget
 from provisa.reference_library.domain_tables import DOCUMENTS, SECTIONS, table_name
 from provisa.security.masking import MaskingRule, MaskType
-from tests.helpers import store_ref
+from tests.helpers import KEYRING, hub_key_of, store_ref
 from tests.unit.test_entities_graph import Signals, _store
 
 MEMO = Entity(name="memo", name_rules=("trim", "lowercase"))
 #: Two hub rows of another entity a memo names.
-ACME, GLOBEX = hub_key("company", "acme"), hub_key("company", "globex")
+ACME, GLOBEX = hub_key_of("company", "n||acme"), hub_key_of("company", "n||globex")
 BODY = "Acme Inc. bought ACME stock"
 TARGET = ScanTarget(9, "pg", "src", "memos", "crm", "body")
 
@@ -74,8 +73,16 @@ def _hubs(store, sources=None) -> None:
             book=ScanBook(),
             now="2026-12-12 08:00:00",
             signals=Signals(),
+            keys=KEYRING,
         )
     )
+
+
+def _companies(con, store) -> None:
+    """The hub of the entity the memos name, holding the two hub rows they name."""
+    ref = store_ref(store, hub_table("company"))
+    con.execute(f"CREATE TABLE {ref} (hub_key VARCHAR)")
+    con.executemany(f"INSERT INTO {ref} VALUES (?)", [(ACME,), (GLOBEX,)])
 
 
 def _scan(store, found, target=TARGET) -> None:
@@ -152,11 +159,12 @@ FOUND = [
 def scanned(con):
     store = _store(con)
     _hubs(store)
+    _companies(con, store)
     _scan(store, FOUND)
     return store
 
 
-FIRST = hub_key("memo", "first")
+FIRST = hub_key_of("memo", "n||first")
 
 
 def test_a_mention_is_an_edge_from_its_document_to_the_entity_it_names(con, scanned):
@@ -219,6 +227,7 @@ def test_a_section_s_mention_is_an_edge_from_the_document_it_is_part_of(con):
     )
     store = _store(con)
     _hubs(store, [_ground(library, "title", "name", ("id",))])
+    _companies(con, store)
     target = ScanTarget(4, "pg", "src", sections, "crm", "body", sections=True)
     _scan(store, FOUND, target)
     [document] = documents_of([target], [_source(3, library)])
@@ -292,8 +301,3 @@ def test_a_mask_on_the_text_masks_the_mention_s_spelling():
     masked = out[(301, "r")]
     assert set(masked) == {"source_row", "spelling"}
     assert masked["spelling"] == masked["source_row"]
-
-
-def test_no_term_edge_takes_the_reserved_type_as_its_alias():
-    assert "reserved" in (edge_alias_refusal("RELATED_TO", "MENTIONS") or "")
-    assert edge_alias_refusal("RELATED_TO", "MENTIONED_WITH") is None

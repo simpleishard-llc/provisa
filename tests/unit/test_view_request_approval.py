@@ -63,13 +63,14 @@ def operator(monkeypatch):
     async def _not_dbt(_input):
         return None
 
-    async def _store():
-        raise _Reached
+    class _Store:
+        def acquire(self):
+            raise _Reached
 
     identity = types.SimpleNamespace(user_id="opal", roles=["org_operator"])
     monkeypatch.setattr(_dbt_table_registration, "read_through_warehouse", _not_dbt)
     monkeypatch.setattr(schema_mutation_ops, "_queue_creation_request", _queue)
-    monkeypatch.setattr(schema_mutation_ops, "_get_pool", _store)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Store())
     monkeypatch.setattr(capabilities, "_identity_from_info", lambda _info: identity)
     monkeypatch.setattr(capabilities, "_resolved_capabilities", lambda _i, _s: {"approve_view"})
     monkeypatch.setattr(capabilities, "has_capability", lambda _info, _cap: False)
@@ -98,9 +99,6 @@ async def test_an_approved_materialized_view_over_unapproved_joins_is_refused_no
         async def acquire(self):
             yield object()
 
-    async def _pool():
-        return _Pool()
-
     async def _none(*_args):
         return []
 
@@ -110,7 +108,7 @@ async def test_an_approved_materialized_view_over_unapproved_joins_is_refused_no
     async def _gate(**_kw):
         return relationship_gate.GateDecision(deps=[dep], missing=[missing])
 
-    monkeypatch.setattr(schema_mutation_ops, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool())
     monkeypatch.setattr(relationship_repo, "list_all", _none)
     monkeypatch.setattr(relationship_repo, "require_registered_columns", _none)
     monkeypatch.setattr(schema_mutation_ops, "require_relationship_keys_sized", _none)

@@ -127,6 +127,7 @@
     },
     "reachHeading": "Bereik",
     "restrictedColumns": "Beperkte kolommen",
+    "restrictedColumnsCount": "Beperkte kolommen ({{count}})",
     "reachError": "De kolombeperkingen van de rol konden niet worden gelezen: {{reason}}",
     "restrictedColumn": "<column>{{column}}</column>, beperkt tot <role>{{role}}</role>"
   }

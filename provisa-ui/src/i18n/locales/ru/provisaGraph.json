@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "Легенда",
+    "expandBox": "Развернуть {{name}} в таблицы",
+    "collapseBox": "Свернуть {{name}}",
     "hint": "Перетаскивайте для сдвига · прокрутка для перемещения · Ctrl/⌘ + прокрутка для масштаба",
     "layingOut": "Выполняется размещение…",
     "type": {
       "product": "Продукт данных",
+      "entity": "Сущность",
       "source": "Источник",
       "domain": "Домен",
       "group": "Группа",
@@ -34,8 +37,10 @@
     "overCapDomains": "Выбрать домены",
     "overCapFilter": "Фильтр",
     "includeParameterized": "Включить таблицы с параметрами",
-    "parameterizedHidden": "Скрыто таблиц с параметрами: {{n}}",
     "includeViews": "Включить представления",
-    "viewsHidden": "Скрыто представлений: {{n}}"
+    "standing": {
+      "source": "Источник сущности",
+      "reference": "Ссылается на сущность"
+    }
   }
 }

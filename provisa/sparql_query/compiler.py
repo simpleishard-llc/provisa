@@ -54,6 +54,7 @@ import collections
 import dataclasses
 import itertools
 import re
+from collections.abc import Iterator
 from urllib.parse import unquote
 from dataclasses import dataclass, field
 from typing import Any
@@ -441,8 +442,8 @@ def _conjuncts(e: Any) -> list[Any]:
     return [e]
 
 
-def _one_pattern(p: CompValue, what: str) -> _Group:
-    groups = _alternatives(p)
+def _one_pattern(p: CompValue, what: str, names: Iterator[int]) -> _Group:
+    groups = _alternatives(p, names)
     if len(groups) != 1:
         raise SparqlRefused(f"A {what} holding a UNION is not supported")
     _no_calls(groups[0], what)
@@ -463,13 +464,14 @@ def _pattern_vars(group: _Group) -> set[str]:
     return {str(t) for triple in group.triples for t in triple if _is_var(t)} | group.columns()
 
 
-def _opened_objects(group: _Group) -> _Group:
+def _opened_objects(group: _Group, names: Iterator[int]) -> _Group:
     """``group`` with the constant object of each variable predicate read as a fresh variable
-    equal to it, so ``?s ?p "x"`` is each predicate in turn, as ``?s ?p ?o`` is."""
+    equal to it, so ``?s ?p "x"`` is each predicate in turn, as ``?s ?p ?o`` is. ``names``
+    numbers it across the query: a pattern and the EXISTS inside it each have their own."""
     triples = []
-    for i, (s, p, o) in enumerate(group.triples):
+    for s, p, o in group.triples:
         if _is_var(p) and not _is_var(o) and not isinstance(o, BNode):
-            fresh = RdfVariable(f"_object{i}")
+            fresh = RdfVariable(f"_object{next(names)}")
             group.filters.append(
                 CompValue("RelationalExpression", expr=fresh, op="=", other=o, _vars={fresh})
             )
@@ -505,7 +507,7 @@ def _substituted(group: _Group, row: dict[Any, Any]) -> _Group:
     )
 
 
-def _with_row(group: _Group, row: dict[Any, Any]) -> _Group | None:
+def _with_row(group: _Group, row: dict[Any, Any], names: Iterator[int]) -> _Group | None:
     """``group`` holding one VALUES row: each variable the row binds is its term in the triples,
     so the term constrains them as a constant does, and bound to it for the rest of the query.
     None when the row puts a literal where a subject stands: that row has no solution."""
@@ -513,59 +515,60 @@ def _with_row(group: _Group, row: dict[Any, Any]) -> _Group | None:
     if any(isinstance(s, RdfLiteral) for s, _, _ in placed.triples):
         return None
     placed.binds = [*((str(k), v) for k, v in row.items()), *placed.binds]
-    return _opened_objects(placed)
+    return _opened_objects(placed, names)
 
 
-def _alternatives(p: CompValue) -> list[_Group]:
-    """``p`` as the groups whose solutions together are its own (a UNION's sides apart)."""
+def _alternatives(p: CompValue, names: Iterator[int]) -> list[_Group]:
+    """``p`` as the groups whose solutions together are its own (a UNION's sides apart). ``names``
+    numbers the query's fresh variables (_opened_objects)."""
     name = p.name
     if name == "BGP":
-        return [_opened_objects(_Group(triples=list(p.triples)))]
+        return [_opened_objects(_Group(triples=list(p.triples)), names)]
     if name == "Join":
         for table, rest in ((p.p2, p.p1), (p.p1, p.p2)):
             rows = _values_rows(table)
             if rows is not None:
                 return [
                     group
-                    for a in _alternatives(rest)
+                    for a in _alternatives(rest, names)
                     for row in rows
-                    if (group := _with_row(a, row)) is not None
+                    if (group := _with_row(a, row, names)) is not None
                 ]
-        return [a.joined(b) for a in _alternatives(p.p1) for b in _alternatives(p.p2)]
+        return [a.joined(b) for a in _alternatives(p.p1, names) for b in _alternatives(p.p2, names)]
     if name == "Union":
-        return [*_alternatives(p.p1), *_alternatives(p.p2)]
+        return [*_alternatives(p.p1, names), *_alternatives(p.p2, names)]
     if name == "Filter":
-        groups = _alternatives(p.p)
+        groups = _alternatives(p.p, names)
         for condition in _conjuncts(p.expr):
             kind = getattr(condition, "name", None)
             for g in groups:
                 if kind in ("Builtin_EXISTS", "Builtin_NOTEXISTS"):
-                    inner = _one_pattern(condition.graph, kind.removeprefix("Builtin_"))
+                    inner = _one_pattern(condition.graph, kind.removeprefix("Builtin_"), names)
                     (g.present if kind == "Builtin_EXISTS" else g.absent).append(inner)
                 else:
                     g.filters.append(condition)
         return groups
     if name == "Minus":
         # SPARQL 18.5: a solution sharing no variable with the right side is never removed.
-        groups = _alternatives(p.p1)
-        inner = _one_pattern(p.p2, "MINUS")
+        groups = _alternatives(p.p1, names)
+        inner = _one_pattern(p.p2, "MINUS", names)
         for g in groups:
             if _pattern_vars(g) & _pattern_vars(inner):
                 g.absent.append(inner)
         return groups
     if name == "Extend":
-        groups = _alternatives(p.p)
+        groups = _alternatives(p.p, names)
         for g in groups:
             g.binds.append((str(p.var), p.expr))
         return groups
     if name == "LeftJoin":
-        optional = _alternatives(p.p2)
+        optional = _alternatives(p.p2, names)
         if len(optional) != 1:
             raise SparqlRefused("An OPTIONAL holding a UNION is not supported")
         _no_calls(optional[0], "OPTIONAL")
         if p.expr is not None and getattr(p.expr, "name", None) != "TrueFilter":
             optional[0].filters.append(p.expr)
-        groups = _alternatives(p.p1)
+        groups = _alternatives(p.p1, names)
         for g in groups:
             g.optionals.append(optional[0])
         return groups
@@ -573,7 +576,7 @@ def _alternatives(p: CompValue) -> list[_Group]:
         # REQ-2135 (amended 2026-11-23): a GRAPH pattern reads a session graph's objects alone.
         if not isinstance(p.term, URIRef):
             raise SparqlRefused("A GRAPH pattern names its graph by a variable; name it by its IRI")
-        groups = _alternatives(p.p)
+        groups = _alternatives(p.p, names)
         for g in groups:
             _in_graph(g, str(p.term))
         return groups
@@ -1637,6 +1640,21 @@ class _Lowering:
             out = Binary("OR", out, c)
         return out
 
+    def _tested(
+        self,
+        group: _Group,
+        labels: dict[str, str],
+        bindings: dict[str, tuple[CypherExpr, str | None]],
+    ) -> list[CypherExpr]:
+        """The conditions of ``group``'s own EXISTS, NOT EXISTS and MINUS patterns, read once its
+        nodes are placed. Raises where one never holds."""
+        out: list[CypherExpr] = []
+        for opt in group.absent:
+            out.extend(self._absent(opt, labels, bindings))
+        for wanted in group.present:
+            out.append(self._exists(wanted, labels, bindings))
+        return out
+
     def _absent(
         self,
         opt: _Group,
@@ -1673,11 +1691,14 @@ class _Lowering:
                     optional=False,
                     reads=reads,
                 )
+                tested = self._tested(opt, part_labels, local)
             except _NoSolution:
                 continue
             finally:
                 self._placed = placed
             where = step.where.expression if step.where is not None else None
+            for t in tested:
+                where = t if where is None else Binary("AND", where, t)
             if opt.asked and where is not None:
                 for e in walk(where):
                     if isinstance(e, IsNull):
@@ -2660,10 +2681,7 @@ class _Lowering:
             for f in deferred.filters:
                 conditions.append(self.expr(f, bindings, labels))
                 _holds_somewhere(conditions[-1])
-        for opt in group.absent:
-            conditions.extend(self._absent(opt, labels, bindings))
-        for wanted in group.present:
-            conditions.append(self._exists(wanted, labels, bindings))
+        conditions.extend(self._tested(group, labels, bindings))
         first = steps[0]
         assert isinstance(first, MatchStep)
         if first.where is not None:
@@ -3069,7 +3087,7 @@ def _describe_construct(algebra: Any) -> str:
 
 
 def _template_of(pattern: CompValue) -> list[tuple[Any, Any, Any]]:
-    return [t for group in _alternatives(pattern) for t in group.triples]
+    return [t for group in _alternatives(pattern, itertools.count()) for t in group.triples]
 
 
 def compile_sparql(
@@ -3212,7 +3230,9 @@ def _compile_algebra(
     lowering = _Lowering(vocab, lm, limit, allowed)
     specs = []
     combinations = 0
-    alternatives = [_numbered(_resolve_graphs(g)) for g in _alternatives(pattern)]
+    alternatives = [
+        _numbered(_resolve_graphs(g)) for g in _alternatives(pattern, itertools.count())
+    ]
     # REQ-2426: an edge the reader cannot follow matches nothing (gql.left_out).
     left_out: list[LeftOut] = []
     alternatives = [_left_out_optionals(g, vocab, lm, left_out) for g in alternatives]

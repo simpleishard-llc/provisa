@@ -1,6 +1,9 @@
 {
   "erdModal": {
     "title": "Diagrama de entidad-relación",
+    "viewLabel": "Qué dibuja el diagrama",
+    "viewTables": "Tablas",
+    "viewEntities": "Entidades",
     "domains": "Dominios",
     "domainsTooltip": "Mostrar / ocultar dominios",
     "columnDetailLabel": "Detalle de columnas",
@@ -28,18 +31,27 @@
     "downloadJpeg": "Descargar JPEG",
     "downloadJson": "Descargar el diagrama como JSON (tablas, columnas, relaciones)",
     "hint": "Haga clic en un grupo de dominio para contraer / expandir · las líneas discontinuas conectan dominios contraídos",
+    "hintEntities": "Cada entidad es un cuadro que representa las tablas que la contienen, y el botón del cuadro lo expande a ellas · una tabla solo con contorno, unida por una línea discontinua, solo hace referencia a una entidad · haga clic en un grupo de dominio para contraer / expandir",
     "resizeHandle": "Redimensionar el cuadro del dominio ({{corner}})",
     "focus": "Enfocar",
     "addToFocus": "Añadir al enfoque",
     "focusDomains": "Dominios: {{names}}",
     "focusTables": "Tablas: {{names}}",
+    "focusEntities": "Entidades: {{names}}",
     "focusMissing": "No encontrado: {{names}}",
     "showAll": "Mostrar todo",
     "showWithdrawn": "Mostrar retirados",
     "filterPlaceholder": "Filtrar tablas por nombre, dominio, origen o etiqueta",
     "overCap": "La selección contiene {{tables}} tablas, más de las {{cap}} que dibuja el diagrama. Seleccione menos dominios o filtre las tablas.",
+    "overCapEntities": "La selección contiene {{boxes}} entidades y tablas, más de las {{cap}} que dibuja el diagrama. Seleccione menos dominios o filtre.",
     "overCapDomains": "Seleccionar dominios",
     "overCapFilter": "Filtrar tablas",
-    "cardJoin": "Join"
+    "cardJoin": "Join",
+    "cardState": "Estado",
+    "cardNeedsReview": "Por revisar",
+    "lineChoice_one": "{{count}} relación",
+    "lineChoice_many": "{{count}} relaciones",
+    "lineChoice_other": "{{count}} relaciones",
+    "lineChoiceClose": "Cerrar la lista de relaciones"
   }
 }

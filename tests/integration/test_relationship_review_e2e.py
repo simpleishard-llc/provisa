@@ -207,6 +207,9 @@ def test_the_review_after_registration_proposes_every_candidate_for_review(serve
         "either_way": True,
         "threshold": 0.7,
         "samples_per_column": 5,
+        "sample_size": 10_000,
+        "contained_at": 0.95,
+        "shared_ceiling": 0.6,
     }
     run = _post(server, "/admin/discover/runs", scope)["run"]
     deadline = time.monotonic() + 180

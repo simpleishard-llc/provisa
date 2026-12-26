@@ -123,7 +123,6 @@
     "openAsQueryNoSparql": "Cette requête n'a pas de forme SPARQL.",
     "openAsQuerySparqlRoots": "Chaque racine de cette requête est sa propre requête SPARQL : ouvrez le GraphQL pour les lire une à une.",
     "status_approved": "Approuvé",
-    "lane_entity": "Entités",
     "lane_term": "Termes",
     "lane_column": "Colonnes",
     "lane_table": "Tables",
@@ -163,6 +162,14 @@
     "lateral": "Associations",
     "lateralHelp": "Affiche les lignes qui relient des termes sans les hiérarchiser : associé, synonyme, terme préférentiel, traduction et antonyme.",
     "grounding_grounded": "Ancré",
-    "grounding_grounded_pending": "Ancré, via un brouillon"
+    "grounding_grounded_pending": "Ancré, via un brouillon",
+    "section_source": "Sources",
+    "section_reference": "Fait référence à cette entité",
+    "section_referenceMany": "Fait référence à une entité",
+    "section_other": "Autres",
+    "refersTo": "FAIT RÉFÉRENCE À",
+    "sourceTable": "Source",
+    "sourcesUnread": "Les tables qui alimentent une entité ne sont pas distinguées de celles qui y font référence : {{error}}",
+    "sourcesHidden": "Certaines sources de l’entité se trouvent dans des domaines que vous ne pouvez pas lire. Une table qui pourrait en être une n’est pas marquée."
   }
 }

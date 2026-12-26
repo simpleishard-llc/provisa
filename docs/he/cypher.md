@@ -62,7 +62,7 @@ Provisa מתרגמת תת-קבוצה של openCypher ל-SQL דרך המודול 
 | `EXISTS { MATCH … }` | ✓ | תת-שאילתת `EXISTS (SELECT 1 FROM …)` מתואמת |
 | `COUNT { MATCH … }` | ✓ | תת-שאילתת `(SELECT count(*) FROM …)` מתואמת |
 | `COLLECT { MATCH … RETURN x }` | ✓ | תת-שאילתת `ARRAY(SELECT x FROM …)` מתואמת |
-| `id(n)` | ✓ | נפתר לעמודת ה-ID המוגדרת של ה-node |
+| `id(n)` | ✓ | המזהה השלם הקבוע של הצומת: זה ש-Bolt שולח עבורו ושפרוצדורת GDS מחזירה כ-`nodeId`. אין שני צמתים עם אותו מזהה, יהיו התוויות שלהם אשר יהיו. המפתח הוא מאפיין (`n._id`). `elementId(n)` הוא אותו מזהה כטקסט |
 | `labels(n)` | ✓ | `ARRAY['Label']` |
 | `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
 | `type(r)` | ✓ | נפתר בזמן קומפילציה למחרוזת-ליטרל `'REL_TYPE'`; ללא עמודת runtime |
@@ -219,10 +219,40 @@ Cypher מגיעה לאותו צינור מנוהל על פני שתי תעבור
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | מציגה את רשימת הגרפים שהטלתם |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | מסירה גרף מוטל |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | נותנת ציון לכל צומת לפי הקשרים שמובילים אליו |
+| [`gds.articleRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/article-rank/) | PageRank שבו קשרים מצמתים שיש להם מעט קשרים נספרים פחות |
+| [`gds.betweenness`](https://neo4j.com/docs/graph-data-science/current/algorithms/betweenness-centrality/) | נותנת ציון לכל צומת לפי מספר המסלולים הקצרים ביותר בין צמתים אחרים שעוברים דרכו |
+| [`gds.closeness`](https://neo4j.com/docs/graph-data-science/current/algorithms/closeness-centrality/) | נותנת ציון לכל צומת לפי קרבתם של הצמתים שמגיעים אליו |
+| [`gds.closeness.harmonic`](https://neo4j.com/docs/graph-data-science/current/algorithms/harmonic-centrality/) | קרבה לגרף שמורכב מחלקים נפרדים: הממוצע של 1 / מרחק |
+| [`gds.degree`](https://neo4j.com/docs/graph-data-science/current/algorithms/degree-centrality/) | סופרת את הקשרים של כל צומת |
+| [`gds.eigenvector`](https://neo4j.com/docs/graph-data-science/current/algorithms/eigenvector-centrality/) | נותנת ציון לכל צומת לפי הציונים של הצמתים שמובילים אליו |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | מוצאת את הרכיבים הקשירים בחולשה: קבוצות של צמתים שאין קשר בין קבוצה אחת לאחרת |
+| [`gds.scc`](https://neo4j.com/docs/graph-data-science/current/algorithms/strongly-connected-components/) | מוצאת את הרכיבים הקשירים היטב: קבוצות שבהן כל צומת יכול להגיע לכל צומת אחר |
+| [`gds.louvain`](https://neo4j.com/docs/graph-data-science/current/algorithms/louvain/) | מוצאת קהילות: קבוצות שבתוכן יש יותר קשרים משהיו באקראי |
+| [`gds.leiden`](https://neo4j.com/docs/graph-data-science/current/algorithms/leiden/) | מוצאת קהילות כמו Louvain, בלי להשאיר קהילה שמחוברת בצורה גרועה |
+| [`gds.labelPropagation`](https://neo4j.com/docs/graph-data-science/current/algorithms/label-propagation/) | מוצאת קהילות על ידי מתן התווית שיש לרוב השכנים לכל צומת |
+| [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | סופרת את המשולשים שכל צומת הוא חלק מהם |
+| [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | מחזירה את חלקם של שכני הצומת שהם שכנים זה של זה |
+| [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | נותנת לכל צומת את ערך הליבה שלו: ה-k הגדול ביותר שעבורו הוא שייך לקבוצה שבה לכל צומת יש k קשרים |
+| [`gds.nodeSimilarity`](https://neo4j.com/docs/graph-data-science/current/algorithms/node-similarity/) | מוצאת את הצמתים הדומים ביותר לפי הצמתים שהקשרים שלהם מובילים אליהם |
+| [`gds.knn`](https://neo4j.com/docs/graph-data-science/current/algorithms/knn/) | מוצאת את השכנים הקרובים ביותר של כל צומת לפי ערכי מאפייני הצומת שתציינו |
+| [`gds.shortestPath.dijkstra`](https://neo4j.com/docs/graph-data-science/current/algorithms/dijkstra-source-target/) | מוצאת את המסלול הקצר ביותר מצומת אחד לצומת אחר או לכמה צמתים |
+| [`gds.allShortestPaths`](https://neo4j.com/docs/graph-data-science/current/algorithms/all-pairs-shortest-path/) | נותנת את המרחק בין כל שני צמתים שמסלול מחבר ביניהם |
+| [`gds.bfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/bfs/) | מבקרת בצמתים שצומת מקור מגיע אליהם, הקרובים תחילה |
+| [`gds.dfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/dfs/) | מבקרת בצמתים שצומת מקור מגיע אליהם, ועוקבת תחילה אחר כל ענף עד סופו |
+| [`gds.spanningTree`](https://neo4j.com/docs/graph-data-science/current/algorithms/minimum-weight-spanning-tree/) | מוצאת עץ שמחבר את צומת המקור לכל צומת שהוא מגיע אליו |
+| [`apoc.path.spanningTree`](https://neo4j.com/docs/apoc/current/overview/apoc.path/apoc.path.spanningTree/) | נותנת מסלול אחד לכל צומת שצומת ההתחלה מגיע אליו, לפי סוג קשר, תווית ועומק |
+| [`apoc.algo.dijkstra`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.dijkstra/) | מוצאת את המסלול הזול ביותר בין שני צמתים, לפי מאפיין קשר שתציינו |
+| [`apoc.algo.allSimplePaths`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.allSimplePaths/) | נותנת כל מסלול בין שני צמתים שאינו מבקר באף צומת פעמיים, עד לאורך שתציינו |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | מריצה את `gds.pageRank` ושומרת את הציון של כל צומת כמאפיין על הצומת, בסשן הגרף שלכם |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | מריצה את `gds.wcc` ושומרת את הרכיב של כל צומת כמאפיין על הצומת, בסשן הגרף שלכם |
 | `gds.util.asNode` | מחזירה את הצומת ש-`nodeId` מייצג |
+| `gds.util.asNodes` | מחזירה את הצמתים שרשימה של ערכי `nodeId` מייצגת, לפי סדר הרשימה |
 
-לכל אלגוריתם שלושה מצבים. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. ל-`gds.wcc` אותם שלושה מצבים. פרוצדורת GDS שאינה בטבלה נדחית בשמה.
+לכל אלגוריתם שלושת המצבים האלה. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. ל-`gds.pageRank` ול-`gds.wcc` יש מצב רביעי: `gds.pageRank.write` ו-`gds.wcc.write` שומרות את התוצאה כמאפיין על הצמתים עצמם, בתוך [סשן הגרף](#graph-session) שלכם. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` ו-`gds.spanningTree` פועלות רק על קשרים לא מכוונים, כמו ב-Neo4j: הטילו אותם עם `gds.graph.project` ו-`{orientation: 'UNDIRECTED'}`. פרוצדורת GDS שאינה בטבלה נדחית בשמה.
+
+פרוצדורות הדמיון והמסלולים שונות מכך בארבעה דברים. ל-`gds.shortestPath.dijkstra` ול-`gds.dfs` אין מצב `stats`, ול-`gds.allShortestPaths` יש רק `stream`. ה-`mutate` שלהן מוסיף קשרים לגרף המוטל, מהסוג ש-`mutateRelationshipType` נוקב בו. `gds.knn` משווה מאפייני צומת ש-`mutate` קודם שמר, כי היטל אינו מכיל אחרים. כל קשר נחשב למרחק של 1. שלוש פרוצדורות ה-`apoc` אינן צריכות היטל: הן עוקבות אחר הקשרים שהתפקיד שלכם רשאי לראות.
+
+ארגומנט של צומת, כמו `sourceNode`, `targetNodes` או צומת ההתחלה של פרוצדורת `apoc`, מקבל צומת שהמשפט שלכם מצא או מזהה צומת. עמודת `path` היא מסלול: מנהל התקן של Bolt קורא אותה ככזה, דף Graph מצייר אותה, ו-`nodes(path)`, `relationships(path)` ו-`length(path)` קוראות אותה.
 
 הדוגמה הזו מדרגת את חיות המחמד של הדמו לפי בני הלוויה שלהן. שלחו כל פקודה בנפרד. תחילה הטילו את הגרף:
 
@@ -254,13 +284,27 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
 
+כדי לשמור את הציונים על חיות המחמד, כתבו אותם. `writeProperty` קובע את שם המאפיין:
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+כל פקודה מאוחרת יותר בסשן הגרף שלכם קוראת אותו, דרך HTTP ודרך Bolt:
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+דבר אינו נכתב למקור, והציונים נעלמים כשהסשן מסתיים. הסקריפט של הסשן כולל את הפקודות ששמרו אותם. `writeProperty` שהמודל כבר משתמש בו עבור הצמתים האלה, כמו `name`, נדחה.
+
 הסירו את הגרף כשתסיימו:
 
 ```cypher
 CALL gds.graph.drop('companions') YIELD graphName
 ```
 
-הטלה נקראת תחת התפקיד שלכם, ולכן היא מכילה רק את הצמתים והקשרים שמותר לכם לראות. היא שייכת לכם בלבד ונשמרת כל עוד [סשן הגרף](#graph-session) שלכם קיים. היא מכילה את מבנה הגרף: משקלי קשרים, מאפייני התחלה ו-PageRank מותאם אישית (`sourceNodes`) נדחים.
+הטלה נקראת תחת התפקיד שלכם, ולכן היא מכילה רק את הצמתים והקשרים שמותר לכם לראות. היא שייכת לכם בלבד ונשמרת כל עוד [סשן הגרף](#graph-session) שלכם קיים. היא מכילה את מבנה הגרף: משקלי קשרים, מאפייני התחלה וציונים המותאמים לצמתים מסוימים (`sourceNodes`) נדחים.
 
 ---
 

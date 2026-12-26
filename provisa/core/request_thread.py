@@ -65,6 +65,7 @@ from typing import Any, TypeVar
 
 from provisa.core import request_deadline
 from provisa.core.connection_loop import connection_loop
+from provisa.core.request_context import current_org
 from provisa.otel_compat import (
     RECEIVE_RECORD,
     ReceiveRecord,
@@ -767,9 +768,12 @@ class RequestThreadMiddleware:
         # The complete response, held by the request thread and written here once the request
         # is over (REQ-2403): its outcome is the one wake back, so the response needs none.
         complete: list[Message] = []
+        # The org it was answered in. What is outside this middleware ends the request's span as
+        # the last message is sent, and a span is the org's it ends in (REQ-1349).
+        answered_in: str | None = None
 
         async def thread_send(message: Message) -> None:
-            nonlocal streaming, answered
+            nonlocal streaming, answered, answered_in
             if refused:
                 return  # nothing of a refused stream reaches the client; it is answered 503
             if message["type"] == "http.response.body" and not message.get("more_body"):
@@ -802,6 +806,7 @@ class RequestThreadMiddleware:
             # outcome arrives (REQ-1882 amended 2026-12-11). The request thread never waited for
             # these bytes to leave, so nothing is lost by not relaying them now.
             complete.extend(batch)
+            answered_in = current_org.get()
 
         async def _request() -> None:
             await self._app(scope, thread_receive, thread_send)
@@ -846,5 +851,9 @@ class RequestThreadMiddleware:
                 waiting.cancel()
             # The complete response, written on this loop's transport. A failed send (the client
             # gone) surfaces here, as the request's own error would.
-            for message in complete:
-                await send(message)
+            token = current_org.set(answered_in)
+            try:
+                for message in complete:
+                    await send(message)
+            finally:
+                current_org.reset(token)

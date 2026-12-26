@@ -46,6 +46,20 @@ const ADOPTED: GoldenRecords = {
       made_by: "ann",
       made_at: "2026-12-12T10:00:00+00:00",
       refresh_interval: 900,
+      relationships: [
+        {
+          id: "entity-golden:party:golden_party:crm:customers",
+          name: "IS_GOLDEN_PARTY",
+          source: "customers",
+          target: "golden_party",
+        },
+        {
+          id: "entity-golden:party:golden_party",
+          name: "HAS_GOLDEN_PARTY",
+          source: "party",
+          target: "golden_party",
+        },
+      ],
     },
   ],
   hidden_count: 2,
@@ -66,24 +80,43 @@ describe("GoldenRecordsSection", () => {
     expect(screen.getByTestId("entity-golden-hidden")).toHaveTextContent("2");
   });
 
+  it("names the relationships made with each view", async () => {
+    api.fetchGoldenRecords.mockResolvedValue(ADOPTED);
+    render(<GoldenRecordsSection entity={BUILT} />);
+    const made = await screen.findByTestId("entity-golden-related-7");
+    expect(made).toHaveTextContent("customers → IS_GOLDEN_PARTY → golden_party");
+    expect(made).toHaveTextContent("party → HAS_GOLDEN_PARTY → golden_party");
+  });
+
   it("adopts the records in the chosen domain and lists the view made", async () => {
     api.fetchGoldenRecords.mockResolvedValueOnce(NONE).mockResolvedValue(ADOPTED);
     api.adoptGoldenRecords.mockResolvedValue({});
     render(<GoldenRecordsSection entity={BUILT} />);
     await userEvent.click(await screen.findByTestId("entity-golden-adopt"));
-    // The name is required: nothing is sent without it.
-    await userEvent.click(await screen.findByTestId("golden-save"));
+    // The name starts as the entity's, so what the table holds is what it is called.
+    const name = await screen.findByTestId("golden-name");
+    expect(name).toHaveValue("golden_party");
+    // It is the person's to change, and required: nothing is sent without it.
+    await userEvent.clear(name);
+    await userEvent.click(screen.getByTestId("golden-save"));
     expect(api.adoptGoldenRecords).not.toHaveBeenCalled();
-    await userEvent.type(screen.getByTestId("golden-name"), "golden_party");
+    await userEvent.type(name, "best_party");
     await userEvent.click(screen.getByTestId("golden-save"));
     await waitFor(() =>
       expect(api.adoptGoldenRecords).toHaveBeenCalledWith("party", {
         domain_id: "crm",
-        table_name: "golden_party",
+        table_name: "best_party",
         refresh_interval: 300,
       }),
     );
     expect(await screen.findByTestId("entity-golden-7")).toBeInTheDocument();
+  });
+
+  it("suggests a name the server takes for an entity named in words", async () => {
+    api.fetchGoldenRecords.mockResolvedValue(NONE);
+    render(<GoldenRecordsSection entity={{ ...BUILT, name: "Pet Owner" }} />);
+    await userEvent.click(await screen.findByTestId("entity-golden-adopt"));
+    expect(await screen.findByTestId("golden-name")).toHaveValue("golden_pet_owner");
   });
 
   it("says why an adoption was refused and keeps the form", async () => {
@@ -91,7 +124,8 @@ describe("GoldenRecordsSection", () => {
     api.adoptGoldenRecords.mockRejectedValue(new Error("The name 'x' is already taken"));
     render(<GoldenRecordsSection entity={BUILT} />);
     await userEvent.click(await screen.findByTestId("entity-golden-adopt"));
-    await userEvent.type(await screen.findByTestId("golden-name"), "x");
+    await userEvent.clear(await screen.findByTestId("golden-name"));
+    await userEvent.type(screen.getByTestId("golden-name"), "x");
     await userEvent.click(screen.getByTestId("golden-save"));
     expect(await screen.findByText("The name 'x' is already taken")).toBeInTheDocument();
     expect(screen.getByTestId("golden-form")).toBeInTheDocument();

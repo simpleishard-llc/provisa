@@ -17,19 +17,25 @@ runtimes, the deployment's and the orgs' settings, the materialized views, the h
 debug-trace windows. The number is one for the process, as ``schema_version`` is: a change drops
 the kept reads of every org here, and each is kept again by its next request.
 
-``moved`` returns only once the watcher has been told, so no request that begins after a change is
-answered as before it."""
+What is known of one source's tables (``core.source_indexes``) decides the reads run on that source
+and no other, and changes on a schedule, so it moves a number of its own (:func:`sources_moved`):
+only the kept reads of the sources named end.
+
+``moved`` and ``sources_moved`` return only once the watcher has been told, so no request that
+begins after a change is answered as before it."""
 
 # Requirements: REQ-2404, REQ-2403
 
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 
 _NUMBERS = itertools.count(1)
 _current = 0
 _watcher: Callable[[], None] | None = None
+_sources_current = 0
+_sources_watcher: Callable[[str, Collection[str]], None] | None = None
 
 
 def current() -> int:
@@ -45,7 +51,26 @@ def moved() -> None:
         _watcher()
 
 
-def watch(told: Callable[[], None] | None) -> None:
-    """Call ``told`` after every change from now on; None: nothing is kept here any more."""
-    global _watcher
+def sources_current() -> int:
+    """The number of the last change of what is known of a source. Taken before that is read."""
+    return _sources_current
+
+
+def sources_moved(org_id: str, source_ids: Collection[str]) -> None:
+    """What is known of ``source_ids``, as the production environment of ``org_id`` reads them, has
+    changed and is in force. Any thread; never waits for one."""
+    global _sources_current
+    _sources_current = next(_NUMBERS)
+    if _sources_watcher is not None:
+        _sources_watcher(org_id, source_ids)
+
+
+def watch(
+    told: Callable[[], None] | None,
+    told_of_sources: Callable[[str, Collection[str]], None] | None = None,
+) -> None:
+    """Call ``told`` after every change from now on, and ``told_of_sources`` after each of one
+    org's sources; None: nothing is kept here any more."""
+    global _watcher, _sources_watcher
     _watcher = told
+    _sources_watcher = told_of_sources

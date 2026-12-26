@@ -174,6 +174,18 @@ def _state():
     )
 
 
+def _developer_state():
+    """_state, its analyst holding query_development: who the Explore pages open to (REQ-2469)."""
+    state = _state()
+    state.roles["analyst"] = {
+        "id": "analyst",
+        "description": "Queries sales.",
+        "capabilities": ["chat", "query_development"],
+        "domain_access": ["sales"],
+    }
+    return state
+
+
 async def _async_result(value):
     return value
 
@@ -785,6 +797,7 @@ class TestWebTools:  # REQ-1796
                 ),
                 _block(
                     type="web_search_tool_result",
+                    tool_use_id="w1",
                     content=_block(type="web_search_tool_result_success"),
                 ),
                 _block(type="text", text="Found the FRED API docs."),
@@ -803,6 +816,7 @@ class TestWebTools:  # REQ-1796
         assert types == ["tool_use", "tool_result", "text", "usage", "done"]
         assert events[0]["name"] == "web_search"
         assert events[1]["name"] == "web_search"
+        assert events[0]["id"] == events[1]["id"] == "w1"  # REQ-2470: the end names its call
         assert events[1]["is_error"] is False
 
 
@@ -1300,7 +1314,7 @@ class TestTextBesideAToolCallIsNotShown:
         )
         _install_fake_anthropic(monkeypatch, [resp])
         convo = [{"role": "user", "content": "open the SQL page"}]
-        events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
+        events = [ev async for ev in chat_mod.run_chat(_developer_state(), "analyst", convo)]
         assert not [e for e in events if e["type"] == "text"]
         paused = next(e for e in events if e["type"] == "awaiting_client_tools")
         assert paused["assistant_content"][0]["text"].startswith("Done --")

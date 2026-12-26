@@ -28,7 +28,7 @@ dependencies = [
     "pydantic>=2",
     "strawberry-graphql[fastapi]",
     "pyyaml",
-    "graphql-core>=3.2.9,<3.3",
+    "graphql-core>=3.2.14,<3.3",
     # Bounded to the release the suite runs on: an unbounded pin installed 30.23 into alpha.485's
     # image while every test ran 30.9, and a renamed scope attribute failed every query there.
     "sqlglot>=30.29,<30.30",
@@ -495,7 +495,7 @@ testpaths = ["tests", "tests/steps"]
 # cluster are likewise their own lanes (manual/live-minikube). scripts/test-all
 # runs every lane and combines coverage. These are documented process-isolation
 # lanes, not silent skips.
-addopts = "-m 'not packaging and not cluster and not isolated and not demo_walk and not leak and not bench' --ignore=tests/e2e"
+addopts = "-m 'not packaging and not cluster and not isolated and not demo_walk and not leak and not measure and not bench' --ignore=tests/e2e"
 python_files = ["test_*.py", "*_test.py", "steps_*.py"]
 asyncio_mode = "auto"
 log_level = "DEBUG"
@@ -571,6 +571,7 @@ markers = [
     "cluster: helm/minikube deployment test; own run lane (pytest -m cluster) against a live minikube, deselected by default",
     "demo_walk: walks a published demo's bundle as a sandbox visitor, one demo per run; its own lane (scripts/ci/run_lane.py demo_walk), run by demo-bundles.yml on the bundle it built, deselected by default",
     "leak: one server under a long mixed request loop and an org churn, its growth measured (REQ-2149); its own lane (scripts/ci/run_lane.py leak), on demand and before a release, deselected by default",
+    "measure: takes measurements and writes their tables; its own lane (scripts/ci/run_lane.py measure), only when named, deselected by default",
     "bench: every benchmark feature end to end over the bench's own four-source compose project; its own lane (scripts/ci/run_lane.py bench) (REQ-1911)",
     "isolated: needs its own pytest process (shared module-singleton state or a non-restartable JVM); own lane in scripts/test-all, deselected by default",
     "group_sources: tests/integration split — federated source connectors (auto-assigned, see tests/integration/conftest.py)",

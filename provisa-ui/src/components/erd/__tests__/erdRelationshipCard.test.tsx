@@ -19,16 +19,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "../../../test-utils/render";
 import type { GraphSpec } from "../../provisa-graph/model";
 import type { ListedTable, Relationship } from "../../../types/admin";
+import type { ErdOpens } from "../useErdOpens";
 
 type Hover = { kind: "node" | "edge"; id: string };
 function StubGraph({
   graph,
+  onNodeClick,
   onEdgeClick,
   hoverCard,
   onCollapsedChange,
 }: {
   graph: GraphSpec;
-  onEdgeClick: (id: string, data: (k: string) => unknown) => void;
+  onNodeClick: (id: string, data: (k: string) => unknown) => void;
+  onEdgeClick?: (id: string, data: (k: string) => unknown) => void;
   hoverCard: (h: Hover) => ReactNode;
   onCollapsedChange: (next: Set<string>) => void;
 }) {
@@ -41,8 +44,15 @@ function StubGraph({
           key={e.id}
           data-testid="line"
           data-ends={`${e.source}>${e.target}`}
-          onClick={() => onEdgeClick(e.id, (k) => (e.data as Record<string, unknown>)[k])}
+          onClick={() => onEdgeClick?.(e.id, (k) => (e.data as Record<string, unknown>)[k])}
           onMouseEnter={() => setHover({ kind: "edge", id: e.id })}
+        />
+      ))}
+      {graph.nodes.map((n) => (
+        <button
+          key={n.id}
+          data-testid={`box-${n.id}`}
+          onClick={() => onNodeClick(n.id, (k) => (n.data as Record<string, unknown>)[k])}
         />
       ))}
       <button data-testid="node" onMouseEnter={() => setHover({ kind: "node", id: "t:1" })} />
@@ -55,7 +65,7 @@ vi.mock("../../provisa-graph/ProvisaGraph", () => ({
   ProvisaGraph: (props: Parameters<typeof StubGraph>[0]) => <StubGraph {...props} />,
 }));
 
-import { ErdPanel } from "../ErdPanel";
+import { ErdPanelAt } from "../../../test-utils/ErdPanelAt";
 
 const table = (id: number, domainId: string, name: string, columns: [string, string][]) =>
   ({
@@ -98,6 +108,7 @@ const rel = (over: Partial<Relationship>) =>
     disableCypher: false,
     relationKind: "lookup",
     relationKindConfirmed: false,
+    needsReview: false,
     viaTableId: null,
     viaTableName: null,
     withdrawn: false,
@@ -105,14 +116,18 @@ const rel = (over: Partial<Relationship>) =>
   }) as unknown as Relationship;
 
 const opened = vi.fn();
+const tableOpened = vi.fn();
+const EVERY = { table: () => true, relationships: true, entities: true };
+let opens: ErdOpens = EVERY;
 const open = (...relationships: Relationship[]) =>
   render(
-    <ErdPanel
+    <ErdPanelAt
       tables={TABLES}
       relationships={relationships}
       domains={[]}
       checkedDomains={null}
-      onTableClick={() => undefined}
+      opens={opens}
+      onTableClick={tableOpened}
       onRelationshipClick={opened}
     />,
   );
@@ -125,7 +140,11 @@ const facts = () =>
     ]),
   );
 
-beforeEach(() => opened.mockClear());
+beforeEach(() => {
+  opened.mockClear();
+  tableOpened.mockClear();
+  opens = EVERY;
+});
 
 describe("the ERD's card for a relationship", () => {
   it("says its name, join, cardinality, kind and the names it is queried by", () => {
@@ -161,10 +180,31 @@ describe("the ERD's card for a relationship", () => {
     expect(Object.keys(facts())).toEqual(["Cardinality", "Kind"]);
   });
 
+  it("says that it waits for a review, and that it is withdrawn", () => {
+    open(rel({ needsReview: true, withdrawn: true }));
+    fireEvent.mouseEnter(screen.getByTestId("line"));
+    expect(facts().State).toBe("Needs review, Withdrawn");
+  });
+
   it("is the graph's own for a table", () => {
     open(rel({}));
     fireEvent.mouseEnter(screen.getByTestId("node"));
     expect(card()).toHaveTextContent("the graph's own");
+  });
+});
+
+describe("a reader who may not open an item", () => {
+  it("is offered no click on it, and still reads the relationship's card", () => {
+    opens = { table: (tb) => tb.domainId === "hr", relationships: false, entities: false };
+    open(rel({}));
+    fireEvent.click(screen.getByTestId("box-t:1"));
+    fireEvent.click(screen.getByTestId("line"));
+    expect(tableOpened).not.toHaveBeenCalled();
+    expect(opened).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("box-t:2"));
+    expect(tableOpened).toHaveBeenCalledExactlyOnceWith(2, "raw_customers");
+    fireEvent.mouseEnter(screen.getByTestId("line"));
+    expect(facts().Kind).toBe("Suggested: Lookup");
   });
 });
 

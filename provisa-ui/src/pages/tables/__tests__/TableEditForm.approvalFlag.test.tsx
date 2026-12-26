@@ -23,6 +23,11 @@ import { buildTableUpdateInput } from "../helpers";
 import type { RegisteredTable, Source } from "../../../types/admin";
 import { ApprovalHook } from "../../../hooks/admin.graphql";
 
+// REQ-2469: a person whose rights open every page the links lead to.
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development"] }),
+}));
+
 const LABEL = "Requires approval";
 
 function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
@@ -60,6 +65,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     columns: [],
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
     apiEndpoint: null,
     apiEndpointError: null,
     viewSql: null,
@@ -73,6 +79,7 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     mvConsistency: "shared",
     mvPreprocess: null,
     mvHoldOnFailingChecks: false,
+    mdmMapping: false,
     businessKey: [],
     validTime: null,
     recordedTime: null,

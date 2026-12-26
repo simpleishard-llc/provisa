@@ -95,6 +95,20 @@
     "withdrawn": "Zurückgezogen",
     "withdrawnTitle": "Außer Betrieb: Keine Rolle liest sie, bis sie zurückgeholt wird",
     "sourceWithdrawnTitle": "Ihre Quelle {{source}} ist zurückgezogen: Keine Rolle liest sie, bis die Quelle zurückgeholt wird",
-    "suggestProduct": "Produkt vorschlagen"
+    "suggestProduct": "Produkt vorschlagen",
+    "tagFilter": "Tag",
+    "tagName": {
+      "fact": "Fakt",
+      "dimension": "Dimension",
+      "data_quality": "Datenqualität",
+      "entity_links": "Entitätsverknüpfungen",
+      "library": "Bibliothek",
+      "parameterized": "parametrisiert",
+      "not_generated": "Nicht generiert"
+    },
+    "generatedTitle": {
+      "entity_links": "Von Provisa generiert: die Entitätsverknüpfungen der Domäne und die Kanten zwischen ihren Entitäten",
+      "library": "Von Provisa generiert: die Dokumente der Bibliothek der Domäne und ihre Abschnitte"
+    }
   }
 }

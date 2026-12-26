@@ -15,6 +15,7 @@ import { serverMessage, requestFailed } from "../i18n/serverMessage";
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
 import type { MaskEntry } from "../lib/masks";
+import { changesTables } from "./servedTables";
 
 export interface Profiler {
   id: string;
@@ -256,24 +257,28 @@ export const exportConstraint = (
   constraintId: string,
   checkerTableId: number | null,
 ) =>
-  call<ExportResult>(
-    "exportConstraint",
-    `${constraintsPath(tableId)}/${encodeURIComponent(constraintId)}/export`,
-    "POST",
-    {},
-    { checkerTableId },
+  changesTables(
+    call<ExportResult>(
+      "exportConstraint",
+      `${constraintsPath(tableId)}/${encodeURIComponent(constraintId)}/export`,
+      "POST",
+      {},
+      { checkerTableId },
+    ),
   );
 
 export const fetchProfileChecks = (tableId: number) =>
   call<ProfileCheckCandidates>("fetchProfileChecks", `/admin/tables/${tableId}/profile-checks`);
 
 export const createDriftCheck = (tableId: number, checkerTableId: number | null) =>
-  call<ExportResult>(
-    "createDriftCheck",
-    `/admin/tables/${tableId}/profile-checks/drift`,
-    "POST",
-    {},
-    { checkerTableId },
+  changesTables(
+    call<ExportResult>(
+      "createDriftCheck",
+      `/admin/tables/${tableId}/profile-checks/drift`,
+      "POST",
+      {},
+      { checkerTableId },
+    ),
   );
 
 export const createExpectationCheck = (
@@ -281,12 +286,14 @@ export const createExpectationCheck = (
   expectationsTableId: number,
   checkerTableId: number | null,
 ) =>
-  call<ExportResult>(
-    "createExpectationCheck",
-    `/admin/tables/${tableId}/profile-checks/expectation`,
-    "POST",
-    {},
-    { expectationsTableId, checkerTableId },
+  changesTables(
+    call<ExportResult>(
+      "createExpectationCheck",
+      `/admin/tables/${tableId}/profile-checks/expectation`,
+      "POST",
+      {},
+      { expectationsTableId, checkerTableId },
+    ),
   );
 
 // -- REQ-2147: classification suggestions and the classification kinds ----------------------------
@@ -366,24 +373,28 @@ export const fetchClassifications = (tableId: number) =>
   );
 
 export const decideClassification = (tableId: number, input: ClassificationDecisionInput) =>
-  call<ClassificationAccepted>(
-    "decideClassification",
-    classificationsPath(tableId),
-    "POST",
-    {},
-    input,
+  changesTables(
+    call<ClassificationAccepted>(
+      "decideClassification",
+      classificationsPath(tableId),
+      "POST",
+      {},
+      input,
+    ),
   );
 
 export const forgetClassification = (tableId: number, physicalColumn: string, kind: string) =>
-  call<{ ok: boolean }>(
-    "forgetClassification",
-    classificationsPath(tableId),
-    "DELETE",
-    {},
-    {
-      physicalColumn,
-      kind,
-    },
+  changesTables(
+    call<{ ok: boolean }>(
+      "forgetClassification",
+      classificationsPath(tableId),
+      "DELETE",
+      {},
+      {
+        physicalColumn,
+        kind,
+      },
+    ),
   );
 
 /** The kinds, and what a custom kind's form offers: the shipped checks by name and the mask

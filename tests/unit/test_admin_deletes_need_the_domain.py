@@ -30,6 +30,7 @@ import provisa.api.app as appmod
 from provisa.api.admin import actions_router, schema_mutation
 from provisa.api.errors import ApiError
 from provisa.core.database import Database
+from provisa.core.repositories import metric as metric_repo
 from provisa.core.schema_org import (
     domains,
     metrics,
@@ -37,6 +38,7 @@ from provisa.core.schema_org import (
     relationships,
     roles,
     sources,
+    table_columns,
     tracked_functions,
     tracked_webhooks,
     user_role_assignments,
@@ -87,6 +89,16 @@ async def plane(monkeypatch, control_plane) -> Database:
                     )
                 )
             ).scalar_one()
+            # What its metrics read: each compiles against the model when it is saved (REQ-2438).
+            for column in ("id", "amount") if table_name in ("orders", "invoices") else ():
+                await conn.execute_core(
+                    insert(table_columns).values(
+                        table_id=ids[table_name],
+                        column_name=column,
+                        data_type="integer",
+                        visible_to=[],
+                    )
+                )
         for rel_id, source, target in (
             ("in_sales", "orders", "customers"),
             ("in_finance", "invoices", "ledgers"),
@@ -160,13 +172,9 @@ async def plane(monkeypatch, control_plane) -> Database:
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
 
-    async def _pool():
-        return db
-
     async def _rebuild() -> None:
         return None
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr(appmod, "_rebuild_schemas", _rebuild)
     return db
@@ -212,6 +220,9 @@ async def test_a_relationship_touching_another_domain_is_refused(plane, rel_id):
 
 
 async def test_a_caller_reaching_every_domain_deletes_a_relationship_across_two(plane):
+    async with plane.acquire() as conn:
+        # Joined over it: deleting it is refused while the metric is in service (REQ-2438).
+        assert await metric_repo.delete(conn, "collected")
     result = await schema_mutation.Mutation().delete_relationship(_info("everywhere"), "across")
     assert result.success is True
 

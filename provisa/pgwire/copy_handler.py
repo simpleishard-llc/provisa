@@ -28,11 +28,14 @@ import io
 import logging
 import re
 import struct
+from collections.abc import Coroutine, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import sqlglot.expressions as exp
 
 from provisa.compiler.definitions import NotAvailableHere
+from provisa.compiler.served_statements import StatementNotServed
 from provisa.core.session_time_zone import bind_zone, reset_zone
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.session_zone import refuse_other_zone
@@ -51,6 +54,7 @@ if TYPE_CHECKING:
     from provisa.api.org_runtime import SourcesRead
     from provisa.executor.result import QueryResult
     from provisa.compiler.sql_gen import TableMeta
+    from provisa.compiler.sql_types import CompilationContext
     from provisa.pgwire.server import ProvisaSession
     from provisa.pgwire._pipeline import _Plan
 
@@ -107,6 +111,9 @@ _PARSE_FROM_RE = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+
+#: A COPY whose rows go to or come from the client: the only ones served.
+_WITH_THE_CLIENT_RE = re.compile(r"\b(?:TO\s+STDOUT|FROM\s+STDIN)\b", re.IGNORECASE)
 
 # PG COPY wire message codes (appended to ServerResponse in postgres.py)
 _COPY_OUT_RESPONSE = b"H"
@@ -318,6 +325,8 @@ async def _insert_rows(
     col_names: list[str],
     rows: list[list],
     versions: SourcesRead | None,
+    *,
+    served: CompilationContext | None = None,
 ) -> int:
     """Write *rows* into a table of a writable source in bulk (REQ-586): by the source's own COPY
     where it has one, by INSERTs of many rows elsewhere, whole or not at all where the source can
@@ -346,6 +355,7 @@ async def _insert_rows(
         table,
         col_names,
         whole,
+        served=served,
     )
     return len(whole)
 
@@ -400,6 +410,10 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
                 )
             return self._handle_copy_from(ctx, sql, schema, table, explicit_cols, fmt, role_id)
 
+        # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
+        if _WITH_THE_CLIENT_RE.search(sql) is None:
+            # A file or a program of the server's: refused with the message every surface gives.
+            raise StatementNotServed
         raise ValueError(f"Cannot parse COPY statement: {sql!r}")
 
     # ------------------------------------------------------------------
@@ -560,7 +574,8 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         from provisa.api.org_runtime import sources_of
 
         versions = sources_of(_state)  # REQ-1914: before anything of the model is read
-        tm, col_names = _find_table_meta(schema, table, role_id)
+        with self._refusal_recorded(_ctx, sql, _state, role_id):
+            tm, col_names = _find_table_meta(schema, table, role_id)
 
         use_cols = explicit_cols if explicit_cols else col_names
         if not use_cols:
@@ -580,14 +595,16 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
 
         _surface = built_surface(_state.surfaces[role_id])  # one snapshot: parts of one build
         _gov = role_governance(_state, _surface, role_id)
-        admit_rows(_gov, tm.table_id, table, use_cols)
+        with self._refusal_recorded(_ctx, sql, _state, role_id, tm.table_id):
+            admit_rows(_gov, tm.table_id, table, use_cols)
         _gov = self._approved(_ctx, sql, _state, _gov, tm.table_id, use_cols, role_id)
 
         self._send_copy_in_response(fmt)
 
         all_data = self._read_copy_in()
         rows = _parse_copy_data(all_data, fmt)
-        admit_rows(_gov, tm.table_id, table, use_cols, rows, session_vars_for(_role))
+        with self._refusal_recorded(_ctx, sql, _state, role_id, tm.table_id):
+            admit_rows(_gov, tm.table_id, table, use_cols, rows, session_vars_for(_role))
 
         # The table's own address at the source: its physical schema and name, not the name the
         # statement reached it by (a domain), which is no schema there.
@@ -598,7 +615,15 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
 
         try:
             inserted = run_on_connection_loop(
-                _insert_rows(tm.source_id, target_schema, target_table, use_cols, rows, versions),
+                _insert_rows(
+                    tm.source_id,
+                    target_schema,
+                    target_table,
+                    use_cols,
+                    rows,
+                    versions,
+                    served=_state.contexts[role_id],
+                ),
                 timeout=request_timeout_for("pgwire"),
             )
         except RowsMayRemain:
@@ -639,24 +664,37 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
     ) -> Any:  # REQ-203
         """``gov`` once the approval hook has been asked for the load, with any filter it adds
         among its rules."""
-        from provisa.audit.context import with_audit_identity
         from provisa.compiler.approval_filter import narrowed
-        from provisa.pgwire import server as _srv
         from provisa.pgwire._pipeline import approved_load
 
+        rule = self._as_caller(ctx, approved_load(sql, role_id, state, gov, table_id, columns))
+        return gov if rule is None else narrowed(gov, {table_id: rule})
+
+    @staticmethod
+    def _as_caller(ctx: BVContext, work: Coroutine[Any, Any, Any]) -> Any:
+        """``work`` run on this connection's loop as the session's user, in its org."""
+        from provisa.audit.context import with_audit_identity
+        from provisa.pgwire import server as _srv
+
         session: Any = ctx.session
-        rule = run_on_connection_loop(
-            _srv._run_with_org(
-                session,
-                with_audit_identity(
-                    session.user_id,
-                    "pgwire",
-                    approved_load(sql, role_id, state, gov, table_id, columns),
-                ),
-            ),
+        return run_on_connection_loop(
+            _srv._run_with_org(session, with_audit_identity(session.user_id, "pgwire", work)),
             timeout=request_timeout_for("pgwire"),
         )
-        return gov if rule is None else narrowed(gov, {table_id: rule})
+
+    @contextmanager
+    def _refusal_recorded(
+        self, ctx: BVContext, sql: str, state: Any, role_id: str, *table_ids: int
+    ) -> Iterator[None]:  # REQ-1386
+        """Record the refusal of the load that leaves the block, as the pipeline records a refused
+        INSERT's: a load is no statement of the pipeline's. The approval stage records its own."""
+        from provisa.audit.pipeline import write_denial
+
+        try:
+            yield
+        except PermissionError:
+            self._as_caller(ctx, write_denial(sql, role_id, None, None, state, named=table_ids))
+            raise
 
     def _read_copy_in(self) -> bytes:
         """Every CopyData the client sends up to its CopyDone; a CopyFail ends the COPY."""

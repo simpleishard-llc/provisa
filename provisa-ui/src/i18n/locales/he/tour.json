@@ -142,7 +142,7 @@
       },
       "step13": {
         "title": "הממשק שכותב את השאילתות שלך",
-        "description": "💬 <em>\"כמה חיות מחמד לכל מין\"</em><p><strong>שואלים בשפה טבעית</strong>, ו-Provisa מהדרת את השאלה לכל השבעה בבת אחת. כל חלונית למטה היא אותו משפט כ-SQL,‏ GraphQL,‏ Cypher,‏ gRPC,‏ JSON:API ו-REST.</p><p>היא לא יכולה לפתוח את Python או את ה-Notebook ישירות, אבל תמיד אפשר לבקש מ-Polly להעביר שאילתה לאחד מהם.</p><p>🔑 שאילתות חיות בשפה טבעית משתמשות במפתח ה-LLM שלך; זו דוגמה מוכנה מראש.</p><p>✅ מודל אחד מאחורי כל <strong>תשעת הממשקים</strong>, ושפה טבעית כותבת את השאילתות בשבילך.</p><div class='tour-tags'><span>שפה טבעית</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
+        "description": "💬 <em>\"כמה חיות מחמד לכל מין\"</em><p><strong>שואלים בשפה טבעית</strong>, ו-Provisa מהדרת את השאלה לכל השבעה בבת אחת. התשובה מופיעה ראשונה, כתרשים או כטבלה, וכל לשונית מתחתיה היא אותו משפט כ-SQL,‏ GraphQL,‏ Cypher,‏ gRPC,‏ JSON:API ו-REST.</p><p>היא לא יכולה לפתוח את Python או את ה-Notebook ישירות, אבל תמיד אפשר לבקש מ-Polly להעביר שאילתה לאחד מהם.</p><p>🔑 שאילתות חיות בשפה טבעית משתמשות במפתח ה-LLM שלך; זו דוגמה מוכנה מראש.</p><p>✅ מודל אחד מאחורי כל <strong>תשעת הממשקים</strong>, ושפה טבעית כותבת את השאילתות בשבילך.</p><div class='tour-tags'><span>שפה טבעית</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
       },
       "step14": {
         "title": "זו ליבת חמש הדקות",

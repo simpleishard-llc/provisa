@@ -20,6 +20,7 @@
     "scope_rls_rule": "Zeilenregel",
     "scope_role": "Rolle",
     "scope_metric": "Metrik",
+    "scope_agent": "Agent",
     "scope_document": "Dokument",
     "scope_section": "Dokumentabschnitt",
     "idLabel": "Tag-ID",
@@ -64,13 +65,14 @@
     "derivedTag": "abgeleitet",
     "derivedTagHelp": "Aus der eigenen Registrierung jedes Objekts abgeleitet und nie zugewiesen",
     "purposeTitle": "Wozu Tags dienen",
-    "purposeBody": "Ein Tag ist eine organisationsweite Kennzeichnung mit fester Bedeutung, angewendet auf Quellen, Tabellen, Spalten, Beziehungen oder Befehle. Tags ändern das Verhalten: technical hält eine Spalte aus dem Datenprodukt-Export heraus, entity macht die Werte einer Spalte zu Abrufvokabular, deprecated weist Konsumenten an, zu migrieren.",
+    "purposeBody": "Ein Tag ist eine organisationsweite Kennzeichnung mit fester Bedeutung, angewendet auf Quellen, Domänen, Tabellen, Spalten, Beziehungen oder Befehle. Tags ändern das Verhalten: technical hält eine Spalte aus dem Datenprodukt-Export heraus, entity macht die Werte einer Spalte zu Abrufvokabular, deprecated weist Konsumenten an, zu migrieren.",
     "purposeAdd": "Ein Tag, das für mehrere Objekttypen gilt, ist ein einziges Tag. Wird es in einer der eingeschränkten Listen bearbeitet, ändert es sich in allen.",
     "purposeAria": "Über Tags",
     "outsideTitle": "Zuweisungen außerhalb der erlaubten Domänen",
     "outsideBody": "Das Speichern hat diese Zuweisungen behalten. Entfernen Sie das Tag von einem Objekt, zu dem es nicht mehr gehört.",
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Vorlage",
-    "noMatch": "Keine Tags entsprechen dem Filter"
+    "noMatch": "Keine Tags entsprechen dem Filter",
+    "scope_domain": "Domäne"
   }
 }

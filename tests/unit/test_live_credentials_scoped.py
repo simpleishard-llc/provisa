@@ -28,6 +28,7 @@ from pydantic import BaseModel
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import credential_class, redaction
+from tests.frozen_heap import cpu_costs
 
 PW = "Kestrel7lampQz"
 
@@ -686,35 +687,78 @@ def test_malformed_text_raises_nothing():
         redaction.redact_statement(text, "acme", "sql")
 
 
-def test_hostile_text_costs_time_in_proportion():
+def test_hostile_text_costs_time_in_proportion(monkeypatch):
     """What the text costs, and nothing of what the process held before: the objects alive when
     it begins are frozen out of the collector, so a full collection that the call's own objects
     set off walks those alone, and not a heap the tests run before it in this worker left. Such a
-    walk costs as the heap is large, once, whatever the text."""
-    import gc
-
+    walk costs as the heap is large, once, whatever the text. No statement is kept, so one read
+    again is redacted again."""
+    monkeypatch.setattr(redaction, "STATEMENT_MEMO_SIZE", 0)
     redaction.note_secret_value("credential", PW)
     size = 100_000
     units = ["password \"", "password=", "password='", "basic AAAA", "://a:b", "--password ",
              "\\", "('password','", "password={", "PWD={a;", "/* password=' */", "IDENTIFIED BY ",
              "postgresql('a','", "'a'||", "-- x\n"]  # fmt: skip
     slow = {}
-    gc.collect()
-    gc.freeze()
-    try:
-        for unit in units:
-            took = []
-            for n in (size, 2 * size):
-                text = (unit * (n // len(unit) + 1))[:n]
-                start = time.perf_counter()
-                redaction.client_redact(text, "acme")
-                redaction.redact_statement(text, "acme", "sql")
-                took.append(time.perf_counter() - start)
-            if took[1] > 3 * took[0] and took[1] > 0.3:
-                slow[unit] = took
-    finally:
-        gc.unfreeze()
+    for unit in units:
+
+        def hide(n: int, unit: str = unit) -> None:
+            text = (unit * (n // len(unit) + 1))[:n]
+            redaction.client_redact(text, "acme")
+            redaction.redact_statement(text, "acme", "sql")
+
+        took = cpu_costs(hide, size, 2 * size, 3)
+        if took[1] > 3 * took[0] and took[1] > 0.3:
+            slow[unit] = took
     assert not slow, slow
+
+
+@pytest.mark.parametrize(
+    ("unit", "hide"),
+    [
+        ("password=", lambda text: redaction.client_redact(text, "acme")),
+        ("https://h/token/a ", lambda text: redaction.client_redact(text, "acme")),
+        ("/* a */ ", lambda text: redaction.redact_statement(text, "acme", "sql")),
+    ],
+    ids=["credential_words", "url_paths", "block_comments"],
+)
+def test_a_text_hidden_again_costs_what_it_cost_the_first_time(monkeypatch, unit, hide):
+    """The same line written again is another string of the same characters. What was read of the
+    first was found for the second by comparing the two whole, at each word and each comment: the
+    second read of 1.2 MB took three times the first, and of a statement of comments ten."""
+    monkeypatch.setattr(redaction, "STATEMENT_MEMO_SIZE", 0)  # one read again is redacted again
+    body = unit * (1_200_000 // len(unit))
+    first, again = 0, 1
+    texts = 0
+
+    def read(which: int) -> None:
+        nonlocal texts
+        texts += which == first
+        hide(f"{texts} {body}")
+
+    took = cpu_costs(read, first, again, 2)
+    assert took[1] <= 2 * took[0], took
+
+
+def test_time_taken_from_the_thread_is_no_cost_of_its_work():
+    """A runner that gives the core to another process while the longer text is read."""
+
+    def work(n: int) -> None:
+        sum(range(n))
+        if n > 1_000_000:
+            time.sleep(0.2)
+
+    took = cpu_costs(work, 1_000_000, 2_000_000, 3)
+    assert took[1] <= 3 * took[0], took
+
+
+def test_work_that_grows_with_the_square_is_over_the_bound():
+    def work(n: int) -> None:
+        for _ in range(n):
+            sum(range(n))
+
+    took = cpu_costs(work, 1_000, 4_000, 3)
+    assert took[1] > 3 * took[0], took
 
 
 # --- the language a kept statement is written in ------------------------------------------------

@@ -155,7 +155,7 @@ pub fn float_repr(out: &mut Vec<u8>, f: f64) {
 }
 
 /// float8out's text of a float's NaN or infinity (`NaN`, `Infinity`, `-Infinity`), the string a
-/// converted value holds of it (REQ-2396); None for a finite float.
+/// converted value holds of it (REQ-1908, REQ-2171); None for a finite float.
 pub fn float_special(f: f64) -> Option<&'static [u8]> {
     if f.is_nan() {
         Some(b"NaN")
@@ -167,8 +167,8 @@ pub fn float_special(f: f64) -> Option<&'static [u8]> {
 }
 
 /// `str()` of a converted float: a NaN or infinity is the string float8out writes of it
-/// (REQ-2396), a finite one `repr()` of the float (`float4`: of the float its shortest float32 text
-/// reads as).
+/// (REQ-1908, REQ-2171), a finite one `repr()` of the float (`float4`: of the float its shortest
+/// float32 text reads as).
 pub fn float_str(out: &mut Vec<u8>, f: f64, float4: bool) {
     match float_special(f) {
         Some(t) => out.extend_from_slice(t),

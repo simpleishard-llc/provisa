@@ -450,11 +450,15 @@ def takes_pool(source: Source) -> bool:
     """Whether ``source`` is given a direct connection pool: a type with a driver, unless it is
     reached only through the engine's attach (a flat file and a code source are virtual and have
     a driver all the same)."""
+    return kind_takes_pool(source.type.value)
+
+
+def kind_takes_pool(kind: str) -> bool:
+    """:func:`takes_pool` of a source of type ``kind``."""
     from provisa.compiler.sql_rewrite import FLAT_NAMESPACE_SOURCES
     from provisa.executor.drivers.registry import has_driver
     from provisa.transpiler.router import CODE_SOURCES, VIRTUAL_SOURCES
 
-    kind = source.type.value
     return has_driver(kind) and (
         kind not in VIRTUAL_SOURCES or kind in FLAT_NAMESPACE_SOURCES or kind in CODE_SOURCES
     )
@@ -2726,7 +2730,7 @@ _META_TABLES = [
     "tag_assignments",  # REQ-1377
     "tag_param_values",  # REQ-1467: the closed value list a parameterized tag accepts
     "tag_expiry",  # REQ-1375: expiring/expired assignments report (view-only, like roles_domain_access)
-    "derived_tags",  # REQ-1443: computed tags (fact/dimension/data_quality); view-only
+    "derived_tags",  # REQ-1443: computed tags (core.models.DERIVED_TAGS); view-only
     "sensitive_coverage",  # REQ-2091: sensitive columns' fake coverage; view-only
     "effective_column_tags",  # REQ-2145: each column's tags with their provenance; view-only
     "data_products",  # REQ-2125: one row per product; its parts are reached by relationship

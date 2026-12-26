@@ -53,10 +53,10 @@
     "relationshipsCheck_one_to_one_repeats": "One-to-one values held more than once: {{count}}",
     "relationshipsCheck_identity_across_terms": "Identity relationship between tables of two different terms",
     "relationshipsCheck_identity_names_disagree": "Identity relationship whose two ends' names disagree: {{count}}",
-    "relationshipsUncovered": "Table relationships no term edge covers",
+    "relationshipsUncovered": "Hierarchical table relationships no term edge covers",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, with narrower terms",
-    "relationshipsUnstated": "Term edges no table relationship states",
+    "relationshipsUnstated": "Part of term edges no table relationship states",
     "relationshipsNoEntityEdges": "Term edges between entities with no entity edges",
     "relationshipsWaiting": "Table relationships whose tables' terms are still drafts",
     "relationshipsProposed": "Proposed term edges to confirm",
@@ -90,14 +90,17 @@
     "bulkAcceptTitle": "Accept suggested term edges",
     "bulkAcceptEdge": "Term edge",
     "bulkAcceptCovers": "Relationships",
-    "crosswalkTitle": "Refused cross-reference rows",
-    "crosswalkCount": "Rows not linked",
-    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, system {{system}}, key {{key}}",
+    "crosswalkTitle": "MDM crosswalk rows not applied",
+    "crosswalkCount": "Rows not applied",
+    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "No golden id",
-      "unmapped_system": "No mapping names its source system (golden id {{golden}})",
-      "undecodable_key": "Its key text does not decode into the table's key (golden id {{golden}})",
-      "no_source_row": "No row of the mapped table has this key (golden id {{golden}})"
+      "no_master_id": "No master id",
+      "unknown_table": "No such table feeds the entity (master id {{master}})",
+      "unknown_columns": "No such columns in the table (master id {{master}})",
+      "bad_keys": "Its keys cannot be read (master id {{master}})",
+      "unknown_key": "No row has these keys (master id {{master}})",
+      "several_rows": "Several rows have these keys (master id {{master}})",
+      "mdms_disagree": "MDMs disagree about this record (master id {{master}})"
     }
   }
 }

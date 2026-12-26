@@ -74,6 +74,10 @@ def _tier(work: Path, registry):
         _ORG,
         engine="duckdb",
         config=str(config),
+        # Its own control plane: this tier is a deployment with a data directory, and so a master
+        # key, of its own. On the session's shared plane it refuses to start once another module
+        # has stored a secret there under the session's key (REQ-918).
+        control_plane="own",
         auth={"provider": "basic", "jwt_secret": _JWT_SECRET, "assignments_source": "provisa"},
         env={
             "PROVISA_SANDBOX_TIER": "true",
@@ -99,23 +103,6 @@ def _open(tier) -> dict:
         )
         assert time.monotonic() < deadline, tier.dump_stderr_debug()[-6000:]
         time.sleep(2)
-
-
-def _close(org_id: str) -> None:
-    """The session's control plane is shared by every module's tier: a sandbox left open here
-    counts against the next tier's sandbox.max_concurrent."""
-    import os
-
-    from sqlalchemy import create_engine, delete
-
-    from provisa.core.schema_admin import demo_sandboxes
-
-    engine = create_engine(os.environ["PLATFORM_DATABASE_URL"])
-    try:
-        with engine.begin() as conn:
-            conn.execute(delete(demo_sandboxes).where(demo_sandboxes.c.org_id == org_id))
-    finally:
-        engine.dispose()
 
 
 def _sql(tier, sandbox: dict, sql: str, params: list[str]) -> list[dict[str, Any]]:
@@ -156,20 +143,17 @@ def answers(tmp_path_factory, registry) -> dict[str, list[dict[str, Any]]]:
     tier.start(timeout=400)
     try:
         sandbox = _open(tier)
-        try:
-            # A time an as_recorded_from step takes is bound to the next statement's $1.
-            bound: list[str] = []
-            out: dict[str, list[dict[str, Any]]] = {}
-            for step in _STEPS:
-                if "as_recorded_from" in step:
-                    taken = step["as_recorded_from"]
-                    bound = [str(out[taken["step"]][taken["row"]][taken["column"]])]
-                if "sql" in step:
-                    out[step["key"]] = _sql(tier, sandbox, step["sql"], bound)
-                    bound = []
-            return out
-        finally:
-            _close(sandbox["org_id"])
+        # A time an as_recorded_from step takes is bound to the next statement's $1.
+        bound: list[str] = []
+        out: dict[str, list[dict[str, Any]]] = {}
+        for step in _STEPS:
+            if "as_recorded_from" in step:
+                taken = step["as_recorded_from"]
+                bound = [str(out[taken["step"]][taken["row"]][taken["column"]])]
+            if "sql" in step:
+                out[step["key"]] = _sql(tier, sandbox, step["sql"], bound)
+                bound = []
+        return out
     finally:
         tier.stop_process()
 

@@ -113,9 +113,13 @@ Por mais relacionamentos de tabela que expressem o mesmo par, os dois termos com
 
 #### Mapa de entidades {: #entity-map }
 
-A página Entidades começa com um mapa dos termos marcados como entidades, unidos pelas arestas `PART_OF` e `RELATED_TO` entre eles. Cada aresta mostra o seu alias quando há um definido. Expandir uma entidade aprofunda nos seus termos ancorados e, depois, nas colunas e tabelas deles.
+O mapa de entidades é o ERD na sua vista **Entidades**. **Ver ERD**, na página Entidades, abre-o, limitado à entidade aberta se houver uma. O ERD das páginas Tabelas, Relacionamentos e Esquema tem o mesmo seletor **Tabelas** e **Entidades**, e cada página lembra a sua própria escolha.
 
-O mapa é o esquema de entidades. Os registros de entidade abrem a partir do painel de uma linha do hub ou de uma consulta Cypher sob o rótulo `Entity`.
+Cada entidade é uma caixa que representa todas as tabelas cujas linhas são essa entidade, seja qual for a fonte ou o domínio. O botão na caixa expande-a para as suas tabelas e volta a recolhê-la. Uma tabela que apenas faz referência a uma entidade, como um pedido com a chave de um cliente, continua a ser uma tabela, desenhada só com contorno e ligada à caixa por uma linha tracejada. Uma tabela que não pertence a nenhuma entidade é desenhada como sempre.
+
+As linhas são os relacionamentos entre tabelas, desenhados a partir da caixa e com o nome do relacionamento. Vários com o mesmo nome entre as mesmas duas caixas são uma só linha com a sua contagem. Uma tabela de junção é recolhida na sua linha, e escolher a linha mostra a tabela de junção e as suas colunas. Uma aresta entre termos, por si só, não desenha nenhuma linha. Você vê apenas as tabelas que pode ler.
+
+O mapa é o esquema de entidades. Para ver um registro, escolha uma entidade e use **Encontrar um registro** no painel dela.
 
 ## Como os termos são derivados {: #how-terms-are-derived }
 
@@ -268,14 +272,6 @@ Termos se relacionam com outros termos por arestas tipadas.
 Os relacionamentos têm direção. A UI mostra tanto as arestas de saída (este termo → outro) quanto as de entrada (outro termo → este termo), rotulando cada direção com sua própria frase em linguagem simples.
 
 As arestas ficam em uma tabela associativa declarada como relacionamento de junção. A coluna de tipo de relacionamento é o discriminador, então cada tipo acima é um tipo de relacionamento Cypher distinto entre dois nós de termo. Nada nisso é específico da ontologia: ela é declarada como você declararia uma junção sobre as suas próprias tabelas, e o mesmo código a lê.
-
-### Alias de aresta de termo {: #term-edge-alias }
-
-Uma aresta de termo pode ter um alias opcional: um nome na convenção do Cypher, lido do seu termo de origem para o seu termo de destino. Por exemplo, uma aresta `RELATED_TO` de `company` para `person` pode ter o alias `EMPLOYS`. As arestas de entidade entre linhas do hub desses dois termos passam então a ser servidas como `EMPLOYS` em vez de `RELATED_TO`.
-
-O significado e a inferência vêm apenas do tipo da aresta. `PART_OF` é hierárquica quer o seu alias diga `SUBSIDIARY_OF` ou qualquer outra coisa. O alias é um nome mostrado a quem escreve consultas; ele não muda nada na forma como o Provisa percorre o grafo.
-
-Um steward adiciona um alias pelo formulário de edição do termo. O mapa de entidades mostra cada aresta pelo seu alias quando há um definido.
 
 ## Construir um glossário que ancore {: #building-a-glossary-that-grounds }
 

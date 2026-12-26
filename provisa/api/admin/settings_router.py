@@ -187,6 +187,21 @@ async def _refuse_sensitive_changes(request: Request, uploaded: dict) -> None:
         raise ApiError(403, "config.sensitive_data_required", refusal(changes))
 
 
+async def _refuse_agent_changes(request: Request, uploaded: dict) -> None:
+    """REQ-2465: a configuration that creates or changes an agent asks the right to define one,
+    whoever may apply a configuration."""
+    from provisa.api.admin.agents_admin import require_agents_importable
+    from provisa.api.app import state
+    from provisa.core.config_loader import parse_config_dict
+
+    if not uploaded.get("agents"):
+        return
+    config = parse_config_dict(uploaded)
+    assert state.model_db is not None, "a configuration is applied to the acting org's store"
+    async with state.model_db.acquire() as conn:
+        await require_agents_importable(conn, request, config)
+
+
 @router.put("/admin/config")
 async def upload_config(request: Request):  # REQ-164, REQ-1919
     """Upload a revised config YAML, reload the deployment's settings from it, and apply it to the
@@ -226,6 +241,10 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
     # REQ-2457: before anything in it is resolved or written.
     await require_each_saved_for(request, config_uses(uploaded))
     await _refuse_sensitive_changes(request, copy.deepcopy(uploaded))  # REQ-1943
+    try:
+        await _refuse_agent_changes(request, copy.deepcopy(uploaded))  # REQ-2465
+    except (ValueError, KeyError) as e:  # it does not parse, or names an unset reference
+        return {"success": False, "message": client_text(str(e))}
     await accept_config(state, uploaded, updated_by=applied_by)  # REQ-2410
     if not path.exists() or path.read_bytes() != body:
         if path.exists():

@@ -176,8 +176,8 @@ SLOTS_FILE={slots}
 {_assignment("RELEASE_KEYS")}
 {_assignment("RELEASE_PHASES")}
 RELEASE_DIR={tmp_path} RELEASE_STATE={tmp_path}/state
-TAG={_TAG} SLOT={_SLOT} OLD_SLOT=base CTL_COPY='' OBJ_COPY='' HAS_SANDBOX=1 PHASE='' CUTOVER_AT=''
-tf_apply() {{ echo "tf_apply" >> {log}; }}
+TAG={_TAG} SLOT={_SLOT} OLD_SLOT=base CTL_COPY='' OBJ_COPY='' HAS_SANDBOX=1 PHASE='' CUTOVER_AT='' TIER_RESET=''
+release_apply() {{ echo "tf_apply" >> {log}; }}
 {_function("phase_index")}
 {_function("phase_reached")}
 {_function("release_set")}
@@ -333,7 +333,7 @@ def _run_preflight(
 ) -> tuple[subprocess.CompletedProcess, list[str], dict]:
     bin_dir, log, state_file = _bin(tmp_path, gce)
     (bin_dir / "terraform").write_text(
-        '#!/usr/bin/env bash\n[ "$1 $2" = "state list" ] || exit 9\ncat state-list\n'
+        '#!/usr/bin/env bash\n[ "$1" != validate ] || exit 0\n[ "$1 $2" = "state list" ] || exit 9\ncat state-list\n'
     )
     (bin_dir / "terraform").chmod(0o755)
     slots = tmp_path / "slots.json"
@@ -355,8 +355,13 @@ registry_has() {{ :; }}
 {_function("slots_json")}
 {_function("tf_unset_variables")}
 {_function("tf_variable_value")}
+# The tag's own module (test_deploy_cloud_release_module.py) is stood in for by this directory.
+fetch_release_tag() {{ :; }}
+release_module() {{ TF_MODULE_DIR="$CLOUD_TF_DIR"; }}
+{_function("release_variables_set")}
 {_function("release_terraform_ready")}
 {_function("release_disks_ready")}
+{_function("release_deployment_ready")}
 {_function("release_preflight")}
 release_preflight
 echo PREFLIGHT-PASSED

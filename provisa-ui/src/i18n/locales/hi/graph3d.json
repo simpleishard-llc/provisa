@@ -121,7 +121,6 @@
     "openAsQueryNoSparql": "इस क्वेरी का कोई SPARQL रूप नहीं है।",
     "openAsQuerySparqlRoots": "इस क्वेरी का हर रूट अपनी अलग SPARQL क्वेरी है: उन्हें एक-एक करके पढ़ने के लिए GraphQL खोलें।",
     "status_approved": "स्वीकृत",
-    "lane_entity": "इकाइयाँ",
     "lane_term": "शब्द",
     "lane_column": "कॉलम",
     "lane_table": "टेबल",
@@ -160,6 +159,14 @@
     "lateral": "संबंध",
     "lateralHelp": "वे रेखाएँ दिखाएँ जो शब्दों को बिना क्रम दिए जोड़ती हैं: संबंधित, पर्यायवाची, पसंदीदा शब्द, अनुवाद और विलोम।",
     "grounding_grounded": "आधारित",
-    "grounding_grounded_pending": "आधारित, ड्राफ़्ट के माध्यम से"
+    "grounding_grounded_pending": "आधारित, ड्राफ़्ट के माध्यम से",
+    "section_source": "स्रोत",
+    "section_reference": "इस एंटिटी को संदर्भित करता है",
+    "section_referenceMany": "किसी एंटिटी को संदर्भित करता है",
+    "section_other": "अन्य",
+    "refersTo": "संदर्भित करता है",
+    "sourceTable": "स्रोत",
+    "sourcesUnread": "एंटिटी को डेटा देने वाली टेबल और उसे संदर्भित करने वाली टेबल अलग नहीं दिखाई गई हैं: {{error}}",
+    "sourcesHidden": "एंटिटी के कुछ स्रोत ऐसे डोमेन में हैं जिन्हें आप पढ़ नहीं सकते। जो टेबल उनमें से एक हो सकती है, उसे चिह्नित नहीं किया गया है।"
   }
 }

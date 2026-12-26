@@ -343,7 +343,7 @@ async def test_a_role_that_may_not_bypass_the_guard_runs_strict_when_it_asks_non
     state.roles["default"]["relationship_guard"] = True
     chains: list[str] = []
 
-    async def _chain(nl_query, role, app_state, check=None, *, scope=None, paths=""):
+    async def _chain(nl_query, role, app_state, check=None, *, scope=None, paths="", context=None):
         chains.append(role)
         return None, None, None, "no GraphQL schema"
 
@@ -362,3 +362,56 @@ def test_a_best_effort_retry_falls_back_only_when_the_language_cannot_express_it
     exact = build_prompt("q", "cypher", "", "unknown label Pet", best_effort=False)
     assert "Correct the query to fix this error." in best and BEST_EFFORT_RETRY in best
     assert "Correct the query to fix this error." in exact and BEST_EFFORT_RETRY not in exact
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cached,route", [(False, "direct"), (True, "cache")])
+async def test_a_branch_says_how_long_its_query_ran_and_its_route(cached, route, monkeypatch):
+    """REQ-2427: the answer card's time and route, from the governed run itself; the job's poll
+    and its stream carry them."""
+    import json
+    from types import SimpleNamespace
+
+    from provisa.api.rest import nl_router
+    from provisa.compiler.sql_types import CompilationContext
+    from provisa.executor.result import QueryResult
+    from provisa.transpiler.router import Route
+    from tests.helpers import stand_in_plan
+
+    async def _batch(sql, role, state, *, deliver, buffered, answered):
+        result = QueryResult(rows=[(1,)], column_names=["x"])
+        result.cache_entry = object() if cached else None
+        plan = stand_in_plan(
+            route=Route.DIRECT,
+            ctx=CompilationContext(),
+            audit=SimpleNamespace(enforced={"row_filters": {}}),
+        )
+        answered(plan, result)
+        return result
+
+    monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", _batch)
+
+    async def _sql(*args, check, **kwargs):
+        assert await check("SELECT 1 AS x") is None
+        return "SELECT 1 AS x", None
+
+    store = InMemoryJobStore()
+    job_id = new_job_id()
+    await store.put(NlJob(job_id=job_id, nl_query="test", role="default"))
+    with patch("provisa.nl.runner._generate_sql_from_nl", side_effect=_sql):
+        await run_nl_job(
+            job_id, "test", "default", _make_app_state(), store, _ValidLLM(), deliver=None
+        )
+
+    job = await store.get(job_id)
+    polled = NlJob.from_dict(job.to_dict()).branches["sql"]
+    assert (polled.query, polled.route) == ("SELECT 1 AS x", route)
+    assert isinstance(polled.elapsed_ms, int)
+
+    monkeypatch.setattr(nl_router, "_job_store", store)
+    events = [e async for e in nl_router._sse_generator(job_id)]
+    branches = [
+        json.loads(e.split("data: ", 1)[1]) for e in events if e.startswith("event: branch")
+    ]
+    streamed = next(b for b in branches if b["target"] == "sql")
+    assert (streamed["route"], streamed["elapsed_ms"]) == (route, polled.elapsed_ms)

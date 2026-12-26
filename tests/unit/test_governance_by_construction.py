@@ -37,6 +37,7 @@ from tests.sql_text import apply_governance
 from provisa.compiler.view_expand import VIEW_MARK
 from tests.sql_text import expand_view_refs
 from provisa.pgwire.catalog_route import CLIENT_TABLE_FUNCTIONS
+from tests.governed_pg import governed_database
 
 psycopg = pytest.importorskip("psycopg")
 
@@ -87,11 +88,7 @@ def _gov(**writes: Any) -> GovernanceContext:
 
 @pytest.fixture(scope="module")
 def dsn(embedded_postgres):
-    admin = psycopg.connect(embedded_postgres.dsn(), autocommit=True)
-    admin.execute("DROP DATABASE IF EXISTS governance_by_construction")
-    admin.execute("CREATE DATABASE governance_by_construction")
-    admin.close()
-    url = embedded_postgres.dsn("governance_by_construction")
+    url = governed_database(embedded_postgres, "governance_by_construction").dsn
     with psycopg.connect(url, autocommit=True) as conn:
         conn.execute("CREATE SCHEMA bank")
         conn.execute(

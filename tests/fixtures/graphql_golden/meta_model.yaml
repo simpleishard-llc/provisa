@@ -171,10 +171,6 @@ tables:
   schema: org_default
   table: _term_edges
   columns:
-  - name: alias
-    data_type: text
-    visible_to:
-    - viewer
   - name: from_term
     data_type: text
     visible_to:
@@ -10546,6 +10542,10 @@ tables:
     data_type: integer
     visible_to:
     - viewer
+  - name: parameterized
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: passes_through
     data_type: boolean
     visible_to:
@@ -11246,6 +11246,10 @@ tables:
     visible_to:
     - viewer
   - name: command_name
+    data_type: text
+    visible_to:
+    - viewer
+  - name: domain_id
     data_type: text
     visible_to:
     - viewer
@@ -12234,6 +12238,25 @@ relationships:
   retired: false
   source_table_id: domains
   target_table_id: domain_stewards
+- id: meta:domains:tag_assignments
+  source_column: id
+  target_column: domain_id
+  cardinality: one-to-many
+  materialize: false
+  refresh_interval: 300
+  alias: TAGGED
+  graphql_alias: tags
+  disable_cypher: false
+  hide_target_meta: false
+  same_entity: false
+  relation_kind: related
+  relation_kind_confirmed: false
+  parameters: {}
+  version: 1
+  needs_review: false
+  retired: false
+  source_table_id: domains
+  target_table_id: tag_assignments
 - id: meta:domains:tracked_functions
   source_column: id
   target_column: domain_id
@@ -13269,6 +13292,23 @@ relationships:
   retired: false
   source_table_id: tag_assignments
   target_table_id: data_products
+- id: meta:tag_assignments:domains
+  source_column: domain_id
+  target_column: id
+  cardinality: many-to-one
+  materialize: false
+  refresh_interval: 300
+  disable_cypher: false
+  hide_target_meta: false
+  same_entity: false
+  relation_kind: related
+  relation_kind_confirmed: false
+  parameters: {}
+  version: 1
+  needs_review: false
+  retired: false
+  source_table_id: tag_assignments
+  target_table_id: domains
 - id: meta:tag_assignments:registered_tables
   source_column: table_id
   target_column: id

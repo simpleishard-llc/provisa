@@ -59,6 +59,7 @@ import httpx
 import pytest
 
 from tests.integration.mcp_pin import principal_env, seat_principal
+from tests.launched_server import launch_server
 from provisa.core.port_lease import lease_ports
 from tests.smoke.installed_config import (
     installed_files_dir,
@@ -155,13 +156,12 @@ def _embedded_pg(datadir: Path) -> dict[str, str]:
 
 def _spawn(name: str, args: list[str], log_dir: Path, env: dict[str, str]) -> subprocess.Popen:
     log = (log_dir / f"{name}.log").open("wb")
-    return subprocess.Popen(
+    return launch_server(
         [sys.executable, *args],
         cwd=REPO,
         env=env,
         stdout=log,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
     )
 
 

@@ -83,6 +83,7 @@ def _state(dbs, harness: Session | None = None) -> SimpleNamespace:
         model_db=model_db,
         tenant_db=state_db,
         roles={"analyst": {"id": "analyst", "domain_access": ["sales"]}},
+        held_entitlements={},
         role_build_inputs={
             "tables": [
                 {
@@ -589,6 +590,24 @@ async def test_a_new_principal_reads_an_empty_session(dbs, monkeypatch):
         "types": [],
         "empty": True,
     }
+
+
+async def test_a_session_that_holds_only_a_projection_is_not_empty(dbs, monkeypatch):
+    """REQ-2448: a gds projection is something the session holds, and clearing it frees it."""
+    import networkx as nx
+
+    import provisa.api.app as appmod
+    from provisa.graph_analytics import catalog
+
+    state = _state(dbs)
+    monkeypatch.setattr(appmod, "state", state)
+    async with graph_session.session_for(state, "ada", ["analyst"], writes=True):
+        await catalog.add(state, catalog.Projection("g", nx.MultiDiGraph(), {}, {}, {}))
+    held = _body(await cypher_session.describe(_request()))
+    assert held == {"labels": [], "types": [], "empty": False}
+    assert _body(await cypher_session.describe(_request("bo")))["empty"] is True
+    assert _body(await cypher_session.clear(_request())) == {"cleared": True}
+    assert _body(await cypher_session.describe(_request()))["empty"] is True
 
 
 async def test_the_page_clears_it(dbs, monkeypatch, ended):

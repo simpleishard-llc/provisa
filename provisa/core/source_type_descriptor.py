@@ -99,6 +99,9 @@ class SourceDescriptor:
     #: The SQLAlchemy URL drivername the generic SQLAlchemy driver reaches it by, when it has no
     #: driver of its own (REQ-229).
     sqlalchemy_driver: str | None = None
+    #: On a direct route it holds any value in any column, so the types its file declares decide
+    #: which reads it answers as the engine does (REQ-1660, transpiler.sqlite_direct).
+    direct_by_declared_types: bool = False
     #: On a direct route, a ``TABLESAMPLE SYSTEM`` reads a share of its blocks (REQ-1934).
     direct_block_sample: bool = False
     #: On a direct route, it answers a primary-key range from its index (REQ-1934).

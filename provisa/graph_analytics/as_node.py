@@ -29,22 +29,25 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
-from provisa.gql.translator_types import AS_NODE
+from provisa.gql.translator_types import AS_NODE, AS_NODE_ITEMS, AS_NODES
 from provisa.graph_analytics import nodes
 
 
 def _calls(tree: exp.Expr) -> list[exp.Anonymous]:
-    return [n for n in tree.find_all(exp.Anonymous) if n.name.lower() == AS_NODE.lower()]
+    named = (AS_NODE.lower(), AS_NODES.lower(), AS_NODE_ITEMS.lower())
+    return [n for n in tree.find_all(exp.Anonymous) if n.name.lower() in named]
+
+
+def _is_list(call: exp.Anonymous) -> bool:
+    return call.name.lower() in (AS_NODES.lower(), AS_NODE_ITEMS.lower())
 
 
 def used(tree: exp.Expr) -> bool:
     return bool(_calls(tree))
 
 
-def _refused(why: str) -> ApiError:
-    return ApiError(
-        400, "cypher.function_call_refused", f"{AS_NODE}: {why}", name=AS_NODE, reason=why
-    )
+def _refused(why: str, name: str = AS_NODE) -> ApiError:
+    return ApiError(400, "cypher.function_call_refused", f"{name}: {why}", name=name, reason=why)
 
 
 def _sources(select: exp.Select) -> Iterator[exp.Expr]:
@@ -86,9 +89,9 @@ def _column_values(column: exp.Column, given: Sequence[Any]) -> Iterator[Any]:
         for source in _sources(select):
             if column.table and source.alias_or_name.lower() != column.table.lower():
                 continue
-            held = _held(source, column.name, given)
-            if held is not None:
-                yield from held
+            values = held(source, column.name, given)
+            if values is not None:
+                yield from values
                 return
         select = select.find_ancestor(exp.Select)
     raise _refused(
@@ -97,15 +100,21 @@ def _column_values(column: exp.Column, given: Sequence[Any]) -> Iterator[Any]:
     )
 
 
-def _held(source: exp.Expr, name: str, given: Sequence[Any]) -> list[Any] | None:
+def held(source: exp.Expr, name: str, given: Sequence[Any]) -> list[Any] | None:
     """The values of ``source``'s column ``name``; None where they are not in the statement."""
     if isinstance(source, exp.Values):
         at = _position(source, name)
         if at is None:
             return None
-        return [v for row in source.expressions for v in _values_of(row.expressions[at], given)]
+        out: list[Any] = []
+        for row in source.expressions:
+            listed = _json_list(row.expressions[at])
+            out += _values_of(row.expressions[at], given) if listed is None else listed
+        return out
     if isinstance(source, exp.Unnest):
         return [v for e in source.expressions for v in _values_of(e, given)]
+    if _answers_nothing(source, name):
+        return []
     query: exp.Expr | None = source.this if isinstance(source, exp.Subquery) else None
     if isinstance(source, exp.Table):
         root = source.root()
@@ -115,11 +124,28 @@ def _held(source: exp.Expr, name: str, given: Sequence[Any]) -> list[Any] | None
         return None
     out: list[Any] = []
     for part in _parts(query):
-        held = _projected(part, name, given)
-        if held is None:
+        values = _projected(part, name, given)
+        if values is None:
             return None
-        out += held
+        out += values
     return out
+
+
+def _answers_nothing(source: exp.Expr, name: str) -> bool:
+    """Whether ``source`` is the relation of a command that answered no row (put_command_rows),
+    whose columns its alias names, and ``name`` is one of them."""
+    if not isinstance(source, exp.Subquery) or not source.alias_column_names:
+        return False
+    where = source.this.args.get("where")
+    return where is not None and where.this == exp.false() and _position(source, name) is not None
+
+
+def _json_list(cell: exp.Expr) -> list[Any] | None:
+    """The ids of a list a command answered as JSON (``nodeIds``); None of any other cell."""
+    text = cell.this if isinstance(cell, exp.Cast) else cell
+    if not isinstance(text, exp.Literal) or not text.is_string or not text.this.startswith("["):
+        return None
+    return list(_flat(json.loads(text.this)))
 
 
 def _parts(query: exp.Expr) -> Iterator[exp.Select]:
@@ -139,13 +165,13 @@ def _projected(select: exp.Select, name: str, given: Sequence[Any]) -> list[Any]
             return list(_values_of(item.unalias(), given))
     if select.is_star:
         for source in _sources(select):
-            held = _held(source, name, given)
-            if held is not None:
-                return held
+            values = held(source, name, given)
+            if values is not None:
+                return values
     return None
 
 
-def _position(values: exp.Values, name: str) -> int | None:
+def _position(values: exp.Values | exp.Subquery, name: str) -> int | None:
     columns = [c.name.lower() for c in values.args["alias"].columns]
     return columns.index(name.lower()) if name.lower() in columns else None
 
@@ -159,33 +185,73 @@ def _json(node: dict[str, Any] | None) -> exp.Expr:
     return exp.Cast(this=value, to=exp.DataType.build("JSON"))
 
 
-def _beside(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr | None:
-    """The node as a column of the command rows ``call`` reads its id from, added to them; None
-    where its argument is no column of theirs."""
+def _command_column(call: exp.Anonymous) -> tuple[exp.Column, exp.Values, int] | None:
+    """The column of command rows ``call`` reads its id or ids from, those rows and its place in
+    them; None where its argument is no column of theirs."""
     (column,) = call.expressions
     select = call.find_ancestor(exp.Select)
     if not isinstance(column, exp.Column) or select is None:
         return None
     for source in _sources(select):
-        if not isinstance(source, exp.Values) or source.alias.lower() != column.table.lower():
-            continue
-        at = _position(source, column.name)
-        if at is None:
-            return None
-        name = f"_node_{column.name}"
-        if _position(source, name) is None:
-            for row in source.expressions:
-                (node_id,) = _values_of(row.expressions[at], ())
-                row.append("expressions", _json(found.get(node_id)))
-            source.args["alias"].append("columns", exp.to_identifier(name, quoted=True))
-        return exp.column(name, table=column.args["table"].copy(), quoted=True)
+        if isinstance(source, exp.Values) and source.alias.lower() == column.table.lower():
+            at = _position(source, column.name)
+            return None if at is None else (column, source, at)
     return None
 
 
-def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr:
-    """The node as a lookup of ``found`` by the id ``call`` is given: none of it with nothing
-    found, yet the argument stays in the statement, whose parameters are bound by number."""
-    lookup = exp.Values(
+def _added(column: exp.Column, source: exp.Values, name: str, values: list[Any]) -> exp.Column:
+    """``values``, one for each of the command rows ``source``, as their column ``name``."""
+    if _position(source, name) is None:
+        for row, value in zip(source.expressions, values, strict=True):
+            row.append("expressions", _json(value))
+        source.args["alias"].append("columns", exp.to_identifier(name, quoted=True))
+    return exp.column(name, table=column.args["table"].copy(), quoted=True)
+
+
+def _beside(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr | None:
+    """The node as a column of the command rows ``call`` reads its id from, added to them; None
+    where its argument is no column of theirs."""
+    held = _command_column(call)
+    if held is None:
+        return None
+    column, source, at = held
+    ids = [i for row in source.expressions for i in _values_of(row.expressions[at], ())]
+    return _added(column, source, f"_node_{column.name}", [found.get(i) for i in ids])
+
+
+def _listed_beside(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr | None:
+    """The nodes a list of ids a command answered as JSON (``nodeIds``) are, as a column of its
+    rows: no engine casts that list to numbers. An id that is no node is left out, or null where
+    each item stands for its id (AS_NODE_ITEMS); None where the argument is no such column."""
+    (ids,) = call.expressions
+    select = call.find_ancestor(exp.Select)
+    if isinstance(ids, exp.Column) and select is not None:
+        for relation in _sources(select):
+            named = relation.alias_or_name.lower() == ids.table.lower()
+            if named and _answers_nothing(relation, ids.name):
+                return exp.Cast(this=exp.Null(), to=exp.DataType.build("JSON[]"))
+    held = _command_column(call)
+    if held is None:
+        return None
+    column, source, at = held
+    lists = [_json_list(row.expressions[at]) for row in source.expressions]
+    if any(ids is None for ids in lists):
+        return None
+    each = call.name.lower() == AS_NODE_ITEMS.lower()
+    values = [{"nodes": [found.get(i) for i in ids or () if each or i in found]} for ids in lists]
+    name = f"_{'items' if each else 'nodes'}_{column.name}"
+    return exp.Cast(
+        this=exp.Anonymous(
+            this="JSON_EXTRACT",
+            expressions=[_added(column, source, name, values), exp.Literal.string("$.nodes")],
+        ),
+        to=exp.DataType.build("JSON[]"),
+    )
+
+
+def _found(found: dict[int, dict[str, Any]]) -> exp.Values:
+    """``found`` as the relation ``_nodes`` of each id and its node; no node with none found."""
+    return exp.Values(
         expressions=[
             exp.Tuple(
                 expressions=[
@@ -203,9 +269,48 @@ def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Exp
             columns=[exp.to_identifier("id", quoted=True), exp.to_identifier("node", quoted=True)],
         ),
     )
+
+
+def _listed(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr:
+    """The nodes the list of ids ``call`` is given are, in its order; an id that is no node is
+    left out, or null where each item stands for its id (AS_NODE_ITEMS)."""
+    ids = exp.Unnest(
+        expressions=[
+            exp.Cast(
+                this=call.expressions[0].copy(),
+                to=exp.DataType.build("BIGINT[]", dialect="postgres"),
+            )
+        ],
+        alias=exp.TableAlias(
+            this=exp.to_identifier("_ids"), columns=[exp.to_identifier("id", quoted=True)]
+        ),
+        offset=exp.to_identifier("at", quoted=True),
+    )
+    node = exp.column("node", table="_nodes", quoted=True)
+    # ARRAY(SELECT ...), as COLLECT { } is written: the form a role's row limit bounds (REQ-005).
+    return exp.Array(
+        expressions=[
+            exp.select(node)
+            .from_(ids)
+            .join(
+                _found(found),
+                on=exp.EQ(
+                    this=exp.column("id", table="_nodes", quoted=True),
+                    expression=exp.column("id", table="_ids", quoted=True),
+                ),
+                join_type="LEFT" if call.name.lower() == AS_NODE_ITEMS.lower() else "",
+            )
+            .order_by(exp.column("at", table="_ids", quoted=True))
+        ]
+    )
+
+
+def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr:
+    """The node as a lookup of ``found`` by the id ``call`` is given: none of it with nothing
+    found, yet the argument stays in the statement, whose parameters are bound by number."""
     return exp.Subquery(
         this=exp.select(exp.column("node", table="_nodes", quoted=True))
-        .from_(lookup)
+        .from_(_found(found))
         .where(
             exp.EQ(
                 this=exp.column("id", table="_nodes", quoted=True),
@@ -216,19 +321,27 @@ def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Exp
 
 
 async def put(tree: exp.Expr, role_id: str, state: Any, given: Sequence[Any]) -> exp.Expr:
-    """``tree`` with each ``gds.util.asNode`` replaced by the node its id is."""
+    """``tree`` with each ``gds.util.asNode`` replaced by the node its id is, and each
+    ``gds.util.asNodes`` by the nodes its ids are."""
     calls = _calls(tree)
     ids: set[int] = set()
     for call in calls:
         if len(call.expressions) != 1:
-            raise _refused("it takes one node id")
+            raise _refused(
+                "it takes one list of node ids" if _is_list(call) else "it takes one node id",
+                call.name,
+            )
         for value in _values_of(call.expressions[0], given):
             if isinstance(value, bool) or not isinstance(value, (int, type(None))):
-                raise _refused(f"a node id is an integer, not {value!r}")
+                raise _refused(f"a node id is an integer, not {value!r}", call.name)
             if value is not None:
                 ids.add(value)
     found = await nodes.nodes_of(state, role_id, ids)
     for call in calls:
+        if _is_list(call):
+            nodes_beside = _listed_beside(call, found)
+            call.replace(_listed(call, found) if nodes_beside is None else nodes_beside)
+            continue
         beside = _beside(call, found)
         call.replace(_looked_up(call, found) if beside is None else beside)
     return tree

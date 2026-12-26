@@ -27,11 +27,13 @@ from provisa.api.data.action_governance import ActionEnforcement, govern_action_
 from provisa.api.data.argument_literals import UnknownLiteral, read_literal
 from provisa.api.errors import ApiError
 from provisa.core import identity_caches
+from provisa.core.builtin_commands import is_system
 from provisa.core.pg_error import PostgresError
 from provisa.core.secrets import resolve_secrets
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.security import sandbox_egress  # REQ-2006
 from provisa.security.rights import require_role
+from provisa.security.selected_domains import refuse_object
 from provisa.security.mutation_authz import (
     CommandNotFound,
     MutationNotPermitted,
@@ -67,6 +69,10 @@ def admit_command(command: dict, state, role_id: str | None, name: str) -> dict:
             reason=exc.reason,
         ) from exc
     assert role is not None  # admit_command refuses a call without one
+    # REQ-2253, REQ-2465: an AI-assisted call runs no command of a domain outside its own; one
+    # Provisa ships reads the domains itself.
+    if not is_system(command):
+        refuse_object(f"Command {name!r}", {command.get("domain_id") or ""})
     return role
 
 
@@ -570,6 +576,7 @@ async def run_cypher_call(call, state, role_id: str | None) -> tuple[list[str], 
     admitted, a YIELD of a VOID one refused naming VOID (REQ-2001), its arguments bound, run,
     and its rows shaped by the call's YIELD and RETURN. A refusal of the call as written is a
     ``CommandCallRefused``."""
+    from provisa.core.builtin_commands import path_outputs
     from provisa.core.void_command import is_void
     from provisa.cypher.command_call import check_yields, project
 
@@ -577,7 +584,17 @@ async def run_cypher_call(call, state, role_id: str | None) -> tuple[list[str], 
     check_yields(call, is_void(_admitted(name, state, role_id)))
     args = bind_command_args(name, call.values, state, role_id)
     rows = await invoke_tracked_function(name, args, state, role_id)
-    return project(call, rows)
+    cols, shaped = project(call, rows)
+    if path_outputs(call.name):
+        # REQ-2448: a path's nodes and relationships by their numbers, as a statement's are.
+        from provisa.compiler import temp_tables
+        from provisa.ephemeral import seam
+        from provisa.graph_analytics.projection import caller_graph
+
+        assert role_id is not None  # the command was admitted for it
+        graph = caller_graph(state, role_id)
+        shaped = await seam.identified(shaped, state, temp_tables.current(), graph)
+    return cols, shaped
 
 
 async def invoke_tracked_function(name: str, args: dict, state, role_id: str | None) -> list[dict]:

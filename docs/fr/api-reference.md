@@ -424,14 +424,20 @@ Trois boucles de génération (Cypher, GraphQL, SQL) s'exécutent en parallèle,
   "job_id": "<id>",
   "state": "complete",
   "branches": {
-    "cypher":  {"query": "MATCH ...", "result": [...], "error": null},
-    "graphql": {"query": "{ ... }",   "result": {...}, "error": null},
-    "sql":     {"query": "SELECT ...", "result": [...], "error": null}
+    "cypher":  {"query": "MATCH ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "graphql": {"query": "{ ... }",   "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "sql":     {"query": "SELECT ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"}
   }
 }
 ```
 
+`elapsed_ms` indique la durée d'exécution de la requête et `route` la manière dont elle a été traitée : `direct` (par sa source), `engine` (par le moteur de fédération) ou `cache`. Les deux valent `null` pour une branche sans requête ; `route` vaut aussi `null` pour une lecture de lignes JSON:API ou OpenAPI, à laquelle répond son propre endpoint.
+
 Une branche qui épuise ses itérations renvoie `query: null`, `result: null` et une chaîne `error`. Chaque requête générée s'exécute avec les droits du consommateur et la gouvernance de l'étape 2 ; le service ne contourne jamais la gouvernance.
+
+#### La page Interrogez vos données {: #the-ask-your-data-page }
+
+La page **Interrogez vos données**, sous Explore, soumet sa question ici, dans les domaines et le rôle choisis dans la zone de question. Le bouton d'envoi ou Cmd/Ctrl+Entrée l'envoie. La réponse vient en premier : le résultat SQL, ou le résultat Cypher quand SQL n'en a pas. C'est un graphique quand elle a une colonne de catégorie et une colonne numérique, un tableau sinon. En dessous, chaque langage a un onglet qui indique si sa requête est en cours de génération, prête ou non disponible. Le premier prêt s'ouvre, sauf si vous avez déjà choisi un langage.
 
 #### Regroupement NL avec détails de dimension {: #nl-group-by-with-dimension-details }
 

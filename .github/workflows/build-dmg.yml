@@ -12,6 +12,7 @@
 #   prebuilt + packages ── install-host (install-host.sh, then the smoke checks) ─┤
 #   full-set (a release: every run of its full set green on its commit) ──────────┘
 #   publish_from_run: publish-source + full-set ── attach-from-run (release-attach-from-run.yml) ── every publish job above
+#                                                                 └ attach-records ── publish
 #
 # REQ-1989 (amended 2026-12-17): every job that publishes anything (PyPI, an image push, the
 # undraft) needs full-set green first. A release publishing earlier runs' builds skips every build
@@ -36,11 +37,13 @@
 # provisa-pg-ext goes from build-pg-extensions.yml, which builds it.
 #
 # A tag starts nothing. Run by hand (Actions -> Build Provisa Packages -> Run workflow) on
-# release/<version>, once the suites are green there, it is the release's DRY RUN, which "Release:
-# cut" requires: every artifact is built and uploaded to the run under the names the given
+# release/<version>, on the commit holding the release's notes ("Release: package" commits them and
+# starts it), it is the release's DRY RUN, which "Release: cut" requires and whose packages it
+# publishes: every artifact is built and uploaded to the run under the names the given
 # `version` produces (an asset's upload fails when its file is missing), and nothing leaves the
 # run -- no draft release, no attachment, no PyPI upload, no image push, no signed attestation. A run publishes only when it is started ON the tag
-# whose version it names with `publish` checked, which is how "Release: cut" starts it.
+# whose version it names with `publish` checked, which is how "Release: cut" starts it, with
+# publish_from_run naming the dry run on the tagged commit: nothing is built a second time.
 #
 # A failed job is re-run alone with "Re-run failed jobs": the legs that passed are not built
 # again, their assets are already on the draft, and the artifacts they uploaded to the run are
@@ -80,9 +83,9 @@ on:
       publish_from_run:
         description: >-
           A release only: the ids (space or comma separated) of earlier runs of this workflow for
-          the same version whose builds are published instead of building again (every build leg
-          is skipped). Every leg and the install test must have a green build among them; each
-          leg is taken from its latest (scripts/ci/publish_from_run.py publish).
+          the same version (on its tag, or its dry run at the tagged commit itself) whose builds
+          are published instead of building again (every build leg is skipped). Every leg and the
+          install test must have a green build among them; each leg is taken from its latest (scripts/ci/publish_from_run.py publish).
         type: string
         required: false
         default: ""
@@ -219,6 +222,7 @@ jobs:
       publish: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
     secrets:
       ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+      GHCR: ${{ secrets.GHCR }}
 
   packages:
     name: Packages
@@ -357,9 +361,9 @@ jobs:
   # What the publish jobs upload. A run that builds (publish_from_run empty) publishes its own
   # builds, and this job does nothing. A release given publish_from_run publishes that earlier
   # run's artifacts: every build leg above is skipped, this job checks that run is a finished run
-  # of this workflow on this version's tag, from a commit the tag contains, with every build leg
-  # and the install test green (REQ-1989, PUBLISH ONLY WHAT PASSED), and each publish job downloads
-  # from it. The spaCy model, whose METADATA fix (Description-Content-Type) needs a rebuild, is
+  # of this workflow for this version, its dry run at the tagged commit itself or one on its tag
+  # from a commit the tag contains, with every build leg and the install test green (REQ-1989,
+  # PUBLISH ONLY WHAT PASSED), and each publish job downloads from it. The spaCy model, whose METADATA fix (Description-Content-Type) needs a rebuild, is
   # repacked here from the pinned upstream wheel (reproducible), under its own artifact names --
   # here and not in its PyPI job, which holds the OIDC token and runs nothing else.
   publish-source:
@@ -381,6 +385,7 @@ jobs:
       macos: ${{ steps.source.outputs.macos }}
       windows: ${{ steps.source.outputs.windows }}
       linux: ${{ steps.source.outputs.linux }}
+      packages_dry_run: ${{ steps.source.outputs.packages_dry_run }}
     steps:
       # The whole history: the check asks whether the tag contains the run's commit.
       - name: Checkout
@@ -467,6 +472,55 @@ jobs:
       publish: false
     secrets:
       GHCR: ${{ secrets.GHCR }}
+
+  # What the packages leg does only on a release, done here for a dry run's packages: the SBOMs and
+  # CVE reports and the source distributions on the draft, and the JDBC driver's attestation, which
+  # a dry run does not sign. A run on the tag has already done all of it.
+  attach-records:
+    name: Attach the SBOMs and source distributions, and sign the JDBC driver
+    needs: [full-set, publish-source, attach-from-run]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && needs.attach-from-run.result == 'success' && needs.publish-source.outputs.packages_dry_run == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # attaches to the draft release
+      actions: read # the dry run's artifacts
+      id-token: write # actions/attest-build-provenance signs via Sigstore/OIDC
+      attestations: write
+    steps:
+      # The attach action and the tag's notes page (ensure-release's body).
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/actions
+            docs/releases
+
+      - name: Download the dry run's files
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{python-client-sbom,provisa-sbom,jdbc-sbom,python-client-dist,sdk-python-dist,jdbc-jar}"
+          path: records/
+          run-id: ${{ needs.publish-source.outputs.packages }}
+          github-token: ${{ github.token }}
+
+      - name: Sign JAR (Sigstore attestation)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: records/jdbc-jar/*.jar
+
+      - name: Attach them to the draft release
+        uses: ./.github/actions/attach-release-assets
+        with:
+          tag: ${{ inputs.version }}
+          files: |
+            records/python-client-sbom/provisa-client-sbom.cdx.json
+            records/python-client-sbom/provisa-client-cve-report.json
+            records/provisa-sbom/provisa-sbom.cdx.json
+            records/provisa-sbom/provisa-cve-report.json
+            records/jdbc-sbom/provisa-jdbc-sbom.cdx.json
+            records/jdbc-sbom/provisa-jdbc-cve-report.json
+            records/python-client-dist/provisa_client-*.tar.gz
+            records/sdk-python-dist/provisa_sdk-*.tar.gz
 
   # PyPI: the orchestrator's own jobs, never a reusable workflow's -- PyPI trusted publishing does
   # not accept a token issued to a reusable workflow (pypa/gh-action-pypi-publish#166; alpha.483's
@@ -711,7 +765,7 @@ jobs:
   # skipped for a red gate leaves the release a draft.
   publish:
     name: Attach and publish
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-demo-image]
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run, attach-records, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-demo-image]
     # Not on a run building some legs (publish-source skipped there), and on a release only with
     # the full set green (a dry run skips full-set and publishes nothing).
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.publish-source.result == 'success' && (needs.full-set.result == 'success' || !(inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version)) }}

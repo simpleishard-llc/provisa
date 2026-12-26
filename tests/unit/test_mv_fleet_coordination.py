@@ -33,6 +33,7 @@ from provisa.core.schema_org import materialized_views as DEFINITIONS
 from provisa.core.schema_org import mv_build_state as MVT
 from provisa.executor.result import QueryResult
 from provisa.mv.coordination import (
+    claim_holder,
     claim_refresh,
     commit_refresh,
     ensure_mv_row,
@@ -40,6 +41,7 @@ from provisa.mv.coordination import (
     release_held,
     release_refresh,
     renew_lease,
+    wait_for_claim,
 )
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.refresh import refresh_mv
@@ -588,3 +590,24 @@ async def test_a_build_is_dated_when_its_rows_were_written_not_when_found_unchan
     assert (await dates())[1] > refreshed
     await record_build(store, MV_ID, row_count=2)
     assert (await dates())[0] > built
+
+
+# -- waiting for the refresh that holds the claim ----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_only_a_live_claim_has_a_holder(store):
+    assert await claim_holder(store, MV_ID) is None
+    await _set_lease(store, writer=INST_A, lease_until=datetime.now(UTC) + timedelta(seconds=60))
+    assert await claim_holder(store, MV_ID) == INST_A
+    await _set_lease(store, writer=INST_A, lease_until=datetime.now(UTC) - timedelta(seconds=1))
+    assert await claim_holder(store, MV_ID) is None
+
+
+@pytest.mark.asyncio
+async def test_a_claim_a_dead_process_holds_is_waited_for_until_its_lease_ends(store):
+    ends = datetime.now(UTC) + timedelta(seconds=1)
+    await _set_lease(store, writer=INST_A, lease_until=ends)
+    await wait_for_claim(store, MV_ID)
+    assert datetime.now(UTC) >= ends
+    assert await claim_refresh(store, MV_ID, INST_B, "v1", definition_version="d1")

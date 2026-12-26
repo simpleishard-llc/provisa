@@ -141,7 +141,7 @@
       },
       "step13": {
         "title": "为您编写查询的接口",
-        "description": "💬 <em>“每个物种有多少只宠物”</em><p><strong>用自然语言提问</strong>，Provisa 会将问题同时编译为全部七种形式。下方每个面板都是这句话对应的 SQL、GraphQL、Cypher、gRPC、JSON:API 和 REST。</p><p>它无法直接打开 Python 或 Notebook，但您随时可以让 Polly 将查询移到其中任何一个。</p><p>🔑 实时自然语言查询使用您自己的 LLM 密钥；这里展示的是预置示例。</p><p>✅ 一个模型支撑全部<strong>九个接口</strong>，自然语言为您编写查询。</p><div class='tour-tags'><span>自然语言</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
+        "description": "💬 <em>“每个物种有多少只宠物”</em><p><strong>用自然语言提问</strong>，Provisa 会将问题同时编译为全部七种形式。首先显示答案（图表或表格），其下每个标签页都是这句话对应的 SQL、GraphQL、Cypher、gRPC、JSON:API 和 REST。</p><p>它无法直接打开 Python 或 Notebook，但您随时可以让 Polly 将查询移到其中任何一个。</p><p>🔑 实时自然语言查询使用您自己的 LLM 密钥；这里展示的是预置示例。</p><p>✅ 一个模型支撑全部<strong>九个接口</strong>，自然语言为您编写查询。</p><div class='tour-tags'><span>自然语言</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
       },
       "step14": {
         "title": "这就是五分钟核心内容",

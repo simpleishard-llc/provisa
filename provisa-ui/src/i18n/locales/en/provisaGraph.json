@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "Legend",
+    "expandBox": "Expand {{name}} to its tables",
+    "collapseBox": "Collapse {{name}}",
     "hint": "Drag to pan · scroll to move · Ctrl/⌘-scroll to zoom",
     "layingOut": "Laying out…",
     "type": {
       "product": "Data product",
+      "entity": "Entity",
       "source": "Source",
       "domain": "Domain",
       "group": "Group",
@@ -34,8 +37,10 @@
     "overCapDomains": "Select domains",
     "overCapFilter": "Filter",
     "includeParameterized": "Include parameterized tables",
-    "parameterizedHidden": "Parameterized tables hidden: {{n}}",
     "includeViews": "Include views",
-    "viewsHidden": "Views hidden: {{n}}"
+    "standing": {
+      "source": "Source of the entity",
+      "reference": "Refers to the entity"
+    }
   }
 }

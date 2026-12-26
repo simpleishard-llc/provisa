@@ -73,6 +73,7 @@ async def world(monkeypatch):
         )
     state = SimpleNamespace(
         admin_db=db,
+        auth_config=None,
         roles={
             "developer": {"capabilities": [Capability.SOURCE_REGISTRATION.value]},
             "analyst": {"capabilities": []},

@@ -121,7 +121,6 @@
     "openAsQueryNoSparql": "此查询没有 SPARQL 形式。",
     "openAsQuerySparqlRoots": "此查询的每个根都是一个单独的 SPARQL 查询：请打开 GraphQL 逐个读取。",
     "status_approved": "已批准",
-    "lane_entity": "实体",
     "lane_term": "术语",
     "lane_column": "列",
     "lane_table": "表",
@@ -160,6 +159,14 @@
     "lateral": "关联",
     "lateralHelp": "显示不分层级连接术语的线条：相关、同义词、首选术语、翻译和反义词。",
     "grounding_grounded": "已锚定",
-    "grounding_grounded_pending": "已锚定，经由草稿"
+    "grounding_grounded_pending": "已锚定，经由草稿",
+    "section_source": "来源",
+    "section_reference": "引用此实体",
+    "section_referenceMany": "引用实体",
+    "section_other": "其他",
+    "refersTo": "引用",
+    "sourceTable": "来源",
+    "sourcesUnread": "无法区分为实体提供数据的表与引用该实体的表：{{error}}",
+    "sourcesHidden": "该实体的部分来源位于您无权读取的域中。可能属于这些来源的表未作标记。"
   }
 }

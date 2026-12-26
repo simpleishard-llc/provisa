@@ -40,6 +40,8 @@ from typing import TYPE_CHECKING, Any
 
 from sqlglot import expressions as exp
 
+from provisa.compiler.naming import apply_sql_name
+
 if TYPE_CHECKING:
     from provisa.core.models import Metric
 
@@ -49,6 +51,99 @@ ONE_TO_ONE = "one-to-one"
 
 # A hop along a dimension path: (from_table, from_column, to_table, to_column).
 Hop = tuple[str, str, str, str]
+
+
+def served_table_name(table: Mapping[str, Any]) -> str:
+    """The name SQL reads a registered table by: its alias, else its table name, under the naming
+    convention."""
+    return apply_sql_name(table.get("alias") or table["table_name"])
+
+
+def tables_by_name(tables: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """Each registered table under every name a metric may give it: the name SQL reads it by
+    (:func:`served_table_name`), its alias and its table name. The first is given over the others
+    where two tables share one, and any table over an ontology Class of its name (REQ-2163)."""
+    from provisa.security.rights import ONTOLOGY_DOMAIN_ID
+
+    rows = sorted(tables, key=lambda t: t.get("domain_id") != ONTOLOGY_DOMAIN_ID)
+    named = {t["table_name"]: t for t in rows}
+    named.update({t["alias"]: t for t in rows if t.get("alias")})
+    named.update({served_table_name(t): t for t in rows})
+    return named
+
+
+def table_names(table: Mapping[str, Any]) -> set[str]:
+    """Every name :func:`tables_by_name` finds ``table`` under."""
+    return set(tables_by_name([table]))
+
+
+def columns_by_name(table: Mapping[str, Any]) -> dict[str, str]:
+    """The registered ``table``'s columns under every name a metric may give one, in lower case:
+    its column name, over the name SQL reads it by and its alias where two columns share one."""
+    named: dict[str, str] = {}
+    for said in (
+        lambda c: c.get("alias"),
+        lambda c: apply_sql_name(c["column_name"]),
+        lambda c: c["column_name"],
+    ):
+        named.update({said(c).lower(): c["column_name"] for c in table["columns"] if said(c)})
+    return named
+
+
+def metrics_by_table(
+    metrics: Iterable[Mapping[str, Any]], tables: Sequence[Mapping[str, Any]]
+) -> dict[int, list[dict[str, Any]]]:  # REQ-1319
+    """Each registered table's id with the metrics whose expression reads that table alone, found
+    by any name a metric may give it (:func:`tables_by_name`). Each metric carries the name it
+    gives the table (``read_as``) and the table's columns by the names it may give them
+    (``columns``). Where tables of several domains share the name, it is on each that has the
+    columns it reads. An ontology Class carries none (REQ-2163)."""
+    from provisa.compiler.metric_expand import metric_reference_columns
+
+    metrics = list(metrics)
+    if not metrics:
+        return {}
+    named: dict[str, tuple[int, list[Mapping[str, Any]]]] = {}
+    for table in tables:
+        if "class_bindings" in table:
+            continue
+        ranked = {table["table_name"]: 2}
+        if table.get("alias"):
+            ranked[table["alias"]] = 1
+        ranked[served_table_name(table)] = 0
+        for name, rank in ranked.items():
+            held = named.get(name)
+            if held is None or rank < held[0]:
+                named[name] = (rank, [table])
+            elif rank == held[0]:
+                held[1].append(table)
+    out: dict[int, list[dict[str, Any]]] = {}
+    for metric in metrics:
+        read = metric_reference_columns(metric["name"], metric["expression"])
+        if len(read) != 1:
+            continue
+        ((name, columns),) = read.items()
+        _rank, over = named.get(name, (0, []))
+        having = [t for t in over if {c.lower() for c in columns} <= columns_by_name(t).keys()]
+        # None has them: laid on each, where its compile refuses it by the column's name.
+        for table in having or over:
+            out.setdefault(table["id"], []).append(
+                {**metric, "read_as": name, "columns": columns_by_name(table)}
+            )
+    return out
+
+
+def metric_table_entries(named: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The tables ``named`` as ``metric_expand.expand_metric_query`` takes them, each with the
+    name it is served under."""
+    return {
+        name: {
+            "id": t["id"],
+            "columns": [c["column_name"] for c in t.get("columns", [])],
+            "served": served_table_name(t),
+        }
+        for name, t in named.items()
+    }
 
 
 @dataclass(frozen=True)
@@ -109,6 +204,7 @@ def dimension_paths(
     keeps its own name; a table reached by more than one is listed once per path, each named by
     its path's foreign-key columns. Two paths that would carry the same name are a hard error."""
     by_id = {entry["id"]: name for name, entry in tables.items()}
+    by_id.update({tables[root]["id"]: root for root in roots})  # by the name the metric gives it
     outgoing: dict[str, list[tuple[str, str, str]]] = {}
     for from_id, to_id, from_col, to_col in dimension_edges(relationships):
         if from_id in by_id and to_id in by_id:
@@ -183,7 +279,7 @@ def metric_dimensions(
     not hold is a hard error."""
     from provisa.compiler.metric_expand import metric_facts
 
-    registry = {t["table_name"]: t for t in tables}
+    registry = tables_by_name(tables)
     by_name = {other.name: other for other in metrics}
     base = metric_base_tables(metric, by_name)
     for name in base:
@@ -192,6 +288,7 @@ def metric_dimensions(
 
     # Join columns: any column a relationship joins on is a key at that end, never an attribute.
     by_id = {t["id"]: name for name, t in registry.items()}
+    by_id.update({registry[name]["id"]: name for name in base})
     join_columns: set[tuple[str, str]] = set()
     for rel in relationships:
         for table_key, column_key in (
@@ -248,7 +345,7 @@ def served_dimensions(
 ) -> list[str]:  # REQ-1319, REQ-1958
     """``dimensions`` narrowed to the columns a caller is served (``serves(table_id, column)``):
     a dimension names a column, and a column the caller is not served is never named to it."""
-    ids = {t["table_name"]: t["id"] for t in tables}
+    ids = {name: t["id"] for name, t in tables_by_name(tables).items()}
     out: list[str] = []
     for dim in dimensions:
         # table.column, or path.table.column for a role-playing dimension: the last two parts.

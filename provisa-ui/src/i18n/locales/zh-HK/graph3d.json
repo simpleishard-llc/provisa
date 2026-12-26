@@ -121,7 +121,6 @@
     "openAsQueryNoSparql": "此查詢沒有 SPARQL 形式。",
     "openAsQuerySparqlRoots": "此查詢的每個根都是一個獨立的 SPARQL 查詢：請開啟 GraphQL 逐個讀取。",
     "status_approved": "已批准",
-    "lane_entity": "實體",
     "lane_term": "術語",
     "lane_column": "欄位",
     "lane_table": "表",
@@ -160,6 +159,14 @@
     "lateral": "關聯",
     "lateralHelp": "顯示不分層級連接術語的線條：相關、同義詞、首選術語、翻譯和反義詞。",
     "grounding_grounded": "已錨定",
-    "grounding_grounded_pending": "已錨定，經由草稿"
+    "grounding_grounded_pending": "已錨定，經由草稿",
+    "section_source": "來源",
+    "section_reference": "參照此實體",
+    "section_referenceMany": "參照實體",
+    "section_other": "其他",
+    "refersTo": "參照",
+    "sourceTable": "來源",
+    "sourcesUnread": "無法區分為實體提供資料的資料表與參照該實體的資料表：{{error}}",
+    "sourcesHidden": "該實體的部分來源位於您無權讀取的網域中。可能屬於這些來源的資料表未作標記。"
   }
 }

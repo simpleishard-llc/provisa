@@ -28,6 +28,8 @@ export interface ContextPlace {
 export interface ContextTagUse {
   id: string;
   usages: ContextPlace[];
+  /** The domains it is on that the caller reads; the rest are among ``hiddenUsages``. */
+  domains: string[];
   hiddenUsages: number;
   rowFilters: number;
   /** The sensitive kinds whose acceptance assigns the tag: a custom one's label is the org's. */

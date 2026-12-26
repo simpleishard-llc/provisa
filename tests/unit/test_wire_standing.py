@@ -40,6 +40,7 @@ from provisa.auth.pat import PersonalAccessTokenStore
 from provisa.core import config_stamp, request_deadline
 from provisa.core.connection_loop import connection_loop
 from provisa.core.request_context import require_current_org
+from provisa.entitlements.lists import ExpiryRule, HeldEntitlements, HeldList
 from provisa.security.role_probe import NOT_PERMITTED
 
 #: No org is bound outside a connection's own work, as in a server.
@@ -97,6 +98,7 @@ class Plane:
             meta_roles={},
             meta_qualifiers={},
             org_registry={},
+            held_entitlements={},
         )
         hashed = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(4)).decode()
         self.write(
@@ -558,7 +560,9 @@ def test_a_result_being_read_when_the_roles_change_ends_by_name(plane):
     ended = (
         "ERROR",
         "55000",
-        'portal "p" ended when the roles this connection acts as changed; run its statement again',
+        'portal "p" ended when the roles, lists or attributes this connection acts under '
+        "changed; "
+        "run its statement again",
     )
     for _ in range(2):
         assert connection.fetches(2) == []
@@ -591,14 +595,18 @@ def test_a_cursor_being_read_when_the_roles_change_ends_by_name(plane):
 
     assert fetch() == (
         "55000",
-        'cursor "c" ended when the roles this connection acts as changed; run its statement again',
+        'cursor "c" ended when the roles, lists or attributes this connection acts under '
+        "changed; "
+        "run its statement again",
     )
     connection.handler._handle_close_cursor(connection.ctx, "CLOSE c")
     assert fetch()[0] == "34000"
 
 
-def _bolt_reading_two_of_five(plane, monkeypatch, *roles: str) -> tuple[Bolt, list[list]]:
-    """A Bolt session holding ``roles``, in a transaction, that has read two of a result's five
+def _bolt_reading_two_of_five(
+    plane, monkeypatch, *roles: str, begins: bool = True
+) -> tuple[Bolt, list[list]]:
+    """A Bolt session holding ``roles``, in a transaction where it ``begins`` one, that has read two of a result's five
     rows; the records it is sent from here on."""
     from tests.unit.test_bolt_show_databases import _held_in_memory
 
@@ -617,7 +625,8 @@ def _bolt_reading_two_of_five(plane, monkeypatch, *roles: str) -> tuple[Bolt, li
         "provisa.bolt.session.pack_message",
         lambda tag, *fields: records.append([tag, *fields]) or b"",
     )
-    session.handle_begin([{}])
+    if begins:
+        session.handle_begin([{}])
     asyncio.run(session.handle_run(["MATCH (n) RETURN n", {}, {}]))
     session.handle_pull([{"n": 2}])
     assert connection.failures == []
@@ -636,7 +645,8 @@ def test_a_bolt_result_being_read_when_the_roles_change_ends_by_name(plane, monk
     assert connection.failures == [
         (
             "Neo.ClientError.Transaction.Terminated",
-            "the result ended when the roles this session holds changed; run the statement again",
+            "the result ended when the roles, lists or attributes this session acts under changed; "
+            "run the statement again",
         )
     ]
     session.handle_reset()
@@ -657,6 +667,216 @@ def test_a_bolt_result_being_read_when_a_role_is_added_goes_on(plane, monkeypatc
     assert connection.failures == []
     assert [fields for tag, *fields in records if tag == msg.RECORD] == [[[3]], [[4]], [[5]]]
     session.handle_reset()
+
+
+# --- the entitlement lists a person acts under (REQ-2219, REQ-2440) ------------------------------
+
+
+def _held(*tables: str, ends: datetime.datetime | None = None) -> dict[str, HeldEntitlements]:
+    rules = () if ends is None else (ExpiryRule("analyst", ends, {"read": ("sales.orders",)}),)
+    return {WHO: HeldEntitlements((HeldList("analyst", "tables", tables),), rules)}
+
+
+def _account(plane, *tables: str) -> None:
+    groups = ", ".join(f'"provisa:analyst:tables:{table}"' for table in tables)
+    plane.write(
+        f"""UPDATE public.local_users SET attributes = '{{"groups": [{groups}]}}'"""
+        f" WHERE id = '{WHO}'"
+    )
+    plane.watched()
+
+
+def _recorded(plane, area: str) -> None:
+    plane.write(
+        f"""UPDATE public.local_users SET attributes = '{{"area": "{area}"}}' WHERE id = '{WHO}'"""
+    )
+    plane.watched()
+
+
+@pytest.fixture(
+    params=[
+        "the account's",
+        "Provisa's",
+        "an ended entry",
+        "the account's attribute",
+        "the org's attribute",
+    ]
+)
+def lists_change(request, plane):
+    """The person's lists or attributes, held before a connection signs in; called, they are
+    others."""
+    plane.grant("analyst")
+    if request.param == "the account's attribute":
+        _recorded(plane, "north")
+        return lambda: _recorded(plane, "south")
+    if request.param == "the org's attribute":
+        plane.state.user_attributes = {WHO: {"area": "north"}}
+
+        def _loaded() -> None:
+            plane.state.user_attributes = {WHO: {"area": "south"}}
+
+        return _loaded
+    if request.param == "the account's":
+        _account(plane, "sales.orders", "hr.pay")
+        return lambda: _account(plane, "sales.orders")
+    if request.param == "Provisa's":
+        plane.state.held_entitlements = _held("sales.orders", "hr.pay")
+
+        def _saved() -> None:
+            plane.state.held_entitlements = _held("sales.orders")
+
+        return _saved
+    ends = datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=6)
+    plane.state.held_entitlements = _held("sales.orders", "hr.pay", ends=ends)
+
+    def _passes() -> None:
+        time.sleep(max(0.0, (ends - datetime.datetime.now(datetime.UTC)).total_seconds()) + 0.1)
+
+    return _passes
+
+
+def test_a_pgwire_connection_lets_go_of_what_it_read_under_other_lists(plane, lists_change):
+    connection = Pgwire()
+    connection.binds()
+    assert connection.fetches(2) == [1, 2]
+    connection.syncs()
+    connection.session.cursors["c"] = SimpleNamespace(query_result=_Rows())
+    assert (connection.asks(), connection.released) == ("served", 0)
+    lists_change()
+    assert connection.fetches(2) == []
+    [error] = connection.errors
+    assert error[:3] == (
+        "ERROR",
+        "55000",
+        'portal "p" ended when the roles, lists or attributes this connection acts under '
+        "changed; "
+        "run its statement again",
+    )
+    connection.syncs()
+    assert (connection.released, connection.session.ended_cursors) == (1, {"c"})
+    connection.binds()
+    assert connection.fetches(2) == [1, 2]
+    connection.syncs()
+    assert (connection.asks(), connection.released) == ("served", 1)
+
+
+def _pulls(connection: Bolt, **meta: int) -> None:
+    from provisa.bolt import messages as msg
+    from provisa.bolt.server import _dispatch
+
+    message = msg.BoltMessage(tag=msg.PULL, fields=[meta])
+    asyncio.run(_dispatch(connection.session, message))
+
+
+@pytest.mark.parametrize(
+    ("in_transaction", "named"),
+    [(True, {"qid": 0}), (True, {}), (False, {})],
+    ids=["by its qid", "the last of a transaction", "auto-commit"],
+)
+def test_a_bolt_result_read_under_other_lists_ends_by_name(
+    plane, monkeypatch, lists_change, in_transaction, named
+):
+    connection, records = _bolt_reading_two_of_five(plane, monkeypatch, begins=in_transaction)
+    _pulls(connection, n=1)
+    assert (connection.failures, len(records)) == ([], 1)
+    records.clear()
+    lists_change()
+    _pulls(connection, n=-1, **named)
+    assert connection.failures == [
+        (
+            "Neo.ClientError.Transaction.Terminated",
+            "the result ended when the roles, lists or attributes this session acts under changed; "
+            "run the statement again",
+        )
+    ]
+    assert records == []
+
+
+def test_a_bolt_result_whose_role_is_revoked_is_not_pulled_on(plane, monkeypatch):
+    connection, records = _bolt_reading_two_of_five(plane, monkeypatch, "analyst", "steward")
+    plane.revoke("steward")
+    plane.watched()
+    _pulls(connection, n=-1)
+    assert [code for code, _ in connection.failures] == ["Neo.ClientError.Transaction.Terminated"]
+    assert records == []
+
+
+def test_a_run_ends_the_result_set_aside_under_other_lists_and_answers(
+    plane, monkeypatch, lists_change
+):
+    connection, records = _bolt_reading_two_of_five(plane, monkeypatch)
+    lists_change()
+    asyncio.run(connection.session.handle_run(["MATCH (n) RETURN n", {}, {}]))
+    _pulls(connection, n=-1)
+    assert (connection.failures, len(records)) == ([], 5)
+    asyncio.run(connection.session.handle_run(["MATCH (n) RETURN n", {}, {}]))
+    _pulls(connection, n=-1, qid=0)
+    assert [code for code, _ in connection.failures] == ["Neo.ClientError.Transaction.Terminated"]
+    connection.session.handle_reset()
+
+
+def test_results_go_on_when_the_same_lists_are_loaded_again(plane, monkeypatch):
+    plane.state.held_entitlements = _held("sales.orders", "hr.pay")
+    plane.state.user_attributes = {WHO: {"area": "north"}}
+    connection, records = _bolt_reading_two_of_five(plane, monkeypatch, "analyst")
+    other = Pgwire()
+    other.binds()
+    assert other.fetches(2) == [1, 2]
+    other.syncs()
+    plane.state.held_entitlements = _held("hr.pay", "sales.orders")
+    plane.state.user_attributes = {WHO: {"area": "north"}}
+    plane.write("UPDATE public.local_users SET display_name = 'Grace H.'")
+    plane.watched()
+    _pulls(connection, n=-1)
+    assert (connection.failures, len(records)) == ([], 3)
+    assert other.fetches(0) == [3, 4, 5]
+    other.syncs()
+
+
+def test_a_token_read_again_as_its_account_is_no_change_of_the_person(plane):
+    """What a token says of itself (when it was issued, when it ends) is no attribute of the
+    person's: the account read again says none of it."""
+    from provisa.auth.providers.simple import SimpleAuthProvider
+    from provisa.core.request_context import serving
+
+    async def _id_for(username: str) -> str:
+        return username
+
+    hashed = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(4)).decode()
+    users = [{"username": WHO, "password_hash": hashed, "roles": ["analyst"]}]
+    provider = SimpleAuthProvider(
+        users, "a-signing-key-of-the-tests-not-a-secret", SimpleNamespace(id_for=_id_for)
+    )
+
+    async def _signs_in_and_is_read_again() -> tuple[AuthIdentity, AuthIdentity]:
+        signed_in = await provider.validate_token(await provider.login(WHO, PASSWORD))
+        return signed_in, await provider.ask_again(signed_in)
+
+    signed_in, again = asyncio.run(_signs_in_and_is_read_again())
+    assert "exp" in signed_in.raw_claims and "exp" not in again.raw_claims
+    reach = standing.ReachInForce()
+    with serving(ORG, "prod"):
+        assert not reach.moved(plane.state, signed_in, ["analyst"])
+        assert not reach.moved(plane.state, again, ["analyst"])
+        plane.state.user_attributes = {WHO: {"area": "north"}}
+        assert reach.moved(plane.state, again, ["analyst"])
+
+
+def test_lists_that_cannot_be_read_end_what_was_read_under_others(plane):
+    plane.grant("analyst")
+    _account(plane, "sales.orders")
+    connection = Pgwire()
+    connection.binds()
+    assert connection.fetches(2) == [1, 2]
+    connection.syncs()
+    plane.write(
+        """UPDATE public.local_users SET attributes = '{"groups": ["provisa:analyst"]}'"""
+        f" WHERE id = '{WHO}'"
+    )
+    plane.watched()
+    assert connection.fetches(2) == []
+    assert [error[1] for error in connection.errors] == ["55000"]
+    connection.syncs()
 
 
 def test_the_org_the_roles_were_read_in_is_the_one_watched(plane, connect):
@@ -870,6 +1090,7 @@ class _Directory(AuthProvider):
     def __init__(self, name: str, tokens: PersonalAccessTokenStore) -> None:
         self.provider_name = name
         self.pat_store = tokens
+        tokens.owners = self
         self.disabled = self.down = False
         self.asked = 0
 
@@ -895,6 +1116,10 @@ class _Directory(AuthProvider):
     def token_validators(self) -> dict:
         """A password, or a bearer token: a personal access token or the directory's own."""
         return {"basic": self.validate_credential, "bearer": self.validate_credential}
+
+    async def owner_now(self, user_id: str) -> AuthIdentity:
+        assert user_id == WHO
+        return await self.reread(self._account())
 
     async def reread(self, identity: AuthIdentity) -> AuthIdentity:
         from provisa.auth.models import DirectoryUnreachable
@@ -991,15 +1216,26 @@ def test_what_the_credential_said_outlasts_the_directorys_answer(
     assert connection.asks() == "ended"
 
 
-def test_a_token_of_an_outside_directorys_account_is_held_by_its_row(
+def test_a_token_of_an_outside_directorys_account_follows_its_owners(
     plane, connect, directory, clock
 ):
-    """A personal access token is Provisa's own: its row is watched, the directory is not asked."""
+    """A personal access token reads no more than its owner (REQ-1263): the directory that holds the
+    owner's account is asked when the token signs in, and again as for the owner's own sign-in."""
     plane.grant("analyst")
     connection = connect(plane.token("analyst"))
-    clock[0] += 60
+    assert directory.asked == 1
+    clock[0] += 4.9
     assert connection.asks() == "served"
-    assert directory.asked == 0
+    assert directory.asked == 1
+    clock[0] += 0.1
+    assert connection.asks() == "served"
+    assert directory.asked == 2
+    clock[0] += 5
+    directory.down = True
+    assert connection.asks() == "refused"
+    directory.down = False
+    directory.disabled = True
+    assert connection.asks() == "ended"
 
 
 def test_an_outside_directory_is_asked_again_where_there_is_no_control_plane(clock):

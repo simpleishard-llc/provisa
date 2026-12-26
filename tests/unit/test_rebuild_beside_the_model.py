@@ -115,6 +115,11 @@ def state(request, control_plane, monkeypatch):
         "_after_answer_steps",
         lambda **_build: dict.fromkeys(rebuild_trace.AFTER_PHASES, _nothing),
     )
+    # Detached after each build, it asks every source for its columns (REQ-2320): it would be
+    # counted among the statements a case sends, and follow a source's move before the case does.
+    # Its own tests: test_json_column_drift.py, test_column_drift_every_column.py,
+    # test_recorded_column_type.py.
+    monkeypatch.setattr("provisa.api.column_drift.start", lambda _state: None)
     org, env = set_current_org("default"), set_current_env(_named(request.param))
     yield made
     model_epochs.watch(None)

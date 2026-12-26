@@ -61,6 +61,9 @@ class _Pools:
     def __init__(self, driver: DuckDBDriver) -> None:
         self._driver = driver
 
+    def dialect_for(self, _source_id: str) -> str:
+        return "duckdb"
+
     async def open_stream(self, _source_id: str, statement):
         return await self._driver.open_stream(statement)
 
@@ -189,6 +192,9 @@ def test_a_row_driver_stays_a_row_stream():
             return None
 
     class _RowPools:
+        def dialect_for(self, _source_id):
+            return "duckdb"
+
         async def open_stream(self, _source_id, _statement):
             return _RowStream()
 

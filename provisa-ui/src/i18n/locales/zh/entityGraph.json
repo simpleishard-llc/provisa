@@ -8,24 +8,24 @@
       "states": "从 {{from}} 到 {{to}}："
     },
     "instance": {
-      "entity": "实体",
-      "entityPlaceholder": "选择实体",
       "record": "查找记录",
       "recordPlaceholder": "名称、别名或标识符",
       "recordMore": "还有更多匹配的记录：请输入更完整的名称。",
       "searching": "正在搜索...",
       "noRecord": "没有匹配的记录。",
       "gone": "没有此记录，或您无权读取它。",
-      "backToMap": "返回图",
       "graphLabel": "{{name}} 及其相邻记录",
       "expand": "展开",
       "collapse": "折叠",
-      "showOnMap": "在图中显示",
+      "showOnMap": "在 ERD 中显示",
       "edges": "边：{{count}}",
       "edgeLabel": "{{type}} ×{{count}}",
       "moreOf": "更多 {{type}}",
       "moreEdges": "显示更多",
       "hint": "双击记录可将其展开或折叠",
+      "noRelationships": "{{entity}} 与其他实体没有关系。",
+      "addRelationship": "请在“关系”页面添加。",
+      "noConnections": "{{name}} 未与任何其他记录相连。",
       "pickHint": "选择一条记录或一条线以查看其详细信息。",
       "fromRelationship": "来自关系"
     }

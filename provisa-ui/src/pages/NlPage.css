@@ -1,46 +1,114 @@
-/* REQ-2277: the NL surface in the Explore shell. The question and its notes above; the three
- * answers (SQL, Cypher, GraphQL) side by side below, edge to edge with single dividers. */
+/* REQ-2277, REQ-2427: the Ask your data page in the Explore shell: one centred column, the question
+ * box, then the answer, then the generated queries. The page scrolls; a long result scrolls inside
+ * its card. */
 .nl-main {
-  overflow: hidden;
-  gap: 0.75rem;
-  padding-top: 0.75rem;
+  overflow-y: auto;
+}
+.nl-column {
+  width: 100%;
+  max-width: 68rem;
+  margin-inline: auto;
+  padding-block: 1.5rem 2.5rem;
 }
 
-/* The six answers (3 columns by 2 rows) take all the height below the question; each panel's body
- * scrolls inside itself (.result-panel__body). */
-.nl-main > .nl-branches {
-  flex: 1 1 0;
-  min-height: 0;
+/* The question and its controls are one box: the box, not the field inside it, shows the focus. */
+.nl-ask {
+  padding: 0.5rem 0.75rem 0.625rem 1rem;
+}
+.nl-ask:has(textarea:focus-visible) {
+  border-color: var(--mantine-primary-color-filled);
+  box-shadow: 0 0 0 3px var(--mantine-primary-color-light);
+}
+.nl-ask textarea:focus-visible {
+  outline: none;
+}
+.nl-ask__send {
+  margin-inline-start: auto;
+}
+
+.nl-card__head {
+  border-bottom: 1px solid var(--border);
+}
+.nl-answer__body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  padding: 1rem;
+}
+.nl-answer__result {
+  flex: 1 1 26rem;
+  min-width: 0;
+}
+
+/* Beside the answer, and under it where the two do not fit in a row. */
+.nl-how {
+  flex: 1 1 17rem;
+  max-width: 22rem;
+  align-self: flex-start;
+  background: var(--bg);
+}
+.nl-how__fact {
+  overflow-wrap: anywhere;
+}
+.nl-how__rule {
+  white-space: pre-wrap;
+}
+
+.nl-chart {
+  list-style: none;
+}
+.nl-chart__row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(0, 1fr));
-  border-top: 1px solid var(--border);
+  grid-template-columns: minmax(5rem, 11rem) minmax(0, 1fr) minmax(3rem, max-content);
+  align-items: center;
+  gap: 0.75rem;
 }
-.nl-branches > .result-panel:nth-child(n + 4) {
-  border-top: 1px solid var(--border);
+.nl-chart__track {
+  position: relative;
+  height: 1.125rem;
 }
-.nl-branches > .result-panel:not(:nth-child(3n + 1)) {
-  border-inline-start: 1px solid var(--border);
+.nl-chart__bar {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 4px;
+  background: var(--mantine-primary-color-filled);
 }
-@media (max-width: 62em) {
-  /* One column: the page scrolls and each panel keeps a readable height. */
-  .nl-main {
-    overflow-y: auto;
-  }
-  .nl-main > .nl-branches {
-    flex: 0 0 auto;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    grid-auto-rows: minmax(16rem, auto);
-  }
-  .nl-branches > .result-panel:not(:nth-child(3n + 1)) {
-    border-inline-start: none;
-  }
-  .nl-branches > .result-panel:nth-child(n + 2) {
-    border-top: 1px solid var(--border);
-  }
+.nl-chart__value {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 
-.nl-result-table {
+.nl-queries {
+  overflow: hidden;
+}
+/* On this scrolling page the panel and its body are as tall as what they hold. */
+.nl-queries > .result-panel,
+.nl-queries .result-panel__body {
+  flex: none;
+}
+.nl-queries > .result-panel {
+  background: transparent;
+}
+.nl-queries .result-panel__strip {
+  flex-wrap: wrap;
+}
+.nl-queries .result-panel__views {
+  min-width: 0;
+  overflow-x: auto;
+}
+.nl-tab-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+}
+.nl-query {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--editor-font-mono);
+}
+.nl-scroll {
+  max-height: 28rem;
   overflow: auto;
 }

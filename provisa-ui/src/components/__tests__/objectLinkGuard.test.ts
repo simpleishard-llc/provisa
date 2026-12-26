@@ -59,8 +59,6 @@ const NOT_YET_SWEPT: ReadonlySet<string> = new Set([
   // Context pages (context-pages-standard is rewriting them).
   "pages/library/LibraryDetail.tsx: c.term",
   "pages/library/LibraryPage.tsx: d.source",
-  // A metric names its term by name; the term's panel is opened by its id.
-  "pages/metrics/MetricDetailPanel.tsx: m.term",
   "pages/LineagePage.tsx: c.classification",
   // Data products (product-consumer-view is rewriting them).
   "pages/data-products/offers/OfferCard.tsx: offer.role_id",

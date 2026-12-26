@@ -1,0 +1,59 @@
+{
+  "entityRecord": {
+    "golden": "Golden record",
+    "goldenHelp": "Les valeurs conservées pour cet enregistrement parmi toutes les lignes sources qui lui sont rattachées, chacune avec la colonne dont elle provient et la règle qui l'a conservée.",
+    "value": {
+      "name": "Nom",
+      "alias": "Autres noms",
+      "key": "Clé de référence",
+      "identifier": "Identifiant",
+      "attribute": "Attribut"
+    },
+    "reason": {
+      "canonical": "De la source canonique",
+      "authoritative": "La clé de référence",
+      "linked": "Un identifiant d'une ligne rattachée"
+    },
+    "nameWithheld": "Le nom de cet enregistrement provient d'une source que vous ne pouvez pas lire.",
+    "noName": "Aucune source ne donne de nom à cet enregistrement.",
+    "adoptedIn": "Adopté dans",
+    "sources": "Enregistrements sources",
+    "noSources": "Vous ne pouvez lire aucune des lignes sources rattachées à cet enregistrement.",
+    "system": "Système",
+    "table": "Table",
+    "key": "Clé",
+    "keyUnavailable": "Clé non disponible pour vous",
+    "matchedBy": "Rattaché par",
+    "rung": {
+      "locator": "Localisateur de ligne",
+      "identifier": "Identifiant",
+      "key": "Clé de référence",
+      "name": "Correspondance de nom",
+      "probabilistic": "Correspondance probabiliste"
+    },
+    "ruleIn": "{{rule}} {{space}}",
+    "match": "{{rule}}, score {{score}}",
+    "stewardsAlias": "« {{alias}} » est un alias de « {{canonical}} » défini par un intendant",
+    "alias": "« {{alias}} » est un alias de « {{canonical}} »",
+    "reference": "Identifiant maître {{master}}, clés {{keys}} dans",
+    "lineage": "Traçabilité",
+    "columnLineage": "Traçabilité des colonnes de {{view}} :",
+    "related": "Enregistrements liés",
+    "details": "Détails",
+    "hubKey": "Clé du hub",
+    "normName": "Nom normalisé",
+    "firstSeen": "Vu pour la première fois",
+    "lastSeen": "Vu pour la dernière fois",
+    "retired": "Retiré",
+    "excluded": "Exclu",
+    "yes": "Oui",
+    "no": "Non",
+    "records": "Enregistrements",
+    "sourceRows": "Lignes sources",
+    "needReview": "Alias à examiner",
+    "keptValue": "Valeur",
+    "source": "Source",
+    "whyKept": "Raison de la conservation",
+    "valuesOf": "Valeurs de {{table}}, {{key}}"
+  }
+}

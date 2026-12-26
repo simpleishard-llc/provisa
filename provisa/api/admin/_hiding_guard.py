@@ -346,12 +346,14 @@ async def keep_unserved_columns(info: Any, input_: Any) -> Any:  # REQ-2152
     it holds (admin/catalog_scope.py), and a table save replaces the table's columns whole -- so
     its save would delete every column it was not shown. Those are kept, in their stored place; a
     served column the save leaves out is removed, and one the table does not have yet is added. A
+    parameter the save leaves out is kept too: the source takes it, whatever a save says (REQ-1986). A
     save naming a stored column the caller is not served is refused without naming it: the
     caller could only have guessed it. A table not yet registered is saved as sent.
     """
     from provisa.api.admin import catalog_scope as _catalog_scope
     from provisa.api.admin.schema_helpers import _get_pool
     from provisa.api.mcp.table_edit import read_table, table_input
+    from provisa.core.parameters import is_parameter
 
     scope = _catalog_scope.catalog_scope(info)
     if scope.whole:
@@ -367,7 +369,13 @@ async def keep_unserved_columns(info: Any, input_: Any) -> Any:  # REQ-2152
             "id": stored["id"],
             "domain_id": stored["domain_id"],
             "columns": [
-                {"column_name": c.name, "visible_to": c.visible_to, "scope": c.scope} for c in held
+                {
+                    "column_name": c.name,
+                    "visible_to": c.visible_to,
+                    "scope": c.scope,
+                    "native_filter_type": c.native_filter_type,
+                }
+                for c in held
             ],
         }
     )
@@ -382,9 +390,9 @@ async def keep_unserved_columns(info: Any, input_: Any) -> Any:  # REQ-2152
         )
     input_.columns = [
         *(
-            c if c.name not in served else given[c.name]
+            given[c.name] if c.name in served and c.name in given else c
             for c in held
-            if c.name not in served or c.name in given
+            if c.name not in served or c.name in given or is_parameter(c)
         ),
         *(c for c in input_.columns if c.name not in held_names),
     ]

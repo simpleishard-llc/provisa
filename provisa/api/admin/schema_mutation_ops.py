@@ -25,6 +25,7 @@ from sqlglot import exp
 
 from provisa.compiler.naming import LabelClash, SqlAddressTaken
 from provisa.core.models import DERIVED_SOURCE_ID, SourceType
+from provisa.entities.model import EntityRefused
 from provisa.core.registration_tags import PROSE_TAG, TagNotSupplied
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
@@ -640,6 +641,10 @@ async def register_table(
         async with pool.acquire() as conn:
             _conn = cast("Connection", conn)
             async with _conn.transaction():
+                from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
+                from provisa.compiler.metric_expand import MetricNotCompiled
+
+                _compiled = await MetricCheck.begin(_conn)  # REQ-2438
                 # REQ-1443: a checker table's columns, watermark and promotions come from its contract, not
                 # from the input — the same derivation the YAML loader runs, so both surfaces register the
                 # same table.
@@ -913,6 +918,17 @@ async def register_table(
                             params={"term": _class.term, "tables": _tables},
                         )
                     )
+                except EntityRefused as _shape:
+                    # REQ-2281: a table marked as an MDM mapping without the canonical MDM crosswalk
+                    # table's columns is not saved; the missing column is named.
+                    raise TableSaveRefused(
+                        MutationResult(
+                            success=False,
+                            message=str(_shape),
+                            code=_shape.code,
+                            params=dict(_shape.params),
+                        )
+                    )
                 except table_repo.ViewLoopRefused as _loop:
                     # REQ-1918: a view that would read itself through other views is refused at save.
                     raise TableSaveRefused(
@@ -1086,6 +1102,10 @@ async def register_table(
                     raise TableSaveRefused(
                         await column_drop_refusal(info, _conn, _drop, confirmable=False)
                     )
+                try:  # REQ-2438: registering it again under another name breaks no metric
+                    await _compiled.require(_conn)
+                except MetricNotCompiled as _broken:
+                    raise TableSaveRefused(await metric_refusal(info, _conn, _broken))
     except TableSaveRefused as _refused:
         # The transaction rolled back: nothing of the save is stored.
         return _refused.result

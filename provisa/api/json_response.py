@@ -14,9 +14,11 @@ own number writing encode the body, in orjson's compact format.
 orjson's ``dumps`` is not used: PYSEC-2026-4406 (a heap overflow closing nested arrays in compact
 output) has no fixed release, and a row value may be a nested array. The body is byte for byte
 what ``orjson.dumps(content, default=..., option=OPT_NON_STR_KEYS | OPT_SERIALIZE_NUMPY)`` wrote:
-compact separators, UTF-8 text, orjson's float spelling (``1e-7``, ``0.00001``, ``1e+16``; a
-non-finite float is ``null``), orjson's UUID, enum, dataclass and numpy forms, non-string keys
-written as strings, and orjson's nesting limit.
+compact separators, UTF-8 text, orjson's float spelling (``1e-7``, ``0.00001``, ``1e+16``),
+orjson's UUID, enum, dataclass and numpy forms, non-string keys
+written as strings, and orjson's nesting limit. A float that is no number is not orjson's ``null``:
+it is the string PostgreSQL writes of it, ``"NaN"``, ``"Infinity"`` or ``"-Infinity"``
+(REQ-1908, REQ-2171), as GraphQL writes it.
 
 A data route returns this response directly, built from its rows. FastAPI otherwise runs
 ``jsonable_encoder`` over a returned dict before any response class sees it: a full Python walk of
@@ -36,7 +38,7 @@ it (REQ-1908, amended 2026-12-12): no trailing zeros in a fraction, a timestampt
 date or one past year 9999 ``0044-03-15 BC`` or ``10000-01-01``, a timetz with its offset.
 """
 
-# Requirements: REQ-1867, REQ-1908
+# Requirements: REQ-1867, REQ-1908, REQ-2171
 
 from __future__ import annotations
 
@@ -74,12 +76,17 @@ class Fragment:
         self.text = text
 
 
+#: REQ-1908, REQ-2171: PostgreSQL's text of each float that is no number, by Python's of it.
+_NOT_NUMBERS = {"nan": "NaN", "inf": "Infinity", "-inf": "-Infinity"}
+
+
 def _float(value: float) -> str:
     """A float as orjson spells it: Python's shortest round-trip digits, except a 1e-05 exponent
-    written positionally and an exponent with no leading zero; a non-finite float is null."""
+    written positionally and an exponent with no leading zero. One that is no number is the string
+    of its text (REQ-1908, REQ-2171)."""
     text = float.__repr__(value)
     if "e" not in text:
-        return "null" if "n" in text else text  # "nan", "inf", "-inf"
+        return f'"{_NOT_NUMBERS[text]}"' if "n" in text else text
     mantissa, exponent = text.split("e")
     power = int(exponent)
     if power == -5:
@@ -96,7 +103,7 @@ def _numpy_float(value: Any) -> str:  # noqa: ANN401 — a numpy floating scalar
         return _float(float(value))
     single = np.float32(value)
     if not np.isfinite(single):
-        return "null"
+        return _float(float(single))
     mantissa, exponent = np.format_float_scientific(single, unique=True, trim="-").split("e")
     sign = "-" if mantissa.startswith("-") else ""
     digits = mantissa.lstrip("-").replace(".", "")
@@ -129,7 +136,7 @@ def _key(key: Any) -> str:  # noqa: ANN401 — a dict key
         return int.__repr__(key)
     kind = type(key)
     if kind is float:
-        return _float(key)
+        return _float(key).strip('"')  # one that is no number is a string already
     if kind is datetime:
         return _datetime(key)
     if kind is date or kind is time:

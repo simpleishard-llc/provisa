@@ -27,6 +27,7 @@
     "selectColumnRequired": "Wählen Sie mindestens eine Spalte mit einem Namen aus",
     "domainTableRequired": "Domänen-ID und Tabellenname sind erforderlich",
     "selectAllColumns": "Alle Spalten auswählen",
+    "selectedOfAll": "{{selected}} von {{total}} Spalten ausgewählt, über alle Seiten",
     "selectColumn": "Spalte {{name}} auswählen",
     "colName": "Name",
     "colType": "Typ",

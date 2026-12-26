@@ -4,7 +4,7 @@ Your CRM says "Nike, Inc.". GLEIF, the public register of Legal Entity Identifie
 
 GLEIF and Wikidata need no special install. Each is a registered source with ordinary tables, governed and refreshed like the rest of your model. What makes them reference data is the way you ground their columns: an LEI in your CRM and the same LEI in GLEIF are one company.
 
-Add the blocks below to your `config.yaml`, merging the entries of a section that appears more than once, or make the same choices [in the UI](#the-same-setup-in-the-ui). [Ontology](ontology.md#closed-entities-and-canonical-sources) explains entities, groundings and canonical sources in full.
+Add the blocks below to your `config.yaml`, merging the entries of a section that appears more than once, or make the same choices [in the UI](#the-same-setup-in-the-ui). [Entity Resolution and Master Data](entity-resolution.md) explains how records match and which tables Provisa builds. [Ontology](ontology.md#closed-entities-and-canonical-sources) covers each setting.
 
 ## Start with your own table
 
@@ -187,8 +187,8 @@ glossary_terms:
   domains: [crm, reference]
   approve: true
   edges:
-  - { to: company, rel_type: PART_OF, alias: CHILD_OF }
-  - { to: country, rel_type: RELATED_TO, alias: BASED_IN }
+  - { to: company, rel_type: PART_OF }
+  - { to: country, rel_type: RELATED_TO }
   entity:
     groundings:
     - { table: customers, column: customer_name, role: name, term: customer }

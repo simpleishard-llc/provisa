@@ -195,12 +195,14 @@ async def ask_stop(conn: "Connection", run_id: int, by: str | None) -> bool:
 
 
 async def finish(conn: "Connection", run_id: int, report: dict[str, Any]) -> bool:
-    """The run ended with ``report``: stopped when Stop ended its semantic requests or, where the
-    key match is its only test, its measuring; else done. False when it had already ended: the
+    """The run ended with ``report``: stopped when Stop ended its semantic requests, the check of
+    its declared keys and name matches or, where the key match is its only test, its measuring;
+    else done. False when it had already ended: the
     first ending stands."""
     semantics = report.get("semantics") or {}
     key_values = report.get("key_values") or {}
-    stopped = bool(semantics.get("stopped")) or bool(key_values.get("stopped"))
+    check = report.get("check") or {}
+    stopped = any(bool(part.get("stopped")) for part in (semantics, key_values, check))
     result = await conn.execute_core(
         update(runs_t)
         .where(runs_t.c.id == run_id, runs_t.c.status == RUNNING)

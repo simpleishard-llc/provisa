@@ -11,19 +11,20 @@
 """REQ-2281 rules 7 and 8 (CURRENT RULES, 2026-12-03): the consistency counts between table
 relationships, the meaning graph and the instance graph, live with the model.
 
-* UNCOVERED (:func:`uncovered`). A hierarchical or related table relationship between tables
-  grounding two different approved terms (each table's class term) that no confirmed term edge of
-  the type its kind proposes (:func:`provisa.core.term_edge_proposals.proposed_edge`) covers. A
+* UNCOVERED (:func:`uncovered`). A hierarchical table relationship between tables grounding
+  two different approved terms (each table's class term) that no confirmed term edge of the type
+  its kind proposes (:func:`provisa.core.term_edge_proposals.proposed_edge`) covers. A
   term edge between broader concepts (KIND_OF) covers their narrower terms. An identity
-  relationship resolves and a lookup is never uncovered (REQ-2371), so neither is counted.
+  relationship resolves, a lookup is never uncovered (REQ-2371) and a related one proposes no term
+  edge, so none of the three is counted.
   Each is counted once, at its most specific pair (its two class terms), and summed for every
   pair of broader concepts (:func:`rolled_up`).
 * IDENTITY ACROSS TERMS (:func:`identities_across_terms`, rule 9). An identity relationship
   between tables grounding two different approved terms, neither a kind of the other: the steward
   makes the two one term, makes one a kind of the other, or changes the relationship's kind.
-* UNSTATED (:func:`unstated_edges`). A confirmed PART_OF or RELATED_TO term edge between approved
-  terms, each grounded (itself or a narrower term), that no table relationship of the kind
-  proposing its type states between their groundings.
+* UNSTATED (:func:`unstated_edges`). A confirmed PART_OF term edge between approved terms, each
+  grounded (itself or a narrower term), that no hierarchical table relationship states between
+  their groundings. A RELATED_TO edge is a person's see-also, which no table relationship states.
 * NO ENTITY EDGES (:func:`edges_without_entity_edges`). A confirmed PART_OF or RELATED_TO term
   edge between two entities' terms that no table relationship stating entity edges is behind: it
   draws no edge between records. A
@@ -44,14 +45,21 @@ from collections.abc import Iterable, Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from provisa.core.models import EDGE_KINDS, RelationKind
-from provisa.core.term_edge_proposals import CONFIRMED, PROPOSED, proposed_edge
+from provisa.core.models import RelationKind
+from provisa.core.term_edge_proposals import (
+    CONFIRMED,
+    PROPOSED,
+    PROPOSED_TYPES,
+    proposed_edge,
+)
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
 
-#: The term edge types that a table relationship must state.
-STATED_TYPES = ("PART_OF", "RELATED_TO")
+#: The term edge type that a table relationship must state.
+STATED_TYPE = "PART_OF"
+#: The term edge types that a table relationship stating entity edges is looked for behind.
+ENTITY_EDGE_TYPES = ("PART_OF", "RELATED_TO")
 
 Pair = tuple[int, int]
 
@@ -97,9 +105,9 @@ class Model:
 
 def _edge_needed(rel: Mapping[str, Any], class_terms: Mapping[int, int]) -> tuple[Pair, str] | None:
     """The pair of class terms relationship ``rel`` relates and the term edge type its kind
-    proposes; None when it is not counted (identity, lookup, an ungrounded end, one term on both
-    ends, or no edge proposed)."""
-    if RelationKind(rel["relation_kind"]) not in EDGE_KINDS:
+    proposes; None when it is not counted (any kind but hierarchical, an ungrounded end, one term on
+    both ends, or no edge proposed)."""
+    if RelationKind(rel["relation_kind"]) is not RelationKind.hierarchical:
         return None
     source = class_terms.get(rel["source_table_id"])
     target = class_terms.get(rel["target_table_id"])
@@ -203,16 +211,20 @@ def waiting_on_approval(model: Model) -> dict[str, list[int]]:
 
 
 def proposed_edges(model: Model) -> list[tuple[int, int, str]]:
-    """Every term edge proposed by a table relationship's kind, waiting on a steward."""
-    return sorted((a, b, t) for a, b, t, status in model.edges if status == PROPOSED)
+    """Every term edge proposed by a table relationship's kind, waiting on a steward. A stored
+    proposal of a type no kind proposes is none: the next derivation removes it
+    (``glossary.propose_term_edges``)."""
+    return sorted(
+        (a, b, t) for a, b, t, status in model.edges if status == PROPOSED and t in PROPOSED_TYPES
+    )
 
 
 def _stating(model: Model) -> list[tuple[Pair, str]]:
-    """Each pair of class terms a relationship relates (one term on both ends included) with the
-    term edge type its kind proposes."""
+    """Each pair of class terms a hierarchical relationship relates (one term on both ends
+    included) with the term edge type its kind proposes."""
     out = []
     for rel in model.rels:
-        if RelationKind(rel["relation_kind"]) not in EDGE_KINDS:
+        if RelationKind(rel["relation_kind"]) is not RelationKind.hierarchical:
             continue
         source = model.class_terms.get(rel["source_table_id"])
         target = model.class_terms.get(rel["target_table_id"])
@@ -225,15 +237,15 @@ def _stating(model: Model) -> list[tuple[Pair, str]]:
 
 
 def unstated_edges(model: Model) -> list[tuple[int, int, str]]:
-    """The confirmed PART_OF and RELATED_TO term edges between approved, grounded terms that no
-    table relationship states (see the module docstring), sorted."""
+    """The confirmed PART_OF term edges between approved, grounded terms that no table relationship
+    states (see the module docstring), sorted."""
     up = model.closure(up=True)
     down = model.closure(up=False)
     grounded = set(model.class_terms.values())
     stating = _stating(model)
     out = []
     for a, b, rel_type, status in model.edges:
-        if status != CONFIRMED or rel_type not in STATED_TYPES:
+        if status != CONFIRMED or rel_type != STATED_TYPE:
             continue
         if any(model.statuses.get(t) != "approved" for t in (a, b)):
             continue
@@ -255,7 +267,7 @@ def edges_without_entity_edges(
     touching a keyed entity is never listed: keyed entities are counted as keyed."""
     out = []
     for a, b, rel_type, status in edges:
-        if status != CONFIRMED or rel_type not in STATED_TYPES:
+        if status != CONFIRMED or rel_type not in ENTITY_EDGE_TYPES:
             continue
         if entity_kinds.get(a) != "resolved" or entity_kinds.get(b) != "resolved":
             continue

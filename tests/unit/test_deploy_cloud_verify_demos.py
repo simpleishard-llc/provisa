@@ -277,4 +277,6 @@ def test_a_release_walks_its_tags_demos():
     demos = script[script.index("release_demos() {") :]
     demos = demos[: demos.index("\n}\n")]
     assert 'git -C "$REPO" archive "$RELEASE_TAG" demo/named' in demos
-    assert "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG" in demos
+    assert 'fetch_release_tag "$RELEASE_TAG" || exit 1' in demos
+    fetch = script[script.index("fetch_release_tag() {") :]
+    assert "refs/tags/$1:refs/tags/$1" in fetch[: fetch.index("\n}\n")]

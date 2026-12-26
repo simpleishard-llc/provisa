@@ -28,12 +28,19 @@ What it is kept under (:func:`slot`):
 - the number in force for everything else a plan is decided under (``core.model_epochs``): the
   org runtimes, the deployment's and the orgs' settings, the materialized views, the hot tables,
   the replicas, the source pools and the debug-trace windows. Any change to one moves it, and no
-  plan kept before answers after.
+  plan kept before answers after;
+- beside the plan, what is known of its source's tables (``core.source_indexes.turns``): a change
+  of it ends the plans of that source and no other's (:class:`_At`).
 
 What is answered again on every request, the same as on the full path: its own audit record and
 span attributes (``_Plan.audit_again``, under the principal bound now), a fresh pipeline stamp, the
 trace detail (no debug window open), and whether a source it reads has moved since its model was
 read (``_Plan.refuse_moved``).
+
+A view with a load management window is read only within it, judged on every request (REQ-2066): a
+statement that reads one, directly or through another view or a Class, is never kept
+(:func:`_reads_windowed_view`). Any other is, until the next window of a stored view opens
+(:class:`_Kept`).
 
 Only a plain read is kept (:func:`_keeps`): one routed DIRECT to its source, its rows streamed
 from the terminal, that writes nothing, opts into no response cache, lands nothing, reads no
@@ -43,16 +50,19 @@ the plan say (:func:`_serves`: an approval hook, high security, a commercial tie
 window, a provisioned shard to wake, a domain selection, a rebuild) takes the full path every
 time."""
 
-# Requirements: REQ-2404, REQ-1877
+# Requirements: REQ-2404, REQ-1877, REQ-2066
 
 from __future__ import annotations
 
 import dataclasses
+import time
 from typing import TYPE_CHECKING, Any
 
-from provisa.core import model_epochs
+from provisa.core import model_epochs, source_indexes
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from provisa.pgwire._pipeline import _Plan
     from provisa.pgwire.governed_plan import PlanSlot
 
@@ -88,6 +98,19 @@ def _serves(state: Any) -> bool:
     return not rebuild_in_progress()
 
 
+@dataclasses.dataclass(frozen=True)
+class _At:
+    """A request's place among the kept plans, and each source's turn (``source_indexes.turns``) as
+    the request began, before anything was planned by what is known of one."""
+
+    slot: PlanSlot
+    turns: Mapping[str, int]
+
+    def turn(self, plan: _Plan) -> int:
+        assert plan.source_id is not None  # _keeps()
+        return self.turns.get(plan.source_id, 0)
+
+
 def slot(
     state: Any,
     role_id: str,
@@ -95,7 +118,7 @@ def slot(
     params: list | None,
     wire_formats: list[int] | None,
     as_of: str | None,
-) -> PlanSlot | None:
+) -> _At | None:
     """The kept plan's place for this request, or None when the request is not one a kept plan
     may answer (:func:`_serves`). Taken before the request is planned, so a change while it is
     planned leaves what it keeps under the number the change moved from."""
@@ -106,12 +129,13 @@ def slot(
     from provisa.pgwire.governed_plan import ModelView, acting_runtime
 
     epoch = model_epochs.current()  # taken before anything it stands for is read
+    turns = source_indexes.turns(state)
     runtime = acting_runtime(state)
     if role_id not in runtime.surfaces or role_id not in runtime.roles:
         return None  # refused by the full path, under the acting principal
     view = ModelView(state, role_id, text)
     # The SQL pre-key's stage, told apart from the response-cache pre-key by its first part.
-    return request_prekey.slot(
+    kept_at = request_prekey.slot(
         view,
         "sql",
         "served plan",
@@ -122,6 +146,7 @@ def slot(
         list(wire_formats) if wire_formats is not None else None,
         epoch,
     )
+    return _At(kept_at, turns)
 
 
 #: A plain read's plan holds none of these: each says its answer is more than its one statement
@@ -164,10 +189,35 @@ NOT_KEPT = (
 )
 
 
+@dataclasses.dataclass(frozen=True)
+class _Kept:
+    """A kept plan, and when it ends (epoch seconds): as the window of a stored view opens, that
+    view may answer the statement in its tables' place (``mv.load_window.readable_now``), and no
+    epoch moves to say so. None: no window is to open. ``turn``: its source's, as its request began
+    (:class:`_At`); it answers no request that began under another."""
+
+    plan: _Plan
+    valid_until: float | None
+    turn: int
+
+
+def _reads_windowed_view(plan: _Plan, state: Any) -> bool:
+    """Whether ``plan``'s statement reads a view that declares a load management window, directly
+    or through another view or a Class (``mv.load_window.windowed_reach``): a window opens and
+    closes with the hour, so each request of it is judged (REQ-2066)."""
+    from provisa.mv.load_window import windowed_reach
+
+    reached = windowed_reach(state)
+    if not reached:
+        return False
+    if plan.read_table_ids is None or plan.views_expanded is None:
+        return True  # what it reads is not known
+    return not (reached.isdisjoint(plan.read_table_ids) and reached.isdisjoint(plan.views_expanded))
+
+
 def _keeps(plan: Any, state: Any) -> bool:
     """Whether ``plan`` is a plain read another request of the same key may be given."""
     from provisa.entitlements.runtime import names_anyone
-    from provisa.mv.load_window import has_windowed_views
     from provisa.pgwire._pipeline import _Plan
     from provisa.transpiler.router import Route
 
@@ -179,28 +229,34 @@ def _keeps(plan: Any, state: Any) -> bool:
         return False
     if plan.role_id is None or names_anyone(state, plan.role_id):
         return False  # REQ-2219: a person's own lists may narrow the role
-    # REQ-2066: a view is read only within its window, judged on every call.
-    return not has_windowed_views(state)
+    return not _reads_windowed_view(plan, state)
 
 
-def keep(kept_at: PlanSlot | None, plan: Any, state: Any) -> None:
+def keep(kept_at: _At | None, plan: Any, state: Any) -> None:
     """Keep ``plan``, just planned for the request ``kept_at`` was taken for and not yet run, when
     it is a plain read (:func:`_keeps`). What is kept is its own copy: the request's plan goes on
     to its terminal, which records on it what the run did."""
     if kept_at is None or not _keeps(plan, state):
         return
-    kept_at.keep(dataclasses.replace(plan, warnings=list(plan.warnings)))
+    from provisa.mv.load_window import until_a_window_opens
+
+    own = dataclasses.replace(plan, warnings=list(plan.warnings))
+    kept_at.slot.keep(_Kept(own, until_a_window_opens(state), kept_at.turn(own)))
 
 
-def served(kept_at: PlanSlot | None, user_id: str, statement: str) -> _Plan | None:
+def served(kept_at: _At | None, user_id: str, statement: str) -> _Plan | None:
     """The plan of the request ``kept_at`` was taken for, from the one kept for it, or None when
     none is kept: the request is then planned in full. ``user_id``: the acting principal, and
     ``statement`` the text as the client said it, which its audit record names."""
     if kept_at is None:
         return None
-    template = kept_at.cached()
-    if template is None:
-        return None
+    kept: _Kept | None = kept_at.slot.cached()
+    if kept is None or (kept.valid_until is not None and time.time() >= kept.valid_until):
+        return None  # planned in full, and kept in its place
+    if kept.turn != kept_at.turn(kept.plan):
+        return None  # as above: what is known of its source's tables has changed since
+    template = kept.plan
+    assert template.audit_again is not None  # _keeps()
     from provisa.audit.context import AuditIdentity, reset_audit_identity, set_audit_identity
     from provisa.otel_compat import clear_trace_detail
     from provisa.pgwire._pipeline import _mint_stamp

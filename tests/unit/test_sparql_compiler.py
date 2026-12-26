@@ -188,6 +188,13 @@ def test_a_filter_on_a_typed_literal(con):
     assert sorted(r["n"] for r in rows) == ["Ann", "Bo"]
 
 
+def test_a_negated_conjunction_negates_both_its_sides(con):
+    rows = _answer(
+        con, 'SELECT ?n WHERE { ?s p:name ?n ; p:age ?a FILTER(!(?a > 30 && ?n != "Ann")) }'
+    )
+    assert sorted(r["n"] for r in rows) == ["Ann", "Cy"]
+
+
 def test_a_required_property_drops_a_row_without_it_and_optional_keeps_it(con):
     required = _answer(con, "SELECT ?n ?a WHERE { ?s p:name ?n ; p:age ?a }")
     assert "Di" not in {r["n"] for r in required}
@@ -1161,6 +1168,52 @@ def test_minus_sharing_no_variable_removes_nothing(con):
 def test_a_variable_predicate_with_a_constant_object_finds_the_predicates(con):
     rows = _answer(con, 'SELECT ?p WHERE { ?s ?p "Ann" }')
     assert [r["p"] for r in rows] == [NAME]
+
+
+def _company(key: int) -> str:
+    return subject_iri(BASE, "hr", "companies", [key])
+
+
+def test_a_constant_object_in_an_exists_is_its_own_beside_the_outer_patterns(con):
+    """W3C exists04's shape: each pattern has a variable predicate and a constant object."""
+    rows = _answer(
+        con, f'SELECT ?s WHERE {{ ?s ?p "Bo" FILTER EXISTS {{ ?s ?q <{_person(3)}> }} }}'
+    )
+    assert [r["s"] for r in rows] == [_person(2)]
+    rows = _answer(
+        con, f'SELECT ?s WHERE {{ ?s ?p "Bo" FILTER NOT EXISTS {{ ?s ?q <{_person(3)}> }} }}'
+    )
+    assert rows == []
+
+
+def test_two_joined_patterns_each_have_their_own_constant_object(con):
+    rows = _answer(con, f'SELECT ?s WHERE {{ {{ ?s ?p "Bo" }} {{ ?s ?q <{_person(3)}> }} }}')
+    assert [r["s"] for r in rows] == [_person(2)]
+
+
+@pytest.mark.parametrize(
+    ("test", "company", "found"),
+    [("EXISTS", 1, True), ("EXISTS", 2, False), ("NOT EXISTS", 1, False), ("NOT EXISTS", 2, True)],
+)
+def test_an_exists_inside_an_exists_is_read(con, test, company, found):
+    """W3C exists04 and exists05: Bo knows Cy and works at Acme (1), not at Beta (2)."""
+    rows = _answer(
+        con,
+        f'SELECT ?s WHERE {{ ?s ?p "Bo" FILTER EXISTS {{ ?s ?q <{_person(3)}> '
+        f"FILTER {test} {{ ?s ?r <{_company(company)}> }} }} }}",
+    )
+    assert [r["s"] for r in rows] == ([_person(2)] if found else [])
+
+
+@pytest.mark.parametrize("test", ["FILTER NOT EXISTS", "MINUS"])
+def test_a_pattern_inside_an_exists_reads_the_exists_own_node(con, test):
+    """Ann knows Bo, who knows Cy; Bo knows Cy, who knows no one."""
+    rows = _answer(
+        con,
+        "SELECT ?n WHERE { ?s p:name ?n "
+        f"FILTER EXISTS {{ ?s rel:KNOWS ?k {test} {{ ?k rel:KNOWS ?j }} }} }}",
+    )
+    assert [r["n"] for r in rows] == ["Bo"]
 
 
 def test_exists_beside_another_filter_is_read_as_well(con):

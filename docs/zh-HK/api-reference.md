@@ -424,14 +424,20 @@ JSON:API 探索工具頁面（`/app/jsonapi`）是這些端點之上的瀏覽器
   "job_id": "<id>",
   "state": "complete",
   "branches": {
-    "cypher":  {"query": "MATCH ...", "result": [...], "error": null},
-    "graphql": {"query": "{ ... }",   "result": {...}, "error": null},
-    "sql":     {"query": "SELECT ...", "result": [...], "error": null}
+    "cypher":  {"query": "MATCH ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "graphql": {"query": "{ ... }",   "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "sql":     {"query": "SELECT ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"}
   }
 }
 ```
 
+`elapsed_ms` 是查詢執行所用的時間，`route` 是查詢的應答方式：`direct`（由其來源應答）、`engine`（由聯合引擎應答）或 `cache`。沒有查詢的分支兩者均為 `null`；JSON:API 或 OpenAPI 的資料列讀取由其自身端點應答，`route` 也為 `null`。
+
 耗盡迭代次數的分支傳回 `query: null`、`result: null` 及一個 `error` 字串。每個產生的查詢都以使用者的權限執行，並套用第 2 階段治理；服務從不繞過治理。
+
+#### 「向你的數據提問」頁面 {: #the-ask-your-data-page }
+
+Explore 下的**向你的數據提問**頁面在此提交問題，範圍限定於問題框中選擇的網域和角色。按傳送按鈕或 Cmd/Ctrl+Enter 即可提問。首先顯示答案：SQL 結果；SQL 沒有結果時為 Cypher 結果。當答案有一個類別欄和一個數值欄時顯示為圖表，否則顯示為表格。其下每種語言都有一個分頁，說明其查詢是正在產生、就緒還是不可用。最先就緒的分頁會開啟，除非你之前已選擇過語言。
 
 #### 帶維度明細的自然語言分組查詢 {: #nl-group-by-with-dimension-details }
 

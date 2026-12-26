@@ -62,7 +62,7 @@ Provisa traduit un sous-ensemble d'openCypher en SQL via le module `provisa/cyph
 | `EXISTS { MATCH … }` | ✓ | Sous-requête corrélée `EXISTS (SELECT 1 FROM …)` |
 | `COUNT { MATCH … }` | ✓ | Sous-requête corrélée `(SELECT count(*) FROM …)` |
 | `COLLECT { MATCH … RETURN x }` | ✓ | Sous-requête corrélée `ARRAY(SELECT x FROM …)` |
-| `id(n)` | ✓ | Résolu vers la colonne d'ID configurée du nœud |
+| `id(n)` | ✓ | L'id entier permanent du nœud : celui que Bolt envoie pour lui et qu'une procédure GDS renvoie comme `nodeId`. Deux nœuds n'ont jamais le même, quels que soient leurs labels. La clé est une propriété (`n._id`). `elementId(n)` est le même id sous forme de texte |
 | `labels(n)` | ✓ | `ARRAY['Label']` |
 | `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
 | `type(r)` | ✓ | Résolu au moment de la compilation vers le littéral de chaîne `'REL_TYPE'` ; aucune colonne à l'exécution |
@@ -219,10 +219,40 @@ Les algorithmes de graphe s'exécutent avec les procédures de la bibliothèque 
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Liste vos graphes projetés |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Supprime un graphe projeté |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Note chaque nœud d'après les relations qui mènent à lui |
+| [`gds.articleRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/article-rank/) | PageRank où comptent moins les relations des nœuds qui en ont peu |
+| [`gds.betweenness`](https://neo4j.com/docs/graph-data-science/current/algorithms/betweenness-centrality/) | Note chaque nœud d'après le nombre de plus courts chemins entre d'autres nœuds qui passent par lui |
+| [`gds.closeness`](https://neo4j.com/docs/graph-data-science/current/algorithms/closeness-centrality/) | Note chaque nœud d'après la proximité des nœuds qui l'atteignent |
+| [`gds.closeness.harmonic`](https://neo4j.com/docs/graph-data-science/current/algorithms/harmonic-centrality/) | Proximité pour un graphe en parties séparées : la moyenne de 1 / distance |
+| [`gds.degree`](https://neo4j.com/docs/graph-data-science/current/algorithms/degree-centrality/) | Compte les relations de chaque nœud |
+| [`gds.eigenvector`](https://neo4j.com/docs/graph-data-science/current/algorithms/eigenvector-centrality/) | Note chaque nœud d'après les notes des nœuds qui mènent à lui |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Trouve les composantes faiblement connexes : des groupes de nœuds sans relation d'un groupe à l'autre |
+| [`gds.scc`](https://neo4j.com/docs/graph-data-science/current/algorithms/strongly-connected-components/) | Trouve les composantes fortement connexes : des groupes où chaque nœud peut atteindre tous les autres |
+| [`gds.louvain`](https://neo4j.com/docs/graph-data-science/current/algorithms/louvain/) | Trouve des communautés : des groupes ayant plus de relations internes que n'en donnerait le hasard |
+| [`gds.leiden`](https://neo4j.com/docs/graph-data-science/current/algorithms/leiden/) | Trouve des communautés comme Louvain, sans en laisser une mal connectée |
+| [`gds.labelPropagation`](https://neo4j.com/docs/graph-data-science/current/algorithms/label-propagation/) | Trouve des communautés en donnant à chaque nœud l'étiquette de la plupart de ses voisins |
+| [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Compte les triangles dont chaque nœud fait partie |
+| [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Donne la part des voisins d'un nœud qui sont voisins entre eux |
+| [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Donne à chaque nœud sa valeur de cœur : le plus grand k pour lequel il appartient à un groupe où chaque nœud a k relations |
+| [`gds.nodeSimilarity`](https://neo4j.com/docs/graph-data-science/current/algorithms/node-similarity/) | Trouve les nœuds les plus semblables d'après les nœuds auxquels mènent leurs relations |
+| [`gds.knn`](https://neo4j.com/docs/graph-data-science/current/algorithms/knn/) | Trouve les plus proches voisins de chaque nœud d'après les valeurs des propriétés de nœud que vous nommez |
+| [`gds.shortestPath.dijkstra`](https://neo4j.com/docs/graph-data-science/current/algorithms/dijkstra-source-target/) | Trouve le plus court chemin d'un nœud à un ou plusieurs autres |
+| [`gds.allShortestPaths`](https://neo4j.com/docs/graph-data-science/current/algorithms/all-pairs-shortest-path/) | Donne la distance entre tous les nœuds qu'un chemin relie deux à deux |
+| [`gds.bfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/bfs/) | Visite les nœuds qu'atteint un nœud source, les plus proches d'abord |
+| [`gds.dfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/dfs/) | Visite les nœuds qu'atteint un nœud source, en suivant d'abord chaque branche jusqu'au bout |
+| [`gds.spanningTree`](https://neo4j.com/docs/graph-data-science/current/algorithms/minimum-weight-spanning-tree/) | Trouve un arbre qui relie le nœud source à chaque nœud qu'il atteint |
+| [`apoc.path.spanningTree`](https://neo4j.com/docs/apoc/current/overview/apoc.path/apoc.path.spanningTree/) | Donne un chemin vers chaque nœud qu'atteint un nœud de départ, choisi par type de relation, label et profondeur |
+| [`apoc.algo.dijkstra`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.dijkstra/) | Trouve le chemin le moins coûteux entre deux nœuds, d'après une propriété de relation que vous nommez |
+| [`apoc.algo.allSimplePaths`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.allSimplePaths/) | Donne tous les chemins entre deux nœuds qui ne visitent aucun nœud deux fois, jusqu'à la longueur que vous nommez |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Exécute `gds.pageRank` et enregistre le score de chaque nœud comme propriété du nœud, dans votre session de graphe |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Exécute `gds.wcc` et enregistre la composante de chaque nœud comme propriété du nœud, dans votre session de graphe |
 | `gds.util.asNode` | Renvoie le nœud que désigne un `nodeId` |
+| `gds.util.asNodes` | Renvoie les nœuds que désigne une liste de valeurs `nodeId`, dans l'ordre de la liste |
 
-Chaque algorithme a trois modes. `gds.pageRank.stream` renvoie une ligne par nœud, `gds.pageRank.stats` renvoie un résumé de l'exécution et `gds.pageRank.mutate` enregistre le résultat comme propriété dans le graphe projeté. `gds.wcc` a les trois mêmes. Une procédure GDS absente du tableau est refusée par son nom.
+Chaque algorithme a ces trois modes. `gds.pageRank.stream` renvoie une ligne par nœud, `gds.pageRank.stats` renvoie un résumé de l'exécution et `gds.pageRank.mutate` enregistre le résultat comme propriété dans le graphe projeté. `gds.pageRank` et `gds.wcc` en ont un quatrième : `gds.pageRank.write` et `gds.wcc.write` enregistrent le résultat comme propriété sur les nœuds eux-mêmes, dans votre [session de graphe](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` et `gds.spanningTree` ne s'exécutent que sur des relations non orientées, comme dans Neo4j : projetez-les avec `gds.graph.project` et `{orientation: 'UNDIRECTED'}`. Une procédure GDS absente du tableau est refusée par son nom.
+
+Les procédures de similarité et de chemins s'en écartent sur quatre points. `gds.shortestPath.dijkstra` et `gds.dfs` n'ont pas de mode `stats`, et `gds.allShortestPaths` n'a que `stream`. Leur `mutate` ajoute des relations au graphe projeté, du type que nomme `mutateRelationshipType`. `gds.knn` compare des propriétés de nœud enregistrées par un `mutate` précédent, car une projection n'en contient pas d'autres. Chaque relation compte pour une distance de 1. Les trois procédures `apoc` n'ont pas besoin de projection : elles suivent les relations que votre rôle peut voir.
+
+Un argument de nœud, comme `sourceNode`, `targetNodes` ou le nœud de départ d'une procédure `apoc`, prend un nœud trouvé par votre instruction ou un identifiant de nœud. Une colonne `path` est un chemin : un pilote Bolt la lit comme tel, la page Graph la dessine, et `nodes(path)`, `relationships(path)` et `length(path)` la lisent.
 
 Cet exemple classe les animaux de la démo d'après leurs compagnons. Envoyez chaque instruction séparément. Projetez d'abord le graphe :
 
@@ -254,13 +284,27 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
 
+Pour garder les scores sur les animaux, écrivez-les. `writeProperty` nomme la propriété :
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+Chaque instruction suivante de votre session de graphe la lit, par HTTP comme par Bolt :
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+Rien n'est écrit dans la source, et les scores disparaissent à la fin de la session. Le script de la session contient les instructions qui les ont enregistrés. Une `writeProperty` que le modèle utilise déjà pour ces nœuds, comme `name`, est refusée.
+
 Supprimez le graphe quand vous avez terminé :
 
 ```cypher
 CALL gds.graph.drop('companions') YIELD graphName
 ```
 
-Une projection est lue sous votre rôle : elle ne contient que les nœuds et les relations que vous pouvez voir. Elle n'appartient qu'à vous et dure aussi longtemps que votre [session de graphe](#graph-session). Elle contient la structure du graphe : les poids des relations, les propriétés de départ et le PageRank personnalisé (`sourceNodes`) sont refusés.
+Une projection est lue sous votre rôle : elle ne contient que les nœuds et les relations que vous pouvez voir. Elle n'appartient qu'à vous et dure aussi longtemps que votre [session de graphe](#graph-session). Elle contient la structure du graphe : les poids des relations, les propriétés de départ et les scores personnalisés pour certains nœuds (`sourceNodes`) sont refusés.
 
 ---
 

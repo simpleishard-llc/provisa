@@ -100,6 +100,7 @@ async def test_a_cancelled_search_leaves_no_statement_running(pg_dsn):
                 question_vector=[],
                 read=read,
                 seconds=50,
+                corrected={},  # both words are typed as the rows spell them
             )
         ) as sources:
             first = await anext(sources)

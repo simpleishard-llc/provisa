@@ -42,6 +42,7 @@ import {
 import type { Org, OrgMember, OrgInvite, OrgTier } from "../../api/admin";
 import { FilterInput } from "./FilterInput";
 import { inviteUrl } from "../../lib/authHost";
+import { CopyButton } from "../CopyButton";
 import { PageTitle } from "../PageTitle";
 import { Tip } from "../Tip";
 import { DetailFields } from "../detail/DetailFields";
@@ -154,7 +155,6 @@ export function OrgsTab({ title }: { title: string }) {
   // exist to give a new org an administrator — the server's own default is analyst (REQ-1314).
   const [inviteRoleId, setInviteRoleId] = useState<string>("org_admin");
   const [inviteRoles, setInviteRoles] = useState<string[]>([]);
-  const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const orgRequired = useRequiredFields({ id: newOrgId, name: newOrgName });
   const inviteRequired = useRequiredFields({ org: inviteOrgId });
   const memberRequired = useRequiredFields({ user: addMemberUserId });
@@ -304,12 +304,6 @@ export function OrgsTab({ title }: { title: string }) {
     await revokeInvite(token);
     setOrgInvites((prev) => (prev ?? []).filter((i) => i.token !== token));
     inviteDetail.close({ only: token });
-  };
-
-  const handleCopyInvite = async (orgId: string, token: string) => {
-    await navigator.clipboard.writeText(inviteUrl(orgId, token));
-    setCopiedToken(token);
-    setTimeout(() => setCopiedToken(null), 2000);
   };
 
   const allOrgs = orgs ?? [];
@@ -597,12 +591,12 @@ export function OrgsTab({ title }: { title: string }) {
         <PanelActions>
           <fieldset className="panel-action-set">
             <Group gap="xs">
-              <Button
-                data-testid={`invite-copy-${inv.token}`}
-                onClick={() => void handleCopyInvite(inv.org_id, inv.token)}
-              >
-                {copiedToken === inv.token ? t("orgsTab.copiedButton") : t("orgsTab.copyButton")}
-              </Button>
+              <CopyButton
+                text={inviteUrl(inv.org_id, inv.token)}
+                size={14}
+                hint={t("teamPage.copyButton")}
+                testId={`invite-copy-${inv.token}`}
+              />
               <PanelDelete
                 itemKey={inv.token}
                 title={t("orgsTab.revokeInvite", { org: inv.org_name })}

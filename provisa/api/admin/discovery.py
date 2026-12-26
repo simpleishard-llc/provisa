@@ -47,7 +47,11 @@ from provisa.discovery.run import (
 from provisa.discovery.windows import NoRoomError
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
-from provisa.api.admin.capabilities import require_capability_request, selected_domains_request
+from provisa.api.admin.capabilities import (
+    require_capability_request,
+    require_person,
+    selected_domains_request,
+)
 from provisa.api.engine_error_names import client_text
 
 if TYPE_CHECKING:
@@ -68,8 +72,8 @@ SelectedDomains = Annotated[list[str] | None, Query()]
 DiscoveryKind = Literal["foreign_keys", "semantics", "key_names"]
 
 #: What a run the dialog starts can look for: the kinds, and Key value overlap, the measure of the
-#: semantic pairs in the band between its cutoff and the threshold (REQ-413, amended 2026-11-16),
-#: chosen only with semantics.
+#: semantic pairs from its cutoff up. Every run measures the pairs that would start selected,
+#: whether or not it is chosen (REQ-413, amended 2026-12-23).
 RunKind = Literal["foreign_keys", "semantics", "key_names", "key_values"]
 KEY_VALUES = "key_values"
 
@@ -192,48 +196,41 @@ class RunScope(BaseModel):  # REQ-413
     vendor: str | None = None
     model: str | None = None
     #: The score from which the run's proposals start ticked, the person's Tick from as set in the
-    #: dialog (REQ-413, amended 2026-11-18): the model is told it, a proposal at it or above is
-    #: kept unmeasured, and the key value overlap band runs up to it.
+    #: dialog (REQ-413, amended 2026-11-18): the model is told it, and a proposal at it or above
+    #: is measured on its data before it can start selected (amended 2026-12-23).
     threshold: float = Field(ge=0.0, le=1.0)
     #: The distinct sample values read and shown to the model of each compared column.
     samples_per_column: int = Field(ge=1)
-    #: Key value overlap's settings, given exactly when it is chosen: the measure cutoff, the
-    #: sample size (the most non-null values read of each column), the share of a source's values
-    #: in a key target at which the pair is a key relationship, and the most a pair scores when
-    #: neither side is a key.
+    #: How a pair is measured, given for every run, since every run measures what would start
+    #: selected (REQ-413, amended 2026-12-23): the sample size (the most non-null values read of
+    #: each column), the share of a source's values in a key target at which the pair is a key
+    #: relationship, and the most a pair scores when neither side is a key.
+    sample_size: int = Field(ge=1)
+    contained_at: float = Field(ge=0.0, le=1.0)
+    shared_ceiling: float = Field(ge=0.0, le=1.0)
+    #: Key value overlap's measure cutoff, given exactly when it is chosen.
     measure_cutoff: float | None = Field(default=None, ge=0.0, le=1.0)
-    sample_size: int | None = Field(default=None, ge=1)
-    contained_at: float | None = Field(default=None, ge=0.0, le=1.0)
-    shared_ceiling: float | None = Field(default=None, ge=0.0, le=1.0)
     #: REQ-2262: a relationship between the source and target sets counts in either direction;
     #: the review after registration asks it, the tables just registered against every table.
     either_way: bool = False
 
-    def key_values(self) -> KeyValueOverlap | None:
-        """Key value overlap as asked, refused unless its settings are given exactly when it is
-        chosen. With Semantic it measures the pairs Semantic scores past its cutoff; without it, the
+    def key_values(self) -> KeyValueOverlap:
+        """How the run measures its pairs, refused unless the measure cutoff is given exactly when
+        Key value overlap is chosen. Unchosen, only what would start selected is measured. With Semantic it measures the pairs Semantic scores past its cutoff; without it, the
         key match is the run's only test and every candidate pair is measured (REQ-413, amended
         2026-12-10)."""
-        given = (self.measure_cutoff, self.sample_size, self.contained_at, self.shared_ceiling)
-        if KEY_VALUES not in self.kinds:
-            if any(v is not None for v in given):
-                raise ApiError(
-                    400,
-                    "discovery.key_values_settings_unchosen",
-                    "Key value overlap's settings are given only with Key value overlap",
-                )
-            return None
-        if (
-            self.measure_cutoff is None
-            or self.sample_size is None
-            or self.contained_at is None
-            or self.shared_ceiling is None
-        ):
+        chosen = KEY_VALUES in self.kinds
+        if not chosen and self.measure_cutoff is not None:
+            raise ApiError(
+                400,
+                "discovery.key_values_settings_unchosen",
+                "A measure cutoff is given only with Key value overlap",
+            )
+        if chosen and self.measure_cutoff is None:
             raise ApiError(
                 400,
                 "discovery.key_values_settings_missing",
-                "Key value overlap needs its measure cutoff, sample size, key containment share "
-                "and shared value ceiling",
+                "Key value overlap needs its measure cutoff",
             )
         return KeyValueOverlap(
             self.measure_cutoff, self.sample_size, self.contained_at, self.shared_ceiling
@@ -618,6 +615,9 @@ async def trigger_discovery(
             source_domains=domains,
             threshold=kept.threshold,
             samples_per_column=kept.samples_per_column,
+            sample_size=kept.key_values.sample_size,
+            contained_at=kept.key_values.contained_at,
+            shared_ceiling=kept.key_values.shared_ceiling,
         )
         spec = scope.spec(_acting(request), selected_domains_request(request, domains))
         model = await _run_model(spec)
@@ -741,11 +741,10 @@ async def list_proposals(request: Request, run_id: int):  # REQ-413
 
 
 def _person(request: Request) -> str:
-    """The signed-in person whose threshold is read and kept."""
-    caller = _caller(request)
-    if caller is None:
-        raise ApiError(401, "auth.required", "Authentication required")
-    return caller
+    """The person whose settings are read and kept; with sign-in off, its one caller."""
+    return require_person(
+        request, "auth.required", "Authentication required", unsecured="anonymous"
+    )
 
 
 class ThresholdBody(BaseModel):  # REQ-413
@@ -756,21 +755,25 @@ class ThresholdBody(BaseModel):  # REQ-413
 
 async def _remember(conn: "Connection", request: Request, body: RunScope) -> None:
     """Keep the settings the run's person set in the dialog (REQ-413, amended 2026-11-18) for
-    their next runs: their threshold always; with semantics, the samples per column; Key value
-    overlap and its settings whenever it is chosen, with semantics or without (amended
-    2026-12-10). With semantics and unchosen, it is kept as not chosen, its settings as last set;
-    a run with neither leaves it as it was."""
+    their next runs: their threshold and how a pair is measured always; with semantics, the samples
+    per column; Key value overlap and its cutoff whenever it is chosen, with semantics or without
+    (amended 2026-12-10). With semantics and unchosen, it is kept as not chosen, its cutoff as last
+    set; a run with neither leaves both as they were."""
     person = _person(request)
     last = await threshold_repo.read_settings(conn, person)
-    samples, kv = last.samples_per_column, last.key_values
     asked = body.key_values()
-    if asked is not None:
-        kv = threshold_repo.KeyValueSettings(
-            True, asked.cutoff, asked.sample_size, asked.contained_at, asked.shared_ceiling
-        )
+    samples = last.samples_per_column
+    kv = replace(
+        last.key_values,
+        sample_size=asked.sample_size,
+        contained_at=asked.contained_at,
+        shared_ceiling=asked.shared_ceiling,
+    )
+    if asked.cutoff is not None:
+        kv = replace(kv, chosen=True, cutoff=asked.cutoff)
     if "semantics" in body.kinds:
         samples = body.samples_per_column
-        if asked is None:
+        if not asked.chosen:
             kv = replace(kv, chosen=False)
     await threshold_repo.keep_settings(
         conn,

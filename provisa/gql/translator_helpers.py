@@ -27,13 +27,14 @@ from provisa.compiler.sql_types import fill_alias, key_list
 from provisa.gql.expr_ast import CypherExpr
 from provisa.gql.ir import MatchClause, PathPattern
 from provisa.gql.label_map import JunctionMapping, NodeMapping, RelationshipMapping
+from provisa.gql.translator_types import AS_NODES
 
 #: A relationship variable's ends: (src_alias, src_nm, tgt_alias, tgt_nm, is_reversed).
 RelEndpoints = tuple[str, NodeMapping, str, NodeMapping, bool]
 
 
 #: The column of either_way_joins' directions table: true for the forward direction.
-_WAY_FORWARD = "forward"
+WAY_FORWARD = "forward"
 
 #: Where a relationship matched either way (either_way_joins) matched forward, and backward.
 EitherWay = tuple["exp.Expression", "exp.Expression"]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -64,13 +65,13 @@ def either_way_joins(
         (fwd,), (bwd,) = forward, backward
         # Unquoted as the table's alias is, so a mixed-case alias names it on every engine.
         way = exp.Column(
-            this=exp.to_identifier(_WAY_FORWARD, quoted=True), table=exp.to_identifier(way_alias)
+            this=exp.to_identifier(WAY_FORWARD, quoted=True), table=exp.to_identifier(way_alias)
         )
         ways = exp.Values(
             expressions=[exp.Tuple(expressions=[exp.true()]), exp.Tuple(expressions=[exp.false()])],
             alias=exp.TableAlias(
                 this=exp.to_identifier(way_alias),
-                columns=[exp.to_identifier(_WAY_FORWARD, quoted=True)],
+                columns=[exp.to_identifier(WAY_FORWARD, quoted=True)],
             ),
         )
         way_join = {
@@ -271,30 +272,17 @@ def _const_literal(v: int | str) -> exp.Expression:  # pyright: ignore[reportPri
 
 
 def _node_table_expr(nm: "NodeMapping", alias: str) -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    """Build an aliased table expression for a NodeMapping.
-
-    When physical column names differ from SQL aliases (e.g. breedName vs breed_name),
-    wraps the physical table in a subquery: SELECT *, "phys" AS "sql_alias" FROM table.
-    This keeps physical column names accessible for JOIN conditions while the outer SQL
-    can reference SQL aliases throughout — preserving governance on the outer query.
-    """
-    phys_table = exp.Table(
-        this=exp.Identifier(this=nm.sql_table_name, quoted=True),
-        db=exp.Identifier(this=nm.schema_name, quoted=True),
-        catalog=exp.Identifier(this=nm.catalog_name, quoted=True),
+    """The table of a NodeMapping, read as ``alias``. Governance exposes its columns under the
+    names they are published under (stage2), which every clause writes them by."""
+    return exp.alias_(  # pyright: ignore[reportReturnType]
+        exp.Table(
+            this=exp.Identifier(this=nm.sql_table_name, quoted=True),
+            db=exp.Identifier(this=nm.schema_name, quoted=True),
+            catalog=exp.Identifier(this=nm.catalog_name, quoted=True),
+        ),
+        alias=alias,
+        table=True,
     )
-    alias_exprs = [
-        exp.alias_(
-            exp.Column(this=exp.Identifier(this=phys, quoted=True)),
-            sql_al,
-        )
-        for cql, sql_al in nm.properties.items()
-        if (phys := nm.physical_properties.get(cql)) and phys != sql_al
-    ]
-    if not alias_exprs:
-        return exp.alias_(phys_table, alias=alias, table=True)  # pyright: ignore[reportReturnType]
-    subq = exp.Select(expressions=[exp.Star(), *alias_exprs]).from_(phys_table)
-    return exp.alias_(exp.Subquery(this=subq), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
 
 def _tgt_col_expr_for_rm(rm: "RelationshipMapping", alias: str) -> exp.Expr:
@@ -302,7 +290,7 @@ def _tgt_col_expr_for_rm(rm: "RelationshipMapping", alias: str) -> exp.Expr:
     if rm.target_expr is not None:
         return fill_alias(rm.target_expr, alias, quoted=False)
     return exp.Column(
-        this=exp.Identifier(this=rm.join_target_column, quoted=True),
+        this=exp.Identifier(this=rm.target_read, quoted=True),
         table=exp.Identifier(this=alias),
     )
 
@@ -323,7 +311,7 @@ def _src_col_expr_for_rm(
             raise ValueError(f"node {src_nm.label!r} carries no name to join its _name_ on")
         return exp.Literal.string(src_nm.query_name)
     return exp.Column(
-        this=exp.Identifier(this=rm.join_source_column, quoted=True),
+        this=exp.Identifier(this=rm.source_read, quoted=True),
         table=exp.Identifier(this=src_table_ref),
     )
 
@@ -362,7 +350,7 @@ def junction_edge_fields(  # REQ-1586
     prop_exprs: list[exp.Expression] = []
     for prop_name, col_name in via_map.attributes.items():
         prop_exprs.append(exp.Literal.string(prop_name))
-        prop_exprs.append(via_column(via_alias, col_name))
+        prop_exprs.append(via_column(via_alias, via_map.read_as(col_name)))
     return [
         exp.Literal.string("properties"),
         exp.Anonymous(this="JSON_OBJECT", expressions=prop_exprs),
@@ -430,13 +418,13 @@ def _make_junction_joins(  # REQ-1586
     if is_bwd:
         src_keys, tgt_keys = via.target_columns, via.source_columns
         src_types, tgt_types = via.target_types, via.source_types
-        src_node_cols = key_list(rm.join_target_column)
-        tgt_node_cols = key_list(rm.join_source_column)
+        src_node_cols = key_list(rm.target_read)
+        tgt_node_cols = key_list(rm.source_read)
     else:
         src_keys, tgt_keys = via.source_columns, via.target_columns
         src_types, tgt_types = via.source_types, via.target_types
-        src_node_cols = key_list(rm.join_source_column)
-        tgt_node_cols = key_list(rm.join_target_column)
+        src_node_cols = key_list(rm.source_read)
+        tgt_node_cols = key_list(rm.target_read)
     # A composite end pairs its columns positionally, so the two lists must be the same length —
     # a mismatch is a malformed declaration, not a case to truncate around.
     if len(src_keys) != len(src_node_cols) or len(tgt_keys) != len(tgt_node_cols):
@@ -456,7 +444,7 @@ def _make_junction_joins(  # REQ-1586
                     table=exp.Identifier(this=src_table_ref),
                 ),
                 node_type,
-                via_column(via_alias, via_col),
+                via_column(via_alias, via.read_as(via_col)),
                 via_type,
             )
             for node_col, via_col, (via_type, node_type) in zip(
@@ -466,7 +454,7 @@ def _make_junction_joins(  # REQ-1586
     )
     # An untyped hop's junction (type_value and type_values both unset) reads every row of it.
     if via.type_column is not None and (via.type_values or via.type_value is not None):
-        discriminator = via_column(via_alias, via.type_column)
+        discriminator = via_column(via_alias, via.read_as(via.type_column))
         src_cond = exp.And(
             this=src_cond,
             expression=(
@@ -485,7 +473,7 @@ def _make_junction_joins(  # REQ-1586
             [
                 src_cond,
                 *(
-                    exp.EQ(this=via_column(via_alias, column), expression=value.copy())
+                    exp.EQ(this=via_column(via_alias, via.read_as(column)), expression=value.copy())
                     for column, value in via.hop_conditions
                 ),
             ]
@@ -493,7 +481,7 @@ def _make_junction_joins(  # REQ-1586
     tgt_cond = _and_all(
         [
             join_equality(
-                via_column(via_alias, via_col),
+                via_column(via_alias, via.read_as(via_col)),
                 via_type,
                 exp.Column(
                     this=exp.Identifier(this=node_col, quoted=True),
@@ -669,7 +657,7 @@ def _fold_where_into_optional_joins(
     joins: "list[dict]",
 ) -> "tuple[list[dict], exp.Expression | None]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """An OPTIONAL MATCH's own WHERE in the ON of the last LEFT JOIN the match introduces
-    (``step_vars``: its variables not bound before it). openCypher scopes the WHERE to the match,
+    (``step_vars``: the aliases of its joins). openCypher scopes the WHERE to the match,
     so every conjunct conditions it, whatever it names, and none removes a row (REQ-345): as a
     global WHERE it would turn the LEFT JOIN into an inner one. A ``_nf_`` condition stays in the
     WHERE, where nf_extractor strips it before the SQL runs.
@@ -681,17 +669,6 @@ def _fold_where_into_optional_joins(
         for i, join in enumerate(joins)
         if join["join_type"] == "LEFT" and (alias := _join_alias(join["table"])) in step_vars
     }
-    if not order:
-        # A hop between two nodes bound before it introduces only its relationship, joined by
-        # its junction (via_alias_for): that join is the match's, which its WHERE conditions.
-        order = {
-            alias: i
-            for i, join in enumerate(joins)
-            if join["join_type"] == "LEFT"
-            and (alias := _join_alias(join["table"])) is not None
-            and alias.endswith("__via")
-            and alias[: -len("__via")] in step_vars
-        }
     if not order:
         # The OPTIONAL MATCH is the statement's FROM, not a join: there is no join to condition,
         # so its WHERE filters its own rows, as it always has here.
@@ -726,62 +703,91 @@ def _fold_where_into_optional_joins(
             modified.append({**join, "on": new_on})
         else:
             modified.append(join)
-    return _one_join_per_junction_row(modified, set(by_target)), remaining
+    return modified, remaining
+
+
+def _step_span(joins: "list[dict]", step_vars: "set[str]") -> list[int]:
+    """The places of an OPTIONAL MATCH's joins (``step_vars``: their aliases) among ``joins``."""
+    return [
+        i
+        for i, join in enumerate(joins)
+        if join["join_type"] == "LEFT" and _join_alias(join["table"]) in step_vars
+    ]
+
+
+def _optional_step_holds_earlier(joins: "list[dict]", step_vars: "set[str]") -> "list[dict]":
+    """An OPTIONAL MATCH's joins, each matching only where the ones before it did (REQ-345). A hop
+    from a node the match itself binds does so by its own condition, null where that node is; one
+    that reads none of the match's earlier joins (a comma-separated part from a node bound before
+    the match) takes the condition of the join before it, as its ``held``, which
+    _optional_step_matches_whole writes in its ON. The other half of matching whole: that function
+    holds what comes after a join. Read before the match's WHERE is folded in
+    (_fold_where_into_optional_joins), which may name an earlier join and hold on its nulls."""
+    out = list(joins)
+    earlier: set[str | None] = set()
+    before: dict | None = None
+    for i in _step_span(joins, step_vars):
+        join = out[i]
+        if before is not None and not earlier & {c.table for c in join["on"].find_all(exp.Column)}:
+            join = out[i] = {**join, "held": before.get("bound", _on_held(before)).copy()}
+        earlier.add(_join_alias(join["table"]))
+        before = join
+    return out
+
+
+def _on_held(join: "dict") -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``join``'s condition, with the earlier part it is ``held`` to where it is held to one."""
+    if "held" not in join:
+        return join["on"]
+    return join["held"] if _always(join["on"]) else _both(join["on"], join["held"])
+
+
+def _always(on: "exp.Expression | None") -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether a join's condition holds for every row: none, or TRUE."""
+    return on is None or (isinstance(on, exp.Boolean) and on.this is True)
+
+
+def one_row_condition(join: "dict") -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Where ``join``, of one row and no table (translator_rel._held_far_end), finds its row, to be
+    read outside it: its condition, its own row's value written where the condition names it (a
+    WHERE that reads the relationship reads whether this join matched)."""
+    alias = _join_alias(join["table"])
+    return join["on"].transform(
+        lambda n: exp.Literal.number(1) if isinstance(n, exp.Column) and n.table == alias else n
+    )
 
 
 def _optional_step_matches_whole(joins: "list[dict]", step_vars: "set[str]") -> "list[dict]":
     """An OPTIONAL MATCH's pattern -- each of its hops and comma-separated parts, and its own WHERE
     -- matches whole or not at all: where only part of it matches, every variable it introduces is
     null (REQ-345). As plain LEFT JOINs a row would keep the hops that matched beside nulls for the
-    rest. Each of the match's joins but the last holds the next as an EXISTS, built from the last
-    back, so a join matches only where all of the pattern after it does."""
-    span = [
-        i
-        for i, join in enumerate(joins)
-        if join["join_type"] == "LEFT" and _join_alias(join["table"]) in step_vars
-    ]
+    rest. ``step_vars`` is the aliases of all its joins, one no variable names (a junction's)
+    among them: a junction row whose far node, or a later hop, does not match is no row. Each of
+    the match's joins but the last holds the next as an EXISTS, built from the last back, so a
+    join matches only where all of the pattern after it does. What a join is ``held`` to is
+    written in its own ON alone, not in that EXISTS: the join it is read in states it already, and
+    said there it would relate the EXISTS's table to one no relationship relates it to (REQ-603).
+    """
+    span = _step_span(joins, step_vars)
     if len(span) < 2:
         return joins
     out = list(joins)
     for k in range(span[-1] - 1, span[0] - 1, -1):
         after = out[k + 1]
-        rest = exp.select(exp.Literal.number(1)).from_(after["table"].copy())
-        if after["on"] is not None:
-            rest = rest.where(after["on"].copy())
         on = out[k]["on"]
-        whole = exp.Exists(this=rest)
-        if on is None or (isinstance(on, exp.Boolean) and on.this is True):
+        if after.get("one_row"):
+            whole = one_row_condition(after)
+        else:
+            rest = exp.select(exp.Literal.number(1)).from_(after["table"].copy())
+            if after["on"] is not None:
+                rest = rest.where(after["on"].copy())
+            whole = exp.Exists(this=rest)
+        if _always(on):
             out[k] = {**out[k], "on": whole}
         else:
             out[k] = {**out[k], "on": _both(on, whole)}
-    return out
-
-
-def _one_join_per_junction_row(joins: "list[dict]", constrained: "set[str]") -> "list[dict]":
-    """An optional junction-backed relationship constrained at its far end matches a junction
-    row only where its far node meets the condition: the junction's join holds the far join as an
-    EXISTS. As two plain LEFT JOINs, a junction row whose far node the condition refuses would
-    stay, beside a null node, where the pattern has no match."""
-    out: list[dict] = []
-    for join in joins:
-        via = join.get("junction_alias")
-        alias = _join_alias(join["table"])
-        if (
-            via is not None
-            and alias in constrained
-            and join["join_type"] == "LEFT"
-            and out
-            and _join_alias(out[-1]["table"]) == via
-            and out[-1]["join_type"] == "LEFT"
-        ):
-            far = exp.Exists(
-                this=exp.select(exp.Literal.number(1))
-                .from_(join["table"].copy())
-                .where(join["on"].copy())
-            )
-            junction = out[-1]
-            out[-1] = {**junction, "on": _both(junction["on"], far)}
-        out.append(join)
+    for i in span:
+        out[i] = {**out[i], "on": _on_held(out[i])}
     return out
 
 
@@ -1088,6 +1094,8 @@ def _json_valued(
     if isinstance(e, exp.Anonymous) and e.name.upper() in ("MAX", "MIN") and e.expressions:
         return "value" if _json_valued(e.expressions[0], json_columns) == "value" else None
     called = str(e.this).upper() if isinstance(e, exp.Anonymous) else None
+    if called == AS_NODES.upper():
+        return "list"  # nodes, each its JSON object (REQ-2448)
     if isinstance(e, exp.Array):
         return (
             "list"

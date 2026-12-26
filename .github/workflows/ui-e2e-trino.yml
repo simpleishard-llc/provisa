@@ -48,6 +48,9 @@ on:
     secrets:
       SP_CERT_P12_BASE64:
         required: false
+      # Pushes the zaychik image's content tag when it is absent (.github/actions/zaychik-image).
+      GHCR:
+        required: false
 
 permissions:
   contents: read
@@ -72,6 +75,7 @@ jobs:
       - uses: ./.github/actions/zaychik-image
         with:
           phase: prime
+          push-token: ${{ secrets.GHCR }}
 
   # The pgwire-sharepoint and pgwire-splunk bundles trino-stack-prepare.sh stages (REQ-294) are
   # asked of Maven Central once per pin, here, and cached by their pins
@@ -126,9 +130,11 @@ jobs:
       prepare: scripts/ci/lanes/trino-stack-prepare.sh sharepoint-cert pull-splunk
       working-directory: provisa-ui
       # A named spec that is not there fails here: with --pass-with-no-tests a mistyped one would
-      # otherwise run nothing and pass.
+      # otherwise run nothing and pass. So does a file:line target no test of the lane starts at
+      # (require-line-targets.sh); a whole file with no test in this job stays allowed.
       run: >-
-        for spec in $PROVISA_E2E_SPECS; do test -f "${spec%%:*}" || { echo "::error::no spec ${spec%%:*}"; exit 1; }; done; 
+        for spec in $PROVISA_E2E_SPECS; do test -f "${spec%%:*}" || { echo "::error::no spec ${spec%%:*}"; exit 1; }; done;
+        bash ../scripts/ci/lanes/require-line-targets.sh "$PROVISA_E2E_SPECS" --project=trino;
         npx playwright test --project=trino --reporter=list,html $PROVISA_E2E_SPECS ${PROVISA_E2E_SPECS:+--pass-with-no-tests}
       on-failure: scripts/ci/lanes/trino-stack-on-failure.sh
       artifact-name: playwright-report-trino

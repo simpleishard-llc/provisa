@@ -316,6 +316,7 @@ def _rel_from_row(row, via_columns: Sequence[str]) -> RelationshipType:
         function_arg=row.get("function_arg"),
         relation_kind=row["relation_kind"],  # REQ-2371
         relation_kind_confirmed=row["relation_kind_confirmed"],
+        needs_review=row["needs_review"],  # REQ-1531
         alias=alias,
         graphql_alias=graphql_alias,
         computed_cypher_alias=computed_cypher_alias,
@@ -337,6 +338,7 @@ def _rel_from_row(row, via_columns: Sequence[str]) -> RelationshipType:
             RelationshipParameterType(parameter=k, source_column=v)
             for k, v in row["parameters"].items()
         ],
+        generated=row.get("generated", False),  # REQ-2281: a stored row is none
     )
 
 

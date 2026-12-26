@@ -5,7 +5,8 @@
       "identifier": "識別碼",
       "attribute": "屬性",
       "alias": "別名",
-      "key": "權威鍵"
+      "key": "權威鍵",
+      "locator": "同一性關係"
     },
     "none": "不是來源",
     "undecided": "未決定",

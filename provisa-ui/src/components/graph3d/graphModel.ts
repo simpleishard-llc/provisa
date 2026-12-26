@@ -142,6 +142,9 @@ export interface GraphNode {
    * or a view every column of which does, by the server's column lineage: left out unless views
    * are asked for. */
   passesThrough?: true;
+  /** A data product the graph reads as itself, or by another product's link to it, not through a
+   * table (the Product map's): drawn whatever tables the Include options leave out. */
+  ownRead?: true;
 }
 
 /** A node's facts as its graph read them; a fact not read (or not the role's to read) is absent. */
@@ -177,8 +180,6 @@ export interface GraphEdge {
   b: string;
   kind: EdgeKind;
   label?: string;
-  /** A term edge's optional name in the glossary. */
-  alias?: string;
   /** How many paths the edge stands for (REQ-2126's path count). */
   paths?: number;
   /** The layers that draw this edge, where its kind's own layer is not the whole answer (see
@@ -577,9 +578,34 @@ function besideReached(
   return out;
 }
 
+/** ``g`` without the nodes ``out``, every edge reaching one, and each data product left with none
+ * of its tables: a product is reached through a table drawn, as the query the graph opens as
+ * reaches it. One in ``keep`` (the graph's centre), one read as itself (GraphNode.ownRead) and one
+ * that had no table drawn to lose stay. */
+function leftOut(g: GraphData, out: ReadonlySet<string>, keep: ReadonlySet<string>): GraphData {
+  const members = g.edges.filter((e) => e.kind === "member");
+  const holding = new Set(members.filter((e) => !out.has(e.b)).map((e) => e.a));
+  const lost = new Set(members.filter((e) => out.has(e.b)).map((e) => e.a));
+  const gone = new Set(out);
+  for (const n of g.nodes)
+    if (
+      n.type === "product" &&
+      lost.has(n.id) &&
+      !holding.has(n.id) &&
+      !keep.has(n.id) &&
+      !n.ownRead
+    )
+      gone.add(n.id);
+  return {
+    nodes: g.nodes.filter((n) => !gone.has(n.id)),
+    edges: g.edges.filter((e) => !gone.has(e.a) && !gone.has(e.b)),
+  };
+}
+
 /** REQ-2174 (amended 2026-12-05, PARAMETERIZED TABLES IN GRAPHS): ``g`` without its parameterized
- * tables, their columns and every edge reaching either -- except a table in ``keep`` (the node the
- * graph is centred on), which is always drawn -- and how many tables it left out. */
+ * tables, their columns, every edge reaching either and the products holding no other table drawn
+ * (leftOut) -- except a table in ``keep`` (the node the graph is centred on), which is always drawn
+ * -- and how many tables it left out. */
 export function withoutParameterized(
   g: GraphData,
   keep: ReadonlySet<string>,
@@ -593,10 +619,7 @@ export function withoutParameterized(
   for (const n of g.nodes) if (n.parent !== undefined && out.has(n.parent)) out.add(n.id);
   const hidden = g.nodes.filter((n) => n.type === "table" && out.has(n.id)).length;
   return {
-    graph: {
-      nodes: g.nodes.filter((n) => !out.has(n.id)),
-      edges: g.edges.filter((e) => !out.has(e.a) && !out.has(e.b)),
-    },
+    graph: leftOut(g, out, keep),
     hidden,
   };
 }
@@ -604,8 +627,9 @@ export function withoutParameterized(
 /** REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): ``g`` with its groundings drawn through base
  * tables only: a view's column that passes a base column through is left out, and a view with it
  * where the view computes none of its values (every column passes through) or was drawn through
- * those columns alone; a view that computes a value it draws stays. A node in ``keep`` (the
- * graph's centre) stays, with its columns. ``hidden``: how many views lost something. */
+ * those columns alone -- a data product holding it is no reason to keep it, and a product left with
+ * none of its tables goes too (leftOut); a view that computes a value it draws stays. A node in
+ * ``keep`` (the graph's centre) stays, with its columns. ``hidden``: how many views lost something. */
 export function withoutViews(
   g: GraphData,
   keep: ReadonlySet<string>,
@@ -622,13 +646,15 @@ export function withoutViews(
   }
   if (out.size === 0) return { graph: g, hidden: 0 };
   // A view drawn through its pass-through columns alone: every column drawn under it and every
-  // edge it has are left out with them.
+  // edge it has are left out with them. A product holding it does not keep it: the product is drawn
+  // through its tables, never a table through its product.
   for (const n of g.nodes) {
     if (!isView(n.id) || out.has(n.id) || keep.has(n.id)) continue;
     const cols = g.nodes.filter((c) => c.parent === n.id);
     const ends = g.edges
       .filter((e) => e.a === n.id || e.b === n.id)
-      .map((e) => (e.a === n.id ? e.b : e.a));
+      .map((e) => (e.a === n.id ? e.b : e.a))
+      .filter((x) => byId.get(x)?.type !== "product");
     if (cols.length > 0 && cols.every((c) => out.has(c.id)) && ends.every((x) => out.has(x)))
       out.add(n.id);
   }
@@ -640,11 +666,23 @@ export function withoutViews(
     else if (isView(n.parent)) lost.add(n.parent as string);
   }
   return {
-    graph: {
-      nodes: g.nodes.filter((n) => !out.has(n.id)),
-      edges: g.edges.filter((e) => !out.has(e.a) && !out.has(e.b)),
-    },
+    graph: leftOut(g, out, keep),
     hidden: lost.size,
+  };
+}
+
+/** REQ-2174 (amended 2026-12-24, AN OPTION WITH NOTHING TO SHOW IS NOT DRAWN): whether ``drawn``,
+ * what a graph draws of ``data`` with nothing left out, has a parameterized table and a view, as
+ * itself or as a column drawn without its table. */
+export function kindsHeld(
+  data: GraphData,
+  drawn: GraphData,
+): { parameterized: boolean; views: boolean } {
+  const ids = new Set(drawn.nodes.map((n) => (n.type === "column" ? n.parent : n.id)));
+  const tables = data.nodes.filter((n) => n.type === "table" && ids.has(n.id));
+  return {
+    parameterized: tables.some((n) => n.parameterized),
+    views: tables.some((n) => n.view !== undefined),
   };
 }
 

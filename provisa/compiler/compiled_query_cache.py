@@ -93,7 +93,7 @@ import functools
 import hashlib
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from provisa._encoders import plans
@@ -103,6 +103,7 @@ if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
     from provisa.compiler.sql_types import CompilationContext
+    from provisa.transpiler.sqlite_direct import FileDeclared
 
 
 def _default_ttl_seconds() -> float:
@@ -128,28 +129,20 @@ def digest_held(sql_text: str) -> list[str]:
     return []
 
 
-def sql_shape_digest(sql_text: str, tree: Any | None = None) -> str:
+def sql_shape_digest(sql_text: str, tree: Any) -> str:
     """SHA-256 of `sql_text` with every literal blanked — the cache-key SQL component.
 
-    `tree` is the statement `sql_text` was written from, where the caller has it: the digest is
-    then derived from it, and the text is not parsed back (REQ-913). It is not changed.
+    `tree` is the statement `sql_text` was written from: the digest is derived from it, and the
+    text is not parsed back (REQ-913). It is not changed.
 
-    Delegates to `provisa.observability.stage_trace.redact_sql` (same `exp.Literal`-blanking
-    transform already used for trace redaction) so two calls differing only in a bind-parameter
-    or literal-embedded value hash identically. Raises `sqlglot.errors.SqlglotError` on unparseable
-    input — the same statement is about to fail to parse a few lines later in the ordinary
-    (uncached) path regardless, so this is not a new failure mode, just an earlier one.
+    Two calls differing only in a bind-parameter or literal-embedded value hash identically; a
+    literal's kind, text or a number, is part of the shape (REQ-1660).
     """
     held = digest_held(sql_text)
     if not held:
-        if tree is not None:
-            from provisa.compiler.prepared import _shape_digest_from_tree
+        from provisa.compiler.prepared import _shape_digest_from_tree
 
-            held.append(_shape_digest_from_tree(tree))
-        else:
-            from provisa.observability.stage_trace import redact_sql
-
-            held.append(hashlib.sha256(redact_sql(sql_text).encode()).hexdigest())
+        held.append(_shape_digest_from_tree(tree))
     return held[0]
 
 
@@ -275,6 +268,8 @@ class RoutingOutcome:
     dialect: str | None
     reason: str
     sources: frozenset[str]
+    # REQ-1660: what a SQLite file declared when the route was decided (RouteDecision.declared).
+    declared: FileDeclared | None = field(default=None, compare=False, repr=False)
 
 
 def routing_cache_key(
@@ -283,7 +278,7 @@ def routing_cache_key(
     schema_boot_id: str,
     schema_version: int,
     replica_generation: int,
-    exec_tree: Any | None = None,
+    exec_tree: Any,
 ) -> str:
     """Build the routing-cache key. Deliberately narrower than `compiled_query_cache_key`: routing
     (`extract_sources`/`decide_route`) depends only on the exec SQL's table/join STRUCTURE, the

@@ -19,12 +19,12 @@ not modified.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import cast
 
 import sqlglot.expressions as exp
 
-from provisa.gql.translator_types import NODE_COLUMN, GraphVarKind
+from provisa.gql.translator_types import NODE_COLUMN, PART_KINDS, GraphVarKind
 from provisa.gql.label_map import GRAPH_ID, CypherLabelMap, NodeMapping
 from provisa.transpiler import distinct_rows
 
@@ -57,7 +57,9 @@ def _build_graph_values(
     graph_vars: dict[str, GraphVarKind],
     label_map: CypherLabelMap,
 ) -> exp.Select | exp.Union:
-    """The graph values of the SELECT list built. Handles exp.Union by recursing into each arm."""
+    """The graph values of the SELECT list built. Handles exp.Union by recursing into each arm.
+    A part of a Cypher UNION is built by its own variables' kinds (PART_KINDS)."""
+    graph_vars = sql_ast.meta.get(PART_KINDS, graph_vars)
     if not graph_vars:
         return sql_ast
 
@@ -123,6 +125,7 @@ def _build_graph_values(
                 GraphVarKind.EDGE,
                 GraphVarKind.PATH,
                 GraphVarKind.PASSTHROUGH,
+                GraphVarKind.ELEMENT,
                 GraphVarKind.MAP,
                 GraphVarKind.JSON_MAP,
                 GraphVarKind.JSON_LIST,
@@ -168,7 +171,11 @@ def _build_graph_values(
                     table=exp.Identifier(this=tbl),
                 )
             elif node_meta is not None:
-                rewritten = _build_row_cast(tbl, node_meta)
+                rewritten = _build_row_cast(
+                    tbl,
+                    node_meta,
+                    with_labels=bool(inner.meta.get("provisa_node_labels")),  # LABELS_OF_STAR
+                )
             else:
                 domain_props = _extract_domain_props_from_union(sql_ast, tbl)
                 rewritten = (
@@ -257,16 +264,34 @@ def _json_columns(
         query = source.this if isinstance(source, exp.Subquery) else None
         if isinstance(source, exp.Table):
             query = _cte_query(source)
-        while isinstance(query, (exp.Union, exp.Subquery)):
-            query = query.this
-        if not isinstance(query, exp.Select) or id(query) in reading:
-            continue
-        below = _json_columns(query, reading | {id(query)})
-        for projection in query.expressions:
-            found = _json_type(projection, below)
-            if found is not None:
-                held[(source.alias_or_name, projection.alias_or_name)] = found
+        for arm in _arms(query):
+            if id(arm) in reading:
+                continue
+            below = _json_columns(arm, reading | {id(arm)})
+            nulls = False
+            for projection in arm.expressions:
+                if isinstance(projection, exp.Star):
+                    # SELECT * FROM (...): a UNION's part with modifiers of its own.
+                    held.update({(source.alias_or_name, name): t for (_, name), t in below.items()})
+                    continue
+                found = _json_type(projection, below)
+                if found is not None:
+                    held[(source.alias_or_name, projection.alias_or_name)] = found
+                nulls = nulls or isinstance(projection.unalias(), exp.Null)
+            if not nulls:
+                break  # the first arm types the union's columns, but for those null in it
     return held
+
+
+def _arms(query: exp.Expr | None) -> Iterator[exp.Select]:
+    """The SELECTs ``query`` puts together, in order."""
+    if isinstance(query, exp.Union):
+        yield from _arms(query.this)
+        yield from _arms(query.expression)
+    elif isinstance(query, exp.Subquery):
+        yield from _arms(query.this)
+    elif isinstance(query, exp.Select):
+        yield query
 
 
 class _DistinctRows:
@@ -379,11 +404,12 @@ def _distinct_below_json(select: exp.Select) -> exp.Select:
     return outer
 
 
-def _build_row_cast(tbl: str, node_meta: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+def _build_row_cast(tbl: str, node_meta: NodeMapping, *, with_labels: bool) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """Build CASE WHEN id IS NULL THEN NULL ELSE JSON_OBJECT(...) END for a graph variable.
 
     The CASE guard ensures OPTIONAL JOINs with no match produce NULL rather than
     a JSON object whose 'id' is null but 'label' is a non-null constant.
+    ``with_labels``: beside a graph session's node's every label.
     """
     nm = node_meta
 
@@ -426,6 +452,12 @@ def _build_row_cast(tbl: str, node_meta: NodeMapping) -> exp.Expression:  # pyri
             expression=exp.JSONObject(return_type=False, encoding=False, expressions=props),
         )
     )
+    if with_labels:
+        from provisa.gql.translator_union import labels_pair
+
+        labels = labels_pair(nm, tbl)
+        if labels:
+            kv.append(exp.JSONKeyValue(this=labels[0], expression=labels[1]))
     json_obj = exp.JSONObject(return_type=False, encoding=False, expressions=kv)
     return exp.Case(
         ifs=[exp.If(this=exp.Is(this=id_col_check, expression=exp.null()), true=exp.null())],
@@ -535,7 +567,7 @@ def _node_of_table(tbl: exp.Table, label_map: CypherLabelMap) -> NodeMapping | N
     reference names (translator_helpers._node_table_expr names all three). Two nodes may share a
     table name under two schemas -- an entity's hub ``entities.customer`` and its term's Class
     ``ontology.customer`` (REQ-2281, REQ-2163) -- and a node is built only from its own columns."""
-    for nm in label_map.nodes.values():
+    for nm in (*label_map.nodes.values(), *(nm for _, nm in label_map.parts.values())):
         if tbl.name not in (nm.sql_table_name, nm.table_name):
             continue
         if tbl.db and tbl.db != nm.schema_name:

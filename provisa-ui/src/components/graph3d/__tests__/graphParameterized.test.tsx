@@ -16,6 +16,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
 import type { GraphData } from "../graphModel";
+import type { ListedTable } from "../../../types/admin";
 
 type Calls = Record<string, ReturnType<typeof vi.fn>>;
 const made = vi.hoisted(() => ({ scenes: [] as Calls[] }));
@@ -49,7 +50,7 @@ vi.mock("../../provisa-graph/ProvisaGraph", () => ({
 }));
 
 import { GraphExplorer } from "../GraphExplorer";
-import { ErdPanel } from "../../erd/ErdPanel";
+import { ErdPanelAt } from "../../../test-utils/ErdPanelAt";
 import { ONTOLOGY_SCOPE, withoutParameterized } from "../graphModel";
 import { glossaryGraph, type TermRow } from "../ontologyData";
 
@@ -125,9 +126,10 @@ describe("REQ-2174: graphs and parameterized tables", () => {
     expect(drawnOf("table")).toEqual(["t:10"]);
     expect(drawnOf("column")).toEqual(["c:10:email"]);
     expect((screen.getByTestId("x-include-parameterized") as HTMLInputElement).checked).toBe(false);
-    expect(screen.getByTestId("x-parameterized-hidden")).toHaveTextContent(
-      "Parameterized tables hidden: 1",
+    expect(screen.getByTestId("x-include-parameterized")).toHaveAccessibleName(
+      "Include parameterized tables (1)",
     );
+    expect(screen.queryByText(/hidden/)).toBeNull();
   });
 
   it("draws them when the box is checked, and keeps the choice in the browser", async () => {
@@ -136,7 +138,9 @@ describe("REQ-2174: graphs and parameterized tables", () => {
     fireEvent.click(screen.getByTestId("x-include-parameterized"));
     await waitFor(() => expect(drawnOf("table")).toEqual(["t:10", "t:11"]));
     expect(drawnOf("column")).toEqual(["c:10:email", "c:11:temp"]);
-    expect(screen.queryByTestId("x-parameterized-hidden")).toBeNull();
+    expect(screen.getByTestId("x-include-parameterized")).toHaveAccessibleName(
+      "Include parameterized tables",
+    );
     unmount();
 
     made.scenes.length = 0;
@@ -175,13 +179,21 @@ describe("REQ-2174: graphs and parameterized tables", () => {
   // Maintainer 2026-12-21: the choice is kept per graph surface: the ERD's is not the ontology
   // graph's, either way round.
   it("is the surface's own: the ERD and the ontology graph each keep their own", async () => {
+    const lookup = {
+      id: 11,
+      tableName: "t11",
+      domainId: "sales",
+      sourceId: "src",
+      columns: [{ columnName: "_nf_city", nativeFilterType: "query_param" }],
+    } as unknown as ListedTable;
     const erd = () =>
       render(
-        <ErdPanel
-          tables={[]}
+        <ErdPanelAt
+          tables={[lookup]}
           relationships={[]}
           domains={[]}
           checkedDomains={null}
+          opens={{ table: () => true, relationships: true, entities: true }}
           onTableClick={() => undefined}
         />,
       );

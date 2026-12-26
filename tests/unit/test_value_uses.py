@@ -136,10 +136,13 @@ def test_a_kept_plan_holds_no_constant_of_another_value(env, column, op, many, f
         assert kept == _outcome(lambda: env.fresh(query, {"v": value})), value
 
 
-def _bound(ctx: Any, query: str, variables: dict[str, Any]) -> tuple[list[Any], _Binding]:
+def _bound(
+    ctx: Any, query: str, variables: dict[str, Any], *, as_sent: bool = False
+) -> tuple[list[Any], _Binding]:
+    """What the adapter binds of a read on PostgreSQL, or, ``as_sent``, on a SQLite file."""
     compiled = compile_query(parse(query), ctx, variables)
     request = SimpleNamespace(query=query, variables=variables)
-    return compiled, _Binding.of(request, ctx, compiled)
+    return compiled, _Binding.of(request, ctx, compiled, as_sent=as_sent)
 
 
 def test_a_default_read_and_bound_is_not_another_texts(env):
@@ -156,8 +159,10 @@ def test_a_default_read_and_bound_is_not_another_texts(env):
     ("column", "op", "many"), _EVERY, ids=lambda v: v if isinstance(v, str) else ""
 )
 def test_the_adapter_binds_no_variable_the_compiler_read(env, column, op, many, form):
-    _, binding = _bound(env.state.contexts[_ROLE], _twice(column, op, many)[form], {"v": "foo"})
-    assert binding.names == []
+    query = _twice(column, op, many)[form]
+    for as_sent in (False, True):
+        _, binding = _bound(env.state.contexts[_ROLE], query, {"v": "foo"}, as_sent=as_sent)
+        assert binding.names == [], as_sent
 
 
 def test_the_adapter_binds_the_variables_beside_one_the_compiler_read(env):
@@ -388,6 +393,18 @@ def test_a_date_written_in_the_text_is_bound(env, value):
     query = '{ orders(where: {created_at: {gt: "%s"}, region: {neq: "%s"}}) { id } }'
     _, binding = _bound(env.state.contexts[_ROLE], query % (value, value), {})
     assert binding.names == ["0", "1"]
+
+
+@pytest.mark.parametrize("value", _DATES)
+def test_a_file_read_binds_no_timestamp_the_compiler_respells(env, value):
+    """REQ-2444: SQLite compares a timestamp as text, so a read of its file binds only a value the
+    statement holds as it was sent. The compiler respells a timestamp compared with a timestamp
+    column, and leaves text compared with a text column alone."""
+    ctx = env.state.contexts[_ROLE]
+    on_a_timestamp, on_text, nested = _COMPARED_WITH_A_COLUMN
+    for query, names in ((on_a_timestamp, []), (on_text, ["v"]), (nested, [])):
+        _, binding = _bound(ctx, query, {"v": value}, as_sent=True)
+        assert binding.names == names, query
 
 
 def test_a_timestamp_is_bound_as_every_engine_reads_it(env):

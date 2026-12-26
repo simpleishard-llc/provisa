@@ -112,6 +112,7 @@
     "shortContainerRegistries": "コンテナ",
     "shortObservability": "テレメトリ",
     "shortPlatformObservability": "基盤テレメトリ",
-    "shortRequests": "依頼"
+    "shortRequests": "依頼",
+    "itemAgents": "エージェント"
   }
 }

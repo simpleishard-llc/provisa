@@ -1,0 +1,99 @@
+# Release: package (REQ-1989)
+#
+# Commits a release's notes to its branch and starts the whole release build on that commit as a dry
+# run, publishing nothing. The notes are in the build (the UI bundles them), so they come first: the
+# commit whose build passed is then the commit "Release: cut" (release-cut.yml) tags, and the cut
+# publishes this build's packages without building them again. Run by hand on release/<version> with
+# the version, and again after any later commit on the branch. In order:
+#
+#   1. The run is on release/<version> for the version it names: any other ref is refused.
+#   2. scripts/release_cut_check.py: the version is a release tag, its tag does not exist, no
+#      hand-written docs/releases/<version>.md would be overwritten, and the previous release's
+#      tag, by semantic version, is found and is in this branch's history. A branch started while
+#      the release before it was publishing merges that tag first: the check says so.
+#   3. scripts/gen_release_notes.py from the previous tag to HEAD. Its exit 2 stops here: nothing is
+#      committed. A release before the first one shown writes no page, and this stops too: a
+#      release's body is its page. A hand-written page under docs/releases that the generator changed
+#      or removed stops it as well (--written).
+#   4. The notes -- the UI's releaseNotes.json, docs/releases/<version>.md, mkdocs.yml and
+#      CHANGELOG.md -- are committed and pushed to the release branch. Nothing else may have changed.
+#   5. build-dmg.yml is started on the branch with publish=false.
+#
+# A leg that failed for a reason needing no commit is built again alone on the same commit
+# (build-dmg.yml, legs): packaging again would build every leg of a new commit.
+name: "Release: package"
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The release tag to package (v0.1.0-alpha.480).
+        type: string
+        required: true
+
+# Never beside a cut, which tags the branch's last commit, and never cancelled half-way.
+concurrency:
+  group: release-cut
+  cancel-in-progress: false
+
+permissions:
+  contents: write # the notes commit on the release branch
+  actions: write # starting the dry run on it
+
+jobs:
+  package:
+    name: Commit the notes and start the dry run on them
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      # The run's own commit. Should the branch move before the notes are pushed, the push is refused.
+      - uses: actions/checkout@v4
+        with:
+          # The generator reads the log of the range and requirements.yaml at both ends of it.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+
+      # A failing step, not a job-level `if`: a skipped job would refuse nothing and report nothing.
+      - name: Refuse unless this is the release's own branch
+        run: uv run python scripts/release_cut_check.py --ref "$GITHUB_REF" --version "$VERSION"
+
+      - name: Check the release can be cut
+        id: check
+        run: uv run python scripts/release_cut_check.py --version "$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Generate the release notes
+        env:
+          PREVIOUS: ${{ steps.check.outputs.previous }}
+        run: |
+          set -euo pipefail
+          uv run python scripts/gen_release_notes.py --from "$PREVIOUS" --to HEAD --version "$VERSION"
+          if [ ! -f "docs/releases/$VERSION.md" ]; then
+            echo "::error::no notes were written for $VERSION (a release before the first one shown); it has no release body"
+            exit 1
+          fi
+          uv run python scripts/release_cut_check.py --version "$VERSION" --written
+
+      - name: Commit the notes to the release branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A provisa-ui/src/generated/releaseNotes.json docs/releases mkdocs.yml CHANGELOG.md
+          if [ -n "$(git status --porcelain --untracked-files=no -- . ':!provisa-ui/src/generated/releaseNotes.json' ':!docs/releases' ':!mkdocs.yml' ':!CHANGELOG.md')" ]; then
+            echo "::error::the notes generator changed files other than the notes:"
+            git status --porcelain
+            exit 1
+          fi
+          # --allow-empty: a later commit may change no note, and the cut takes only a branch that
+          # ends in this commit.
+          git commit --allow-empty -m "chore(release): $VERSION notes"
+          git push origin "HEAD:refs/heads/release/$VERSION"
+
+      # A push by this workflow's token starts nothing.
+      - name: Start the dry run on the notes commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run build-dmg.yml --ref "release/$VERSION" -f version="$VERSION" -f publish=false

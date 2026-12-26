@@ -23,6 +23,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import fnmatch
@@ -875,6 +876,9 @@ def _warehouse_ui_args(tmp_path: Path, ui_specs: str) -> list[str]:
     npx.chmod(0o755)
     # A glob in a spec name stays the name: the job splits on spaces only.
     (tmp_path / "x.spec.ts").write_text("")
+    scripts = tmp_path.parent / "scripts"
+    if not scripts.exists():
+        scripts.symlink_to(REPO / "scripts")
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "PROVISA_UI_SPECS": ui_specs}
     done = subprocess.run(  # noqa: S603 — the job's own command
         ["bash", "-eo", "pipefail", "-c", job["with"]["run"]],  # noqa: S607
@@ -1077,6 +1081,9 @@ _RELEASE_LEG_INPUTS = "leg-inputs"
 #: the draft and attaches those runs' assets before anything that cannot be taken back runs (518,
 #: run 50188087405: PyPI and the images went out, then "release not found").
 _RELEASE_ATTACH = "attach-from-run"
+#: What the packages leg does only on a release, for a dry run's packages: the reports and source
+#: distributions on the draft and the JDBC driver's attestation (test_release_integrity.py).
+_RELEASE_RECORDS = "attach-records"
 #: Every orchestrator job that is not a leg.
 _RELEASE_OWN = (
     *_RELEASE_PYPI,
@@ -1086,6 +1093,7 @@ _RELEASE_OWN = (
     _RELEASE_SOURCE,
     _RELEASE_LEG_INPUTS,
     _RELEASE_ATTACH,
+    _RELEASE_RECORDS,
 )
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
@@ -1331,6 +1339,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     jobs.pop(_RELEASE_SOURCE)
     jobs.pop(_RELEASE_LEG_INPUTS)
     jobs.pop(_RELEASE_ATTACH)
+    jobs.pop(_RELEASE_RECORDS)
     assert full_set["if"] == (
         _RELEASE_PUBLISH.removesuffix(" }}")
         + f" && needs.{_RELEASE_VERSION_CHECK}.outputs.partial != 'true' }}}}"
@@ -1408,7 +1417,11 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
             "actions": "read",
         }, job
     assert set(jobs["publish"]["needs"]) == (
-        builds | gates | set(pypi) | set(_RELEASE_IMAGE_PUSHES) | {_RELEASE_SOURCE, _RELEASE_ATTACH}
+        builds
+        | gates
+        | set(pypi)
+        | set(_RELEASE_IMAGE_PUSHES)
+        | {_RELEASE_SOURCE, _RELEASE_ATTACH, _RELEASE_RECORDS}
     )
     # The undraft and the leg's image pushes: never on a release whose full set is not green.
     assert jobs["publish"]["if"] == (
@@ -1455,6 +1468,8 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
         "python_runtime": "${{ steps.source.outputs.python_runtime }}",
         # The legs whose assets the attach job puts on the draft (REQ-1989, amended 2026-12-17).
         **{leg: f"${{{{ steps.source.outputs.{leg} }}}}" for leg in _RELEASE_ATTACHED_LEGS},
+        # Whether those packages come from a dry run, which attached and signed nothing.
+        "packages_dry_run": "${{ steps.source.outputs.packages_dry_run }}",
     }
     assert "packaging/spacy-model/repack.py" in runs
     assert "stage_local_registries.py record" in runs
@@ -1723,6 +1738,21 @@ def _transitive_needs(jobs: dict, job: str) -> set[str]:
     return seen
 
 
+def _pushes_release_image(step: dict, image: str) -> bool:
+    """Whether a step pushes ``image`` under the release's version: a build-push-action step, or a
+    `docker push` of an image an earlier step of its job tagged."""
+    ref = f"ghcr.io/simpleishard-llc/{image}"
+    if "uses" in step:
+        return (
+            step["uses"].startswith("docker/build-push-action@")
+            and step["with"]["tags"] == f"{ref}:${{{{ inputs.version }}}}"
+        )
+    return (
+        step["run"].strip() == f'docker push "{ref}:$TAG"'
+        and step["env"]["TAG"] == "${{ inputs.version }}"
+    )
+
+
 def test_no_path_publishes_a_release_without_its_engine_and_zaychik_images():
     """Every step of any workflow that undrafts a release or marks it latest runs only after a job
     of its own workflow has pushed (or found already pushed) the engine and zaychik images of that
@@ -1742,10 +1772,7 @@ def test_no_path_publishes_a_release_without_its_engine_and_zaychik_images():
                         need
                         for need in before
                         if any(
-                            "build-push-action" in str(s.get("uses", ""))
-                            and str(s.get("with", {}).get("tags", ""))
-                            == f"ghcr.io/simpleishard-llc/{image}:${{{{ inputs.version }}}}"
-                            for s in jobs[need].get("steps") or []
+                            _pushes_release_image(s, image) for s in jobs[need].get("steps") or []
                         )
                     ]
                     assert pushers, f"{path.name}:{name} publishes without the {image} image"
@@ -2137,7 +2164,13 @@ def test_every_job_that_leaves_a_release_run_needs_the_full_set_gate():
             for s in steps_of(body)
         )
     } | {"publish"}
-    assert leaving >= {*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES, _RELEASE_ATTACH, "publish"}
+    assert leaving >= {
+        *_RELEASE_PYPI,
+        *_RELEASE_IMAGE_PUSHES,
+        _RELEASE_ATTACH,
+        _RELEASE_RECORDS,
+        "publish",
+    }
     for job in sorted(leaving):
         assert _RELEASE_FULL_SET in jobs[job]["needs"], job
         assert f"needs.{_RELEASE_FULL_SET}.result == 'success'" in jobs[job]["if"], job
@@ -2229,7 +2262,13 @@ def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
                 text = f"{step.get('uses') or ''}\n{step.get('run') or ''}"
                 if _LEAVES_THE_RUN.search(text):
                     seen += 1
-                    assert job_gated or step.get("if") == "inputs.publish", where
+                    # An image push may also wait for the published-tag check, as below.
+                    condition = str(step.get("if"))
+                    assert (
+                        job_gated
+                        or condition == "inputs.publish"
+                        or condition.startswith("inputs.publish && ")
+                    ), where
                 push = (step.get("with") or {}).get("push")
                 if push is not None:
                     seen += 1
@@ -2250,6 +2289,9 @@ def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
             assert body["if"] == (
                 _RELEASE_PUBLISH_JOB + _RELEASE_GATE_GREEN + _RELEASE_IMAGE_PUSH_END
             ), job
+        if job == _RELEASE_RECORDS:
+            assert body["if"].startswith(_RELEASE_PUBLISH_JOB + _RELEASE_GATE_GREEN), job
+        if job in _RELEASE_IMAGE_PUSHES:
             seen += sum(bool(_LEAVES_THE_RUN.search(str(s.get("run", "")))) for s in body["steps"])
     assert seen >= 16, f"only {seen} publishing steps found: the pattern no longer matches them"
 
@@ -2846,6 +2888,107 @@ def test_a_ui_lane_can_be_run_for_named_specs_only(workflow):
         assert run.endswith("$PROVISA_E2E_SPECS ${PROVISA_E2E_SPECS:+--pass-with-no-tests}"), job
 
 
+_CORE_SELECTION = ["--project=core", "--project=core-provisioning"]
+# Each job that hands Playwright a dispatch's named specs: its workflow, the variable they come
+# in, and the selection a line target is looked for in -- every project of the lane, no shard.
+_TARGETED_UI_JOBS = [
+    ("ui-e2e-core.yml", "playwright", "PROVISA_E2E_SPECS", _CORE_SELECTION),
+    ("ui-e2e-core.yml", "provisioning", "PROVISA_E2E_SPECS", _CORE_SELECTION),
+    ("ui-e2e-trino.yml", "playwright", "PROVISA_E2E_SPECS", ["--project=trino"]),
+    (
+        "ui-e2e-swap-amd64.yml",
+        "playwright",
+        "PROVISA_E2E_SPECS",
+        ["--project=swap", "-g", "exasol|saphana"],
+    ),
+    (
+        "integration-suite-lanes.yml",
+        "warehouse-ui",
+        "PROVISA_UI_SPECS",
+        ["--project=warehouse"],
+    ),
+]
+
+
+def _targeted_ui_run(
+    tmp_path: Path, workflow: str, job: str, variable: str, targets: str
+) -> tuple[subprocess.CompletedProcess, list[list[str]], list[list[str]]]:
+    """Runs a UI job's own command with `npx` standing in for Playwright, whose `--list` finds a
+    test at every line but 266. Returns the outcome, the listings and the test runs."""
+    body = yaml.safe_load((REPO / ".github" / "workflows" / workflow).read_text())
+    ui = tmp_path / "provisa-ui"
+    (ui / "e2e").mkdir(parents=True)
+    for name in ("a", "b"):
+        (ui / "e2e" / f"{name}.spec.ts").write_text("")
+    (tmp_path / "scripts").symlink_to(REPO / "scripts")
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "python").symlink_to(sys.executable)
+    calls = tmp_path / "calls"
+    calls.write_text("")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    npx = bin_dir / "npx"
+    npx.write_text(
+        "#!/usr/bin/env bash\n"
+        f"(IFS=$'\\t'; echo \"$*\") >> '{calls}'\n"
+        '[[ " $* " != *" --list "* || "${!#}" != *:266 ]]\n'
+    )
+    npx.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        variable: targets,
+        "PROVISA_E2E_SHARD": "1/2",
+        "PROVISA_PYSPY": "",
+    }
+    done = subprocess.run(  # noqa: S603 — the job's own command
+        ["bash", "-eo", "pipefail", "-c", body["jobs"][job]["with"]["run"]],  # noqa: S607
+        cwd=ui,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    made = [line.split("\t") for line in calls.read_text().splitlines()]
+    listed = [c for c in made if "--list" in c]
+    return done, listed, [c for c in made if "--list" not in c]
+
+
+@pytest.mark.parametrize(("workflow", "job", "variable", "selection"), _TARGETED_UI_JOBS)
+def test_a_line_target_no_test_starts_at_fails_the_ui_lane(
+    tmp_path, workflow, job, variable, selection
+):
+    """A file:line target whose test moved ran nothing and passed (run 50815826758:
+    e2e/demo-tour-walk.spec.ts:266, the test at :285). It fails the job, by name, before
+    Playwright runs, also beside targets that match."""
+    for case, targets in enumerate(
+        ("e2e/a.spec.ts:266", "e2e/a.spec.ts:285 e2e/b.spec.ts:266 e2e/b.spec.ts")
+    ):
+        done, _, ran = _targeted_ui_run(tmp_path / str(case), workflow, job, variable, targets)
+        assert done.returncode != 0, targets
+        assert ran == [], targets
+        stale = next(t for t in targets.split() if t.endswith(":266"))
+        assert f"::error::{stale} selects no test in this lane" in done.stdout
+
+
+@pytest.mark.parametrize(("workflow", "job", "variable", "selection"), _TARGETED_UI_JOBS)
+def test_only_line_targets_are_looked_for_and_in_the_whole_lane(
+    tmp_path, workflow, job, variable, selection
+):
+    """Each line target is listed on its own, in every project of the lane and in no shard: a job
+    or a shard that holds none of the named tests still passes. A whole file is never listed, so
+    one with no test in a shard stays allowed; so does a run that names nothing."""
+    named = "e2e/a.spec.ts:285 e2e/b.spec.ts"
+    done, listed, ran = _targeted_ui_run(tmp_path / "line", workflow, job, variable, named)
+    assert done.returncode == 0, done.stderr
+    assert listed == [
+        ["playwright", "test", "--list", "--reporter=list", *selection, "e2e/a.spec.ts:285"]
+    ]
+    assert len(ran) == 1 and [a for a in ran[0] if ".spec.ts" in a] == named.split()
+    for case, targets in (("file", "e2e/a.spec.ts e2e/b.spec.ts"), ("whole", "")):
+        done, listed, ran = _targeted_ui_run(tmp_path / case, workflow, job, variable, targets)
+        assert (done.returncode, listed, len(ran)) == (0, [], 1), done.stderr
+
+
 def _refusal_step():
     job = yaml.safe_load((REPO / ".github/workflows/focused-tests.yml").read_text())["jobs"][
         "python"
@@ -3375,7 +3518,11 @@ def test_every_plugin_restore_waits_for_a_job_that_primed_the_cache():
             if path.name == "pgwire-bundle-cache.yml":
                 assert set(phases) <= {"keep"}, f"{path.name}:{job}: {phases}"
                 continue
-            assert set(phases) <= {"prime", "restore"}, f"{path.name}:{job}: {phases}"
+            # A matrix job that uses the jars itself keeps them: its legs' primes would replace
+            # one another's artifact.
+            matrix = "matrix" in (body.get("strategy") or {})
+            allowed = {"keep", "restore"} if matrix else {"prime", "restore"}
+            assert set(phases) <= allowed, f"{path.name}:{job}: {phases}"
             if "restore" in phases and "prime" not in phases:
                 restoring.append(f"{path.name}:{job}")
                 assert _needed(jobs, job) & primers, (
@@ -3747,8 +3894,8 @@ def _zaychik_phases(body: dict) -> list[str]:
 
 def test_every_zaychik_restore_waits_for_the_one_job_that_primed_the_image():
     """Runs 45030691606, 45030697705, 45030636599: lanes failed at "Restore the zaychik image" on
-    a cache miss. A restore takes a missed entry from the run's artifact, which exists only once a
-    job of the same run primed it, so every restoring job waits for that job. One job per run
+    a cache miss. A restore loads the run's artifact, which exists only once a job of the same run
+    primed it, so every restoring job waits for that job. One job per run
     primes it: the artifact's name is the run's, and a second upload under it is a 409."""
     restoring = []
     for path in WORKFLOWS:
@@ -3770,117 +3917,195 @@ def test_every_zaychik_restore_waits_for_the_one_job_that_primed_the_image():
     assert restoring, "no job restores the zaychik image"
 
 
-def test_the_zaychik_image_is_primed_in_the_default_branch_cache_scope():
-    """Run 45044138083: a branch's priming job missed (the only entry was a sibling branch's,
-    which a branch cannot read) and built zaychik/ by Maven, which Maven Central refused with a
-    429. A workflow on main holds the entry: built whenever zaychik/ or the action changes, and
-    restored every hour, so GitHub evicts it last. Restored once a day it was evicted between two
-    runs, and run 48974297889 died on the same 429."""
+def test_mains_zaychik_image_is_in_the_registry_before_a_branch_or_a_release_asks():
+    """Run 45044138083: a branch's priming job found no image it could read and built zaychik/ by
+    Maven, which Maven Central refused with a 429; run 51543637352 (release 521's tag) did the
+    same. A workflow on main has the image in the registry whenever zaychik/ or the action changes,
+    for both platforms a release ships. A registry tag is not evicted: nothing refreshes it."""
     doc = yaml.safe_load((REPO / ".github" / "workflows" / "zaychik-image.yml").read_text())
     on = doc[True]
     assert on["push"]["branches"] == ["main"]
     assert {"zaychik/**", ".github/actions/zaychik-image/**"} <= set(on["push"]["paths"])
-    [schedule] = on["schedule"]
-    assert re.fullmatch(r"\d+ \* \* \* \*", schedule["cron"])
-    assert "workflow_dispatch" in on
+    assert "workflow_dispatch" in on and "schedule" not in on
     (job,) = doc["jobs"].values()
-    # For the cache alone: the run's artifact is only a priming job's.
+    # For the registry alone: the run's artifact is only a priming job's.
     assert _zaychik_phases(job) == ["keep"]
-    # The key covers the build's whole context, so main's entry is the one a branch computes.
-    action = (REPO / ".github" / "actions" / "zaychik-image" / "action.yml").read_text()
-    assert "zaychik-image-${{ hashFiles('zaychik/**') }}" in action
+    assert job["runs-on"] == "${{ matrix.runner }}"
+    release = yaml.safe_load((REPO / ".github" / "workflows" / "release-prebuilt.yml").read_text())
+    shipped = {b["runs-on"] for b in release["jobs"].values() if _zaychik_phases(b)}
+    assert set(job["strategy"]["matrix"]["runner"]) == shipped
+    assert shipped == {"ubuntu-latest", "ubuntu-24.04-arm"}
 
 
-@pytest.mark.parametrize(
-    "ref, mains, saved",
-    [
-        ("refs/heads/main", None, "true"),
-        # Run 50922134576: main's kept entries were evicted, and a release that saved no copy of
-        # its own asked Maven Central again on every lane run (HTTP 429).
-        ("refs/heads/release/v0.1.0-alpha.999", None, "true"),
-        ("refs/heads/fix/x", "FROM a\n", "false"),
-        ("refs/heads/fix/x", "FROM b\n", "true"),
-    ],
-    ids=["main", "release", "branch-with-mains-zaychik", "branch-with-its-own-zaychik"],
-)
-def test_a_branch_saves_the_zaychik_image_only_when_its_source_differs_from_mains(
-    tmp_path, ref, mains, saved
-):
-    """Run 48974297889: a new branch missed the cache and Maven Central refused
-    maven-dependency-plugin with HTTP 429, before any test. main held no entry: five fix branches
-    each held a copy of the same image (150 MB) in the 10 GB store."""
+def test_the_jobs_that_get_the_zaychik_image_push_an_absent_one():
+    """The first run to need a content the registry has none of pushes it, so no later one builds
+    it. Three workflows are given no token that pushes, and build an absent image without pushing,
+    as a fork does: ci-leaf-check.yml reads no secret by design (its header), the secrets the
+    integration lanes are passed are a fixed set, and only a warehouse leg of
+    conformance-functions.yml reads a secret (test_conformance_function_support.py)."""
+    tokenless = {"ci-leaf-check.yml", "conformance-functions.yml", "integration-suite-lanes.yml"}
+    seen = set()
+    for path in WORKFLOWS:
+        for job, body in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            for step in body.get("steps") or []:
+                given = step.get("with") or {}
+                if step.get("uses") != _ZAYCHIK_ACTION or given["phase"] == "restore":
+                    continue
+                seen.add(path.name)
+                want = None if path.name in tokenless else "${{ secrets.GHCR }}"
+                assert given.get("push-token") == want, f"{path.name}:{job}"
+                # A dry run fills the registry for the release it rehearses.
+                assert "publish" not in str(step.get("if", "")), f"{path.name}:{job}"
+    assert tokenless | {"release-prebuilt.yml", "release-publish.yml", "zaychik-image.yml"} <= seen
+    legs = yaml.safe_load(_RELEASE.read_text())["jobs"]
+    assert legs["prebuilt"]["secrets"]["GHCR"] == "${{ secrets.GHCR }}"
 
-    def git(repo: Path, *args: str) -> str:
+
+_ZAYCHIK_REPOSITORY = "ghcr.io/simpleishard-llc/provisa-zaychik"
+
+
+def _zaychik_checkout(root: Path, dockerfile: str) -> str:
+    """A repository holding a zaychik/, the action's script and the check it runs; answers the git
+    tree of its zaychik/."""
+
+    def git(*args: str) -> str:
         ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
         return subprocess.run(
-            ["git", "-C", str(repo), *ident, *args], check=True, capture_output=True, text=True
+            ["git", "-C", str(root), *ident, *args], check=True, capture_output=True, text=True
         ).stdout.strip()
 
-    def checkout(name: str, dockerfile: str) -> Path:
-        repo = tmp_path / name
-        (repo / "zaychik").mkdir(parents=True)
-        (repo / "zaychik/Dockerfile").write_text(dockerfile)
-        git(repo, "init", "-q")
-        git(repo, "add", ".")
-        git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-qm", "x")
-        return repo
+    for name in (".github/actions/zaychik-image/image.sh", "scripts/ci/published_image.sh"):
+        (root / name).parent.mkdir(parents=True)
+        (root / name).write_bytes((REPO / name).read_bytes())
+        (root / name).chmod(0o755)
+    (root / "zaychik").mkdir()
+    (root / "zaychik/Dockerfile").write_text(dockerfile)
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "x")
+    return git("rev-parse", "HEAD:zaychik")
 
-    # `gh` answers the one call the step makes with main's tree, through the step's own jq filter;
-    # on main it refuses every call: main asks nobody.
-    gh = tmp_path / "bin/gh"
-    gh.parent.mkdir()
-    if mains is None:
-        gh.write_text("#!/usr/bin/env bash\nexit 1\n")
-    else:
-        sha = git(checkout("mains", mains), "rev-parse", "HEAD:zaychik")
-        tree = tmp_path / "tree.json"
-        tree.write_text(
-            json.dumps({"tree": [{"path": "a", "sha": "0"}, {"path": "zaychik", "sha": sha}]})
-        )
-        gh.write_text(
-            "#!/usr/bin/env bash\n"
-            f'[ "$1 $2 $3" = "api repos/o/r/git/trees/main --jq" ] && jq -r "$4" \'{tree}\'\n'
-        )
-    gh.chmod(0o755)
 
-    action = yaml.safe_load((REPO / ".github/actions/zaychik-image/action.yml").read_text())
-    [own] = [s for s in action["runs"]["steps"] if s.get("id") == "own"]
-    output = tmp_path / "output"
-    subprocess.run(
-        ["bash", "-c", own["run"]],
-        cwd=checkout("branch", "FROM a\n"),
-        env={
-            "PATH": f"{gh.parent}:{os.environ['PATH']}",
-            "GITHUB_REF": ref,
-            "GITHUB_REPOSITORY": "o/r",
-            "GITHUB_OUTPUT": str(output),
-        },
-        check=True,
+def _run_zaychik_image(root: Path, *, inspect: str, arch: str = "amd64", token: str = "t0k"):
+    """The action's script with a `docker` that records its calls; ``inspect`` is what the registry
+    answers when asked for the tag. Returns the finished process and docker's calls."""
+    calls = root / "calls"
+    docker = root / "bin/docker"
+    docker.parent.mkdir()
+    docker.write_text(
+        "#!/usr/bin/env bash\n"
+        f'echo "$*" >> "{calls}"\n'
+        'case "$1" in\n'
+        f"version) echo {arch} ;;\n"
+        f"buildx) {inspect} ;;\n"
+        f'login) cat > "{root}/token" ;;\n'
+        "esac\n"
     )
-    assert output.read_text() == f"save={saved}\n"
+    docker.chmod(0o755)
+    done = subprocess.run(
+        [str(root / ".github/actions/zaychik-image/image.sh"), "zaychik:latest"],
+        cwd=root,
+        env={
+            "PATH": f"{docker.parent}:{os.environ['PATH']}",
+            "PUSH_TOKEN": token,
+            "GITHUB_ACTOR": "someone",
+        },
+        capture_output=True,
+        text=True,
+    )
+    asked = [c for c in calls.read_text().splitlines() if not c.startswith(("version", "buildx"))]
+    return done, asked
 
 
-def test_a_zaychik_cache_miss_is_answered_by_the_runs_artifact():
-    """The cache entry the priming job saved can be gone by a lane's restore (evicted, or never
-    readable from the lane's scope). The priming job uploads the image as the run's artifact on a
-    hit and on a miss; a restore that missed downloads it, and fails by name only when neither
-    exists."""
+_PRESENT = "echo '\"sha256:abc\"'"
+_ABSENT = 'echo "ERROR: $4: not found" >&2; exit 1'
+
+
+@pytest.mark.parametrize("arch", ["amd64", "arm64"])
+def test_the_zaychik_image_is_built_only_when_its_content_has_no_tag(tmp_path, arch):
+    """Run 51543637352: release 521's tag built an unchanged zaychik/ from a cold cache and Maven
+    Central answered 429. A content the registry holds is pulled, never built."""
+    tree = _zaychik_checkout(tmp_path, "FROM a\n")
+    ref = f"{_ZAYCHIK_REPOSITORY}:src-{tree}-{arch}"
+    done, asked = _run_zaychik_image(tmp_path, inspect=_PRESENT, arch=arch)
+    assert done.returncode == 0, done.stderr
+    assert asked == [f"pull --platform linux/{arch} {ref}", f"tag {ref} zaychik:latest"]
+
+
+def test_an_absent_zaychik_image_is_built_and_pushed_under_its_contents_tag(tmp_path):
+    tree = _zaychik_checkout(tmp_path, "FROM a\n")
+    ref = f"{_ZAYCHIK_REPOSITORY}:src-{tree}-amd64"
+    done, asked = _run_zaychik_image(tmp_path, inspect=_ABSENT)
+    assert done.returncode == 0, done.stderr
+    build, *rest = asked
+    assert build.startswith("build --platform linux/amd64 ") and f" -t {ref} " in build
+    assert build.endswith("/zaychik")
+    assert rest == [
+        "login ghcr.io -u someone --password-stdin",
+        f"push {ref}",
+        f"tag {ref} zaychik:latest",
+    ]
+    assert (tmp_path / "token").read_text() == "t0k"
+    assert "t0k" not in done.stdout + done.stderr
+
+
+def test_a_run_with_no_push_rights_builds_the_zaychik_image_and_does_not_push(tmp_path):
+    tree = _zaychik_checkout(tmp_path, "FROM a\n")
+    done, asked = _run_zaychik_image(tmp_path, inspect=_ABSENT, token="")
+    assert done.returncode == 0, done.stderr
+    assert [c.split()[0] for c in asked] == ["build", "tag"]
+    assert asked[-1] == f"tag {_ZAYCHIK_REPOSITORY}:src-{tree}-amd64 zaychik:latest"
+
+
+def test_a_registry_that_does_not_answer_builds_no_zaychik_image(tmp_path):
+    """An unreachable registry is not an absent tag: a build then would ask Maven Central for an
+    image the registry may hold."""
+    _zaychik_checkout(tmp_path, "FROM a\n")
+    done, asked = _run_zaychik_image(tmp_path, inspect='echo "503 unavailable" >&2; exit 1')
+    assert done.returncode != 0
+    assert "did not say whether the tag exists" in done.stderr
+    assert asked == []
+
+
+def test_a_platform_no_release_ships_gets_no_zaychik_image(tmp_path):
+    _zaychik_checkout(tmp_path, "FROM a\n")
+    done, asked = _run_zaychik_image(tmp_path, inspect=_ABSENT, arch="riscv64")
+    assert done.returncode != 0 and "riscv64" in done.stderr
+    assert asked == []
+
+
+def test_a_branch_asks_for_mains_zaychik_image_unless_its_source_differs(tmp_path):
+    """Run 48974297889: a new branch with main's zaychik/ built it again and Maven Central refused
+    it. The tag is made of the content alone, so a branch with main's zaychik/ asks for main's
+    image and one with its own asks for another."""
+    trees = {}
+    for name, dockerfile in (("main", "FROM a\n"), ("same", "FROM a\n"), ("own", "FROM b\n")):
+        (tmp_path / name).mkdir()
+        _zaychik_checkout(tmp_path / name, dockerfile)
+        done, asked = _run_zaychik_image(tmp_path / name, inspect=_PRESENT)
+        assert done.returncode == 0, done.stderr
+        trees[name] = asked[0]
+    assert trees["same"] == trees["main"] != trees["own"]
+
+
+def test_a_zaychik_restore_is_answered_by_the_runs_artifact():
+    """The priming job uploads the image as the run's artifact whether it was pulled or built; a
+    restore downloads it, and fails by name when the run has none. A run that could not push (a
+    fork) hands its lanes the image the same way."""
     steps = yaml.safe_load(
         (REPO / ".github" / "actions" / "zaychik-image" / "action.yml").read_text()
     )["runs"]["steps"]
-    for s in steps:
-        if str(s.get("uses", "")).startswith("actions/cache/restore"):
-            assert s["with"]["fail-on-cache-miss"] is False, s["name"]
     names = [s.get("name") for s in steps]
     down = steps[names.index("Download the run's zaychik image")]
     up = steps[names.index("Upload the run's zaychik image")]
     assert down["uses"].startswith("actions/download-artifact")
     assert up["uses"].startswith("actions/upload-artifact")
     assert down["with"]["name"] == up["with"]["name"]
-    assert "restore" in down["if"] and "cache-hit != 'true'" in down["if"]
+    assert down["if"] == "inputs.phase == 'restore'"
     assert up["if"] == "inputs.phase == 'prime'"
     assert up["with"]["if-no-files-found"] == "error"
-    assert names.index("Build the zaychik image") < names.index("Upload the run's zaychik image")
+    got = names.index("Pull the zaychik image, or build and push it when absent")
+    assert got < names.index("Upload the run's zaychik image")
     assert names.index("Download the run's zaychik image") < names.index("Load the zaychik image")
 
 
@@ -4863,6 +5088,11 @@ def test_a_cache_prune_workflow_runs_on_branch_delete_and_a_schedule_with_action
     assert "-X DELETE" in run
     sweep = jobs["sweep"]
     assert "github.event_name == 'schedule'" in sweep["if"]
+    # One run waits in the concurrency group at a time, so a deletion's run cancels a waiting
+    # sweep: it does the sweep's work itself, after its own branch's.
+    assert "github.event_name == 'delete'" in sweep["if"]
+    assert "!cancelled()" in sweep["if"]
+    assert sweep["needs"] == "deleted-branch"
     run = "\n".join(s.get("run", "") for s in sweep["steps"])
     assert "repos/$REPO/branches" in run
     assert "images-*" in run
@@ -4875,57 +5105,179 @@ def _prune_script(job: str) -> str:
     return "\n".join(s["run"] for s in doc["jobs"][job]["steps"] if "run" in s)
 
 
-def _run_with_fake_gh(tmp_path, script: str, env: dict[str, str]) -> list[str]:
+def _cache(id_: int, ref: str, key: str, size: int = 1, used: str = "2026-12-25T00:00:00Z"):
+    return {"id": id_, "ref": ref, "key": key, "size_in_bytes": size, "last_accessed_at": used}
+
+
+_SMALL_STORE = [
+    _cache(1, "refs/heads/main", "images-core-1of6-x"),
+    _cache(2, "refs/heads/release/v1", "images-app-x"),
+    _cache(3, "refs/heads/feat/live", "images-core-1of6-x"),
+    _cache(4, "refs/heads/feat/live", "trino-plugins-abc"),
+    _cache(5, "refs/heads/gone", "trino-plugins-abc"),
+    _cache(6, "refs/heads/main", "trino-plugins-abc"),
+    _cache(7, "refs/heads/gone", "images-core-1of6-x"),
+    _cache(9, "refs/pull/12/merge", "images-app-x"),
+]
+
+
+def _run_prune(
+    tmp_path,
+    job: str,
+    caches: list[dict],
+    *,
+    branches: tuple[str, ...] = ("main", "release/v1", "feat/live"),
+    runs: tuple[dict, ...] = (),
+    env: dict[str, str] | None = None,
+) -> tuple[list[int], str]:
+    """Run a cache-prune job's script against a `gh` that answers from recorded API objects
+    through the script's own --jq filter. Returns the ids deleted, in order, and the output."""
     log = tmp_path / "deletes"
+    store = tmp_path / "store.json"
+    store.write_text(
+        json.dumps({"caches": caches, "branches": [{"name": b} for b in branches], "runs": runs})
+    )
     fake = tmp_path / "bin" / "gh"
     fake.parent.mkdir()
     fake.write_text(
         "#!/usr/bin/env bash\n"
+        "set -euo pipefail\n"
         'if [ "$2" = "-X" ]; then echo "$4" >> "$GH_LOG"; exit 0; fi\n'
+        '[ "$1 $2 $4" = "api --paginate --jq" ] || { echo "unexpected: $*" >&2; exit 1; }\n'
         'case "$3" in\n'
-        '  *branches*) printf "main\\nrelease/v1\\nfeat/live\\n" ;;\n'
-        '  *"ref=refs/heads/gone"*) printf "7 trino-plugins-abc\\n8 images-core-1of6-x\\n" ;;\n'
-        '  *actions/caches*) printf "%s\\n" '
-        '"1 refs/heads/main images-core-1of6-x" '
-        '"2 refs/heads/release/v1 images-app-x" '
-        '"3 refs/heads/feat/live images-core-1of6-x" '
-        '"4 refs/heads/feat/live trino-plugins-abc" '
-        '"5 refs/heads/gone trino-plugins-abc" '
-        '"6 refs/heads/main trino-plugins-abc" '
-        '"9 refs/pull/12/merge images-app-x" ;;\n'
+        "  repos/o/r/branches[?]*) pick=.branches ;;\n"
+        "  repos/o/r/actions/caches[?]*)\n"
+        '    ref=""\n'
+        '    case "$3" in *[?]ref=*) ref="${3#*[?]ref=}"; ref="${ref%%&*}" ;; esac\n'
+        "    pick='{actions_caches: [.caches[] | select($v == \"\" or .ref == $v)]}'\n"
+        '    set -- "$1" "$2" "$ref" "$4" "$5" ;;\n'
+        "  repos/o/r/actions/runs[?]status=*)\n"
+        '    status="${3#*status=}"; status="${status%%&*}"\n'
+        "    pick='{workflow_runs: [.runs[] | select(.status == $v)]}'\n"
+        '    set -- "$1" "$2" "$status" "$4" "$5" ;;\n'
+        '  *) echo "unexpected: $*" >&2; exit 1 ;;\n'
         "esac\n"
+        'jq --arg v "$3" "$pick" "$GH_STORE" | jq -r "$5"\n'
     )
     fake.chmod(0o755)
-    subprocess.run(
-        ["bash", "-c", script],
-        check=True,
+    done = subprocess.run(
+        ["bash", "-c", _prune_script(job)],
+        capture_output=True,
+        text=True,
         env={
             **os.environ,
             "PATH": f"{fake.parent}:{os.environ['PATH']}",
             "GH_LOG": str(log),
+            "GH_STORE": str(store),
             "REPO": "o/r",
-            **env,
+            **(env or {}),
         },
     )
-    return log.read_text().split() if log.exists() else []
+    assert done.returncode == 0, done.stdout + done.stderr
+    deleted = log.read_text().split() if log.exists() else []
+    prefix = "repos/o/r/actions/caches/"
+    assert all(d.startswith(prefix) for d in deleted), deleted
+    return [int(d.removeprefix(prefix)) for d in deleted], done.stdout
 
 
 def test_the_sweep_deletes_gone_branches_caches_and_every_image_cache(tmp_path):
     """An images-* entry saved by a release branch cut before lane.yml stopped saving them is
     swept on main's schedule too, so a release branch's old lane.yml cannot keep filling the quota."""
-    deleted = _run_with_fake_gh(tmp_path, _prune_script("sweep"), {})
-    assert deleted == [
-        "repos/o/r/actions/caches/1",
-        "repos/o/r/actions/caches/2",
-        "repos/o/r/actions/caches/3",
-        "repos/o/r/actions/caches/5",
-        "repos/o/r/actions/caches/9",
-    ]
+    deleted, _ = _run_prune(tmp_path, "sweep", _SMALL_STORE)
+    assert sorted(deleted) == [1, 2, 3, 5, 7, 9]
 
 
 def test_a_deleted_branch_loses_every_cache_it_saved(tmp_path):
-    deleted = _run_with_fake_gh(tmp_path, _prune_script("deleted-branch"), {"BRANCH": "gone"})
-    assert deleted == ["repos/o/r/actions/caches/7", "repos/o/r/actions/caches/8"]
+    deleted, _ = _run_prune(tmp_path, "deleted-branch", _SMALL_STORE, env={"BRANCH": "gone"})
+    assert deleted == [5, 7]
+
+
+_REL_REF = "refs/heads/release/v0.1.0-alpha.522"
+_RELEASE_TAG = "refs/tags/v0.1.0-alpha.520"
+_FIX = "refs/heads/fix/otel-batch-drop"
+
+# The repository's store on 2026-12-25 (10.6 GB in 95 entries), its largest entries. No tag held
+# any that day: 101 and 102 are alpha.520's extension builds as of 2026-12-23, sizes rounded.
+_RECORDED_STORE = [
+    _cache(12724805310, _REL_REF, "buildkit-blob-1-a", 1945884039, "2026-12-25T03:28:11.930576Z"),
+    _cache(12557268519, "refs/heads/main", "pgwire-X64", 1364469292, "2026-12-25T08:28:09.379860Z"),
+    _cache(12690064619, "refs/heads/main", "pgwire-ARM", 1287013820, "2026-12-25T07:01:39.234953Z"),
+    _cache(12559632916, "refs/heads/main", "trino-jars", 818277578, "2026-12-25T08:28:01.037067Z"),
+    _cache(12724644814, _REL_REF, "buildkit-blob-1-b", 781314654, "2026-12-25T03:21:18.708299Z"),
+    _cache(12724609730, _REL_REF, "buildkit-blob-1-c", 441591509, "2026-12-25T03:19:35.393330Z"),
+    _cache(12723260706, _REL_REF, "pgjdbc-gradle-f", 325407162, "2026-12-25T02:34:17.000507Z"),
+    _cache(12728178125, _FIX, "cargo-registry-4", 26093891, "2026-12-25T05:15:29.749343Z"),
+    _cache(101, _RELEASE_TAG, "pgext-v2-Linux-X64", 4000000000, "2026-12-23T04:00:00.000000Z"),
+    _cache(102, _RELEASE_TAG, "vcpkg-Linux-X64", 3000000000, "2026-12-23T04:00:00.000000Z"),
+]
+_RECORDED_BRANCHES = ("main", "release/v0.1.0-alpha.522", "fix/otel-batch-drop")
+_FILLER = 2_000_000_000
+
+
+def _ci_run(branch: str, status: str, event: str = "workflow_dispatch") -> dict:
+    return {"head_branch": branch, "status": status, "event": event}
+
+
+def test_a_finished_tags_caches_go_and_a_live_release_keeps_its_own(tmp_path):
+    """With the tag's 7 GB gone the store is under the limit, so the release keeps every build."""
+    runs = (_ci_run("v0.1.0-alpha.520", "completed"),)
+    deleted, _ = _run_prune(
+        tmp_path, "sweep", _RECORDED_STORE, branches=_RECORDED_BRANCHES, runs=runs
+    )
+    assert sorted(deleted) == [101, 102]
+
+
+@pytest.mark.parametrize("status", ["requested", "waiting", "pending", "queued", "in_progress"])
+def test_a_tag_a_run_is_using_keeps_its_caches(tmp_path, status):
+    runs = (_ci_run("v0.1.0-alpha.520", status),)
+    deleted, _ = _run_prune(
+        tmp_path, "sweep", _RECORDED_STORE, branches=_RECORDED_BRANCHES, runs=runs
+    )
+    assert not {101, 102} & set(deleted)
+
+
+def test_a_finished_releases_deleted_branch_loses_its_caches(tmp_path):
+    deleted, _ = _run_prune(
+        tmp_path, "sweep", _RECORDED_STORE, branches=("main", "fix/otel-batch-drop")
+    )
+    assert sorted(deleted) == [101, 102, 12723260706, 12724609730, 12724644814, 12724805310]
+
+
+def test_a_store_over_the_limit_loses_its_least_recently_used_entries_until_it_fits(tmp_path):
+    """8.99 GB with the filler: the oldest three outside main go (325, 442 and 781 MB), which leaves
+    7.44 GB, and the newer ones stay."""
+    store = [c for c in _RECORDED_STORE if c["ref"] != _RELEASE_TAG] + [
+        _cache(103, "refs/heads/main", "filler", _FILLER, "2026-12-20T00:00:00.000000Z")
+    ]
+    deleted, _ = _run_prune(tmp_path, "sweep", store, branches=_RECORDED_BRANCHES)
+    assert deleted == [12723260706, 12724609730, 12724644814]
+
+
+def test_a_store_over_the_limit_never_loses_an_entry_of_main_or_of_a_ref_in_use(tmp_path):
+    """The two oldest entries are main's and the running release's; only the idle branch's goes,
+    and a store still over the limit says so without failing."""
+    store = [c for c in _RECORDED_STORE if c["ref"] != _RELEASE_TAG] + [
+        _cache(103, "refs/heads/main", "filler", _FILLER, "2026-12-20T00:00:00.000000Z")
+    ]
+    runs = (_ci_run("release/v0.1.0-alpha.522", "queued", "push"),)
+    deleted, out = _run_prune(tmp_path, "sweep", store, branches=_RECORDED_BRANCHES, runs=runs)
+    assert deleted == [12728178125]
+    assert "still over" in out
+
+
+@pytest.mark.parametrize(("status", "expected"), [("in_progress", []), ("completed", [104])])
+def test_a_pull_requests_entry_stays_while_any_pull_request_run_is_active(
+    tmp_path, status, expected
+):
+    """A run names its pull request's source branch, not refs/pull/N/merge, so any active
+    pull request run holds every pull request's entries."""
+    store = [
+        _cache(103, "refs/heads/main", "filler", 7_000_000_000),
+        _cache(104, "refs/pull/12/merge", "pgext-v2", _FILLER),
+    ]
+    runs = (_ci_run("fix/from-a-fork", status, "pull_request"),)
+    deleted, _ = _run_prune(tmp_path, "sweep", store, runs=runs)
+    assert deleted == expected
 
 
 # REQ-1989 (CI caches): no test image floats. A floating CosmosDB emulator tag broke release 512's
@@ -5024,13 +5376,14 @@ def test_the_nixos_ci_host_has_what_the_ubuntu_lanes_install_for_the_suites():
     assert "envfs" not in (REPO / "packaging" / "nixos" / "preinstall.nix").read_text()
 
 
-def test_the_unit_suite_runs_in_twelve_shards():
-    """At ten shards the slowest took 17:22 of tests in run 50112909632 and 20:20, over the
-    20-minute budget, in run 50079504437 (unit_shard.py BUDGET_SECONDS). By that run's file times
-    twelve shards leave the slowest near 14:30. The other workflows that split tests/unit take the
-    same list (their own tests compare it with this one)."""
+def test_the_unit_suite_runs_in_twenty_shards():
+    """At twelve shards the slowest took 20:29 of tests, over the 20-minute budget (unit_shard.py
+    BUDGET_SECONDS), in run 51506489200, and 19:53 in run 51501351673; at sixteen it took 15:24,
+    over the 15-minute target, in run 51517750032; at eighteen it took 20:47 in run
+    51672629491. The other workflows that split tests/unit take the same list (their own tests
+    compare it with this one)."""
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "unit-tests.yml").read_text())["jobs"]
-    assert jobs["shard"]["strategy"]["matrix"]["shard"] == list(range(1, 13))
+    assert jobs["shard"]["strategy"]["matrix"]["shard"] == list(range(1, 21))
 
 
 def test_the_unit_shards_keep_the_logs_of_the_servers_their_tests_launch():
@@ -5256,17 +5609,41 @@ def test_every_lane_that_starts_the_trino_stack_loads_the_primed_zaychik_image()
     assert seen >= 4
 
 
-def test_a_job_that_runs_the_trino_stack_script_restores_the_zaychik_image_first():
-    def order(steps):
-        return [
-            ("restore" if _action_phase(s) == "restore" else "run")
-            for s in steps
-            if _action_phase(s) == "restore" or "trino-stack-prepare.sh" in (s.get("run") or "")
-        ]
+def test_a_job_that_runs_the_trino_stack_script_has_the_zaychik_image_first():
+    """Conformance (functions) run 51707165734: the trino.shard-3-of-3 leg uploaded the image it had
+    just pulled as the run's artifact and downloaded it 0.6 s later, which GitHub answered with "No
+    artifacts found for ID"; the leg measured nothing. `keep` leaves the image on the runner that
+    uses it, with no artifact between."""
+    steps = _workflow("conformance-functions.yml")["jobs"]["probe"]["steps"]
+    order = [
+        _action_phase(s) or "run"
+        for s in steps
+        if _action_phase(s) or "trino-stack-prepare.sh" in (s.get("run") or "")
+    ]
+    assert order == ["keep", "run"]
 
-    jobs = _workflow("conformance-functions.yml")["jobs"]["probe"]["steps"]
-    assert order(jobs) == ["restore", "run"]
-    assert [_action_phase(s) for s in jobs if _action_phase(s)] == ["prime", "restore"]
+
+def test_no_job_reads_back_the_run_artifact_it_primed_and_no_matrix_job_primes_one():
+    """A prime uploads one artifact for the other jobs of the run. A job that restores what it
+    primed waits on GitHub listing its own upload (run 51707165734), and each leg of a matrix that
+    primes deletes the artifact another leg uploaded (the same run's three trino shards). Both
+    want `keep`. ci-leaf-check.yml proves the round trip itself, so it alone does it in one job."""
+    primed = 0
+    for path in WORKFLOWS:
+        for job, body in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            phases: dict[str, set[str]] = {}
+            for step in body.get("steps") or []:
+                if step.get("uses") in _PRIMED_ARTIFACT:
+                    phases.setdefault(step["uses"], set()).add((step.get("with") or {})["phase"])
+            for action, ran in phases.items():
+                if "prime" not in ran:
+                    continue
+                primed += 1
+                where = f"{path.name}:{job} {action}"
+                assert "matrix" not in (body.get("strategy") or {}), f"{where}: a matrix job primes"
+                if path.name != "ci-leaf-check.yml":
+                    assert "restore" not in ran, f"{where}: restores what it primed"
+    assert primed, "no job primes an artifact"
 
 
 def test_the_nixos_lane_loads_the_primed_zaychik_image_into_the_guest():
@@ -5869,6 +6246,39 @@ def test_a_rust_crate_with_tests_that_is_in_no_job_is_named(tmp_path):
         "  set -- a\n"
     )
     assert _rust_crates_with_tests(tmp_path) - _rust_crates_tested(tmp_path) == {"a/inner", "ops/c"}
+
+
+@pytest.mark.parametrize(
+    ("source", "manifests", "ci", "failed"),
+    [
+        ("pub fn f() {}", "", True, ""),
+        ("pub fn f() { let unread = 1; }", "", True, "workspace module chrono-tz"),
+        ("pub fn f() {}", "warning: profiles for the non root package", True, "manifests"),
+        ("pub fn f() { let unread = 1; }", "warning: profiles for the non root", False, ""),
+    ],
+)
+def test_a_rust_warning_fails_the_ci_run_and_only_prints_in_a_local_one(
+    tmp_path, source, manifests, ci, failed
+):
+    """rust/test.sh itself, with a cargo that compiles one source file as cargo has rustc do."""
+    (tmp_path / "rust" / "encoders").mkdir(parents=True)
+    script = tmp_path / "rust" / "test.sh"
+    shutil.copy(REPO / "rust" / "test.sh", script)
+    (tmp_path / "lib.rs").write_text(source + "\n")
+    (tmp_path / "bin").mkdir()
+    cargo = tmp_path / "bin" / "cargo"
+    cargo.write_text(
+        "#!/bin/bash\n"
+        f'[ "$1" != metadata ] || {{ echo "{manifests}" >&2; exit 0; }}\n'
+        f'exec rustc $RUSTFLAGS --crate-type lib --emit metadata --out-dir "{tmp_path}" "{tmp_path}/lib.rs"\n'
+    )
+    cargo.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "CI"} | ({"CI": "true"} if ci else {})
+    env |= {"PATH": f"{cargo.parent}{os.pathsep}{env['PATH']}", "PYO3_PYTHON": sys.executable}
+    done = subprocess.run([str(script)], env=env, capture_output=True, text=True)
+    assert done.returncode == (1 if failed else 0), done.stderr
+    assert ("unused variable: `unread`" in done.stderr) == ("unread" in source)
+    assert re.findall(r"^rust tests failed in: (.*)$", done.stderr, re.M) == [failed] * bool(failed)
 
 
 def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():

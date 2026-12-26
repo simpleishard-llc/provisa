@@ -287,6 +287,7 @@ const DETAIL_COMMON = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  table_relationships: [],
   edges_rejected: [],
 } satisfies Partial<GlossaryTermDetail>;
 
@@ -486,20 +487,6 @@ describe("GlossaryTab", () => {
     expect(badge).toHaveAccessibleName(t("glossaryTab.role_concept"));
   });
 
-  // REQ-2277 rule 8: the page's one (?) help is its title's, read from the registry for
-  // /context/ontology; it says what the glossary is for and when adding a term by hand is warranted.
-  it("explains what the glossary is for in the page title's (?) help", async () => {
-    render(<GlossaryTab />, { initialEntries: ["/context/ontology"] });
-    await screen.findByTestId("glossary-item-1");
-    const help = screen.getByRole("button", { name: "About this page" });
-    expect(screen.getByTestId("page-title")).toContainElement(help);
-    expect(screen.getAllByRole("button", { name: "About this page" })).toHaveLength(1);
-    fireEvent.click(help);
-    const card = await screen.findByTestId("page-help-card");
-    expect(card).toHaveTextContent(t("glossaryTab.purposeBody"));
-    expect(card).toHaveTextContent(t("glossaryTab.purposeAdd"));
-  });
-
   it("retypes a relationship in the form, in both directions, on Save", async () => {
     render(<GlossaryTab />);
     fireEvent.click(await screen.findByTestId("glossary-item-1"));
@@ -535,7 +522,7 @@ describe("GlossaryTab", () => {
     render(<GlossaryTab />);
     await screen.findByTestId("glossary-item-2");
     expect(screen.getByTestId("glossary-review-1")).toHaveAccessibleName(t("glossaryTab.toReview"));
-    fireEvent.click(screen.getByTestId("glossary-to-review-only"));
+    fireEvent.click(within(screen.getByTestId("glossary-counts-to-review")).getByRole("checkbox"));
     await waitFor(() => expect(screen.queryByTestId("glossary-item-2")).toBeNull());
     expect(screen.getByTestId("glossary-item-1")).toBeInTheDocument();
   });

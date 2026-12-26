@@ -62,7 +62,7 @@ Provisa translates a subset of openCypher to SQL via the `provisa/cypher/` modul
 | `EXISTS { MATCH … }` | ✓ | Correlated `EXISTS (SELECT 1 FROM …)` subquery |
 | `COUNT { MATCH … }` | ✓ | Correlated `(SELECT count(*) FROM …)` subquery |
 | `COLLECT { MATCH … RETURN x }` | ✓ | Correlated `ARRAY(SELECT x FROM …)` subquery |
-| `id(n)` | ✓ | Resolved to the node's configured ID column |
+| `id(n)` | ✓ | The node's permanent integer id: the one Bolt sends for it and a GDS procedure answers as `nodeId`. No two nodes share one, whatever their labels. The key is a property (`n._id`). `elementId(n)` is the same id as text |
 | `labels(n)` | ✓ | `ARRAY['Label']` |
 | `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
 | `type(r)` | ✓ | Resolved at compile time to `'REL_TYPE'` string literal; no runtime column |
@@ -219,10 +219,40 @@ Graph algorithms run through the procedures of the Neo4j Graph Data Science libr
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Lists your projected graphs |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Removes a projected graph |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Scores each node by the relationships that lead to it |
+| [`gds.articleRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/article-rank/) | PageRank with less weight given to relationships from nodes that have few |
+| [`gds.betweenness`](https://neo4j.com/docs/graph-data-science/current/algorithms/betweenness-centrality/) | Scores each node by how many shortest paths between other nodes pass through it |
+| [`gds.closeness`](https://neo4j.com/docs/graph-data-science/current/algorithms/closeness-centrality/) | Scores each node by how near the nodes that reach it are |
+| [`gds.closeness.harmonic`](https://neo4j.com/docs/graph-data-science/current/algorithms/harmonic-centrality/) | Closeness for a graph in separate parts: the average of 1 / distance |
+| [`gds.degree`](https://neo4j.com/docs/graph-data-science/current/algorithms/degree-centrality/) | Counts each node's relationships |
+| [`gds.eigenvector`](https://neo4j.com/docs/graph-data-science/current/algorithms/eigenvector-centrality/) | Scores each node by the scores of the nodes that lead to it |
 | [`gds.wcc`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Finds the weakly connected components: groups of nodes with no relationship between one group and another |
+| [`gds.scc`](https://neo4j.com/docs/graph-data-science/current/algorithms/strongly-connected-components/) | Finds the strongly connected components: groups in which every node can reach every other |
+| [`gds.louvain`](https://neo4j.com/docs/graph-data-science/current/algorithms/louvain/) | Finds communities, groups with more relationships inside them than chance would give |
+| [`gds.leiden`](https://neo4j.com/docs/graph-data-science/current/algorithms/leiden/) | Finds communities as Louvain does, without leaving one badly connected |
+| [`gds.labelPropagation`](https://neo4j.com/docs/graph-data-science/current/algorithms/label-propagation/) | Finds communities by giving each node the label most of its neighbours have |
+| [`gds.triangleCount`](https://neo4j.com/docs/graph-data-science/current/algorithms/triangle-count/) | Counts the triangles each node is part of |
+| [`gds.localClusteringCoefficient`](https://neo4j.com/docs/graph-data-science/current/algorithms/local-clustering-coefficient/) | Gives the share of a node's neighbours that are neighbours of each other |
+| [`gds.kcore`](https://neo4j.com/docs/graph-data-science/current/algorithms/k-core/) | Gives each node its core value: the largest k for which it belongs to a group where every node has k relationships |
+| [`gds.nodeSimilarity`](https://neo4j.com/docs/graph-data-science/current/algorithms/node-similarity/) | Finds the nodes most alike by the nodes their relationships lead to |
+| [`gds.knn`](https://neo4j.com/docs/graph-data-science/current/algorithms/knn/) | Finds each node's nearest neighbours by the values of the node properties you name |
+| [`gds.shortestPath.dijkstra`](https://neo4j.com/docs/graph-data-science/current/algorithms/dijkstra-source-target/) | Finds the shortest path from one node to one or more others |
+| [`gds.allShortestPaths`](https://neo4j.com/docs/graph-data-science/current/algorithms/all-pairs-shortest-path/) | Gives the distance between every two nodes that a path joins |
+| [`gds.bfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/bfs/) | Visits the nodes a source node reaches, the nearest first |
+| [`gds.dfs`](https://neo4j.com/docs/graph-data-science/current/algorithms/dfs/) | Visits the nodes a source node reaches, following each branch to its end first |
+| [`gds.spanningTree`](https://neo4j.com/docs/graph-data-science/current/algorithms/minimum-weight-spanning-tree/) | Finds a tree that joins the source node to every node it reaches |
+| [`apoc.path.spanningTree`](https://neo4j.com/docs/apoc/current/overview/apoc.path/apoc.path.spanningTree/) | Gives one path to each node a start node reaches, chosen by relationship type, label and depth |
+| [`apoc.algo.dijkstra`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.dijkstra/) | Finds the cheapest path between two nodes, by a relationship property you name |
+| [`apoc.algo.allSimplePaths`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.allSimplePaths/) | Gives every path between two nodes that visits no node twice, up to a length you name |
+| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Runs `gds.pageRank` and sets each node's score as a property on the node, in your graph session |
+| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Runs `gds.wcc` and sets each node's component as a property on the node, in your graph session |
 | `gds.util.asNode` | Returns the node a `nodeId` stands for |
+| `gds.util.asNodes` | Returns the nodes a list of `nodeId` values stands for, in the list's order |
 
-Each algorithm has three modes. `gds.pageRank.stream` returns one row per node, `gds.pageRank.stats` returns a summary of the run, and `gds.pageRank.mutate` sets the result as a property in the projected graph. `gds.wcc` has the same three. A GDS procedure that is not in the table is refused by name.
+Each algorithm has these three modes. `gds.pageRank.stream` returns one row per node, `gds.pageRank.stats` returns a summary of the run, and `gds.pageRank.mutate` sets the result as a property in the projected graph. `gds.pageRank` and `gds.wcc` have a fourth: `gds.pageRank.write` and `gds.wcc.write` set the result as a property on the nodes themselves, held in your [graph session](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` and `gds.spanningTree` run on undirected relationships only, as in Neo4j: project them with `gds.graph.project` and `{orientation: 'UNDIRECTED'}`. A GDS procedure that is not in the table is refused by name.
+
+The similarity and path procedures differ from that in four ways. `gds.shortestPath.dijkstra` and `gds.dfs` have no `stats` mode, and `gds.allShortestPaths` has only `stream`. Their `mutate` adds relationships to the projected graph, of the type `mutateRelationshipType` names. `gds.knn` compares node properties that an earlier `mutate` set, because a projection holds no others. Every relationship counts as a distance of 1. The three `apoc` procedures need no projection: they follow the relationships your role may see.
+
+A node argument, such as `sourceNode`, `targetNodes` or the start node of an `apoc` procedure, takes a node your statement matched or a node id. A `path` column is a path: a Bolt driver reads it as one, the Graph page draws it, and `nodes(path)`, `relationships(path)` and `length(path)` read it.
 
 This example ranks the demo's pets by their companions. Send each statement on its own. First, project the graph:
 
@@ -254,13 +284,27 @@ RETURN gds.util.asNode(nodeId).name AS name, score ORDER BY score DESC LIMIT 3
 | Lion 3 | 0.395 |
 | Dog 1 | 0.386 |
 
+To keep the scores on the pets, write them. `writeProperty` names the property:
+
+```cypher
+CALL gds.pageRank.write('companions', {writeProperty: 'score'}) YIELD nodePropertiesWritten
+```
+
+Every later statement in your graph session reads it, over HTTP and Bolt:
+
+```cypher
+MATCH (p:PetStore:Pets) RETURN p.name AS name, p.score AS score ORDER BY score DESC LIMIT 3
+```
+
+Nothing is written to the source, and the scores are gone when the session ends. The session's script includes the statements that set them. A `writeProperty` that the model already uses for those nodes, such as `name`, is refused.
+
 Drop the graph when you are done:
 
 ```cypher
 CALL gds.graph.drop('companions') YIELD graphName
 ```
 
-A projection is read under your role, so it holds only the nodes and relationships you may see. It belongs to you alone and lasts as long as your [graph session](#graph-session). It holds the graph's structure: relationship weights, seed properties and personalised PageRank (`sourceNodes`) are refused.
+A projection is read under your role, so it holds only the nodes and relationships you may see. It belongs to you alone and lasts as long as your [graph session](#graph-session). It holds the graph's structure: relationship weights, seed properties and scores personalised to some nodes (`sourceNodes`) are refused.
 
 ---
 

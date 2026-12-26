@@ -597,6 +597,89 @@ def test_a_change_to_any_other_model_table_moves_both_stamps(tenant_db):
     assert _moved(tenant_db, before) == (True, True)
 
 
+# --- the type a source first gives a column (REQ-2320, REQ-2403) -----------------------------------
+
+
+@pytest.fixture
+def listed_table(tenant_db):
+    """A table loaded from a configuration: no type is recorded of its columns from its source."""
+    with tenant_db.engine.begin() as conn:
+        conn.execute(sa.insert(schema_org.sources).values(id="src", type="postgresql"))
+        conn.execute(sa.insert(schema_org.domains).values(id="sales"))
+
+    async def _register() -> None:
+        async with tenant_db.acquire() as conn:
+            await table_repo.upsert(
+                conn,
+                Table(
+                    source_id="src",
+                    domain_id="sales",
+                    schema_name="public",
+                    table_name="orders",
+                    columns=[
+                        Column(name="id", visible_to=["analyst"], data_type="integer"),
+                        Column(name="region", visible_to=["analyst"], data_type="varchar"),
+                    ],
+                ),
+            )
+
+    asyncio.run(_register())
+    return ("src", "public", "orders")
+
+
+def _record_first(db: Database, place: tuple[str, str, str]) -> None:
+    from provisa.core.listed_types import Listed
+
+    async def _record() -> None:
+        async with db.acquire() as conn:
+            await table_repo.record_first_listed(
+                conn, {(*place, "id"): Listed("int4"), (*place, "region"): Listed("text", "duckdb")}
+            )
+
+    asyncio.run(_record())
+
+
+def _update_columns(db: Database, **values) -> None:
+    with db.engine.begin() as conn:
+        conn.execute(sa.update(schema_org.table_columns).values(**values))
+
+
+def test_the_first_types_a_source_gives_its_columns_do_not_move_the_build_stamp(
+    tenant_db, listed_table
+):
+    """The first check after a deployment's first start records them. Moving the build stamp, it had
+    every worker build its whole model again beside the first requests after ready."""
+    before = _stamps(tenant_db)
+    _record_first(tenant_db, listed_table)
+    with tenant_db.engine.connect() as conn:
+        held = conn.execute(sa.select(schema_org.table_columns.c.listed_type)).scalars().all()
+    assert sorted(held) == ["int4", "text"]
+    assert _moved(tenant_db, before) == (True, False)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"listed_type": "int8"},  # registered again: a worker's mark of the old type goes
+        {"listed_type": None},
+        {"listed_by": "trino"},
+    ],
+    ids=str,
+)
+def test_a_recorded_type_that_changes_moves_both_stamps(tenant_db, listed_table, values):
+    _record_first(tenant_db, listed_table)
+    before = _stamps(tenant_db)
+    _update_columns(tenant_db, **values)
+    assert _moved(tenant_db, before) == (True, True)
+
+
+@pytest.mark.usefixtures("listed_table")
+def test_a_first_type_beside_what_the_build_reads_moves_both_stamps(tenant_db):
+    before = _stamps(tenant_db)
+    _update_columns(tenant_db, listed_type="int4", description="told")
+    assert _moved(tenant_db, before) == (True, True)
+
+
 def test_a_settings_change_moves_neither_the_model_nor_the_build_stamp(tenant_db):
     before = _stamps(tenant_db)
     with tenant_db.engine.begin() as conn:

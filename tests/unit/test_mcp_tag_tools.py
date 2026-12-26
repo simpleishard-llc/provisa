@@ -101,6 +101,17 @@ _CALLS: list[tuple[str, dict, str]] = [
 _NAMES = [c[0] for c in _CALLS]
 
 
+def test_the_tag_tools_name_every_kind_a_tag_may_be_on():
+    """REQ-1375: a kind the server tags is one Polly may tag, in the tools and in their schema."""
+    from provisa.core.models import TAG_OBJECT_TYPES
+
+    assert set(tag_edit.KINDS) == set(TAG_OBJECT_TYPES)
+    for spec in model_tool_specs.SPECS:
+        kind = spec["input_schema"]["properties"].get("object_kind")
+        if spec["name"] in model_tool_specs.TAG_NAMES and kind is not None:
+            assert set(kind["enum"]) == set(TAG_OBJECT_TYPES), spec["name"]
+
+
 def test_every_tag_tool_is_declared_and_has_a_function():
     assert set(_NAMES) == model_tool_specs.TAG_NAMES
     for name in model_tool_specs.TAG_NAMES:
@@ -160,6 +171,7 @@ async def test_assign_tag_hands_the_mutation_the_whole_assignment(monkeypatch, a
     ("kind", "key", "fields"),
     [
         ("source", "source:pg:main", {"source_id": "pg:main"}),
+        ("domain", "domain:sales", {"domain_id": "sales"}),
         ("table", "table:3", {"table_id": 3}),
         ("column", "column:3:a:b", {"table_id": 3, "column_name": "a:b"}),
         ("relationship", "relationship:r1", {"relationship_id": "r1"}),
@@ -220,14 +232,11 @@ async def test_a_caller_without_the_right_gets_the_mutations_refusal(
 ):
     from provisa.core.repositories import tag as tag_repo
 
-    async def pool():
-        return _Pool()
-
     async def a_tag(conn, tag_id):
         return {"id": tag_id, "sensitive": False}
 
     # Only what the refusal is reached through: the tag a citation change reads first.
-    monkeypatch.setattr(schema_mutation, "_get_pool", pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool())
     monkeypatch.setattr(tag_repo, "get", a_tag)
     with pytest.raises(PermissionError, match="Missing capability: 'table_registration'"):
         await model_tools.__dict__[name](app_state, "viewer", _request("viewer"), **args)

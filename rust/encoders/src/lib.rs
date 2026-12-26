@@ -61,6 +61,7 @@ fn encoders(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_encoder(m, "listener", ops_listener::python::module(py, &operation("listener")?)?)?;
     // REQ-2415: the MySQL driver in Rust.
     add_encoder(m, "mysqlexec", ops_mysqlexec::python::module(py, &operation("mysqlexec")?)?)?;
+    add_encoder(m, "sqliteexec", ops_sqliteexec::python::module(py, &operation("sqliteexec")?)?)?;
     // REQ-2404: the replica facts a read is judged on.
     add_encoder(m, "freshness", ops_freshness::python::module(py, &operation("freshness")?)?)?;
     // REQ-2445: the module's one shared pool and one background thread for recorded work.

@@ -26,6 +26,8 @@ from decimal import Decimal
 import pyarrow as pa
 
 _SIZED = re.compile(r"^\s*(?:decimal|numeric)\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*$", re.IGNORECASE)
+#: How a number that is not finite is written where JSON holds it, a string (REQ-1908).
+FLOAT_SPECIALS = frozenset({"NaN", "Infinity", "-Infinity"})
 _DECIMAL128_MAX_PRECISION = 38
 _DECIMAL256_MAX_PRECISION = 76
 

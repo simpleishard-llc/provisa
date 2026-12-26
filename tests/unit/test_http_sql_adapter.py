@@ -27,6 +27,7 @@ import psutil
 import pytest
 import sqlalchemy as sa
 
+from tests import source_login
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
@@ -54,11 +55,12 @@ _KINDS_TABLE = """
 CREATE TABLE public.kinds (
     id integer PRIMARY KEY, small smallint, ratio real, whole double precision, price numeric,
     tags text[], counts integer[], costs numeric(10, 2)[], parts double precision[], fare numeric(10, 2), held interval, seen timestamptz,
-    code character(4), owner text, team integer);
+    code character(4), owner text, team integer, odd numeric DEFAULT 5);
 INSERT INTO public.kinds VALUES
     (1, 7, 0.1, 1e300, 12345678901234567890.10, '{a,"b c",NULL}', '{1,2}', '{1.50}', '{5,NaN,1e-7,0.00001}', 5.00, '1 mon 2 days', '2024-01-01 00:00:00.5+00', 'ab', 'alice', 7),
     (2, NULL, NULL, '-0', NULL, NULL, NULL, NULL, '{Infinity}', 'NaN', NULL, 'infinity', NULL, 'bob', 8),
-    (3, -1, 'NaN', 5, 0, '{}', '{}', '{}', '{}', -0.10, '-3 days', '0044-03-15 12:00:00+00 BC', '', 'alice', 8)
+    (3, -1, 'NaN', 5, 0, '{}', '{}', '{}', '{}', -0.10, '-3 days', '0044-03-15 12:00:00+00 BC', '', 'alice', 8);
+UPDATE public.kinds SET odd = 'NaN' WHERE id = 2
 """
 _KINDS_COLUMNS = {
     "id": "integer",
@@ -76,6 +78,7 @@ _KINDS_COLUMNS = {
     "code": "char(4)",
     "owner": "varchar",
     "team": "integer",
+    "odd": "integer",
 }
 _ROLES = ["org_admin", "analyst", "masked", "owner", "holder", "member", "limited", "brief"]
 #: The requests a second of the role whose requests are counted.
@@ -177,23 +180,25 @@ def _ask(
         return _send(sock, "POST", "/data/sql", _sent(sql, params, body or {}), sent)
 
 
-def _kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _kept(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     """The adapter's answer to a request, once Python has answered one like it."""
     answer = None
     for _ in range(4):
         before = _state(boot)["served"]
-        answer = _ask(boot, *asked, **how)
+        answer = ask(boot, *asked, **how)
         if _state(boot)["served"] > before:
             return answer
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
-def _stays_kept(boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, **how: Any) -> None:
+def _stays_kept(
+    boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, ask: Any = _ask, **how: Any
+) -> None:
     """Ask until the adapter alone has answered for two seconds."""
     since, deadline = None, time.monotonic() + 30
     while since is None or time.monotonic() - since < 2:
         served = _state(boot)["served"]
-        _ask(boot, *asked, **how)
+        ask(boot, *asked, **how)
         if _state(boot)["served"] == served:
             since = None
         elif since is None:
@@ -202,9 +207,9 @@ def _stays_kept(boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, **how: Any
         time.sleep(pause_s)
 
 
-def _never_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _never_kept(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     before = _state(boot)["served"]
-    answers = [_ask(boot, *asked, **how) for _ in range(4)]
+    answers = [ask(boot, *asked, **how) for _ in range(4)]
     assert _state(boot)["served"] == before, answers[-1]
     return answers[-1]
 
@@ -220,11 +225,11 @@ READS: dict[str, tuple[str, list[Any] | None]] = {
         None,
     ),
     "arrays, floats and moments": (
-        f"SELECT {', '.join(c for c in _KINDS_COLUMNS if c not in ('costs', 'fare'))} "
+        f"SELECT {', '.join(c for c in _KINDS_COLUMNS if c not in ('costs', 'fare', 'odd'))} "
         "FROM sales.kinds ORDER BY id",
         None,
     ),
-    "decimals": ("SELECT id, fare FROM sales.kinds WHERE id <> 2 ORDER BY id", None),
+    "decimals, one of them a NaN": ("SELECT id, fare FROM sales.kinds ORDER BY id", None),
     "no row": ("SELECT id, region FROM sales.orders WHERE id = 99", None),
     "a bound number": ("SELECT id, region FROM sales.orders WHERE id = $1", [1]),
     "bound text": ("SELECT id, zone FROM sales.trips WHERE zone <> $1 ORDER BY id", [""]),
@@ -271,6 +276,26 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, na
     else:
         _ask(server, sql, params, role=role, **_PYTHONS)
         assert records.rest() == []
+
+
+def test_a_float_or_decimal_that_is_no_number_is_its_text_and_never_null(server):
+    """REQ-1908, REQ-2171: as GraphQL writes it, by either path, in an array too."""
+    sql = "SELECT ratio, parts, fare FROM sales.kinds ORDER BY id"
+    for answer in (_ask(server, sql, **_PYTHONS), _kept(server, sql)):
+        first, second, third = json.loads(answer.body)["data"]["sql"]
+        assert first["parts"] == [5, "NaN", 1e-7, 0.00001]
+        assert second == {"ratio": None, "parts": ["Infinity"], "fare": "NaN"}
+        assert third["ratio"] == "NaN"
+
+
+def test_a_nan_in_a_column_registered_as_an_integer_is_refused_as_python_refuses_it(server):
+    sql = "SELECT id, odd FROM sales.kinds WHERE id = $1"
+    _kept(server, sql, [1])
+    served = _state(server)["served"]
+    refused = _ask(server, sql, [2])
+    assert refused.status >= 400
+    assert refused == _ask(server, sql, [2], **_PYTHONS)
+    assert _state(server)["served"] == served
 
 
 def test_a_page_of_another_origin_reads_the_answer(server):
@@ -400,7 +425,6 @@ _ROWS = "SELECT id FROM sales.orders ORDER BY id"
         (f"{_ROWS}; {_ROWS}", None, {}),
         ("SELECT id, id FROM sales.orders ORDER BY id", None, {}),
         ("SELECT costs FROM sales.kinds ORDER BY id", None, {}),
-        ("SELECT fare FROM sales.kinds ORDER BY id", None, {}),  # a NaN: only Python reads it
         ("SELECT now() AS at", None, {}),
         ("SELECT id FROM sales.orders WHERE id = $1", [1, 2], {}),
         ("SELECT nothing FROM sales.orders", None, {}),
@@ -493,13 +517,12 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, rec
             start = time.monotonic()
             late = _ask(server, sql)
             assert 1.5 < time.monotonic() - start < 10
-            kept = records.rest()
-            records.settled()
+            kept = records.take(1)
             pythons = _ask(server, sql, **_PYTHONS)
             _until(lambda: waiting() == 0)
         assert late.status == 504
         assert late == pythons
-        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.rest()]
+        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.take(1)]
         assert _ask(server, sql).status == 200
     finally:
         _set(server, limits__request_timeout=None)
@@ -549,6 +572,55 @@ def test_one_callers_session_is_never_anothers(secured):
         assert time.monotonic() < deadline, "his is not answered by the adapter"
     assert _state(secured)["kept"] == kept, "his is not answered from the read alice's kept"
     assert _ids(_ask(secured, sql, role="owner", **alice)) == [1, 3]
+
+
+#: A condition that reads the session, and how many kinds it holds for, for the caller whose
+#: ``name`` is alice and ``badge`` 3 and for the one whose are bob and 2.
+_GROUPED: list[tuple[str, int, int]] = [
+    ("owner = current_setting('provisa.name')", 2, 1),
+    ("CAST(id AS text) = current_setting('provisa.badge')", 1, 1),
+    # One variable of two types, each place with its own.
+    (
+        "id <> CAST(current_setting('provisa.badge') AS INTEGER) "
+        "AND owner <> current_setting('provisa.badge')",
+        2,
+        2,
+    ),
+    ("owner = current_setting('provisa.badge') OR id = current_setting('provisa.badge')", 1, 1),
+]
+
+
+@pytest.fixture(scope="module")
+def grouping(secured) -> list[dict[str, str]]:
+    """The two callers of ``_GROUPED``."""
+    callers = []
+    for user, name, badge in (("grouping-a", "alice", "3"), ("grouping-b", "bob", "2")):
+        callers.append(_signed_in(secured, user, "analyst"))
+        for held, value in (("name", name), ("badge", badge)):
+            _write(
+                secured,
+                "INSERT INTO user_attributes (user_id, name, value) "
+                f"VALUES ('{user}', '{held}', '{value}')",
+            )
+    return callers
+
+
+@pytest.mark.parametrize("condition", range(len(_GROUPED)))
+def test_a_statement_grouped_by_a_comparison_with_the_session_is_kept(secured, grouping, condition):
+    """One value, one parameter: PostgreSQL groups by an expression only where the select list
+    holds the same one."""
+    said, *held = _GROUPED[condition]
+    sql = f"SELECT {said} AS mine, count(*) AS n FROM sales.kinds GROUP BY {said} ORDER BY 1"
+
+    def groups(answer: Answer) -> list[tuple[bool, int]]:
+        assert answer.status == 200, answer
+        return [(row["mine"], row["n"]) for row in json.loads(answer.body)["data"]["sql"]]
+
+    for who, n in zip(grouping, held, strict=True):
+        counts = [(False, 3 - n), (True, n)]
+        _until(lambda: groups(_ask(secured, sql, **who, **_PYTHONS)) == counts)
+        _stays_kept(secured, sql, **who)
+        assert groups(_ask(secured, sql, **who)) == counts
 
 
 def test_a_callers_attribute_is_read_over_the_roles_own_value(secured):
@@ -711,6 +783,38 @@ def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
     assert late == pythons
 
 
+@pytest.mark.parametrize("sent", [{}, _PYTHONS], ids=["kept", "Python's"])
+def test_a_statement_its_source_reads_after_the_time_limit_is_ended_too(secured, sent):
+    """The source's sessions stand still, as on a machine with too much to do, until the request has
+    been answered: its cancel finds them idle, and PostgreSQL drops it. What they then begin waits
+    on a lock, and holds a connection of the source's for nobody."""
+    sql = "SELECT id FROM sales.kinds ORDER BY id"
+    who = _signed_in(secured, f"hurried-{len(sent)}", "brief")
+    _stays_kept(secured, sql, role="brief", **who)
+    with _locked(secured, "kinds") as waiting:
+        engine = sa.create_engine(secured.url)
+        with engine.connect() as conn:
+            sessions = conn.execute(
+                sa.text(
+                    "SELECT pid FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND usename = :source"
+                ),
+                {"source": source_login.USER},
+            ).scalars()
+            stopped = [psutil.Process(pid) for pid in sessions]
+        engine.dispose()
+        assert stopped
+        try:
+            for session in stopped:
+                session.suspend()
+            assert _ask(secured, sql, role="brief", **who, **sent).status == 504
+        finally:
+            for session in stopped:
+                session.resume()
+        time.sleep(0.5)  # what they were sent has begun
+        _until(lambda: waiting() == 0)
+
+
 def test_callers_at_once_each_read_their_own(secured):
     """Requests of one kept read, side by side on many connections: no answer is another's."""
     sql = "SELECT id FROM sales.kinds WHERE id < $1 ORDER BY id"
@@ -807,6 +911,7 @@ def test_a_kept_reads_span_and_metrics_are_pythons(traced):
     assert all(k.startswith("stage.") for k in differ), differ
     assert facts["db.row_count"] == pythons_facts["db.row_count"] > 0
     assert (span, counted) == (pythons_span, pythons_counted)
+    assert span["org"] == "default"  # REQ-1349: shown to the org whose request it was
 
 
 def test_a_kept_read_is_answered_while_python_holds_the_gil(server, tmp_path):

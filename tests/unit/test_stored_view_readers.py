@@ -26,6 +26,7 @@ import pytest
 
 from provisa.core.region_stores import ForeignRegion
 from provisa.federation.connector import Capability
+from provisa.mv.bitemporal import BitemporalSpec
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 from provisa.security.masking import MaskingRule, MaskType
@@ -171,7 +172,7 @@ class _Model:
 
         surface = role_surface(self.state, role)
         labels = cypher_router._build_label_map(surface.context, role, self.state)
-        ids = {"customer": VIEW, "top": TOP, "by_class": BY_CLASS}
+        ids = {"people": PEOPLE, "customer": VIEW, "top": TOP, "by_class": BY_CLASS}
         (node,) = [
             n
             for n in labels.nodes.values()
@@ -425,7 +426,9 @@ async def test_a_view_without_its_build_fails_only_the_statements_that_read_it(
     if kind == "stored":
         monkeypatch.setattr(state, "stored_view_reads", {"hr.customer"})
     else:
-        monkeypatch.setattr(state, "bitemporal_view_reads", {"hr.customer": (None, None)})
+        monkeypatch.setattr(
+            state, "bitemporal_view_reads", {"hr.customer": (None, BitemporalSpec(key=("id",)))}
+        )
     model.store("sales.customer")
 
     with pytest.raises(RuntimeError, match="'hr.customer' has no definition registered"):

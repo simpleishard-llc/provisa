@@ -51,11 +51,10 @@ def _expanded(tree: exp.Expr, state: Any) -> exp.Expr:  # object-ok: AppState
     """``tree`` with a read of the metrics schema expanded to the metric's SQL (REQ-1317), as the
     pipeline expands it; ``tree`` itself when it reads no metric. An unknown metric or dimension
     is refused by name."""
-    from provisa.compiler.metric_expand import METRICS_SCHEMA, expand_metric_query
+    from provisa.compiler.metric_expand import expand_metric_query, reads_metric
     from provisa.compiler.prepared import metric_tables_from_state
 
-    reads_metric = any(t.db == METRICS_SCHEMA for t in tree.find_all(exp.Table))
-    if not reads_metric:
+    if not reads_metric(tree):
         return tree
     try:
         expanded = expand_metric_query(
@@ -85,7 +84,7 @@ def _cypher(
     from provisa.cypher.sql_to_cypher_helpers import UnresolvedRelationship
 
     try:
-        cypher = semantic_sql_to_cypher(tree.sql(dialect="postgres"), label_map, ctx)
+        cypher = semantic_sql_to_cypher(tree.sql(dialect="postgres"), label_map, ctx, rows=True)
     except UnresolvedRelationship as exc:
         # REQ-464: a join no one relationship type resolves has no Cypher form.
         return Equivalent(None, "JOIN", str(exc))

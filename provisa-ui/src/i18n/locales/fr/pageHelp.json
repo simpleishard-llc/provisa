@@ -15,7 +15,7 @@
       "roles": "Définissez les rôles : leurs droits, leurs domaines et les colonnes qui leur sont restreintes.",
       "rls": "Rédigez des règles de sécurité au niveau des lignes qui limitent les lignes d'une table qu'un rôle peut lire.",
       "schema": "Parcourez le modèle que voit votre rôle, en SDL GraphQL ou sous forme de diagramme de tables et de relations.",
-      "nl": "Posez une question en langage courant et recevez-la sous forme de requête sur vos tables, prête à exécuter.",
+      "nl": "Posez une question en langage courant et obtenez d’abord la réponse, sous forme de graphique ou de tableau, avec la requête correspondante dans chaque langage.",
       "graphql": "Rédigez et exécutez des requêtes GraphQL sur le modèle tel que votre rôle le voit.",
       "cypher": "Interrogez le modèle comme un graphe de propriétés en Cypher et explorez le résultat sous forme de nœuds et d'arêtes.",
       "sparql": "Interrogez le modèle en RDF avec SPARQL et explorez le résultat sous forme de graphe.",
@@ -65,7 +65,9 @@
       "import": "Importez une configuration Hasura v2 ou Hasura DDN dans le modèle.",
       "tags": "Définissez les étiquettes qui indiquent ce qu'est un objet, ce qui le régit et où il en est dans son workflow et son cycle de vie.",
       "contextEntities": "Consultez les entités construites à partir des colonnes étiquetées et créez-en une à partir d'un terme du glossaire.",
-      "contextSearch": "Posez une seule question à tous les textes que vous pouvez lire, dans les tables et les documents à la fois."
+      "contextSearch": "Posez une seule question à tous les textes que vous pouvez lire, dans les tables et les documents à la fois.",
+      "agents": "Ouvrez un agent que vous pouvez utiliser, ou copiez son adresse pour un client MCP.",
+      "agent": "Interrogez un agent qui connaît ses propres domaines, commandes et instructions."
     }
   }
 }

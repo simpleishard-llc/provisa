@@ -27,6 +27,7 @@ from provisa.compiler.naming import (
     lowered_catalog,
     postgraphile_served,
 )
+from provisa.compiler.drifted_columns import DriftedColumns, drifted
 from provisa.compiler.native_nested import NestedColumn, NestedColumns
 from provisa.compiler.native_subtype import SubtypeColumns
 from provisa.compiler.schema_types import physical_table_name
@@ -106,12 +107,48 @@ def _visible_unique_constraints(
     ]
 
 
+def _published_names(t: _TableInfoProto, raw: Mapping) -> dict[str, str]:  # REQ-040
+    """The name each column of ``t`` the role is served is published under, no two alike and none
+    a computed column's of the table (naming.unique_names)."""
+    from provisa.compiler.naming import apply_sql_name, unique_names
+
+    return unique_names(
+        {
+            c["column_name"]: c.get("alias") or apply_sql_name(c["column_name"])
+            for c in t.visible_columns
+        },
+        [c["name"] for c in raw.get("computed_columns") or []],
+    )
+
+
+def _withheld_names(
+    t: _TableInfoProto, raw: Mapping, published: Mapping[str, str]
+) -> dict[str, str]:  # REQ-039, REQ-040
+    """The name each column of ``t`` the role is not served is published under: none a served
+    column, a computed column or a parameter has."""
+    from provisa.compiler.naming import apply_sql_name, unique_names
+
+    return unique_names(
+        {
+            c["column_name"]: c.get("alias") or apply_sql_name(c["column_name"])
+            for c in raw["columns"]
+            if c["column_name"] not in published and not c.get("native_filter_type")
+        },
+        [
+            *published.values(),
+            *(c["name"] for c in raw.get("computed_columns") or []),
+            *(c["column_name"] for c in t.native_filter_columns),
+        ],
+    )
+
+
 def _register_table_in_ctx(
     t: _TableInfoProto,
     ctx: CompilationContext,
     si: object,  # object-ok: circular import boundary — SchemaInput imported inside function body
     physical_map: dict[tuple[str, str], str],
     declared_unique: dict[int, list[dict]],
+    raw: Mapping,
 ) -> None:
     """Register one visible table and its column metadata into ctx."""
     from provisa.compiler.naming import apply_gql_name, apply_sql_name
@@ -186,23 +223,43 @@ def _register_table_in_ctx(
     if postgraphile_served(t.gql_convention_override, t.domain_id):  # REQ-2398
         ctx.postgraphile_tables = ctx.postgraphile_tables | {t.table_id}
 
+    published = _published_names(t, raw)
+    ctx.physical_to_sql.update({(t.table_id, phys): name for phys, name in published.items()})
+    ctx.withheld_to_sql.update(
+        {(t.table_id, phys): name for phys, name in _withheld_names(t, raw, published).items()}
+    )
+
     # REQ-1319: precompile each role-visible single-table metric into its physical inline
     # SQL, so _compile_aggregate_field/_compile_group_by_field select a metric exactly like
     # a sum/avg column — the same expansion the raw-SQL pipeline applies (REQ-1317).
     from provisa.compiler.metric_expand import inline_metric_sql
 
+    _drifts = {
+        c["column_name"].lower(): found
+        for c in t.visible_columns
+        if (found := drifted(t.table_name, c)) is not None
+    }
     for m in t.metrics:
 
-        def _resolve(col_name: str, _t: "_TableInfoProto" = t, _name: str = m["name"]) -> str:
+        def _resolve(
+            said: str,
+            _t: "_TableInfoProto" = t,
+            _name: str = m["name"],
+            _columns: Mapping[str, str] = m["columns"],
+        ) -> str:
+            col_name = _columns.get(said.lower(), said)  # one the table lacks is refused below
             if col_name.lower() not in _t.column_metadata:
                 raise ValueError(
                     f"metric {_name!r}: column {col_name!r} is not a column of "
                     f"table {_t.table_name!r}"
                 )
-            return col_name
+            found = _drifts.get(col_name.lower())
+            if found is not None:  # REQ-2320: its read is refused, never the build
+                ctx.refused_metrics[(_t.table_id, _name)] = found
+            return ctx.written(_t.table_id, col_name)
 
         ctx.metric_exprs[(t.table_id, m["name"])] = inline_metric_sql(
-            m["name"], m["expression"], t.table_name, _resolve
+            m["name"], m["expression"], m["read_as"], _resolve
         )
 
     ctx.pk_columns[t.table_id] = [
@@ -254,10 +311,9 @@ def _register_table_in_ctx(
         gql = col.get("alias") or apply_gql_name(phys, getattr(t, "gql_convention_override", None))
         if gql != phys:
             ctx.exposed_to_physical[(t.table_id, gql)] = phys
-        sql_name = col.get("alias") or apply_sql_name(phys)
+        sql_name = published[phys]
         if sql_name != phys and sql_name != gql:
             ctx.exposed_to_physical[(t.table_id, sql_name)] = phys
-        ctx.physical_to_sql[(t.table_id, phys)] = sql_name
         ctx.physical_to_gql[(t.table_id, phys)] = gql
         if col.get("alias"):
             ctx.column_aliases[(t.table_id, phys)] = col["alias"]
@@ -807,13 +863,38 @@ def _nested_columns(
                 col.get("array_depth") or 0,
                 col.get("element_type"),
                 col.get("native_platform") or "",
-                # REQ-2320: what its source states now, where that is not its recorded type
-                (td["table_name"], col["drifted_to"]) if col.get("drifted_to") else None,
             )
             phys = col["column_name"]
             names = out.setdefault(key, {})
             names[phys.lower()] = nested
             names[(col.get("alias") or apply_sql_name(phys)).lower()] = nested
+    return out
+
+
+def _drifted_columns(
+    si: object,  # object-ok: circular-import boundary — SchemaInput imported inside function body
+    physical_map: dict[tuple[str, str], str],
+) -> DriftedColumns:
+    """REQ-2320: every registered column whose type at its source is no longer its recorded one,
+    keyed like ``_nested_columns``. All registered tables: a drift is a fact of the table."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.compiler.schema_gen import SchemaInput
+
+    assert isinstance(si, SchemaInput)
+    out: DriftedColumns = {}
+    for td in si.tables:
+        for col in td.get("columns") or []:
+            found = drifted(td["table_name"], col)
+            if found is None:
+                continue
+            key = (
+                td["schema_name"].lower(),
+                physical_table_name(physical_map, td["source_id"], td["table_name"]).lower(),
+            )
+            phys = col["column_name"]
+            names = out.setdefault(key, {})
+            names[phys.lower()] = found
+            names[(col.get("alias") or apply_sql_name(phys)).lower()] = found
     return out
 
 
@@ -939,15 +1020,18 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
 
     # REQ-1093: each table's declared UNIQUE constraints, by id (_visible_unique_constraints).
     declared_unique: dict[int, list[dict]] = {}
+    raw: dict[int, dict] = {}
     for tbl in si.tables:
+        raw.setdefault(tbl["id"], tbl)
         declared_unique.setdefault(tbl["id"], tbl.get("unique_constraints", []))
     for t in tables:
-        _register_table_in_ctx(t, ctx, si, physical_map, declared_unique)
+        _register_table_in_ctx(t, ctx, si, physical_map, declared_unique, raw[t.table_id])
     marked = _mark_named_by_catalog(ctx)  # REQ-039, REQ-1366
 
     ctx.row_level_tables = si.row_level_tables
     ctx.epoch_columns = _epoch_columns(si, physical_map)
     ctx.nested_columns = _nested_columns(si, physical_map)
+    ctx.drifted_columns = _drifted_columns(si, physical_map)
     ctx.subtype_columns = _columns_of_subtypes(si, physical_map, lambda s: s.semantics is not None)
     ctx.read_columns = _columns_of_subtypes(si, physical_map, lambda s: s.base == "text")
     ctx.instant_columns = _instant_columns(si, physical_map)

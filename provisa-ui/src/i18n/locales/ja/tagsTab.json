@@ -20,6 +20,7 @@
     "scope_rls_rule": "行ルール",
     "scope_role": "ロール",
     "scope_metric": "メトリクス",
+    "scope_agent": "エージェント",
     "scope_document": "ドキュメント",
     "scope_section": "ドキュメントのセクション",
     "idLabel": "タグID",
@@ -64,13 +65,14 @@
     "derivedTag": "派生",
     "derivedTagHelp": "各オブジェクト自身の登録から導出され、割り当てられることはありません",
     "purposeTitle": "タグの目的",
-    "purposeBody": "タグは組織全体で固定の意味を持つ 1 つのラベルで、ソース、テーブル、列、リレーションシップ、コマンドに適用されます。タグは動作を変えます。technical はデータプロダクトのエクスポートから列を除外し、entity は列の値を検索用語彙にし、deprecated はコンシューマーに移行を促します。",
+    "purposeBody": "タグは組織全体で固定の意味を持つ 1 つのラベルで、ソース、ドメイン、テーブル、列、リレーションシップ、コマンドに適用されます。タグは動作を変えます。technical はデータプロダクトのエクスポートから列を除外し、entity は列の値を検索用語彙にし、deprecated はコンシューマーに移行を促します。",
     "purposeAdd": "複数のオブジェクトタイプに適用されるタグは 1 つのタグなので、スコープ付きのいずれかのリストで編集するとすべてに反映されます。",
     "purposeAria": "タグについて",
     "outsideTitle": "許可ドメイン外の割り当て",
     "outsideBody": "保存後もこれらの割り当ては残っています。不要になったオブジェクトからはタグを外してください。",
     "outsideItem": "{{kind}} {{name}}（{{domains}}）",
     "templateSection": "テンプレート",
-    "noMatch": "フィルターに一致するタグはありません"
+    "noMatch": "フィルターに一致するタグはありません",
+    "scope_domain": "ドメイン"
   }
 }

@@ -83,12 +83,14 @@ async def test_the_reconcile_worklist_resolves_a_native_nested_column_as_json(mo
                 "data_type": "bigint",
                 "is_primary_key": True,
                 "native_filter_type": None,
+                "embedding": False,
             },
             {
                 "column_name": "tags",
                 "data_type": stored,
                 "is_primary_key": False,
                 "native_filter_type": None,
+                "embedding": False,
             },
         ],
     }

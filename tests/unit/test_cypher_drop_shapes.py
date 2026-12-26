@@ -21,6 +21,7 @@ from provisa.gql.assembler import Node, assemble_rows, take_cut
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.translator import cypher_to_sql
 from provisa.transpiler.transpile import transpile_to_duckdb
+from tests.unit import node_numbers_in_duckdb
 from tests.unit.test_sparql_compiler import (  # noqa: F401 -- the fixtures
     _model,
     con,
@@ -114,5 +115,7 @@ def test_a_branch_no_path_joins_returns_nulls(con):
 
 
 def test_show_children_reads_every_label_pair(con):
+    numbers = node_numbers_in_duckdb.register(con)
+    numbers["Person|1"] = 1
     rows = _rows(con, CHILDREN)
     assert sorted(_name(r["child"]) or "" for r in rows) == ["Acme", "Bo"]

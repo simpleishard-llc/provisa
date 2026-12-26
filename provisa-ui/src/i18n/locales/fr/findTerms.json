@@ -71,13 +71,13 @@
     "failed": "L'analyse s'est arrêtée : {{error}}",
     "summary": "{{passages}} passages lus, {{mentions}} mentions, {{candidates}} termes candidats.",
     "leftOut": "Écartés : {{count}} qui ne sont pas des concepts de l'ontologie (comme des personnes ou des entreprises nommées), {{misquoted}} non cités depuis leur passage, {{unresolved}} non rattachés à un terme.",
+    "leftOutEveryday": "Mots courants employés mais non expliqués : {{n}}.",
     "filterToReview": "À revoir",
     "filterAll": "Tous",
     "selectAll": "Sélectionner tous les brouillons à revoir",
     "acceptSelected": "Accepter la sélection",
     "acceptSelectedHint": "Chaque brouillon sélectionné est décidé comme il le propose : un nouveau terme est ajouté, une correspondance est fusionnée dans le terme correspondant.",
     "bulkDone_one": "{{count}} brouillon décidé.",
-    "bulkDone_many": "{{count}} de brouillons décidés.",
     "bulkDone_other": "{{count}} brouillons décidés.",
     "bulkRefused": "{{name}} : {{message}}",
     "proposeRelationships": "Proposer des relations",
@@ -113,7 +113,6 @@
     "variantReference": "renvoi",
     "noSynonyms": "Aucun trouvé.",
     "passages_one": "{{count}} passage source",
-    "passages_many": "{{count}} de passages sources",
     "passages_other": "{{count}} passages sources",
     "passageWhere": "{{document}}, {{where}}",
     "section": "section {{section}}",
@@ -135,6 +134,8 @@
     "name": "Nom",
     "acceptDone": "{{name}} ajouté à l'ontologie.",
     "mergeDone": "{{name}} fusionné.",
-    "rejectDone": "{{name}} rejeté."
+    "rejectDone": "{{name}} rejeté.",
+    "bulkDone_many": "{{count}} de brouillons décidés.",
+    "passages_many": "{{count}} de passages sources"
   }
 }

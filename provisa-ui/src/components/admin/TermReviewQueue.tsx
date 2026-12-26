@@ -16,7 +16,7 @@
 // terms are then handed to Generate relationships. A table's passage is cited by the table and
 // the row's id (REQ-2202).
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
@@ -208,6 +208,7 @@ function ProposalBadge({ draft }: { draft: Draft }) {
 
 function DraftCard({
   draft,
+  at,
   document,
   fromTable,
   terms,
@@ -216,6 +217,8 @@ function DraftCard({
   onChanged,
 }: {
   draft: Draft;
+  /** The link that opened the queue names this draft. */
+  at: boolean;
   document: string;
   /** The scan read a table (REQ-2202), not a document. */
   fromTable: boolean;
@@ -237,6 +240,11 @@ function DraftCard({
   const [useDefinition, setUseDefinition] = useState(false);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const card = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (at) card.current?.scrollIntoView({ block: "center" });
+  }, [at]);
 
   const run = async (fn: () => Promise<unknown>, message: string) => {
     setProblem("");
@@ -261,7 +269,14 @@ function DraftCard({
     );
 
   return (
-    <Card withBorder padding="sm" data-testid={`find-terms-draft-${draft.id}`}>
+    <Card
+      ref={card}
+      withBorder
+      padding="sm"
+      style={at ? { borderColor: "var(--mantine-primary-color-filled)" } : undefined}
+      data-testid={`find-terms-draft-${draft.id}`}
+      data-at={at || undefined}
+    >
       <Stack gap="xs">
         <Group justify="space-between" align="flex-start" wrap="nowrap">
           <Group gap="xs" align="center" wrap="wrap">
@@ -524,11 +539,14 @@ function DraftCard({
 
 export function TermReviewQueue({
   scanId,
+  atDraft = null,
   terms,
   onBack,
   onGlossaryChanged,
 }: {
   scanId: number;
+  /** The draft the queue opens at: marked, and brought into view. */
+  atDraft?: number | null;
   terms: GlossaryTermSummary[];
   onBack: () => void;
   onGlossaryChanged: () => void;
@@ -709,6 +727,9 @@ export function TermReviewQueue({
                 misquoted: summary.left_out.quote_not_in_passage,
                 unresolved: summary.left_out.unresolved,
               })}
+              {summary.left_out.everyday !== undefined &&
+                summary.left_out.everyday > 0 &&
+                ` ${t("findTerms.leftOutEveryday", { n: summary.left_out.everyday })}`}
             </Text>
           )}
         </Stack>
@@ -786,6 +807,7 @@ export function TermReviewQueue({
           <DraftCard
             key={`${d.id}-${d.status}`}
             draft={d}
+            at={d.id === atDraft}
             document={scan.document_title}
             fromTable={scan.source_table != null}
             terms={terms}

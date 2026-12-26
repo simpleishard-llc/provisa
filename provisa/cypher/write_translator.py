@@ -1077,8 +1077,6 @@ _NOT_IN_A_WRITES_WHERE = frozenset(
         "endnode",
         "properties",
         "keys",
-        "id",
-        "elementid",
     }
 )
 
@@ -1188,6 +1186,36 @@ class _MatchedRowWhere:
         if distinct or name.lower() in _NOT_IN_A_WRITES_WHERE:
             raise self._refused(f"{name}()")
         return exp.Anonymous(this=name, expressions=args)
+
+    def resolve_node_id(
+        self,
+        name: str,
+        var: str | None,
+        lowered: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """id(n) of the matched node (REQ-394): its number, as a read has it, put in the statement
+        by ``graph_analytics.node_numbers`` before the write is governed; elementId(n), its text."""
+        from provisa.gql.select_builder import node_identity
+        from provisa.gql.translator_types import NODE_NUMBER
+
+        if isinstance(lowered, exp.Null):
+            return exp.Null()
+        if var is None or name not in ("id", "elementid"):
+            raise self._refused(f"{name}() of anything but {self._variable}")
+        number = exp.Anonymous(this=NODE_NUMBER, expressions=[node_identity(None, self._mapping)])
+        if name == "id":
+            return number
+        return exp.Cast(this=number, to=exp.DataType.build("VARCHAR"))
+
+    def resolve_node(
+        self,
+        expr: Any,
+        lower: Any,
+    ) -> tuple[exp.Expression, exp.Expression] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise self._refused("a virtual node or relationship")
+
+    def resolve_path(self, expr: Any, lower: Any) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        raise self._refused("a path")
 
     def resolve_term(self, node: Any) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         raise self._refused("an RDF term")

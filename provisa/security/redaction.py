@@ -974,8 +974,26 @@ class _Edges(NamedTuple):
     tags: dict[str, list[int]]
 
 
+class _ThisText:
+    """A text as the key of what was read of it, equal to that very object alone. A string found
+    again by its characters is compared with the whole of an equal one kept from an earlier
+    reading, at each lookup: a line hidden a second time cost the square of its length."""
+
+    __slots__ = ("text",)
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __hash__(self) -> int:
+        return id(self.text)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _ThisText) and self.text is other.text
+
+
 @lru_cache(maxsize=8)
-def _edges(text: str) -> _Edges:
+def _edges(this: _ThisText) -> _Edges:
+    text = this.text
     starts: list[int] = []
     ends: list[int] = []
     depths: list[int] = []
@@ -1008,7 +1026,7 @@ def _block_end(text: str, at: int) -> int:
     """Where the block comment opened before ``at`` ends, its nested ones read; -1 if never, as
     :meth:`str.find` says it. The edges are those one scan of the whole text reads, so each
     reading costs a bounded number of steps."""
-    edges = _edges(text)
+    edges = _edges(_ThisText(text))
     i = bisect_left(edges.starts, at)
     if i == len(edges.starts):
         return -1
@@ -1022,14 +1040,14 @@ def _block_end(text: str, at: int) -> int:
 
 def _next_close(text: str, at: int) -> int:
     """Where the first ``*/`` from ``at`` begins; -1 if none, as :meth:`str.find` says it."""
-    closes = _edges(text).closes
+    closes = _edges(_ThisText(text)).closes
     i = bisect_left(closes, at)
     return closes[i] if i < len(closes) else -1
 
 
 def _next_tag(text: str, tag: str, at: int) -> int:
     """Where the first ``tag`` (a dollar quote's ``$tag$``) from ``at`` begins; -1 if none."""
-    ats = _edges(text).tags.get(tag, [])
+    ats = _edges(_ThisText(text)).tags.get(tag, [])
     i = bisect_left(ats, at)
     return ats[i] if i < len(ats) else -1
 
@@ -1964,9 +1982,10 @@ _PATH_SEGMENT = re.compile(r"[^/]++")
 
 
 @lru_cache(maxsize=8)
-def _url_path_segments(text: str) -> tuple[list[int], list[int]]:
-    """Where each segment of each URL path of ``text`` begins, and where it ends, in order; a
+def _url_path_segments(this: _ThisText) -> tuple[list[int], list[int]]:
+    """Where each segment of each URL path of the text begins, and where it ends, in order; a
     segment holding ``=`` is left out. Read once for a text, in one pass."""
+    text = this.text
     starts: list[int] = []
     ends: list[int] = []
     for path in _URL_PATH.finditer(text):
@@ -1983,7 +2002,7 @@ def _in_url_path(text: str, start: int, end: int) -> bool:
     not a credential's field, so no value follows it (REQ-2087; a uvicorn access line's client
     address, HTTP version and status are shown whole). A query string's key (``?token=x``) and a
     segment holding ``=`` are no such segment: each is still read."""
-    starts, ends = _url_path_segments(text)
+    starts, ends = _url_path_segments(_ThisText(text))
     i = bisect_right(starts, start) - 1
     return i >= 0 and end <= ends[i]
 

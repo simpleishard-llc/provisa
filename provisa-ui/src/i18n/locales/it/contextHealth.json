@@ -58,10 +58,10 @@
     "relationshipsCheck_one_to_one_repeats": "Valori uno a uno presenti più volte: {{count}}",
     "relationshipsCheck_identity_across_terms": "Relazione di identità tra tabelle di due termini diversi",
     "relationshipsCheck_identity_names_disagree": "Relazione di identità i cui nomi alle due estremità non concordano: {{count}}",
-    "relationshipsUncovered": "Relazioni di tabella non coperte da alcun arco di termine",
+    "relationshipsUncovered": "Relazioni di tabella gerarchiche non coperte da alcun arco di termine",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, con i termini più specifici",
-    "relationshipsUnstated": "Archi di termine non stabiliti da alcuna relazione di tabella",
+    "relationshipsUnstated": "Archi di termine «Parte di» non stabiliti da alcuna relazione di tabella",
     "relationshipsNoEntityEdges": "Archi di termine tra entità senza archi di entità",
     "relationshipsWaiting": "Relazioni di tabella i cui termini delle tabelle sono ancora bozze",
     "relationshipsProposed": "Archi di termine proposti da confermare",
@@ -95,14 +95,17 @@
     "bulkAcceptTitle": "Accetta gli archi di termine suggeriti",
     "bulkAcceptEdge": "Arco di termine",
     "bulkAcceptCovers": "Relazioni",
-    "crosswalkTitle": "Righe di riferimento incrociato rifiutate",
-    "crosswalkCount": "Righe non collegate",
-    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, sistema {{system}}, chiave {{key}}",
+    "crosswalkTitle": "Righe del crosswalk MDM non applicate",
+    "crosswalkCount": "Righe non applicate",
+    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "Nessun ID d'oro",
-      "unmapped_system": "Nessuna associazione indica il suo sistema di origine (ID d'oro {{golden}})",
-      "undecodable_key": "Il suo testo di chiave non si decodifica nella chiave della tabella (ID d'oro {{golden}})",
-      "no_source_row": "Nessuna riga della tabella associata ha questa chiave (ID d'oro {{golden}})"
+      "no_master_id": "Nessun ID master",
+      "unknown_table": "Nessuna tabella con quel nome alimenta l'entità (ID master {{master}})",
+      "unknown_columns": "La tabella non ha quelle colonne (ID master {{master}})",
+      "bad_keys": "Le sue chiavi non sono leggibili (ID master {{master}})",
+      "unknown_key": "Nessuna riga ha queste chiavi (ID master {{master}})",
+      "several_rows": "Più righe hanno queste chiavi (ID master {{master}})",
+      "mdms_disagree": "Gli MDM non concordano su questo record (ID master {{master}})"
     }
   }
 }

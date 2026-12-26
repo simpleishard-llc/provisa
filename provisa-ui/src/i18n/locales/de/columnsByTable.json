@@ -1,0 +1,14 @@
+{
+  "columnsByTable": {
+    "search": "Tabellen und Spalten suchen",
+    "searchWithRole": "Tabellen, Spalten und Rollen suchen",
+    "noMatch": "Keine Spalte passt.",
+    "open": "Spalten von {{table}} anzeigen",
+    "close": "Spalten von {{table}} ausblenden",
+    "restrictedTo": "beschränkt auf <roles></roles>",
+    "count_one": "{{count}} Spalte",
+    "count_other": "{{count}} Spalten",
+    "countFound_one": "{{found}} von {{count}} Spalte",
+    "countFound_other": "{{found}} von {{count}} Spalten"
+  }
+}

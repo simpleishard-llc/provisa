@@ -19,6 +19,7 @@ import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
+    capabilities: ["chat", "query_development"],
     role: { id: "org_admin" },
     selectedRoles: [{ id: "org_admin" }],
     actingRoles: "org_admin",

@@ -20,7 +20,8 @@ The moments recorded:
 
     start      at Guaranteed, before the statement runs (REQ-2410, provisa/audit/start.py)
     denial     governance refused the statement (403), written before the PermissionError leaves
-               the planner — this is what ``policy_denials`` reports on
+               the planner — this is what ``policy_denials`` reports on. A write is refused at more
+               stages than a read is; each is wrapped in :func:`write_refusals_recorded`
     completion  the statement reached a terminal, with the real status and wall-clock duration
 
 The row lands in the ORG's tenant database (``query_audit_log`` lives in ``org_<id>``, created by
@@ -34,10 +35,15 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field, replace
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
-from provisa.audit.context import AuditIdentity, current_audit_identity
+from provisa.audit.context import (
+    AuditIdentity,
+    current_audit_identity,
+    refusal_left_to_the_request,
+)
 from provisa.audit.level import query_log_on
 from provisa.audit.start import open_start
 from provisa.core.read_refusal import ReadRefused
@@ -525,3 +531,31 @@ async def write_denial(
         403,
         state,
     )
+
+
+@contextmanager
+def write_refusals_recorded(
+    query_text: str,
+    role_id: str,
+    tree: "exp.Expr",
+    gov_ctx: "GovernanceContext | None",
+    state: Any,
+) -> Iterator[None]:
+    """Record the refusal of the write ``tree`` that leaves the block, as a refused read's is
+    (:func:`write_denial`). Every refusal of what a role may write is a ``PermissionError``; a
+    write its table's source cannot take is none, whatever the role holds, and is not recorded as
+    one. A read is not recorded here: its refusals are recorded where they are found.
+
+    Not put round a stage that records its own refusals (the approval hook's, the validator's):
+    one refusal is one row. For the same reason a statement of a request whose own row records how
+    it ended (``/data/graphql``) writes none here: the request's row is the 403."""
+    from provisa.compiler.write_admission import is_write
+    from provisa.pgwire.statement_shape import now
+
+    try:
+        yield
+    except PermissionError:
+        if is_write(tree) and not refusal_left_to_the_request():  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
+            # The record is handed to the audit writer: nothing in it waits, on a loop or off one.
+            now(write_denial(query_text, role_id, tree, gov_ctx, state))
+        raise

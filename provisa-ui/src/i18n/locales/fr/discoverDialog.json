@@ -7,7 +7,7 @@
     "semanticsNoKey": "Sémantique : non disponible. Aucun fournisseur d'IA n'a de clé. Définissez-en une dans Administration, Modèles d'IA.",
     "keyValues": "Recouvrement des valeurs de clé",
     "threshold": "Cocher à partir de",
-    "thresholdHint": "Les suggestions ayant ce score ou plus sont cochées. Le modèle en est informé.",
+    "thresholdHint": "Les suggestions ayant ce score ou plus sont vérifiées sur leurs données, et celles qui réussissent sont cochées au départ. Le modèle en est informé.",
     "samplesPerColumn": "Valeurs d'exemple par colonne",
     "samplesPerColumnHint": "Les valeurs distinctes de chaque colonne comparée montrées au modèle.",
     "cutoff": "Mesurer à partir de",

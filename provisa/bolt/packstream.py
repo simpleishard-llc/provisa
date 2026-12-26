@@ -34,7 +34,6 @@ from decimal import Decimal
 from typing import Any
 
 from provisa.core.numeric_type import decimal_text
-from provisa.ephemeral.store import is_session_node_key, session_node_number
 
 
 # ── Struct tag constants ───────────────────────────────────────────────────────
@@ -293,25 +292,22 @@ def _is_node_dict(d: dict) -> bool:
 
 
 def _is_rel_dict(d: dict) -> bool:
-    return "type" in d and "startNode" in d and "endNode" in d
+    return "identity" in d and "type" in d and "startNode" in d and "endNode" in d
 
 
 def _is_path_dict(d: dict) -> bool:
     return "nodes" in d and "edges" in d
 
 
-def _element_id(raw: Any) -> int:
-    """A node's or relationship's Bolt element id: its registered integer id; a graph session's
-    own node's, its number in the session negated, the ``nodeId`` a gds procedure answers it by
-    (REQ-2448) on every worker; or one derived from its identity (a graph session's objects are
-    never registered, REQ-2176), so two of them are never one element to the driver."""
-    if isinstance(raw, int):
-        return raw
-    if isinstance(raw, str):
-        own = raw.rpartition("|")[2]  # ``e:7``, or under a label it was read by, ``Note|e:7``
-        if is_session_node_key(own):
-            return session_node_number(own)
-    return abs(hash(raw)) & 0x7FFFFFFF if raw else 0
+def _element_id(number: Any) -> int:
+    """A node's or relationship's Bolt element id: the number it was answered with
+    (``ephemeral.seam.identified``), the same on every worker and no other's -- its registered id
+    (REQ-394), or a graph session's own, its number in the session negated (REQ-2176, REQ-2448).
+    One still named by its identity is refused: a number made of its text would differ on each
+    worker, and could be another's."""
+    if isinstance(number, int) and not isinstance(number, bool):
+        return number
+    raise ValueError(f"a node or relationship of the answer has no number: {number!r}")
 
 
 def _pack_node_dict(d: dict) -> bytes:
@@ -332,24 +328,16 @@ def _pack_node_dict(d: dict) -> bytes:
 
 
 def _pack_rel_dict(d: dict) -> bytes:
-    raw_id = d.get("identity", 0)
-    # Relationship element_id must be a unique integer; identities are composite strings
-    # (e.g. "SUBMITTED_BY:1-1"). Without this, every edge packs as id 0 and the Browser
-    # dedups them all to one.
-    element_id = _element_id(raw_id)
-    start = d.get("startNode") or {}
-    end = d.get("endNode") or {}
-    start_id = _element_id(start.get("id", 0)) if isinstance(start, dict) else 0
-    end_id = _element_id(end.get("id", 0)) if isinstance(end, dict) else 0
+    element_id = _element_id(d["identity"])
+    start_id = _element_id(d["startNode"]["id"])
+    end_id = _element_id(d["endNode"]["id"])
     props = {k: v for k, v in (d.get("properties") or {}).items() if v is not None}
     return _rel_ext(element_id, start_id, end_id, d.get("type", ""), props)
 
 
 def _pack_unbound_rel(d: dict) -> bytes:
     """Pack an edge dict as UnboundRelationship for use inside a Path struct."""
-    raw_id = d.get("identity", "")
-    # Derive a stable integer ID from the identity string.
-    element_id = abs(hash(raw_id)) & 0x7FFFFFFF if raw_id else 0
+    element_id = _element_id(d["identity"])
     props = {k: v for k, v in (d.get("properties") or {}).items() if v is not None}
     return _unbound_rel_ext(element_id, d.get("type", ""), props)
 
@@ -360,8 +348,9 @@ def _pack_path_dict(d: dict) -> bytes:
     # Path struct: (nodes: [Node], rels: [UnboundRelationship], sequence: [Integer])
     # Sequence encodes alternating rel-index (1-based, negative = reversed) and node-index.
     sequence = []
-    for i, _ in enumerate(edges):
-        sequence.append(i + 1)  # rel index (1-based)
+    for i, edge in enumerate(edges):
+        forward = edge["startNode"]["id"] == nodes[i]["id"]
+        sequence.append(i + 1 if forward else -(i + 1))  # rel index (1-based)
         sequence.append(i + 1)  # next node index
     packed_nodes = _list_header(len(nodes)) + b"".join(_pack_value(n) for n in nodes)
     # Edges inside a Path must be UnboundRelationship (tag 0x72, 4 fields), not full Relationship.

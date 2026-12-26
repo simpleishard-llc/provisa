@@ -26,6 +26,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 
 from provisa.api.admin import access_requests as access
+from provisa.api.admin.capabilities import require_person
 from provisa.api.errors import ApiError
 from provisa.api.idempotency import once
 
@@ -58,10 +59,7 @@ class AccessRequestBody(BaseModel):
 
 
 def _requester(request: Request) -> str:
-    user_id = getattr(getattr(request.state, "identity", None), "user_id", access.ANONYMOUS)
-    if user_id == access.ANONYMOUS:
-        raise ApiError(401, "access_request.sign_in_required", "sign in to request access")
-    return user_id
+    return require_person(request, "access_request.sign_in_required", "sign in to request access")
 
 
 def _ref(column: "ColumnBody | dict[str, Any]") -> access.ColumnRef:

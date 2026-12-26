@@ -128,6 +128,10 @@ class _Pool:
         return False
 
 
+async def _stored_none(_conn, _table):
+    return {}
+
+
 def _source(monkeypatch, listed: list[AvailableColumnType]) -> None:
     async def _meta(source_id, schema_name, table_name):
         return listed
@@ -137,6 +141,7 @@ def _source(monkeypatch, listed: list[AvailableColumnType]) -> None:
 
     monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", _meta)
     monkeypatch.setattr("provisa.core.repositories.table.stored_column_types", _stored)
+    monkeypatch.setattr("provisa.core.repositories.table.listed_types", _stored_none)
 
 
 def _name() -> AvailableColumnType:

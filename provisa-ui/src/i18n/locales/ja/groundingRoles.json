@@ -5,7 +5,8 @@
       "identifier": "識別子",
       "attribute": "属性",
       "alias": "別名",
-      "key": "権威キー"
+      "key": "権威キー",
+      "locator": "同一性リレーションシップ"
     },
     "none": "ソースではない",
     "undecided": "未決定",

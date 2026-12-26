@@ -119,8 +119,8 @@ def _config() -> dict:
                 "password": password,
                 # Never served from a copy for being busy: each read is the source's own.
                 "replicate": -1,
-                # DuckDB reaches MariaDB only by a copy, which is built beside and needs a clock.
-                "cache_ttl": 3600,
+                # No cache_ttl, though DuckDB reaches MariaDB only by a copy: a read MariaDB answers
+                # itself is not refused for a copy it never reads (REQ-1661).
                 # The test SQL Server's certificate is self-signed: trusted by declaration.
                 **(
                     {"federation_hints": {"trust_server_certificate": "true"}}

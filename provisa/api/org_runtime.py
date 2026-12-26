@@ -103,7 +103,8 @@ def runtime_key(org_id: str, env: str | None = None) -> str:
 
 
 #: What a request or a listing fills in from the model, or the push wiring notes of its slots for
-#: its next run, which changes no plan.
+#: its next run, which changes no plan; and what is known of the sources' tables, whose changes say
+#: which plans they end (``source_indexes._put_from``).
 _DECIDES_NO_PLAN = frozenset(
     {
         "attach_failures",
@@ -112,6 +113,7 @@ _DECIDES_NO_PLAN = frozenset(
         "json_form_change",
         "logical_slot_sources",
         "mcp_catalog_index",
+        "source_indexes",
         "source_rows",
         "unreached_retry_at",
     }
@@ -290,7 +292,8 @@ class OrgRuntime:
     # REQ-1877: the org's Cypher label maps for the CURRENT schema generation, one per role and
     # domain-access scope (provisa/api/rest/cypher_plan.py). Not the bounded plan store: a map is
     # a pure function of the registry and as large as it, so it stays exactly until the generation
-    # changes, and a new generation's first map drops the previous generation's.
+    # changes: a new generation's first map drops the previous generation's, and a new model in
+    # force every one (:meth:`publish_model`).
     cypher_label_maps: dict[Any, Any] = field(default_factory=dict)
 
     # Full source-row map from the DB, published by _rebuild_schemas so NativeEngineBackend can
@@ -379,7 +382,7 @@ class OrgRuntime:
     # (pool, dialect, catalog name), so a reload rebuilds that state only for a source whose row
     # was added, changed or removed. ``None`` until the first schema build.
     source_rows: dict[str, tuple] | None = None
-    # REQ-2320: each natively nested column whose type at its source is no longer the one it was
+    # REQ-2320: each column whose type at its source is no longer the one it was
     # registered with, as last found (api/column_drift.py). The build marks them.
     column_drift: "Drifts" = field(default_factory=dict)
     # REQ-2404: which columns of the tables are indexed, as last read (core/source_indexes.py), and
@@ -450,6 +453,7 @@ class OrgRuntime:
     role_owner_rows = ModelPart[dict[str, tuple[HeldList, ...]]]()
     idp_entitlements = ModelPart[dict[str, dict[str, dict[str, tuple[str, ...]]]]]()
     data_product_refs = ModelPart[tuple[tuple[str, str], ...]]()
+    agent_refs = ModelPart[tuple[tuple[str, str, tuple[str, ...]], ...]]()
     glossary_term_refs = ModelPart[tuple[tuple[str, tuple[str, ...]], ...]]()
     judgment_basis_ids = ModelPart[tuple[str, ...]]()
 
@@ -552,13 +556,11 @@ class OrgRuntime:
     def replica_routes(self, value: ReplicaRoutes) -> None:
         self.model.replica_routes = value
 
-    @contextmanager
-    def reading(self, model: GovernedModel) -> Iterator[None]:
+    def reading(self, model: GovernedModel) -> "_Reading":
         """Read ``model`` for this work, whichever is in force: a request's, from taking its role's
         surface to its end (``governed_model.governed_on``), and the build of a role's surface
         when first read, from the model it was registered with."""
-        with _model_bound(self, model, builds=self.builds_here and self.model is model):
-            yield
+        return _Reading(self, model)
 
     @contextmanager
     def building(self) -> Iterator[None]:
@@ -720,6 +722,9 @@ class OrgRuntime:
         # After the model: whoever takes the new store's registry then sees which model is in force
         # (``governed_plan.PlanSlot.may_keep``), and none made from the old one is kept there.
         self.compiled_query_cache.renew()
+        # REQ-2149: a label map holds the context it was built from, the replaced model's until the
+        # next Cypher read. A new map of them: a statement overtaken puts its own in the old one.
+        self.cypher_label_maps = {}
         # REQ-2149: what other modules worked out from the replaced model's own lists goes with
         # the lists, as when a runtime is let go (:meth:`let_go`); a list the new model shares
         # stays. Work still running on the replaced model makes its own.
@@ -1128,10 +1133,26 @@ async def count_source_moves(state: Any, db: "Database", *known: str) -> dict[st
     return versions
 
 
-@contextmanager
-def _model_bound(runtime: OrgRuntime, model: GovernedModel, *, builds: bool) -> Iterator[None]:
-    with _opened(_Bound(runtime, model, builds)):
-        yield
+class _Reading:
+    """:meth:`OrgRuntime.reading`, entered once. A class, not a generator: every read binds its
+    model through it (REQ-2396)."""
+
+    __slots__ = ("_runtime", "_model", "_bound", "_token")
+
+    def __init__(self, runtime: OrgRuntime, model: GovernedModel) -> None:
+        self._runtime = runtime
+        self._model = model
+
+    def __enter__(self) -> None:
+        runtime, model = self._runtime, self._model
+        here = runtime._bound_here()
+        builds = here is not None and here.builds and here.model is model
+        self._bound = _Bound(runtime, model, builds)
+        self._token = _models.set(self._bound)
+
+    def __exit__(self, *exc: object) -> None:
+        self._bound.open = False
+        _models.reset(self._token)
 
 
 @contextmanager

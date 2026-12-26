@@ -1,0 +1,59 @@
+{
+  "entityRecord": {
+    "golden": "Golden record",
+    "goldenHelp": "The values kept for this record out of every source row matched to it, each with the column it came from and the rule that kept it.",
+    "value": {
+      "name": "Name",
+      "alias": "Other names",
+      "key": "Authoritative key",
+      "identifier": "Identifier",
+      "attribute": "Attribute"
+    },
+    "reason": {
+      "canonical": "From the canonical source",
+      "authoritative": "The authoritative key",
+      "linked": "An identifier of a matched row"
+    },
+    "nameWithheld": "This record's name comes from a source you cannot read.",
+    "noName": "No source gives this record a name.",
+    "adoptedIn": "Adopted in",
+    "sources": "Source records",
+    "noSources": "You can read none of the source rows matched to this record.",
+    "system": "System",
+    "table": "Table",
+    "key": "Key",
+    "keyUnavailable": "Key not available to you",
+    "matchedBy": "Matched by",
+    "rung": {
+      "locator": "Row locator",
+      "identifier": "Identifier",
+      "key": "Authoritative key",
+      "name": "Name match",
+      "probabilistic": "Probabilistic match"
+    },
+    "ruleIn": "{{rule}} {{space}}",
+    "match": "{{rule}}, score {{score}}",
+    "stewardsAlias": "“{{alias}}” is a steward's alias of “{{canonical}}”",
+    "alias": "“{{alias}}” is an alias of “{{canonical}}”",
+    "reference": "Master id {{master}}, keys {{keys}} in",
+    "lineage": "Lineage",
+    "columnLineage": "Column lineage of {{view}}:",
+    "related": "Related records",
+    "details": "Details",
+    "hubKey": "Hub key",
+    "normName": "Normalized name",
+    "firstSeen": "First seen",
+    "lastSeen": "Last seen",
+    "retired": "Retired",
+    "excluded": "Excluded",
+    "yes": "Yes",
+    "no": "No",
+    "records": "Records",
+    "sourceRows": "Source rows",
+    "needReview": "Aliases to review",
+    "keptValue": "Value",
+    "source": "Source",
+    "whyKept": "Why kept",
+    "valuesOf": "Values of {{table}}, {{key}}"
+  }
+}

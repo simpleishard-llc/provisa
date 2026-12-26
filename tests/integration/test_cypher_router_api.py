@@ -283,19 +283,18 @@ class TestCypherNodeAndRelationshipQueries:
         assert "rows" in data
 
     async def test_id_reference_resolution_no_match(self, client):
-        """id(n) IN [...] with ids that resolve to nothing still exercises the
-        _resolve_id_references lookup path (empty node_ids match) without error."""
+        """REQ-394: id(n) IN [...] of numbers that are no node matches nothing."""
         schema = await _schema(client)
         orders = _label_for_domain(schema, "sales-analytics")
         resp = await _cypher(
             client,
             f"MATCH (n:{orders['label']}) WHERE id(n) IN [999999, 999998] RETURN n LIMIT 1",
         )
-        assert resp.status_code in (200, 400, 500, 503), resp.text
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["rows"] == []
 
     async def test_id_reference_resolution_round_trip(self, client):
-        """Query once to register a node id, then re-query with id(n) IN [<that id>]
-        to exercise the successful id_to_val replacement branch."""
+        """REQ-394: a returned node's id, asked for with id(n) IN [<that id>], finds that node."""
         schema = await _schema(client)
         orders = _label_for_domain(schema, "sales-analytics")
         first = await _cypher(client, f"MATCH (n:{orders['label']}) RETURN n LIMIT 1")
@@ -311,7 +310,9 @@ class TestCypherNodeAndRelationshipQueries:
             client,
             f"MATCH (n:{orders['label']}) WHERE id(n) IN [{int(node_id)}] RETURN n LIMIT 1",
         )
-        assert second.status_code in (200, 400, 500, 503), second.text
+        assert second.status_code == 200, second.text
+        (found,) = second.json()["rows"]
+        assert next(iter(found.values())) == node
 
     async def test_named_params_bound(self, client):
         schema = await _schema(client)

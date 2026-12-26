@@ -339,6 +339,7 @@ async def test_a_password_postgresql_refuses_is_not_told_as_a_timeout(monkeypatc
 )
 async def test_a_preview_reads_the_orgs_secrets(monkeypatch, field, runs, given):
     """The form's credential is a ``${secret:NAME}``: a preview resolves it in the org's vault."""
+    from provisa.api import app
     from provisa.api.admin import _query_api_registration as registration
     from provisa.api.admin import schema_query as sq
 
@@ -356,7 +357,7 @@ async def test_a_preview_reads_the_orgs_secrets(monkeypatch, field, runs, given)
     pool = MagicMock()
     pool.acquire.return_value = contextlib.nullcontext()
     monkeypatch.setattr(sq, "require_capability", lambda *_: None)
-    monkeypatch.setattr(sq, "_get_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr(app.state, "model_db", pool)
     monkeypatch.setattr(sq, "_bound_to_request_org", _binds)
     monkeypatch.setattr(registration, runs, _preview)
     resolver = getattr(sq.Query, field)

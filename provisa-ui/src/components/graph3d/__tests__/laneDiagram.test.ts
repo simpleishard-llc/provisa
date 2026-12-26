@@ -50,7 +50,7 @@ const focusedBy = (data: GraphData, focus: string, depth: number) =>
   );
 
 const lanesOf = (d: ReturnType<typeof laneDiagram>) => {
-  const out: Record<string, string[]> = Object.fromEntries(d.lanes.map((l) => [l, []]));
+  const out: Record<string, string[]> = Object.fromEntries(LANES.map((l) => [l, []]));
   for (const n of d.graph.nodes) out[d.lane.get(n.id) as Lane].push(n.id);
   for (const l of Object.keys(out)) out[l].sort();
   return out;
@@ -269,7 +269,12 @@ describe("the diagram as Mermaid", () => {
   const more = (n: number) => `+${n} columns`;
 
   it("is a flowchart LR with one subgraph per lane drawn", () => {
-    const text = laneMermaid(laneDiagram(shownBy(DATA, "all"), DATA, new Set()), title, more);
+    const text = laneMermaid(
+      laneDiagram(shownBy(DATA, "all"), DATA, new Set()),
+      title,
+      more,
+      (s) => s,
+    );
     const lines = text.split("\n");
     expect(lines[0]).toBe("flowchart LR");
     expect(lines.filter((l) => l.trim().startsWith("subgraph"))).toEqual([
@@ -290,7 +295,7 @@ describe("the diagram as Mermaid", () => {
       new Set(),
       ENGINE_SCOPE,
     );
-    const text = laneMermaid(laneDiagram(shown, DATA, new Set()), title, more);
+    const text = laneMermaid(laneDiagram(shown, DATA, new Set()), title, more, (s) => s);
     expect(text.match(/subgraph/g)).toHaveLength(1);
   });
 
@@ -299,7 +304,12 @@ describe("the diagram as Mermaid", () => {
       nodes: DATA.nodes.map((n) => (n.id === "term:party" ? { ...n, label: 'Party "legal"' } : n)),
       edges: DATA.edges,
     };
-    const text = laneMermaid(laneDiagram(shownBy(data, "all"), data, new Set()), title, more);
+    const text = laneMermaid(
+      laneDiagram(shownBy(data, "all"), data, new Set()),
+      title,
+      more,
+      (s) => s,
+    );
     await expect(mermaid.parse(text)).resolves.toBeTruthy();
   });
 });

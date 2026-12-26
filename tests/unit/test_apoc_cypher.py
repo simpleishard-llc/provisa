@@ -133,14 +133,13 @@ def state(monkeypatch):
 
 async def _rows(query: str, state, role: str = "reader") -> list:
     """The statement's rows: translated, bound for the role, its command rows put in place, and
-    run on DuckDB with its list parameter written in."""
+    run on DuckDB with its list parameter bound."""
     sql_ast, ordered, _ = cypher_to_sql(parse_cypher(query), state.graph, _PARAMS)
     sql_ast = expand_functions(sql_ast, role, state)
     sql = (await put_command_rows(sql_ast, role, state)).sql(dialect="postgres")
     assert ordered == ["EXCLUDED_LABELS"]
     engine_sql = sqlglot.transpile(sql, read="postgres", write="duckdb")[0]
-    excluded = ", ".join(f"'{label}'" for label in _EXCLUDED)
-    return duckdb.sql(engine_sql.replace("$1", f"({excluded})")).fetchall()
+    return duckdb.execute(engine_sql, [list(_EXCLUDED)]).fetchall()
 
 
 async def test_graphrag_reads_each_label_and_its_properties(state):

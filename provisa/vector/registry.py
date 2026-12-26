@@ -63,6 +63,10 @@ class VectorModelRegistry:  # REQ-419
             raise VectorModelError(f"Vector model {model_id!r} is disabled.")
         return model
 
+    def registered(self, model_id: str) -> VectorModel | None:
+        """The model as it is registered, disabled or not; None where it is not."""
+        return self._models.get(model_id)
+
     def is_allowed(self, model_id: str) -> bool:  # REQ-500
         model = self._models.get(model_id)
         return model is not None and model.enabled

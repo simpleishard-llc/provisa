@@ -24,14 +24,22 @@ resolved for the acting role before the statement's SQL is governed.
 
 from __future__ import annotations
 
+import copy
 import json
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, TypeVar, cast
 
 import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
-from provisa.gql.translator_types import AS_NODE, CALL_MARKER
+from provisa.gql.translator_types import (
+    AS_NODE,
+    AS_NODE_ITEMS,
+    AS_NODES,
+    CALL_MARKER,
+    CALL_NODE,
+    GivenNode,
+)
 from provisa.graph_analytics import as_node
 
 
@@ -42,7 +50,7 @@ def _bound(state: Any, role_id: str) -> dict[str, dict]:
 
 
 #: What the statement's own rows are put in place of (put_command_rows), no function of the role's.
-_PUT_LATER = frozenset({CALL_MARKER.lower(), AS_NODE.lower()})
+_PUT_LATER = frozenset(n.lower() for n in (CALL_MARKER, AS_NODE, AS_NODES, AS_NODE_ITEMS))
 
 _E = TypeVar("_E", bound=exp.Expression)
 
@@ -224,11 +232,62 @@ async def put_service_rows(tree: exp.Expr, role_id: str, state: Any) -> exp.Expr
     return tree
 
 
+def _with_nodes(
+    values: list[Any], at: list[GivenNode], numbers: Sequence[int | list[int]]
+) -> list[Any]:
+    """The argument ``values`` with each node's number in its place, or a list's nodes' numbers."""
+    out = copy.deepcopy(values)
+    for node, number in zip(at, numbers, strict=True):
+        path = node["at"]
+        held = out
+        for step in path[:-1]:
+            held = held[step]
+        held[path[-1]] = number
+    return out
+
+
+def _identities(node: GivenNode, held: str) -> list[str]:
+    """The graph identities of the node a call is given, ``held`` as the statement joins it by."""
+    if not node["listed"]:
+        return [held]
+    listed = [json.loads(n) if isinstance(n, str) else n for n in json.loads(held)]
+    return [n["id"] for n in listed if n is not None]
+
+
+async def _rows_for_nodes(
+    table: exp.Table,
+    at: list[GivenNode],
+    call: Callable[[list[Any]], Awaitable[list[dict]]],
+    values: list[Any],
+    role_id: str,
+    state: Any,
+    given: Sequence[Any],
+) -> list[dict]:
+    """The rows of a command called once for each group of nodes the statement matched for it
+    (REQ-2448), read as the role; each row with the identities of the nodes it is for."""
+    from provisa.graph_analytics import node_numbers, nodes
+
+    groups = await node_numbers.matched_for(table, len(at), state, role_id, given)
+    named = [[_identities(n, held) for n, held in zip(at, group, strict=True)] for group in groups]
+    ids = await nodes.ids_of(state, [i for group in named for held in group for i in held])
+    out: list[dict] = []
+    for group, held in zip(groups, named, strict=True):
+        marked = {f"{CALL_NODE}{n}": identity for n, identity in enumerate(group)}
+        numbers = [
+            [ids[i] for i in one] if node["listed"] else ids[one[0]]
+            for node, one in zip(at, held, strict=True)
+        ]
+        rows = await call(_with_nodes(values, at, numbers))
+        out += [{**row, **marked} for row in rows]
+    return out
+
+
 async def put_command_rows(
     tree: exp.Expr, role_id: str, state: Any, given: Sequence[Any] = ()
 ) -> exp.Expr:
     """``tree`` with each composed command call replaced by the command's rows, the command run
-    once per call through the one executor as ``role_id``, then each ``gds.util.asNode`` by the
+    once per call through the one executor as ``role_id`` (once for each group of nodes a call is
+    given of those the statement matched, REQ-2448), then each ``gds.util.asNode`` by the
     node (REQ-2448); ``given``: the values of the statement's parameters, in their order. The
     calls are replaced in ``tree`` itself (REQ-913: the statement stays a tree), which is
     returned."""
@@ -240,13 +299,25 @@ async def put_command_rows(
 
     for table in _command_calls(tree):
         marker = table.this
-        called, yields_json, values_json = (a.this for a in marker.expressions)
+        called, yields_json, values_json, *nodes_json = (a.this for a in marker.expressions)
         yields: list[str] = json.loads(yields_json)
         name = command_named(state, role_id, "cypher", called)
-        args = bind_command_args(name, json.loads(values_json), state, role_id)
+        values = json.loads(values_json)
+        args = bind_command_args(name, values, state, role_id)
         command = state.tracked_functions.get(name) or state.tracked_webhooks[name]
         _check_yields(called, command, yields)
-        rows = await invoke_tracked_function(name, args, state, role_id)
+
+        async def call(bound: list[Any], name: str = name) -> list[dict]:
+            return await invoke_tracked_function(
+                name, bind_command_args(name, bound, state, role_id), state, role_id
+            )
+
+        if nodes_json:
+            at: list[GivenNode] = json.loads(nodes_json[0])
+            rows = await _rows_for_nodes(table, at, call, values, role_id, state, given)
+            yields += [f"{CALL_NODE}{n}" for n in range(len(at))]
+        else:
+            rows = await invoke_tracked_function(name, args, state, role_id)
         if not yields:
             # REQ-2001: a VOID command's call yields nothing and keeps every row: one row of
             # no column the statement reads.

@@ -61,6 +61,13 @@ class Folded:
     # Each model the statement embeds with, in first use order, as its audit record names it:
     # id, provider, dimensions and version (providers.model_version). None: no embed() call.
     audit: tuple[dict[str, Any], ...] | None = None
+    # Those models (``VectorModel``), as they were registered when the calls were resolved.
+    models: tuple[Any, ...] = ()
+
+    def registered_now(self, registry: Any) -> tuple[Any, ...]:
+        """Those models as ``registry`` holds them: ``models`` while none was changed, disabled
+        or removed."""
+        return tuple(registry.registered(m.id) for m in self.models)
 
 
 def mentions(sql: str) -> bool:
@@ -163,7 +170,7 @@ async def fold_tree(tree: exp.Expr, registry: Any, provider_for: Any) -> Folded:
                 "version": await model_version(model, provider_for(model)),
             }
         )
-    return Folded(tree, tuple(rows), tuple(audit))
+    return Folded(tree, tuple(rows), tuple(audit), tuple(registry.get(m) for m in models))
 
 
 def _check_dimensions(vector: Sequence[float], model: Any) -> None:

@@ -93,6 +93,7 @@ def keyed(monkeypatch):
         await _pipeline._cached_before_routing(
             state,
             sql=_TEXT,
+            computed=[],
             params=[],
             role_id="analyst",
             cache_hint=CacheHint(opt_in=True, ttl=None),

@@ -49,6 +49,7 @@ import { GraphPage } from "../pages/GraphPage";
 
 const sent: { url: string; method: string; body?: string }[] = [];
 let sessionChanged = true;
+let schema: { node_labels: unknown[]; relationship_types: unknown[] };
 let session = {
   labels: [{ label: "Draft", nodes: 2, tagged_model_nodes: 0 }],
   types: [{ type: "LINKS", relationships: 1 }],
@@ -67,6 +68,7 @@ beforeEach(() => {
   localStorage.clear();
   sent.length = 0;
   sessionChanged = true;
+  schema = { node_labels: [], relationship_types: [] };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -78,8 +80,9 @@ beforeEach(() => {
           results: [{ statement: "q", status: 200, body: { rows: [], columns: [] } }],
           ...(sessionChanged ? { session_changed: true } : {}),
         });
-      if (u.includes("/data/graph-schema"))
-        return json({ node_labels: [], relationship_types: [] });
+      if (u.includes("/data/graph-counts"))
+        return json({ node_count: 2, rel_count: 1, label_counts: {}, rel_counts: {} });
+      if (u.includes("/data/graph-schema")) return json(schema);
       return json({});
     }),
   );
@@ -117,6 +120,54 @@ describe("the Cypher page's graph session", () => {
             s.url.endsWith("/data/cypher") && s.body?.includes("MATCH (n:Draft) RETURN n LIMIT 25"),
         ),
       ).toBe(true),
+    );
+  });
+
+  const queries = () =>
+    sent
+      .filter((s) => s.url.endsWith("/data/cypher") && s.method === "POST")
+      .map((s) => (JSON.parse(String(s.body)) as { query: string }).query);
+
+  it("returns a session type's relationships with both ends when its pill is clicked", async () => {
+    render(
+      <MantineProvider>
+        <MemoryRouter initialEntries={["/graph"]}>
+          <GraphPage />
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    fireEvent.click(await screen.findByTestId("graph-session-type-LINKS"));
+    await waitFor(() =>
+      expect(queries()).toEqual(["MATCH (a)-[r:LINKS]->(b) RETURN a, r, b LIMIT 25"]),
+    );
+  });
+
+  it("returns the model's relationships and the session's of a type both hold", async () => {
+    schema = {
+      node_labels: [
+        { table_label: "Customers", table_id: 1, properties: ["id"], pk_columns: ["id"] },
+        { table_label: "Orders", table_id: 2, properties: ["id"], pk_columns: ["id"] },
+      ],
+      relationship_types: [
+        { type: "LINKS", source: "Customers", target: "Orders", properties: [] },
+      ],
+    };
+    render(
+      <MantineProvider>
+        <MemoryRouter initialEntries={["/graph"]}>
+          <GraphPage />
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    // The model's own pill of the type is drawn once the schema is read.
+    await screen.findByRole("button", { name: "LINKS" });
+    fireEvent.click(await screen.findByTestId("graph-session-type-LINKS"));
+    const ofModel = "(a:Customers AND b:Orders)";
+    await waitFor(() =>
+      expect(queries()).toEqual([
+        `MATCH (a)-[r:LINKS]->(b) WHERE (${ofModel}) RETURN a, r, b LIMIT 25\nUNION ALL\n` +
+          `MATCH (a)-[r:LINKS]->(b) WHERE NOT (${ofModel}) RETURN a, r, b LIMIT 25`,
+      ]),
     );
   });
 

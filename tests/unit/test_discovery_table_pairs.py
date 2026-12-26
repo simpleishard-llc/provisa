@@ -39,6 +39,7 @@ from provisa.llm.client import Completion
 from provisa.llm.limits import DEFAULT_LIMITS
 from provisa.profiler.classify import catalogue
 from tests.unit.discovery_answers import (
+    UNMEASURED,
     answer,
     column_pair,
     listed_pairs,
@@ -100,7 +101,7 @@ async def _execute(the_plan, ask) -> tuple[Tally, list[Proposal]]:
         ask,
         _Watcher(),
         threshold=0.7,
-        key_values=None,
+        key_values=UNMEASURED,
         to_thread=_direct,
     )
 

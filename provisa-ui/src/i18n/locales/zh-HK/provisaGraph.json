@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "圖例",
+    "expandBox": "將 {{name}} 展開為其資料表",
+    "collapseBox": "摺疊 {{name}}",
     "hint": "拖曳以平移 · 捲動以移動 · Ctrl/⌘ + 捲動以縮放",
     "layingOut": "正在佈局…",
     "type": {
       "product": "數據產品",
+      "entity": "實體",
       "source": "來源",
       "domain": "網域",
       "group": "組",
@@ -34,8 +37,10 @@
     "overCapDomains": "選擇域",
     "overCapFilter": "篩選",
     "includeParameterized": "包含參數化表格",
-    "parameterizedHidden": "已隱藏的參數化表格：{{n}}",
     "includeViews": "包含檢視",
-    "viewsHidden": "已隱藏的檢視：{{n}}"
+    "standing": {
+      "source": "實體的來源",
+      "reference": "參照該實體"
+    }
   }
 }

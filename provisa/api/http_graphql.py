@@ -38,21 +38,23 @@ Python's that take each run from the source's line (``kept_reads.Lines``); the a
 rest of the request. Those threads are the pool's size: a run waits its turn in the line within its
 deadline, as a PostgreSQL read waits for its connection."""
 
-# Requirements: REQ-2404, REQ-2403, REQ-596, REQ-1452, REQ-1905, REQ-1910
+# Requirements: REQ-2404, REQ-2444, REQ-2403, REQ-596, REQ-1452, REQ-1905, REQ-1910
 
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import functools
 import json
 import logging
 import re
 import secrets
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
 
 from provisa.compiler.naming import POSTGRAPHILE_OPERATORS
 from provisa._encoders import bind, http_graphql, redis
@@ -66,6 +68,7 @@ if TYPE_CHECKING:
     from starlette.requests import Request
 
     from provisa.audit.writer import AuditRecord
+    from provisa._encoders.http_graphql import _FieldStats, _StatsPiece
     from provisa.core.connection_loop import LongLived
     from provisa.core.statement_warnings import ServerWarning
 
@@ -80,7 +83,7 @@ _FAILURE_HEADER = "x-provisa-kept-failure"
 
 _PATH = "/data/graphql"
 #: The paths whose reads the adapter answers.
-_PATHS = (_PATH, "/data/sql")
+_PATHS = (_PATH, "/data/sql", "/data/cypher")
 
 #: Two values of each kind a kept read binds. A text's second is an ISO timestamp (REQ-1877,
 #: amended 2026-12-14): a place where the compiler reads a date apart from other text, a column
@@ -166,7 +169,7 @@ class _Serving:
         self._unannounced: Any = None
         # The requests whose reads are not kept, though nothing but compiling them says so.
         self._refused: set[_Refused] = set()
-        self._refused_under = 0
+        self._refused_under = (0, 0)
         # The lines of the sources whose statements Python's drivers run.
         self.lines = kept_reads.Lines(self.adapter)
         self._cancelling: threading.Thread | None = None
@@ -179,7 +182,7 @@ class _Serving:
         self._stopping.clear()
         self._unannounced = None
         self._open = True
-        model_epochs.watch(self._moved)
+        model_epochs.watch(self._moved, self._sources_moved)
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
         self._cancelling = threading.Thread(
             target=self._cancel, name="http-graphql-cancels", daemon=True
@@ -212,6 +215,13 @@ class _Serving:
                 for org in held:
                     org.publish(epochs)
 
+    def _sources_moved(self, org_id: str, source_ids: Collection[str]) -> None:
+        """What is known of these sources of the org has changed: the reads run on them end."""
+        with self._lock:
+            org = self._orgs.get(org_id)
+            if org is not None:
+                org.end_sources(list(source_ids))
+
     @property
     def serving(self) -> bool:
         return self._open
@@ -223,16 +233,17 @@ class _Serving:
             return True
         with self._lock:
             return (
-                self._refused_under == model_epochs.current()
+                self._refused_under == (model_epochs.current(), model_epochs.sources_current())
                 and request.refused(org_id, role) in self._refused
             )
 
     def refuse(self, observed: Begun, org_id: str, role: str | None) -> None:
         """Compile the observed request no more to find that its read is not kept."""
+        under = (observed.generation, observed.sources)
         with self._lock:
-            if self._refused_under != observed.generation or len(self._refused) >= _ENTRIES:
+            if self._refused_under != under or len(self._refused) >= _ENTRIES:
                 self._refused.clear()
-                self._refused_under = observed.generation
+                self._refused_under = under
             self._refused.add(observed.asked.refused(org_id, role))
 
     def keep(
@@ -244,15 +255,18 @@ class _Serving:
         read: tuple[Any, ...],
         **kept: Any,
     ) -> bool:
-        """Keep a read decided under ``observed.generation``, unless something has moved since.
+        """Keep a read decided under ``observed.generation``, unless something has moved since, or
+        what is known of a source has (``observed.sources``: of which is not asked, it is rare).
         ``read``: the variables it binds and its fields, or of one the response cache answers,
-        that cache, the key and the fields' names and records."""
+        that cache, the key and what its front keeps such a read by (``Begun.hit_keeper``)."""
         from provisa.auth.wiring import resolve_default_org_id
 
         front = _Front(observed.generation, resolve_default_org_id(state.config), role is not None)
         answers = [self._answers_at(state, path) for path in _PATHS]
         with self._lock:
             if not self._open or model_epochs.current() != observed.generation:
+                return False
+            if model_epochs.sources_current() != observed.sources:
                 return False
             org = self._orgs.get(org_id)
             if org is None:
@@ -267,7 +281,7 @@ class _Serving:
             epochs = kept_reads.epochs(observed.generation)
             org.publish(epochs)
             asked = observed.asked
-            keep = org.keep if observed.hit is None else org.keep_cached
+            keep = org.keep if observed.hit is None else observed.hit_keeper(org)
             return keep(
                 self.adapter,
                 asked.path,
@@ -314,7 +328,7 @@ class _Serving:
         return http_graphql.Answers(
             timeout_s=request_timeout_for(transport),
             headers=self._headers_of(state, path, answer),
-            hit=self._headers_of(state, path, _hit_headers(_AGE)) if graphql else None,
+            hit=self._headers_of(state, path, hit_headers(_AGE, None if graphql else LENGTH)),
             warned=self._headers_of(state, path, answer, warned=_WARNED),
         )
 
@@ -337,7 +351,12 @@ class _Serving:
         return _parts(own), _parts(headers_to(_ORIGIN, own))
 
     def _built(
-        self, state: Any, front: _Front, graphql: http_graphql.Answers, sql: http_graphql.Answers
+        self,
+        state: Any,
+        front: _Front,
+        graphql: http_graphql.Answers,
+        sql: http_graphql.Answers,
+        cypher: http_graphql.Answers,
     ) -> http_graphql.Front | None:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
@@ -367,6 +386,7 @@ class _Serving:
             anonymous=ANONYMOUS_USER,
             graphql=graphql,
             sql=sql,
+            cypher=cypher,
             batch_rows=_STREAM_BATCH_ROWS,
             dated=self.facts.dated,
             access_log=self.facts.access_log,
@@ -402,9 +422,9 @@ class _Serving:
 
     def _cancel(self) -> None:
         """Until the adapter stops: the statement of each run of Python's whose client left is
-        cancelled through its driver, as Python's own request's is (``ClientWatch``), and each run
-        no thread took in time is told what its source's pool says (:func:`kept_reads.untaken`), off the
-        listener's thread."""
+        cancelled through its driver, as Python's own request's is (``ClientWatch``), each run
+        no thread took in time is told what its source's pool says (:func:`kept_reads.untaken`), and
+        each connection a read waits for is opened, off the listener's thread."""
         from provisa.core.request_deadline import CLIENT_DISCONNECTED
 
         while True:
@@ -413,14 +433,26 @@ class _Serving:
                 deadline.expire(CLIENT_DISCONNECTED)
             for job, wait_s in self.adapter.take_untaken():
                 kept_reads.untaken(job, wait_s)
+            for opening in self.adapter.take_openings():
+                # A thread each: one source slow to connect holds up no other's.
+                threading.Thread(
+                    target=kept_reads.open_for,
+                    args=(opening,),
+                    name="http-graphql-opens",
+                    daemon=True,
+                ).start()
             if last:
                 return
 
     def _settle(self, state: Any) -> None:
         """The access log, the metered bytes, the spans and the metrics of the requests answered,
-        and the sources they read, each in use as one Python reads is (REQ-2404)."""
+        and the sources they read, each in use as one Python reads is (REQ-2404); and why the others
+        were left to Python."""
         from provisa.api.otel_setup import record_served
         from provisa.core import egress, source_indexes
+        from provisa.observability import kept_plan_reasons
+
+        kept_plan_reasons.count(self.adapter.take_passes())
 
         for org_id, sent in self.adapter.take_egress().items():
             egress.report(org_id, sent)
@@ -527,6 +559,15 @@ def served() -> int:
     return 0 if _serving is None else _serving.adapter.served
 
 
+def passed() -> dict[str, int]:
+    """The requests this process's adapter has left to Python, by why."""
+    from provisa.observability import kept_plan_reasons
+
+    if _serving is not None:
+        kept_plan_reasons.count(_serving.adapter.take_passes())
+    return kept_plan_reasons.passed()
+
+
 # -- one request, observed ------------------------------------------------------------------------
 
 
@@ -567,10 +608,15 @@ class Begun:
     """A request the Python pipeline is to answer, whose next like the adapter may be given."""
 
     generation: int
+    sources: int  # model_epochs.sources_current, before anything was decided
     asked: _Asked
     secured: bool
     records: list[AuditRecord]
     hit: Any = None  # cache.store.CachedResult, when the response cache answered
+
+    def hit_keeper(self, org: http_graphql.Org) -> Callable[..., bool]:
+        """What of ``org`` keeps a read of this front that the response cache answers."""
+        return org.keep_cached
 
     def give(
         self,
@@ -693,7 +739,7 @@ class Observed(Begun):
         headers = [(k.lower(), v) for k, v in response.raw_headers]
         # How old the answer is, it said as it was found.
         age = dict(headers).get(b"x-provisa-cache-age", b"")
-        if headers != (ANSWER_HEADERS if self.hit is None else _hit_headers(age)):
+        if headers != (ANSWER_HEADERS if self.hit is None else hit_headers(age)):
             raise kept_reads.Pythons(f"its answer's headers are {headers}")
         principal = decided.role_id if self.secured else None
         if serving.settled(org_id, self.asked, principal):
@@ -703,11 +749,11 @@ class Observed(Begun):
             [f.plan for f in self.fields],
             cached=self.hit is not None,
             transport="graphql",
-            whole=False,
         )
         with refuse_from_now(serving, self, org_id, principal):
             if self.hit is not None:
-                read, more = self._cached(serving, state), {}
+                read = self._cached(serving, state)
+                more = {"stats": _shows_stats(decided.role)}
             else:
                 read, more = self._compiled(state, request)
             self.give(
@@ -726,15 +772,26 @@ class Observed(Begun):
     def _compiled(self, state: Any, request: Any) -> tuple[tuple[Any, ...], dict[str, Any]]:
         """The read as statements the adapter runs."""
         assert self.decided is not None  # _keep()
-        binding = _Binding.of(request, self.decided.ctx, [f.compiled for f in self.fields])
+        first = self.fields[0].plan
+        as_sent = first.route != Route.ENGINE and kept_reads.read_from_file(
+            first.handles(state).get(first.source_id)
+        )
+        binding = _Binding.of(
+            request, self.decided.ctx, [f.compiled for f in self.fields], as_sent=as_sent
+        )
+        shows_stats = _shows_stats(self.decided.role)
         fields = [
-            _kept_field(f, n, binding, state, record)
+            _kept_field(f, n, binding, state, record, shows_stats)
             for n, (f, record) in enumerate(zip(self.fields, self.records))
         ]
-        plan = self.fields[0].plan
+        plan = first
         if plan.route == Route.ENGINE:
-            # REQ-2404: read on a connection the engine's read pool lends, as Python read it.
-            pool, source_id = state.federation_engine.lent_pool().pool_name, ""
+            # REQ-2404: read by the engine's own driver, or on a connection its read pool lends,
+            # as Python read it.
+            engine = state.federation_engine
+            line = engine.kept_line()
+            pool = engine.lent_pool().pool_name if line is None else line.pool_name
+            source_id = ""
         else:
             source_id = plan.source_id
             pool = plan.handles(state).get(source_id).pool_name
@@ -753,16 +810,20 @@ class Observed(Begun):
         governed for the role, and every value given."""
         from provisa.api.json_response import dumps
 
-        store = state.response_cache_store
-        answers = None if store.url is None else serving.answers(store.url)
-        if answers is None:
-            raise kept_reads.Pythons("only Python reads the response cache's store")
         return (
-            answers,
-            store.entry_key(self.hit.key, self.hit.tenant_id),
+            *held_at(serving, state, self.hit),
             [dumps(f.compiled.root_field) + b":" for f in self.fields],
             [kept_reads.owed(record) for record in self.records[:-1]],
         )
+
+
+def held_at(serving: _Serving, state: Any, hit: Any) -> tuple[redis.Store, str]:
+    """The response cache's store as the adapter reads it, and the key ``hit`` is held at there."""
+    store = state.response_cache_store
+    answers = None if store.url is None else serving.answers(store.url)
+    if answers is None:
+        raise kept_reads.Pythons("only Python reads the response cache's store")
+    return answers, store.entry_key(hit.key, hit.tenant_id)
 
 
 def _rate_of(raw_request: Request, state: Any) -> tuple[str, int] | None:
@@ -785,7 +846,7 @@ def _rate_of(raw_request: Request, state: Any) -> tuple[str, int] | None:
 
 #: An answer's headers as the route gives them, on a kept read: JSON, and no cached answer.
 ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application/json")]
-#: The same of ``/data/sql``, whose document goes whole behind its length.
+#: The same of ``/data/sql`` and ``/data/cypher``, whose document goes whole behind its length.
 SQL_ANSWER_HEADERS = [
     (b"x-provisa-cache", b"MISS"),
     (b"content-length", LENGTH),
@@ -793,11 +854,13 @@ SQL_ANSWER_HEADERS = [
 ]
 
 
-def _hit_headers(age: bytes) -> list[tuple[bytes, bytes]]:
-    """Those of an answer the response cache gave, ``age`` seconds old."""
+def hit_headers(age: bytes, length: bytes | None = None) -> list[tuple[bytes, bytes]]:
+    """Those of an answer the response cache gave, ``age`` seconds old; ``length``: a document's
+    that goes whole behind it."""
     return [
         (b"x-provisa-cache", b"HIT"),
         (b"x-provisa-cache-age", age),
+        *([] if length is None else [(b"content-length", length)]),
         (b"content-type", b"application/json"),
     ]
 
@@ -833,6 +896,7 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
     headers = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope["headers"]]
     observed = kind(
         generation=generation,
+        sources=model_epochs.sources_current(),
         asked=_Asked(path, headers, await raw_request.body()),
         secured=scope["state"]["secured"],
         records=[],
@@ -857,15 +921,16 @@ def _bind_failure(named: str) -> None:
         if kind == "raised":
             assert raised is not None  # the adapter gives the exception of every raised failure
             return raised
-        if kind == "deadline":
+        if kind in ("deadline", "left"):
             deadline = request_deadline.current()
             assert deadline is not None  # every request has one (REQ-1905)
-            return deadline.spent()
+            return deadline.spent() if kind == "deadline" else deadline.left()
         from provisa.executor.drivers.postgresql import failed_statement
 
         return failed_statement(None if kind == "lost" else sqlstate, message, fields)
 
-    handed_failure.bind(number, error)
+    # No read is begun for a client that is gone, nor one made before the read it left during.
+    handed_failure.bind(0 if kind == "left" else number, error)
 
 
 # -- what may be kept -----------------------------------------------------------------------------
@@ -885,7 +950,7 @@ def _check_plan(answered: Any, state: Any) -> None:
     """Whether the field was one statement the adapter runs (``kept_reads.check_route``), whose
     values every request of the read gives."""
     plan, compiled = answered.plan, answered.compiled
-    kept_reads.check_route(plan, answered.libpq_columns, state)
+    kept_reads.check_route(plan, answered.libpq_columns, state, files=True)
     if compiled.api_args or compiled.gql_remote_extra_selections:
         raise kept_reads.Pythons("part of it is asked of an API")
 
@@ -923,7 +988,10 @@ class _Binding:
     types: dict[str, str]
 
     @classmethod
-    def of(cls, request: Any, ctx: Any, compiled: list[Any]) -> _Binding:
+    def of(cls, request: Any, ctx: Any, compiled: list[Any], *, as_sent: bool) -> _Binding:
+        """``as_sent``: a value is bound only when the statement holds it exactly as it was sent.
+        SQLite compares a timestamp as text (REQ-2444), where PostgreSQL reads two spellings of it
+        alike (:func:`_spells`)."""
         from graphql import parse
 
         from provisa.compiler.params import ValueUse, recorded_uses
@@ -942,7 +1010,8 @@ class _Binding:
             """The statements of ``text`` with ``variables``; None when the compiler reads the
             value ``reads`` names at any place of it, though it binds it at others, or binds it by
             a step that may refuse or change another (``ValueUse.read``): the adapter binds each as
-            it is sent. A timestamp bound with a space for its 'T' is bound as sent (``_spells``)."""
+            it is sent. A timestamp bound with a space for its 'T' is bound as sent (``_spells``),
+            unless ``as_sent``."""
             variables = coerce_variable_defaults(text, variables)
             with recorded_uses() as uses:
                 try:
@@ -950,7 +1019,9 @@ class _Binding:
                 except (ValueError, TypeError):
                     return None
             if any(
-                reads(use) for use in uses.not_as_given() if not isinstance(use.read, TimestampText)
+                reads(use)
+                for use in uses.not_as_given()
+                if as_sent or not isinstance(use.read, TimestampText)
             ):
                 return None
             return [_statement(c) for c in fields]
@@ -974,7 +1045,7 @@ class _Binding:
             probes = _PROBES.get(type(value))
             if probes is None or not http_graphql.bindable(json.dumps(value)):
                 return
-            places = [_places(statements, value, probed(probe), probe) for probe in probes]
+            places = [_places(statements, value, probed(probe), probe, as_sent) for probe in probes]
             if places[0] is None or places[0] != places[1]:
                 return
             binding.names.append(name)
@@ -1005,9 +1076,10 @@ def _places(
     value: Any,
     probed: list[tuple[str, list[Any]]] | None,
     probe: Any,
+    as_sent: bool,
 ) -> list[tuple[int, int]] | None:
     """Where ``probe`` stands in place of ``value``: each root field's number and the value's.
-    None unless that is all that differs."""
+    None unless that is all that differs. ``as_sent``: see :meth:`_Binding.of`."""
     if probed is None or [text for text, _ in probed] != [text for text, _ in held]:
         return None
     places = []
@@ -1019,14 +1091,16 @@ def _places(
                 continue
             if not _spells(own, value) or not _spells(other, probe):
                 return None
+            if as_sent and (own != value or other != probe):
+                return None
             places.append((at, place))
     return places or None
 
 
 def _spells(bound: Any, value: Any) -> bool:
     """Whether the compiler bound ``value`` as ``bound``: itself, or a timestamp with a space for
-    its 'T' (``sql_where.timestamp_text``). A kept read binds the value as it is sent: it runs on
-    PostgreSQL, whose cast reads the two alike."""
+    its 'T' (``sql_where.timestamp_text``). A kept read binds the value as it is sent: on
+    PostgreSQL, whose cast reads the two alike (on SQLite, ``_places`` takes the first alone)."""
     from provisa.compiler.sql_where import timestamp_text
 
     if type(bound) is not type(value):
@@ -1093,10 +1167,113 @@ def _compared(document: Any) -> tuple[dict[str, str], set[int]]:
 # -- one root field, kept -------------------------------------------------------------------------
 
 
+def _shows_stats(role: dict[str, Any]) -> bool:
+    """REQ-2155: whether ``role`` may be shown the statements the query stats name. A request for
+    them of one that may not is Python's, which refuses it."""
+    from provisa.security.rights import Capability, has_capability
+
+    return has_capability(role, Capability.QUERY_DEVELOPMENT)
+
+
+#: The values of a field's query stats that each request has of its own.
+_StatsValue = Literal["elapsed", "elapsed whole", "rows", "joined"]
+
+
+class _StandIn(str):
+    """Stands for a value of each request's own while a field's query stats are written: rounded
+    or not, it is the text that names its place."""
+
+    __slots__ = ()
+
+    def __round__(self, digits: int | None = None) -> _StandIn:
+        return self
+
+
+def _field_stats(answered: Any, state: Any) -> _FieldStats:
+    """The field's part of the query stats (REQ-1517, REQ-2441), as Python's own path writes it,
+    with the place of each value a request of the read has of its own."""
+    from provisa.api.data.endpoint import _record_field_stats
+    from provisa.api.data.endpoint_helpers import _count_rows_per_source
+    from provisa.api.json_response import dumps
+    from provisa.executor import stats as query_stats
+
+    compiled, plan, ctx = answered.compiled, answered.plan, answered.ctx
+    # No name of the model's is one of these: each holds the token of this field alone.
+    token = uuid4().hex
+    elapsed, rows = _StandIn(f"{token}elapsed;"), _StandIn(f"{token}rows;")
+    places: dict[str, tuple[_StatsValue, list[str]]] = {
+        elapsed: ("elapsed", []),
+        rows: ("rows", []),
+    }
+
+    def recorded() -> query_stats.QueryStats:
+        held = query_stats.begin()
+        _record_field_stats(
+            compiled,
+            plan,
+            plan.route,
+            None,
+            ctx,
+            state,
+            compiled.root_field,
+            elapsed,  # pyright: ignore[reportArgumentType] -- the place of the number
+            rows,  # pyright: ignore[reportArgumentType] -- the place of the number
+        )
+        return held
+
+    # In a context of its own: the request's stats, when it has any, are not these.
+    held = contextvars.copy_context().run(recorded)
+    # A source a relationship reads counts that relationship's rows, not the field's.
+    joined: dict[str, list[str]] = {}
+    if not compiled.is_aggregate:
+        root_type = ctx.tables[compiled.canonical_field].type_name
+        for name in sorted({c.nested_in.split(".")[0] for c in compiled.columns if c.nested_in}):
+            for source in _count_rows_per_source({name: 1}, ctx, root_type):
+                joined.setdefault(source, []).append(name)
+    for number, entry in enumerate(held.entries):
+        if entry.source in joined:
+            place = _StandIn(f"{token}joined{number};")
+            places[place] = ("joined", joined[entry.source])
+            entry.rows = place  # pyright: ignore[reportAttributeAccessIssue] -- as above
+    written = held.to_dict()
+    # A place that is a value of its own is a number there: its quotes go with it.
+    split = re.compile(f'("?)({token}[a-z]+[0-9]*;)("?)')
+
+    def pieces(text: str) -> list[_StatsPiece]:
+        given: list[_StatsPiece] = []
+        parts = split.split(text)
+        for at in range(0, len(parts), 4):
+            if parts[at]:
+                given.append(("text", parts[at], []))
+            if at + 1 < len(parts):
+                opened, place, closed = parts[at + 1 : at + 4]
+                kind, names = places[place]
+                if not (opened and closed):
+                    # Within a text: the diagram's.
+                    if kind == "elapsed":
+                        kind = "elapsed whole"
+                    if opened:
+                        given.append(("text", opened, []))
+                given.append((kind, "", names))
+                if closed and not opened:
+                    given.append(("text", closed, []))
+        return given
+
+    sources = ",".join(dumps(source).decode() for source in written["sources"])
+    diagram = dumps(written["mermaid"]).decode()[1:-1] if "mermaid" in written else ""
+    return pieces(sources), pieces(diagram)
+
+
 def _kept_field(
-    answered: Any, number: int, binding: _Binding, state: Any, record: AuditRecord
+    answered: Any,
+    number: int,
+    binding: _Binding,
+    state: Any,
+    record: AuditRecord,
+    shows_stats: bool,
 ) -> http_graphql.Field:
-    """The field as the adapter answers it."""
+    """The field as the adapter answers it. ``shows_stats``: its role may be shown the query
+    stats."""
     from provisa.api.json_response import dumps
     from provisa.executor.json_encoders import plan_tuples, written_by
     from provisa.executor.serialize import to_one_truncated
@@ -1109,11 +1286,13 @@ def _kept_field(
     ):
         raise kept_reads.Pythons("the pipeline changed the values the compiler gave")
     variables = binding.variables[number]
-    if plan.route == Route.ENGINE:
+    engine = state.federation_engine if plan.route == Route.ENGINE else None
+    if engine is not None:
         from provisa.transpiler.transpile import Lowered
 
-        # REQ-2404: as the engine's read pool runs it (PgFederationRuntime.lent_read).
-        written = Lowered(plan.physical_tree, "postgres").numbered(len(values)).compiled
+        # REQ-2404: as the engine's read pool runs it (PgFederationRuntime.lent_read), or its own
+        # driver (_EngineRead).
+        written = Lowered(plan.physical_tree, engine.dialect).numbered(len(values)).compiled
     else:
         written = plan.direct.numbered(len(values)).compiled
     slots: list[tuple[Any, ...]] = [
@@ -1136,29 +1315,56 @@ def _kept_field(
     to_one = {path: dumps(to_one_truncated(path).as_dict()).decode() for path in nested}
     cut_at = None if plan.row_limit is None else plan.row_limit.limit
     replicas = kept_reads.judged_replicas(plan)
+    stats = _field_stats(answered, state) if shows_stats else None
     handles = None if plan.route == Route.ENGINE else plan.handles(state)  # REQ-1914
     driver = None if handles is None else handles.get(plan.source_id)
-    if handles is not None and kept_reads.run_by_python(driver):
+    line = None if engine is None else engine.kept_line()
+    if line is not None or (handles is not None and kept_reads.run_by_python(driver)):
         assert _serving is not None  # _keep()
-        read = _DriverRead(
-            driver,
-            plan.direct,
-            handles.bind_style(plan.source_id),
+        how = (
             compiled.columns,
             written_by(plan),
             kind,
             compiled.result_limit,
             compiled.agg_alias if compiled.is_aggregate else None,
         )
+        if line is not None:
+            read = _EngineRead.of(plan, engine, *how)
+            run_in = _serving.lines.line(line, line.pool_name)
+        else:
+            assert handles is not None  # a DIRECT plan's
+            # REQ-2152: whose names an error is told in.
+            statement = replace(plan.direct, served=plan.ctx)
+            read = _DriverRead(driver, statement, handles.bind_style(plan.source_id), *how)
+            run_in = _serving.lines.line(driver, plan.source_id)
         return http_graphql.Field.by_python(
             dumps(compiled.root_field) + b":",
             template,
-            _serving.lines.line(driver, plan.source_id),
+            run_in,
             read,
             list=kind == "rows",
             cut_at=cut_at,
             replicas=replicas,
             record=kept_reads.owed(record),
+            stats=stats,
+        )
+    if driver is not None and kept_reads.read_from_file(driver):
+        # REQ-2444: the adapter's own SQLite driver, on the statement Python's runs.
+        sql, _ = written.bind(tuple(values))
+        return http_graphql.Field.of_file(
+            dumps(compiled.root_field) + b":",
+            template,
+            kept_reads.opened_file(driver, sql, values),
+            sql,
+            plan_tuples(compiled.columns, written_by(plan)),
+            kind=kind,
+            limit=compiled.result_limit,
+            alias=compiled.agg_alias if compiled.is_aggregate else None,
+            to_one=to_one,
+            cut_at=cut_at,
+            replicas=replicas,
+            record=kept_reads.owed(record),
+            stats=stats,
         )
     # A PostgreSQL connection the adapter drives itself: lent by the engine's read pool, or by the
     # source's own pool (REQ-1914). A source whose Python driver runs the statement lends none.
@@ -1176,10 +1382,11 @@ def _kept_field(
         cut_at=cut_at,
         replicas=replicas,
         record=kept_reads.owed(record),
+        stats=stats,
     )
 
 
-# -- a source whose Python driver runs the statement ----------------------------------------------
+# -- a source, or an engine, whose Python driver runs the statement ------------------------------
 
 
 @dataclass(frozen=True)
@@ -1200,17 +1407,9 @@ class _DriverRead:
     def answer(self, job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
         """Runs the statement with ``job``'s values, and hands ``job`` the field's text."""
         from provisa.api.data.endpoint import _row_kinds
-        from provisa.executor.json_encoders import (
-            _encoded,
-            _encoders,
-            graphql_aggregate,
-            graphql_field,
-            plan_tuples,
-            single_row_body,
-        )
-        from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
-
         from provisa.core import sync_pool
+        from provisa.executor.json_encoders import _encoders
+        from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
         statement = self.statement.bound(self.style, job.values())
         # Its wait for a connection began in the line: the pool has it wait only what is left of
@@ -1218,45 +1417,14 @@ class _DriverRead:
         # pool's wait reads it; the statement's execute is bounded by the request's deadline.
         with sync_pool.line_waited(left_s=job.pool_wait_left_s, whole_s=job.pool_wait_s):
             stream = kept_reads.now(self.driver.open_stream(statement))
+
+        def batches() -> Iterator[list[tuple]]:
+            while batch := kept_reads.now(stream.fetch(_STREAM_BATCH_ROWS)):
+                yield batch
+
         try:
             kinds = _row_kinds(stream)
-            row_batches = _encoders().RowBatches
-            read = 0
-            if self.kind == "rows":
-                writer = _encoders().graphql.open_field(
-                    plan_tuples(self.columns, self.written_by), self.limit
-                )
-                while batch := kept_reads.now(stream.fetch(_STREAM_BATCH_ROWS)):
-                    read += len(batch)
-                    text = kept_reads.writing(
-                        lambda: _encoded(lambda: writer.push(row_batches([batch], kinds)))
-                    )
-                    if text and not job.send(text, read):
-                        return
-                tail, rows, _joined, truncated = kept_reads.writing(lambda: _encoded(writer.finish))
-                job.done(tail, read, rows, _warnings(truncated))
-                return
-            batches = []
-            while batch := kept_reads.now(stream.fetch(_STREAM_BATCH_ROWS)):
-                read += len(batch)
-                batches.append(batch)
-            if self.kind == "aggregate":
-                alias = self.alias
-                assert alias is not None  # _kept_field
-                body = kept_reads.writing(
-                    lambda: graphql_aggregate(
-                        row_batches(batches, kinds), self.columns, alias, self.written_by
-                    )
-                )
-                job.done(body, read, 0, [])
-                return
-            answer = kept_reads.writing(
-                lambda: graphql_field(
-                    row_batches(batches, kinds), self.columns, self.limit, self.written_by
-                )
-            )
-            body = kept_reads.writing(lambda: single_row_body(answer))
-            job.done(body, read, answer.rows or 0, _warnings(answer.truncated))
+            _write_field(self, job, batches(), lambda held: _encoders().RowBatches(held, kinds))
         finally:
             kept_reads.now(stream.close())
 
@@ -1269,6 +1437,123 @@ class _DriverRead:
         if sync_pool.cut_by_deadline(wait_s, self.driver._ACQUIRE_TIMEOUT):
             return None
         return self.driver.no_connection(wait_s)
+
+
+@dataclass(frozen=True)
+class _EngineRead:
+    """A kept root field's statement as the engine's own driver runs it, and how its rows are
+    written (REQ-2404): as the Python pipeline runs it (``_pipeline._engine_plan_rows``), and of
+    the engine's Arrow columns, with no Python rows between."""
+
+    engine: Any  # EngineRuntime
+    tree: Any  # the plan's physical tree
+    served: Any  # REQ-2152: whose names an error is told in
+    authorization: Any  # GovernedPlanAuth: the kept plan's
+    org_id: str
+    env: str
+    columns: list[Any]  # the compiled field's ColumnRefs
+    written_by: str | None
+    kind: str  # "rows", "one" or "aggregate"
+    limit: int | None
+    alias: str | None
+
+    @classmethod
+    def of(cls, plan: Any, engine: Any, *how: Any) -> _EngineRead:  # noqa: ANN401 -- _Plan
+        from provisa.core.request_context import active_env, require_current_org
+        from provisa.federation.execution_auth import plan_authorization
+
+        authorization = plan_authorization(plan)
+        tree, served = plan.physical_tree, plan.ctx
+        return cls(engine, tree, served, authorization, require_current_org(), active_env(), *how)
+
+    def answer(self, job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
+        """Runs the statement with ``job``'s values, and hands ``job`` the field's text."""
+        from provisa.api.data.endpoint import _row_kinds
+        from provisa.core.request_context import serving
+        from provisa.executor.drivers.duckdb_arrow import written_as_its_rows
+        from provisa.executor.json_encoders import _encoders, arrow_batches
+        from provisa.pgwire._pipeline import _mint_stamp
+
+        statement = replace(self.engine.bound(self.tree, job.values()), served=self.served)
+        # This run's own stamp: the kept plan's leaves the ring of those issued, as
+        # served_plan's does.
+        authorization = replace(self.authorization, stamp=_mint_stamp())
+        with serving(self.org_id, self.env):  # what the engine has attached, it has for an org
+            stream = self.engine.execute_engine_kept(statement, authorization=authorization)
+            if stream is None:
+                job.refused("a source it reads is attached first")
+                return
+            try:
+                if written_as_its_rows(stream.schema):
+                    _write_field(self, job, _held(stream.arrow_batches()), arrow_batches)
+                else:
+                    kinds = _row_kinds(stream)
+                    _write_field(
+                        self,
+                        job,
+                        stream.batches(),
+                        lambda held: _encoders().RowBatches(held, kinds),
+                    )
+            finally:
+                stream.close()
+
+    def no_connection(self, wait_s: float) -> BaseException | None:
+        """The engine has no pool: a run waits for a thread of its line until the request's
+        deadline, and the answer is the request's timeout."""
+        del wait_s
+        return None
+
+
+def _held(batches: Iterator[Any]) -> Iterator[Any]:
+    """The Arrow batches that hold rows."""
+    return (batch for batch in batches if batch.num_rows)
+
+
+def _write_field(
+    read: _DriverRead | _EngineRead,
+    job: Any,  # noqa: ANN401 -- http_graphql.Job
+    batches: Iterator[Any],
+    source: Callable[[list[Any]], Any],
+) -> None:
+    """Hands ``job`` the text of ``read``'s field, written of ``batches``; ``source``: batches of
+    them as the encoders read them."""
+    from provisa.executor.json_encoders import (
+        _encoded,
+        _encoders,
+        graphql_aggregate,
+        graphql_field,
+        plan_tuples,
+        single_row_body,
+    )
+
+    rows_read = 0
+    if read.kind == "rows":
+        writer = _encoders().graphql.open_field(
+            plan_tuples(read.columns, read.written_by), read.limit
+        )
+        for batch in batches:
+            rows_read += len(batch)
+            text = kept_reads.writing(lambda: _encoded(lambda: writer.push(source([batch]))))
+            if text and not job.send(text, rows_read):
+                return
+        tail, rows, joined, truncated = kept_reads.writing(lambda: _encoded(writer.finish))
+        job.done(tail, rows_read, rows, _warnings(truncated), joined)
+        return
+    held = list(batches)
+    rows_read = sum(len(batch) for batch in held)
+    if read.kind == "aggregate":
+        alias = read.alias
+        assert alias is not None  # _kept_field
+        body = kept_reads.writing(
+            lambda: graphql_aggregate(source(held), read.columns, alias, read.written_by)
+        )
+        job.done(body, rows_read, 0, [], {})
+        return
+    answer = kept_reads.writing(
+        lambda: graphql_field(source(held), read.columns, read.limit, read.written_by)
+    )
+    body = kept_reads.writing(lambda: single_row_body(answer))
+    job.done(body, rows_read, answer.rows or 0, _warnings(answer.truncated), answer.joined)
 
 
 def _warnings(truncated: list[str]) -> list[str]:

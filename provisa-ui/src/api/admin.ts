@@ -21,6 +21,7 @@ import type { MaskEntry } from "../lib/masks";
 import type { ResultRedirect } from "../types/resultRedirect";
 import { columnKeys, rowByKeys } from "../lib/columnKeys";
 import { selectedDomainsQuery, withSelectedDomains } from "./selectedDomains";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -753,11 +754,13 @@ export interface DiscoveryScope {
   threshold: number;
   /** The distinct sample values read and shown to the model of each compared column. */
   samples_per_column: number;
-  /** Key value overlap's settings, given while it is chosen, else null: its measure cutoff (0 to
-   *  1), its sample size (the most non-null values read of each column), the share of a source's
-   *  values in a key target at which a pair is a key relationship (0 to 1), and the most a pair
-   *  scores when neither side is a key (0 to 1). */
+  /** Key value overlap's measure cutoff (0 to 1), given while it is chosen, else null. */
   measure_cutoff: number | null;
+  /** How a pair is measured, sent with every run, since every run measures what would start
+   *  selected (REQ-413, amended 2026-12-23): the sample size (the most non-null values read of
+   *  each column), the share of a source's values in a key target at which a pair is a key
+   *  relationship (0 to 1), and the most a pair scores when neither side is a key (0 to 1). Null
+   *  only in a run recorded without them, and in the review's start, which reads none. */
   sample_size: number | null;
   contained_at: number | null;
   shared_ceiling: number | null;
@@ -894,7 +897,7 @@ export interface MeasuredSide {
   values: number | null;
   more: boolean;
   distinct: boolean | null;
-  unmeasured: "not_read" | "not_readable" | null;
+  unmeasured: "not_read" | "not_readable" | "unreadable" | "stopped" | null;
 }
 
 /** REQ-413: a proposed pair's values measured against each other, at most `bound` distinct values
@@ -905,7 +908,13 @@ export interface PairMeasure {
   target: MeasuredSide;
   source_in_target: number | null;
   target_in_source: number | null;
+  /** Why the pair's query could not be read (each side `unreadable`); null where it was. */
+  unreadable: string | null;
 }
+
+/** REQ-413 (amended 2026-12-23): what the data said of a proposal. Passed: the target is a key and
+ *  holds the run's share of the source's values. Not checked: no values were compared. */
+export type ProposalCheck = "passed" | "failed" | "not_checked";
 
 /** REQ-413: a proposal a run read. `reason` null: one of the run's suggestions. One that named no
  *  two compared columns has no tables or confidence, and `answer` is the element as the model
@@ -927,6 +936,8 @@ export interface RunProposal {
   key_match: number | null;
   measured: boolean;
   measure: PairMeasure | null;
+  /** Only a proposal that passed starts selected; a junction's is its two legs'. */
+  check: ProposalCheck;
   /** The model's confidence (a rule's, for a constraint or name match); null where none was
    *  stated, never shown as 0. */
   confidence: number | null;
@@ -1161,10 +1172,12 @@ export async function applyRunDecisions(
   decisions: RunDecisions,
 ): Promise<DecisionResult[]> {
   return (
-    await discoveryRequest<{ results: DecisionResult[] }>(
-      `/runs/${runId}/apply`,
-      "Apply",
-      postJson(decisions),
+    await changesTables(
+      discoveryRequest<{ results: DecisionResult[] }>(
+        `/runs/${runId}/apply`,
+        "Apply",
+        postJson(decisions),
+      ),
     )
   ).results;
 }
@@ -1321,11 +1334,13 @@ export type ConfigUploaded =
   | { success: false; message: string };
 
 export async function uploadConfig(yaml: string): Promise<ConfigUploaded> {
-  const resp = await fetch(`${API_BASE_RAW}/admin/config`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/x-yaml" },
-    body: yaml,
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE_RAW}/admin/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/x-yaml" },
+      body: yaml,
+    }),
+  );
   if (!resp.ok) throw httpError("Config upload", resp.status);
   return resp.json();
 }
@@ -2043,11 +2058,13 @@ export async function setAuthConfig(body: {
 export async function updateSettings(
   settings: Partial<PlatformSettings>,
 ): Promise<{ success: boolean; updated: string[]; restart_required: boolean }> {
-  const resp = await fetch(`${API_BASE_RAW}/admin/settings`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(settings),
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE_RAW}/admin/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    }),
+  );
   if (!resp.ok) {
     // A 400 names the offending field in its error `params`; the error carries them so the surface
     // can show the message on that field.
@@ -2074,11 +2091,13 @@ export async function setDomainPolicy(body: {
   /** REQ-2400: set when domains were turned off -- the one domain every table is stored under. */
   default_domain?: string;
 }> {
-  const resp = await fetch(`${API_BASE_RAW}/admin/domain-policy`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE_RAW}/admin/domain-policy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
   if (!resp.ok) {
     const data = await resp.json().catch(() => ({ detail: resp.statusText }));
     throw new Error(serverMessage(data, requestFailed("Domain policy update", resp.status)));
@@ -3237,11 +3256,71 @@ export async function fetchNlMode(role: string): Promise<{ non_strict: boolean }
   return res.json();
 }
 
+/** REQ-2427 (3): the example questions the language model wrote for what `role` reaches in
+ * `domains` (null: every domain), in `language`. None when no language model is set up. */
+export async function fetchNlExamples(
+  role: string,
+  domains: ReadonlySet<string> | null,
+  language: string,
+): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/query/nl/examples`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Provisa-Role": role },
+    body: JSON.stringify({ language, ...selectedDomainsBody(domains) }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(serverMessage(data, data.error || requestFailed("NL examples", res.status)));
+  }
+  return (await res.json()).examples;
+}
+
+/** REQ-2427 (5): how an NL answer was reached, as its job recorded it. */
+export interface NlHowAnswered {
+  tables: string[];
+  /** The two columns each join equates; null columns where it relates them by another condition. */
+  joins: Record<"left" | "right", { table: string; column: string | null }>[];
+  /** REQ-2473: the ontology terms the answer used, and what each was taken to mean. */
+  terms: {
+    name: string;
+    /** "draft": proposed, not yet approved. */
+    status: "approved" | "draft";
+    definition: string | null;
+    same_as: string[];
+    narrower: string[];
+    tables: string[];
+  }[];
+  /** The embedding model did not answer, so terms were matched by name only. */
+  by_name_only: boolean;
+  model_input: {
+    tables_named: number;
+    tables_described: number;
+    attempts: number;
+    /** Attempts whose error, from running their query, was sent with the next one. */
+    run_errors: number;
+    /** REQ-2473: the ontology terms, and the library passages they cite, sent with the question. */
+    terms: number;
+    passages: number;
+  };
+  row_security: {
+    /** The role asked as; several when the reader asked as all of theirs. */
+    roles: string[];
+    applied: boolean;
+    /** The tables limited; the rule's text only for a role that administers rules. */
+    tables: { table: string; rule: string | null }[];
+  };
+}
+
 export interface NlBranchEvent {
-  target: "sql" | "graphql" | "cypher";
+  target: "sql" | "graphql" | "cypher" | "grpc" | "jsonapi" | "openapi";
   query: string | null;
   result: unknown | null;
   error: string | null;
+  /** REQ-2427: how long the query ran, and the route it was answered by: "direct", "engine" or
+   *  "cache", comma-separated when it took several. Null when it did not run. */
+  elapsed_ms: number | null;
+  route: string | null;
+  how: NlHowAnswered | null;
 }
 
 export function streamNlResult(

@@ -12,6 +12,7 @@
 // status line and a scan on demand (provisa/api/admin/entity_text_router.py).
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -87,17 +88,21 @@ export const saveTextScanSettings = (body: {
   placement: TextScanPlacement;
   budget: number;
 }) =>
-  call<TextScanSettings>("saveTextScanSettings", "/admin/entity-text/settings", {
-    method: "PUT",
-    body: JSON.stringify(body),
-  });
+  changesTables(
+    call<TextScanSettings>("saveTextScanSettings", "/admin/entity-text/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  );
 
 export const fetchTextScanStatus = () =>
   call<TextScanStatus>("fetchTextScanStatus", "/admin/entity-text/status");
 
 /** Scan every tagged item now, outside the budget. */
 export const scanTextNow = () =>
-  call<TextScanStatus>("scanTextNow", "/admin/entity-text/scan", {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
+  changesTables(
+    call<TextScanStatus>("scanTextNow", "/admin/entity-text/scan", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  );

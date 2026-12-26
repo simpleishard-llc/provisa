@@ -651,7 +651,11 @@ Retirar uma atribuição de função, uma associação, uma conta ou um token de
 
 A definição da própria função e seus filtros de linha fazem parte do modelo. Uma mudança neles se aplica quando cada worker carrega o modelo, dentro do [intervalo de recarga das configurações](environments.md#changing-the-model-of-a-running-server).
 
-Contas em um provedor de identidade externo pertencem a esse provedor. Desativar uma lá impede o próximo login. Uma conexão pgwire ou Bolt já aberta continua até que o token com que entrou expire ou, se entrou com senha, até que se desconecte. Um token de sessão funciona até expirar. Para interromper qualquer um deles antes, remova no Provisa a associação ou as atribuições do usuário.
+Contas em um provedor de identidade externo pertencem a esse provedor. Desativar uma lá impede o próximo login. O que acontece com uma conexão pgwire ou Bolt já aberta depende de o Provisa poder consultar o provedor novamente:
+
+- **Contas LDAP e Firebase, e grupos de `auth.directory`,** são lidos novamente pela primeira instrução depois que se passam 5 segundos desde a última leitura. A conexão passa então a ter o que um novo login receberia: suas funções, listas de direitos e atributos. Se a conta foi removida ou desativada, a conexão é fechada. No LDAP, o Provisa lê na entrada da conta se ela está desativada: `userAccountControl` no Active Directory (`msDS-UserAccountDisabled` em seu Lightweight Directory Services), `nsAccountLock` no 389 Directory Server e no FreeIPA, `pwdAccountLockedTime` com o valor `000001010000Z` no OpenLDAP, e `loginDisabled` no eDirectory. A conta de serviço precisa conseguir ler esse atributo; no Active Directory, enquanto ela não consegue ler `userAccountControl`, as instruções de uma conexão são recusadas, assim como toda solicitação de uma sessão de navegador (HTTP 503). Uma conta que expirou, ou que está bloqueada por um tempo após senhas erradas, é recusada em seu próximo login e mantém as conexões que tem.
+- **Um token do Firebase com um claim que a conta não tem, ou tem com outro valor,** fecha a conexão, e o erro diz para entrar novamente. Isso vale para claims personalizados e para o perfil: nome, endereço de e-mail e se ele está verificado, foto e número de telefone. Mudar um claim na conta, ou mudar seu nome ou endereço, exige portanto entrar novamente. Coloque funções, listas e atributos nos [claims personalizados da conta](sources.md#authentication).
+- **Outros logins OIDC, OAuth e SAML** não podem ser consultados novamente. Uma conexão ou um token de sessão funciona até que seu token expire. Para interromper qualquer um deles antes, remova no Provisa a associação ou as atribuições do usuário.
 
 ### Superfícies e credenciais {: #surfaces-and-credentials }
 
@@ -682,6 +686,10 @@ Na rede, ele é `provisa_pat_` seguido de 43 caracteres base64 seguros para URL.
 Só o SHA-256 do segredo é guardado. Você vê o segredo uma vez, ao criá-lo, e depois ele não pode ser recuperado; a lista dos seus tokens mostra um prefixo de exibição e datas, nunca uma credencial que funcione. Você cria, lista e revoga os próprios tokens com `POST /auth/tokens`, `GET /auth/tokens` e `DELETE /auth/tokens/{token_hash}`, ou na seção de tokens do seu perfil na interface de administração.
 
 Um token válido é resolvido para a conta do dono, com id de usuário, e-mail e nome de exibição, de modo que uma linha de auditoria ou um relatório de uso gravado com um token nomeia a pessoa, não a credencial. Qual dos tokens dela agiu fica registrado à parte, em `raw_claims["token_name"]`. Um token pode ter validade, depois da qual é recusado, e remover a associação de um usuário revoga também os tokens dele.
+
+Com um provedor de identidade externo, um token também segue o login do dono. Com LDAP e Firebase, o Provisa lê a conta novamente quando o token é usado. Com o Firebase, se as listas de direitos da conta ganharam uma entrada desde o último login, o token é recusado até que o dono entre novamente. OIDC, OAuth, Keycloak e SAML não podem ser consultados, então o token usa as funções e as listas de direitos do último login do dono. Quando esse login expira, o token é recusado até que o dono entre novamente, o que pode parar um script sem supervisão. Para evitar isso, faça o Provisa guardar as funções (`assignments_source: provisa`), não inclua listas de direitos no login e verifique se o token do provedor traz a hora de emissão (`iat`). O token funciona então até expirar ou ser revogado, ou até o dono perder a função.
+
+**Atualização a partir da 0.1.0-alpha.521 ou anterior.** Essas versões não registravam os logins. Depois da atualização, um token cujo dono tem a conta em um provedor de identidade externo é recusado até que esse dono entre uma vez. Peça aos donos de tokens que entrem antes da próxima execução de seus scripts.
 
 ### SCRAM-SHA-256 no pgwire {: #scram-sha-256-on-pgwire }
 
@@ -1037,7 +1045,9 @@ Duas recusas, ambas 403:
 
 ### Aprovações lembradas {: #remembered-approvals }
 
-Você pode fazer o Provisa lembrar as respostas do serviço por pouco tempo, para que a mesma consulta da mesma pessoa não seja perguntada de novo dentro desse tempo. Vem desativado por padrão. Ative-o em **Admin > Security > Approval Hook**, ou defina `remember_s` no bloco do hook. Ativado pela página, começa em 5 segundos; pode ser definido de 1 a 60. A configuração tem efeito após uma reinicialização.
+Você pode fazer o Provisa lembrar as respostas do serviço por pouco tempo, para que a mesma consulta da mesma pessoa não seja perguntada de novo dentro desse tempo. Vem desativado por padrão. Ative-o em **Admin > Security > Approval Hook**, onde começa em 5 segundos.
+
+O tempo é a configuração `auth.approval_hook.remember_s`, em segundos inteiros. Em 0 está desativado; pode ser definido de 1 a 60. Ela também está no cartão Segurança da página de configurações. Para uma implantação sem valor salvo, defina a variável de ambiente `PROVISA_APPROVAL_HOOK_REMEMBER_S` ou coloque `remember_s` no bloco do hook. Um valor salvo prevalece sobre a variável de ambiente, que prevalece sobre o arquivo de configuração.
 
 ```yaml
 auth:
@@ -1046,6 +1056,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+Uma alteração salva não exige reinicialização. O processo do servidor que a salva passa a usá-la na consulta seguinte, e os outros a recebem em poucos segundos.
 
 Com isto ativado, o seu serviço de aprovação deixa de ver cada consulta, e uma alteração que você fizer no serviço leva até `remember_s` segundos para ter efeito. A página diz isso ao lado da configuração.
 
@@ -1056,7 +1068,7 @@ O que é lembrado, e para quê:
 - Uma negação é lembrada pelo mesmo tempo que uma aprovação.
 - O `additional_filter` de uma aprovação é lembrado com ela e aplicado sempre que a aprovação é usada.
 - Uma resposta que o serviço não deu nunca é lembrada: a resposta de `fallback` para um serviço fora do ar, lento demais ou atrás de um circuit breaker aberto vale só para aquela solicitação.
-- As respostas ficam na memória de cada processo do Provisa. Uma alteração na configuração do hook começa sem nenhuma lembrada.
+- As respostas ficam na memória de cada processo do Provisa. Uma alteração na configuração do hook começa sem nenhuma lembrada, assim como uma alteração em `remember_s`.
 
 O log de auditoria de consultas diz quando uma instrução foi liberada, ou recusada, com base numa resposta lembrada: a sua coluna `enforced` tem `"approval": "remembered"`.
 

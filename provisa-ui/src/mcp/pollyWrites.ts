@@ -8,6 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { tablesChanged } from "../apolloClient";
+
 /**
  * A change Polly makes reaches the screen the way a person's edit does. The glossary's pages read
  * over REST (`/admin/glossary/*`), never Apollo, so they read again on "provisa:glossary-changed":
@@ -35,6 +37,19 @@ export const GLOSSARY_TOOL_NAMES: ReadonlySet<string> = new Set([
   "untag_glossary_term",
 ]);
 
+/** REQ-1820: every server tool that registers, changes or removes a served table. */
+export const TABLE_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "create_source_now",
+  "register_table_now",
+  // A term's groundings feed its entity, whose tables are served or withdrawn with them.
+  "ground_glossary_term_to_table",
+  "unground_glossary_term_from_table",
+  "change_glossary_term_status",
+  "delete_glossary_term",
+  "upsert_metric",
+  "delete_metric",
+]);
+
 /** The glossary's own admin REST routes, which a page's edit calls and admin_request reaches. */
 const GLOSSARY_ROUTE = "/admin/glossary";
 
@@ -48,9 +63,11 @@ export function announceGlossaryChange(): void {
   window.dispatchEvent(new CustomEvent(GLOSSARY_CHANGED));
 }
 
-/** After a server tool Polly ran, whatever its outcome: the glossary's pages read again. */
+/** After a server tool Polly ran, whatever its outcome: what it may have changed is read again, the
+ * glossary's pages or the tables and their query links (REQ-2252). */
 export function serverToolRan(name: string): void {
   if (GLOSSARY_TOOL_NAMES.has(name)) announceGlossaryChange();
+  if (TABLE_TOOL_NAMES.has(name)) tablesChanged();
 }
 
 /** After a change Polly sent through admin_request, whatever its outcome: every active Apollo

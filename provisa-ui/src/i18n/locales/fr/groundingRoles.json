@@ -5,7 +5,8 @@
       "identifier": "Identifiant",
       "attribute": "Attribut",
       "alias": "Alias",
-      "key": "Clé de référence"
+      "key": "Clé de référence",
+      "locator": "Relation d’identité"
     },
     "none": "Pas une source",
     "undecided": "Non décidé",

@@ -139,11 +139,11 @@ describe("Discovery dialog: Key value overlap", () => {
     expect(cutoff()?.value).toBe("20%");
   });
 
-  it("unticked, hides its two settings and the run measures nothing", async () => {
+  it("unticked, hides its cutoff and keeps how a pair is measured, since every run checks what would start ticked", async () => {
     await openDialog();
     fireEvent.click(keyValuesBox() as HTMLInputElement);
     expect(cutoff()).toBeNull();
-    expect(sampleSize()).toBeNull();
+    expect(sampleSize()?.value).toBe("10,000");
     const unmeasured: DiscoveryScope = {
       ...SCOPE,
       ...UNMEASURED,

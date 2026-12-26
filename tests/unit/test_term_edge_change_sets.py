@@ -61,6 +61,7 @@ async def edges(model, monkeypatch):  # noqa: F811
         metric=lambda row: True,
         term=lambda term_domains: True,
         command=lambda name: True,
+        agent=lambda row: True,
     )
     monkeypatch.setattr("provisa.api.admin.read_rights.reader_for_request", lambda r: reader)
 
@@ -78,7 +79,7 @@ async def edges(model, monkeypatch):  # noqa: F811
             insert(glossary_term_edges).values(
                 from_term_id=ids["Order"],
                 to_term_id=ids["Customer"],
-                rel_type="RELATED_TO",
+                rel_type="PART_OF",
                 status="proposed",
             )
         )
@@ -113,8 +114,8 @@ async def test_the_preview_lists_every_mapping_and_makes_none(edges):
         (m["from_name"], m["rel_type"], m["to_name"], m["relationships"], m["refused"])
         for m in found["mappings"]
     ] == [
-        ("Order", "RELATED_TO", "Customer", ["order-customer"], None),
-        ("Payee", "RELATED_TO", "Customer", ["payee-customer"], None),
+        ("Order", "PART_OF", "Customer", ["order-customer"], None),
+        ("Payee", "PART_OF", "Customer", ["payee-customer"], None),
     ]
     assert found["without_suggestion"] == ["gone"]
     assert await _standing(db) == before == {(ids["Order"], ids["Customer"]): "proposed"}
@@ -168,7 +169,7 @@ async def test_an_accept_of_what_was_not_previewed_is_refused_whole(edges):
     before = await _standing(db)
     previewed = await router.preview(_request({"relationships": BOTH}))
     async with db.acquire() as conn:
-        await glossary.add_edge(conn, ids["Payee"], ids["Customer"], "RELATED_TO")
+        await glossary.add_edge(conn, ids["Payee"], ids["Customer"], "PART_OF")
     with pytest.raises(ApiError) as changed:
         await _accept(previewed, BOTH)
     assert (changed.value.status_code, changed.value.code) == (409, "glossary.edge_set_changed")

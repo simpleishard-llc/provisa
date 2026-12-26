@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 import gc
-from collections.abc import Iterator
+import math
+import time
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 
@@ -29,3 +31,36 @@ def heap_frozen_as_a_ready_worker_freezes_it() -> Iterator[None]:
         yield
     finally:
         gc.unfreeze()
+
+
+def cpu_costs(run: Callable[[int], object], small: int, large: int, times: float) -> list[float]:
+    """The CPU seconds ``run(small)`` and ``run(large)`` take this thread: the work done, not the
+    wall clock, which also counts what other test workers and processes take from a shared runner
+    (Unit run 51536717420 measured 3.17 times on wall clock for a text twice as long, whose hiding
+    takes twice the CPU). A neighbour on the same core slows the CPU as well, for one read or a few,
+    so while ``large`` costs over ``times`` as much as ``small`` both are run again, three times at
+    most, and the least of each is what it costs: work that grows faster than its input does so
+    every time. ``run`` builds its own input, so nothing kept of an earlier read spares it work."""
+    least = [math.inf, math.inf]
+    gc.collect()
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        for _ in range(3):
+            for i, n in enumerate((small, large)):
+                start = time.thread_time()
+                run(n)
+                least[i] = min(least[i], time.thread_time() - start)
+            if least[1] <= times * least[0]:
+                break
+    return least
+
+
+def least_cost(measure: Callable[[], float], bound: float) -> float:
+    """What ``measure()`` says a piece of work costs in CPU time, read again while it is not under
+    ``bound``, three times at most, and the least of them: a slowed core adds to one reading or a
+    few, and work that costs too much does so in every one (:func:`cpu_costs`)."""
+    least = measure()
+    for _ in range(2):
+        if least < bound:
+            break
+        least = min(least, measure())
+    return least

@@ -89,12 +89,15 @@ export function RelationshipDetail({
 }: RelationshipDetailProps) {
   const { t } = useTranslation();
   const surfaces = useRelationshipSurfaces(actingRole);
-  const queryRef = relationshipQueryRef(r, tables);
+  const queryRef = r.withdrawn ? null : relationshipQueryRef(r, tables);
   // A table the relationship names that the cached list lacks (registered or changed since it was
   // read) is read again once, never silently dropping the links; if it is still missing, say so.
-  const missingKey = [r.sourceTableId, r.targetTableId, r.viaTableId]
-    .filter((id): id is number => id !== null && !tables.some((tb) => tb.id === id))
-    .join(",");
+  // A withdrawn relationship (REQ-1921) is served to no role: it has no query to link to.
+  const missingKey = r.withdrawn
+    ? ""
+    : [r.sourceTableId, r.targetTableId, r.viaTableId]
+        .filter((id): id is number => id !== null && !tables.some((tb) => tb.id === id))
+        .join(",");
   const [lookedUp, setLookedUp] = useState<{ key: string; error: string | null } | null>(null);
   useEffect(() => {
     if (missingKey === "") return;
@@ -121,6 +124,11 @@ export function RelationshipDetail({
 
   return (
     <>
+      {r.withdrawn && (
+        <Text fz="sm" c="dimmed" mb="md" data-testid="relationship-detail-withdrawn">
+          {t("relationshipRow.withdrawnNote")}
+        </Text>
+      )}
       {set !== null && (
         <Text fz="sm" c="dimmed" mb="md" data-testid="relationship-detail-resolver-note">
           {t("relationshipRow.resolverNote", { resolver: set })}
@@ -220,6 +228,7 @@ export function RelationshipDetail({
       {!editingRel ? (
         <RelationshipRead
           rel={r}
+          junction={tables.find((tb) => tb.id === r.viaTableId)}
           tableDomainById={tableDomainById}
           domainsEnabled={domainsEnabled}
         />

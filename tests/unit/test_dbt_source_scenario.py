@@ -93,7 +93,6 @@ def _db() -> Database:
 @pytest.fixture(name="state")
 def _state(db: Database, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     import provisa.api.admin.dbt_router as router
-    import provisa.api.admin.schema_helpers as helpers
     import provisa.api.app as app
 
     state = app.state
@@ -102,11 +101,6 @@ def _state(db: Database, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(state, "multitenancy", False, raising=False)
     monkeypatch.setattr(app, "_rebuild_schemas", AsyncMock())
     monkeypatch.setattr(router, "require_capability_request", lambda *a, **k: None)
-
-    async def get_pool() -> Database:
-        return db
-
-    monkeypatch.setattr(helpers, "_get_pool", get_pool)
     return state
 
 

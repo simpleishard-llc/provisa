@@ -20,12 +20,12 @@ from enum import Enum, auto
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
-
 import provisa.bolt.messages as msg
 from provisa._encoders.token import role_names
 from provisa.auth.access_watch import Unconfirmed
+from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable, OwnerListsUnread
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
+from provisa.auth.standing import ReachInForce
 from provisa.auth.throttle import LockedOut
 from provisa.bolt.packstream import pack_message
 from provisa.bolt.websocket import BoltWriter
@@ -81,7 +81,8 @@ _TOKEN_EXPIRED = "Neo.ClientError.Security.TokenExpired"
 _AUTHORIZATION_EXPIRED = "Neo.ClientError.Security.AuthorizationExpired"
 _TERMINATED = "Neo.ClientError.Transaction.Terminated"
 _RESULT_ENDED = (
-    "the result ended when the roles this session holds changed; run the statement again"
+    "the result ended when the roles, lists or attributes this session acts under changed; "
+    "run the statement again"
 )
 _INTERNAL_ERROR_MESSAGE = "An internal error occurred; see the server log."
 
@@ -196,8 +197,15 @@ class _SignIn:
     last_qid: int | None = None  # the transaction's last RUN's: what qid -1 names
     next_qid: int = 0
     set_aside: dict[int, _OpenResult] = field(default_factory=dict)
-    # REQ-2404: the qids of those that ended when the roles held changed: refused by name.
+    # REQ-2404: the qids of those that ended when the roles held or the reach acted under changed:
+    # refused by name. ``results_ended``: that is how what was open ended, and no RUN since has
+    # opened another.
     ended: set[int] = field(default_factory=set)
+    results_ended: bool = False
+    # REQ-2219: the lists and attributes the principal acted under when last looked at, and every
+    # role a RUN has acted as, a derived one included, whose lists those are.
+    reach: ReachInForce = field(default_factory=ReachInForce)
+    acted_as: set[str] = field(default_factory=set)
 
 
 class BoltSession:
@@ -566,10 +574,44 @@ class BoltSession:
             return None
         return _selectable(app_state, holds)
 
-    async def _admitted(self) -> bool:
+    async def may_pull(self) -> bool:
+        """Hold the sign-in, and the reach it acts under, before a PULL of an open result, whose
+        rows were read as they were when it was run (REQ-2404, REQ-2219). False when the client has
+        its answer: the result ended, or the session did."""
+        if self.state not in (State.STREAMING, State.TX_STREAMING):
+            return True  # there is no result to read: handle_pull says so
+        if not await self._admitted(statement=False):
+            return False
+        self._hold_to_reach()
+        if self._sign_in.results_ended:
+            self.send_failure(_TERMINATED, _RESULT_ENDED)
+            return False
+        return True
+
+    def _hold_to_reach(self, *acting: str) -> None:
+        """End the open results once a list the principal acts under, or an attribute of theirs, is
+        another (REQ-2219, REQ-1382); ``acting``: the role about to be acted as. The session's org
+        is resolved."""
+        from provisa.api.app import state as app_state
+        from provisa.core.request_context import serving
+        from provisa.security.meta_role import members_of
+
+        signed_in = self._sign_in
+        if signed_in.identity is None:
+            return  # unsecured: there is no person to hold a list or an attribute
+        for role_id in acting:
+            signed_in.acted_as.update(members_of(role_id))
+        with serving(*self._serving()):
+            if signed_in.reach.moved(
+                app_state, signed_in.identity, sorted({*signed_in.roles, *signed_in.acted_as})
+            ):
+                self._end_open_results()
+
+    async def _admitted(self, *, statement: bool = True) -> bool:
         """Hold what the session signed in under against the control plane's access stamps, in
-        memory, before a RUN (REQ-2404). One that moved resolves the sign-in again: the session
-        goes on with the roles it holds now, or ends. False when the client has its answer."""
+        memory, before a RUN or a PULL (REQ-2404). One that moved resolves the sign-in again: the
+        session goes on with the roles it holds now, or ends. False when the client has its answer.
+        ``statement``: it is a RUN, which its environment admits too (REQ-1523)."""
         standing = self._sign_in.standing
         if standing is None:
             return True
@@ -580,7 +622,8 @@ class BoltSession:
             with request_deadline.request("bolt"):
                 if not standing.holds():
                     await self._sign_in_again()
-                await self._admit_in_env()
+                if statement:
+                    await self._admit_in_env()
         except (Unconfirmed, TimeoutError):
             self.send_failure(_UNAVAILABLE, str(Unconfirmed()))
             return False
@@ -673,9 +716,10 @@ class BoltSession:
         signed_in.standing = now.standing
 
     def _end_open_results(self) -> None:
-        """The results the transaction still has open were read as roles the session no longer acts
-        as: each ends, and a PULL or DISCARD naming one is told so (REQ-2404)."""
+        """The results still open were read under roles, lists and attributes the session no longer
+        acts under: each ends, and a message naming one is told so (REQ-2404)."""
         signed_in = self._sign_in
+        signed_in.results_ended = True
         signed_in.ended.update(signed_in.set_aside)
         if signed_in.qid is not None:
             signed_in.ended.add(signed_in.qid)
@@ -868,7 +912,7 @@ class BoltSession:
             except LockedOut as locked:
                 self.send_failure(_RATE_LIMIT_CODE, str(locked))
                 return
-            except NoRoleHeld as refused:
+            except (NoRoleHeld, OwnerListsUnread) as refused:
                 self.send_failure("Neo.ClientError.Security.Unauthorized", str(refused))
                 return
             except EnvironmentRefused as exc:
@@ -876,6 +920,9 @@ class BoltSession:
                 return
             except Unconfirmed as exc:
                 self.send_failure(_UNAVAILABLE, str(exc))
+                return
+            except DirectoryUnreachable:
+                self.send_failure(_UNAVAILABLE, DIRECTORY_NOT_ASKED)  # REQ-2440
                 return
             if resolved is None:
                 self.send_failure(
@@ -912,7 +959,7 @@ class BoltSession:
         except LockedOut as locked:
             self.send_failure(_RATE_LIMIT_CODE, str(locked))
             return
-        except NoRoleHeld as refused:
+        except (NoRoleHeld, OwnerListsUnread) as refused:
             # REQ-120, REQ-802: a sign-in holding no role is told so by name, not "Invalid
             # credentials" -- its credential was valid.
             self.send_failure("Neo.ClientError.Security.Unauthorized", str(refused))
@@ -922,6 +969,9 @@ class BoltSession:
             return
         except Unconfirmed as exc:
             self.send_failure(_UNAVAILABLE, str(exc))
+            return
+        except DirectoryUnreachable:
+            self.send_failure(_UNAVAILABLE, DIRECTORY_NOT_ASKED)  # REQ-2440
             return
         if resolved is None:
             self.send_failure(
@@ -1243,6 +1293,8 @@ class BoltSession:
                 self.send_failure("Neo.ClientError.Security.Forbidden", str(exc))
                 return
 
+        self._hold_to_reach(role_id)
+
         # REQ-1194/REQ-1195: a caller requests materialization via Bolt transaction metadata — the
         # side-channel that rides RUN's `extra` map without touching the record stream. The handle is
         # surfaced in the trailing PULL SUCCESS metadata.
@@ -1371,6 +1423,7 @@ class BoltSession:
             # REQ-1266, REQ-1503: always reset, whatever the RUN raised and wherever.
             reset_serving(_org_token)
 
+        self._sign_in.results_ended = False
         self._sign_in.columns = columns
         self._sign_in.rows = rows
         self._sign_in.redirect = redirect
@@ -1767,9 +1820,8 @@ def _system_query(
             ],
         ]
 
-    # SHOW TRANSACTIONS / SHOW SETTINGS / SHOW CONSTRAINTS. SHOW INDEXES lists the role's
-    # full-text indexes (REQ-2167, provisa.bolt.fulltext), and in a graph session the session's
-    # own (REQ-2176, provisa.ephemeral.indexes).
+    # SHOW TRANSACTIONS / SHOW SETTINGS / SHOW CONSTRAINTS. SHOW INDEXES is answered
+    # before this, by provisa.bolt.fulltext.listing (REQ-2167, REQ-2176).
     if (
         q_upper.startswith("SHOW TRANSACTIONS")
         or q_upper.startswith("SHOW SETTINGS")
@@ -1881,18 +1933,14 @@ def _sum_known(counts: list[int | None]) -> int | None:
 async def _impute_relationships(
     parameters: dict, ctx: Any, role_id: str, include_ops: bool, app_state: Any
 ) -> tuple[list[str], list[list[Any]]]:
-    """Impute edges among the Browser's visible nodes (REQ-345).
+    """Impute edges among the Browser's visible nodes (REQ-345), the model's and those of the
+    graph session this RUN is bound to (REQ-2176).
 
-    The Browser sends integer node IDs in $existingNodeIds/$newNodeIds. Resolve them
-    to (label, pk) via node_ids, then for every relationship pair whose endpoints are
-    both visible run MATCH (a)-[r]->(b) WHERE a.pk IN [...] AND b.pk IN [...] RETURN r.
-    Each returned edge carries integer node IDs (re-registered idempotently), so they
-    line up with the nodes already on the Browser canvas.
+    The Browser sends integer node IDs in $existingNodeIds/$newNodeIds; each read
+    ``graph_tools_router.imputed_reads`` names runs as any RUN of the connection does, so an
+    edge's integer node IDs line up with the nodes already on the Browser canvas.
     """
-
-    model_db = getattr(app_state, "model_db", None)
-    if model_db is None:
-        return ["r"], []
+    from provisa.api.rest.graph_tools_router import imputed_reads
 
     raw_ids = list(parameters.get("existingNodeIds") or []) + list(
         parameters.get("newNodeIds") or []
@@ -1903,56 +1951,13 @@ async def _impute_relationships(
             int_ids.append(int(v))
         except (ValueError, TypeError):
             pass
-    if not int_ids:
-        return ["r"], []
 
     label_map = _bolt_label_map(ctx, role_id, include_ops, app_state)
-    nm_by_label = {nm.label: nm for nm in label_map.nodes.values()}
-
-    from provisa.core.schema_org import node_ids
-
-    async with model_db.acquire() as conn:
-        result = await conn.execute_core(
-            select(node_ids.c.id, node_ids.c.label, node_ids.c.composite_id).where(
-                node_ids.c.id.in_(int_ids)
-            )
-        )
-        pg_rows = [dict(r._mapping) for r in result.fetchall()]
-
-    by_label: dict[str, list[Any]] = {}
-    for r in pg_rows:
-        if nm_by_label.get(r["label"]) is None:
-            continue
-        pk_str = r["composite_id"].rsplit("|", 1)[-1]
-        val: Any = int(pk_str) if pk_str.lstrip("-").isdigit() else pk_str
-        by_label.setdefault(r["label"], []).append(val)
-
-    visible = set(by_label.keys())
-
-    def _cql_literal(v: Any) -> str:
-        if isinstance(v, bool):
-            return "true" if v else "false"
-        if isinstance(v, (int, float)):
-            return str(v)
-        return "'" + str(v).replace("\\", "\\\\").replace("'", "\\'") + "'"
+    model, own = await imputed_reads(int_ids, label_map, app_state, "r")
 
     edges: list[list[Any]] = []
     seen: set[Any] = set()
-    for rel in label_map.relationships.values():
-        src_label = label_map.nodes[rel.source_label].label
-        tgt_label = label_map.nodes[rel.target_label].label
-        if src_label not in visible or tgt_label not in visible:
-            continue
-        src_nm = label_map.nodes[rel.source_label]
-        tgt_nm = label_map.nodes[rel.target_label]
-        src_prop = src_nm.property_of(src_nm.id_column)
-        tgt_prop = tgt_nm.property_of(tgt_nm.id_column)
-        src_ids = ", ".join(_cql_literal(i) for i in by_label[src_label])
-        tgt_ids = ", ".join(_cql_literal(i) for i in by_label[tgt_label])
-        query = (
-            f"MATCH (a:{src_label})-[r:{rel.rel_type}]->(b:{tgt_label})"
-            f" WHERE a.{src_prop} IN [{src_ids}] AND b.{tgt_prop} IN [{tgt_ids}] RETURN r"
-        )
+    for _type, query in [*model, *own]:
         try:
             _cols, rrows, _ = await _execute_cypher(query, {}, role_id, include_ops=include_ops)
         except Exception as exc:  # allow-ble: one relationship unread is said below
@@ -2139,8 +2144,6 @@ async def _execute_cypher(
     from provisa.gql.assembler import (
         answered_columns,
         assemble_rows,
-        register_node_ids,
-        register_rel_ids,
         take_overrun,
         to_serializable,
     )
@@ -2157,6 +2160,7 @@ async def _execute_cypher(
     )
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.mistakes import UnservedHopRefused
+    from provisa.graph_analytics import node_numbers
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.pgwire._pipeline import _govern_and_route_compiled, _execute_plan
 
@@ -2171,16 +2175,12 @@ async def _execute_cypher(
     except CypherParseError as exc:
         raise ValueError(str(exc)) from exc
 
-    # REQ-2167: an index listing is the role's full-text indexes (provisa.bolt.fulltext); a graph
-    # session holding objects of its own lists its own indexes on SHOW INDEXES (REQ-2176,
-    # provisa.ephemeral.indexes).
+    # An index listing is every index the principal can use: its graph session's own (REQ-2176)
+    # and the role's full-text ones (REQ-2167).
     from provisa.bolt import fulltext
     from provisa.compiler import temp_tables
-    from provisa.ephemeral import read as ephemeral_read
 
-    listed = await fulltext.listing(
-        cypher, app_state, role_id, session_held=ephemeral_read.involved(temp_tables.current())
-    )
+    listed = await fulltext.listing(cypher, app_state, role_id, session=temp_tables.current())
     if listed is not None:
         return (*listed, None)
 
@@ -2231,11 +2231,13 @@ async def _execute_cypher(
         record_unserved_hop,
     )
 
+    # REQ-394: a file's node ids are the engine's own column, never numbered as an answer's.
+    landed = deliver is not None and not deliver.over_threshold
     kept = TranslationRequest(
         app_state,
         role_id,
         context=ctx,
-        surface="bolt-ops" if include_ops else "bolt",
+        surface=f"bolt{'-ops' if include_ops else ''}{'-landed' if landed else ''}",
         domain_access=_bolt_domain_access(app_state, role_id),
         cypher=cypher,
         params=parameters,
@@ -2244,6 +2246,7 @@ async def _execute_cypher(
     # wholly the governed write is done by the ephemeral layer (its governed parts through the
     # governed write below); a read while the session holds ephemeral objects compiles over the
     # session's overlay and is never kept, its answer being the session's own.
+    from provisa.api import graph_session
     from provisa.compiler import temp_tables
     from provisa.ephemeral import read as ephemeral_read
     from provisa.ephemeral import seam
@@ -2266,28 +2269,19 @@ async def _execute_cypher(
         async def run_write(statement: str, values: dict) -> None:
             await _execute_write_cypher(statement, values, role_id, ctx, include_ops, app_state)
 
-        made = await seam.write(
+        written_over = _bolt_label_map(ctx, role_id, include_ops, app_state, cypher)
+        made = await graph_session.write(
             cypher,
             parameters,
-            _bolt_label_map(ctx, role_id, include_ops, app_state, cypher),
+            written_over,
             temp,
             app_state,
             run_read,
             run_write,
         )
         if made is not None:
-            if any(seam.counters(made).values()):
-                # Rows changed in place leave its shapes as they were: its generation is advanced
-                # all the same, as HTTP's write advances it.
-                from provisa.api import graph_session
-
-                held = graph_session.bound()
-                assert held is not None, (
-                    "an ephemeral write is made in the principal's graph session"
-                )
-                held.wrote = True
             # A write followed by reads answers with the rest's rows (REQ-2176).
-            return (*seam.rows_of(made, temp), None)
+            return (*await seam.rows_of(made, app_state, temp, written_over), None)
     involved = ephemeral_read.involved(temp)
 
     sent = cypher
@@ -2351,14 +2345,25 @@ async def _execute_cypher(
             semantic = await put_command_rows(
                 semantic, role_id, app_state, [parameters.get(p) for p in ordered_params]
             )
+        # REQ-394: id(n), the number every graph client knows the node by.
+        put = await node_numbers.put(
+            semantic,
+            app_state,
+            role_id,
+            label_map,
+            ordered_params,
+            parameters,
+            landed=landed,
+        )
         made = CypherTranslation(
-            semantic=semantic,
-            ordered_params=tuple(ordered_params),
+            semantic=put.tree,
+            ordered_params=put.ordered_params,
             param_names=tuple(param_names),
             graph_vars=graph_vars,
             left_out=left_out,  # REQ-2426
+            node_ids=put.columns,
         )
-        return made, not composed
+        return made, put.kept and not composed
 
     translation = (
         (await translate(cypher, parameters))[0] if involved else await kept.planned(translate)
@@ -2383,8 +2388,9 @@ async def _execute_cypher(
     plan = await _govern_and_route_compiled(
         translation.statement(resolved_params),
         role_id,
-        deliver=deliver,
-        buffered=True,
+        # A read whose node ids are numbered as it is answered (REQ-394) is answered inline.
+        deliver=deliver if landed or not translation.node_ids else None,
+        buffered=not translation.node_ids,
         # REQ-544: the Cypher request's own `// @provisa cache` opt-in.
         cache_hint=cache_hint_for("cypher", cypher),
         # REQ-030: the statement's own `// @provisa route=...` comment.
@@ -2402,23 +2408,12 @@ async def _execute_cypher(
     serializable = [to_serializable(r, keep_values=True) for r in assembled]  # REQ-2173
 
     if not internal:
-        # REQ-2176: an ephemeral node is the session's alone, never registered in the model's
-        # node ids: a label or type the session overlays keeps its graph identities. Every other
-        # label is read as without the session, its nodes registered as then (REQ-394), as over
-        # HTTP.
-        kept_labels: frozenset[str] = frozenset()
-        kept_types: frozenset[str] = frozenset()
+        over = None
         if involved:
             model_map = _bolt_label_map(ctx, role_id, include_ops, app_state, sent)
-            kept_labels, kept_types = ephemeral_read.overlaid(seam.label_map(model_map, temp))
-        _model_db = getattr(app_state, "model_db", None)  # REQ-1922: graph ids are org-wide
-        await register_node_ids(serializable, _model_db, kept_labels=kept_labels)
-        await register_rel_ids(
-            serializable, _model_db, kept_types=kept_types, kept_labels=kept_labels
-        )
-        if involved and temp is not None:
-            # The session's own nodes as the session holds them: every label, no built-in _id.
-            serializable = seam.answered(serializable, temp)
+            over = seam.label_map(model_map, temp)
+        serializable = await seam.identified(serializable, app_state, temp, over)
+    serializable = await node_numbers.numbered(serializable, translation.node_ids, app_state)
 
     # A read of no rows names its columns too, as Cypher over HTTP does (REQ-347).
     columns = list(raw_rows[0].keys()) if raw_rows else answered_columns(list(result.column_names))
@@ -2452,7 +2447,7 @@ async def _execute_write_cypher(
 
     async def _write(statement: Any, bound: list) -> tuple[list[str], list[list[Any]], int | None]:
         # The one governed write statement every graph front door makes (REQ-2074).
-        result = await governed_statement(statement, bound, role_id, app_state)
+        result = await governed_statement(statement, bound, role_id, app_state, label_map)
         return result.column_names, [list(row) for row in result.rows], result.rowcount
 
     try:

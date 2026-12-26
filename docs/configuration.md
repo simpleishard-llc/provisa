@@ -111,7 +111,7 @@ All sources share a common field set.
 | `neo4j` | [UNVERIFIED end-to-end mapping] | |
 | `sparql` | [UNVERIFIED end-to-end mapping] | |
 | **File** | | |
-| `sqlite` | `path` | Always routes through engine (no direct pool) |
+| `sqlite` | `path` | A local file is read directly; the engine runs joins with other sources, reads of a remote file, and statements the file would answer differently |
 | `csv` | `path` | |
 | `parquet` | `path` | |
 | `files` | `path` (directory) | Glob crawler; surfaces CSV/Parquet/XLSX/JSON as tables |
@@ -852,6 +852,7 @@ A role with no capabilities can do nothing, reads included, and runs no command.
 | `glossary_read` | Read the business glossary. |
 | `data_product_read` | See data products. |
 | `usage` | Run queries on governed data. |
+| `chat` | Use Provisa's chats, which spend the organization's AI model. Other AI clients do not need this. |
 | `query_development` | Use the query development features. Reading data does not need it. |
 | `full_results` | Get full results instead of a sample. |
 | `write` | Write data, where the role has a write restriction. |
@@ -874,6 +875,7 @@ A role with no capabilities can do nothing, reads included, and runs no command.
 | `glossary_rw` | Edit the glossary within the role's domains. |
 | `org_glossary_rw` | Edit any glossary term in the organization. |
 | `data_product_rw` | Create, edit and delete data products. |
+| `agent_rw` | Create, edit and delete agents. |
 | `dq_read` | Read data quality checks and their results. |
 | `dq_rw` | Manage data quality checks, expectations and promises. |
 | `org_settings` | Read and change the organization's settings. |

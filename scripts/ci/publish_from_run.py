@@ -11,7 +11,7 @@
 build-dmg.yml builds a release in legs (LEGS). Its ``legs`` input builds only the named legs, so a
 leg that failed for a reason needing no product change is built again alone; its
 ``publish_from_run`` input names the earlier runs whose builds a release publishes without
-building again. This script answers both questions.
+building again. This script answers both questions, and "Release: cut" asks it which runs those are.
 
   publish_from_run.py inputs --legs "<legs>" --version <tag> --repo <owner/name> --sha <commit>
 
@@ -23,10 +23,19 @@ building again. This script answers both questions.
   publish_from_run.py publish --runs "<id> <id>..." --version <tag> --repo <owner/name> --sha <commit>
 
     For a release publishing earlier runs' builds: every leg must have a green build in one of
-    those runs, each a finished run of build-dmg.yml on this version's tag from a commit this
+    those runs, each a finished run of build-dmg.yml for this version: its dry run, on
+    release/<version> at the tagged commit itself, or a run on the tag, from a commit this
     release's tag contains. Each leg is taken from the latest run with it green; the prebuilt
     inputs and the packages are the ones the latest green install test installed (PUBLISH ONLY
-    WHAT PASSED), from the run that test names. Prints ``<output>=<run id>`` lines.
+    WHAT PASSED), from the run that test names. Prints ``<output>=<run id>`` lines, and
+    ``packages_dry_run=<true or false>``: whether the packages come from a dry run, which attached
+    nothing to a draft.
+
+  publish_from_run.py dry-runs --version <tag> --repo <owner/name> --sha <commit>
+
+    For the cut, before it makes the tag: the finished dry runs on release/<version> at this very
+    commit that hold a green build of every leg, judged as ``publish`` judges them. Prints
+    ``runs=<id> <id>...``: one run, or that run and those that built a failed leg again alone.
 
 Prints each problem as a GitHub error and fails.
 """
@@ -106,26 +115,35 @@ def for_version(run: dict, version: str) -> bool:
     return run["head_branch"] == version or title == named or title.startswith(f"{named} ")
 
 
-def judge_run(run: dict, version: str) -> list[str]:
-    """Every reason ``run`` may not supply a leg to the release of ``version``."""
+def judge_run(run: dict, version: str, sha: str) -> list[str]:
+    """Every reason ``run`` may not supply a leg to the release of ``version`` tagged at ``sha``.
+    A run on the version's tag may; so may its dry run, on its release branch, when the commit it
+    built is the tagged commit itself (REQ-1989: the commit that passed is the commit tagged)."""
     problems = []
     if run["path"] != WORKFLOW:
         problems.append(f"the run is {run['path']}, not a run of {WORKFLOW}")
-    if run["head_branch"] != version:
+    if run["head_branch"] == f"release/{version}":
+        if not for_version(run, version):
+            problems.append(f"the run is {run.get('display_title')!r}, not this version {version}")
+        if run["head_sha"] != sha:
+            problems.append(f"the dry run built {run['head_sha']}, not the tagged commit {sha}")
+    elif run["head_branch"] != version:
         problems.append(f"the run built {run['head_branch']}, not this version {version}")
     if run["status"] != "completed":
         problems.append(f"the run is {run['status']}, not finished")
     return problems
 
 
-def sources(runs: dict[int, tuple[dict, list[dict]]], version: str) -> tuple[dict, list[str]]:
-    """{leg: run id} for a release of ``version`` publishing ``runs`` ({id: (run, jobs)}), and
-    every problem. Each leg comes from the latest run with it green; the prebuilt inputs and the
+def sources(
+    runs: dict[int, tuple[dict, list[dict]]], version: str, sha: str
+) -> tuple[dict, list[str]]:
+    """{leg: run id} for a release of ``version`` at ``sha`` publishing ``runs`` ({id: (run,
+    jobs)}), and every problem. Each leg comes from the latest run with it green; the prebuilt inputs and the
     packages from the run the latest green install test installed."""
     problems: list[str] = []
     usable = {}
     for run_id, (run, jobs) in runs.items():
-        refused = judge_run(run, version)
+        refused = judge_run(run, version, sha)
         problems.extend(f"run {run_id}: {problem}" for problem in refused)
         if not refused:
             usable[run_id] = jobs
@@ -217,6 +235,21 @@ def _jobs(repo: str, run_id: int) -> list[dict]:
     ]
 
 
+def _finished_runs(repo: str, sha: str) -> list[dict]:
+    """Every finished run of build-dmg.yml on this commit, from any ref."""
+    return [
+        json.loads(line)
+        for line in _gh(
+            "--paginate",
+            f"repos/{repo}/actions/workflows/build-dmg.yml/runs"
+            f"?head_sha={sha}&status=completed&per_page=100",
+            "--jq",
+            ".workflow_runs[] | {id, path, head_branch, head_sha, status, display_title}",
+        ).splitlines()
+        if line.strip()
+    ]
+
+
 def _inputs(args: argparse.Namespace) -> list[str]:
     try:
         named = parse_legs(args.legs)
@@ -224,20 +257,9 @@ def _inputs(args: argparse.Namespace) -> list[str]:
         return [str(err)]
     candidates: list[tuple[int, list[dict]]] = []
     if any(set(INPUTS.get(leg, ())) - set(named) for leg in named):
-        runs = [
-            json.loads(line)
-            for line in _gh(
-                "--paginate",
-                f"repos/{args.repo}/actions/workflows/build-dmg.yml/runs"
-                f"?head_sha={args.sha}&status=completed&per_page=100",
-                "--jq",
-                ".workflow_runs[] | {id, path, head_branch, display_title}",
-            ).splitlines()
-            if line.strip()
-        ]
         candidates = [
             (run["id"], _jobs(args.repo, run["id"]))
-            for run in runs
+            for run in _finished_runs(args.repo, args.sha)
             if run["path"] == WORKFLOW and for_version(run, args.version)
         ]
     outputs, problems = leg_inputs(named, candidates)
@@ -257,7 +279,7 @@ def _publish(args: argparse.Namespace) -> list[str]:
         )
         for run_id in ids
     }
-    chosen, problems = sources(runs, args.version)
+    chosen, problems = sources(runs, args.version, args.sha)
     for run_id in sorted(set(chosen.values())):
         sha = runs[run_id][0]["head_sha"]
         contained = subprocess.run(  # nosec B603 B607 - git, fixed argv
@@ -270,23 +292,42 @@ def _publish(args: argparse.Namespace) -> list[str]:
     for leg, run_id in chosen.items():
         print(f"{leg.replace('-', '_')}={run_id}")
         print(f"{leg} ({LEGS[leg]}): run {run_id}", file=sys.stderr)
+    dry_run = runs[chosen["packages"]][0]["head_branch"] != args.version
+    print(f"packages_dry_run={str(dry_run).lower()}")
+    return []
+
+
+def _dry_runs(args: argparse.Namespace) -> list[str]:
+    branch = f"release/{args.version}"
+    runs = {
+        run["id"]: (run, _jobs(args.repo, run["id"]))
+        for run in _finished_runs(args.repo, args.sha)
+        if run["head_branch"] == branch and not judge_run(run, args.version, args.sha)
+    }
+    if not runs:
+        return [f"no finished dry run of {args.version} on {branch} at {args.sha}"]
+    chosen, problems = sources(runs, args.version, args.sha)
+    if problems:
+        return problems
+    print(f"runs={' '.join(str(run_id) for run_id in sorted(set(chosen.values())))}")
     return []
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("inputs", "publish"):
+    commands = {"inputs": _inputs, "publish": _publish, "dry-runs": _dry_runs}
+    for command in commands:
         each = sub.add_parser(command)
         if command == "inputs":
             each.add_argument("--legs", required=True)
-        else:
+        elif command == "publish":
             each.add_argument("--runs", required=True)
         each.add_argument("--version", required=True)
         each.add_argument("--repo", required=True)
         each.add_argument("--sha", required=True)
     args = parser.parse_args(argv)
-    problems = _inputs(args) if args.command == "inputs" else _publish(args)
+    problems = commands[args.command](args)
     for problem in problems:
         print(f"::error::{problem}", file=sys.stderr)
     return 1 if problems else 0

@@ -125,6 +125,7 @@ from sqlglot import expressions as exp
 
 from provisa.compiler.definitions import refuse_definition
 from provisa.compiler.governed_relation import reserved_names_written
+from provisa.compiler.served_statements import refuse_unserved
 
 # Bounded so a pathological caller issuing endless distinct one-off SQL shapes cannot grow this
 # without limit — an ordinary LRU-by-insertion-order eviction (not a strict LRU-by-access) is
@@ -175,12 +176,6 @@ class PreparedFrontEnd:
     localized: bool = False
 
 
-def _blank_literal(node: Any) -> Any:
-    if isinstance(node, exp.Literal):
-        return exp.Placeholder()
-    return node
-
-
 def _shape_digest_from_tree(tree: Any) -> str:
     """SHA-256 of `tree` with every literal blanked, computed straight from an already-parsed
     tree. Same algorithm as `compiled_query_cache.sql_shape_digest` (parse, blank every
@@ -188,10 +183,20 @@ def _shape_digest_from_tree(tree: Any) -> str:
     has a tree in hand already (it must parse `raw_sql` regardless, to learn this call's own
     literal values — see module docstring), so hashing from it avoids a second, redundant parse of
     the same caller-authored SQL purely to compute a shape key."""
+    kinds: list[str] = []
+
+    def blank(node: Any) -> Any:
+        if isinstance(node, exp.Literal):
+            kinds.append("text" if node.is_string else "number")
+            return exp.Placeholder()
+        return node
+
     # The one copy keeps the caller's tree unchanged; the copy is this call's own, blanked in
     # place and written without the generator's copy, then dropped.
-    blanked = tree.copy().transform(_blank_literal, copy=False)
-    return hashlib.sha256(blanked.sql(dialect="postgres", copy=False).encode()).hexdigest()
+    blanked = tree.copy().transform(blank, copy=False).sql(dialect="postgres", copy=False)
+    # REQ-1660: a number answered as a value is routed otherwise than text, so each literal's kind
+    # is part of the shape; its value is not.
+    return hashlib.sha256("\x00".join([blanked, *kinds]).encode()).hexdigest()
 
 
 def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> str:
@@ -251,15 +256,31 @@ def _is_wrapped_sampling_query(tree: Any) -> bool:
 
 
 def metric_tables_from_state(state: object) -> Mapping[str, Any]:
-    """The table registry a metric expands against (expand_metric_query): each registered
-    table's name -> its id and column names."""
-    return {
-        t["table_name"]: {
-            "id": t["id"],
-            "columns": [c["column_name"] for c in t.get("columns", [])],
+    """The table registry a metric expands against (expand_metric_query): every name a metric may
+    give a registered table -> its id, its column names and, by every name a metric may give one,
+    what each of its columns whose type at its source has changed is refused with (REQ-2320)."""
+    from provisa.compiler.drifted_columns import drifted
+    from provisa.compiler.metric_dimensions import (
+        columns_by_name,
+        metric_table_entries,
+        tables_by_name,
+    )
+
+    named = tables_by_name(getattr(state, "tables", []))
+    entries = metric_table_entries(named)
+    for name, table in named.items():
+        refused = {
+            c["column_name"]: found
+            for c in table.get("columns", [])
+            if (found := drifted(table["table_name"], c)) is not None
         }
-        for t in getattr(state, "tables", [])
-    }
+        if refused:
+            entries[name]["drifted"] = {
+                said: refused[column]
+                for said, column in columns_by_name(table).items()
+                if column in refused
+            }
+    return entries
 
 
 def clear() -> None:
@@ -277,8 +298,10 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
     if not metric_registry:
         return parsed_input, None
 
-    from provisa.compiler.metric_expand import expand_metric_query
+    from provisa.compiler.metric_expand import expand_metric_query, reads_metric
 
+    if not reads_metric(parsed_input):
+        return parsed_input, None
     metric_tables = metric_tables_from_state(state)
     expanded = expand_metric_query(
         parsed_input, metric_registry, metric_tables, getattr(state, "relationships", [])
@@ -361,6 +384,8 @@ async def prepare_front_end(
     # that creates, alters or drops a relation is refused here, as soon as its kind is known and
     # before any of the pipeline's work on it.
     refuse_definition(parsed_input)
+    # Nor does any other statement than a query or a data write pass (served_statements.py).
+    refuse_unserved(parsed_input)
     # REQ-2168: each SQL expression function the role may use is its template from here on, so
     # the shape cached, the statement governed and the SQL routed are the expanded one.
     from provisa.compiler.sql_expression_expand import expand

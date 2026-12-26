@@ -28,7 +28,7 @@
     "addEnvironment": "Create an environment: a copy of the model to change and test before you merge it.",
     "addSyncTarget": "Add a catalog the model is published to.",
     "addTerm": "Add a term by hand, for a concept no single column carries.",
-    "termStewardship": "Open Context Health, where the stewardship summary shows what agents see and what waits on an approval.",
+    "addEntity": "Make an entity from a glossary term, so its records are matched across sources.",
     "ontologyView": "Draw the terms and their relationships as a graph in place of the list.",
     "ontologyImports": "Import an ontology file and review the terms and alignments it brings in.",
     "ontologyGenerate": "Draft terms from a document, or relationships and definitions for your terms, with AI.",

@@ -240,11 +240,18 @@ class BoundStatement:
     #: through :meth:`wrapped`, and runs that render instead. None for a statement a driver
     #: composes itself.
     lowered: exp.Expr | None = field(default=None, compare=False, repr=False)
+    #: What the role the statement runs for is served (its ``CompilationContext``), whose names an
+    #: error of the statement is told in (``security.source_errors``, REQ-2152); None for a
+    #: statement of Provisa's own.
+    served: Any = field(default=None, compare=False, repr=False)
+    #: The statement is a role's, and what the role is served is not at hand where it is written:
+    #: an error of it tells no name of the source's.
+    of_a_role: bool = field(default=False, compare=False, repr=False)
 
     @property
     def writes(self) -> bool:
         """Whether the statement changes the database, read from its tree (:attr:`lowered`,
-        REQ-913): anything but a query, an EXPLAIN, a PRAGMA, a DESCRIBE, a SHOW or an ANALYZE
+        REQ-913): anything but a query that leads with no CTE that writes, an EXPLAIN, a PRAGMA, a DESCRIBE, a SHOW or an ANALYZE
         (the optimizer's statistics, no row). A statement a driver composed itself has no tree
         and is refused: it never reaches a decision made from one. An EXPLAIN written around a
         statement (:class:`Explained`) reads, unless it runs the statement (EXPLAIN ANALYZE): then
@@ -258,6 +265,9 @@ class BoundStatement:
             tree = tree.this.this  # the explained Statement's own tree
         if isinstance(tree, exp.Command):
             return tree.name.upper() not in ("EXPLAIN", "ANALYZE")
+        led = tree.args.get("with_")
+        if led is not None and any(isinstance(c.this, exp.DML) for c in led.expressions):
+            return True  # a write whose returned rows a query reads (stage2._read_returned)
         return not isinstance(tree, (exp.Query, exp.Pragma, exp.Describe, exp.Show, exp.Analyze))
 
     def wrapped(self, wrap: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
@@ -267,7 +277,7 @@ class BoundStatement:
             raise TypeError(
                 "a statement a driver composed itself has no tree to wrap; it is run as written"
             )
-        return self.rerender(wrap)
+        return replace(self.rerender(wrap), served=self.served, of_a_role=self.of_a_role)
 
     @property
     def parameters(self) -> list[object] | dict[str, object]:

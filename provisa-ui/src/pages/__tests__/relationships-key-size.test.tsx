@@ -284,7 +284,8 @@ describe("accepting a suggested relationship", () => {
   it("saves the size before it sends the decision, which does not carry it", async () => {
     UPDATE.updateTable.mockResolvedValue({ success: true, message: "" });
     DECIDE.apply.mockResolvedValue([{ id: 1, action: "accept", ok: true }]);
-    const proposal = { id: 1, score: 0.9, acceptable: true, decidable: true, reason: null };
+    const decidable = { acceptable: true, decidable: true, reason: null };
+    const proposal = { ...decidable, id: 1, score: 0.9, check: "passed" };
     DECIDE.proposals.mockResolvedValue({
       proposals: [{ ...proposal, confidence: 1, needs_columns: false } as unknown as RunProposal],
       threshold: 0.5,

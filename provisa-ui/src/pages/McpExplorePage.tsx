@@ -11,10 +11,17 @@
 import { ExploreMain, ExploreShell } from "../components/explore/ExploreShell";
 import { useEffect, useRef, useState } from "react";
 import { useNavPayload } from "../hooks/useNavPayload";
-import { artifactFromEvent, type ChatMsg as ChatMsgBase } from "../hooks/useMcpChat";
+import {
+  artifactFromEvent,
+  withToolEnded,
+  type ChatMsg as ChatMsgBase,
+  type ToolEvent,
+} from "../hooks/useMcpChat";
 import { ChatArtifact } from "../components/ChatArtifact";
 import { useTranslation } from "react-i18next";
-import { Alert, Badge, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
+import { Link } from "react-router-dom";
+import { RoutePageHelp } from "../components/RoutePageHelp";
+import { Alert, Anchor, Badge, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
 import {
@@ -28,6 +35,7 @@ import {
 import "@chatscope/chat-ui-kit-styles/dist/default/styles.min.css";
 import ReactMarkdown from "react-markdown";
 import { MarkdownLink } from "../components/DocsLink";
+import { useCapability } from "../hooks/useCapability";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, Trash2 } from "lucide-react";
 import { HelpBubble } from "../components/HelpBubble";
@@ -191,13 +199,6 @@ function ConnectClaudeDesktop({ roleId, reveal }: { roleId: string; reveal: stri
 
 type ChatMsg = ChatMsgBase;
 
-interface ToolEvent {
-  name: string;
-  input?: unknown;
-  running?: boolean;
-  error?: boolean;
-}
-
 /** The statement a run_sql call sent, or null for any other call. */
 function toolSql(tool: ToolEvent): string | null {
   if (tool.name !== "run_sql") return null;
@@ -282,6 +283,8 @@ function ToolExplain({
 export function McpExplorePage() {
   const { t } = useTranslation();
   const { actingRoles } = useAuth();
+  // REQ-2469: what a call ran is a query developer's to read, as /data/sql/explain asks.
+  const explains = useCapability("query_development");
   // REQ-1620: the ACTIVE roles — one, or under "Role: All" the set served as their meta-role.
   const roleId = actingRoles ?? "";
   const viewDomains = useViewDomains();
@@ -411,20 +414,10 @@ export function McpExplorePage() {
           if (ev.type === "text") appendAssistant(ev.text);
           else if (ev.type === "artifact") appendArtifact(ev);
           else if (ev.type === "tool_use")
-            setTools((p) => [...p, { name: ev.name, input: ev.input, running: true }]);
+            setTools((p) => [...p, { id: ev.id, name: ev.name, input: ev.input, running: true }]);
           else if (ev.type === "tool_result")
-            // Resolve the matching in-flight badge (last running of this name) rather than
-            // appending a second chip — one call = one badge, running → done/error.
-            setTools((p) => {
-              const next = [...p];
-              for (let i = next.length - 1; i >= 0; i--) {
-                if (next[i].name === ev.name && next[i].running) {
-                  next[i] = { ...next[i], running: false, error: ev.is_error };
-                  break;
-                }
-              }
-              return next;
-            });
+            // One call = one badge, running → done/error.
+            setTools((p) => withToolEnded(p, ev.id, ev.is_error));
           else if (ev.type === "error") setError(ev.error);
         }
       }
@@ -435,10 +428,10 @@ export function McpExplorePage() {
     }
   };
 
-  // A question handed to the page (NL "MCP Chat ›", Polly) is sent once, whether the page was just
+  // A question handed to the page (NL "MCP Chat ›", a link) is sent once, whether the page was just
   // opened or already open. The hand-off is removed from the history entry once handled, so a
   // refresh does not send it again.
-  // A request handed as a draft (a command that writes, REQ-1159) waits in the input for Send.
+  // A request handed as a draft (a command that writes, REQ-1159; any question of Polly's) waits in the input for Send.
   useNavPayload<{ mcpQuestion?: string; mcpDraft?: string; mcpConnect?: boolean }>((payload) => {
     if (payload.mcpConnect) setRevealConnect("setup");
     if (payload.mcpDraft) setDraft(payload.mcpDraft);
@@ -463,6 +456,12 @@ export function McpExplorePage() {
   return (
     <ExploreShell testId="mcp-explore" answered={answered}>
       <ExploreMain>
+        <Group justify="space-between" mb="xs">
+          <Anchor component={Link} to="/agents" size="sm" data-testid="back-to-agents">
+            {t("agents.all")}
+          </Anchor>
+          <RoutePageHelp placement="own" />
+        </Group>
         <HelpBubble
           title={t("mcpExplore.roleNoteHelpTitle")}
           paragraphs={[t("mcpExplore.roleNoteTooltip")]}
@@ -480,7 +479,7 @@ export function McpExplorePage() {
         {tools.length > 0 && (
           <Group gap={6} mb="xs" wrap="wrap">
             {tools.map((tl, i) => {
-              const sql = toolSql(tl);
+              const sql = explains ? toolSql(tl) : null;
               return (
                 <Tip
                   text={
@@ -499,7 +498,7 @@ export function McpExplorePage() {
                     variant={tl.running ? "outline" : "light"}
                     color={tl.error ? "red" : "grape"}
                     data-testid="mcp-chat-tool"
-                    data-mcp-explain-last={i === lastSqlTool ? "" : undefined}
+                    data-mcp-explain-last={explains && i === lastSqlTool ? "" : undefined}
                     {...(sql !== null
                       ? {
                           component: "button" as const,

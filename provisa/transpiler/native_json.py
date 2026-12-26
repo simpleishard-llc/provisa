@@ -19,7 +19,8 @@ from the one table below. Provisa executes nothing and touches no value.
 Exactness inside the JSON, for an array of one primitive type (depth 1 or more): a decimal with a
 declared precision is written as a string; a timestamp as the scalar column of its type writes
 it (``json_response.dumps``): ISO 8601 with ``T``, no trailing zeros in its fraction,
-``infinity`` and ``-infinity`` kept, a timestamp with time zone in UTC with its ``+00:00``;
+``infinity`` and ``-infinity`` kept, a timestamp with time zone in UTC with its ``+00:00``, a BC
+one ending with its era (``0044-03-15T10:20:30.5 BC``);
 binary as a scalar binary value reads (``\\x00ff``,
 ``ir_types.bytea_hex``); a float that is not a number or is
 infinite is refused by the backend, naming ``json.non_finite_number``. A struct, a map or an array
@@ -38,7 +39,7 @@ from dataclasses import dataclass
 import sqlglot.expressions as exp
 
 from provisa.transpiler.form_templates import fill
-from provisa.transpiler.json_member import reads_its_array, resolve_members
+from provisa.transpiler.json_member import _trino_stamp, reads_its_array, resolve_members
 
 from provisa.core.json_refusal import NON_FINITE, JsonRefused
 from provisa.core.native_types import json_array_depth, natively_nested
@@ -63,8 +64,6 @@ class NestedColumn:
     element_type: str | None = None
     #: The source type whose catalog spells ``native_type``; empty where the reader needs none.
     platform: str = ""
-    #: Its table's name and the type its source states now, where that is not ``native_type``.
-    drift: tuple[str, str] | None = None
 
 
 class NativeJsonUnsupported(JsonRefused):
@@ -241,21 +240,20 @@ def _timestamp(plain: str | None, with_time_zone: str) -> _ElementForm:
     return lambda nested: with_time_zone if _has_time_zone(nested.native_type) else plain
 
 
-# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
-_DUCKDB_CLOCK = "rtrim(rtrim(strftime({v}, '%Y-%m-%dT%H:%M:%S.%f'), '0'), '.')"
-# A finite timestamp's ISO text, its fraction's trailing zeros dropped (the fraction too when it
-# is zero); an infinite one is DuckDB's own text of it, infinity or -infinity.
-# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
-_DUCKDB_TIMESTAMP = (
-    "CASE WHEN isfinite({x}) THEN " + _DUCKDB_CLOCK.format(v="{x}") + " "
-    "ELSE CAST({x} AS VARCHAR) END"
-)
-# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
-_DUCKDB_TIMESTAMPTZ = (
-    "CASE WHEN isfinite({x}) THEN "
-    + _DUCKDB_CLOCK.format(v="({x} AT TIME ZONE 'UTC')")
-    + " || '+00:00' ELSE CAST({x} AS VARCHAR) END"
-)
+def _duckdb_timestamp(held: str, offset: str) -> str:
+    """A finite timestamp's ISO text, from DuckDB's own of ``held``, the element in UTC, which
+    writes no trailing zero and marks a BC year after the date: the T, ``offset``, and the era last,
+    as PostgreSQL's JSON has it. An infinite one is DuckDB's text of it, infinity or -infinity."""
+    # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+    text = f"replace(replace(CAST(CAST({held} AS TIMESTAMP) AS VARCHAR), ' (BC)', ''), ' ', 'T')"
+    # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
+    return (
+        f"CASE WHEN isfinite({{x}}) THEN {text} || '{offset}' "
+        f"|| CASE WHEN year({held}) < 1 THEN ' BC' ELSE '' END "
+        "ELSE CAST({x} AS VARCHAR) END"
+    )
+
+
 # PostgreSQL's own JSON of a timestamp is the scalar's text, era and infinities with it: the
 # instant is taken to UTC and written so, its +00:00 before the era a BC one ends with.
 # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
@@ -263,11 +261,6 @@ _POSTGRES_TIMESTAMPTZ = (
     "CASE WHEN isfinite({x}) THEN regexp_replace("
     "btrim(CAST(to_jsonb({x} AT TIME ZONE 'UTC') AS TEXT), '\"'), '( BC)?$', '+00:00\\1') "
     "ELSE CAST({x} AS TEXT) END"
-)
-# Trino's timestamp holds no infinity; a timestamp(6)'s text always has its six digits.
-# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
-_TRINO_CLOCK = (
-    "regexp_replace(replace(CAST(CAST({v} AS TIMESTAMP(6)) AS VARCHAR), ' ', 'T'), '\\.?0+$', '')"
 )
 
 
@@ -305,7 +298,10 @@ _BACKENDS: dict[str, _Backend] = {
             "date": _AS_VARCHAR,
             "time": _AS_VARCHAR,
             "uuid": _AS_VARCHAR,
-            "timestamp": _timestamp(_DUCKDB_TIMESTAMP, _DUCKDB_TIMESTAMPTZ),
+            "timestamp": _timestamp(
+                _duckdb_timestamp("{x}", ""),
+                _duckdb_timestamp("({x} AT TIME ZONE 'UTC')", "+00:00"),
+            ),
             "bytea": "'\\x' || lower(hex({x}))",
             "float": _DUCKDB_FINITE,
             "double": _DUCKDB_FINITE,
@@ -350,11 +346,11 @@ _BACKENDS: dict[str, _Backend] = {
             "numeric": _sized_decimal(_AS_VARCHAR),
             "date": _AS_VARCHAR,
             "uuid": _AS_VARCHAR,
-            # date_format's %f carries milliseconds only: a timestamp(6) lost its microseconds.
-            # A timestamp(6) written as text keeps all six digits, whatever precision it held.
+            # A timestamp(6) holds the microseconds whatever precision the element has, and no
+            # infinity.
             "timestamp": _timestamp(
-                _TRINO_CLOCK.format(v="{x}"),
-                _TRINO_CLOCK.format(v="{x} AT TIME ZONE 'UTC'") + " || '+00:00'",
+                _trino_stamp("CAST({x} AS TIMESTAMP(6))", ""),
+                _trino_stamp("CAST({x} AT TIME ZONE 'UTC' AS TIMESTAMP(6))", "+00:00"),
             ),
             "bytea": "'\\x' || lower(to_hex({x}))",
             "float": _TRINO_FINITE,

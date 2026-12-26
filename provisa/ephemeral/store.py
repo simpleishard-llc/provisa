@@ -377,6 +377,19 @@ def graph(session: TempSession) -> Graph:
     return held
 
 
+_WRITTEN = "cypher.written"
+
+
+def written(session: TempSession) -> int:
+    """How many writes of its rows or indexes the session has taken since it was bound: a statement
+    that leaves it as it was wrote nothing in the session (REQ-2446)."""
+    return session.extensions.get(_WRITTEN, 0)
+
+
+def note_written(session: TempSession) -> None:
+    session.extensions[_WRITTEN] = written(session) + 1
+
+
 @dataclass
 class Tag:
     """A session label on a model node: its graph identity and its model type name."""
@@ -514,6 +527,7 @@ async def _add(
     else by landing the table again whole."""
     from provisa.pgwire import temp_exec
 
+    note_written(session)
     writer = temp_exec.in_place(state)
     if writer is None or table not in session.tables:
         held_rows = await temp_exec.held_rows(state, session, table)
@@ -567,6 +581,7 @@ async def _remove(
 
     if table not in session.tables or not keys:
         return
+    note_written(session)
     writer = temp_exec.in_place(state)
     if writer is not None:
         await temp_exec.delete_keys(session, table, key_columns, keys, writer)

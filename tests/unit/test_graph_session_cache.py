@@ -32,6 +32,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import update
 
+from provisa._encoders import http_graphql
 from provisa.api import graph_session
 from provisa.api import graph_session_cache as cache
 from provisa.compiler.temp_tables import TempTable
@@ -195,6 +196,7 @@ def test_an_older_notification_does_not_drop_a_newer_copy():
 
     sessions._lock = threading.Lock()
     sessions._held = {}
+    sessions.empty = http_graphql.Sessions()
     sessions._heard = {}
     sessions._epoch = 0
     sessions._connected = True
@@ -244,6 +246,7 @@ def test_a_none_notification_always_drops_the_copy():
 
     sessions._lock = threading.Lock()
     sessions._held = {}
+    sessions.empty = http_graphql.Sessions()
     sessions._heard = {}
     sessions._epoch = 0
     sessions._connected = True

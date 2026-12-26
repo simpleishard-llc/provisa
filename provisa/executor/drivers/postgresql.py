@@ -48,7 +48,7 @@ from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from decimal import Decimal
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import psycopg
 from psycopg import sql as pg_sql
@@ -103,7 +103,16 @@ def _exec_args(statement: BoundStatement) -> tuple[str, dict[str, Any] | None]:
         return text, None
     (named,) = values
     assert isinstance(named, dict)  # PYFORMAT binds by name (BoundStatement.parameters)
-    return text, named
+    return text, {name: _of_one_number(value) for name, value in named.items()}
+
+
+def _of_one_number(value: object) -> object:  # object-ok: any bound value
+    """``value``, a list of whole numbers and fractions (JSON's ``[1, 2.5]``) with each as the
+    numeric it is written as: psycopg sends a list of one type, and a double holds no whole number
+    past 2**53."""
+    if not isinstance(value, (list, tuple)) or not {int, float} <= {type(v) for v in value}:
+        return value
+    return [Decimal(repr(v)) if type(v) in (int, float) else v for v in value]
 
 
 class _PgIntervalLoader(IntervalLoader):
@@ -561,6 +570,15 @@ def _pgexec() -> Any:  # noqa: ANN401 -- the compiled module
 _FETCH_CHUNK_ROWS = 50_000
 
 
+def condition_name(sqlstate: str) -> str | None:
+    """PostgreSQL's name for ``sqlstate`` (``InvalidTextRepresentation``), None for a code it does
+    not define."""
+    try:
+        return psycopg.errors.lookup(sqlstate).__name__
+    except KeyError:  # what lookup() answers a code PostgreSQL does not define with
+        return None
+
+
 def failed_statement(
     sqlstate: str | None, message: str, fields: list[tuple[int, bytes]]
 ) -> psycopg.Error:
@@ -569,11 +587,21 @@ def failed_statement(
     ``message`` is libpq's, which psycopg gives without its severity."""
     from psycopg.pq.misc import strip_severity
 
+    from provisa.security.source_errors import told
+
     if sqlstate is None:
         step, failed, said = message.partition(" failed: ")
-        return psycopg.OperationalError(f"{step}{failed}{strip_severity(said)}")
-    kind = psycopg.errors._class_for_state(sqlstate)
-    return kind(strip_severity(message), info=dict(fields), encoding="utf-8")
+        error = psycopg.OperationalError(f"{step}{failed}{strip_severity(said)}")
+    else:
+        info: dict[int, bytes | None] = {
+            ord("C"): sqlstate.encode(),
+            **dict(fields),
+        }  # the adapter gives it on its own
+        kind = psycopg.errors._class_for_state(sqlstate)
+        error = kind(strip_severity(message), info=info, encoding="utf-8")
+    raised = told(error, of_a_role=True)  # REQ-2087: told as the driver's own error is
+    assert isinstance(raised, psycopg.Error)  # an error is told as one of its own class
+    return raised
 
 
 def trailing_limit(text: str) -> int | str | None:
@@ -1051,9 +1079,14 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     #: What :meth:`borrow_session` raises when no session can be had, or the one it lent is lost or
     #: its statement cancelled: for a caller that has another way to its answer.
     session_failed = psycopg.OperationalError
+    unanswered = (PoolTimeout, psycopg.errors.QueryCanceled)  # REQ-2404: psycopg_pool's own
     # Rows pulled when a stream opens (so its column metadata is known up front); later batches use
     # the caller's fetch size.
     _FIRST_BATCH_ROWS = 1000
+    #: The driver each lender lends the connections of, by the lender's identity (:meth:`open_for`).
+    _lending: ClassVar[weakref.WeakValueDictionary[int, PostgreSQLDriver]] = (
+        weakref.WeakValueDictionary()
+    )
 
     def __init__(self, use_pgbouncer: bool = False) -> None:
         self._pool: ConnectionPool[psycopg.Connection[Any]] | None = None
@@ -1133,7 +1166,20 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     def _use(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
         """Lend ``pool``'s connections."""
         self._lender = _pgexec().Lender(pool.min_size, pool.max_size)
+        self._lending[id(self._lender)] = self
         self._pool = pool
+
+    @classmethod
+    def open_for(cls, lender: pgexec.Lender[_Held]) -> None:
+        """Have psycopg's pool open the connection a read of the compiled adapter waits for in
+        ``lender``'s line, and lend it there (REQ-2404). The place ``lender`` granted for it is
+        still held where this raises. Called on a thread of the adapter's own."""
+        driver = cls._lending.get(id(lender))
+        if driver is None or driver._lender is not lender:
+            raise RuntimeError("PostgreSQLDriver is not connected")
+        pool = driver._require_pool()
+        held = driver._hold(pool, lender, pool.getconn(timeout=cls._ACQUIRE_TIMEOUT))
+        driver._release(held, None)
 
     @property
     def lender(self) -> pgexec.Lender[_Held]:

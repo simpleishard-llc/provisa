@@ -37,10 +37,11 @@ from provisa.core.schema_org import relationship_candidates as candidates_t
 from provisa.discovery import candidates as candidates_repo
 from provisa.discovery.analyzer import RelationshipCandidate, UnpairedCandidate
 from provisa.discovery.context import hybrid, likely_coincidence
-from provisa.discovery.direction import ColumnRef, Kind, Proposal
+from provisa.discovery.direction import ColumnRef, Kind, Proposal, stored_pairs
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+    from provisa.discovery.measure import Measure
 
 #: Why an element of an answer made no proposal: it lacks a field, or a field is not of its
 #: type, or its cardinality is neither many-to-one nor one-to-many.
@@ -95,6 +96,9 @@ class Recorded:
     #: is then None.
     through: Through | None = None
     confidence: float | None = None
+    #: A junction suggestion's legs as measured (REQ-413, amended 2026-12-23); None for a leg that
+    #: was not, a relationship already registered among them.
+    legs: tuple[Measure | None, ...] = ()
     #: REQ-2192: two tables the source's code declares related on no columns; ``proposal`` is
     #: then None, and the reviewer supplies the columns on accepting it.
     unpaired: UnpairedCandidate | None = None
@@ -142,7 +146,7 @@ def _junction_values(run_id: int, r: Recorded) -> dict[str, Any]:
         "scored": None,
         "score": None,
         "cardinality": VIA_CARDINALITY,
-        "measure": None,
+        "measure": json.dumps({"legs": [None if m is None else m.as_dict() for m in r.legs]}),
         "reasoning": None,
         "suggested_name": None,
         "left_out": r.left_out,
@@ -225,7 +229,6 @@ async def registered_hops(conn: "Connection") -> Registered:
     a relationship between two tables, and each leg of a junction relationship (the junction's
     key referring to the end's key). A junction relationship's own two ends are joined through
     their junction, not by a hop between them, so that pair is no hop (REQ-1586)."""
-    from provisa.compiler.sql_types import key_list
     from provisa.core.schema_org import relationships as r
 
     rows = (
@@ -250,9 +253,7 @@ async def registered_hops(conn: "Connection") -> Registered:
         if row.via_table_id is None:
             hops = [
                 (int(row.source_table_id), a, int(row.target_table_id), b, row.cardinality)
-                for a, b in zip(
-                    key_list(row.source_column), key_list(row.target_column), strict=True
-                )
+                for a, b in stored_pairs(row.source_column, row.target_column)
             ]
         else:
             hops = [
@@ -261,7 +262,7 @@ async def registered_hops(conn: "Connection") -> Registered:
                     (row.via_source_column, row.source_table_id, row.source_column),
                     (row.via_target_column, row.target_table_id, row.target_column),
                 )
-                for via_col, end_col in zip(key_list(via_cols), key_list(end_cols), strict=True)
+                for via_col, end_col in stored_pairs(via_cols, end_cols)
             ]
         for start_t, start_c, end_t, end_c, cardinality in hops:
             out[frozenset({(start_t, start_c), (end_t, end_c)})] = Hop(
@@ -275,9 +276,9 @@ async def registered_hops(conn: "Connection") -> Registered:
     return out
 
 
-def _leg(r: Recorded, registered: Registered) -> tuple[Hop, float, Kind] | None:
-    """The hop a proposal is as a junction's leg, and how confident: a suggestion (of this run or
-    an earlier one) as proposed, at its score; one left out as registered, as the relationship
+def _leg(r: Recorded, registered: Registered) -> tuple[Hop, float, Kind, Measure | None] | None:
+    """The hop a proposal is as a junction's leg, how confident, and its measure: a suggestion (of
+    this run or an earlier one) as proposed, at its score; one left out as registered, as the relationship
     registered between its columns, which is certain. A declared foreign key refers the way it is
     declared: its relationship is registered both ways round (REQ-2400), and a one-to-one does not
     say which side refers. A pair registered only as a junction relationship's two ends is no
@@ -286,11 +287,13 @@ def _leg(r: Recorded, registered: Registered) -> tuple[Hop, float, Kind] | None:
     if p is None or r.left_out not in _LEGS:
         return None
     if r.left_out != "existing":
-        return _hop(p), p.rank, r.kind
-    hop = registered.get(p.pair)
-    if hop is None:
+        return _hop(p), p.rank, r.kind, p.measure
+    hops = [registered.get(frozenset({e[:2], e[2:]})) for e in p.column_pairs]
+    hop = hops[0]
+    if hop is None or None in hops:
         return None
-    return _hop(p) if r.kind == "foreign_keys" else hop, _REGISTERED, r.kind
+    # A registered pair is not measured again (REQ-413, amended 2026-11-16).
+    return _hop(p) if r.kind == "foreign_keys" else hop, _REGISTERED, r.kind, None
 
 
 def junctions(read: list[Recorded], registered: Registered) -> list[Recorded]:
@@ -302,9 +305,9 @@ def junctions(read: list[Recorded], registered: Registered) -> list[Recorded]:
     # One per pair of ends: a pair is decided once, whichever junction it is joined through
     # (REQ-413, amended 2026-11-16), so the most confident junction is proposed, and of those
     # alike, the first junction table registered.
-    best: dict[frozenset[ColumnRef], tuple[float, int, Through, Kind]] = {}
-    for i, (first, first_rank, kind) in enumerate(legs):
-        for second, second_rank, _ in legs[i + 1 :]:
+    best: dict[frozenset[ColumnRef], tuple[float, int, Recorded]] = {}
+    for i, (first, first_rank, kind, first_measure) in enumerate(legs):
+        for second, second_rank, _, second_measure in legs[i + 1 :]:
             through = qualify(first, second)
             if through is None or through.shape != "junction":
                 continue
@@ -317,11 +320,15 @@ def junctions(read: list[Recorded], registered: Registered) -> list[Recorded]:
             )
             held = best.get(ends)
             if held is None or (-confidence, through.via_table_id) < (-held[0], held[1]):
-                best[ends] = (confidence, through.via_table_id, through, kind)
-    return [
-        Recorded(kind, None, through=through, confidence=confidence)
-        for confidence, _, through, kind in best.values()
-    ]
+                proposed = Recorded(
+                    kind,
+                    None,
+                    through=through,
+                    confidence=confidence,
+                    legs=(first_measure, second_measure),
+                )
+                best[ends] = (confidence, through.via_table_id, proposed)
+    return [proposed for _, _, proposed in best.values()]
 
 
 async def _junction_left_out(conn: "Connection", through: Through) -> str | None:
@@ -408,9 +415,40 @@ def _likely_coincidence(row: Any, measure: dict[str, Any] | None) -> bool:
     )
 
 
+#: What the data said of a proposal (REQ-413, amended 2026-12-23): only one that passed starts
+#: selected.
+PASSED, FAILED, NOT_CHECKED = "passed", "failed", "not_checked"
+
+
+def check_of(measures: list[dict[str, Any] | None]) -> str:
+    """The check of a proposal resting on ``measures`` (its own, or a junction's two legs'): not
+    checked when one of them compared no values, failed when one did not pass
+    (:attr:`provisa.discovery.measure.Measure.passed`), else passed."""
+    # A measure stored before a measure said whether it passed was not judged: not checked.
+    passed = [None if m is None else m.get("passed") for m in measures]
+    if any(p is None for p in passed):
+        return NOT_CHECKED
+    return PASSED if all(passed) else FAILED
+
+
+def _legs(row: Any) -> list[dict[str, Any] | None]:
+    """A stored junction suggestion's legs as measured, None for one that was not."""
+    # One stored before its legs were kept has none measured.
+    return [None] if row.measure is None else json.loads(row.measure)["legs"]
+
+
 def _view(row: Any, never_read: set[int], shared: Shared | None) -> dict[str, Any]:
     ends = {row.source_table_id, row.target_table_id} - {None}
-    measure = None if row.measure is None else json.loads(row.measure)
+    junction = row.via_table_id is not None
+    legs = _legs(row) if junction else []
+    measure = None if junction or row.measure is None else json.loads(row.measure)
+    check = check_of(legs if junction else [measure])
+    # A junction's key match is its weaker leg's.
+    key_match = (
+        row.score
+        if not junction or check == NOT_CHECKED
+        else min(m["score"] for m in legs if m is not None)
+    )
     return {
         "id": int(row.id),
         "run_id": int(row.run_id),
@@ -424,9 +462,10 @@ def _view(row: Any, never_read: set[int], shared: Shared | None) -> dict[str, An
         # numbers beside it; Key match is the measured value overlap; Confidence the model's, None
         # where it stated none; Jev's (``scored``) None where Jev gave none.
         "score": score_of(row),
-        "key_match": row.score,
-        "measured": row.score is not None,
+        "key_match": key_match,
+        "measured": key_match is not None,
         "measure": measure,
+        "check": check,
         "confidence": row.confidence,
         "scored": row.scored,
         # Two surrogate ids whose values only coincide: marked, and never ticked to start.

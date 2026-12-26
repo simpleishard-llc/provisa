@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 use crate::{Bounded, Dropped, Haste, Limits, Queue, Record, Refused};
 
@@ -87,24 +89,42 @@ impl PyEvent {
     }
 }
 
-/// The `AuditRecord` a request without Python would have made: `constant.with_event(...)`.
+/// The `AuditRecord` a request without Python would have made: `constant`'s fields, with those the
+/// event gives. Its instance is filled directly: `dataclasses.replace` hands every field back
+/// through the frozen `__init__`.
 fn joined<'py>(py: Python<'py>, constant: &Py<PyAny>, event: &crate::Event) -> PyResult<Bound<'py, PyAny>> {
-    let replicas: Vec<_> = event.replicas.iter().map(|read| (&*read.key, read.built_us, read.past)).collect();
-    constant.bind(py).call_method1(
-        "with_event",
-        (
-            &*event.user_id,
-            event.status,
-            event.duration_ms,
-            event.logged_at,
-            event.trace_id.as_deref(),
-            event.rows,
-            event.region.as_deref(),
-            event.cache_age,
-            event.cache_reads.as_deref(),
-            replicas,
-        ),
-    )
+    let constant = constant.bind(py);
+    let class = constant.get_type();
+    let record = class.call_method1(intern!(py, "__new__"), (&class,))?;
+    let fields = record.getattr(intern!(py, "__dict__"))?.downcast_into::<PyDict>()?;
+    fields.update(
+        constant
+            .getattr(intern!(py, "__dict__"))?
+            .downcast::<PyDict>()?
+            .as_mapping(),
+    )?;
+    fields.set_item(intern!(py, "user_id"), &*event.user_id)?;
+    fields.set_item(intern!(py, "status_code"), event.status)?;
+    fields.set_item(intern!(py, "duration_ms"), event.duration_ms)?;
+    fields.set_item(intern!(py, "logged_at"), event.logged_at)?;
+    fields.set_item(intern!(py, "trace_id"), event.trace_id.as_deref())?;
+    fields.set_item(intern!(py, "row_count"), event.rows)?;
+    if let Some(region) = &event.region {
+        fields.set_item(intern!(py, "region"), &**region)?;
+    }
+    if event.cache_age.is_some() || !event.replicas.is_empty() {
+        let replicas: Vec<_> = event
+            .replicas
+            .iter()
+            .map(|read| (&*read.key, read.built_us, read.past))
+            .collect();
+        let age = constant.call_method1(
+            intern!(py, "answered_age"),
+            (event.cache_age, event.cache_reads.as_deref(), replicas),
+        )?;
+        fields.set_item(intern!(py, "data_age"), age)?;
+    }
+    Ok(record)
 }
 
 /// The queue between this process's requests and its one writer thread. `0` is what an adapter
@@ -128,6 +148,12 @@ impl PyQueue {
     #[getter]
     fn is_open(&self) -> bool {
         self.0.is_open()
+    }
+
+    /// Whether the draining thread sleeps until records come.
+    #[getter]
+    fn is_waiting(&self) -> bool {
+        self.0.is_waiting()
     }
 
     /// Accepts `record` now. False when the queue is full; RuntimeError when nothing drains it.

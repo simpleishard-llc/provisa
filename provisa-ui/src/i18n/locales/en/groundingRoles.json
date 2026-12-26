@@ -5,7 +5,8 @@
       "identifier": "Identifier",
       "attribute": "Attribute",
       "alias": "Alias",
-      "key": "Authoritative key"
+      "key": "Authoritative key",
+      "locator": "Identity relationship"
     },
     "none": "Not a source",
     "undecided": "Undecided",

@@ -206,7 +206,7 @@ def test_a_table_a_copy_does_not_write_as_an_insert_does_takes_inserts(
     _cut, table, holds, monkeypatch
 ):
     written = _copied(monkeypatch)
-    with pytest.raises(Exception, match="not a number"):
+    with pytest.raises(Exception, match="invalid input syntax for type integer$"):
         _load(_cut, _BAD, monkeypatch, table=table)
     assert _cut.sql(f"SELECT count(*) FROM {holds}") == [(0,)]
     _load(_cut, _GOOD, monkeypatch, table=table)
@@ -226,7 +226,7 @@ def test_a_connection_whose_load_failed_writes_the_next_one(pg):
         pools = SourcePool()
         await pools.add_driver("src", await pg.driver(), "postgres", made_at=0)  # one connection
         try:
-            with pytest.raises(Exception, match="not a number"):
+            with pytest.raises(Exception, match="invalid input syntax for type integer$"):
                 await pools.now("a test").load("src", "public", "bulk_load", _COLUMNS, _BAD)
             await pools.now("a test").load("src", "public", "bulk_load", _COLUMNS, _GOOD)
         finally:
@@ -362,8 +362,9 @@ def test_a_rust_mysql_load_is_one_transaction_rolled_back_on_the_sources_refusal
     from provisa.executor.drivers.row_load import RowsMayRemain
 
     lent, failed = _rust_load("STRICT_TRANS_TABLES")
-    assert type(failed) is pymysql.err.DataError and not isinstance(failed, RowsMayRemain)
-    assert failed.args == (1366, "Incorrect integer value: 'not a number' for column `id`")
+    assert isinstance(failed, pymysql.err.DataError) and not isinstance(failed, RowsMayRemain)
+    # REQ-2087: what failed, and no value of the row.
+    assert failed.args == (1366, 'a value does not fit column "id"')
     rest = [sql for sql in lent.sent if not sql.startswith(b"INSERT")]
     assert rest == [
         b"SELECT @@SESSION.sql_mode",
@@ -382,7 +383,7 @@ def test_a_rust_mysql_load_into_a_table_that_cannot_roll_back_says_rows_may_rema
 
     _, failed = _rust_load("STRICT_TRANS_TABLES", kept=True)
     assert isinstance(failed, RowsMayRemain)
-    assert "Incorrect integer value" in str(failed) and "may remain" in str(failed)
+    assert 'a value does not fit column "id"' in str(failed) and "may remain" in str(failed)
 
 
 def test_a_rust_mysql_load_in_a_session_with_no_strict_mode_writes_a_row_to_a_statement():

@@ -139,6 +139,49 @@ def org(monkeypatch, control_plane):
     reset_current_org(token)
 
 
+class HoldClock:
+    """The clock a hold's age is read from, moved by the test: how long this process took between
+    two steps ages no hold. ``spans`` has how long each hold lasted, in parts of HOLD_S."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.spans: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    async def pass_(self, part: float) -> None:
+        self.now += part * text_runs.HOLD_S
+        await asyncio.sleep(0)
+
+    def assert_taken_anew(self) -> None:
+        """The work outlasted the longest one hold may last, and no hold of it did."""
+        assert sum(self.spans) > 1 and max(self.spans) < 1
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = HoldClock()
+    take, release = text_runs.Hold.take, text_runs.Hold.release
+    since: dict[text_runs.Hold, float] = {}
+
+    async def taking(hold):
+        taken = await take(hold)
+        if taken:
+            since[hold] = clock.now
+        return taken
+
+    async def releasing(hold):
+        await release(hold)
+        if hold in since:
+            clock.spans.append((clock.now - since.pop(hold)) / text_runs.HOLD_S)
+
+    monkeypatch.setattr(text_runs, "time", clock)
+    monkeypatch.setattr(text_runs.Hold, "take", taking)
+    monkeypatch.setattr(text_runs.Hold, "release", releasing)
+    return clock
+
+
 class TestRecord:
     async def test_a_refresh_records_what_it_added_changed_and_removed(self, org):
         assert {s.state for s in (await org.status()).values()} == {text_runs.WAITING}
@@ -228,25 +271,24 @@ class TestPause:
         await org.refresh()
         assert sorted(org.asked) == ["great", "kind", "late"]
 
-    async def test_a_refresh_longer_than_a_lock_is_held_keeps_its_column(self, org, monkeypatch):
+    async def test_a_refresh_longer_than_a_lock_is_held_keeps_its_column(self, org, clock):
         """REQ-2006 bounds each hold of a lock; a refresh that is getting on takes it anew."""
-        monkeypatch.setattr(text_runs, "HOLD_S", 2.0)
         org.rows[BODY] = {str(n): f"text {n}" for n in range(6)}
         free = []
 
         async def slow(_texts):
-            await asyncio.sleep(0.6)
+            await clock.pass_(0.3)
             async with text_runs.held(org.state, BODY) as other:
                 free.append(bool(other))
 
         org.on_ask = slow
         assert (await org.refresh(only=frozenset({BODY})))["embedded"] == 6
         assert free == [False] * 6
+        clock.assert_taken_anew()
         held = (await org.status())[BODY]
         assert (held.state, held.run.added, held.run.error) == (text_runs.FINISHED, 6, None)
 
-    async def test_a_refresh_whose_column_another_took_stops(self, org, monkeypatch):
-        monkeypatch.setattr(text_runs, "HOLD_S", 2.0)
+    async def test_a_refresh_whose_column_another_took_stops(self, org, clock, monkeypatch):
         org.rows[BODY] = {str(n): f"text {n}" for n in range(6)}
         other = text_runs.Hold(org.state, BODY)
         release = text_runs.Hold.release
@@ -257,7 +299,7 @@ class TestPause:
                 await other.take()
 
         async def slow(_texts):
-            await asyncio.sleep(1.1)
+            await clock.pass_(0.55)
 
         monkeypatch.setattr(text_runs.Hold, "release", taken)
         org.on_ask = slow
@@ -281,23 +323,23 @@ class TestPause:
         held = (await org.status())[BODY]
         assert held.state == text_runs.FAILED and "given up" in held.run.error
 
-    async def test_a_refresh_that_embeds_nothing_keeps_its_column(self, org, monkeypatch):
+    async def test_a_refresh_that_embeds_nothing_keeps_its_column(self, org, clock):
         """The lock is taken anew between reads too: a full check of an unchanged table asks the
         model for nothing, however long its texts take to read."""
         org.rows[BODY] = {str(n): f"text {n}" for n in range(6)}
         await org.refresh()
-        monkeypatch.setattr(text_runs, "HOLD_S", 2.0)
         org.asked.clear()
         free = []
 
         async def slow():
-            await asyncio.sleep(0.6)
+            await clock.pass_(0.3)
             async with text_runs.held(org.state, BODY) as other:
                 free.append(bool(other))
 
         org.on_read = slow
         await org.refresh(only=frozenset({BODY}), full=True)
         assert free == [False] * 6 and org.asked == []
+        clock.assert_taken_anew()
         held = (await org.status())[BODY]
         assert (held.state, held.run.error) == (text_runs.FINISHED, None)
 
@@ -373,15 +415,14 @@ class TestCleanup:
         assert org.asked[-1] == "superb"
 
     @pytest.fixture
-    def slow(self, org, monkeypatch):
+    def slow(self, org, clock, monkeypatch):
         """A source whose keys take more than half of one hold to read, then as long again."""
-        monkeypatch.setattr(text_runs, "HOLD_S", 2.0)
         org.free = []
 
         async def source_keys(texts, go_on):
             for _ in range(5):
                 await go_on()
-                await asyncio.sleep(0.6)
+                await clock.pass_(0.3)
                 async with text_runs.held(org.state, BODY) as other:
                     org.free.append(bool(other))
             return await Listed.source_keys(texts, go_on)
@@ -390,11 +431,12 @@ class TestCleanup:
         org.keyed = {7}
         return org
 
-    async def test_one_longer_than_a_lock_is_held_keeps_its_column(self, slow):
+    async def test_one_longer_than_a_lock_is_held_keeps_its_column(self, slow, clock):
         await slow.refresh()
         del slow.rows[BODY]["1"]
         assert await text_runtime.clean_up_all(slow.state) == {NOTES.source_ref: 1}
         assert slow.free == [False] * 5
+        clock.assert_taken_anew()
 
     async def test_one_whose_column_another_took_removes_nothing_more(self, slow, monkeypatch):
         await slow.refresh()

@@ -121,7 +121,6 @@
     "openAsQueryNoSparql": "このクエリには SPARQL 形式がありません。",
     "openAsQuerySparqlRoots": "このクエリの各ルートはそれぞれ別の SPARQL クエリです。1 つずつ読むには GraphQL を開いてください。",
     "status_approved": "承認済み",
-    "lane_entity": "エンティティ",
     "lane_term": "用語",
     "lane_column": "列",
     "lane_table": "テーブル",
@@ -160,6 +159,14 @@
     "lateral": "関連",
     "lateralHelp": "用語を順位付けせずに結ぶ線を表示します: 関連、同義語、優先用語、翻訳、反意語。",
     "grounding_grounded": "紐付け済み",
-    "grounding_grounded_pending": "紐付け済み、下書き経由"
+    "grounding_grounded_pending": "紐付け済み、下書き経由",
+    "section_source": "ソース",
+    "section_reference": "このエンティティを参照",
+    "section_referenceMany": "エンティティを参照",
+    "section_other": "その他",
+    "refersTo": "参照",
+    "sourceTable": "ソース",
+    "sourcesUnread": "エンティティにデータを供給するテーブルと、それを参照するテーブルを区別できません: {{error}}",
+    "sourcesHidden": "エンティティのソースの一部は、読み取り権限のないドメインにあります。その可能性があるテーブルには印を付けていません。"
   }
 }

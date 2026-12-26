@@ -473,14 +473,20 @@ Three generation loops (Cypher, GraphQL, SQL) run in parallel, each validated th
   "job_id": "<id>",
   "state": "complete",
   "branches": {
-    "cypher":  {"query": "MATCH ...", "result": [...], "error": null},
-    "graphql": {"query": "{ ... }",   "result": {...}, "error": null},
-    "sql":     {"query": "SELECT ...", "result": [...], "error": null}
+    "cypher":  {"query": "MATCH ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "graphql": {"query": "{ ... }",   "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "sql":     {"query": "SELECT ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"}
   }
 }
 ```
 
+`elapsed_ms` is how long the query took to run, and `route` is how it was answered: `direct` (by its source), `engine` (by the federation engine) or `cache`. Both are `null` for a branch with no query; `route` is also `null` for a JSON:API or OpenAPI row read, which its own endpoint answers.
+
 A branch that runs out of iterations returns `query: null`, `result: null` and an `error` string. Every generated query runs under the consumer's rights with Stage 2 governance applied; the service never goes around governance.
+
+#### The Ask your data page
+
+The **Ask your data** page under Explore submits its question here, within the domains and the role chosen in the question box. The send button or Cmd/Ctrl+Enter asks. The answer comes first: the SQL result, or the Cypher result when SQL has none. It is a chart when it has one category column and one numeric column, and a table otherwise. Below it, each language has a tab that says whether its query is generating, ready or not available. The first to be ready opens, unless you have chosen a language before.
 
 #### NL Group-By with Dimension Details
 
@@ -1554,7 +1560,7 @@ All endpoints are under `/admin/glossary` and need a configured org. Reading tak
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/admin/glossary/terms` | List terms, each with its `status`, its `grounding`, `agent_visible` and its `findings` count. Query params: `q` (name/definition search), `include_deprecated` (default `true`) |
-| `GET` | `/admin/glossary/terms/{term_id}` | Get term detail: definition, status, grounding, physical refs, typed edges, experts, tags, and for a `grounded_pending` term the drafts whose approval grounds it (`pending_on`) |
+| `GET` | `/admin/glossary/terms/{term_id}` | Get term detail: definition, status, grounding, physical refs, typed edges, experts, tags, and for a `grounded_pending` term the drafts whose approval grounds it (`pending_on`). `table_relationships` lists the relationships its tables take part in, each with its name, its two ends and the table or junction it comes from, for the tables the caller may read |
 | `POST` | `/admin/glossary/terms` | Create a Concept, a term with no columns or tables |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | Rename, set the definition, set a Concept's domains, or toggle export exclusion |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | Delete a term that holds no columns |

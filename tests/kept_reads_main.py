@@ -14,11 +14,11 @@ the orgs' plan set, and the process's GIL held for a while."""
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import ctypes
 import logging
-import time
-import traceback
+import os
 from pathlib import Path
 from typing import Any
 
@@ -28,49 +28,121 @@ from starlette.routing import Route, Router
 
 import main
 from provisa import otel_compat
-from provisa.api import build_after_answer, http_graphql, otel_setup
+from provisa.api import build_after_answer, http_cypher, http_graphql, otel_setup
 from provisa.core import egress, model_epochs
+from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+from provisa.pgwire import _pipeline, served_plan
+from tests.settled_main import WithRoutes, epoch_moves, settled
 
-# Why a read was not kept, in the server's log.
-for _front in ("http_graphql", "http_sql"):
+#: Why the last read that was not kept was not.
+_last: list[str] = [""]
+
+
+class _Last(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        _last[0] = record.getMessage()
+
+
+# Why a read was not kept, in the server's log and in its state.
+for _front in ("http_graphql", "http_sql", "http_cypher"):
     _why = logging.getLogger(f"provisa.api.{_front}")
     _why.setLevel(logging.DEBUG)
     _why.addHandler(logging.StreamHandler())
+    _why.addHandler(_Last())
+
+_begun_cypher = http_cypher.begun
+
+
+async def _begun_where_kept(raw_request: Request, path: str, kind: Any) -> Any:
+    """No Cypher read is kept, nor looked at to be kept, of a request that carries ``baggage``, nor
+    any at all where KEPT_READS_NO_CYPHER is set: those are answered as if there were no adapter, so
+    that what keeping a read does to its answer is seen beside them."""
+    if os.environ.get("KEPT_READS_NO_CYPHER") == "1" or "baggage" in raw_request.headers:
+        return None
+    return await _begun_cypher(raw_request, path, kind)
+
+
+http_cypher.begun = _begun_where_kept  # type: ignore[assignment]
 
 # PyDLL keeps the GIL through the call, as no Python code can.
 _usleep = ctypes.PyDLL(None).usleep
 
 
+#: The pgwire requests given a kept plan (pgwire/served_plan.py), since the start.
+_pgwire: collections.Counter[str] = collections.Counter()
+_plan_served = served_plan.served
+
+
+def _counted_served(*args: Any) -> Any:
+    plan = _plan_served(*args)
+    _pgwire["served"] += plan is not None
+    return plan
+
+
+served_plan.served = _counted_served
+
+
+#: The statements the DuckDB engine has begun to run (``run_sync``), whoever asked, and those whose
+#: first rows it has found, or that have ended.
+_duckdb_runs: collections.Counter[str] = collections.Counter()
+_run_sync = DuckDBFederationRuntime.run_sync
+
+
+def _counted_run(self: DuckDBFederationRuntime, statement: Any) -> Any:
+    _duckdb_runs["begun"] += 1
+    try:
+        return _run_sync(self, statement)
+    finally:
+        _duckdb_runs["opened"] += 1
+
+
+DuckDBFederationRuntime.run_sync = _counted_run  # type: ignore[method-assign]
+
+
 async def _state(_request: Request) -> JSONResponse:
+    from provisa.api.app import state
+    from provisa.auth.wiring import resolve_default_org_id
+    from provisa.core import source_indexes
+    from provisa.core.request_context import current_org
+
     serving = http_graphql._serving
     assert serving is not None
+    current_org.set(resolve_default_org_id(state.config))
     return JSONResponse(
         {
+            "declared": len(source_indexes._held(state).declared),
+            "pid": os.getpid(),
             "served": http_graphql.served(),
+            "pgwire_served": _pgwire["served"],
+            "duckdb_runs": _duckdb_runs["begun"],
+            "duckdb_running": _duckdb_runs["begun"] - _duckdb_runs["opened"],
             "generation": model_epochs.current(),
             "kept": sum(len(org) for org in serving._orgs.values()),
             "refused": len(serving._refused),
             "passes": build_after_answer.pending(),
+            "why": _last[0],
+            "passed": http_graphql.passed(),
         }
     )
 
 
-#: Where each move of the model's epochs came from, the latest last: what ended the kept reads.
-_moves: collections.deque[tuple[float, str]] = collections.deque(maxlen=50)
-_moved = model_epochs.moved
+#: Why the engine was left the latest reads of a SQLite file, and the statement of each (REQ-1660).
+_engines: collections.deque[tuple[str, str]] = collections.deque(maxlen=20)
+_file_keeps = _pipeline.file_keeps
 
 
-def _recorded_move() -> None:
-    _moves.append((time.time(), "".join(traceback.format_stack(limit=8)[:-1])))
-    _moved()
+def _recorded_reason(physical: Any, state: Any, source_id: str, declared: Any) -> str | None:
+    why = _file_keeps(physical, state, source_id, declared)
+    if why is not None:
+        _engines.append((why, physical.sql("postgres")))
+    return why
 
 
-model_epochs.moved = _recorded_move
+_pipeline.file_keeps = _recorded_reason
 
 
-async def _epoch_moves(_request: Request) -> JSONResponse:
-    """When each of the latest moves of the epochs was, and where it came from, oldest first."""
-    return JSONResponse(list(_moves))
+async def _left_to_the_engine(_request: Request) -> JSONResponse:
+    return JSONResponse(list(_engines))
 
 
 async def _hold(request: Request) -> JSONResponse:
@@ -199,11 +271,23 @@ async def _egress(_request: Request) -> JSONResponse:
     return JSONResponse(_metered)
 
 
+async def _recorded(_request: Request) -> JSONResponse:
+    """Wait until every audit record this process has accepted is written: a request's, by either
+    path, are accepted before its answer ends."""
+    from provisa.audit import writer
+
+    written = await asyncio.to_thread(writer.flush_audit, 30.0)
+    return JSONResponse({"written": written, "status": writer.audit_writer_status()})
+
+
 _OWN = Router(
     [
+        Route("/test/recorded", _recorded),
         Route("/test/state", _state),
+        Route("/test/settled", settled),
         Route("/test/hold", _hold),
-        Route("/test/moves", _epoch_moves),
+        Route("/test/moves", epoch_moves),
+        Route("/test/engines", _left_to_the_engine),
         Route("/test/watcher", _watcher, methods=["PUT"]),
         Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),
@@ -215,15 +299,4 @@ _OWN = Router(
 )
 
 
-class _WithRoutes:
-    """The test's routes, which ask no one to sign in, and every other request as it is served."""
-
-    def __init__(self, app: Any) -> None:
-        self.app = app  # where http_listener finds the application it is to stand in front of
-
-    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        own = scope["type"] == "http" and scope["path"].startswith("/test/")
-        await (_OWN if own else self.app)(scope, receive, send)
-
-
-app = _WithRoutes(main.app)
+app = WithRoutes(main.app, _OWN)

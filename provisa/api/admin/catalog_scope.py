@@ -81,12 +81,20 @@ class CatalogScope:
     def answered_columns(self, table: dict) -> set[str] | None:
         """The columns of ``table`` (as :meth:`stored_columns` takes it) the caller is answered;
         None = all of them. A table the last build compiled is answered from the acting role's
-        context; one it did not -- a withdrawn one, or one saved since -- from its stored columns."""
+        context; one it did not -- a withdrawn one, or one saved since -- from its stored columns.
+        A parameter (``native_filter_type``) is the table's input, given and not read, with no
+        grant of its own (REQ-1986): a caller answered the table is answered its parameters."""
+        from provisa.core.parameters import is_parameter
+
         if self.whole:
             return None
         if table["id"] in self.compiled:
-            return self.served.get(table["id"], set())
-        return self.stored_columns(table)
+            answered = self.served.get(table["id"], set())
+        else:
+            answered = self.stored_columns(table)
+        if not answered:
+            return answered
+        return answered | {c["column_name"] for c in table["columns"] if is_parameter(c)}
 
     def lists_table(self, table_id: int) -> bool:
         # REQ-1958: a governance-capable caller (view_governance = catalog administration right,

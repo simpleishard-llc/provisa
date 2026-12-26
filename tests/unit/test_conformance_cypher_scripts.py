@@ -633,11 +633,11 @@ class _Session:
 
 
 def test_the_graph_is_observed_by_node_identity_whatever_label_reads_it():
-    # A node with no label in the pattern is read as Label|key, its label whichever of its own
-    # read it: its identity is its key, so a label added to it is no node removed and added.
-    before = bolt.observe(_Session([("A|e:1", _Node(["A"], {"k": 1}))], []))
-    after = bolt.observe(_Session([("Z|e:1", _Node(["A", "Z"], {"k": 1}))], [_Rel("9", {"w": 2})]))
-    assert before.nodes == after.nodes == frozenset({"n:e:1"})
+    # id(n) is the node's own number (REQ-394), whichever of its labels read it: a label added to
+    # it is no node removed and added.
+    before = bolt.observe(_Session([(-1, _Node(["A"], {"k": 1}))], []))
+    after = bolt.observe(_Session([(-1, _Node(["A", "Z"], {"k": 1}))], [_Rel("9", {"w": 2})]))
+    assert before.nodes == after.nodes == frozenset({"n:-1"})
     assert bolt.effects(before, after) == {
         "+nodes": 0,
         "-nodes": 0,
@@ -657,7 +657,7 @@ def test_a_graph_with_no_relationship_type_is_observed_holding_no_relationship()
         code="Neo.ClientError.Statement.SyntaxError",
         message="No relationship types found in schema",
     )
-    observed = bolt.observe(_Session([("|e:1", _Node([], {}))], refused))
+    observed = bolt.observe(_Session([(-1, _Node([], {}))], refused))
     assert observed.relationships == frozenset()
     other = Neo4jError._hydrate_neo4j(
         code="Neo.ClientError.Statement.SyntaxError", message="something else"

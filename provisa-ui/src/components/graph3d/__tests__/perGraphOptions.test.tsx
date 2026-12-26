@@ -39,9 +39,27 @@ vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ actingRoles: 
 vi.mock("../GraphStage", () => ({ GraphStage: () => <div data-testid="scene" /> }));
 vi.mock("../LaneStage", () => ({ LaneStage: () => <div data-testid="lanes" /> }));
 vi.mock("../useOntology", () => {
+  // Each graph shown holds a parameterized table and a view, so it has both Include options.
+  const kinds = ["t:lookup", "t:recent"];
+  const edge = (kind: string, a: string, b: string) => ({ id: `${kind}:${a}>${b}`, a, b, kind });
   const all = {
-    nodes: [...FACTS.nodes, { id: "p:risk", type: "product", label: "risk", domains: [] }],
-    edges: FACTS.edges,
+    nodes: [
+      ...FACTS.nodes,
+      { id: "p:risk", type: "product", label: "risk", domains: [] },
+      { id: "t:lookup", type: "table", label: "lookup", parameterized: true },
+      { id: "t:recent", type: "table", label: "recent", view: '"sales"."recent"' },
+      ...kinds.map((t) => ({ id: `c:${t}`, type: "column", label: "id", parent: t })),
+    ],
+    edges: [
+      ...FACTS.edges,
+      ...kinds.flatMap((t) => [
+        edge("has_column", t, `c:${t}`),
+        edge("term_binding", "term:customer", `c:${t}`),
+        edge("term_binding", "term:party", `c:${t}`),
+        edge("member", "p:c360", t),
+        edge("member", "p:risk", t),
+      ]),
+    ],
   };
   return {
     useOntology: () => ({

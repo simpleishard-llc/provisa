@@ -13,7 +13,7 @@ on:
   pull_request:
   workflow_dispatch:
 
-# actions: the plan job reads the last green run's artifacts.
+# actions: the plan job reads the newest finished runs' artifacts.
 permissions:
   contents: read
   actions: read
@@ -28,9 +28,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
 
 jobs:
-  # The seconds each test file took in the newest successful run, for the shards to split by: that
-  # run's unit-junit-N artifacts, summed by file (unit_seconds.sh says which run and why). The times
-  # are read per run instead of kept in the repo, so no branch edits a record of them.
+  # The seconds each test file took in the newest finished runs, for the shards to split by: their
+  # unit-junit-N artifacts, summed by file, the median (unit_seconds.sh says which runs and why). The
+  # times are read per run instead of kept in the repo, so no branch edits a record of them.
   plan:
     name: plan the shards
     runs-on: ubuntu-latest
@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Times from the newest green Unit Tests run
+      - name: Times from the newest finished Unit Tests runs
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci/unit_seconds.sh unit-seconds.json
@@ -49,15 +49,15 @@ jobs:
           path: unit-seconds.json
           if-no-files-found: error
 
-  # Twelve shards side by side, each its own runner with xdist across its cores. The matrix list is
+  # Twenty shards side by side, each its own runner with xdist across its cores. The matrix list is
   # the one place the count is stated. The files split by the plan job's seconds (unit_shard.py), so
-  # the shards take about the same time; a file that run did not have counts as the mean file. Each
+  # the shards take about the same time; a file no run had counts as the mean file. Each
   # shard writes the test ids it collected for the check below.
   shard:
     name: pytest tests/unit ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: plan
     runs-on: ubuntu-latest
-    # A shard's tests take about twelve minutes, after two to four before pytest starts. The limit
+    # A shard's tests take about ten minutes, after two to four before pytest starts. The limit
     # is not the budget: the last step fails the shard by name above twenty minutes of tests and
     # warns above fifteen (unit_shard.py BUDGET_SECONDS, TARGET_SECONDS), which is when to add a
     # shard. Without a limit a run that stops making progress held its runner for the hosted
@@ -66,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
       - uses: actions/checkout@v4
 
@@ -94,6 +94,9 @@ jobs:
         # --timeout: a test still running after five minutes fails by name and the shard goes on,
         # instead of holding it to the job's limit and being cancelled with no test named.
         # faulthandler_timeout: at the same moment every thread's stack is written to the log.
+        # --dist worksteal: an idle worker takes tests queued behind a busy one. xdist's default never
+        # moves them, so slow neighbours in one file ran one after another on one worker for 7 to 11
+        # minutes while the others were done, and a shard with an average load took 20:21 (run 51725024350).
         env:
           PYTHONPATH: scripts/ci
           PROVISA_COLLECTED_IDS: ${{ github.workspace }}/ids.txt
@@ -106,7 +109,7 @@ jobs:
         run: |
           python3 scripts/ci/unit_shard.py files "$PROVISA_UNIT_SHARD" "$PROVISA_UNIT_SECONDS" > /dev/null
           start=$SECONDS
-          uv run pytest -p unit_shard tests/unit --no-cov -q -n auto --timeout=300 -o faulthandler_timeout=300 --junitxml=unit-junit.xml
+          uv run pytest -p unit_shard tests/unit --no-cov -q -n auto --dist worksteal --timeout=300 -o faulthandler_timeout=300 --junitxml=unit-junit.xml
           echo "seconds=$((SECONDS - start))" >> "$GITHUB_OUTPUT"
 
       # The shard that is running long fails here, by name, before one reaches the job's limit.

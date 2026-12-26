@@ -293,9 +293,9 @@ def starts():
     return _Starts()
 
 
-@pytest.fixture
-def lane(starts, monkeypatch):
-    lane = StartLane(insert=starts.insert, commit_s=0.3, probe_s=0.2).start()
+@contextlib.contextmanager
+def _lane_of(starts: _Starts, monkeypatch: Any, commit_s: float) -> Any:
+    lane = StartLane(insert=starts.insert, commit_s=commit_s, probe_s=0.2).start()
     monkeypatch.setattr(start_mod, "_lane", lane)
     yield lane
     starts.gate.set()
@@ -304,11 +304,41 @@ def lane(starts, monkeypatch):
 
 
 @pytest.fixture
-def guaranteed(monkeypatch):
+def warm(state):
+    """One statement served whole, as a worker's warm-up leaves it: the first in a process loads
+    modules and reads the ops reports' SQL, about a second that no test here means to time."""
+    with pytest.MonkeyPatch.context() as patched:
+        _guarantee(patched)
+        with _lane_of(_Starts(), patched, 60.0):
+            served = _begin(state)
+            commit_start(served)
+            assert build_audit_record(served, 200, state) is not None
+
+
+@pytest.fixture
+def lane(warm, starts, monkeypatch):
+    with _lane_of(starts, monkeypatch, 0.3) as lane:
+        yield lane
+
+
+@pytest.fixture
+def held_lane(starts, monkeypatch):
+    """For a test that holds a commit open while it does something else and then lets it succeed:
+    the commit's own time is not up first, however slow the machine."""
+    with _lane_of(starts, monkeypatch, 60.0) as lane:
+        yield lane
+
+
+def _guarantee(monkeypatch: Any) -> None:
     from provisa.encryption import NullEncryption
 
     monkeypatch.setenv("PROVISA_AUDIT_FAILURE_LEVEL", "guaranteed")
     monkeypatch.setattr("provisa.encryption.runtime.encryption_service", NullEncryption)
+
+
+@pytest.fixture
+def guaranteed(monkeypatch):
+    _guarantee(monkeypatch)
 
 
 @pytest.fixture
@@ -420,7 +450,7 @@ def test_requests_do_not_pile_up_behind_a_store_that_hangs(guaranteed, lane, sta
     assert len(waited) == 20 and max(waited) < 1.0
 
 
-def test_requests_that_wait_together_share_a_commit(guaranteed, lane, starts, state):
+def test_requests_that_wait_together_share_a_commit(guaranteed, held_lane, starts, state):
     starts.gate.clear()
     first = _asking(lambda: commit_start(_begin(state)))
     first.start()
@@ -428,7 +458,7 @@ def test_requests_that_wait_together_share_a_commit(guaranteed, lane, starts, st
     others = [_asking(lambda: commit_start(_begin(state))) for _ in range(30)]
     for thread in others:
         thread.start()
-    (held,) = lane._stores.values()  # noqa: SLF001
+    (held,) = held_lane._stores.values()  # noqa: SLF001
     _until(lambda: held.waiting.qsize() == 30)
     starts.gate.set()
     for thread in (first, *others):
@@ -491,7 +521,7 @@ def test_a_denial_whose_start_is_saved_is_not_dropped(small, store):
 
 
 def test_a_statement_that_gives_up_before_its_start_is_saved_leaves_none(
-    guaranteed, lane, starts, state
+    guaranteed, held_lane, starts, state
 ):
     starts.gate.clear()
     first = _asking(lambda: commit_start(_begin(state)))
@@ -509,7 +539,7 @@ def test_a_statement_that_gives_up_before_its_start_is_saved_leaves_none(
 
 
 def test_a_statement_that_gives_up_while_its_start_is_saved_has_its_refusal_as_outcome(
-    guaranteed, lane, starts, state, monkeypatch
+    guaranteed, held_lane, starts, state, monkeypatch
 ):
     seen: list[Any] = []
     monkeypatch.setattr(writer_mod, "audit_writer", lambda: SimpleNamespace(enqueue=seen.append))

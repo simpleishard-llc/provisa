@@ -65,6 +65,9 @@ SQL_TYPES = {
     DURATION: "INTERVAL",
 }
 _DATED = {DATE, LOCALDATETIME, DATETIME}
+#: The kinds that are a point in time, and the engine types they are held as.
+POINTS_IN_TIME = (DATE, LOCALTIME, TIME, LOCALDATETIME, DATETIME)
+TEMPORAL_TYPES = frozenset(SQL_TYPES[kind] for kind in POINTS_IN_TIME)
 
 #: The functions on durations this module lowers (lower-cased).
 DURATION_FUNCTIONS = frozenset(
@@ -86,6 +89,12 @@ def parameter_key(name: str) -> str:
     """A ``$name`` parameter's entry among the kinds and zones of variables (``$`` keeps it apart
     from a variable of that name)."""
     return f"${name}"
+
+
+def constructed_kind(expr: CypherExpr) -> str | None:
+    """The point in time ``expr`` constructs (``date('2026-01-02')``), None for anything else."""
+    name = expr.name.lower() if isinstance(expr, FunctionCall) else None
+    return name if name in POINTS_IN_TIME else None
 
 
 def kind_of(

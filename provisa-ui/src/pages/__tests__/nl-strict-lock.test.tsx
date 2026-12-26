@@ -19,7 +19,15 @@ import { setStored } from "../../lib/browserStorage";
 vi.mock("../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../context/AuthContext")>()),
   // "Role: All": the selected roles as one set, never the first of them alone (REQ-1620).
-  useAuth: () => ({ role: { id: "analyst" }, actingRoles: "analyst,steward" }),
+  useAuth: () => ({
+    capabilities: ["chat", "query_development"],
+    role: { id: "analyst" },
+    actingRoles: "analyst,steward",
+    availableRoles: [{ id: "analyst" }],
+    selectedRole: { id: "analyst" },
+    derivedRoles: [],
+    selectedDerivedRoles: [],
+  }),
 }));
 
 const fetchNlMode = vi.fn();
@@ -27,6 +35,7 @@ const submitNlQuery = vi.fn();
 vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),
   fetchNlMode: (role: string) => fetchNlMode(role),
+  fetchNlExamples: async () => [],
   submitNlQuery: (q: string, role: string, strict: boolean) => submitNlQuery(q, role, strict),
 }));
 

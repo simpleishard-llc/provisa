@@ -79,10 +79,9 @@ GATE_NAMES = frozenset(
         "_require_user_management",
         "_member",
         "_require_join_requester",  # REQ-1250: a Firebase sign-in; the requester is the caller
-        "_suggester",  # REQ-2180: any signed-in user may suggest; raises 401 for anonymous callers
-        "_requester",  # REQ-2340: any signed-in user may ask; raises 401 for anonymous callers
-        "_channel_person",  # REQ-2411: a channel is a signed-in person's; 401 for anonymous
-        "_favorite_person",  # REQ-2425: favorites are the signed-in person's; 401 for anyone else
+        # REQ-1058: what belongs to a person (suggestions, access requests, bids, channels,
+        # favorites): 401 for anyone not signed in, an organization's public visitor included
+        "require_person",
         "_require_services_token",  # REQ-2106: PAT-in-path; the token IS the credential
     }
 )
@@ -172,7 +171,7 @@ EXEMPT[("GET", "/admin/erd-layouts/{name}")] = _ERD_LAYOUT_READ
 
 # REQ-2180 (amended 2026-11-24): the counts a caller receives are answered by the domains whose
 # suggestions go to them (stewards, data product owners); an anonymous reader owns no domains, so
-# /counts answers [] (the Tables page shows no banner). The listing stays gated by _suggester.
+# /counts answers [] (the Tables page shows no banner). The listing stays gated by require_person.
 EXEMPT[("GET", "/admin/product-suggestions/counts")] = (
     "REQ-2180: answered by the domains whose suggestions go to the caller; anonymous owns none, "
     "so the counts are empty"

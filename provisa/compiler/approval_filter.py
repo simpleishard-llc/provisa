@@ -94,15 +94,19 @@ def _own_columns(predicate: Rule) -> list[exp.Column]:
 
 def _registered(gov: "GovernanceContext", table_id: int, name: str) -> str | None:
     """The registered column of ``table_id`` that ``name`` is, by whichever of its names; None
-    when the table has no such column."""
+    when the table has no such column. A stored name is that column's, whatever another's is by the
+    SQL convention."""
     from provisa.compiler.naming import apply_sql_name
     from provisa.compiler.stage2 import registered_name
 
     registered = registered_name(gov, table_id, name)
-    for physical, _type in gov.all_columns.get(table_id, []):
-        if registered == physical or name.lower() == apply_sql_name(physical).lower():
-            return physical
-    return None
+    columns = [physical for physical, _type in gov.all_columns.get(table_id, [])]
+    if registered in columns:
+        return registered
+    said = name.lower()
+    alike = [c for c in columns if c.lower() == said]
+    alike += [c for c in columns if apply_sql_name(c).lower() == said]
+    return alike[0] if alike else None
 
 
 def _rule_name(gov: "GovernanceContext", table_id: int, name: str) -> str | None:
@@ -114,7 +118,8 @@ def _rule_name(gov: "GovernanceContext", table_id: int, name: str) -> str | None
     physical = _registered(gov, table_id, name)
     if physical is None or registered_name(gov, table_id, name) == physical:
         return physical
-    return apply_sql_name(physical)
+    said = apply_sql_name(physical)
+    return said if _registered(gov, table_id, said) == physical else physical
 
 
 def _as_rule_of(conjunct: Rule, gov: "GovernanceContext", table_id: int) -> Rule:

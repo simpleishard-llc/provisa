@@ -21,6 +21,7 @@ import { getStored, removeStored, visitorActive } from "./browserStorage";
 import { currentActingRoles, ROLE_HEADER } from "./actingRole";
 import { dataCallUrl } from "./dataAddress";
 import { confirmingHosts } from "./secretHostConfirm";
+import { whenServed } from "./serverStarting";
 
 // REQ-1267: on an auth-enforced deploy (firebase/basic) the bearer token lives in
 // localStorage and must ride on EVERY same-origin request. The Apollo link already adds it
@@ -227,6 +228,26 @@ export function installAuthFetch(): void {
     return res;
   };
 
+  // REQ-1579: the front server's answer for a server that is starting never reaches a page. Each
+  // attempt is a whole request of its own (its identity read again, its time sampled apart), so a
+  // read that waits is not an outstanding request to the engine-wake notice. The engine endpoints
+  // pass as they are: their poll asks again by itself.
+  const served = async (given: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const givenUrl = urlOf(given);
+    if (isEngineProbePath(givenUrl)) return decorated(given, init);
+    const asked = given instanceof Request ? given : null;
+    return whenServed(
+      {
+        url: await dataCallUrl(givenUrl),
+        method: (init?.method ?? asked?.method ?? "GET").toUpperCase(),
+        body: init?.body,
+        signal: init?.signal ?? asked?.signal ?? null,
+      },
+      originalFetch,
+      () => decorated(given, init),
+    );
+  };
+
   // REQ-2457: a save refused because a secret would go to a host it was not saved for is put to the
   // person here, whichever page or tool sent it.
   window.fetch = async (given: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -234,12 +255,12 @@ export function installAuthFetch(): void {
     // Sent more than once, so each time from a copy whose body is still unread.
     const copy = (): RequestInfo | URL => (given instanceof Request ? given.clone() : given);
     return confirmingHosts((agreed) => {
-      if (Object.keys(agreed).length === 0) return decorated(copy(), init);
+      if (Object.keys(agreed).length === 0) return served(copy(), init);
       const headers = new Headers(
         init?.headers ?? (given instanceof Request ? given.headers : undefined),
       );
       for (const [name, value] of Object.entries(agreed)) headers.set(name, value);
-      return decorated(copy(), { ...init, headers });
+      return served(copy(), { ...init, headers });
     });
   };
 }

@@ -17,9 +17,11 @@ the request deadline (provisa.core.request_deadline) stops it mid-call (REQ-1882
 from __future__ import annotations
 
 from tests.bound_statements import duck
+import contextlib
 import math
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -77,6 +79,40 @@ def _expect_deadline_cancel(fn, blocker: _Blocker) -> None:
 # -- DuckDB ------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("read", ["run_sync", "run_arrow", "run_arrow_stream"])
+def test_a_duckdb_statement_its_interrupt_came_before_ends_all_the_same(monkeypatch, read) -> None:
+    """DuckDB clears an interrupt as it begins a statement: one that arrives while the statement is
+    being prepared, as a client leaving a loaded machine sends it, ends nothing."""
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+
+    rt = DuckDBFederationRuntime()
+    try:
+        with request_deadline.within(60) as deadline:
+            registered = deadline._registered
+
+            @contextlib.contextmanager
+            def _left_as_it_begins(cancel: Any) -> Iterator[None]:
+                with registered(cancel):
+                    deadline.expire(request_deadline.CLIENT_DISCONNECTED)
+                    yield
+
+            monkeypatch.setattr(deadline, "_registered", _left_as_it_begins)
+            long = authored(
+                "SELECT count(*) FROM range(100000000000) t(a) WHERE a % 7 = 3", "duckdb"
+            )
+            too_long = threading.Event()
+            ends = threading.Timer(20, lambda: (too_long.set(), rt._interrupt_statements()))
+            ends.start()
+            try:
+                with pytest.raises(TimeoutError, match="disconnected"):
+                    getattr(rt, read)(long)
+            finally:
+                ends.cancel()
+            assert not too_long.is_set(), "the statement ran on"
+    finally:
+        rt.close()
+
+
 def test_duckdb_run_arrow_interrupts_its_cursor(monkeypatch) -> None:
     from provisa.federation import duckdb_runtime as mod
 
@@ -127,7 +163,7 @@ def test_duckdb_statement_path_imports_nothing_under_its_deadline(monkeypatch) -
     monkeypatch.delitem(sys.modules, name)
 
     class _Cur:
-        def execute(self, *_: Any) -> Any:
+        def sql(self, *_: Any, **__: Any) -> Any:
             raise RuntimeError("stop at the driver call")
 
         def interrupt(self) -> None:
@@ -179,6 +215,33 @@ def test_clickhouse_http_backend_kills_its_query_id() -> None:
     be._kill = _kill  # type: ignore[method-assign]
     _expect_deadline_cancel(lambda: be.query("SELECT 1"), b)
     assert killed == [seen["qid"]]
+
+
+def test_clickhouse_http_backend_kills_its_writes_query_id() -> None:
+    """An engine write is a command held to the request's deadline as a read is; a landing's own
+    command is not, for one stopped halfway leaves the replica empty."""
+    from provisa.federation.clickhouse_runtime import MAX_QUERY_SIZE, _ServerBackend
+
+    b = _Blocker()
+    seen: dict[str, str] = {}
+
+    class _Client:
+        def command(self, sql: str, parameters: Any, settings: dict) -> Any:
+            seen.update(settings)
+            b.block()
+
+    be = _ServerBackend.__new__(_ServerBackend)
+    be._client = _Client()  # type: ignore[attr-defined]
+    killed: list[str] = []
+
+    def _kill(qid: str) -> None:
+        killed.append(qid)
+        b.cancel()
+
+    be._kill = _kill  # type: ignore[method-assign]
+    _expect_deadline_cancel(lambda: be.write("INSERT INTO t SELECT 1"), b)
+    assert killed == [seen["query_id"]]
+    assert seen["max_query_size"] == str(MAX_QUERY_SIZE)
 
 
 def test_clickhouse_native_backend_kills_its_query_id() -> None:
