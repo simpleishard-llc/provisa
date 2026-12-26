@@ -473,7 +473,7 @@ Fields run one after another, as they do now.
 | A value only Python reads | It is read with the GIL, on a worker thread | Unchanged |
 | A to-one path matched several rows | The warning is in `extensions` at the end of the document, since the head has gone | Unchanged |
 
-**When execution fails.** This is before anything was sent. A request cut off by its deadline or refused by the source is not run again. The adapter hands Python the request and its failure, in a header whose secret only this process knows (`x-provisa-kept-failure`), and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
+**When execution fails.** This is before anything was sent. A request cut off by its deadline, refused by the source or left by its client is not run again. The adapter hands Python the request and its failure, in a header whose secret only this process knows (`x-provisa-kept-failure`), and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
 
 ### Every middleware rule, and how it holds
 

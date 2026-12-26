@@ -1468,7 +1468,7 @@ class TestRelationshipDirectionAndAmbiguity:
         sql = (
             'SELECT "playgroups"."name", "pets"."breed" '
             'FROM "public"."playgroups" '
-            'JOIN "public"."pets" ON "pets"."id" = "playgroups"."id"'
+            'JOIN "public"."pets" ON "pets"."playgroup_id" = "playgroups"."id"'
         )
         result = semantic_sql_to_cypher(sql, lm, ctx)
         assert result is not None
