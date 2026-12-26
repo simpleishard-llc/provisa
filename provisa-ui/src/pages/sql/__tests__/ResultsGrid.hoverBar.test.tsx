@@ -13,6 +13,8 @@
 // holds them. How the bar shows (hover, focus-within, touch) is hover-bar.css, tested with it.
 
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen, within } from "../../../test-utils/render";
 import { ResultsGrid } from "../ResultsGrid";
 import { useResultsGrid } from "../useResultsGrid";
@@ -50,6 +52,17 @@ describe("the result grid's commands", () => {
     // The row above the grid keeps its own controls (Clear filters, rows per page) and none of these.
     const row = screen.getByTestId("results-grid-head");
     for (const [testId] of COMMANDS) expect(within(row).queryByTestId(testId)).toBeNull();
+  });
+
+  it("stand under the column headers, clear of the last column's controls", () => {
+    render(<Grid />);
+    const bar = screen.getByRole("toolbar", { name: "Results commands" });
+    expect(bar).toHaveClass("results-grid-commands");
+    expect(bar.parentElement!.style.getPropertyValue("--results-grid-head")).toMatch(/^\d+px$/);
+    const app = readFileSync(resolve(__dirname, "../../../App.css"), "utf8");
+    expect(app).toMatch(
+      /\.hover-bar--row\.results-grid-commands \{\s*inset-block-start: calc\(var\(--results-grid-head\) \+ var\(--hover-bar-inset\)\);/,
+    );
   });
 
   it("can be reached by Tab", () => {
