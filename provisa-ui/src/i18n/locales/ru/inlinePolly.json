@@ -1,0 +1,33 @@
+{
+  "inlinePolly": {
+    "ask": "Спросить Polly",
+    "askTip": "Спросить Polly об этом ({{keys}})",
+    "boxLabel": "Polly",
+    "close": "Закрыть",
+    "requestPlaceholder": "Спросите Polly об этом…",
+    "queued": "Ожидание, пока Polly закончит текущий ответ.",
+    "removed": "Этот вопрос удалён из очереди Polly.",
+    "stopTip": "Остановить ответ Polly",
+    "replace": "Заменить выделенное",
+    "insertBelow": "Вставить ниже",
+    "discard": "Отклонить",
+    "continue": "Продолжить в Polly",
+    "notWritten": "Не записано: {{why}}",
+    "explain": "Объяснить",
+    "fix": "Исправить",
+    "optimize": "Оптимизировать",
+    "filter": "Фильтр",
+    "describeColumn": "Описать этот столбец",
+    "editorChanged": "редактор больше не содержит текст, о котором спрашивали Polly.",
+    "promptExplain": "Объясни этот {{lang}}:\n\n```{{fence}}\n{{text}}\n```",
+    "promptFix": "Исправь этот {{lang}}. Ответь исправленным {{lang}} в одном блоке кода.\n\n```{{fence}}\n{{text}}\n```",
+    "promptOptimize": "Оптимизируй этот {{lang}}. Ответь оптимизированным {{lang}} в одном блоке кода.\n\n```{{fence}}\n{{text}}\n```",
+    "promptTyped": "{{request}}\n\nОб этом {{lang}}; изменённый {{lang}} помещается в один блок кода:\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorExplain": "Объясни эту ошибку при выполнении {{lang}} ниже.\n\nОшибка: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "Выполнение {{lang}} ниже завершилось этой ошибкой. Исправь его и ответь исправленным {{lang}} в одном блоке кода.\n\nОшибка: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nОб этой ошибке при выполнении {{lang}} ниже; изменённый {{lang}} помещается в один блок кода.\n\nОшибка: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptDescribeColumn": "Опиши столбец \"{{column}}\" ({{type}}) в результате этого SQL-запроса:\n\n```sql\n{{statement}}\n```",
+    "prefillFilter": "Отфильтровать результат по \"{{column}}\": ",
+    "promptColumnTyped": "{{request}}\n\nО столбце \"{{column}}\" ({{type}}) в результате этого SQL-запроса:\n\n```sql\n{{statement}}\n```"
+  }
+}

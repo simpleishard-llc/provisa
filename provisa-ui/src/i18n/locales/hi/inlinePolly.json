@@ -1,0 +1,33 @@
+{
+  "inlinePolly": {
+    "ask": "Polly से पूछें",
+    "askTip": "इसके बारे में Polly से पूछें ({{keys}})",
+    "boxLabel": "Polly",
+    "close": "बंद करें",
+    "requestPlaceholder": "इसके बारे में Polly से पूछें…",
+    "queued": "Polly के मौजूदा उत्तर पूरा करने की प्रतीक्षा है।",
+    "removed": "यह प्रश्न Polly की कतार से हटा दिया गया।",
+    "stopTip": "Polly का उत्तर रोकें",
+    "replace": "चयन बदलें",
+    "insertBelow": "नीचे डालें",
+    "discard": "छोड़ें",
+    "continue": "Polly में जारी रखें",
+    "notWritten": "नहीं लिखा गया: {{why}}",
+    "explain": "समझाएँ",
+    "fix": "ठीक करें",
+    "optimize": "अनुकूलित करें",
+    "filter": "फ़िल्टर",
+    "describeColumn": "इस कॉलम का वर्णन करें",
+    "editorChanged": "एडिटर में अब वह टेक्स्ट नहीं है जिसके बारे में Polly से पूछा गया था।",
+    "promptExplain": "यह {{lang}} समझाएँ:\n\n```{{fence}}\n{{text}}\n```",
+    "promptFix": "यह {{lang}} ठीक करें। ठीक किया गया {{lang}} एक कोड ब्लॉक में उत्तर दें।\n\n```{{fence}}\n{{text}}\n```",
+    "promptOptimize": "यह {{lang}} अनुकूलित करें। अनुकूलित {{lang}} एक कोड ब्लॉक में उत्तर दें।\n\n```{{fence}}\n{{text}}\n```",
+    "promptTyped": "{{request}}\n\nइस {{lang}} के बारे में; बदला गया कोई भी {{lang}} एक कोड ब्लॉक में जाए:\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorExplain": "नीचे दिए {{lang}} को चलाने पर आई यह त्रुटि समझाएँ।\n\nत्रुटि: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "नीचे दिए {{lang}} को चलाना इस त्रुटि के साथ विफल हुआ। इसे ठीक करें और ठीक किया गया {{lang}} एक कोड ब्लॉक में उत्तर दें।\n\nत्रुटि: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nनीचे दिए {{lang}} को चलाने पर आई इस त्रुटि के बारे में; बदला गया कोई भी {{lang}} एक कोड ब्लॉक में जाए।\n\nत्रुटि: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptDescribeColumn": "इस SQL स्टेटमेंट के परिणाम के कॉलम \"{{column}}\" ({{type}}) का वर्णन करें:\n\n```sql\n{{statement}}\n```",
+    "prefillFilter": "परिणाम को \"{{column}}\" पर फ़िल्टर करें: ",
+    "promptColumnTyped": "{{request}}\n\nइस SQL स्टेटमेंट के परिणाम के कॉलम \"{{column}}\" ({{type}}) के बारे में:\n\n```sql\n{{statement}}\n```"
+  }
+}

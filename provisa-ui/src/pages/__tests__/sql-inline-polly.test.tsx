@@ -77,6 +77,7 @@ vi.mock("../../lib/viewDomains", async (importOriginal) => ({
 
 import { SqlPage } from "../SqlPage";
 import { ChatPanel } from "../../components/ChatPanel";
+import { InlinePollyStatus } from "../../components/InlinePolly";
 
 const BROKEN = "SELECT name FORM pets";
 const FIXED = "SELECT name FROM pets";
@@ -153,6 +154,7 @@ async function renderPage() {
     <>
       <SqlPage />
       <ChatPanel />
+      <InlinePollyStatus />
     </>,
   );
   await waitFor(() => expect(document.querySelector(".cm-editor")).not.toBeNull());

@@ -5,7 +5,6 @@
     "boxLabel": "Polly",
     "close": "Close",
     "requestPlaceholder": "Ask Polly about this…",
-    "send": "Send",
     "queued": "Waiting for Polly to finish her current answer.",
     "removed": "This question was removed from Polly's queue.",
     "stopTip": "Stop Polly's answer",

@@ -1,0 +1,33 @@
+{
+  "inlinePolly": {
+    "ask": "Demander à Polly",
+    "askTip": "Demander à Polly à ce sujet ({{keys}})",
+    "boxLabel": "Polly",
+    "close": "Fermer",
+    "requestPlaceholder": "Demandez à Polly à ce sujet…",
+    "queued": "En attente de la fin de la réponse en cours de Polly.",
+    "removed": "Cette question a été retirée de la file d'attente de Polly.",
+    "stopTip": "Arrêter la réponse de Polly",
+    "replace": "Remplacer la sélection",
+    "insertBelow": "Insérer en dessous",
+    "discard": "Ignorer",
+    "continue": "Continuer dans Polly",
+    "notWritten": "Non écrit : {{why}}",
+    "explain": "Expliquer",
+    "fix": "Corriger",
+    "optimize": "Optimiser",
+    "filter": "Filtrer",
+    "describeColumn": "Décrire cette colonne",
+    "editorChanged": "l'éditeur ne contient plus le texte sur lequel Polly a été interrogée.",
+    "promptExplain": "Explique ce {{lang}} :\n\n```{{fence}}\n{{text}}\n```",
+    "promptFix": "Corrige ce {{lang}}. Réponds avec le {{lang}} corrigé dans un seul bloc de code.\n\n```{{fence}}\n{{text}}\n```",
+    "promptOptimize": "Optimise ce {{lang}}. Réponds avec le {{lang}} optimisé dans un seul bloc de code.\n\n```{{fence}}\n{{text}}\n```",
+    "promptTyped": "{{request}}\n\nÀ propos de ce {{lang}} ; tout {{lang}} modifié va dans un seul bloc de code :\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorExplain": "Explique cette erreur survenue en exécutant le {{lang}} ci-dessous.\n\nErreur: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "L'exécution du {{lang}} ci-dessous a échoué avec cette erreur. Corrige-le et réponds avec le {{lang}} corrigé dans un seul bloc de code.\n\nErreur: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nÀ propos de cette erreur survenue en exécutant le {{lang}} ci-dessous ; tout {{lang}} modifié va dans un seul bloc de code.\n\nErreur: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptDescribeColumn": "Décris la colonne \"{{column}}\" ({{type}}) du résultat de cette instruction SQL :\n\n```sql\n{{statement}}\n```",
+    "prefillFilter": "Filtrer le résultat sur \"{{column}}\" : ",
+    "promptColumnTyped": "{{request}}\n\nÀ propos de la colonne \"{{column}}\" ({{type}}) du résultat de cette instruction SQL :\n\n```sql\n{{statement}}\n```"
+  }
+}

@@ -24,7 +24,9 @@ import { usePolly, type InlineAsk } from "../context/pollyState";
 import { lastCodeBlock } from "./inlinePollyReady";
 import type { ChatMsg } from "../hooks/useMcpChat";
 import type { ChatSession } from "../hooks/useChatSession";
-import { shortcutAriaKeys, shortcutLabel } from "./shortcut/shortcuts";
+import { shortcutAriaKeys, shortcutLabel, useShortcutForFocus } from "./shortcut/shortcuts";
+import { fetchMcpChatStatus } from "../api/mcpChat";
+import { useCapability } from "../hooks/useCapability";
 import { ChatChoice } from "./ChatRequests";
 import { ChatWorkingMark } from "./ChatWorkingMark";
 import { StopButton } from "./StopButton";
@@ -44,6 +46,37 @@ const EDGE = 8;
 const MARKDOWN_COMPONENTS = {
   pre: (props: React.ComponentPropsWithoutRef<"pre">) => <pre {...props} style={WRAP} />,
 };
+
+/**
+ * REQ-2436: inline Polly is offered only on a configured model (REQ-1804) and to who holds the
+ * chat right. Drawn beside her panel, it reads whether the model is configured once, not only when
+ * the panel is opened, and only for who holds the right (a right only demonstrated draws her panel
+ * inert, and offers nothing inline). A failed read leaves it unknown: nothing is offered. It also
+ * binds the one shortcut that opens inline Polly where focus is.
+ */
+export function InlinePollyStatus() {
+  const { configured, setConfigured } = usePolly();
+  const chatHeld = useCapability("chat");
+  useEffect(() => {
+    if (!chatHeld) return;
+    let live = true;
+    fetchMcpChatStatus()
+      .then((status) => {
+        if (live) setConfigured(status.configured);
+      })
+      .catch((e: unknown) => console.error("Polly's configuration could not be read:", e));
+    return () => {
+      live = false;
+    };
+  }, [chatHeld, setConfigured]);
+  useShortcutForFocus(
+    "askPolly",
+    INLINE_POLLY_HOST,
+    INLINE_POLLY_TRIGGER,
+    chatHeld && configured === true,
+  );
+  return null;
+}
 
 /** The button that opens an inline box anchored to itself; its tooltip shows the shortcut. */
 export function AskPollyButton({
@@ -308,7 +341,7 @@ export function InlinePollyBox({
         </Text>
       )}
       {answer.state !== "unasked" && (
-        <Group gap={6} mt="xs" justify="space-between" wrap="nowrap">
+        <Group gap={6} mt="xs" justify="space-between" wrap="wrap">
           <Group gap={6} wrap="nowrap">
             {answer.state === "answering" && (
               <StopButton

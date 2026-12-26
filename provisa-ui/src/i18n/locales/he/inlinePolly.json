@@ -1,0 +1,33 @@
+{
+  "inlinePolly": {
+    "ask": "לשאול את Polly",
+    "askTip": "לשאול את Polly על זה ({{keys}})",
+    "boxLabel": "Polly",
+    "close": "סגירה",
+    "requestPlaceholder": "שאלו את Polly על זה…",
+    "queued": "ממתין ש-Polly תסיים את התשובה הנוכחית.",
+    "removed": "השאלה הוסרה מהתור של Polly.",
+    "stopTip": "עצירת התשובה של Polly",
+    "replace": "החלפת הבחירה",
+    "insertBelow": "הוספה מתחת",
+    "discard": "ביטול",
+    "continue": "המשך ב-Polly",
+    "notWritten": "לא נכתב: {{why}}",
+    "explain": "הסבר",
+    "fix": "תיקון",
+    "optimize": "אופטימיזציה",
+    "filter": "סינון",
+    "describeColumn": "תיאור העמודה",
+    "editorChanged": "העורך כבר לא מכיל את הטקסט שעליו נשאלה Polly.",
+    "promptExplain": "הסבירי את ה-{{lang}} הזה:\n\n```{{fence}}\n{{text}}\n```",
+    "promptFix": "תקני את ה-{{lang}} הזה. השיבי עם ה-{{lang}} המתוקן בבלוק קוד אחד.\n\n```{{fence}}\n{{text}}\n```",
+    "promptOptimize": "בצעי אופטימיזציה ל-{{lang}} הזה. השיבי עם ה-{{lang}} המשופר בבלוק קוד אחד.\n\n```{{fence}}\n{{text}}\n```",
+    "promptTyped": "{{request}}\n\nלגבי ה-{{lang}} הזה; כל {{lang}} ששונה נכנס לבלוק קוד אחד:\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorExplain": "הסבירי את השגיאה הזו בהרצת ה-{{lang}} שלמטה.\n\nשגיאה: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "הרצת ה-{{lang}} שלמטה נכשלה בשגיאה הזו. תקני אותו והשיבי עם ה-{{lang}} המתוקן בבלוק קוד אחד.\n\nשגיאה: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nלגבי השגיאה הזו בהרצת ה-{{lang}} שלמטה; כל {{lang}} ששונה נכנס לבלוק קוד אחד.\n\nשגיאה: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptDescribeColumn": "תארי את העמודה \"{{column}}\" ({{type}}) בתוצאה של משפט ה-SQL הזה:\n\n```sql\n{{statement}}\n```",
+    "prefillFilter": "סינון התוצאה לפי \"{{column}}\" ל-",
+    "promptColumnTyped": "{{request}}\n\nלגבי העמודה \"{{column}}\" ({{type}}) בתוצאה של משפט ה-SQL הזה:\n\n```sql\n{{statement}}\n```"
+  }
+}

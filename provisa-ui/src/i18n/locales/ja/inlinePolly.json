@@ -1,0 +1,33 @@
+{
+  "inlinePolly": {
+    "ask": "Polly に聞く",
+    "askTip": "これについて Polly に聞く ({{keys}})",
+    "boxLabel": "Polly",
+    "close": "閉じる",
+    "requestPlaceholder": "これについて Polly に聞く…",
+    "queued": "Polly が現在の回答を終えるのを待っています。",
+    "removed": "この質問は Polly のキューから削除されました。",
+    "stopTip": "Polly の回答を停止",
+    "replace": "選択範囲を置換",
+    "insertBelow": "下に挿入",
+    "discard": "破棄",
+    "continue": "Polly で続ける",
+    "notWritten": "書き込まれませんでした: {{why}}",
+    "explain": "説明",
+    "fix": "修正",
+    "optimize": "最適化",
+    "filter": "フィルター",
+    "describeColumn": "この列を説明",
+    "editorChanged": "エディターに Polly に質問したテキストがもうありません。",
+    "promptExplain": "この {{lang}} を説明してください:\n\n```{{fence}}\n{{text}}\n```",
+    "promptFix": "この {{lang}} を修正してください。修正した {{lang}} を 1 つのコードブロックで回答してください。\n\n```{{fence}}\n{{text}}\n```",
+    "promptOptimize": "この {{lang}} を最適化してください。最適化した {{lang}} を 1 つのコードブロックで回答してください。\n\n```{{fence}}\n{{text}}\n```",
+    "promptTyped": "{{request}}\n\nこの {{lang}} について。変更した {{lang}} は 1 つのコードブロックに入れてください:\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorExplain": "以下の {{lang}} の実行で発生したこのエラーを説明してください。\n\nエラー: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "以下の {{lang}} の実行がこのエラーで失敗しました。修正し、修正した {{lang}} を 1 つのコードブロックで回答してください。\n\nエラー: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\n以下の {{lang}} の実行で発生したこのエラーについて。変更した {{lang}} は 1 つのコードブロックに入れてください。\n\nエラー: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptDescribeColumn": "この SQL 文の結果の列 \"{{column}}\" ({{type}}) を説明してください:\n\n```sql\n{{statement}}\n```",
+    "prefillFilter": "結果を \"{{column}}\" で絞り込む: ",
+    "promptColumnTyped": "{{request}}\n\nこの SQL 文の結果の列 \"{{column}}\" ({{type}}) について:\n\n```sql\n{{statement}}\n```"
+  }
+}

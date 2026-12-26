@@ -16,6 +16,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "../test-utils/render";
 import { ChatPanel } from "../components/ChatPanel";
+import { InlinePollyStatus } from "../components/InlinePolly";
 import { usePolly, type InlineAskRequest } from "../context/pollyState";
 import { lastCodeBlock } from "../components/inlinePollyReady";
 import { ResultsGrid } from "../pages/sql/ResultsGrid";
@@ -100,6 +101,7 @@ describe("inline Polly shares her conversation (REQ-2436)", () => {
     render(
       <>
         <ChatPanel />
+        <InlinePollyStatus />
         <Spot />
       </>,
     );
@@ -128,6 +130,7 @@ describe("inline Polly shares her conversation (REQ-2436)", () => {
     render(
       <>
         <ChatPanel />
+        <InlinePollyStatus />
         <Spot />
       </>,
     );
@@ -161,6 +164,7 @@ describe("inline Polly shares her conversation (REQ-2436)", () => {
     render(
       <>
         <ChatPanel />
+        <InlinePollyStatus />
         <Spot holdScreen={false} />
       </>,
     );
@@ -194,6 +198,7 @@ describe("inline Polly shares her conversation (REQ-2436)", () => {
     render(
       <>
         <ChatPanel />
+        <InlinePollyStatus />
         <Spot />
       </>,
     );
@@ -233,6 +238,7 @@ describe("inline Polly on a result column (REQ-2436)", () => {
     render(
       <>
         <ChatPanel />
+        <InlinePollyStatus />
         <Grid />
       </>,
     );
@@ -262,6 +268,7 @@ describe("inline Polly on a result column (REQ-2436)", () => {
     render(
       <>
         <ChatPanel />
+        <InlinePollyStatus />
         <Bare />
       </>,
     );

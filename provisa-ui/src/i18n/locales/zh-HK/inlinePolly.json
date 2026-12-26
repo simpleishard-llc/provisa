@@ -1,0 +1,33 @@
+{
+  "inlinePolly": {
+    "ask": "詢問 Polly",
+    "askTip": "就此詢問 Polly ({{keys}})",
+    "boxLabel": "Polly",
+    "close": "關閉",
+    "requestPlaceholder": "就此詢問 Polly…",
+    "queued": "正在等待 Polly 完成目前的回答。",
+    "removed": "此問題已從 Polly 的佇列中移除。",
+    "stopTip": "停止 Polly 的回答",
+    "replace": "取代所選內容",
+    "insertBelow": "在下方插入",
+    "discard": "捨棄",
+    "continue": "在 Polly 中繼續",
+    "notWritten": "未寫入：{{why}}",
+    "explain": "解釋",
+    "fix": "修正",
+    "optimize": "最佳化",
+    "filter": "篩選",
+    "describeColumn": "描述此欄",
+    "editorChanged": "編輯器中已不再包含向 Polly 提問時的文字。",
+    "promptExplain": "解釋這段 {{lang}}：\n\n```{{fence}}\n{{text}}\n```",
+    "promptFix": "修正這段 {{lang}}。請將修正後的 {{lang}} 放在一個程式碼區塊中作答。\n\n```{{fence}}\n{{text}}\n```",
+    "promptOptimize": "最佳化這段 {{lang}}。請將最佳化後的 {{lang}} 放在一個程式碼區塊中作答。\n\n```{{fence}}\n{{text}}\n```",
+    "promptTyped": "{{request}}\n\n關於這段 {{lang}}；任何修改後的 {{lang}} 請放在一個程式碼區塊中：\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorExplain": "解釋執行下面的 {{lang}} 時出現的這個錯誤。\n\n錯誤: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "執行下面的 {{lang}} 時因這個錯誤而失敗。請修正它，並將修正後的 {{lang}} 放在一個程式碼區塊中作答。\n\n錯誤: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\n關於執行下面的 {{lang}} 時出現的這個錯誤；任何修改後的 {{lang}} 請放在一個程式碼區塊中。\n\n錯誤: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptDescribeColumn": "描述此 SQL 陳述式結果中的欄 \"{{column}}\" ({{type}})：\n\n```sql\n{{statement}}\n```",
+    "prefillFilter": "將結果按 \"{{column}}\" 篩選為 ",
+    "promptColumnTyped": "{{request}}\n\n關於此 SQL 陳述式結果中的欄 \"{{column}}\" ({{type}})：\n\n```sql\n{{statement}}\n```"
+  }
+}

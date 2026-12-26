@@ -38,6 +38,8 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
     "the select tick of each proposal and its use-the-definition tick, each acted on by its own Approve",
   "components/admin/ontologyImport/ImportReviewPanel.tsx":
     "the undecided-only filter tick above an import's items; its edit and align forms are held to the shared layout",
+  "components/InlinePolly.tsx":
+    "the request box of an inline Polly ask, anchored where the reader works: what is asked, not a form saved",
   "pages/agents/AgentBlocks.tsx":
     "an agent's question box and domain picker, on its page: what is asked, not a form saved",
   "pages/agents/TypedValueInput.tsx":

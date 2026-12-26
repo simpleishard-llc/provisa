@@ -1,0 +1,33 @@
+{
+  "inlinePolly": {
+    "ask": "Vraag het Polly",
+    "askTip": "Vraag Polly hiernaar ({{keys}})",
+    "boxLabel": "Polly",
+    "close": "Sluiten",
+    "requestPlaceholder": "Vraag Polly hiernaar…",
+    "queued": "Wacht tot Polly haar huidige antwoord heeft afgerond.",
+    "removed": "Deze vraag is uit de wachtrij van Polly verwijderd.",
+    "stopTip": "Het antwoord van Polly stoppen",
+    "replace": "Selectie vervangen",
+    "insertBelow": "Hieronder invoegen",
+    "discard": "Verwerpen",
+    "continue": "Verder in Polly",
+    "notWritten": "Niet geschreven: {{why}}",
+    "explain": "Uitleggen",
+    "fix": "Herstellen",
+    "optimize": "Optimaliseren",
+    "filter": "Filteren",
+    "describeColumn": "Deze kolom beschrijven",
+    "editorChanged": "de editor bevat niet meer de tekst waarover Polly werd gevraagd.",
+    "promptExplain": "Leg deze {{lang}} uit:\n\n```{{fence}}\n{{text}}\n```",
+    "promptFix": "Herstel deze {{lang}}. Antwoord met de herstelde {{lang}} in één codeblok.\n\n```{{fence}}\n{{text}}\n```",
+    "promptOptimize": "Optimaliseer deze {{lang}}. Antwoord met de geoptimaliseerde {{lang}} in één codeblok.\n\n```{{fence}}\n{{text}}\n```",
+    "promptTyped": "{{request}}\n\nOver deze {{lang}}; gewijzigde {{lang}} komt in één codeblok:\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorExplain": "Leg deze fout uit bij het uitvoeren van de {{lang}} hieronder.\n\nFout: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "Het uitvoeren van de {{lang}} hieronder is mislukt met deze fout. Herstel het en antwoord met de herstelde {{lang}} in één codeblok.\n\nFout: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nOver deze fout bij het uitvoeren van de {{lang}} hieronder; gewijzigde {{lang}} komt in één codeblok.\n\nFout: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptDescribeColumn": "Beschrijf de kolom \"{{column}}\" ({{type}}) van het resultaat van deze SQL-instructie:\n\n```sql\n{{statement}}\n```",
+    "prefillFilter": "Filter het resultaat op \"{{column}}\" tot ",
+    "promptColumnTyped": "{{request}}\n\nOver de kolom \"{{column}}\" ({{type}}) van het resultaat van deze SQL-instructie:\n\n```sql\n{{statement}}\n```"
+  }
+}

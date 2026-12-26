@@ -23,14 +23,14 @@ export function PollyProvider({ children }: { children: ReactNode }) {
   // the button instead of an open panel that only reveals the problem after the user has already
   // typed and sent a message.
   const [checkingConfig, setCheckingConfig] = useState(false);
-  // REQ-2436: the inline entries are shown only on a configured model, read by Polly's panel.
+  // REQ-2436: the inline entries are shown only on a configured model, read for who holds the chat
+  // right (InlinePollyStatus, beside her panel).
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [unconfiguredReason, setUnconfiguredReason] = useState<string | null>(null);
   const openPolly = useCallback(async () => {
     setCheckingConfig(true);
     try {
       const status = await fetchMcpChatStatus();
-      setConfigured(status.configured);
       if (status.configured) {
         setOpen(true);
       } else {

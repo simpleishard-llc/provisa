@@ -1,0 +1,33 @@
+{
+  "inlinePolly": {
+    "ask": "询问 Polly",
+    "askTip": "就此询问 Polly ({{keys}})",
+    "boxLabel": "Polly",
+    "close": "关闭",
+    "requestPlaceholder": "就此询问 Polly…",
+    "queued": "正在等待 Polly 完成当前回答。",
+    "removed": "此问题已从 Polly 的队列中移除。",
+    "stopTip": "停止 Polly 的回答",
+    "replace": "替换所选内容",
+    "insertBelow": "在下方插入",
+    "discard": "放弃",
+    "continue": "在 Polly 中继续",
+    "notWritten": "未写入：{{why}}",
+    "explain": "解释",
+    "fix": "修复",
+    "optimize": "优化",
+    "filter": "筛选",
+    "describeColumn": "描述此列",
+    "editorChanged": "编辑器中已不再包含向 Polly 提问时的文本。",
+    "promptExplain": "解释这段 {{lang}}：\n\n```{{fence}}\n{{text}}\n```",
+    "promptFix": "修复这段 {{lang}}。请将修复后的 {{lang}} 放在一个代码块中作答。\n\n```{{fence}}\n{{text}}\n```",
+    "promptOptimize": "优化这段 {{lang}}。请将优化后的 {{lang}} 放在一个代码块中作答。\n\n```{{fence}}\n{{text}}\n```",
+    "promptTyped": "{{request}}\n\n关于这段 {{lang}}；任何修改后的 {{lang}} 请放在一个代码块中：\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorExplain": "解释运行下面的 {{lang}} 时出现的这个错误。\n\n错误: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "运行下面的 {{lang}} 时因这个错误而失败。请修复它，并将修复后的 {{lang}} 放在一个代码块中作答。\n\n错误: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\n关于运行下面的 {{lang}} 时出现的这个错误；任何修改后的 {{lang}} 请放在一个代码块中。\n\n错误: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptDescribeColumn": "描述此 SQL 语句结果中的列 \"{{column}}\" ({{type}})：\n\n```sql\n{{statement}}\n```",
+    "prefillFilter": "将结果按 \"{{column}}\" 筛选为 ",
+    "promptColumnTyped": "{{request}}\n\n关于此 SQL 语句结果中的列 \"{{column}}\" ({{type}})：\n\n```sql\n{{statement}}\n```"
+  }
+}

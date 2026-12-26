@@ -1,0 +1,33 @@
+{
+  "inlinePolly": {
+    "ask": "Polly fragen",
+    "askTip": "Polly dazu fragen ({{keys}})",
+    "boxLabel": "Polly",
+    "close": "Schließen",
+    "requestPlaceholder": "Polly dazu fragen…",
+    "queued": "Wartet, bis Polly ihre aktuelle Antwort beendet hat.",
+    "removed": "Diese Frage wurde aus Pollys Warteschlange entfernt.",
+    "stopTip": "Pollys Antwort stoppen",
+    "replace": "Auswahl ersetzen",
+    "insertBelow": "Darunter einfügen",
+    "discard": "Verwerfen",
+    "continue": "In Polly fortsetzen",
+    "notWritten": "Nicht geschrieben: {{why}}",
+    "explain": "Erklären",
+    "fix": "Korrigieren",
+    "optimize": "Optimieren",
+    "filter": "Filtern",
+    "describeColumn": "Diese Spalte beschreiben",
+    "editorChanged": "Der Editor enthält nicht mehr den Text, zu dem Polly gefragt wurde.",
+    "promptExplain": "Erkläre dieses {{lang}}:\n\n```{{fence}}\n{{text}}\n```",
+    "promptFix": "Korrigiere dieses {{lang}}. Antworte mit dem korrigierten {{lang}} in einem einzigen Codeblock.\n\n```{{fence}}\n{{text}}\n```",
+    "promptOptimize": "Optimiere dieses {{lang}}. Antworte mit dem optimierten {{lang}} in einem einzigen Codeblock.\n\n```{{fence}}\n{{text}}\n```",
+    "promptTyped": "{{request}}\n\nZu diesem {{lang}}; geändertes {{lang}} kommt in einen einzigen Codeblock:\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorExplain": "Erkläre diesen Fehler beim Ausführen des folgenden {{lang}}.\n\nFehler: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorFix": "Das Ausführen des folgenden {{lang}} ist mit diesem Fehler fehlgeschlagen. Korrigiere es und antworte mit dem korrigierten {{lang}} in einem einzigen Codeblock.\n\nFehler: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptErrorTyped": "{{request}}\n\nZu diesem Fehler beim Ausführen des folgenden {{lang}}; geändertes {{lang}} kommt in einen einzigen Codeblock.\n\nFehler: {{error}}\n\n```{{fence}}\n{{text}}\n```",
+    "promptDescribeColumn": "Beschreibe die Spalte \"{{column}}\" ({{type}}) im Ergebnis dieser SQL-Anweisung:\n\n```sql\n{{statement}}\n```",
+    "prefillFilter": "Ergebnis nach \"{{column}}\" filtern auf ",
+    "promptColumnTyped": "{{request}}\n\nZur Spalte \"{{column}}\" ({{type}}) im Ergebnis dieser SQL-Anweisung:\n\n```sql\n{{statement}}\n```"
+  }
+}

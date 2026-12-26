@@ -50,6 +50,7 @@ import { PlatformAdminWelcomeModal } from "./components/PlatformAdminWelcomeModa
 import { MaintenanceBanner } from "./components/MaintenanceBanner"; // REQ-1466
 import { LicenseBadge } from "./components/LicenseBadge";
 import { ChatPanel } from "./components/ChatPanel";
+import { InlinePollyStatus } from "./components/InlinePolly";
 import { TraceDetailsHost } from "./components/telemetry/TraceDetailsHost";
 import { fetchSetupStatus } from "./api/setup";
 import { PollyProvider } from "./context/PollyContext";
@@ -1005,6 +1006,8 @@ function App() {
                                 {/* REQ-2469: Polly's panel, for who holds the chat right. */}
                                 <CapabilityGate capability="chat">
                                   <ChatPanel />
+                                  {/* REQ-2436: inline Polly, offered on a configured model. */}
+                                  <InlinePollyStatus />
                                 </CapabilityGate>
                               </div>
                               <TraceDetailsHost />

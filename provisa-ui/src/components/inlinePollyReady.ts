@@ -11,14 +11,11 @@
 // REQ-2436: whether inline Polly is offered, and the statement an answer offers to write.
 
 import { usePolly } from "../context/pollyState";
-import { useCapability } from "../hooks/useCapability";
 
-/** Whether inline Polly is offered: the person holds the chat right and her model is configured
- *  (REQ-1804). */
+/** Whether inline Polly is offered: her model is configured (REQ-1804), as read for who holds the
+ *  chat right (InlinePollyStatus). */
 export function useInlinePollyReady(): boolean {
-  const { configured } = usePolly();
-  const chat = useCapability("chat");
-  return chat && configured === true;
+  return usePolly().configured === true;
 }
 
 /** The last fenced code block of `text`, or null when it has none. */

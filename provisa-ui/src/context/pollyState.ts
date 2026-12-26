@@ -30,8 +30,8 @@ export interface PollyState {
   /** The exchange last handed to showExchange, numbered so a second showing of it is its own. */
   shownExchange: { id: number; exchange: PollyExchange } | null;
   /**
-   * REQ-2436: whether Polly's model is configured (REQ-1804), as last read; null until read. An
-   * inline Polly entry is shown only when true.
+   * REQ-2436: whether Polly's model is configured (REQ-1804), read only for who holds the chat
+   * right (InlinePollyStatus); null until read. An inline Polly entry is shown only when true.
    */
   configured: boolean | null;
   setConfigured: (configured: boolean) => void;
