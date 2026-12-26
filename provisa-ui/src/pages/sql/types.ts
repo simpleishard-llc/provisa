@@ -27,20 +27,6 @@ export interface HistoryEntry {
   error: string;
 }
 
-// Canvas types
-export interface CanvasTable {
-  tableName: string;
-  x: number;
-  y: number;
-}
-export interface CanvasJoin {
-  id: string;
-  fromTable: string;
-  fromCol: string;
-  toTable: string;
-  toCol: string;
-  cardinality: "many-to-one" | "one-to-many";
-}
 // REQ-1322: a metric dropped on the canvas.
 export interface CanvasMetric {
   name: string;
@@ -50,7 +36,11 @@ export interface CanvasMetric {
 export interface JoinCanvasProps {
   tables: ListedTable[];
   metrics: Metric[];
-  onGenerateSql: (sql: string) => void;
+  /** REQ-2429: the statement the Canvas shows; each Canvas edit writes it back. */
+  sql: string;
+  onSqlChange: (sql: string) => void;
+  /** Whether the Canvas is on screen: it reads the statement only then. */
+  active: boolean;
 }
 export const HISTORY_KEY = "sql_modeling_history";
 export const HISTORY_MAX = 50;

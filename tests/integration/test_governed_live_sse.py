@@ -171,7 +171,13 @@ async def _first_rows(org: str, role: str) -> list[dict]:
     from provisa.api.app import state
     from provisa.api.data.subscribe import subscribe
 
-    request = cast("Any", SimpleNamespace(state=SimpleNamespace(role=role)))
+    from provisa.auth.models import AuthIdentity
+
+    identity = AuthIdentity(user_id="tester", email=None, display_name="tester", roles=[role])
+    request = cast(
+        "Any",
+        SimpleNamespace(state=SimpleNamespace(role=role, identity=identity, active_org_id=org)),
+    )
     token = set_current_org(org)
     try:
         response = await subscribe("marks", request, None, _QUERY_ID)
