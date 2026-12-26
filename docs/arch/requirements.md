@@ -29819,3 +29819,13 @@ Maintainer 2026-12-26: queue a Rust JDBC code source using JNI. (Lead, the detai
 **Code:** —
 
 **Tests:** —
+
+### REQ-2494 · Source Connectors {#REQ-2494}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26: a trace collector would be a good companion to the log connector; use the same collector-to-Iceberg code we have for our internal traces. (Lead, the detail:) (1) A source of type traces gives an OTLP endpoint (gRPC and HTTP) that the customer's services send spans to; the source's form shows the endpoint and its token. (2) The spans are written by the same lane Provisa's own traces use ([REQ-1425](#REQ-1425): the OpenTelemetry collector, otlp2parquet, the Iceberg tables; observability/otel-collector-config.yaml, otlp2parquet.toml), into the source's own Iceberg tables, one set per source, never Provisa's internal trace tables. (3) It is PUSH ([REQ-2492](#REQ-2492)): written by the collector as spans arrive, read in place, never replicated; its batch settings (rows, bytes, age) are its push options. (4) Its tables are the spans with their attributes, events and links, keyed by trace and span id, joinable with a log files source's rows by trace id where the log lines carry one. (5) Governance is as for any source: rights, row rules and masks apply to its tables; the token admits only writing spans into this source.
+
+**Code:** —
+
+**Tests:** —
