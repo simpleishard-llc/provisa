@@ -5398,11 +5398,34 @@ class _WriteReads:  # REQ-039
             return None
         if col.find_ancestor(exp.Returning) is not returning:
             return None
-        if self.near(col, list(col.parts)) is not None:
+        if not self.postgres:
+            if self.near(col, list(col.parts)) is not None:
+                return None
+        elif self._near_by_folding(col, name):
             return None
         if any(_named_by(item) == name for item in [self.target, *self.source]):
             return None
         return name
+
+    def _near_by_folding(self, col: exp.Column, name: str) -> bool:
+        """Whether a query round ``col`` shows it a relation that goes by ``name`` as PostgreSQL
+        folds names (:func:`_named_by`), the nearest. Refused by name (V006) where one nearer, or
+        any where none does, goes by it in another letter case: an engine that compares names
+        without letter case reads ``col`` as that relation's (name_binding's ``_read_apart``)."""
+        alike = False
+        for shown in self._around(col):
+            if any(_named_by(item) == name for item in shown):
+                if alike:
+                    break
+                return True
+            alike = alike or any(folded(item.alias_or_name) == name for item in shown)
+        if not alike:
+            return False
+        raise PermissionError(
+            f"[V006] {col.sql('postgres')!r} is read as another relation by an engine that "
+            "compares names without letter case: give the two relations names that differ by "
+            "more than that"
+        )
 
     def target_registers(self, name: str) -> bool:
         """Whether the target registers a column by ``name``, served or not, in any letter case."""

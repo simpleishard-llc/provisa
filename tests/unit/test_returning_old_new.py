@@ -429,7 +429,8 @@ def test_a_relation_of_old_or_new_in_another_case_round_returning_is_refused_in_
 ):
     """On PostgreSQL ``old.c`` under a relation quoted ``"OLD"`` is the target's row before the
     write, which an engine comparing names without letter case reads as that relation's: refused
-    by name (V006), nothing written. DuckDB, which has no such row, reads that relation's."""
+    by name (V006), nothing written. DuckDB, which has no such row, reads that relation's: the
+    governed write leaves the query in its RETURNING, which DuckDB itself refuses."""
     sql = (
         f"{_STEPPED[write]} RETURNING (SELECT {row}.{column} FROM "
         f"(SELECT 'q' AS {column}) AS {alias})"
@@ -439,5 +440,19 @@ def test_a_relation_of_old_or_new_in_another_case_round_returning_is_refused_in_
         with pytest.raises(PermissionError, match=r"V006\].*another relation"):
             _split_by_key(engine, apply_governance(sql, gov))
         return
-    answered = _split_by_key(engine, apply_governance(sql, gov))
-    assert answered and set(answered) == {("q",)}, answered
+    import duckdb
+
+    with pytest.raises(duckdb.BinderException, match="SUBQUERY is not supported in returning"):
+        _split_by_key(engine, apply_governance(sql, gov))
+
+
+@pytest.mark.parametrize("alias", ["old", '"old"', "OLD"])
+@pytest.mark.parametrize("write", list(_STEPPED))
+def test_a_relation_round_returning_named_old_as_postgresql_folds_it_is_that_relation(write, alias):
+    """A relation PostgreSQL reads by ``old`` answers ``old.ssn`` itself: not the target's row,
+    whose ``ssn`` the role is not served."""
+    governed = apply_governance(
+        f"{_STEPPED[write]} RETURNING (SELECT old.ssn FROM (SELECT 'q' AS ssn) AS {alias})",
+        _gov(dialect="postgres"),
+    )
+    assert "'q' AS ssn" in governed, governed
