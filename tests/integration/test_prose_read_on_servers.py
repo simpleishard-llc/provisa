@@ -253,7 +253,9 @@ async def _assert_bounded(db: _Database) -> None:
         await pools.close_all()
     _assert_sample({name.lower(): values for name, values in got.items()})
     assert counted_all is not None and not counted_all.bounded
-    characters = sum(len(row[1]) for row in _ROWS)
+    # SQL Server's LEN leaves out trailing blanks, which embed as nothing.
+    trimmed = db.kind == "sqlserver"
+    characters = sum(len(row[1].rstrip(" ") if trimmed else row[1]) for row in _ROWS)
     assert (counted_all.rows, counted_all.texts, counted_all.characters) == (
         _SEEDED,
         {notes: _SEEDED},

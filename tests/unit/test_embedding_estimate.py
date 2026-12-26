@@ -355,7 +355,9 @@ async def test_a_table_with_no_estimate_recorded_has_none(unrecorded):
     ],
 )
 def test_the_count_is_bounded_in_each_dialect(dialect, bounded):
-    read = text_sample.counting(["notes"])(exp.table_("tickets", db="sales", quoted=True))
+    read = text_sample.counting(["notes"], text_sample.COUNT_BOUND)(
+        exp.table_("tickets", db="sales", quoted=True)
+    )
     sql = read.sql(dialect)
     assert bounded in sql
     assert ("LEN(" if dialect == "tsql" else "LENGTH(") in sql.upper()

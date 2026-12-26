@@ -243,29 +243,26 @@ async def read_sample(
 
 @dataclass(frozen=True)
 class Counted:  # REQ-2282
-    """What one bounded count of a table found: the ``rows`` read, at most :data:`COUNT_BOUND`
-    and one more; and, of each column counted, the ``texts`` that hold a character (those a
-    refresh embeds, ``vector.text_rows``) and their ``characters`` all told."""
+    """What one bounded count of a table found: the ``rows`` read, at most the bound and one
+    more; of each column counted, the ``texts`` that hold a character (those a refresh embeds,
+    ``vector.text_rows``) and their ``characters`` all told; and whether the table holds more
+    rows than were counted (``bounded``)."""
 
     rows: int
     texts: dict[str, int]
     characters: dict[str, int]
-
-    @property
-    def bounded(self) -> bool:
-        """Whether the table holds more rows than were counted."""
-        return self.rows > COUNT_BOUND
+    bounded: bool
 
 
-def counting(columns: Sequence[str]) -> Callable[[exp.Table], exp.Select]:
-    """The one count, of the relation it is given: over its first :data:`COUNT_BOUND` rows and one
-    more, the rows, and each column's texts that hold a character and their characters."""
+def counting(columns: Sequence[str], bound: int) -> Callable[[exp.Table], exp.Select]:
+    """The one count, of the relation it is given: over its first ``bound`` rows and one more, the
+    rows, and each column's texts that hold a character and their characters."""
 
     def _read(relation: exp.Table) -> exp.Select:
         first = (
             exp.select(*(exp.column(c, quoted=True) for c in columns))
             .from_(relation)
-            .limit(COUNT_BOUND + 1)
+            .limit(bound + 1)
         )
         items: list[exp.Expr] = [exp.alias_(exp.Count(this=exp.Star()), "n")]
         for i, name in enumerate(columns):
@@ -290,12 +287,13 @@ async def count_texts(
     """The texts of ``columns`` of one table of ``source``, counted over its first rows; None when
     no reader counts it (a source read only off its own reader's cursor)."""
     source = pinned_source(source)
+    bound = COUNT_BOUND
     rows = await _read_rows(
         state,
         source,
         schema_name,
         table_name,
-        counting(columns),
+        counting(columns, bound),
         state.source_pools.now("registration counts texts"),
         "registration counts texts",
     )
@@ -306,6 +304,7 @@ async def count_texts(
         rows=int(n),
         texts={c: int(sums[2 * i] or 0) for i, c in enumerate(columns)},
         characters={c: int(sums[2 * i + 1] or 0) for i, c in enumerate(columns)},
+        bounded=int(n) > bound,
     )
 
 
