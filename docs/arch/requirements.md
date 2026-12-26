@@ -29687,3 +29687,23 @@ Maintainer 2026-12-25: the MCP server tracks, displays and creates artifacts of 
 **Code:** —
 
 **Tests:** —
+
+### REQ-2481 · MCP & AI Integration {#REQ-2481}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-25, from a comparison with AskAmerica's MCP server. (Lead, the detail:) A JOIN THAT REPEATS ROWS UNDER AN AGGREGATE IS WARNED OF. SUM, COUNT or AVG over a join that repeats a table's rows gives a wrong number and no error, though every join follows an approved relationship: two one-to-many children of one parent joined in one statement inflate both totals. (1) It is found from the parsed statement, the declared keys and the relationships' cardinality, before the statement runs. (2) The statement is answered as before and carries a warning ([REQ-1350](#REQ-1350)) that every surface tells in its own warning channel. explain_sql gives the same warnings without running the statement; there is no new tool ([REQ-2246](#REQ-2246)). (3) The warning names the table whose rows repeat, the aggregate affected, and the join or the missing key column that causes it, and nothing the role may not see. (4) There is none where the total is right: COUNT(DISTINCT), MIN, MAX, an aggregate of the many side's own columns, or a side reduced to one row for each key first. (5) Where keys or cardinality are not declared it claims nothing, and the docs say that no warning is not proof of a correct total.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2482 · MCP & AI Integration {#REQ-2482}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-25, from the same comparison (relates to [REQ-2481](#REQ-2481)). (Lead, the detail:) DESCRIBE_TABLE SAYS WHICH PERIODS A TABLE HOLDS. (1) For a table with a date or time column it gives the first and last period, the missing periods between them, and when this was measured. (2) The column is the one mapped to valid_time where there is one ([REQ-2109](#REQ-2109)), else the table's only date or time column; where there are several and none is mapped it says so and gives no range. (3) IT COVERS ONLY WHAT THE CALLER MAY READ: nothing for a column that is masked, faked or hidden for the role, and for a role with a row rule on the table only a range measured over that role's rows, never the whole table's. (4) describe_table starts no scan: it gives the last measurement, taken when the table is profiled, landed or refreshed, or says that none was made. It needs no data quality right.
+
+**Code:** —
+
+**Tests:** —
