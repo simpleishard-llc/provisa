@@ -16,8 +16,8 @@ environment and may CHANGE another -- a merge, a deploy, an approval name theirs
 the request row -- so the rights the request carries, those of the environment serving it, are not
 the answer for the one it changes. :func:`rights_in` is.
 
-Rights still follow the roles a request acts as (REQ-2060): what is held in another environment is
-those of them the person is assigned there, as that environment defines them. Owning the
+Rights still follow the roles a request acts as (REQ-2060), chosen among those assigned in the
+environment changed as the sign-in chooses among those it reads (:func:`_acting`). Owning the
 environment confers what it does inside it (REQ-1528), and owning the serving one confers nothing
 elsewhere.
 
@@ -26,7 +26,7 @@ store, not from its runtime: changing an environment builds no runtime for it, a
 does not build can still be deployed to.
 """
 
-# Requirements: REQ-1528, REQ-1530, REQ-1539, REQ-2060
+# Requirements: REQ-1263, REQ-1528, REQ-1530, REQ-1539, REQ-2060, REQ-2155
 
 from __future__ import annotations
 
@@ -104,7 +104,6 @@ async def rights_in(request: "Request", org_id: str, env: str) -> EnvRights:
         settle,
     )
     from provisa.core.environments import org_schema
-    from provisa.security.rights import acting_claims, role_ids_from_claims
 
     store = _EnvironmentStore(await _org_model_db(org_id), org_schema(org_id, env))
     async with store.acquire() as conn:
@@ -126,13 +125,33 @@ async def rights_in(request: "Request", org_id: str, env: str) -> EnvRights:
         tenant_roles=roles,
         roles_now=lambda: roles,
     )
-    acting = role_ids_from_claims(acting_claims(identity))
+    acting = _acting(request, identity, [a.role_id for a in assigned], roles)
     there = copy.copy(identity)
     there.roles = _assignments_to_claims(assigned)
     there.acting_roles = _assignments_to_claims([a for a in assigned if a.role_id in acting])
     # REQ-1528: what owning this environment confers, in place of what owning the serving one did.
     await bind_owner_capabilities(state.admin_db, org_id, env, there)
     return EnvRights(there, roles)
+
+
+def _acting(
+    request: "Request", identity: Any, assigned: list[str], roles: dict[str, dict]
+) -> set[str]:
+    """The roles, of those ``assigned`` in an environment, that the request acts as there, by the
+    sign-in's own rule: the ones it names (``X-Provisa-Role``); naming none, a personal access
+    token acts as its first live scope (REQ-1263), and a person as every role held (REQ-2155) but
+    a control-plane one, which acts only when named (REQ-1327)."""
+    from provisa._encoders.token import role_names
+    from provisa.auth.held_assignments import live_scopes
+    from provisa.security.rights import is_control_plane_role
+
+    named = role_names(request.headers.get("x-provisa-role") or "")
+    if named:
+        return set(named)
+    scopes = live_scopes(identity, assigned)
+    if scopes is not None:
+        return set(scopes[:1])
+    return {r for r in assigned if not is_control_plane_role(r, roles)}
 
 
 async def _definitions(conn: "Connection") -> dict[str, dict]:

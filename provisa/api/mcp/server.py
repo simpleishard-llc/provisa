@@ -431,6 +431,8 @@ def _capability_request(resolved_role: str) -> Any:  # REQ-1857
     docstring for why a real Request isn't available here."""
     from types import SimpleNamespace
 
+    from provisa.security.rights import members_of
+
     identity = _request_identity.get()
     org_id = _request_org_id.get()
     if identity is None:
@@ -455,10 +457,11 @@ def _capability_request(resolved_role: str) -> Any:  # REQ-1857
         )
     # The acting role too, as the HTTP middleware sets it: the catalog a tool reads and edits
     # is that role's (REQ-2152, catalog_scope).
-    # No headers: a tool call carries no Idempotency-Key, so a decision applies as it always
-    # did (REQ-2216).
+    # The one header names the role, as a page's does: a change to another environment than the
+    # one serving the call asks what that role holds there (admin/env_rights). A tool call carries
+    # no Idempotency-Key, so a decision applies as it always did (REQ-2216).
     return SimpleNamespace(
-        headers={},
+        headers={"x-provisa-role": ",".join(members_of(resolved_role))},
         state=SimpleNamespace(identity=identity, active_org_id=org_id, role=resolved_role),
     )
 

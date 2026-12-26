@@ -37,14 +37,19 @@ from provisa.api.admin import (  # noqa: F401 -- each binds the app's state as i
     synthetic_router,
     table_profile_router,
 )
+from provisa.api.admin.capabilities import _resolved_capabilities
+from provisa.api.admin.env_rights import rights_in
 from provisa.api.app import AppState
+from provisa.api.mcp import server
 from provisa.api.org_runtime import OrgRuntime, runtime_key
+from provisa.auth.models import AuthIdentity
 from provisa.auth.pat import PersonalAccessTokenStore
 from provisa.auth.wiring import bind_auth_config
 from provisa.core import env_approvals, org_files
 from provisa.core.database import Database
 from provisa.core.db import apply_tenancy_role_grants, init_schema
 from provisa.core.environments import org_schema
+from provisa.core.request_context import serving
 from provisa.core.schema_admin import environments, local_users, orgs, user_org_memberships
 from provisa.core.schema_org import roles as roles_table
 from provisa.core.schema_org import user_role_assignments
@@ -54,7 +59,7 @@ from tests.unit.test_agents_definition import _load_model
 
 ORG = "birch"
 ENVS = ("prod", "dev", "qa")
-PEOPLE = ("ada", "boss", "kit", "newcomer")
+PEOPLE = ("ada", "boss", "kit", "lee")
 _PASSWORD = "a-test-password"
 
 _SWITCHES = ["usage", "environment_switch"]
@@ -98,10 +103,13 @@ class _Deployment:
         *,
         served: str | None = None,
         token: str | None = None,
+        role: str | None = None,
         json: dict | None = None,
     ) -> tuple[int, Any]:
         """``who``'s answer to a request served by ``served``, with a password or a ``token``."""
         headers = {} if served is None else {"x-provisa-env": served}
+        if role is not None:
+            headers["X-Provisa-Role"] = role
         if token is not None:
             headers["Authorization"] = f"Bearer {token}"
         async with httpx.AsyncClient(
@@ -204,8 +212,13 @@ async def deployment(control_plane, monkeypatch, tmp_path):
             await conn.execute_core(insert(user_org_memberships).values(user_id=who, org_id=ORG))
     # Who is assigned what, where.
     assigned = {
-        "prod": {"ada": ["keeper"], "boss": ["org_admin"], "kit": ["approver"]},
-        "dev": {"ada": ["keeper", "org_admin"], "boss": ["analyst"], "kit": ["approver"]},
+        "prod": {"ada": ["keeper"], "boss": ["org_admin"], "kit": ["approver"], "lee": ["analyst"]},
+        "dev": {
+            "ada": ["keeper", "org_admin"],
+            "boss": ["analyst"],
+            "kit": ["approver"],
+            "lee": ["analyst", "org_admin"],
+        },
         "qa": {"ada": ["keeper"], "boss": ["org_admin"], "kit": ["approver"]},
     }
     for env, store in stores.items():
@@ -336,6 +349,52 @@ async def test_the_right_held_there_is_enough_wherever_the_request_is_served(dep
     status, answer = await deployment.ask("boss", "PATCH", "/dev", json={"protected": False})
     assert (status, _code(answer)) == REFUSED, answer.text
     assert await deployment.protected("dev") is True
+
+
+@pytest.mark.parametrize("served", [None, "dev"])
+async def test_a_role_assigned_in_the_environment_changed_alone_is_enough_there(deployment, served):
+    """Lee is an analyst in prod and administers dev: the request acts as what Lee holds in the
+    environment changed, or as the role it names."""
+    body = {"protected": True}
+    status, answer = await deployment.ask("lee", "PATCH", "/dev", served=served, json=body)
+    assert status == 200, answer.text
+    for path, role in (("/dev", "analyst"), ("/prod", None)):
+        status, answer = await deployment.ask(
+            "lee", "PATCH", path, served=served, role=role, json=body
+        )
+        assert (status, _code(answer)) == REFUSED, answer.text
+
+
+async def test_a_token_acts_as_its_first_scope_held_in_the_environment_changed(deployment):
+    body = {"protected": True}
+    token = await deployment.token("lee", "dev", "analyst", "org_admin")
+    status, answer = await deployment.ask("lee", "PATCH", "/dev", token=token, json=body)
+    assert (status, _code(answer)) == REFUSED, answer.text
+    status, answer = await deployment.ask(
+        "lee", "PATCH", "/dev", token=token, role="org_admin", json=body
+    )
+    assert status == 200, answer.text
+
+
+@pytest.mark.parametrize(
+    ("role", "manages"), [("analyst", False), ("org_admin", True), ("meta:analyst+org_admin", True)]
+)
+async def test_a_tool_call_acts_there_as_the_role_it_acts_as(deployment, role, manages):
+    """An MCP call has no HTTP request: the one it hands an admin route names its role."""
+    identity = AuthIdentity(
+        user_id="lee", email=None, display_name=None, roles=["analyst"], raw_claims={}
+    )
+    named = server._request_identity.set(identity)
+    org = server._request_org_id.set(ORG)
+    try:
+        with serving(ORG, "prod"):
+            held = await rights_in(server._capability_request(role), ORG, "dev")
+            assert (
+                "environment_management" in _resolved_capabilities(held.identity, held)
+            ) is manages
+    finally:
+        server._request_org_id.reset(org)
+        server._request_identity.reset(named)
 
 
 async def test_owning_the_serving_environment_gives_nothing_in_another(deployment):

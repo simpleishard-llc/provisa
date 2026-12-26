@@ -111,6 +111,7 @@ async def caller_request(state: Any, role: str) -> Any:
     from provisa.api.env_routing import bind_owner_capabilities
     from provisa.auth.models import AuthIdentity
     from provisa.core.request_context import active_env, require_current_org
+    from provisa.security.rights import members_of
 
     user_id, role = _caller(state, role)
     org_id = require_current_org()
@@ -127,10 +128,11 @@ async def caller_request(state: Any, role: str) -> Any:
         credential_id=None if signed_in is None else signed_in.credential_id,
     )
     await bind_owner_capabilities(state.admin_db, org_id, active_env(), identity)
-    # No headers: a command call carries no Idempotency-Key, so a decision applies as it always
-    # did (REQ-2216).
+    # The one header names the role, as a page's does: a change to another environment than the
+    # one serving the call asks what that role holds there (admin/env_rights). A command call
+    # carries no Idempotency-Key, so a decision applies as it always did (REQ-2216).
     return SimpleNamespace(
-        headers={},
+        headers={"x-provisa-role": ",".join(members_of(role))},
         state=SimpleNamespace(identity=identity, active_org_id=org_id, role=role),
     )
 
