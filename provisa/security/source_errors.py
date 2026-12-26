@@ -27,7 +27,8 @@ statement names and is a ``::regclass`` of what a row holds. Every other error i
 condition's name, with what is known to be safe beside it (a type, a constraint, a table, a column).
 So is the operator's log. An error of a statement that reads no row is the database's as it said it:
 the value is the statement's own. So is PostgreSQL's refusal of its server's state, which a catalog
-function's form raises (REQ-2167, REQ-2171).
+function's form raises (REQ-2167, REQ-2171), and Provisa's own of a value a column's registered size
+does not hold, which names the column, its table and its type (REQ-826, REQ-1961).
 
 A statement can raise an error in words of its client's own (DuckDB's ``error``, Trino's ``fail``),
 and make a database quote any text: the words of a message are told only where every one of them is
@@ -53,6 +54,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from sqlglot import exp
 
 from provisa.core.json_refusal import NON_FINITE, NonFiniteNumber
+from provisa.core.numeric_type import SIZE_NOT_HELD
 from provisa.core.pg_error import (
     MARK,
     PostgresError,
@@ -874,9 +876,12 @@ def _of_a_form(raised: PostgresError | None) -> PostgresError | None:
 
 def _macro_said(raised: PostgresError) -> str:
     """What is said of the error a macro or a function of Provisa's ``raised`` over a row: its
-    message without the value, where that is a sentence Provisa raises, else its condition."""
+    message without the value, where that is a sentence Provisa raises, Provisa's refusal of a
+    value its registered size does not hold whole, else its condition."""
     message = str(raised)
     if raised_whole(raised.sqlstate, message):
+        return message
+    if raised.sqlstate == "22003" and SIZE_NOT_HELD.fullmatch(message):
         return message
     message = _unvalued(message)
     return message if raised_whole(raised.sqlstate, message) else _words_of(raised.sqlstate)
