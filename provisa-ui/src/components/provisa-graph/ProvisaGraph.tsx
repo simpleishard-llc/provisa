@@ -145,6 +145,9 @@ export interface ProvisaGraphProps {
   selected?: string | null;
   onNodeClick?: (id: string, data: (key: string) => unknown) => void;
   onEdgeClick?: (id: string, data: (key: string) => unknown) => void;
+  /** Whether a click on this node or line opens something: the pointer is shown over it, and over
+   * nothing else. Cytoscape's stylesheet takes no cursor, so the canvas's container carries it. */
+  opens?: (kind: "node" | "edge", id: string, data: (key: string) => unknown) => boolean;
   /** A fold node clicked: what it stands for is to be drawn. */
   onMore?: (id: string, data: (key: string) => unknown) => void;
   /** A node or a group double-clicked (a click toggles a group, so a double click opens it). */
@@ -289,6 +292,7 @@ function GraphCanvas({
   selected = null,
   onNodeClick,
   onEdgeClick,
+  opens,
   onMore,
   onDoubleClick,
   hover: hoverProp,
@@ -331,6 +335,7 @@ function GraphCanvas({
   const latest = useRef({
     onNodeClick,
     onEdgeClick,
+    opens,
     onMore,
     onDoubleClick,
     onHover,
@@ -349,6 +354,7 @@ function GraphCanvas({
     latest.current = {
       onNodeClick,
       onEdgeClick,
+      opens,
       onMore,
       onDoubleClick,
       onHover,
@@ -529,6 +535,17 @@ function GraphCanvas({
     cy.on("tap", "edge", (evt: EventObject) =>
       latest.current.onEdgeClick?.(evt.target.id(), (k) => evt.target.data(k)),
     );
+    // The pointer over what a click opens, and over nothing else.
+    cy.on("mouseover", "node, edge", (evt: EventObject) => {
+      const ele = evt.target as { id(): string; isEdge(): boolean; data(k: string): unknown };
+      const opensIt = latest.current.opens?.(ele.isEdge() ? "edge" : "node", ele.id(), (k) =>
+        ele.data(k),
+      );
+      canvas.container.style.cursor = opensIt ? "pointer" : "";
+    });
+    cy.on("mouseout", "node, edge", () => {
+      canvas.container.style.cursor = "";
+    });
     cy.on("dbltap", 'node[kind = "node"], node[kind = "group"]', (evt: EventObject) =>
       latest.current.onDoubleClick?.(evt.target.id(), (k) => evt.target.data(k)),
     );

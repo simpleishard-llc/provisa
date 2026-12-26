@@ -248,8 +248,8 @@ export function OntologySnippet({
   const within = useViewDomains();
   const [open, setOpen] = useState(false);
   // Each snippet remembers its own settings, apart from the whole ontology's; its options (hops,
-  // Include parameterized tables, Include views, 2D/3D) are its expanded graph's. Both are kept
-  // for the one term or product the graph is of (REQ-2174, amended 2026-12-21).
+  // Include parameterized tables, Include views, Related tables, 2D/3D) are its expanded graph's.
+  // Both are kept for the one term or product the graph is of (REQ-2174, amended 2026-12-21).
   const settingsKey = useMemo(
     () => ({ kind: "ontology-snippet", subject: preset.focus }),
     [preset.focus],
@@ -273,6 +273,7 @@ export function OntologySnippet({
           onExpand={() => setOpen(true)}
           settingsKey={settingsKey}
           optionsKey={expanded.settingsKey}
+          optionsLayers={expanded.layers}
           exportName={name}
           testId={testId}
         />
