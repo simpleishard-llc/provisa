@@ -36,6 +36,7 @@ from tests.unit.test_agent_standing_approval import ROWS, _act, desk  # noqa: F4
 from tests.unit.test_agents_chat_page import model  # noqa: F401
 from tests.unit.test_agents_entitlement_kind import org  # noqa: F401
 from tests.unit.test_entitlements_api import api  # noqa: F401
+from tests.unit.test_library_tags_stay_with_their_environment import DEV, ORG, envs  # noqa: F401
 from tests.unit.test_mcp_chat import _a_configured_vendor_key  # noqa: F401  (autouse)
 
 COVERS = "Close orders in sales.orders that shipped."
@@ -75,6 +76,8 @@ def _read_of(sql: str) -> str | None:
         ("INSERT INTO t (id) VALUES (1) ON CONFLICT (id) DO NOTHING", None),
         ("INSERT INTO t SELECT * FROM u", None),
         ("SELECT 1", None),
+        ("SELECT 1 UNION SELECT 2", None),
+        ("CALL sales.purge()", None),
     ],
 )
 def test_the_read_is_the_writes_own_table_and_where(sql, read):
@@ -102,6 +105,11 @@ def test_the_read_is_the_writes_own_table_and_where(sql, read):
         ("INSERT OR REPLACE INTO t (id) VALUES (1)", "replaces the rows"),
         ("TRUNCATE t, u", "more than one table"),
         ("TRUNCATE t CASCADE", "more than the table"),
+        ("EXPLAIN ANALYZE DELETE FROM t", "is not an INSERT"),
+        ("COPY t FROM '/x'", "is not an INSERT"),
+        ("VACUUM t", "is not an INSERT"),
+        ("DROP TABLE t", "is not an INSERT"),
+        ("CREATE TABLE t AS SELECT 1", "is not an INSERT"),
     ],
 )
 def test_a_write_whose_rows_cannot_be_told_is_refused(sql, why):
@@ -349,3 +357,67 @@ async def test_a_question_whose_rows_cannot_be_told_ends_failed_when_answered(de
     [ended] = [a for a in await desk.kept() if a["id"] == question["id"]]
     assert ended["outcome"] == "failed" and "is a MERGE" in ended["error"]
     assert desk.ran == []
+
+
+@pytest.mark.parametrize(("role", "table"), [(4, None), (None, 4)], ids=["role's cap", "table's"])
+def test_the_count_sees_past_the_row_cap_governance_adds(role, table):
+    """The counted read as governance writes it, run: the cap cuts the rows, never the count."""
+    import duckdb
+
+    from provisa.compiler.stage2 import GovernanceContext
+    from tests.sql_text import apply_governance
+
+    gov = GovernanceContext()
+    gov.table_map = {"t": 1}
+    gov.all_columns = {1: [("id", "integer")]}
+    gov.limit_ceiling = role
+    if table is not None:
+        gov.table_ceilings = {1: table}
+    read = _read_of("UPDATE t SET id = id WHERE id > 0 /* @provisa cache=true */")
+    assert read is not None and "provisa" not in read
+    governed = apply_governance(standing_approval.counted(read), gov)
+    con = duckdb.connect()
+    con.execute("CREATE TABLE t AS SELECT range::INTEGER AS id FROM range(1, 11)")
+    rows = con.execute(governed).fetchall()
+    assert len(rows) == 4 and {r[-1] for r in rows} == {10}
+
+
+async def test_a_read_answered_with_a_warning_does_not_let_the_write_run(desk, model, monkeypatch):  # noqa: F811
+    from provisa.core.statement_warnings import ServerWarning, tell
+
+    calls: list[str] = []
+
+    async def run_sql(_state, role, sql, **_):
+        calls.append(sql)
+        # As the pipeline tells a warning found while the rows were read.
+        tell(ServerWarning("source.last_page", "the source answered its last page"), [])
+        rows = [{**r, MATCHED: 1} for r in ROWS]
+        return {"columns": ["id"], "rows": rows, "total_rows": 1, "truncated": False}
+
+    monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
+    await desk.approve(COVERS)
+    model.script([_write("UPDATE sales.orders SET status = 'x' WHERE id = 7")], "I could not.")
+    await desk.say()
+    assert len(calls) == 1
+    [did] = await desk.kept()
+    assert did["outcome"] == "failed" and "last page" in did["error"]
+
+
+async def test_a_merge_carries_no_trigger_that_acts_for_another(envs):  # noqa: F811
+    """A merge writes the model a projection holds, and a projection holds no trigger: one that
+    acts for alice never reaches the target by a merge (should triggers ever be projected,
+    ``env_deploy.land`` must refuse them as ``refuse_acting_for_another`` does)."""
+    from sqlalchemy import insert
+
+    from provisa.core import env_merge
+    from provisa.core.models import ScheduledTrigger
+    from provisa.core.repositories import scheduled_trigger as repo
+    from provisa.core.schema_org import scheduled_triggers
+
+    prod, dev = envs
+    alices = ScheduledTrigger(id="alices", cron="0 6 * * *", agent="sales_desk", person="alice")
+    async with dev.acquire() as conn:
+        await conn.execute_core(insert(scheduled_triggers).values(**repo._values(alices)))
+    await env_merge.merge_model(prod, ORG, DEV, None, removals=False)
+    async with prod.acquire() as conn:
+        assert "alices" not in [t["id"] for t in await repo.list_all(conn)]

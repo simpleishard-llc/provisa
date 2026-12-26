@@ -149,8 +149,14 @@ def touched_read(statement: Any) -> str | None:
             where = exp.Where(this=statement.args["where"].copy())
         else:
             return None
-    else:
+    elif isinstance(statement, (exp.Query, exp.Values)) or (
+        isinstance(statement, exp.Command) and str(statement.this).upper() == "CALL"
+    ):
+        # A query, and a command called, touch rows only through the governed dispatch of a
+        # command, which keeps its own record.
         return None
+    else:
+        raise _refused(shown, "is not an INSERT, an UPDATE, a DELETE or a query")
     if not isinstance(target, exp.Table):
         raise _refused(shown, "does not name one table it changes")
     read = exp.Select(expressions=[exp.Star()]).from_(target.copy())
@@ -158,7 +164,9 @@ def touched_read(statement: Any) -> str | None:
         read.set("where", where.copy())
     if statement.args.get("with_") is not None:
         read.set("with_", statement.args["with_"].copy())
-    return read.sql(dialect="postgres", identify=True, normalize_functions=False)
+    # Written without the statement's comments: a comment can ask the pipeline for a cached
+    # answer or a route (compiler.directives), and this read is of the rows as they are.
+    return read.sql(dialect="postgres", identify=True, normalize_functions=False, comments=False)
 
 
 def _checked(state: Any, role: str, action: Action) -> Action:
@@ -199,7 +207,7 @@ def counted(reads: str) -> str:
     assert isinstance(read, exp.Select)  # touched_read builds one
     every = exp.Window(this=exp.Count(this=exp.Star()))
     read.select(exp.alias_(every, MATCHED, quoted=True), copy=False)
-    return read.sql(dialect="postgres", identify=True, normalize_functions=False)
+    return read.sql(dialect="postgres", identify=True, normalize_functions=False, comments=False)
 
 
 async def _earlier(state: Any, role: str, action: Action) -> dict | None:
@@ -207,10 +215,19 @@ async def _earlier(state: Any, role: str, action: Action) -> dict | None:
     see them: every one of them, or :class:`RowsNotKept` and nothing runs."""
     from provisa.api.json_response import dumps_plain
     from provisa.api.mcp import tools as mcp_tools
+    from provisa.core.statement_warnings import collecting_apart
 
     if action.reads is None:
         return None
-    read = await mcp_tools.run_sql(state, role, counted(action.reads))
+    with collecting_apart() as said:
+        read = await mcp_tools.run_sql(state, role, counted(action.reads))
+    if said:
+        # A read answered with a warning (cut by a limit, a source's last page) is not known to
+        # hold every row.
+        raise RowsNotKept(
+            f"the read of the rows the write touches says {said[0].message!r}, so they are not "
+            "known to be all of them: it does not run"
+        )
     rows = [dict(r) for r in read["rows"]]
     matched = {r.pop(MATCHED) for r in rows}
     touched = int(matched.pop()) if rows else 0
