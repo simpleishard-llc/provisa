@@ -68,6 +68,34 @@
   "sqlJoinCanvas": {
     "removeMetric": "Rimuovi metrica {{metricName}}",
     "dimensionsHeading": "Dimensioni",
-    "noDimensions": "Nessuna colonna dimensione correlata trovata"
+    "noDimensions": "Nessuna colonna dimensione correlata trovata",
+    "count": "Tabelle: {{tables}} · Join: {{joins}}",
+    "dropHint": "Trascina le tabelle dalla barra laterale su questa area",
+    "sqlError": "L'SQL contiene un errore alla riga {{line}}, colonna {{col}}: {{message}}. L'area mostra la query come è stata letta l'ultima volta.",
+    "sqlErrorNoPosition": "L'SQL contiene un errore: {{message}}. L'area mostra la query come è stata letta l'ultima volta.",
+    "readFailed": "L'area non ha potuto leggere l'SQL: {{reason}}",
+    "editRefused": "Non modificato: {{reason}}",
+    "readOnly": "L'area mostra questa query in sola lettura; modificala nell'SQL.",
+    "metricNeedsEmpty": "Una metrica avvia una propria query: svuota prima l'SQL.",
+    "notApproved": "Relazione non approvata",
+    "removeJoin": "Rimuovi questo join",
+    "changeJoinType": "Tipo di join: {{type}}. Modifica",
+    "joinKeeps": {
+      "inner": "Solo le righe corrispondenti",
+      "left": "Anche le righe senza corrispondenza in {{table}}",
+      "right": "Tutte le righe di {{table}}, con o senza corrispondenza",
+      "full": "Tutte le righe di entrambi i lati, con o senza corrispondenza"
+    },
+    "alsoInSql": "Anche nell'SQL (sola lettura)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Sottoquery o altra origine",
+      "select": "Espressione",
+      "on": "Condizione di join",
+      "using": "Join USING",
+      "union": "Ramo UNION",
+      "statement": "Istruzione",
+      "statements": "Altre istruzioni"
+    }
   }
 }

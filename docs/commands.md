@@ -862,6 +862,7 @@ Cypher tools and agent frameworks call APOC before they write Cypher. LangChain'
 | Functions | `apoc.text.join`, `capitalize`, `decapitalize`, `lpad`, `rpad`, `indexOf`; `apoc.coll.sum`, `max`, `min`, `contains`, `toSet`, `union`, `flatten`; `apoc.map.fromLists`; `apoc.date.currentTimestamp`; `apoc.convert.toString`, `toInteger`, `toFloat`, `toBoolean`, `toJson` | A `sql_expression` function, pushed down with the query |
 | Traversal | `apoc.path.expand`, `apoc.path.subgraphNodes` | Compiled to the variable-length pattern they walk, the same recursive SQL |
 | Paths | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | A `builtin` command, which reads the relationships one step at a time as the acting role |
+| Virtual nodes and relationships | `apoc.create.vNode`, `apoc.create.vNodes`, `apoc.create.vRelationship`, `apoc.create.virtual.fromNode`, `apoc.path.elements` | Part of the Cypher language, compiled into the statement's SQL |
 
 A `builtin` command runs code that ships with Provisa, named in its binding:
 
@@ -912,4 +913,23 @@ YIELD node
 RETURN DISTINCT node.name
 ```
 
-A namespaced function no function is bound to, such as `apoc.util.sleep`, is refused by name. The procedures that act outside the model, such as `apoc.create.*`, `apoc.periodic.iterate` and `apoc.load.*`, are listed on the Cypher Conformance page with their workarounds.
+A virtual node or relationship exists only in the answer of the statement that makes it. Use one to draw a path as a single edge:
+
+```cypher
+MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->(e:Employees)
+RETURN p, e, apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e) AS r
+```
+
+Nothing is written, in the model or in the graph session, so the statement needs no write right. The properties you give are the values your role reads, with masks applied. The ends may be nodes of the model, nodes of your graph session, or other virtual nodes. The Graph page draws a virtual element as it draws any other, and its detail says that it is virtual.
+
+| Name | Arguments | Forms |
+| --- | --- | --- |
+| `apoc.create.vNode` | `labels`, `props` | Function, and procedure that yields `node` |
+| `apoc.create.vNodes` | `labels`, a list of `props` | Procedure that yields one `node` for each map |
+| `apoc.create.vRelationship` | `from`, `relType`, `props`, `to` | Function, and procedure that yields `rel` |
+| `apoc.create.virtual.fromNode` | `node`, `propertyNames` | Function: a virtual copy of a node with the properties you name |
+| `apoc.path.elements` | `path` | Function: the path's nodes and relationships in one list, in order |
+
+Each virtual element has an id of its own, a negative number that no stored node or relationship has. Two with the same type, ends and properties are the same element. In Neo4j each call makes a new one, and `apoc.create.virtual.fromNode` keeps the id of the node it copies.
+
+A namespaced function no function is bound to, such as `apoc.util.sleep`, is refused by name. The procedures that act outside the model are listed on the Cypher Conformance page with their workarounds. They are the rest of `apoc.create.*`, which sets labels and stores nodes, `apoc.periodic.iterate` and `apoc.load.*`.

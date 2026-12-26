@@ -50,7 +50,7 @@ import logging
 import re
 import secrets
 import threading
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Collection, Generator, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
@@ -169,7 +169,7 @@ class _Serving:
         self._unannounced: Any = None
         # The requests whose reads are not kept, though nothing but compiling them says so.
         self._refused: set[_Refused] = set()
-        self._refused_under = 0
+        self._refused_under = (0, 0)
         # The lines of the sources whose statements Python's drivers run.
         self.lines = kept_reads.Lines(self.adapter)
         self._cancelling: threading.Thread | None = None
@@ -182,7 +182,7 @@ class _Serving:
         self._stopping.clear()
         self._unannounced = None
         self._open = True
-        model_epochs.watch(self._moved)
+        model_epochs.watch(self._moved, self._sources_moved)
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
         self._cancelling = threading.Thread(
             target=self._cancel, name="http-graphql-cancels", daemon=True
@@ -215,6 +215,13 @@ class _Serving:
                 for org in held:
                     org.publish(epochs)
 
+    def _sources_moved(self, org_id: str, source_ids: Collection[str]) -> None:
+        """What is known of these sources of the org has changed: the reads run on them end."""
+        with self._lock:
+            org = self._orgs.get(org_id)
+            if org is not None:
+                org.end_sources(list(source_ids))
+
     @property
     def serving(self) -> bool:
         return self._open
@@ -226,16 +233,17 @@ class _Serving:
             return True
         with self._lock:
             return (
-                self._refused_under == model_epochs.current()
+                self._refused_under == (model_epochs.current(), model_epochs.sources_current())
                 and request.refused(org_id, role) in self._refused
             )
 
     def refuse(self, observed: Begun, org_id: str, role: str | None) -> None:
         """Compile the observed request no more to find that its read is not kept."""
+        under = (observed.generation, observed.sources)
         with self._lock:
-            if self._refused_under != observed.generation or len(self._refused) >= _ENTRIES:
+            if self._refused_under != under or len(self._refused) >= _ENTRIES:
                 self._refused.clear()
-                self._refused_under = observed.generation
+                self._refused_under = under
             self._refused.add(observed.asked.refused(org_id, role))
 
     def keep(
@@ -247,7 +255,8 @@ class _Serving:
         read: tuple[Any, ...],
         **kept: Any,
     ) -> bool:
-        """Keep a read decided under ``observed.generation``, unless something has moved since.
+        """Keep a read decided under ``observed.generation``, unless something has moved since, or
+        what is known of a source has (``observed.sources``: of which is not asked, it is rare).
         ``read``: the variables it binds and its fields, or of one the response cache answers,
         that cache, the key and what its front keeps such a read by (``Begun.hit_keeper``)."""
         from provisa.auth.wiring import resolve_default_org_id
@@ -256,6 +265,8 @@ class _Serving:
         answers = [self._answers_at(state, path) for path in _PATHS]
         with self._lock:
             if not self._open or model_epochs.current() != observed.generation:
+                return False
+            if model_epochs.sources_current() != observed.sources:
                 return False
             org = self._orgs.get(org_id)
             if org is None:
@@ -597,6 +608,7 @@ class Begun:
     """A request the Python pipeline is to answer, whose next like the adapter may be given."""
 
     generation: int
+    sources: int  # model_epochs.sources_current, before anything was decided
     asked: _Asked
     secured: bool
     records: list[AuditRecord]
@@ -884,6 +896,7 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
     headers = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope["headers"]]
     observed = kind(
         generation=generation,
+        sources=model_epochs.sources_current(),
         asked=_Asked(path, headers, await raw_request.body()),
         secured=scope["state"]["secured"],
         records=[],
@@ -908,15 +921,16 @@ def _bind_failure(named: str) -> None:
         if kind == "raised":
             assert raised is not None  # the adapter gives the exception of every raised failure
             return raised
-        if kind == "deadline":
+        if kind in ("deadline", "left"):
             deadline = request_deadline.current()
             assert deadline is not None  # every request has one (REQ-1905)
-            return deadline.spent()
+            return deadline.spent() if kind == "deadline" else deadline.left()
         from provisa.executor.drivers.postgresql import failed_statement
 
         return failed_statement(None if kind == "lost" else sqlstate, message, fields)
 
-    handed_failure.bind(number, error)
+    # No read is begun for a client that is gone, nor one made before the read it left during.
+    handed_failure.bind(0 if kind == "left" else number, error)
 
 
 # -- what may be kept -----------------------------------------------------------------------------

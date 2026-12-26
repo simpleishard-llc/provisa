@@ -68,6 +68,34 @@
   "sqlJoinCanvas": {
     "removeMetric": "移除指标 {{metricName}}",
     "dimensionsHeading": "维度",
-    "noDimensions": "未找到相关的维度列"
+    "noDimensions": "未找到相关的维度列",
+    "count": "表: {{tables}} · 联接: {{joins}}",
+    "dropHint": "将表从侧边栏拖到此画布上",
+    "sqlError": "SQL 在第 {{line}} 行第 {{col}} 列有错误: {{message}}。画布显示上次解析时的查询。",
+    "sqlErrorNoPosition": "SQL 有错误: {{message}}。画布显示上次解析时的查询。",
+    "readFailed": "画布无法读取 SQL: {{reason}}",
+    "editRefused": "未更改: {{reason}}",
+    "readOnly": "画布以只读方式显示此查询；请在 SQL 中编辑。",
+    "metricNeedsEmpty": "指标会开始自己的查询：请先清空 SQL。",
+    "notApproved": "不是已批准的关系",
+    "removeJoin": "移除此联接",
+    "changeJoinType": "联接类型：{{type}}。更改",
+    "joinKeeps": {
+      "inner": "仅匹配的行",
+      "left": "也包括在 {{table}} 中无匹配的行",
+      "right": "{{table}} 的所有行，无论是否匹配",
+      "full": "两侧的所有行，无论是否匹配"
+    },
+    "alsoInSql": "SQL 中的其他部分（只读）",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "子查询或其他来源",
+      "select": "表达式",
+      "on": "联接条件",
+      "using": "USING 联接",
+      "union": "UNION 分支",
+      "statement": "语句",
+      "statements": "更多语句"
+    }
   }
 }

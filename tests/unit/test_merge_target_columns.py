@@ -349,11 +349,20 @@ def test_on_and_returning_refuse_a_faked_column():
 
 @pytest.mark.parametrize("column", ["id", "name", "ssn"])
 @pytest.mark.parametrize("version", ["old", "OLD", "new"])
-def test_returning_names_no_old_or_new_row(version, column):
-    """``old`` and ``new`` are no relation of the statement."""
+def test_returning_reads_old_and_new_as_the_target_on_postgres_alone(version, column):
+    """``old`` and ``new`` are the target's rows before the MERGE and after it, which PostgreSQL
+    18 returns, governed as the target is (tests/unit/test_returning_old_new.py); an engine that
+    has no such form refuses them by name."""
     sql = f"{_ON}WHEN MATCHED {_SETS} RETURNING {version}.{column}"
-    with pytest.raises(PermissionError, match="names no relation of the statement"):
-        apply_governance(sql, _gov())
+    with pytest.raises(PermissionError, match=r"V006\] RETURNING old and new"):
+        apply_governance(sql, _gov(dialect="duckdb"))
+    if column == "ssn":
+        with pytest.raises(PermissionError, match="V003"):
+            apply_governance(sql, _gov(dialect="postgres"))
+        return
+    governed = apply_governance(sql, _gov(dialect="postgres"))
+    returning = sqlglot.parse_one(governed, read="postgres").args["returning"]
+    assert ("'M'" in returning.sql()) == (column == "name"), governed
 
 
 @pytest.mark.parametrize("source", ["b", "ssn"])

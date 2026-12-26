@@ -57,7 +57,24 @@ def _run(shared_data: dict[str, Any], act) -> Any:
 
 def _keep(shared_data: dict[str, Any], person: str) -> Favorite:
     # A query favorite names no object, so what the person reads is not asked.
-    reader = FavoriteReader(table=lambda _table_id: False, metric=lambda _row: False)
+    async def _no_relationship(_conn, _relationship_id: str) -> bool:
+        return False
+
+    async def _no_entities() -> set[str]:
+        return set()
+
+    async def _none(_conn) -> set:
+        return set()
+
+    reader = FavoriteReader(
+        table=lambda _table_id: False,
+        metric=lambda _row: False,
+        domain=lambda _domain_id: False,
+        relationship=_no_relationship,
+        entities=_no_entities,
+        terms=_none,
+        products=_none,
+    )
     return _run(
         shared_data,
         lambda conn: favorite_repo.create(

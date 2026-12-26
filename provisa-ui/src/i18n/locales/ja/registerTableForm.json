@@ -131,6 +131,8 @@
     "errorSparqlQuery": "テーブルの行を返す SPARQL クエリを入力してください。",
     "errorQueryPreviewFirst": "カラムとその型がわかるように、まずクエリをプレビューしてください。",
     "previewFailed": "プレビューに失敗しました: {{error}}",
-    "previewNoRows": "プレビューは行を返しませんでした。"
+    "previewNoRows": "プレビューは行を返しませんでした。",
+    "modeListed": "一覧から",
+    "modeDefined": "ここで定義"
   }
 }

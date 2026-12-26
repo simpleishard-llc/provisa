@@ -242,7 +242,11 @@ def index_version(index: ObjectIndex) -> str:
 
 class MaskCache:
     """Masks and the indexes they are over, bounded, per org. Key: (role, IdP lists hash,
-    Provisa-held version, model version). A mask past its next expiry is recomputed."""
+    Provisa-held version, model version). A mask past its next expiry is recomputed.
+
+    An org is served one model version at a time, so an entry of a new version puts out those of
+    every other: an index is an object per table, column and relationship of a role's schema, and
+    each rebuild of the model left one per role behind (REQ-2149)."""
 
     def __init__(self, max_entries: int = _MAX_ENTRIES) -> None:
         self._max = max_entries
@@ -260,17 +264,22 @@ class MaskCache:
                 return kept
         mask = build()
         with self._lock:
+            for stale in [k for k in self._masks if k[-1] != key[-1]]:
+                del self._masks[stale]
             self._masks[key] = mask
             self._bound(self._masks)
         return mask
 
     def index(self, key: tuple, build: Callable[[], ObjectIndex]) -> ObjectIndex:
+        """The index under ``key``: (model version, role)."""
         with self._lock:
             kept = self._indexes.get(key)
         if kept is not None:
             return kept
         built = build()
         with self._lock:
+            for stale in [k for k in self._indexes if k[0] != key[0]]:
+                del self._indexes[stale]
             self._indexes[key] = built
             self._bound(self._indexes)
         return built

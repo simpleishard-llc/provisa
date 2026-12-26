@@ -16,13 +16,17 @@ import type { ColumnForm } from "./types";
 /** How a pipeline argument reaches the source (REQ-1986). */
 export const QUERY_ARG = "query_arg";
 
-/** A native-query source's two kinds of table, each mode's i18n key: its relation, and a table
- * its native query produces (REQ-1980 MongoDB, REQ-1982 Cosmos DB, REQ-1983 Qdrant, REQ-2017
- * Elasticsearch). */
+/** What a table of a source with more than one kind reads. */
+export type SourceTableMode = "collection" | "pipeline" | "defined";
+
+/** A source's kinds of table, each mode's i18n key: one it lists, one its native query produces
+ * (REQ-1980 MongoDB, REQ-1982 Cosmos DB, REQ-1983 Qdrant, REQ-2017 Elasticsearch), and one the
+ * person defines (REQ-2234). */
 export const NATIVE_QUERY_MODES = {
   mongodb: [
     ["collection", "mongoModeCollection"],
     ["pipeline", "mongoModePipeline"],
+    ["defined", "modeDefined"],
   ],
   cosmosdb: [
     ["collection", "cosmosModeContainer"],
@@ -35,6 +39,23 @@ export const NATIVE_QUERY_MODES = {
   elasticsearch: [
     ["collection", "esModeIndex"],
     ["pipeline", "esModeSearch"],
+    ["defined", "modeDefined"],
+  ],
+  redis: [
+    ["collection", "modeListed"],
+    ["defined", "modeDefined"],
+  ],
+  cassandra: [
+    ["collection", "modeListed"],
+    ["defined", "modeDefined"],
+  ],
+  prometheus: [
+    ["collection", "modeListed"],
+    ["defined", "modeDefined"],
+  ],
+  kafka: [
+    ["collection", "modeListed"],
+    ["defined", "modeDefined"],
   ],
 } as const;
 const NF_PREFIX = "_nf_";

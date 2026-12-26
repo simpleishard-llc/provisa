@@ -11,7 +11,6 @@
     "tabTerm": "Termo",
     "tabEntity": "Entidade",
     "kind_resolved": "Entidade resolvida",
-    "kind_keyed": "Entidade com chave",
-    "openMap": "Abrir o mapa de entidades"
+    "kind_keyed": "Entidade com chave"
   }
 }

@@ -23,6 +23,7 @@
     "pageIndicator": "Pagina {{page}} / {{total}}",
     "filterPlaceholder": "Rijen filteren…",
     "groupByCol": "Groeperen op {{label}}",
+    "sortByCol": "Sorteren op {{label}}",
     "ungroupLevel": "Groepering niveau {{level}} opheffen",
     "resizeColumn": "Kolombreedte aanpassen",
     "nullValue": "null",

@@ -17,11 +17,14 @@ against the committed ``go.sum``, and the binary is cached by the reader's sourc
 toolchain's version. It type-checks the code's package and prints what its exported functions
 say; :mod:`provisa.codesource.manifest` applies the rules.
 
-Reading types runs none of the code (Node's reader reads declarations the same way), so the
-reader is not sandboxed. The go command it calls is held to what is installed: no network
-(``GOPROXY=off``), no change to the code's ``go.mod`` (``-mod=readonly``), no other toolchain
-(``GOTOOLCHAIN=local``), no workspace and no cgo. It reads a copy of the code's ``go.mod`` that adds
-Provisa's services module (:func:`services_go_mod`).
+Reading types runs none of the code (Node's reader reads declarations the same way), but the
+code's ``go.mod`` names what is read, so the reader runs inside the code-source sandbox
+(:func:`provisa.codesource.sandbox.sandboxed_build`): it reads only the code, the toolchain, the
+module cache and Provisa's services module, writes only its scratch, and reaches no network. The
+go command it calls is held to what is installed too: no network (``GOPROXY=off``), no change to
+the code's ``go.mod`` (``-mod=readonly``), no other toolchain (``GOTOOLCHAIN=local``), no
+workspace and no cgo. It reads a copy of the code's ``go.mod`` that adds Provisa's services module
+(:func:`services_go_mod`).
 """
 
 # Requirements: REQ-2200
@@ -39,6 +42,7 @@ from pathlib import Path
 
 from provisa.codesource.bundle import BundleRefused
 from provisa.codesource.manifest import GO_RULES, Manifest, read_manifest
+from provisa.codesource.sandbox import sandboxed_build
 from provisa.runtime_deps.code_runtimes import RUNTIMES
 
 READER = Path(__file__).with_name("reader")
@@ -76,6 +80,11 @@ def check_go_line(code: Path, toolchain: str | None = None) -> None:
             go=found.group(1),
             pinned=pinned,
         )
+
+
+def goroot(go: Path) -> Path:
+    """The toolchain's root: the directory the pinned ``go``'s ``bin`` is in."""
+    return go.resolve().parent.parent
 
 
 def go_environment(go: Path, *, gocache: Path, gomodcache: Path, **extra: str) -> dict[str, str]:
@@ -198,11 +207,23 @@ def read_code(
     cache for this read."""
     code = code.resolve()  # the reader runs in it, and the go command it starts runs there too
     check_go_line(code)
+    temp = scratch / "tmp"
+    temp.mkdir(parents=True, exist_ok=True)
     env = go_environment(
         go,
         gocache=scratch / "gocache",
         gomodcache=gomodcache,
         GOFLAGS=f"-mod=readonly -modfile={services_go_mod(code, scratch)}",
+        GOTMPDIR=str(temp),
+        TMPDIR=str(temp),
     )
-    out = run([str(reader), str(code), pattern(package)], env, code)
+    argv = sandboxed_build(
+        [str(reader), str(code), pattern(package)],
+        executable=reader,
+        tools=[reader.parent, goroot(go)],
+        read=[code, gomodcache, SERVICES],
+        write=[scratch],
+        env=env,
+    )
+    out = run(argv, env, code)
     return read_manifest(json.loads(out), GO_RULES)

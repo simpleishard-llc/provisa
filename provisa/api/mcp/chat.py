@@ -54,6 +54,8 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import unquote
 
+from provisa.agents import chat_page, mcp_address
+from provisa.agents.chat_page import AgentTurn
 from provisa.api.mcp import (
     admin_api,
     command_tools,
@@ -96,7 +98,7 @@ from provisa.core.org_secrets import (
 )
 from provisa.core.secrets_providers import many_organisations
 from provisa.api.engine_error_names import client_text, client_value
-from provisa.security import can_do
+from provisa.security import can_do, selected_domains
 from provisa.security.rights import Capability
 
 # Tool schemas mirror the MCP tools, minus `role` — the role is pinned by the endpoint from the
@@ -1137,7 +1139,7 @@ _CLIENT_TOOLS: list[Any] = [
                     "description": (
                         "Optional: steps on the screen the route opens, taken in order and shown "
                         "to the user as each happens -- only when the user asked to be shown, "
-                        "demoed or taught. Each names its element by `target`: "
+                        "demoed or taught, or to reshape a result on screen. Each names its element by `target`: "
                         '{"testId": "<data-testid>"} (with "within": "<data-testid>" of the '
                         "element it is in, when the screen has several, as each object's tag "
                         'chips are in its own tag control) or {"role": "button"|"textbox"|"combobox"|'
@@ -1331,8 +1333,10 @@ _CLIENT_TOOLS: list[Any] = [
             "dropdown by its label: multiple (holds several), options (the labels it offers, "
             "the first 100, with moreOptions counting the rest), disabled (offered labels that "
             "cannot be chosen) and selected (the labels it holds) -- set one with the navigate "
-            "tool's choose step, never fill; and each result grid's columns and row "
-            "count, never its rows; under `tags`, each object on screen with tag chips: its kind, key, "
+            "tool's choose step, never fill; each result grid's columns with their types "
+            "(types, in the same order), its row count (rows), partial (cut at a row limit), "
+            "sample (the run's sample, {mode, rows}, or null) and the sort and groupBy in force, "
+            "never its rows; under `tags`, each object on screen with tag chips: its kind, key, "
             "the test id of its tag control (control), readOnly, and each tag's id, via (assigned, "
             "inherited or derived), citationGap, needsReview and expired; and, under `dataNode`, "
             "the data node a coordinator-served UI "
@@ -1580,14 +1584,20 @@ _REPLY_EMOJI_TABLE = (
 
 # The guidance, in sections (prompt_guide): a section about a tool or an admin action the person is
 # not given is left out of the prompt they get (REQ-2246). ``_SYSTEM`` is the whole of it.
-_GUIDANCE = (
+# Who Polly is: the guidance's first words, which an agent's chat replaces with who the agent is
+# (REQ-2465).
+_WHO_POLLY_IS = (
     'You are Polly, Provisa\'s assistant — the name is a nod to "poly" (many): many sources, many '
     "engines, one governed catalog. You answer questions about a governed data catalog, run SQL on "
     "the user's behalf, and can navigate the app or trigger admin actions, using ONLY the provided "
     "tools. Every tool call runs under the user's role and its domain access + row/column "
     "governance — you cannot change the role. "
+)
+
+_GUIDANCE = (
+    _WHO_POLLY_IS
     # REQ-1795 (amended 2026-12-17, AVATARS AND EMOJI).
-    "Use emoji where they help the reader, sparingly (a ✅ on a step that worked, a ⚠️ on a "
+    + "Use emoji where they help the reader, sparingly (a ✅ on a step that worked, a ⚠️ on a "
     "caution), and never in place of words: every point is still said in words. "
     # REQ-1795 (amended 2026-12-19, AN EMOJI IS AN ANSWER).
     "A prompt that is only an emoji (or an emoji with a word or two) is read in light of your "
@@ -1599,8 +1609,7 @@ _GUIDANCE = (
     "request: never redo the work or run a new search because of it. "
     # REQ-1795 (amended 2026-12-19, A MEANING FOR EACH EMOJI; 2026-12-20, THE MEANINGS TABLE IS
     # THE ONLY LIST): the table is reply_emoji.json, the one list the picker reads too.
-    + _REPLY_EMOJI_TABLE
-    + " A question about the organisation's own "
+     + _REPLY_EMOJI_TABLE + " A question about the organisation's own "
     "systems, traffic, logs, performance, costs or people is a catalog question until a search "
     "says otherwise: call search_catalog with the question's own words"
     + CUT
@@ -1633,7 +1642,8 @@ _GUIDANCE = (
     "docs and paste them to you, never say you cannot read the docs, and never guess a syntax, "
     "a tag or a type the docs state: read it. Only when the docs do not cover it, say so and "
     "say which sections you read. "
-    "COMMANDS AND PROCEDURES: which commands, procedures, functions or graph algorithms this "
+    + CUT
+    + "COMMANDS AND PROCEDURES: which commands, procedures, functions or graph algorithms this "
     "server has, and with what arguments, is answered from list_commands, never from the docs "
     "and never from memory: call it whenever the user asks for one, names one, or asks for "
     "something one may do (a graph algorithm, PageRank, components, APOC). Never say that a "
@@ -1676,9 +1686,13 @@ _GUIDANCE = (
     "own machinery -- an engine, binder, planner or compiler error ('Execution failed', "
     "'Binder Error', an internal column such as _nf_query) -- is a Provisa error: say so, quote "
     "it, and offer a working way to the same answer (e.g. the same question in SQL over a "
-    "registered view), never a step for the user to fix it. When the user refers to 'this', "
+    "registered view), never a step for the user to fix it. "
+    + CUT
+    + "When the user refers to 'this', "
     "'the query', 'these results' or anything else on their screen, call read_screen first and "
-    "work from what it returns; never say you cannot see the screen. When you're offering the user a decision among a handful of concrete options — which "
+    "work from what it returns; never say you cannot see the screen. "
+    + CUT
+    + "When you're offering the user a decision among a handful of concrete options — which "
     "source, which table, proceed or not, pick some of these — call present_choice rather than "
     "listing options in prose and waiting for a typed reply; it's a real UI widget (multiple "
     "choice, checklist, or yes/no) and reads better than typing a number or a name back. Its "
@@ -1876,6 +1890,8 @@ _GUIDANCE = (
     + polly_pages.SYSTEM_SECTION
     + "\n\n"
     + polly_pages.TAG_CONTROLS
+    + "\n\n"
+    + polly_pages.RESULT_GRIDS
     + " "
     + CUT
     + model_tool_specs.TAG_SYSTEM_SECTION
@@ -1952,7 +1968,13 @@ _GUIDANCE = (
     + CUT
     + ". "
     + about(EXPLORE)
-    + "A statement for the Graph page that matches a path binds every relationship on it and "
+    # REQ-2168, REQ-2472: seeing it differently writes nothing.
+    + "Asked to collapse a path to one edge, or to draw nodes or edges the model does not hold, "
+    "return a virtual relationship between the path's ends, e.g. `MATCH (p:Shop:Orders)-"
+    "[:PLACED_BY]->(c:Shop:Customers)-[:LIVES_IN]->(t:Shop:Cities) RETURN p, t, "
+    "apoc.create.vRelationship(p, 'SHIPS_TO', {}, t) AS r` (`apoc.create.vNode(['Label'], {name: "
+    "'x'})` for a node): it writes nothing and runs as any read.\n"
+    "A statement for the Graph page that matches a path binds every relationship on it and "
     "returns it with the nodes, e.g. `MATCH (l:Poems:Line)-[e:EVOKES]->(t:Poems:Theme) RETURN l, "
     "e, t`: returning only the nodes draws no edges, so the page can neither connect nor group "
     "them. A /graph navigate is checked before it reaches the page -- one that does not run, or "
@@ -2078,16 +2100,21 @@ def _guide() -> Guide:
     return Guide(_GUIDANCE, _TOOL_NAMES | {f for f in fields if f != f.lower()} | {EXPLORE})
 
 
-# REQ-2469: what a person who may not open the Explore pages is helped with instead of them. The
-# tools stay theirs (REQ-2246: the rights table an MCP client's list is read from).
-_CANNOT_EXPLORE = (
-    "THIS PERSON CANNOT OPEN EXPLORE, the pages where queries are written: that is the "
-    "query_development right. Answer their questions here, in the chat, with the rows themselves "
+_ANSWER_HERE = (
+    "Answer their questions here, in the chat, with the rows themselves "
     "or a picture of them, and never open, link to or name an Explore page, or hand them a query "
     "to run. Read data with run_sql, whose names are the ones list_tables and describe_table "
     "give. For aggregation, a business-term filter or a question spanning more than one table, "
     "call generate_explore_queries with the question first and run its sql query with run_sql."
 )
+# REQ-2469: what a person who may not open the Explore pages is helped with instead of them. The
+# tools stay theirs (REQ-2246: the rights table an MCP client's list is read from).
+_CANNOT_EXPLORE = (
+    "THIS PERSON CANNOT OPEN EXPLORE, the pages where queries are written: that is the "
+    "query_development right. " + _ANSWER_HERE
+)
+# REQ-2465: an agent answers on its own page, whatever else the person may open.
+_ON_ITS_OWN_PAGE = "THIS CHAT IS A PAGE OF ITS OWN, apart from the rest of Provisa. " + _ANSWER_HERE
 _TOOLS_WITHOUT_EXPLORE: dict[str, str] = {
     "generate_explore_queries": (
         "Write the query that answers one natural-language question, its table selection, joins "
@@ -2136,10 +2163,18 @@ def _guidance_for(available: frozenset[str]) -> str:
     return _guide().within(available)
 
 
-def _tools_for(person: Person, *, hosted: bool) -> list[dict]:
+def _tools_for(person: Person, *, hosted: bool, agent: AgentTurn | None = None) -> list[dict]:
     """The tools a turn offers the model: those ``person`` may use (REQ-2246), always in the same
-    order. ``hosted``: Anthropic's own web tools too, which no other vendor has (REQ-1796)."""
+    order. ``hosted``: Anthropic's own web tools too, which no other vendor has (REQ-1796).
+    ``agent`` (REQ-2465): of them, those an agent has, and its own."""
     tools = [*(_WEB_TOOLS if hosted else []), *_TOOLS, *_CLIENT_TOOLS]
+    if agent is not None:
+        theirs = [
+            _without_explore(t)
+            for t in tools
+            if tool_groups.agent_has(t["name"]) and person.offered(t["name"])
+        ]
+        return [*theirs, *agent.tools()]
     offered = [person.described(t) for t in tools if person.offered(t["name"])]
     return offered if person.explores() else [_without_explore(t) for t in offered]
 
@@ -2151,34 +2186,48 @@ def _system_prompt(
     person: Person,
     tools: list[dict],
     news: str | None = None,
+    agent: AgentTurn | None = None,
 ) -> str:
     """The guidance on what ``person`` may do and the ``tools`` this turn offers, who the person
     is (REQ-2246), the frontend's current route, when it sent one (REQ-1800), and the ``news`` of
-    their improvement requests (REQ-2467), last, since it is told once.
+    their improvement requests (REQ-2467), last, since it is told once. An ``agent``'s chat
+    (REQ-2465) has the same guidance for its tools, then what the agent adds.
 
     There is no tool for "what page is the user on" — the browser already knows its own route on
     every turn, so the frontend just sends it (ChatPanel.tsx) rather than the model spending a
     tool round-trip to ask for something the caller could hand over for free. Kept OUT of _SYSTEM
     itself since it changes per turn, not per deployment."""
-    available = frozenset(t["name"] for t in tools) | person.queries | person.mutations
-    if person.explores():
-        available |= {EXPLORE}
-    system = f"{_guidance_for(available)}\n\n{profile(person)}"
-    if not person.explores():
-        system = f"{system}\n\n{_CANNOT_EXPLORE}"
+    available = frozenset(t["name"] for t in tools)
+    if agent is not None:
+        guidance = _guidance_for(available.difference(chat_page.ONLY_READS))
+        rules = f"{agent.who()}{guidance.removeprefix(_WHO_POLLY_IS)}"
+        system = agent.instructions(f"{rules}\n\n{profile(person)}\n\n{_ON_ITS_OWN_PAGE}")
+    else:
+        available |= person.queries | person.mutations
+        if person.explores():
+            available |= {EXPLORE}
+        system = f"{_guidance_for(available)}\n\n{profile(person)}"
+        if not person.explores():
+            system = f"{system}\n\n{_CANNOT_EXPLORE}"
     if _in_a_demo():
         system = f"{system}\n\n{_DEMO_ANSWERS}"
-    if current_route:
+    if current_route and agent is None:
         system = f"{system}\n\nThe user is currently viewing the app at route: {current_route!r}."
     # REQ-2114: the files attached in this chat, named so she reads them with read_attachment.
     listing = polly_files.prompt_listing(attachments)
     return "\n\n".join(part for part in (system, listing, news) if part is not None)
 
 
-def _helper_turn(person: Person, *, hosted: bool) -> tuple[list[dict], str]:
-    """REQ-2470: the tools and the prompt of a helper of ``person``'s turn."""
-    tools = polly_helpers.helper_tools(_tools_for(person, hosted=hosted), _CLIENT_TOOL_NAMES)
-    return tools, f"{polly_helpers.HELPER_PROMPT}\n\n{profile(person)}"
+def _helper_turn(
+    person: Person, *, hosted: bool, agent: AgentTurn | None
+) -> tuple[list[dict], str]:
+    """REQ-2470: the tools and the prompt of a helper of ``person``'s turn, or of an ``agent``'s,
+    which follows the agent's instructions too."""
+    tools = polly_helpers.helper_tools(
+        _tools_for(person, hosted=hosted, agent=agent), _CLIENT_TOOL_NAMES
+    )
+    rules = f"{polly_helpers.HELPER_PROMPT}\n\n{profile(person)}"
+    return tools, rules if agent is None else mcp_address.instructions(rules, agent.served)
 
 
 def _helper_conversation(
@@ -2560,6 +2609,36 @@ async def _outcome(
             return polly_lookups.Outcome(dumps_plain(result), False, artifact)
     except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
         return polly_lookups.Outcome(_tool_error(exc), True, None)
+
+
+def _as_agent(agent: AgentTurn, convo: list[Any], execute: polly_lookups.Execute) -> Any:
+    """``execute`` for an agent's turn (REQ-2465): every call is one made at the agent, as at its
+    MCP address, and the two tools that are its own are answered here."""
+
+    async def _execute(
+        call: dict, within: contextlib.AbstractContextManager[Any]
+    ) -> polly_lookups.Outcome:
+        with (
+            mcp_address.serving(agent.served),
+            selected_domains.within(None, named=mcp_address.DOMAINS_NAMED),
+        ):
+            if call["name"] not in chat_page.ONLY_READS:
+                return await execute(call, within)
+            try:
+                if call["name"] == mcp_address.SKILL_TOOL:
+                    return polly_lookups.Outcome(
+                        dumps_plain(agent.read_skill(call["input"])), False, None
+                    )
+                version = agent.updated(call["input"], convo, _ANSWER_NOW_PREFIX)
+            except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
+                return polly_lookups.Outcome(_tool_error(exc), True, None)
+            return polly_lookups.Outcome(
+                "The Results view shows this now. Answer in the chat, briefly.",
+                False,
+                {"type": "results", "version": version},
+            )
+
+    return _execute
 
 
 def _source_types(name: str | None) -> dict:
@@ -3504,14 +3583,29 @@ def _split_tool_calls(
 
 
 def _calls_of(
-    state: Any, role: str, calls: list[dict], scope: Scope, *, helper: bool
+    state: Any,
+    role: str,
+    calls: list[dict],
+    scope: Scope,
+    *,
+    helper: bool,
+    agent: AgentTurn | None,
+    tools: list[dict],
 ) -> tuple[dict[str, dict], dict[str, str], list[dict], list[dict]]:
     """One reply's calls sorted: the commands the person confirms (_proposed_commands), those
     refused, the browser's and the server's. A helper has neither person nor browser: all of its
-    calls are answered here, any but a lookup refused (REQ-2470)."""
+    calls are answered here, any but a lookup refused (REQ-2470). An ``agent`` has the ``tools`` it
+    was given: a call of another of the engine's is refused."""
     if helper:
         return {}, {}, [], calls
     proposed, refused = _proposed_commands(state, role, calls, scope)
+    if agent is not None:
+        offered = {t["name"] for t in tools}
+        refused |= {
+            c["id"]: f"Error: the agent {agent.name} has no tool {c['name']!r}"
+            for c in calls
+            if c["name"] not in offered
+        }
     return proposed, refused, *_split_tool_calls(calls, {*proposed, *refused})
 
 
@@ -3791,6 +3885,7 @@ async def _run_chat_anthropic(
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
     helper: bool = False,
     news: str | None = None,
+    agent: AgentTurn | None = None,
 ) -> AsyncGenerator[dict]:
     """The original REQ-1008/1795/1796 loop: Anthropic's own Messages API, including the
     Anthropic-only hosted web_search/web_fetch tools. Unchanged behavior from before REQ-1797.
@@ -3813,10 +3908,12 @@ async def _run_chat_anthropic(
         yield {"type": "done"}
         return
     if helper:
-        tools, system = _helper_turn(person, hosted=True)
+        tools, system = _helper_turn(person, hosted=True, agent=agent)
     else:
-        tools = _tools_for(person, hosted=True)
-        system = _system_prompt(current_route, attachments, person=person, tools=tools, news=news)
+        tools = _tools_for(person, hosted=True, agent=agent)
+        system = _system_prompt(
+            current_route, attachments, person=person, tools=tools, news=news, agent=agent
+        )
     # REQ-1850: rounds that finish entirely server-side (server tool called, result fed back)
     # before a later round pauses on a CLIENT tool must still reach the frontend's resumed
     # `convo` — otherwise the model resumes having "forgotten" every tool call it made earlier
@@ -3828,6 +3925,8 @@ async def _run_chat_anthropic(
     execute = functools.partial(
         _outcome, state, role, scope=scope, request=request, attachments=attachments
     )
+    if agent is not None:
+        execute = _as_agent(agent, convo, execute)
     if helper:
         execute = polly_helpers.only({t["name"] for t in tools}, execute)
     # REQ-2470: a helper's conversation is this same loop; a helper has none of its own.
@@ -3843,6 +3942,7 @@ async def _run_chat_anthropic(
             person=person,
             request=request,
             attachments=attachments,
+            agent=agent,
         )
     )
     board = polly_plan.Board()  # REQ-2470: the plan as the browser last had it
@@ -3980,7 +4080,7 @@ async def _run_chat_anthropic(
         tool_use_blocks = [b for b in resp.content if b.type == "tool_use"]
         raw_calls = [{"id": b.id, "name": b.name, "input": b.input} for b in tool_use_blocks]
         proposed, unproposed, raw_blocks, server_calls = _calls_of(
-            state, role, raw_calls, scope, helper=helper
+            state, role, raw_calls, scope, helper=helper, agent=agent, tools=tools
         )
         client_ids = {c["id"] for c in raw_blocks}
         client_blocks = [b for b in tool_use_blocks if b.id in client_ids]
@@ -3994,6 +4094,8 @@ async def _run_chat_anthropic(
         async with contextlib.aclosing(work) as shown:
             async for event in shown:
                 yield event
+        if agent is not None and not helper:
+            agent.number(convo, server_calls, tool_results)
         helped = spent.total()
         if helped.calls:
             usage = usage + helped
@@ -4009,7 +4111,7 @@ async def _run_chat_anthropic(
         )
         # REQ-2467: a request drafted is sent by the person's browser, once they confirm it.
         drafted, undrafted = await improvement_tools.proposed(
-            state, role, raw_blocks, convo, request
+            state, role, raw_blocks, convo, request, None if agent is None else agent.name
         )
         proposed, refused = proposed | drafted, refused | undrafted
         # A graph the check refused keeps that reason: it names what is wrong with the drawing.
@@ -4184,6 +4286,7 @@ async def _run_chat_aisuite(
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
     helper: bool = False,
     news: str | None = None,
+    agent: AgentTurn | None = None,
 ) -> AsyncGenerator[dict]:
     """REQ-1797: the non-Anthropic path — openai/ollama/google (or any other aisuite-supported
     vendor), via aisuite's OpenAI-normalized tool-calling. No hosted web_search/web_fetch: those
@@ -4234,11 +4337,11 @@ async def _run_chat_aisuite(
         provider_key == "openai" and not at_endpoint and _needs_responses_api(model_name)
     )
     if helper:
-        tools, system_text = _helper_turn(person, hosted=False)
+        tools, system_text = _helper_turn(person, hosted=False, agent=agent)
     else:
-        tools = _tools_for(person, hosted=False)
+        tools = _tools_for(person, hosted=False, agent=agent)
         system_text = _system_prompt(
-            current_route, attachments, person=person, tools=tools, news=news
+            current_route, attachments, person=person, tools=tools, news=news, agent=agent
         )
     openai_tools = [_to_openai_tool(t) for t in tools]
     # REQ-2012: an Anthropic model behind an OpenAI-wire gateway (OpenRouter) caches only where a
@@ -4262,6 +4365,8 @@ async def _run_chat_aisuite(
     execute = functools.partial(
         _outcome, state, role, scope=scope, request=request, attachments=attachments
     )
+    if agent is not None:
+        execute = _as_agent(agent, convo, execute)
     if helper:
         execute = polly_helpers.only({t["name"] for t in tools}, execute)
     # REQ-2470: a helper's conversation is this same loop; a helper has none of its own.
@@ -4278,6 +4383,7 @@ async def _run_chat_aisuite(
             person=person,
             request=request,
             attachments=attachments,
+            agent=agent,
         )
     )
     board = polly_plan.Board()  # REQ-2470: the plan as the browser last had it
@@ -4380,7 +4486,7 @@ async def _run_chat_aisuite(
             break
 
         proposed, unproposed, client_calls, server_calls = _calls_of(
-            state, role, calls, scope, helper=helper
+            state, role, calls, scope, helper=helper, agent=agent, tools=tools
         )
 
         tool_results = []
@@ -4392,6 +4498,8 @@ async def _run_chat_aisuite(
         async with contextlib.aclosing(work) as shown:
             async for event in shown:
                 yield event
+        if agent is not None and not helper:
+            agent.number(convo, server_calls, tool_results)
         helped = spent.total()
         if helped.calls:
             usage = usage + helped
@@ -4409,7 +4517,7 @@ async def _run_chat_aisuite(
         )
         # REQ-2467: a request drafted is sent by the person's browser, once they confirm it.
         drafted, undrafted = await improvement_tools.proposed(
-            state, role, client_calls, convo, request
+            state, role, client_calls, convo, request, None if agent is None else agent.name
         )
         proposed, refused = proposed | drafted, refused | undrafted
         # A graph the check refused keeps that reason: it names what is wrong with the drawing.
@@ -4557,6 +4665,7 @@ async def run_chat(
     current_route: str | None = None,
     domains: list[str] | None = None,
     attachments: Mapping[str, polly_files.Attachment] = polly_files.NO_ATTACHMENTS,
+    agent: AgentTurn | None = None,
 ) -> AsyncGenerator[dict]:
     """Drive the model's tool-use loop, yielding UI events until it stops calling tools.
 
@@ -4580,6 +4689,9 @@ async def run_chat(
 
     ``attachments`` (REQ-2114) are the files the person attached in the chat, sent with the
     request; read_attachment reads only these.
+
+    ``agent`` (REQ-2465): the agent this chat is with, already found to be the caller's to chat
+    with; None for Polly's. Its ``domains`` are what the caller reaches of the agent's.
     """
     mcp_tools.require_role(role, state)  # raises ValueError / PermissionError
     from provisa.nl.scope import selected_scope
@@ -4594,7 +4706,12 @@ async def run_chat(
             "type": "error",
             "error": (
                 client_value(
-                    "Polly isn't configured yet"
+                    (
+                        "Polly isn't configured yet"
+                        if agent is None
+                        else f"The agent {agent.name} cannot answer in the chat yet: no AI model is "
+                        "configured"
+                    )
                     + (f" ({reason})" if reason else "")
                     + ". Set a vendor, model, and API key in Settings, then try again."
                 )
@@ -4631,6 +4748,7 @@ async def run_chat(
             current_route=current_route,
             attachments=attachments,
             news=news.prompt(),
+            agent=agent,
         )
         if vendor == "anthropic"
         else _run_chat_aisuite(
@@ -4646,6 +4764,7 @@ async def run_chat(
             current_route=current_route,
             attachments=attachments,
             news=news.prompt(),
+            agent=agent,
         )
     )
     turn_log = _TurnLog(vendor, role)

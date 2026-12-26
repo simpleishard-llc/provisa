@@ -405,6 +405,8 @@ jobs:
           path: |
             dist/provisa-duckdb-ext-${{ matrix.label }}.tar.gz
             dist/provisa-duckdb-ext-${{ matrix.label }}.tar.gz.sha256
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Ensure release exists
         if: inputs.publish
@@ -509,6 +511,18 @@ jobs:
             sbom/provisa-duckdb-ext-sbom.cdx.json
             sbom/provisa-duckdb-ext-cve-report.json
 
+      # The reports, kept in the run: a release attaches its dry run's (build-dmg.yml,
+      # attach-extensions), which attached nothing. Kept as long as the files a release publishes.
+      - name: Upload the SBOM and CVE report
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-duckdb-ext-sbom
+          if-no-files-found: error
+          retention-days: 5
+          path: |
+            sbom/provisa-duckdb-ext-sbom.cdx.json
+            sbom/provisa-duckdb-ext-cve-report.json
+
       # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
       # <artifact>-sha256, so the directory PyPI gets holds only packages. The install test checks
       # each file against it before installing; a missing file or a changed digest fails.
@@ -523,7 +537,8 @@ jobs:
           name: provisa-duckdb-ext-wheels-sha256
           path: sha256/SHA256SUMS
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's files: kept while it waits on its known issues.
+          retention-days: 5
 
       # Kept in the run for the dry run's inspection.
       - name: Upload wheels
@@ -531,3 +546,5 @@ jobs:
         with:
           name: provisa-duckdb-ext-wheels
           path: dist-ext/
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5

@@ -40,6 +40,7 @@ from sqlglot import expressions as exp
 from sqlglot.errors import ParseError
 
 from provisa.compiler.context import ModelNotServable
+from provisa.compiler.metric_where import with_metric_condition
 from provisa.core.json_refusal import JsonColumnDrift
 from provisa.transpiler.pg_literals import text_span
 
@@ -733,7 +734,8 @@ class _JoinPlan:
             out = out.where(where)
         if group_items:
             out = out.group_by(*group_items)
-        return out
+        # REQ-2462: a metric's condition is also the WHERE where that cannot change the result.
+        return with_metric_condition(out)
 
 
 def _equals(left: str, left_col: str, right: str, right_col: str) -> exp.EQ:
@@ -1118,6 +1120,7 @@ def expand_metric_calls_in_sql(  # REQ-1318
         raise ValueError(f"view_sql: SQL parse error: {exc}") from exc
 
     referenced: list[str] = []
+    replaced_in: list[exp.Select] = []  # the SELECTs a metric() call is inlined in
     hit = False
     for node in list(tree.find_all(exp.Anonymous)):
         if node.name.lower() != "metric":
@@ -1133,6 +1136,9 @@ def expand_metric_calls_in_sql(  # REQ-1318
         if metric is None:
             raise ValueError(f"view_sql: unknown metric {name!r} in metric() call")
         # A metric composed of metrics is expanded through them (REQ-1319).
+        enclosing = node.find_ancestor(exp.Select)
+        if enclosing is not None and all(enclosing is not seen for seen in replaced_in):
+            replaced_in.append(enclosing)
         node.replace(exp.paren(composed_metric_expression(name, metric, metrics)))
         if name not in referenced:
             referenced.append(name)
@@ -1140,4 +1146,6 @@ def expand_metric_calls_in_sql(  # REQ-1318
 
     if not hit:
         return sql, []
+    for select in replaced_in:  # REQ-2462
+        with_metric_condition(select)
     return tree.sql(dialect=_DIALECT), referenced

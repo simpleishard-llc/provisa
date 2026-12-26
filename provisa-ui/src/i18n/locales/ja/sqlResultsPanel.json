@@ -23,6 +23,7 @@
     "pageIndicator": "ページ {{page}} / {{total}}",
     "filterPlaceholder": "行を絞り込む…",
     "groupByCol": "{{label}} でグループ化",
+    "sortByCol": "{{label}} で並べ替え",
     "ungroupLevel": "レベル {{level}} のグループ化を解除",
     "resizeColumn": "列幅を変更",
     "nullValue": "null",

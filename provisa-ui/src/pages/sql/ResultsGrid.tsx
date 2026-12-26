@@ -37,7 +37,7 @@ import { COL_MIN, PAGE_SIZES } from "./types";
 import { formatCell } from "./formatCell";
 import { downloadXlsx, type ProvenanceEntry, type XlsxLabels } from "./exportXlsx";
 import type { ResultsGridState } from "./useResultsGrid";
-import { useScreenGrid } from "../../mcp/screenState";
+import { useScreenGrid, type ScreenSample } from "../../mcp/screenState";
 import { useDialogParam } from "../../components/modal/useDialogParam";
 import {
   TELEMETRY_ID_RE,
@@ -65,6 +65,8 @@ interface ResultsGridProps {
   /** REQ-1937: the rows held are only part of the result (cut at a row limit). A filter then
       applies to the rows loaded, and the grid says so. */
   rowsPartial?: boolean;
+  /** REQ-2430: the rows held are the run's sample (its mode and row count); null when not. */
+  rowsSample?: ScreenSample | null;
   /** REQ-2123: a row is clicked (the profile runs modal picks a run, or a measure's history). */
   onRowClick?: (row: Record<string, unknown>) => void;
   /** REQ-2123: the row drawn as selected. */
@@ -84,6 +86,7 @@ export function ResultsGrid({
   exportName = "results",
   fetchAllRows,
   rowsPartial = false,
+  rowsSample = null,
   onRowClick,
   selectedRow,
   cellHref,
@@ -91,10 +94,16 @@ export function ResultsGrid({
 }: ResultsGridProps) {
   const { t } = useTranslation();
   // REQ-2115: Polly's read_screen reports the grid's columns and row count, never its rows.
+  // REQ-2430: and each column's type, whether the rows are a sample, and the sort and grouping in
+  // force, so she sets the grid's own controls from where they stand.
   useScreenGrid({
     columns: grid.baseColumns.map(columnLabel),
+    types: grid.baseColumns.map((c) => grid.columnKinds[c]),
     rows: totalRowCount,
     partial: rowsPartial,
+    sample: rowsSample,
+    sort: grid.sorts.map((s) => ({ column: columnLabel(s.col), dir: s.dir })),
+    groupBy: grid.groupBy.map(columnLabel),
   });
   // Trace/span ids in any column drill down to the full span record.
   // REQ-2277 rule 4: a trace's or span's details open by the URL; the shell draws the dialog.
@@ -218,7 +227,11 @@ export function ResultsGrid({
     // minHeight 0: in a box only capped in height (a list that grows to its rows), the grid shrinks
     // to the cap and its rows scroll.
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+      {/* REQ-2430: the grid's controls change only what it shows (an export writes a file for
+          the reader), so Polly's presses on them ask no one to confirm (data-changes here, on
+          the filter chips and on the header row). */}
       <div
+        data-changes="false"
         style={{
           display: "flex",
           alignItems: "center",
@@ -370,6 +383,7 @@ export function ResultsGrid({
             fontSize: "0.72rem",
           }}
           data-testid="filter-chips"
+          data-changes="false"
         >
           {activeFilters.map((f) => (
             <Badge
@@ -414,7 +428,7 @@ export function ResultsGrid({
               minWidth: "100%",
             }}
           >
-            <thead>
+            <thead data-changes="false">
               <tr>
                 {displayColumns.map((c) => {
                   const sortIdx = sorts.findIndex((s) => s.col === c);
@@ -426,13 +440,33 @@ export function ResultsGrid({
                     <th
                       key={c}
                       className={sortEntry ? "col-sorted" : undefined}
+                      aria-sort={
+                        sortEntry
+                          ? sortEntry.dir === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : undefined
+                      }
                       style={{
                         width: colWidths[c] ?? autoWidths[c] ?? 140,
                         minWidth: COL_MIN,
                       }}
                     >
                       <div className="th-label" onClick={() => handleSort(c)}>
+                        {/* REQ-2430: the column's name is the sort control a reader and Polly reach
+                            by name and test id; its click sorts through the row's own, and Enter
+                            and Space sort as a click does. */}
                         <span
+                          role="button"
+                          tabIndex={0}
+                          aria-label={t("sqlResultsPanel.sortByCol", { label: columnLabel(c) })}
+                          data-testid={`results-sort-${c}`}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              handleSort(c);
+                            }
+                          }}
                           style={{
                             overflow: "hidden",
                             textOverflow: "ellipsis",
@@ -516,6 +550,7 @@ export function ResultsGrid({
                               variant="unstyled"
                               className="th-filter"
                               aria-label={`${t("sqlResultsPanel.filterPlaceholder")} ${columnLabel(c)}`}
+                              data-testid={`results-filter-${c}`}
                               value={filters[c] ?? ""}
                               onChange={(e) => {
                                 // Read before the updater: React runs a functional updater on a later

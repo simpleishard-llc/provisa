@@ -82,6 +82,23 @@ export interface EntitySource {
   separator: string | null;
 }
 
+/** REQ-2459: what each table the reader has is to an entity: its rows are it (``tables``), or it only
+ * refers to it (``references``). Nothing says there is another the reader may not see. */
+export interface EntityTableSet {
+  name: string;
+  definition: string | null;
+  /** Its hub's id; null where it has none registered, or the reader may not see it. */
+  hub_table_id: number | null;
+  tables: number[];
+  references: number[];
+}
+
+/** The entities the ERD draws, and the ids of the entity views, which it draws as no table. */
+export interface EntityTables {
+  entities: EntityTableSet[];
+  views: number[];
+}
+
 /** A role and its key space (an identifier's kind; none for a name, REQ-2281 amended
  * 2026-12-02). */
 export interface GroundingRoleChoice {
@@ -380,6 +397,10 @@ export const fetchEntities = () =>
 export const fetchEntity = (name: string) =>
   call<EntityDetail>("fetchEntity", `/admin/entities/${encodeURIComponent(name)}`);
 
+/** REQ-2459: what each table is to the entities, for the ERD's Entities view. */
+export const fetchEntityTables = () =>
+  call<EntityTables>("fetchEntityTables", "/admin/entities/tables");
+
 /** The entity each tagged column feeds, by table id and column name. */
 export const fetchEntityColumns = () =>
   call<Record<string, Record<string, string[]>>>("fetchEntityColumns", "/admin/entities/columns");
@@ -422,6 +443,16 @@ export interface GoldenRecordView {
   made_at: string | null;
   /** Seconds between rebuilds. */
   refresh_interval: number;
+  /** REQ-2281 (amended 2026-12-25): the relationships made with it that the caller reads. */
+  relationships: GoldenRelationship[];
+}
+
+/** A generated relationship of an adopted view: its Cypher type and the tables it joins. */
+export interface GoldenRelationship {
+  id: string;
+  name: string;
+  source: string;
+  target: string;
 }
 
 /** An entity's golden records: the views the caller reaches, the rest a count, and the domains the
@@ -440,11 +471,12 @@ export const adoptGoldenRecords = (
   body: { domain_id: string; table_name: string; refresh_interval: number },
 ) =>
   changesTables(
-    call<{ entity: string; domain_id: string; table_name: string }>(
-      "adoptGoldenRecords",
-      `/admin/entities/${encodeURIComponent(name)}/golden`,
-      json(body),
-    ),
+    call<{
+      entity: string;
+      domain_id: string;
+      table_name: string;
+      relationships: GoldenRelationship[];
+    }>("adoptGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`, json(body)),
   );
 
 export const fetchEntityReferences = (name: string) =>

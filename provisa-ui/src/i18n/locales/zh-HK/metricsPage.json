@@ -68,6 +68,34 @@
   "sqlJoinCanvas": {
     "removeMetric": "移除指標 {{metricName}}",
     "dimensionsHeading": "維度",
-    "noDimensions": "找不到相關的維度資料行"
+    "noDimensions": "找不到相關的維度資料行",
+    "count": "表: {{tables}} · 聯結: {{joins}}",
+    "dropHint": "將表從側邊欄拖到此畫布上",
+    "sqlError": "SQL 在第 {{line}} 行第 {{col}} 欄有錯誤: {{message}}。畫布顯示上次解析時的查詢。",
+    "sqlErrorNoPosition": "SQL 有錯誤: {{message}}。畫布顯示上次解析時的查詢。",
+    "readFailed": "畫布無法讀取 SQL: {{reason}}",
+    "editRefused": "未更改: {{reason}}",
+    "readOnly": "畫布以唯讀方式顯示此查詢；請在 SQL 中編輯。",
+    "metricNeedsEmpty": "指標會開始自己的查詢：請先清空 SQL。",
+    "notApproved": "不是已批准的關係",
+    "removeJoin": "移除此聯結",
+    "changeJoinType": "聯結類型：{{type}}。更改",
+    "joinKeeps": {
+      "inner": "僅相符的列",
+      "left": "亦包括在 {{table}} 中沒有相符項的列",
+      "right": "{{table}} 的所有列，不論是否相符",
+      "full": "兩側的所有列，不論是否相符"
+    },
+    "alsoInSql": "SQL 中的其他部分（唯讀）",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "子查詢或其他來源",
+      "select": "運算式",
+      "on": "聯結條件",
+      "using": "USING 聯結",
+      "union": "UNION 分支",
+      "statement": "陳述式",
+      "statements": "更多陳述式"
+    }
   }
 }

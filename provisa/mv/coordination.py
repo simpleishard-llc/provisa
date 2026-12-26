@@ -48,13 +48,15 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, case, func, insert, literal, or_, select, update
+from sqlalchemy import and_, case, func, insert, literal, null, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core.schema_org import materialized_views as _definitions
 from provisa.core.schema_org import mv_build_state as _mvt
 
 if TYPE_CHECKING:
+    from sqlalchemy import ColumnElement
+
     from provisa.core.database import Connection, Database
     from provisa.mv.models import MVDefinition
 
@@ -203,6 +205,22 @@ def unfinished_build(definition_version: str) -> str:
     return f"{_UNFINISHED}{definition_version}"
 
 
+def _of_definition(definition_version: str) -> list[str]:
+    """Every value of the record that says the stored rows are, or are being made, those of
+    ``definition_version``."""
+    return [
+        definition_version,
+        f"{_BUILDING}{definition_version}",
+        f"{_UNFINISHED}{definition_version}",
+    ]
+
+
+def _of_another(definition_version: str) -> "ColumnElement[bool]":
+    """Whether the record names no definition, or another than ``definition_version``."""
+    held = _mvt.c.materialized_definition_version
+    return or_(held.is_(None), held.not_in(_of_definition(definition_version)))
+
+
 async def claim_refresh(
     store: Database,
     mv_id: str,
@@ -277,6 +295,8 @@ async def claim_refresh(
                 ),
                 else_=literal(f"{_BUILDING}{definition_version}"),
             ),
+            # REQ-2131: nor is it known from when its log holds the definition's versions.
+            log_since=case((_of_another(definition_version), null()), else_=_mvt.c.log_since),
         )
     )
     async with store.acquire() as conn:
@@ -348,12 +368,16 @@ async def commit_refresh(
     definition_version: str | None,
     snapshot_id: str | None,
     unchanged: bool = False,
+    log_since: str | None = None,
 ) -> bool:
     """Fenced commit: finalize the shared row ONLY while this instance still owns a live
     lease. Returns False when the lease was lost — the caller must DISCARD its result rather
     than let a stale writer clobber a newer refresh. ``unchanged``: the refresh found nothing to
-    build, so the rows stay those of the build recorded before it (``built_at``)."""
+    build, so the rows stay those of the build recorded before it (``built_at``). ``log_since``: from
+    when the view's log holds the versions of ``definition_version`` (REQ-2131), None to leave what
+    the claim left."""
     now = datetime.now(UTC)
+    learned = {} if log_since is None else {"log_since": log_since}
     stmt = (
         update(_mvt)
         .where(
@@ -372,6 +396,7 @@ async def commit_refresh(
             snapshot_id=snapshot_id,
             writer=None,
             lease_until=None,
+            **learned,
         )
     )
     async with store.acquire() as conn:
@@ -449,6 +474,13 @@ async def record_build(
         if row_count is not None:
             values["row_count"] = row_count
     async with store.acquire() as conn:
+        if definition_version is not None:
+            # REQ-2131: what is known of the log is known of the definition recorded, no other.
+            await conn.execute_core(
+                update(_mvt)
+                .where(_mvt.c.mv_id == mv_id, _of_another(definition_version))
+                .values(log_since=None)
+            )
         await conn.upsert(_mvt, values, index_elements=["mv_id"])
         if unchanged:
             # A view whose first build had nothing to write was built by it.
@@ -483,6 +515,62 @@ async def stored_version(store: Database, mv_id: str) -> str | None:
             )
         ).first()
     return None if row is None else row.materialized_definition_version
+
+
+async def log_since(store: Database, mv_id: str, definition_version: str) -> str | None:
+    """From when the log of ``mv_id`` holds the versions of ``definition_version`` (REQ-2131), by
+    this region's record: the append stamp of its first build (ISO 8601), or ``LOG_WHOLE``; None
+    when the record does not say, or says it of another definition."""
+    async with store.acquire() as conn:
+        row = (
+            await conn.execute_core(
+                select(_mvt.c.log_since).where(
+                    _mvt.c.mv_id == mv_id,
+                    _mvt.c.materialized_definition_version.in_(_of_definition(definition_version)),
+                )
+            )
+        ).first()
+    return None if row is None else row.log_since
+
+
+async def begin_log(store: Database, mv_id: str, definition_version: str) -> None:
+    """Record that a build the event loop runs of ``definition_version`` begins to append to the
+    log of ``mv_id`` (REQ-2131), as :func:`claim_refresh` does for a claimed one. A log recorded as
+    another definition's is from here no definition's until the build has ended, whatever ends
+    it."""
+    stmt = (
+        update(_mvt)
+        .where(_mvt.c.mv_id == mv_id, _of_another(definition_version))
+        .values(
+            materialized_definition_version=unfinished_build(definition_version), log_since=None
+        )
+    )
+    async with store.acquire() as conn:
+        await conn.execute_core(stmt)
+
+
+async def record_log_since(
+    store: Database, mv_id: str, definition_version: str, since: str
+) -> None:
+    """Record from when the log of ``mv_id`` holds the versions of ``definition_version``, once a
+    build of it has appended (:func:`begin_log`)."""
+    stmt = (
+        update(_mvt)
+        .where(
+            _mvt.c.mv_id == mv_id,
+            _mvt.c.materialized_definition_version.in_(_of_definition(definition_version)),
+        )
+        .values(log_since=since)
+    )
+    async with store.acquire() as conn:
+        await conn.execute_core(stmt)
+
+
+async def forget_log(store: Database, mv_id: str) -> None:
+    """Record that nothing is known of the log of ``mv_id`` (REQ-2131): a build appends to it that
+    this region's record does not hold."""
+    async with store.acquire() as conn:
+        await conn.execute_core(update(_mvt).where(_mvt.c.mv_id == mv_id).values(log_since=None))
 
 
 def finished_build_of_another(version: str | None, definition_version: str) -> bool:

@@ -39,7 +39,7 @@ const ROUTE_KEYS: Readonly<Record<string, string>> = {
 };
 
 /** What the chart draws: the number and the column it is drawn by, each a picker where the answer has another. */
-function ChartPickers({
+export function ChartPickers({
   columns,
   shape,
   onChange,

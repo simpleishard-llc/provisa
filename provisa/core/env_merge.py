@@ -135,11 +135,22 @@ async def plan_merge(
     *,
     removals: bool = False,
     selection: list[str] | None = None,
+    agent_right: AgentChangeRight | None = None,
 ) -> MergeReport:
     """What :func:`merge_model` would do, without doing any of it. Validation runs in full, so a
-    plan that returns is a plan that can be applied."""
+    plan that returns is a plan that can be applied. ``agent_right``, when given, is told every
+    agent the merge would change in the target (REQ-2465)."""
     async with db.acquire() as conn:
-        return await _merge(conn, org_id, source_env, target_env, removals, selection, apply=False)
+        return await _merge(
+            conn,
+            org_id,
+            source_env,
+            target_env,
+            removals,
+            selection,
+            apply=False,
+            agent_right=agent_right,
+        )
 
 
 async def merge_model(

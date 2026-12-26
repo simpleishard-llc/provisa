@@ -43,7 +43,7 @@ pub use answer::{Answer, Outcome};
 #[cfg(unix)]
 pub use crate::core::{
     param, Cancel, CellEncoder, CellWriting, Client, Connection, Connections, Encoder, Fault, FileRead, Judges, Part, Pending, Recorder, Replica, Run, Said, Started, Statements,
-    Thrown, Unwritten, Why, Writing,
+    Teller, Thrown, Untold, Unwritten, Why, Writing,
 };
 #[cfg(unix)]
 pub use front::{

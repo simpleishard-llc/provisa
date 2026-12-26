@@ -13,7 +13,8 @@
 // as any link is, and Back returns to the graph as it was.
 
 import { detailHref } from "../components/list/useDetailParam";
-import { NAV_BAR, NAV_GROUPS } from "../components/navGroups";
+import { NAV_GROUPS, barPage } from "../components/navGroups";
+import type { ErdPage, GraphDiagramId } from "../api/favorites";
 import { meetsRequirement, type CapabilityRequirement } from "./capabilities";
 
 /** Each thing a graph draws or joins, by the page it lives on. */
@@ -140,8 +141,8 @@ export function termReviewHref(scan: number, draft?: number): string {
  * one, so a path with none is a defect, not a page every member opens. */
 export function pageRequirement(href: string): CapabilityRequirement {
   const path = href.split("?")[0];
-  const link = NAV_BAR.find((e) => e.kind === "link" && e.to === path);
-  if (link?.kind === "link") return link;
+  const link = barPage(path);
+  if (link !== undefined) return link;
   for (const group of NAV_GROUPS) {
     const item = group.items.find((i) => i.to === path && !i.comingSoon);
     if (item) return item;
@@ -168,14 +169,47 @@ export function pageLink(capabilities: string[], href: string): string | undefin
   return meetsRequirement(capabilities, pageRequirement(href)) ? href : undefined;
 }
 
+/** REQ-2459: the URL parameter naming the view the ERD opens in, Tables or Entities. */
+export const ERD_VIEW_PARAM = "erdView";
+
+/** The pages with the ERD as their view, and where each is. */
+const ERD_PAGES = {
+  tables: "/tables",
+  relationships: "/relationships",
+  entities: "/context/entities",
+} as const;
+
+/** A diagram that is one term's or product's graph: its node id's kind and the id in it. */
+const SUBJECT = /^(term|p):(.*)$/s;
+
+/** REQ-2425: a link that opens a diagram favorite: on the ERD of the page it was kept on, or on the
+ * page of its graph -- a term's and a product's with their panel open. */
+export function diagramHref(page: ErdPage | GraphDiagramId, id: number): string {
+  if (page === "ontology") return `/context/ontology?favorite=${id}`;
+  if (page === "product-map") return `/data-products?favorite=${id}`;
+  const subject = SUBJECT.exec(page);
+  if (subject !== null)
+    return `${entityHref(subject[1] === "term" ? "term" : "product", subject[2])}&favorite=${id}`;
+  // Schema's ERD is its own tab, not the page's `view`.
+  if (page === "schema") return `/schema?favorite=${id}`;
+  const route = page === "views" ? "/views" : ERD_PAGES[page as keyof typeof ERD_PAGES];
+  return `${route}?view=erd&favorite=${id}`;
+}
+
 /** A link to the ERD view of a page (REQ-2187): the focus, and the panel to open. */
 export function erdViewHref(
-  page: "tables" | "relationships",
+  page: keyof typeof ERD_PAGES,
   link: {
     domains?: string[];
     objects?: string[];
+    /** REQ-2459: the entities it is narrowed to. */
+    entities?: string[];
     table?: string | number;
     relationship?: string | number;
+    /** REQ-2459: the entity whose panel is open, on its Records tab. */
+    entity?: string;
+    /** REQ-2459: Tables or Entities; none for the page's own. */
+    view?: "tables" | "entities";
     /** REQ-2189: the saved layout shown; none for Automatic. */
     layout?: string | null;
     /** REQ-2368: the ERD's filter; none when empty. */
@@ -186,9 +220,12 @@ export function erdViewHref(
   const query = ["view=erd"];
   if (link.domains?.length) query.push(`domains=${list(link.domains)}`);
   if (link.objects?.length) query.push(`objects=${list(link.objects)}`);
+  if (link.entities?.length) query.push(`entities=${list(link.entities)}`);
+  if (link.view !== undefined) query.push(`${ERD_VIEW_PARAM}=${link.view}`);
   if (link.table !== undefined) query.push(`table=${q(link.table)}`);
   if (link.relationship !== undefined) query.push(`relationship=${q(link.relationship)}`);
+  if (link.entity !== undefined) query.push(`entity=${q(link.entity)}`);
   if (link.layout) query.push(`layout=${q(link.layout)}`);
   if (link.filter) query.push(`${ERD_FILTER_PARAM}=${q(link.filter)}`);
-  return `/${page}?${query.join("&")}`;
+  return `${ERD_PAGES[page]}?${query.join("&")}`;
 }

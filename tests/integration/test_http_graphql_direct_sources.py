@@ -703,7 +703,9 @@ def test_a_kept_read_that_fails_after_its_first_batch_is_answered_as_pythons_is(
         assert pythons.status == 200, pythons
         answered = json.loads(pythons.body)
         assert len(answered["data"]["parcels"]) == _STREAM_BATCH_ROWS, answered.get("errors")
-        assert "kept late boom" in answered["errors"][0]["message"], answered["errors"]
+        # The function's own text could quote its row, so it is never told: its SQLSTATE is (REQ-2087).
+        said = [error["message"] for error in answered["errors"]]
+        assert said == ["the source refused the statement (SQLSTATE 45000)"], answered["errors"]
 
         kept = _ask(server, query, None, role="whole")
         assert kept.status == pythons.status, kept

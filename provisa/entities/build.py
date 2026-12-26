@@ -3154,9 +3154,6 @@ class Resolution:
         hub = self.targets.hub_table(e.name)
         ts = cast(lit(self.now), "TIMESTAMP")
 
-        def staged() -> exp.Select:
-            return query([c("hub_key")], self._t("hub"))
-
         def unheld_by(table: exp.Table) -> exp.Not:
             """No row of ``table`` has the hub row's key. NOT EXISTS, never NOT IN, which
             PostgreSQL reads once per hub row where the keys outgrow its memory for hashing."""
@@ -3167,20 +3164,12 @@ class Resolution:
         sets: list[tuple[str, exp.Expr]] = [
             ("last_seen", ts),
             ("retired", boolean(False)),
-            *(
-                (
-                    name,
-                    exp.Subquery(
-                        this=query(
-                            [c(f"s.{name}")],
-                            self._t("hub", "s"),
-                            where=eq(c("s.hub_key"), col_of(hub, "hub_key")),
-                        )
-                    ),
-                )
-                for name in shown
-            ),
+            *((name, c(f"s.{name}")) for name in shown),
         ]
+        # One joined update: each staged row brought to its hub row by the join, never by a
+        # subquery a hub row, which PostgreSQL runs once per hub row over the whole stage.
+        restaged = update(hub.copy(), sets, eq(c("s.hub_key"), col_of(hub, "hub_key")))
+        restaged.set("from_", exp.From(this=self._t("hub", "s")))
         added = query(
             [
                 *_cs(*(f"s.{name}" for name in ("hub_key", *shown))),
@@ -3201,7 +3190,7 @@ class Resolution:
             # REQ-2394: a row under a key no identity holds is of no build that keys hub rows as
             # this one does: a derived row, replaced, never served under that key again.
             delete(hub.copy(), unheld_by(self._held(HUB_KEYS))),
-            update(hub.copy(), sets, in_query(col("hub_key"), staged())),
+            restaged,
             update(
                 hub.copy(),
                 [("retired", boolean(True))],

@@ -55,6 +55,13 @@ _JSON_TO_IR = {
 }
 
 
+#: The functions Provisa puts in a Cypher statement for a node a command's row names, by their
+#: lower-cased names (gql/translator_types); each is replaced by the node before the statement runs.
+_MARKERS = frozenset(
+    n.lower() for n in ("gds.util.asNode", "gds.util.asNodes", "provisa.asNodeItems")
+)
+
+
 @dataclass
 class ActionEnforcement:
     """What governance did to the response — surfaced by the admin test-invoke and the audit."""
@@ -149,7 +156,7 @@ def _off_contract(action_name: str, rows: list[dict], names: list[str]) -> str |
 def _governance_context(
     action: dict, cols: list[dict], role_id: str, state: Any
 ) -> tuple[Any, ActionEnforcement]:
-    from provisa.compiler.stage2 import GovernanceContext, resolve_row_cap
+    from provisa.compiler.stage2 import GovernanceContext
     from provisa.security.inheritance import expand_grants
     from provisa.security.masking import resolve, validate_masking_rule
     from provisa.security.meta_role import reader_chain
@@ -222,17 +229,86 @@ def _governance_context(
             # Rendered for the record of what was applied; nothing reads it back (REQ-913).
             enforcement.rls_filters_applied.append(rule_text(expr))
 
-    gov.limit_ceiling = resolve_row_cap(role, role.get("max_rows"))
+    gov.limit_ceiling = answer_cap(state, role_id)
     return gov, enforcement
 
 
+def capped_by_its_statement(tree: Any) -> bool:
+    """Whether a statement that composes a command's rows is one the role's row cap bounds as the
+    final answer, after it orders and limits them, as it bounds a table read (REQ-005): a read
+    that filters, projects, orders or limits the rows, and nothing else. Its rows are then read
+    whole by the command (:func:`govern_action_rows` ``capped=False``) and the statement's own
+    governance caps its answer. A statement that writes, aggregates (a count, a collected list),
+    groups, deduplicates, numbers rows in a window, skips rows, or computes a value over a
+    subquery is answered over the command's capped rows, as before: none learns of the rows past
+    the cap through such a form. A function the statement calls that is not known to compute one
+    value of one row counts as aggregating: the cap is lifted only where it is known to hold."""
+    import sqlglot.expressions as exp
+
+    if not isinstance(tree, (exp.Select, exp.SetOperation)):
+        return False  # a write, or a statement that is no query
+    if tree.find(
+        exp.AggFunc,
+        exp.Group,
+        exp.Window,
+        exp.Distinct,
+        exp.Offset,
+        exp.Insert,
+        exp.Update,
+        exp.Delete,
+        exp.Merge,
+    ):
+        return False
+    for node in tree.find_all(exp.SetOperation, exp.Func):
+        if isinstance(node, exp.SetOperation):
+            if node.args.get("distinct"):
+                return False
+            continue
+        if isinstance(node.parent, exp.Table) and node.parent.this is node:
+            continue  # a relation: a command's call, whose rows the statement reads
+        if node.find(exp.Select) is not None:
+            return False  # a value computed over a subquery's rows: ARRAY(SELECT …), EXISTS
+        if isinstance(node, exp.List):
+            return False  # DuckDB's list(): an aggregate sqlglot does not class as one
+        if isinstance(node, exp.Anonymous) and not _one_rows_value(node.name):
+            return False
+    return True
+
+
+def _one_rows_value(name: str) -> bool:
+    """Whether a function a statement calls by ``name`` computes one value of one row: one SQL
+    knows that is no aggregate, a marker Provisa puts in a statement for a command's call or a
+    node, or a per-row function the Cypher translator writes."""
+    import sqlglot.expressions as exp
+
+    from provisa.transpiler.engine_functions import _NAMED  # pyright: ignore[reportPrivateUsage]
+
+    low = name.lower()
+    if low.startswith("__provisa") or low in _MARKERS or low in _NAMED:
+        return True
+    known = exp.FUNCTION_BY_NAME.get(name.upper())
+    return known is not None and not issubclass(known, exp.AggFunc)
+
+
+def answer_cap(state: Any, role_id: str) -> int | None:
+    """The role's row cap on an answer (REQ-005), as a command's rows are governed under it."""
+    from provisa.compiler.stage2 import resolve_row_cap
+
+    role = model_in_force(state).roles.get(role_id) or {}
+    return resolve_row_cap(role, role.get("max_rows"))
+
+
 async def govern_action_rows(
-    rows: list[dict], action: dict, role_id: str, state: Any
+    rows: list[dict], action: dict, role_id: str, state: Any, *, capped: bool = True
 ) -> tuple[list[dict], ActionEnforcement | None]:
     """The response ``rows`` of ``action`` as ``role_id`` may see them, plus what was applied.
 
     ``None`` enforcement means the action declares no column contract, so there was nothing to
     bind; the rows are returned unchanged.
+
+    ``capped``: the role's row cap bounds these rows, which are the answer. False only where the
+    rows feed a statement whose own governance caps its answer after it orders and limits them
+    (:func:`capped_by_its_statement`): row rules, visibility and masks still apply here.
     """
     cols = contract_columns(action)
     if cols is None:
@@ -243,7 +319,6 @@ async def govern_action_rows(
         raise ApiError(502, "actions.response_off_contract", problem, action=action["name"])
 
     from provisa.cache.values_cte import InlineRows, with_values_ctes
-    from provisa.compiler.naming import apply_sql_name
     from provisa.compiler.stage2 import govern
     from provisa.core.ir_types import to_ir
     from provisa.executor.declared_rows import engine_rows
@@ -252,6 +327,9 @@ async def govern_action_rows(
     import sqlglot.expressions as exp
 
     gov, enforcement = _governance_context(action, cols, role_id, state)
+    if not capped:
+        # REQ-005: the composing statement's governance applies the cap to its final answer.
+        gov.limit_ceiling = None
     rel = relation_name(action["name"])
     # REQ-039: the read names only the columns the role is served -- a column it is not served
     # does not exist in its governed relation. The governed relation exposes each served column,
@@ -268,22 +346,20 @@ async def govern_action_rows(
         )
     ).from_(exp.table_(rel, quoted=True))
     given = engine_rows(rows, {c["name"]: c["type"] for c in cols})
-    # The governed relation reads its source's columns by their SQL names, as it does a table's. A
+    # The governed relation reads its source's columns by their own names, as it does a table's. A
     # column declared JSON is typed so, its value written as JSON, and is read back as the map,
     # list or value it is, not as its text.
     as_json = {c["name"] for c in cols if to_ir(c["type"]) == "json"}
     inline = InlineRows(
         rows=[
             {
-                apply_sql_name(n): json.dumps(value)
-                if n in as_json and value is not None
-                else value
+                n: json.dumps(value) if n in as_json and value is not None else value
                 for n, value in row.items()
             }
             for row in given
         ],
-        column_names=[apply_sql_name(n) for n in names],
-        column_types={apply_sql_name(n): "json" for n in as_json},
+        column_names=names,
+        column_types=dict.fromkeys(as_json, "json"),
     )
     governed = with_values_ctes(govern(read, gov), {rel: inline})
     from provisa.core.request_context import session_vars_for

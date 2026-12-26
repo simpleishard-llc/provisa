@@ -38,6 +38,10 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
     "the select tick of each proposal and its use-the-definition tick, each acted on by its own Approve",
   "components/admin/ontologyImport/ImportReviewPanel.tsx":
     "the undecided-only filter tick above an import's items; its edit and align forms are held to the shared layout",
+  "pages/agents/AgentBlocks.tsx":
+    "an agent's question box and domain picker, on its page: what is asked, not a form saved",
+  "pages/agents/TypedValueInput.tsx":
+    "one reusable control: a typed value beside an agent's question, or a setting on its page",
   "components/admin/RegionSelect.tsx": "one reusable control, placed by the form that uses it",
   "components/admin/TriggerLoad.tsx":
     "the window and ranking pickers above the trigger load view's lists, each applied on its choice",
@@ -97,8 +101,6 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "pages/LineagePage.tsx": "the role filter above the lineage graph",
   "pages/library/LibraryPage.tsx": "the Reviews due filter tick above the list of documents",
   "components/admin/TermFilterControls.tsx": "the filters above the Ontology term list",
-  "pages/context/EntityMapTab.tsx":
-    "the entity and record pickers above the Entities map, choosing the record whose graph is shown",
   "components/entities/RowPicker.tsx": "the search box that opens a record's own view",
   "plugins/provisa-tools.tsx": "controls of the GraphiQL tools plugin",
   "pages/tables/ProfileChecksBar.tsx": "the action bar above the profile results",
@@ -121,8 +123,8 @@ const IN_PLACE_EDIT: Readonly<Record<string, string>> = {
     "a kind's standing choice set in place in its row of a list, or in its heading",
   "pages/sources/ServiceNowApiList.tsx":
     "an API of a ServiceNow instance switched on or off in place in its row",
-  "components/ChatPanel.tsx":
-    "Polly's composer and the answer boxes of a question it asks, in the conversation itself",
+  "components/ChatConversation.tsx": "a chat's composer, and a message edited in the conversation",
+  "components/ChatRequests.tsx": "the answer boxes of a question a chat asks",
   "components/admin/GlossaryRelationships.tsx":
     "a term's relationship picked in the row that adds it, and a relationship's alias typed in its row, in the term's detail",
   "components/TagControl.tsx":

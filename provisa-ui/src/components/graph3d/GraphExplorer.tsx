@@ -17,15 +17,7 @@
 // from the focus alone (amended 2026-11-12: each hop a step between terms, then All); Related tables draws the tables related to those drawn, one step, in 3D;
 // a table's columns tied to no term drawn fold into one node; Reset view folds every table back.
 
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Chip, Group, Loader, SegmentedControl, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router-dom";
@@ -67,7 +59,6 @@ import {
   type GraphData,
   type GraphFilters,
   type GraphEdge,
-  type GraphNode,
   type GraphScope,
   type LayerId,
   type Preset,
@@ -80,15 +71,9 @@ import type { GraphHover } from "./graphScene";
 import { GraphDetail } from "./GraphDetail";
 import { GraphStage, type StageState } from "./GraphStage";
 import { LaneStage } from "./LaneStage";
-import {
-  entitiesOnly,
-  laneDiagram,
-  relatedEntities,
-  withNodes,
-  type EntityLink,
-  type Feeding,
-} from "./laneDiagram";
+import { laneDiagram, type Feeding } from "./laneDiagram";
 import { DimensionToggle } from "./DimensionToggle";
+import { GraphFavoriteStar } from "./GraphFavoriteStar";
 import { LayoutToggle } from "./LayoutToggle";
 import { OpenAsQuery, type CypherOf } from "./OpenAsQuery";
 import type { QueryLanguage, ViewCypher } from "./useOntology";
@@ -125,6 +110,7 @@ export function GraphExplorer({
   scope,
   preset: initialPreset,
   focus: initialFocus = null,
+  foci,
   home = null,
   onRest,
   selected: initialSelected = initialFocus,
@@ -136,18 +122,18 @@ export function GraphExplorer({
   search,
   settingsKey,
   optionsKey,
+  optionsLayers,
   exportName,
   query,
   within = null,
-  entityMap = null,
-  onPick,
-  actionsOf,
   testId = "graph3d",
 }: {
   data: GraphData;
   scope: GraphScope;
   preset: PresetId;
   focus?: string | null;
+  /** The nodes focused when the view opens, in place of ``focus`` (a favorite's, REQ-2425). */
+  foci?: string[];
   /** The product this view is the graph of: focused on it by the Focus filter, it offers the
    * rest of the model on asking, and Set Defaults comes back to it. */
   home?: string | null;
@@ -173,11 +159,14 @@ export function GraphExplorer({
   search?: string;
   /** Which graph's settings these are (graphSettings.ts): kept across reloads, per graph. */
   settingsKey: GraphKey;
-  /** Where its options -- hops, Include parameterized tables, Include views, 2D/3D -- are kept,
-   * ``settingsKey`` unless named: an inline graph names its expanded graph's, so the two open with
-   * the same options and a change in either shows in the other (maintainer 2026-12-21), while the
-   * expanded graph's other settings stay its own. */
+  /** Where its options -- hops, Include parameterized tables, Include views, Related tables,
+   * 2D/3D -- are kept, ``settingsKey`` unless named: an inline graph names its expanded graph's, so
+   * the two open with the same options and a change in either shows in the other (maintainer
+   * 2026-12-21), while the expanded graph's other settings stay its own. */
   optionsKey?: GraphKey;
+  /** The layers the graph kept under ``optionsKey`` opens with, where its Related tables is kept
+   * (an inline graph's expanded graph's layers); this graph's own unless named. */
+  optionsLayers?: LayerId[];
   /** What the graph's exports are named after; the preset drawn is added ("ontology-taxonomy"). */
   exportName: string;
   /** REQ-2136: the layers and the domain, edge type and status filters run in the view's query.
@@ -212,14 +201,6 @@ export function GraphExplorer({
    * holds only what is in them; its own domain filter chooses among them, narrowing further and
    * never past them. */
   within?: ReadonlySet<string> | null;
-  /** REQ-2281 (amended 2026-12-03; 2026-12-23): the Entities map, the lane diagram flipped
-   * (laneDiagram's ``entities``) with these edges between its entities, 2D only: the entities
-   * alone, or what a focus's hops reach, over these edges too. */
-  entityMap?: readonly EntityLink[] | null;
-  /** Told each node picked, beside its detail (the Entities map's entity, searched for a row). */
-  onPick?: (node: GraphNode) => void;
-  /** What the view offers of the picked node in its detail (GraphDetail). */
-  actionsOf?: (node: GraphNode) => ReactNode;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -271,8 +252,15 @@ export function GraphExplorer({
     tags: [] as string[],
     sensitivities: [] as string[],
   });
-  // Its options (hops, Include parameterized tables, Include views, 2D/3D), per graph.
-  const options = useGraphOptions(optionsKey ?? settingsKey, opensFlat, initialDepth);
+  // Its options (hops, Include parameterized tables, Include views, Related tables, 2D/3D), per
+  // graph.
+  const options = useGraphOptions(
+    optionsKey ?? settingsKey,
+    opensFlat,
+    initialDepth,
+    optionsLayers ?? openingLayers ?? presetOf(initialPreset).layers,
+  );
+  const [relatedOn, setRelated] = options.related;
   const preset: PresetId = scope.presetOrder.includes(saved.preset as PresetId)
     ? (saved.preset as PresetId)
     : initialPreset;
@@ -283,27 +271,32 @@ export function GraphExplorer({
   // as it was: a change made during a tour holds for the tour alone.
   const touring = useContext(TourRunningContext);
   const [tourFlat, setTourFlat] = useState(true);
-  // The entity map is a lane diagram, drawn in 2D only.
-  const flat = entityMap !== null || (touring ? tourFlat : options.flat);
+  const flat = touring ? tourFlat : options.flat;
   // A layer the graph always draws is on whatever was remembered (an old "ontology off" too).
   // REQ-2174 (2D SHOWS ONLY 2D CONTROLS): in 2D the lane diagram is the only layout and the
   // Layers control is not shown, so the preset's own layers are drawn.
   const presetLayers = openingLayers ?? presetOf(preset).layers;
+  // In 3D Related tables is the options' (kept with the expanded graph's), not the saved layers'.
   const layers = useMemo(
     () =>
       new Set([
         ...scope.implicitLayers,
         ...(flat
           ? presetLayers
-          : savedLayers.filter((l): l is LayerId => scope.layerOrder.includes(l as LayerId))),
+          : [
+              ...savedLayers.filter(
+                (l): l is LayerId => l !== "related" && scope.layerOrder.includes(l as LayerId),
+              ),
+              ...(relatedOn && scope.layerOrder.includes("related") ? (["related"] as const) : []),
+            ]),
       ]),
-    [savedLayers, scope, flat, presetLayers],
+    [savedLayers, scope, flat, presetLayers, relatedOn],
   );
   const orphans = saved.orphans as boolean;
   const rotate = saved.rotate as boolean;
   const attraction = Math.min(ATTRACTION_MAX, Math.max(ATTRACTION_MIN, saved.attraction as number));
   const grid = saved.grid as boolean;
-  const [focus, setFocus] = useState<string[]>(initialFocus ? [initialFocus] : []);
+  const [focus, setFocus] = useState<string[]>(foci ?? (initialFocus ? [initialFocus] : []));
   const { depth, setDepth } = options;
   const lateral = saved.lateral as boolean;
   // The neighbourhood a focus draws, to the depth chosen.
@@ -559,13 +552,8 @@ export function GraphExplorer({
     [drawOf, views.graph, data, whole],
   );
   // REQ-2174 (amended 2026-12-24, AN OPTION WITH NOTHING TO SHOW IS NOT DRAWN): read off the graph
-  // with nothing left out, so an option turned on or off never takes itself away. The entity map
-  // with no focus draws entities alone.
-  const mapAlone = entityMap !== null && filters.focus.length === 0;
-  const held = useMemo(
-    () => kindsHeld(data, mapAlone ? entitiesOnly(whole) : whole),
-    [data, whole, mapAlone],
-  );
+  // with nothing left out, so an option turned on or off never takes itself away.
+  const held = useMemo(() => kindsHeld(data, whole), [data, whole]);
   // REQ-2136, REQ-2174: the view opens as its own Cypher in every state: the walk its read states,
   // or -- a focus drawing a neighbourhood the read does not state -- the terms drawn.
   const viewCypher = query?.cypher ?? null;
@@ -620,43 +608,10 @@ export function GraphExplorer({
     (): Feeding | null => (sources === null ? null : { sources, focus: filters.focus }),
     [sources, filters.focus],
   );
-  const lanes = useMemo(() => {
-    if (!flat || foldedOver) return null;
-    if (entityMap === null) return laneDiagram(shown, data, expanded, null, feeding);
-    if (filters.focus.length === 0)
-      return laneDiagram(entitiesOnly(shown), data, expanded, entityMap, feeding);
-    // The focus's read follows its term links: the entities it is related to come from the whole
-    // graph, those the filters keep (a graph with no query is itself the whole).
-    const kept = visibleGraph(
-      queryAll ?? data,
-      on,
-      { ...filters, ...narrowed, focus: [] },
-      expanded,
-      reachScope,
-    );
-    const related = relatedEntities(kept, filters.focus, entityMap, depth);
-    return laneDiagram(
-      withNodes(shown, related),
-      withNodes(data, related),
-      expanded,
-      entityMap,
-      feeding,
-    );
-  }, [
-    flat,
-    foldedOver,
-    shown,
-    data,
-    queryAll,
-    on,
-    filters,
-    narrowed,
-    reachScope,
-    expanded,
-    entityMap,
-    depth,
-    feeding,
-  ]);
+  const lanes = useMemo(
+    () => (!flat || foldedOver ? null : laneDiagram(shown, data, expanded, feeding)),
+    [flat, foldedOver, shown, data, expanded, feeding],
+  );
   const drawn = lanes?.graph ?? folded;
   const over = foldedOver || drawn.nodes.length > cap;
   const at = useMemo(
@@ -679,10 +634,24 @@ export function GraphExplorer({
     [data, queryAll, catalog],
   );
 
+  // REQ-2425: what a favorite of the graph is called: the search, what it is focused on, or -- the
+  // rest of the model shown -- the term or product it is of.
+  const named = filters.focus.length === 0 && home !== null ? [home] : filters.focus;
+  const focusedNames =
+    (search ?? "").trim() ||
+    focusable
+      .filter((o) => named.includes(o.value))
+      .map((o) => o.label)
+      .join(", ");
+
+  // Layers chosen as a set (a preset's, the Layers menu's) leave Related tables as its own
+  // control has it.
+  const saveLayers = (chosen: readonly LayerId[]) =>
+    save("layers", [...chosen.filter((l) => l !== "related"), ...(relatedOn ? ["related"] : [])]);
   // A preset chooses its layers and its edge types afresh.
   const choosePreset = (p: PresetId) => {
     save("preset", p);
-    save("layers", [...presetOf(p).layers]);
+    saveLayers(presetOf(p).layers);
     save("edgeTypes", null);
     save("layout", "auto");
     setFrame((f) => f + 1);
@@ -713,8 +682,6 @@ export function GraphExplorer({
       return;
     }
     if (id !== null) setPicks((n) => n + 1);
-    const pickedNode = drawn.nodes.find((n) => n.id === id);
-    if (pickedNode) onPick?.(pickedNode);
     setSelected(id);
   };
   // A snippet is a glance: it turns and draws no grid, whatever the saved settings say; a drag
@@ -749,7 +716,7 @@ export function GraphExplorer({
     <Chip
       size="xs"
       checked={layers.has("related")}
-      onChange={(on) => toggleLayer("related", on)}
+      onChange={setRelated}
       data-testid={`${testId}-related`}
     >
       {t("graph3d.relatedTables")}
@@ -817,7 +784,6 @@ export function GraphExplorer({
     <LaneStage
       diagram={lanes}
       sources={sources}
-      onMap={entityMap !== null}
       selected={selected}
       setSelected={select}
       hover={hover}
@@ -882,7 +848,28 @@ export function GraphExplorer({
           aria-label={t("graph3d.preset")}
           data-testid={`${testId}-preset`}
         />
-        {entityMap === null && <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />}
+        {/* One group: the star stays beside the switch however the bar wraps. */}
+        <Group gap={4} wrap="nowrap">
+          <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
+          <GraphFavoriteStar
+            graph={settingsKey}
+            focused={focusedNames}
+            empty={drawn.nodes.length === 0}
+            state={{
+              settings: {
+                ...saved,
+                preset,
+                flat,
+                depth: depthValue(depth),
+                includeParameterized,
+                includeViews,
+              },
+              focus: filters.focus,
+              search: search ?? "",
+            }}
+            testId={testId}
+          />
+        </Group>
         {depthControl}
         {params.control(held.parameterized)}
         {views.control(held.views)}
@@ -967,7 +954,7 @@ export function GraphExplorer({
               (l) => offered.has(l) && !scope.implicitLayers.includes(l) && l !== "related",
             )}
             layers={layers}
-            onChange={(chosen) => save("layers", [...scope.implicitLayers, ...chosen])}
+            onChange={(chosen) => saveLayers([...scope.implicitLayers, ...chosen])}
             testId={testId}
           />
         )}
@@ -1093,7 +1080,6 @@ export function GraphExplorer({
             graph={drawn}
             data={data}
             sources={sources}
-            onMap={entityMap !== null}
             selected={selected}
             setHover={setHover}
             expanded={expanded}
@@ -1105,7 +1091,6 @@ export function GraphExplorer({
               setRotate(false);
               move("focus", id);
             }}
-            actionsOf={actionsOf}
             testId={testId}
           />
         </SidePanel>

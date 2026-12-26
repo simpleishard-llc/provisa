@@ -218,7 +218,13 @@ async def test_a_subscriber_of_an_avro_topic_with_no_registry_is_told_so_and_the
     monkeypatch.setattr(sub, "_build_provider_config", lambda *a: {})
     monkeypatch.setattr(sub, "_acquire_sse_slot", _no_slot)
     monkeypatch.setattr("provisa.subscriptions.registry.get_provider", lambda *a: feed)
-    request = SimpleNamespace(state=SimpleNamespace(role="analyst"), is_disconnected=_still_there)
+    from provisa.auth.models import AuthIdentity
+
+    identity = AuthIdentity(user_id="alice", email=None, display_name="alice", roles=["analyst"])
+    request = SimpleNamespace(
+        state=SimpleNamespace(role="analyst", identity=identity, active_org_id="acme"),
+        is_disconnected=_still_there,
+    )
 
     token = set_current_org("acme")
     try:

@@ -52,7 +52,7 @@ vi.mock("../api/admin", async (importOriginal) => ({
 
 import { ChatArtifact } from "../components/ChatArtifact";
 import { MarkdownLink } from "../components/DocsLink";
-import { NAV_GROUPS, landingPath } from "../components/navGroups";
+import { NAV_GROUPS, barPage, landingPath, pageRequirement } from "../components/navGroups";
 import { QueryIt } from "../components/QueryIt";
 import { RELATIONSHIP_SURFACES } from "../components/relationships/relationshipQueries";
 import { meetsRequirement } from "../lib/capabilities";
@@ -75,13 +75,21 @@ const explorePages = (held: string[]) =>
     .map((i) => i.to);
 
 describe("the chat and the Explore pages", () => {
-  it("chat opens the chat page and no other page of Explore", () => {
-    expect(explorePages(ASKER)).toEqual(["/explore"]);
+  it("chat opens the chat page, which is in Agents, and no page of Explore (REQ-2465)", () => {
+    expect(explorePages(ASKER)).toEqual([]);
+    expect(meetsRequirement(ASKER, pageRequirement("/explore")!)).toBe(true);
+    expect(barPage("/agents")).toMatchObject({ pages: [{ to: "/explore" }] });
   });
 
-  it("query_development opens every page of Explore but the chat", () => {
+  it("query_development opens every page of Explore and not the chat", () => {
     const all = NAV_GROUPS.find((g) => g.id === "explore")!.items.map((i) => i.to);
-    expect(explorePages(BUILDER)).toEqual(all.filter((to) => to !== "/explore"));
+    expect(explorePages(BUILDER)).toEqual(all);
+    expect(meetsRequirement(BUILDER, pageRequirement("/explore")!)).toBe(false);
+  });
+
+  it("opens the app on Agents only for a holder of chat with no page before it", () => {
+    expect(landingPath(["chat"], false)).toBe("/agents");
+    expect(landingPath([], false)).toBe("/admin/my-secrets");
   });
 
   it("does not change the page the app opens on", () => {

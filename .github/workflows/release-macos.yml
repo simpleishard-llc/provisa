@@ -315,6 +315,7 @@ jobs:
     uses: ./.github/workflows/notarize-macos.yml
     permissions:
       contents: write   # attaches the notarized DMGs to the draft release
+      actions: read     # the unnotarized DMGs, artifacts of this run
     with:
       version: ${{ inputs.version }}
       publish: ${{ inputs.publish }}

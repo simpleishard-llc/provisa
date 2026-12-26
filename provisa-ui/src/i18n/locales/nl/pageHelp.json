@@ -65,7 +65,9 @@
       "import": "Importeer een Hasura v2- of Hasura DDN-configuratie in het model.",
       "tags": "Definieer de tags die aangeven wat een object is, wat erop van toepassing is en waar het staat in zijn workflow en levenscyclus.",
       "contextEntities": "Bekijk de entiteiten die uit getagde kolommen zijn gebouwd en maak er een van een glossariumterm.",
-      "contextSearch": "Stel één vraag aan alle teksten die u mag lezen, in tabellen en documenten tegelijk."
+      "contextSearch": "Stel één vraag aan alle teksten die u mag lezen, in tabellen en documenten tegelijk.",
+      "agents": "Open een agent die u mag gebruiken, of kopieer het adres voor een MCP-client.",
+      "agent": "Vraag het een agent die zijn eigen domeinen, commando's en instructies kent."
     }
   }
 }

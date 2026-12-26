@@ -176,7 +176,8 @@
       "parameter_required": "तालिका '{{table}}' को पैरामीटर {{parameters}} चाहिए: हर एक को मान दें (SQL में उसके कॉलम पर WHERE शर्त, GraphQL में एक आर्ग्युमेंट)।",
       "parameter_wrong_type": "पैरामीटर {{parameter}} प्रकार {{type}} का मान लेता है; '{{value}}' वैसा मान नहीं है।",
       "statement_failed": "सर्वर के भीतर स्टेटमेंट विफल हुआ ({{kind}}): {{error}}",
-      "view_being_rebuilt": "व्यू {{view}} फिर से बनाया जा रहा है: इसकी पंक्तियाँ बनने के बाद इसे, या किसी ऐसे व्यू को जिसे यह पढ़ता है, फिर से परिभाषित किया गया। वह बिल्ड पूरा होने पर इसे पढ़ा जा सकता है।"
+      "view_being_rebuilt": "व्यू {{view}} फिर से बनाया जा रहा है: इसकी पंक्तियाँ बनने के बाद इसे, या किसी ऐसे व्यू को जिसे यह पढ़ता है, फिर से परिभाषित किया गया। वह बिल्ड पूरा होने पर इसे पढ़ा जा सकता है।",
+      "statement_not_served": "यह स्टेटमेंट समर्थित नहीं है: केवल क्वेरी, डेटा लेखन (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) और सत्र की अपनी अस्थायी टेबल समर्थित हैं।"
     },
     "discovery": {
       "adapter_missing_discover_schema": "'{{source_type}}' का अडैप्टर discover_schema लागू नहीं करता",
@@ -208,7 +209,13 @@
       "vendor_unknown": "{{vendor}} यहाँ कोई मॉडल सूचीबद्ध नहीं करता; मॉडल का नाम दर्ज करें।",
       "answer_unreadable": "मॉडल के उत्तर में कोई पढ़ने योग्य सूची नहीं थी।",
       "source_tables_outside_domains": "चुनी गई स्रोत तालिकाएँ डोमेन फ़िल्टर में चुने गए डोमेन से बाहर हैं: {{names}}।",
-      "target_tables_outside_domains": "चुनी गई लक्ष्य तालिकाएँ डोमेन फ़िल्टर में चुने गए डोमेन से बाहर हैं: {{names}}।"
+      "target_tables_outside_domains": "चुनी गई लक्ष्य तालिकाएँ डोमेन फ़िल्टर में चुने गए डोमेन से बाहर हैं: {{names}}।",
+      "defined_table_field_required": "{{field}} आवश्यक है।",
+      "defined_table_key_pattern_unreadable": "यह इंजन Redis टेबल {{table}} को केवल {{expected}} कुंजियों से पढ़ता है, {{pattern}} से नहीं। टेबल का नाम उसके कुंजी उपसर्ग पर रखें।",
+      "defined_table_value_type_unreadable": "यह इंजन {{value_type}} प्रकार के Redis मान नहीं पढ़ सकता; hash और string पढ़ सकता है।",
+      "defined_table_range_invalid": "समय सीमा {{range}} ऐसी संख्या नहीं है जिसके बाद s, m, h या d हो, जैसे 1h।",
+      "defined_table_engine_reads_live": "यह इंजन {{source_type}} को अपने कनेक्टर से पढ़ता है, जिसमें परिभाषित टेबल नहीं होतीं। सूची से टेबल चुनें।",
+      "defined_table_registered": "इस स्रोत की टेबल {{table}} पहले से पंजीकृत है।"
     },
     "llm": {
       "request_failed": "मॉडल को भेजा गया अनुरोध विफल रहा: {{reason}}",
@@ -221,7 +228,8 @@
     },
     "front_door": {
       "coordinator_waking": "एनवायरनमेंट शुरू हो रहा है। यह लगभग पाँच मिनट में तैयार होगा।",
-      "coordinator_updating": "वातावरण अपडेट हो रहा है। यह जल्द ही वापस उपलब्ध होगा।"
+      "coordinator_updating": "वातावरण अपडेट हो रहा है। यह जल्द ही वापस उपलब्ध होगा।",
+      "coordinator_out_of_hours": "यह एनवायरनमेंट दिन में सीमित घंटे चलता है, और आज के घंटे पूरे हो चुके हैं। यह लगभग इस समय फिर खुलेगा: {{opens_at, localTime}}।"
     },
     "functions": {
       "approval_denied": "'{{name}}' के लिए अनुमोदन अस्वीकृत: {{reason}}",
@@ -1180,7 +1188,8 @@
       "invalid": "एजेंट मान्य नहीं है: {{reason}}",
       "unknown_reference": "एजेंट ऐसे आइटम ({{kind}}) का नाम लेता है जो मौजूद नहीं है: {{names}}",
       "change_not_permitted": "इससे एजेंट {{name}} बदल जाएगा: इसके लिए {{domains}} में {{right}} चाहिए",
-      "setting_refused": "सेटिंग {{setting}} सहेजी नहीं गई: {{reason}}"
+      "setting_refused": "सेटिंग {{setting}} सहेजी नहीं गई: {{reason}}",
+      "no_chat_page": "एजेंट {{name}} का कोई चैट पेज नहीं है"
     },
     "improvement_request": {
       "sign_in_required": "सुधार का अनुरोध करने के लिए साइन इन करें।",

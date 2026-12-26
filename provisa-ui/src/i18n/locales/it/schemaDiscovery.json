@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "Individuazione dello schema: {{sourceId}}",
-    "close": "Chiudi",
     "collection": "Raccolta",
     "collectionPlaceholder": "ad es. users",
-    "indexPattern": "Pattern indice",
-    "indexPatternPlaceholder": "ad es. nginx-access-*",
     "keyspace": "Keyspace",
     "keyspacePlaceholder": "ad es. analytics",
     "table": "Tabella",
     "tablePlaceholder": "ad es. user_events",
-    "metricName": "Nome metrica",
-    "metricNamePlaceholder": "ad es. http_request_duration_seconds",
     "kafkaTopic": "Topic",
     "kafkaTopicPlaceholder": "ad es. orders",
     "kafkaSchemaRegistryUrl": "URL dello Schema Registry (facoltativo)",
@@ -20,12 +14,8 @@
     "kafkaBootstrapServers": "Bootstrap server (facoltativo)",
     "kafkaBootstrapServersPlaceholder": "ad es. localhost:9092",
     "kafkaBootstrapServersDescription": "Usato solo durante il campionamento (URL dello Schema Registry lasciato vuoto); per impostazione predefinita usa host:porta dell'origine",
-    "discover": "Individua schema",
-    "discovering": "Individuazione in corso...",
     "addColumn": "+ Aggiungi colonna",
     "noColumnsDiscovered": "Nessuna colonna individuata. L'origine potrebbe richiedere dati da connessione live, oppure è possibile aggiungere le colonne manualmente.",
-    "selectColumnRequired": "Selezionare almeno una colonna con un nome",
-    "domainTableRequired": "ID dominio e nome della tabella sono obbligatori",
     "selectAllColumns": "Seleziona tutte le colonne",
     "selectedOfAll": "{{selected}} colonne selezionate su {{total}}, in tutte le pagine",
     "selectColumn": "Seleziona colonna {{name}}",
@@ -42,13 +32,7 @@
     "aliasOptional": "facoltativo",
     "descriptionOptional": "facoltativo",
     "removeColumn": "Rimuovi colonna {{name}}",
-    "registerTableHeading": "Registra tabella",
-    "domainId": "ID dominio",
-    "domainIdPlaceholder": "ad es. analytics",
-    "schema": "Schema",
-    "tableName": "Nome tabella",
-    "tableNamePlaceholder": "ad es. user_events",
-    "register": "Registra tabella",
-    "registering": "Registrazione in corso..."
+    "rowColumns": "Ogni riga ha anche: {{columns}}.",
+    "readColumns": "Leggi colonne"
   }
 }

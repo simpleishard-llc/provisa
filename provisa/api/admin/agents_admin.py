@@ -23,11 +23,12 @@ chat page.
 
 What a person sees and sets of an agent they may use:
 
-* ``GET /admin/agents/{name}/contract`` -- its contract (``agents.contract.describe``), with the
-  value of each setting for the caller. The one description the chat page, the MCP address and the
-  embedded chat read.
+* ``GET /admin/agents/{name}/contract`` -- what a call of it takes and the results it returns
+  (``agents.contract.describe``): all that another program calling it is told.
+* ``GET /admin/agents/{name}/page`` -- its page (``agents.contract.describe_page``): its layout, and
+  each setting with its value for the caller. What the chat page and the embedded chat draw.
 * ``PUT /admin/agents/{name}/settings`` -- the caller's own values, all of them: a setting left out
-  goes back to its default.
+  goes back to its default. Answered with the page.
 * ``GET /admin/agent-widgets`` -- the widgets a layout block may be, each with its parameters.
 
 What their owners define, for a holder of ``agent_rw`` in the agent's domain:
@@ -50,6 +51,7 @@ An environment deploy, merge or undo that changes an agent asks for ``agent_rw``
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Request
@@ -59,13 +61,19 @@ from pydantic.alias_generators import to_camel
 from provisa.agents.contract import (
     WIDGETS,
     AgentContract,
+    AgentSetting,
+    LayoutBlock,
+    View,
     contract_of,
     describe,
+    describe_page,
     setting_refusal,
+    settings_of,
     values_in_force,
 )
 from provisa.agents.mcp_address import ServedAgent
 from provisa.agents.offer import Reach, offered
+from provisa.agents.plan import reasoning
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
     acting_role_of_request,
@@ -83,7 +91,7 @@ from provisa.security.rights import Capability
 if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.core.env_deploy import AgentChangeRight
-    from provisa.core.models import ProvisaConfig
+    from provisa.core.models import Agent, ProvisaConfig
 
 router = APIRouter(prefix="/admin", tags=["admin", "agents"])
 
@@ -97,6 +105,7 @@ class AgentBody(BaseModel):
 
     domain_id: str
     roles: list[str]
+    purpose: str | None = None
     other_domains: list[str] = Field(default_factory=list)
     commands: list[str] = Field(default_factory=list)
     instructions: str | None = None
@@ -105,8 +114,14 @@ class AgentBody(BaseModel):
     opening_message: str | None = None
     suggested_questions: list[str] = Field(default_factory=list)
     chat_page: bool = False
-    # Checked with the agent (models.Agent), so that a contract refused is refused with its reason.
+    # Checked with the agent (models.Agent), so that what is refused is refused with its reason.
     contract: dict[str, Any] | None = None
+    settings: list[Any] = Field(default_factory=list)
+    layout: list[Any] = Field(default_factory=list)
+    update_when: str | None = None
+    views: list[Any] = Field(default_factory=list)
+    # Its steps (agents.plan); left out, those of an agent that reasons.
+    plan: list[Any] = Field(default_factory=lambda: [step.model_dump() for step in reasoning()])
 
 
 class SettingValuesBody(BaseModel):
@@ -182,12 +197,17 @@ async def agent_to_use(role_id: str, name: str) -> dict[str, Any]:
 async def agent_at_mcp_address(request: Request, name: str) -> ServedAgent:
     """The agent ``name`` as its MCP address serves it to the caller: the entitlement alone is
     asked, and what it names is offered as far as the caller's own rights reach."""
-    from provisa.api.app import state
-    from provisa.security.rights import SYSTEM_DOMAINS
-    from provisa.core.repositories import agent as agent_repo
+    _agent_user(request)
+    return await _served(request, await agent_to_use(acting_role_of_request(request), name))
 
-    person = _agent_user(request)
-    held = await agent_to_use(acting_role_of_request(request), name)
+
+async def _served(request: Request, held: dict[str, Any]) -> ServedAgent:
+    """The stored agent ``held``, found to be the caller's to use, as the caller is served it."""
+    from provisa.api.app import state
+    from provisa.core.repositories import agent as agent_repo
+    from provisa.security.rights import SYSTEM_DOMAINS
+
+    person, name = _agent_user(request), held["name"]
     offer = offered(held, _reach(request))
     assert offer is not None  # agent_to_use refused whoever is not entitled to it
     # A command of a domain it does not work within is refused there (action_exec), so not named.
@@ -200,16 +220,24 @@ async def agent_at_mcp_address(request: Request, name: str) -> ServedAgent:
         agent=held,
         domains=tuple(offer["domains"]),
         commands=commands,
-        settings=values_in_force(contract_of(held), offer["domains"], kept),
+        settings=values_in_force(settings_of(held), offer["domains"], kept),
     )
 
 
-async def agent_to_chat_with(request: Request, name: str) -> dict[str, Any]:
-    """The agent ``name`` as it is stored, for a caller who chats with it: the chat right and the
-    entitlement, each refused by name."""
+async def agent_to_chat_with(request: Request, name: str) -> ServedAgent:
+    """The agent ``name`` for a caller who chats with it: the chat right and the entitlement, each
+    refused by name, and so is an agent that has no chat page."""
     _require_user(request)
     require_capability_request(request, Capability.CHAT.value)
-    return await agent_to_use(acting_role_of_request(request), name)
+    held = await agent_to_use(acting_role_of_request(request), name)
+    if not held["chat_page"]:
+        raise ApiError(
+            404,
+            "agents.no_chat_page",
+            f"The agent {name!r} has no chat page; it is reached at its MCP address",
+            name=name,
+        )
+    return await _served(request, held)
 
 
 @router.get("/agents")
@@ -259,19 +287,25 @@ async def get_definition(request: Request, name: str) -> dict:
     return _answer(request, held)
 
 
-@router.put("/agent-definitions/{name}")
-async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
+def _checked(name: str, body: AgentBody) -> "Agent":
+    """The agent ``body`` defines, refused with its reason when it cannot be one."""
     from provisa.core.models import Agent
-    from provisa.core.repositories import agent as agent_repo
 
-    require_capability_request(request, AGENT_RW)
     try:
-        agent = Agent(name=name, **body.model_dump())
+        return Agent(name=name, **body.model_dump())
     except ValidationError as exc:
         reason = "; ".join(
             ": ".join(filter(None, (".".join(map(str, e["loc"])), e["msg"]))) for e in exc.errors()
         )
         raise ApiError(422, "agents.invalid", reason, reason=reason) from exc
+
+
+@router.put("/agent-definitions/{name}")
+async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
+    from provisa.core.repositories import agent as agent_repo
+
+    require_capability_request(request, AGENT_RW)
+    agent = _checked(name, body)
     async with _db().acquire() as conn:
         async with conn.transaction():
             held = await agent_repo.get(conn, name)
@@ -290,6 +324,22 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
                 ) from exc
     await _serve_agents_as_stored()
     return _answer(request, agent.model_dump())
+
+
+@router.post("/agent-definitions/{name}/page")
+async def preview_page(request: Request, name: str, body: AgentBody) -> dict:
+    """The page the definition would draw, for the live view beside its form; nothing is kept."""
+    require_capability_request(request, AGENT_RW)
+    agent = _checked(name, body)
+    require_right_in_domains_request(request, AGENT_RW, {agent.domain_id})
+    held = agent.model_dump()
+    domains = list(dict.fromkeys([agent.domain_id, *agent.other_domains]))
+    layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
+    parts = _Offered(contract_of(held), settings_of(held), layout, held["views"], domains)
+    return {
+        "page": parts.page({}),
+        "contract": describe(parts.contract, parts.settings, domains, {}),
+    }
 
 
 @router.delete("/agent-definitions/{name}")
@@ -364,29 +414,54 @@ def _agent_user(request: Request) -> str:
     )
 
 
-async def _offered_contract(
-    conn: "Connection", request: Request, name: str
-) -> tuple[AgentContract, list[str]]:
-    """The contract of the agent ``name`` and the domains of it the caller is offered; refused as
-    :func:`get_agent` refuses."""
+@dataclass(frozen=True)
+class _Offered:
+    """The parts of an agent that a person entitled to it sees and sets, and the domains of it they
+    are offered."""
+
+    contract: AgentContract
+    settings: list[AgentSetting]
+    layout: list[LayoutBlock]
+    views: list[View]
+    domains: list[str]
+
+    def page(self, kept: Mapping[str, Any]) -> dict[str, Any]:
+        return describe_page(
+            self.contract, self.settings, self.layout, self.views, self.domains, kept
+        )
+
+
+async def _offered_parts(conn: "Connection", request: Request, name: str) -> _Offered:
+    """The agent ``name`` as the caller is offered it; refused as :func:`get_agent` refuses."""
     from provisa.core.repositories import agent as agent_repo
 
     held = await agent_repo.get(conn, name)
     offer = None if held is None else offered(held, _reach(request))
     if held is None or offer is None:
         raise _not_found(name)
-    return contract_of(held), offer["domains"]
+    layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
+    return _Offered(contract_of(held), settings_of(held), layout, held["views"], offer["domains"])
 
 
-@router.get("/agents/{name}/contract")
-async def get_contract(request: Request, name: str) -> dict:
+async def _offered_and_kept(request: Request, name: str) -> tuple[_Offered, dict[str, Any]]:
     from provisa.core.repositories import agent as agent_repo
 
     person = _agent_user(request)
     async with _db().acquire() as conn:
-        contract, domains = await _offered_contract(conn, request, name)
-        kept = await agent_repo.kept_values(conn, name, person)
-    return describe(contract, domains, kept)
+        parts = await _offered_parts(conn, request, name)
+        return parts, await agent_repo.kept_values(conn, name, person)
+
+
+@router.get("/agents/{name}/contract")
+async def get_contract(request: Request, name: str) -> dict:
+    parts, kept = await _offered_and_kept(request, name)
+    return describe(parts.contract, parts.settings, parts.domains, kept)
+
+
+@router.get("/agents/{name}/page")
+async def get_page(request: Request, name: str) -> dict:
+    parts, kept = await _offered_and_kept(request, name)
+    return parts.page(kept)
 
 
 @router.put("/agents/{name}/settings")
@@ -396,9 +471,9 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
     person = _agent_user(request)
     async with _db().acquire() as conn:
         async with conn.transaction():
-            contract, domains = await _offered_contract(conn, request, name)
+            parts = await _offered_parts(conn, request, name)
             for setting, value in body.values.items():
-                reason = setting_refusal(contract, setting, value, domains)
+                reason = setting_refusal(parts.settings, setting, value, parts.domains)
                 if reason is not None:
                     raise ApiError(
                         422,
@@ -408,7 +483,7 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
                         reason=reason,
                     )
             await agent_repo.keep_values(conn, name, person, body.values)
-    return describe(contract, domains, body.values)
+    return parts.page(body.values)
 
 
 @router.get("/agent-widgets")

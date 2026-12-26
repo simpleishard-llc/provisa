@@ -25,6 +25,8 @@
       "odata": "See where an OData client connects, and read the entity sets this deployment serves your role.",
       "openapi": "Read the REST API's OpenAPI description for your role and try its operations.",
       "explore": "Ask an AI assistant questions it answers from governed data through Provisa's MCP tools.",
+      "agents": "Open an agent you may use, or copy its address for an MCP client.",
+      "agent": "Ask an agent that knows its own domains, commands and instructions.",
       "python": "Run Python in the browser against the data your role can read.",
       "notebook": "Work in a Jupyter notebook that reads the data your role can read.",
       "contextHealth": "See the health of the context layer at a glance, and approve the terms waiting for review.",

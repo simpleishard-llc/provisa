@@ -425,6 +425,28 @@ class EngineBackend:
 
         await asyncio.to_thread(commit_in_store, self.engine.materialize_store(), placed)
 
+    async def write_store(
+        self,
+        state: Any,
+        runtime: Any,
+        statements: Sequence[exp.Expr],
+        placed: Sequence[PlacedRows],
+        *,
+        reason: str,
+    ) -> None:
+        """Run ``statements`` (PostgreSQL trees that read and write this engine's store alone), then
+        put ``placed`` in place (:meth:`place_rows`), as the system's own work for ``reason``. The
+        base engine writes its store itself: each statement is one of its own."""
+        del state
+        from provisa.federation.execution_auth import run_as_system
+
+        for statement in statements:
+            # Off the event loop: one may hold a batch of rows (REQ-2404).
+            physical = await asyncio.to_thread(runtime.engine_physical, statement)
+            await run_as_system(runtime, physical, reason)
+        if placed:
+            await runtime.place_rows(placed, reason=reason)
+
     async def lays_out_placed_rows(self, state: Any, *, schema: str, table: str) -> bool:
         """Whether the standing table ``schema.table`` is laid out as :meth:`place_rows` replaces
         rows in it. True for a store that replaces them in any table."""
@@ -1111,14 +1133,14 @@ class EngineBackend:
             ):
                 return {}
         if self.engine.native_store == "duckdb":
-            from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+            from provisa.federation.listing_attach import listing_runtime
 
             merged = self._merged_source(source, schema_name, table_name)
             import duckdb
 
-            runtime = DuckDBFederationRuntime()
             try:
-                return runtime.introspect_columns(merged)
+                with listing_runtime() as runtime:
+                    return runtime.introspect_columns(merged)
             except duckdb.Error:
                 # Engine can't reach the source right now (e.g. offline extension install,
                 # source down): keep declared types. Introspection only augments — logged.
@@ -1129,8 +1151,6 @@ class EngineBackend:
                     exc_info=True,
                 )
                 return {}
-            finally:
-                runtime.close()
         if self.engine.native_store == "clickhouse":  # REQ-909 / REQ-912
             from types import SimpleNamespace
 
@@ -1353,6 +1373,32 @@ class TrinoBackend(EngineBackend):
         from provisa.federation.replica_target import copy_batch
 
         await asyncio.to_thread(copy_batch, self.engine.materialize_store(), schema, table, batch)
+
+    async def write_store(
+        self,
+        state: Any,
+        runtime: Any,
+        statements: Sequence[exp.Expr],
+        placed: Sequence[PlacedRows],
+        *,
+        reason: str,
+    ) -> None:
+        """Written in the store, in one transaction on a connection to it: Trino's connector makes
+        a merge of an UPDATE or DELETE it cannot send whole to the store, refuses one on a table
+        with no primary key, and commits each statement alone. A table is made before it, by Trino:
+        two transactions that each make one they share (two entities' of one domain) see no table
+        of the other's, and the second to commit fails."""
+        import sqlglot.expressions as exp
+
+        from provisa.federation.placed_rows import commit_in_store
+
+        made: list[exp.Expr] = []
+        rest: list[exp.Expr] = []
+        for statement in statements:
+            plain = isinstance(statement, exp.Create) and statement.expression is None
+            (made if plain else rest).append(statement)
+        await super().write_store(state, runtime, made, (), reason=reason)
+        await asyncio.to_thread(commit_in_store, self.engine.materialize_store(), placed, rest)
 
     def session_rows(self, state: Any) -> Any:
         """REQ-2176: Trino's session tables are in its PostgreSQL materialization store, written

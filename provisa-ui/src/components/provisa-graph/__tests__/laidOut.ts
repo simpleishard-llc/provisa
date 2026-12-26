@@ -12,7 +12,7 @@
 // measure what it draws.
 
 import cytoscape from "cytoscape";
-import { laneDiagram, type At, type EntityLink } from "../../graph3d/laneDiagram";
+import { LANES, laneDiagram, type At } from "../../graph3d/laneDiagram";
 import { laneGraph } from "../../graph3d/laneGraph";
 import type { GraphData } from "../../graph3d/graphModel";
 import type { Core } from "../core";
@@ -33,17 +33,17 @@ const headlessCanvas: CyCanvas = {
   },
 };
 
-/** ``data`` laid out as LaneStage lays it out, headless; with ``links``, as the entity map. */
-export async function laidOut(data: GraphData, links: EntityLink[] | null = null) {
-  const d = laneDiagram(data, data, new Set(), links);
+/** ``data`` laid out as LaneStage lays it out, headless. */
+export async function laidOut(data: GraphData) {
+  const d = laneDiagram(data, data, new Set());
   const graph = laneGraph(
     d,
     (n) => `+${n} columns`,
     (k) => k,
   );
   const opts: LanesOptions = {
-    lanes: d.lanes.map((l) => ({ id: l, title: l })),
-    beside: d.beside,
+    lanes: LANES.map((l) => ({ id: l, title: l })),
+    beside: "term",
   };
   const elements = graphElements(graph);
   const cy = cytoscape({
@@ -65,7 +65,7 @@ export async function laidOut(data: GraphData, links: EntityLink[] | null = null
   );
   const at = (id: string): At => cy.getElementById(id).position();
   /** Each line as drawn: the lines inside the term lane by the route beside it, the rest straight. */
-  const routes = besideRoutes(cy, d.beside);
+  const routes = besideRoutes(cy, "term");
   const overlay = new Set(graph.edges.filter((e) => e.overlay).map((e) => e.id));
   return { d, cy, at, route: (id: string) => routes.get(id), overlay };
 }

@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """REQ-2281 HUB AND LINKS, served: the hubs, link, edge and values tables as registered
-materialized views.
+materialized views, and each entity's golden record as a plain one.
 
 Each entity's hub and values table is a view of the Entities domain; each source domain's link
 table and entity edge table is a view of that domain. Each is a registered table of the derived
@@ -21,15 +21,21 @@ reported by the materialized view machinery, whose build of it is the entity bui
 of its registration (``views.stored_target``), where the entity build writes it
 (:mod:`provisa.entities.runner`) on every engine.
 
+THE GOLDEN RECORD IS SERVED (amended 2026-12-25): beside its hub and values table each entity has
+a plain view, ``<entity>__golden``, the pivot of the values table (:mod:`provisa.entities.golden`).
+It is no build: a read of it is a read of the hub and the values table, governed as they are.
+
 Each is registered under a stored name unique in the environment (``entity_<kind>__<slug>``) and
 served under its model name, its alias: the entity's name for a hub, ``<entity>__values`` for a
-values table, ``<domain>_entity_links`` and ``<domain>_entity_edges`` for a domain's link and
+values table, ``<entity>__golden`` for a golden record, ``<domain>_entity_links`` and ``<domain>_entity_edges`` for a domain's link and
 edge tables.
 
 The relationships an entity's groundings generate are added to each schema build, between the
 grounded tables and the hubs, through each domain's link table as the junction
 (:mod:`provisa.entities.relationships`), and each entity's values table relates to its hub on
-``hub_key``, by the ids the registered views hold in that build.
+``hub_key``, by the ids the registered views hold in that build. The same groundings relate each
+source table to the entity's golden record, and to each materialized view a domain adopted its
+golden records as (:func:`golden_relationships`).
 """
 
 # Requirements: REQ-2281, REQ-1375
@@ -40,13 +46,16 @@ import hashlib
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.naming import domain_to_sql_name, junction_field_name, library_table_alias
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import HUB_COLUMNS, LINK_COLUMNS, VALUE_COLUMNS
 from provisa.entities.model import ENTITIES_DOMAIN_ID, KEY_ROLE
+
+if TYPE_CHECKING:
+    from provisa.entities.relationships import GeneratedRelationship
 
 #: The schema every entity view is registered under: no person's view is (``config_loader``
 #: registers those under ``views``), so a registered row of the derived source under it is one
@@ -59,7 +68,9 @@ HUB = "hub"
 VALUES = "values"
 LINKS = "links"
 EDGES = "edges"
-KINDS = (HUB, VALUES, LINKS, EDGES)
+GOLDEN = "golden"
+#: Every kind, each after the kinds a view of it reads.
+KINDS = (HUB, VALUES, LINKS, EDGES, GOLDEN)
 #: The model name of each domain's link table (``<domain>_entity_links``), and what a generated
 #: relationship's junction is named by.
 LINK_TABLE = "entity_links"
@@ -67,6 +78,8 @@ LINK_TABLE = "entity_links"
 EDGE_TABLE = "entity_edges"
 #: The suffix of each entity's values table's model name (``<entity>__values``).
 VALUES_SUFFIX = "__values"
+#: The suffix of each entity's golden record's model name (``<entity>__golden``).
+GOLDEN_SUFFIX = "__golden"
 #: The names of each domain's observation tables: what its links and edges are resolved from in
 #: the store, never served.
 OBS_TABLE = "entity_observations"
@@ -144,6 +157,12 @@ class ServedTable:
         return VIEW_SCHEMA
 
     @property
+    def stored(self) -> bool:
+        """Whether its rows are the entity build's, in a stored table: every kind's but a golden
+        record's, which is a plain view of the hub and the values table."""
+        return self.kind != GOLDEN
+
+    @property
     def mv_id(self) -> str:
         """The id its build is registered under in the view registry (``app_rebuild``)."""
         from provisa.core.view_builds import view_build_id
@@ -176,6 +195,25 @@ def values_table(entity_name: str) -> ServedTable:
         description=(
             f"The {entity_name} hub rows' values: normalized names, one identifier per kind, "
             "each attribute's survivor and the broader entities' hub rows"
+        ),
+    )
+
+
+def golden_table(entity_name: str, columns: tuple[tuple[str, str], ...] = ()) -> ServedTable:
+    """REQ-2281 (amended 2026-12-25): the golden record of ``entity_name``. ``columns`` are the
+    entity's (``golden.column_names``), which its name does not tell: none for a view named by its
+    registration (:func:`view_of`), whose columns are the registration's."""
+    return ServedTable(
+        kind=GOLDEN,
+        key=entity_name,
+        domain_id=ENTITIES_DOMAIN_ID,
+        table_name=stored_name(GOLDEN, entity_name),
+        alias=f"{entity_name}{GOLDEN_SUFFIX}",
+        columns=columns,
+        primary="hub_key",
+        description=(
+            f"The {entity_name} golden record: one row per {entity_name} in service, with its "
+            "display name, its aliases and one column per identifier kind and attribute"
         ),
     )
 
@@ -215,7 +253,13 @@ def edge_table(domain_id: str) -> ServedTable:
     )
 
 
-_MAKERS = {HUB: hub_table, VALUES: values_table, LINKS: link_table, EDGES: edge_table}
+_MAKERS = {
+    HUB: hub_table,
+    VALUES: values_table,
+    LINKS: link_table,
+    EDGES: edge_table,
+    GOLDEN: golden_table,
+}
 
 
 def entity_view(kind: str, key: str) -> ServedTable:
@@ -223,14 +267,14 @@ def entity_view(kind: str, key: str) -> ServedTable:
     return _MAKERS[kind](key)
 
 
-def technical_columns(view: ServedTable) -> Any:
+def technical_columns(names: Iterable[str]) -> Any:
     """REQ-2281 (amended 2026-12-21, ENTITY MACHINERY IS TECHNICAL): the tags the entity build
-    supplies for ``view``: technical on each of its columns, so none reaches or seeds a term. The
-    view itself keeps no tag: its entity's Class term labels the hub."""
+    supplies for a view of columns ``names``: technical on each, so none reaches or seeds a term.
+    The view itself keeps no tag: its entity's Class term labels the hub."""
     from provisa.core.ontology_exclusion import EXCLUDING_TAG
     from provisa.core.registration_tags import SuppliedTags
 
-    return SuppliedTags(columns={name: (EXCLUDING_TAG,) for name, _ in view.columns})
+    return SuppliedTags(columns={name: (EXCLUDING_TAG,) for name in names})
 
 
 def supplied_tags(table: Any, manifest: Any) -> Any:  # a Table being registered; no code: None
@@ -249,7 +293,7 @@ def supplied_tags(table: Any, manifest: Any) -> Any:  # a Table being registered
             "alias": table.alias,
         }
     )
-    return SuppliedTags() if view is None else technical_columns(view)
+    return SuppliedTags() if view is None else technical_columns(c.name for c in table.columns)
 
 
 def is_entity_view(row: Mapping[str, Any]) -> bool:
@@ -257,10 +301,14 @@ def is_entity_view(row: Mapping[str, Any]) -> bool:
     return row.get("source_id") == DERIVED_SOURCE_ID and row.get("schema_name") == VIEW_SCHEMA
 
 
+#: What the alias of an entity's view adds to the entity's name; nothing for its hub.
+_SUFFIXES = {VALUES: VALUES_SUFFIX, GOLDEN: GOLDEN_SUFFIX}
+
+
 def view_of(row: Mapping[str, Any]) -> ServedTable | None:
     """The entity view the registered table ``row`` is, None for any other table. Its kind is its
-    stored name's prefix; its key its domain (a link or edge table) or its alias (a hub or values
-    table)."""
+    stored name's prefix; its key its domain (a link or edge table) or its alias (a hub, values
+    table or golden record)."""
     if not is_entity_view(row):
         return None
     name: str = row["table_name"]
@@ -271,10 +319,17 @@ def view_of(row: Mapping[str, Any]) -> ServedTable | None:
             key = row["domain_id"]
         else:
             alias = row.get("alias") or ""
-            key = alias[: -len(VALUES_SUFFIX)] if kind == VALUES else alias
+            key = alias.removesuffix(_SUFFIXES.get(kind, ""))
         view = entity_view(kind, key)
         return view if view.table_name == name else None
     return None
+
+
+def stored_view_of(row: Mapping[str, Any]) -> ServedTable | None:
+    """The entity view the registered table ``row`` is whose rows the entity build stores; None
+    for any other table, a golden record (a plain view, read as any person's is) among them."""
+    view = view_of(row)
+    return view if view is not None and view.stored else None
 
 
 #: The name a generated relationship's junction is known to a client by, per junction kind.
@@ -497,6 +552,136 @@ def source_relationship_type(table_name: str) -> str:
     return derive_cypher_alias(table_name, "one-to-many")
 
 
+@dataclass(frozen=True)
+class GoldenView:
+    """REQ-2281 (amended 2026-12-25): a view holding ``entity``'s golden records, by its
+    registration: the one served in the Entities domain, or one a domain adopted them as."""
+
+    entity: str
+    table_id: int
+    domain_id: str
+    table_name: str
+    #: The name it is served under.
+    name: str
+
+
+def _words(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
+def golden_words(view: GoldenView, entities: Iterable[str]) -> str:
+    """What the relationships of ``view`` are named for: its name. An adopted view named as a hub
+    or a served golden record is (``company_golden`` beside ``company__golden``) is named for its
+    domain too, so no two relationships of one source table share a type or a field."""
+    words = _words(view.name)
+    if view.domain_id == ENTITIES_DOMAIN_ID:
+        return words
+    served = {_words(f"{e}{suffix}") for e in entities for suffix in ("", GOLDEN_SUFFIX)}
+    return f"{_words(view.domain_id)}_{words}" if words in served else words
+
+
+def golden_relationship_id(view: GoldenView, *source: str) -> str:
+    """The id of the relationship reaching ``view`` from the source table ``source`` (its domain
+    and name), or from the hub where none is given."""
+    return ":".join(("entity-golden", view.entity, view.table_name, *source))
+
+
+def golden_source_relationship_id(view: GoldenView, *source: str) -> str:
+    """The id of :func:`golden_relationship_id`'s reverse."""
+    return ":".join(("entity-golden-source", view.entity, view.table_name, *source))
+
+
+def golden_relationships(
+    view: GoldenView,
+    forward: "Iterable[GeneratedRelationship]",
+    *,
+    words: str,
+    hub_id: int,
+    domain_of: Mapping[int, str],
+    registered: Iterable[dict],
+    naming_rules: list[dict],
+    tables: Mapping[int, Mapping[str, Any]],
+) -> list[dict]:
+    """REQ-2281 (amended 2026-12-25, THE GOLDEN RECORD IS SERVED, ADOPTING RELATES THE VIEW): the
+    relationships of ``view``, each named for it (``words``, :func:`golden_words`): from each
+    source table of the entity through the link table its relationship to the hub (``forward``)
+    goes through, from the hub on ``hub_key``, and the reverse of each. One a ``registered``
+    relationship already makes is left out."""
+    from provisa.compiler.naming import (
+        active_gql_convention,
+        entity_relationship_type,
+        golden_record_relationship_type,
+    )
+    from provisa.core.relationship_names import derive_graphql_alias
+    from provisa.entities.relationships import GeneratedRelationship, joins
+
+    held = list(registered)
+    label = words.upper()
+    out: list[dict] = []
+    if not any(joins(r, hub_id, "hub_key", view.table_id, "hub_key") for r in held):
+        # Named whole: a derived field reads the part of a name before ``__`` as a prefix.
+        field = derive_graphql_alias(words, "one-to-one", active_gql_convention())
+        to_view = GeneratedRelationship(
+            id=golden_relationship_id(view),
+            source_table_id=hub_id,
+            source_column="hub_key",
+            target_table_id=view.table_id,
+            target_column="hub_key",
+            alias=golden_record_relationship_type(words),
+            cardinality="one-to-one",
+            via_label_source=None,
+            graphql_alias=field,
+        )
+        # Named for its own type, never for the hub: an identifier kind named as its entity (an
+        # LEI entity's ``lei``) is a column of the view, which a field named for the hub would hide.
+        to_hub = replace(
+            to_view,
+            id=golden_source_relationship_id(view),
+            source_table_id=view.table_id,
+            target_table_id=hub_id,
+            alias=f"{label}_OF",
+            graphql_alias=derive_graphql_alias(
+                f"{words}_of", "one-to-one", active_gql_convention()
+            ),
+        )
+        for rel, target in ((to_view, view.name), (to_hub, view.entity)):
+            out.append(
+                rel.as_row(target_table_name=target, via_table_name=None, naming_rules=naming_rules)
+            )
+    related = [
+        replace(
+            rel,
+            id=golden_relationship_id(view, domain_of[rel.source_table_id], table_name),
+            target_table_id=view.table_id,
+            alias=entity_relationship_type(words),
+        )
+        for rel in forward
+        if rel.source_table_id in tables
+        and not any(
+            joins(r, rel.source_table_id, rel.source_column, view.table_id, "hub_key") for r in held
+        )
+        for table_name in (tables[rel.source_table_id]["table_name"],)
+    ]
+    fields = source_field_names(
+        [(domain_of[r.source_table_id], tables[r.source_table_id]) for r in related], naming_rules
+    )
+    for rel, field in zip(related, fields, strict=True):
+        table_name = tables[rel.source_table_id]["table_name"]
+        back = rel.reverse(
+            id=golden_source_relationship_id(view, domain_of[rel.source_table_id], table_name),
+            # Its own type, so a walk from the hub to its sources returns no golden record's.
+            alias=f"{label}_{source_relationship_type(table_name)}",
+            graphql_alias=field,
+        )
+        for each, target in ((rel, view.name), (back, table_name)):
+            out.append(
+                each.as_row(
+                    target_table_name=target, via_table_name=LINK_TABLE, naming_rules=naming_rules
+                )
+            )
+    return out
+
+
 def relationships(
     entities: Iterable[dict],
     sources: Iterable[dict],
@@ -505,6 +690,7 @@ def relationships(
     naming_rules: list[dict],
     ids: Mapping[tuple[str, str], int],
     tables: Mapping[int, Mapping[str, Any]],
+    adopted: Iterable[GoldenView] = (),
 ) -> list[dict]:
     """The relationship rows a schema build adds: one from each registered values table to its
     hub on ``hub_key``, and one from each table with a name, identifier or authoritative key
@@ -512,13 +698,26 @@ def relationships(
     table, with its reverse from the hub to the table (amended 2026-12-20). ``sources`` are the
     ``groundings.entity_sources`` rows; ``registered`` the build's registered relationships, which
     suppress a generated one on the same columns; ``ids`` the registered views' ids
-    (:func:`served_ids`); ``tables`` the build's tables by id, which name each reverse."""
+    (:func:`served_ids`); ``tables`` the build's tables by id, which name each reverse;
+    ``adopted`` the materialized views domains adopted the entities' golden records as, each
+    related as the served golden record is (:func:`golden_relationships`)."""
     from provisa.entities.relationships import generated_relationships, source_relationship_id
 
     columns = list(sources)
     held = list(registered)
+    listed = list(entities)
+    names = [e["name"] for e in listed]
+    goldens = [
+        *(
+            GoldenView(n, ids[(GOLDEN, n)], v.domain_id, v.table_name, v.alias)
+            for n in names
+            if (GOLDEN, n) in ids
+            for v in (golden_table(n),)
+        ),
+        *adopted,
+    ]
     rels: list[dict] = []
-    for entity in entities:
+    for entity in listed:
         name = entity["name"]
         hub_id = ids.get((HUB, name))
         if hub_id is None:
@@ -575,6 +774,18 @@ def relationships(
                     naming_rules=naming_rules,
                 )
             )
+        for view in goldens:
+            if view.entity == name:
+                rels += golden_relationships(
+                    view,
+                    forward,
+                    words=golden_words(view, names),
+                    hub_id=hub_id,
+                    domain_of=domain_of,
+                    registered=held,
+                    naming_rules=naming_rules,
+                    tables=tables,
+                )
     return rels
 
 

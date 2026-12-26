@@ -201,14 +201,12 @@ async def test_only_the_commands_the_person_may_use_are_named(desk):
 async def test_a_setting_is_told_with_the_persons_value_and_narrows_the_domains(desk):
     from provisa.core.repositories import agent as agent_repo
 
-    contract = {
-        "settings": [
-            {"name": "areas", "type": "domains", "setter": "person"},
-            {"name": "strict", "type": "boolean", "default": True, "setter": "person"},
-        ]
-    }
-    held = Agent(name="sales_desk", domain_id="sales", roles=["viewer"], contract=contract)
-    await _change(desk, contract=held.model_dump()["contract"])
+    settings = [
+        {"name": "areas", "type": "domains", "setter": "person"},
+        {"name": "strict", "type": "boolean", "default": True, "setter": "person"},
+    ]
+    held = Agent(name="sales_desk", domain_id="sales", roles=["viewer"], settings=settings)
+    await _change(desk, settings=held.model_dump()["settings"])
     async with desk.db.acquire() as conn:
         await agent_repo.keep_values(conn, "sales_desk", "alice", {"areas": ["finance"]})
     async with _serving(desk.state) as mcp:
@@ -376,7 +374,7 @@ async def test_no_command_of_another_domain_is_listed_or_run(desk, monkeypatch):
     async def _ran(fn: dict, *_a: Any) -> list[dict]:
         return [{"ran": fn["name"]}]
 
-    async def _answered(rows: list[dict], *_a: Any) -> tuple[list[dict], None]:
+    async def _answered(rows: list[dict], *_a: Any, capped: bool = True) -> tuple[list[dict], None]:
         return rows, None
 
     _commands_in_process(monkeypatch)
@@ -545,9 +543,9 @@ async def test_the_stored_request_names_the_agent_though_its_own_domain_is_left_
         return sorted(domain_ids)
 
     monkeypatch.setattr(improvement_requests, "nearest_stewards", _stewards)
-    contract = {"settings": [{"name": "areas", "type": "domains", "setter": "person"}]}
-    held = Agent(name="sales_desk", domain_id="sales", roles=["viewer"], contract=contract)
-    await _change(desk, contract=held.model_dump()["contract"])
+    settings = [{"name": "areas", "type": "domains", "setter": "person"}]
+    held = Agent(name="sales_desk", domain_id="sales", roles=["viewer"], settings=settings)
+    await _change(desk, settings=held.model_dump()["settings"])
     async with desk.db.acquire() as conn:
         await agent_repo.keep_values(conn, "sales_desk", "alice", {"areas": ["finance"]})
     asked = {"text": "It never says the quarter", "kind": "agent_instructions"}

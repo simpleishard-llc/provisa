@@ -48,6 +48,7 @@ import { exportJpeg, exportJson, exportPng, exportSvg } from "./exportImage";
 import { flowLayout, flowParts, foldsLast, labelsAtTargets, layerGap, packUnder } from "./flow";
 import { GraphControls, type GraphCommandButton, type GraphCopy } from "./GraphControls";
 import { GraphLegend } from "./GraphLegend";
+import { BoxToggles, type GraphBox } from "./BoxToggles";
 import { GroupResize } from "./GroupResize";
 import { runLanes, type LanesOptions } from "./lanes";
 import {
@@ -136,10 +137,17 @@ export interface ProvisaGraphProps {
   /** The groups drawn collapsed; a click on a group toggles it. */
   collapsed?: ReadonlySet<string>;
   onCollapsedChange?: (next: Set<string>) => void;
+  /** REQ-2459: the boxes that expand and collapse by a control of their own on the box; a click on
+   * one, expanded (a group) or not, is a node's click and opens its detail. */
+  boxes?: readonly GraphBox[];
+  onToggleBox?: (id: string) => void;
   /** The node picked (its detail open). */
   selected?: string | null;
   onNodeClick?: (id: string, data: (key: string) => unknown) => void;
   onEdgeClick?: (id: string, data: (key: string) => unknown) => void;
+  /** Whether a click on this node or line opens something: the pointer is shown over it, and over
+   * nothing else. Cytoscape's stylesheet takes no cursor, so the canvas's container carries it. */
+  opens?: (kind: "node" | "edge", id: string, data: (key: string) => unknown) => boolean;
   /** A fold node clicked: what it stands for is to be drawn. */
   onMore?: (id: string, data: (key: string) => unknown) => void;
   /** A node or a group double-clicked (a click toggles a group, so a double click opens it). */
@@ -224,6 +232,7 @@ function drawnGraph(cy: Core, stage: DOMRect): DrawnGraph {
 
 const NO_IDS: string[] = [];
 const NO_GROUPS: ReadonlySet<string> = new Set();
+const NO_BOXES: readonly GraphBox[] = [];
 
 /** REQ-2368: the graph, or -- capped and holding more nodes than its kind's cap -- its header over
  * a canvas that draws nothing and says so. The library is never started for a graph over the cap. */
@@ -278,9 +287,12 @@ function GraphCanvas({
   options,
   collapsed = NO_GROUPS,
   onCollapsedChange,
+  boxes = NO_BOXES,
+  onToggleBox,
   selected = null,
   onNodeClick,
   onEdgeClick,
+  opens,
   onMore,
   onDoubleClick,
   hover: hoverProp,
@@ -323,12 +335,14 @@ function GraphCanvas({
   const latest = useRef({
     onNodeClick,
     onEdgeClick,
+    opens,
     onMore,
     onDoubleClick,
     onHover,
     onArrange,
     onCollapsedChange,
     collapsed,
+    boxes,
     options,
     places,
     opensOn,
@@ -340,12 +354,14 @@ function GraphCanvas({
     latest.current = {
       onNodeClick,
       onEdgeClick,
+      opens,
       onMore,
       onDoubleClick,
       onHover,
       onArrange,
       onCollapsedChange,
       collapsed,
+      boxes,
       options,
       places,
       opensOn,
@@ -519,10 +535,25 @@ function GraphCanvas({
     cy.on("tap", "edge", (evt: EventObject) =>
       latest.current.onEdgeClick?.(evt.target.id(), (k) => evt.target.data(k)),
     );
+    // The pointer over what a click opens, and over nothing else.
+    cy.on("mouseover", "node, edge", (evt: EventObject) => {
+      const ele = evt.target as { id(): string; isEdge(): boolean; data(k: string): unknown };
+      const opensIt = latest.current.opens?.(ele.isEdge() ? "edge" : "node", ele.id(), (k) =>
+        ele.data(k),
+      );
+      canvas.container.style.cursor = opensIt ? "pointer" : "";
+    });
+    cy.on("mouseout", "node, edge", () => {
+      canvas.container.style.cursor = "";
+    });
     cy.on("dbltap", 'node[kind = "node"], node[kind = "group"]', (evt: EventObject) =>
       latest.current.onDoubleClick?.(evt.target.id(), (k) => evt.target.data(k)),
     );
     cy.on("tap", 'node[kind = "group"]', (evt: EventObject) => {
+      if (latest.current.boxes.some((b) => b.id === evt.target.id())) {
+        latest.current.onNodeClick?.(evt.target.id(), (k) => evt.target.data(k));
+        return;
+      }
       const change = latest.current.onCollapsedChange;
       if (!change) return;
       const id = evt.target.id() as string;
@@ -973,6 +1004,14 @@ function GraphCanvas({
             {overlay && <div className="pg-overlay">{overlay}</div>}
             {hint && !bare && <div className="pg-hint">{hint}</div>}
           </div>
+        )}
+        {boxes.length > 0 && onToggleBox && !layingOut && (
+          <BoxToggles
+            cyRef={cyRef as MutableRefObject<CyInstance | null>}
+            boxes={boxes}
+            drawnAt={drawnAt}
+            onToggle={onToggleBox}
+          />
         )}
         {preset === "layered" && onCollapsedChange && (
           <GroupResize

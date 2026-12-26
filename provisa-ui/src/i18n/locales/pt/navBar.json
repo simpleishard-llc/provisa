@@ -112,6 +112,7 @@
     "shortContainerRegistries": "Contêineres",
     "shortObservability": "Telemetria",
     "shortPlatformObservability": "Telemetria plataf.",
-    "shortRequests": "Pedidos"
+    "shortRequests": "Pedidos",
+    "itemAgents": "Agentes"
   }
 }

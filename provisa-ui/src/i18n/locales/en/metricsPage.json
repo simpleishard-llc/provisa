@@ -68,6 +68,34 @@
   "sqlJoinCanvas": {
     "removeMetric": "Remove metric {{metricName}}",
     "dimensionsHeading": "Dimensions",
-    "noDimensions": "No related dimension columns found"
+    "noDimensions": "No related dimension columns found",
+    "count": "Tables: {{tables}} · Joins: {{joins}}",
+    "dropHint": "Drag tables from the sidebar onto this canvas",
+    "sqlError": "The SQL has an error at line {{line}}, column {{col}}: {{message}}. The Canvas shows the query as it last parsed.",
+    "sqlErrorNoPosition": "The SQL has an error: {{message}}. The Canvas shows the query as it last parsed.",
+    "readFailed": "The Canvas could not read the SQL: {{reason}}",
+    "editRefused": "Not changed: {{reason}}",
+    "readOnly": "The Canvas shows this query read only; edit it in the SQL.",
+    "metricNeedsEmpty": "A metric starts its own query: clear the SQL first.",
+    "notApproved": "Not an approved relationship",
+    "removeJoin": "Remove this join",
+    "changeJoinType": "Join type: {{type}}. Change it",
+    "joinKeeps": {
+      "inner": "Only rows that match",
+      "left": "Also rows with no match in {{table}}",
+      "right": "Every row of {{table}}, matched or not",
+      "full": "Every row of both sides, matched or not"
+    },
+    "alsoInSql": "Also in the SQL (read only)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Subquery or other source",
+      "select": "Expression",
+      "on": "Join condition",
+      "using": "USING join",
+      "union": "UNION branch",
+      "statement": "Statement",
+      "statements": "Further statements"
+    }
   }
 }

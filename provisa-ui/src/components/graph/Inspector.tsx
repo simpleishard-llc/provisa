@@ -95,6 +95,8 @@ export function Inspector({
 
   const matchedRel = useMemo(() => {
     if (!selected || selected.kind !== "edge" || !relationships) return null;
+    // REQ-2168: a virtual edge is no declared relationship's, whatever type it was given.
+    if (selected.data.virtual) return null;
     const edgeType = (selected.data as GEdge).type;
     // REQ-1586: a junction-backed row is exposed under its nomination, not its alias, so matching
     // on the alias would leave every junction edge without its relationship row here.
@@ -399,6 +401,11 @@ export function Inspector({
           </Tip>
         )}
       </div>
+      {selected.data.virtual && (
+        <div className="gf-inspector-endpoints" data-testid="inspector-virtual">
+          {t("graphInspector.virtual")}
+        </div>
+      )}
 
       {!isN && (
         <>

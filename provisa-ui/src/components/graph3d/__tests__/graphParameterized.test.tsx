@@ -50,7 +50,7 @@ vi.mock("../../provisa-graph/ProvisaGraph", () => ({
 }));
 
 import { GraphExplorer } from "../GraphExplorer";
-import { ErdPanel } from "../../erd/ErdPanel";
+import { ErdPanelAt } from "../../../test-utils/ErdPanelAt";
 import { ONTOLOGY_SCOPE, withoutParameterized } from "../graphModel";
 import { glossaryGraph, type TermRow } from "../ontologyData";
 
@@ -188,12 +188,12 @@ describe("REQ-2174: graphs and parameterized tables", () => {
     } as unknown as ListedTable;
     const erd = () =>
       render(
-        <ErdPanel
+        <ErdPanelAt
           tables={[lookup]}
           relationships={[]}
           domains={[]}
           checkedDomains={null}
-          opens={{ table: () => true, relationships: true }}
+          opens={{ table: () => true, relationships: true, entities: true }}
           onTableClick={() => undefined}
         />,
       );

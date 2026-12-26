@@ -31,11 +31,22 @@ building again. This script answers both questions, and "Release: cut" asks it w
     ``packages_dry_run=<true or false>``: whether the packages come from a dry run, which attached
     nothing to a draft.
 
+    ``--pg-ext-run`` names the run of build-pg-extensions.yml whose provisa-pg-ext wheels the
+    release attaches, judged as ``pg-ext`` judges it; prints ``pg_ext=<run id>``.
+
   publish_from_run.py dry-runs --version <tag> --repo <owner/name> --sha <commit>
 
     For the cut, before it makes the tag: the finished dry runs on release/<version> at this very
-    commit that hold a green build of every leg, judged as ``publish`` judges them. Prints
-    ``runs=<id> <id>...``: one run, or that run and those that built a failed leg again alone.
+    commit that hold a green build of every leg, judged as ``publish`` judges them, and the newest
+    finished run of build-pg-extensions.yml there with its wheels built and installed (PG_EXT_GREEN).
+    Prints ``runs=<id> <id>...`` (one run, or that run and those that built a failed leg again
+    alone) and ``pg_ext_run=<id>``.
+
+  publish_from_run.py pg-ext --run <id> --version <tag> --repo <owner/name> --sha <commit>
+
+    For build-pg-extensions.yml on the tag, which builds nothing and uploads to PyPI the wheels of
+    its dry run: that run is a finished run of build-pg-extensions.yml on release/<version> at the
+    tagged commit, or on the tag, with its wheels built and installed. Prints ``pg_ext=<run id>``.
 
 Prints each problem as a GitHub error and fails.
 """
@@ -70,6 +81,14 @@ INPUTS = {
     "linux": ("prebuilt",),
     "install-host": ("prebuilt", "packages"),
 }
+#: build-pg-extensions.yml, which builds the provisa-pg-ext wheels: a dry run of it on the notes
+#: commit beside build-dmg.yml's ("Release: package"), whose wheels the release publishes.
+PG_EXT_WORKFLOW = ".github/workflows/build-pg-extensions.yml"
+#: Its jobs a run of it needs green for its wheels to be published: the wheel job, and every install
+#: of those wheels into a clean virtualenv ("verify attached <platform>"). A red extra or Windows
+#: bundle leaves the Unix bundles' wheels to publish (the wheel job needs only those).
+PG_EXT_WHEELS = "Build + publish provisa-pg-ext wheels"
+PG_EXT_INSTALLED = "verify attached "
 #: The install test's job name when its inputs are another run's: "<name> (run <id>)".
 _INSTALLED_FROM = re.compile(r"^" + re.escape(LEGS[INSTALL_TEST]) + r" \(run (\d+)\)")
 
@@ -131,6 +150,44 @@ def judge_run(run: dict, version: str, sha: str) -> list[str]:
         problems.append(f"the run built {run['head_branch']}, not this version {version}")
     if run["status"] != "completed":
         problems.append(f"the run is {run['status']}, not finished")
+    return problems
+
+
+def pg_ext_green(jobs: list[dict]) -> bool:
+    """Whether a run of build-pg-extensions.yml built its wheels and installed each of them."""
+    built = [j for j in jobs if j["name"] == PG_EXT_WHEELS]
+    installed = [j for j in jobs if j["name"].startswith(PG_EXT_INSTALLED)]
+    return (
+        bool(built)
+        and bool(installed)
+        and all(j["conclusion"] == "success" for j in [*built, *installed])
+    )
+
+
+def judge_pg_ext_run(run: dict, version: str, sha: str) -> list[str]:
+    """Every reason a run of build-pg-extensions.yml may not supply the provisa-pg-ext wheels of
+    the release of ``version`` tagged at ``sha``: it must be its dry run on release/<version> at
+    that very commit, or a run on the tag, and finished."""
+    problems = []
+    if run["path"] != PG_EXT_WORKFLOW:
+        problems.append(f"the run is {run['path']}, not a run of {PG_EXT_WORKFLOW}")
+    if run["head_branch"] not in (f"release/{version}", version):
+        problems.append(f"the run built {run['head_branch']}, not this version {version}")
+    elif run["head_sha"] != sha:
+        problems.append(f"the dry run built {run['head_sha']}, not the tagged commit {sha}")
+    if run["status"] != "completed":
+        problems.append(f"the run is {run['status']}, not finished")
+    return problems
+
+
+def pg_ext_problems(run_id: int, run: dict, jobs: list[dict], version: str, sha: str) -> list[str]:
+    """Every reason run ``run_id`` of build-pg-extensions.yml may not supply the release's wheels."""
+    problems = [f"run {run_id}: {problem}" for problem in judge_pg_ext_run(run, version, sha)]
+    if not pg_ext_green(jobs):
+        problems.append(
+            f"run {run_id}: {PG_EXT_WHEELS!r} and every {PG_EXT_INSTALLED.strip()!r} job did not "
+            "all succeed"
+        )
     return problems
 
 
@@ -235,13 +292,14 @@ def _jobs(repo: str, run_id: int) -> list[dict]:
     ]
 
 
-def _finished_runs(repo: str, sha: str) -> list[dict]:
-    """Every finished run of build-dmg.yml on this commit, from any ref."""
+def _finished_runs(repo: str, sha: str, workflow: str = WORKFLOW) -> list[dict]:
+    """Every finished run of ``workflow`` (build-dmg.yml unless named) on this commit, from any
+    ref."""
     return [
         json.loads(line)
         for line in _gh(
             "--paginate",
-            f"repos/{repo}/actions/workflows/build-dmg.yml/runs"
+            f"repos/{repo}/actions/workflows/{workflow.rsplit('/', 1)[-1]}/runs"
             f"?head_sha={sha}&status=completed&per_page=100",
             "--jq",
             ".workflow_runs[] | {id, path, head_branch, head_sha, status, display_title}",
@@ -280,6 +338,8 @@ def _publish(args: argparse.Namespace) -> list[str]:
         for run_id in ids
     }
     chosen, problems = sources(runs, args.version, args.sha)
+    pg_ext, refused = _pg_ext_run(args, args.pg_ext_run)
+    problems.extend(refused)
     for run_id in sorted(set(chosen.values())):
         sha = runs[run_id][0]["head_sha"]
         contained = subprocess.run(  # nosec B603 B607 - git, fixed argv
@@ -294,7 +354,25 @@ def _publish(args: argparse.Namespace) -> list[str]:
         print(f"{leg} ({LEGS[leg]}): run {run_id}", file=sys.stderr)
     dry_run = runs[chosen["packages"]][0]["head_branch"] != args.version
     print(f"packages_dry_run={str(dry_run).lower()}")
+    print(f"pg_ext={pg_ext}")
     return []
+
+
+def _pg_ext_run(args: argparse.Namespace, given: str) -> tuple[int, list[str]]:
+    """The run of build-pg-extensions.yml ``given`` names, and every reason it may not supply the
+    release's wheels."""
+    if not given.strip().isdigit():
+        return 0, [f"the build-pg-extensions.yml run is {given!r}, not one run id"]
+    run_id = int(given)
+    run = json.loads(_gh(f"repos/{args.repo}/actions/runs/{run_id}"))
+    return run_id, pg_ext_problems(run_id, run, _jobs(args.repo, run_id), args.version, args.sha)
+
+
+def _pg_ext(args: argparse.Namespace) -> list[str]:
+    run_id, problems = _pg_ext_run(args, args.run)
+    if not problems:
+        print(f"pg_ext={run_id}")
+    return problems
 
 
 def _dry_runs(args: argparse.Namespace) -> list[str]:
@@ -304,25 +382,44 @@ def _dry_runs(args: argparse.Namespace) -> list[str]:
         for run in _finished_runs(args.repo, args.sha)
         if run["head_branch"] == branch and not judge_run(run, args.version, args.sha)
     }
-    if not runs:
-        return [f"no finished dry run of {args.version} on {branch} at {args.sha}"]
-    chosen, problems = sources(runs, args.version, args.sha)
+    problems: list[str] = []
+    chosen: dict[str, int] = {}
+    if runs:
+        chosen, problems = sources(runs, args.version, args.sha)
+    else:
+        problems.append(f"no finished dry run of {args.version} on {branch} at {args.sha}")
+    pg_ext = [
+        run["id"]
+        for run in _finished_runs(args.repo, args.sha, PG_EXT_WORKFLOW)
+        if run["head_branch"] == branch
+        and not judge_pg_ext_run(run, args.version, args.sha)
+        and pg_ext_green(_jobs(args.repo, run["id"]))
+    ]
+    if not pg_ext:
+        problems.append(
+            f"no finished run of {PG_EXT_WORKFLOW.rsplit('/', 1)[-1]} on {branch} at {args.sha} "
+            "with its wheels built and installed"
+        )
     if problems:
         return problems
     print(f"runs={' '.join(str(run_id) for run_id in sorted(set(chosen.values())))}")
+    print(f"pg_ext_run={max(pg_ext)}")
     return []
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    commands = {"inputs": _inputs, "publish": _publish, "dry-runs": _dry_runs}
+    commands = {"inputs": _inputs, "publish": _publish, "dry-runs": _dry_runs, "pg-ext": _pg_ext}
     for command in commands:
         each = sub.add_parser(command)
         if command == "inputs":
             each.add_argument("--legs", required=True)
         elif command == "publish":
             each.add_argument("--runs", required=True)
+            each.add_argument("--pg-ext-run", required=True)
+        elif command == "pg-ext":
+            each.add_argument("--run", required=True)
         each.add_argument("--version", required=True)
         each.add_argument("--repo", required=True)
         each.add_argument("--sha", required=True)
