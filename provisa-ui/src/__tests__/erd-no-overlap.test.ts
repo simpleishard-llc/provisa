@@ -13,23 +13,10 @@
 // gap pass pushed carts onto orders, budgets onto ledger and fx_rates onto payments.
 
 import { describe, expect, it } from "vitest";
-import cytoscape from "cytoscape";
 import { buildErdElements, type ColumnDetail } from "../components/erd/erd-model";
-import { erdGraph } from "../components/erd/erd-graph";
-import { graphElements } from "../components/provisa-graph/model";
-import { graphStylesheet } from "../components/provisa-graph/stylesheet";
-import { graphTokens } from "../components/provisa-graph/tokens";
-import { ERD_ELK_LAYOUT } from "../components/provisa-graph/presets";
-import provisaElk, { LAYOUT_FAIL, PROVISA_ELK } from "../components/provisa-graph/elkLayout";
-import type { RunningLayout } from "../components/provisa-graph/cyCanvas";
-import { arrangeLayered, nodesWithEdges } from "../components/provisa-graph/arrange";
+import { layOutErd } from "../test-utils/layOutErd";
 import type { CyInstance } from "../components/graph/cytoscape-types";
 import type { Domain, ListedTable, Relationship } from "../types/admin";
-
-// The layout the ERD's graph runs: Provisa's own ELK adapter.
-if (!(cytoscape as unknown as (type: string, name: string) => unknown)("layout", PROVISA_ELK)) {
-  cytoscape.use(provisaElk as unknown as Parameters<typeof cytoscape.use>[0]);
-}
 
 const SPEC: Record<string, string[]> = {
   sales: [
@@ -111,34 +98,13 @@ const DOMAINS = Object.keys(SPEC).map((id) => ({ id, description: `${id} domain`
 
 type BB = { x1: number; x2: number; y1: number; y2: number };
 
-/** The diagram laid out as the ERD's graph (ProvisaGraph's layered preset) lays it out: orphans
- * hidden, ELK, then the arrangement. */
-async function laidOut(columnDetail: ColumnDetail, gridSnap: number, aspectRatio: number) {
-  const erd = buildErdElements(TABLES, RELS, DOMAINS, new Set(), new Set(), "all");
-  const elements = graphElements(erdGraph(erd, TABLES), columnDetail);
-  const cy = cytoscape({
-    headless: true,
-    styleEnabled: true,
-    elements: elements as unknown as Parameters<typeof cytoscape>[0]["elements"],
-    style: graphStylesheet(graphTokens(true)) as unknown as Parameters<
-      typeof cytoscape
-    >[0]["style"],
-  }) as unknown as CyInstance;
-  const connected = nodesWithEdges(cy);
-  cy.nodes(".pg-node").forEach((n) => {
-    if (!connected.has((n as { id(): string }).id())) n.style("display", "none");
+/** The diagram laid out as the ERD's graph lays it out. */
+const laidOut = (columnDetail: ColumnDetail, gridSnap: number, aspectRatio: number) =>
+  layOutErd(buildErdElements(TABLES, RELS, DOMAINS, new Set(), new Set(), "all"), TABLES, {
+    columnDetail,
+    gridSnap,
+    aspectRatio,
   });
-  const layout = cy.layout(ERD_ELK_LAYOUT) as unknown as RunningLayout;
-  // A failed layout fails the test, with ELK's error, rather than leaving it waiting.
-  const stopped = new Promise<void>((resolve, reject) => {
-    layout.one(LAYOUT_FAIL, (_evt, error) => reject(error));
-    layout.one("layoutstop", () => resolve());
-  });
-  layout.run();
-  await stopped;
-  arrangeLayered(cy, { gridSnap, showOrphans: true, aspectRatio });
-  return cy;
-}
 
 /** Each pair of tables in one domain whose boxes intersect. */
 function overlaps(cy: CyInstance): string[] {
