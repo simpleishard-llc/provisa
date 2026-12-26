@@ -509,11 +509,13 @@ async def test_a_worker_whose_work_has_just_ended_is_let_go_with_the_idle_ones()
     still handing the result over. That worker is already one with nothing to do, so letting go of
     the idle ones then lets it go too (main Unit Tests run 51966649243 kept it: ``assert 1 == 0``)."""
     resolved = threading.Event()
+    go = threading.Event()
 
     async def _job() -> None:
-        return None
+        assert go.wait(10)  # ends only once the callback below is in place
 
     def _handing_over(_fut) -> None:
+        assert threading.current_thread().name.startswith("provisa-bg_")
         resolved.set()
         time.sleep(0.3)  # the worker is still in the future's callbacks
 
@@ -522,6 +524,7 @@ async def test_a_worker_whose_work_has_just_ended_is_let_go_with_the_idle_ones()
 
     job = spawn_background(_job(), name="just-ended")
     job.add_done_callback(_handing_over)
+    go.set()
     assert await asyncio.to_thread(resolved.wait, 5)
     await asyncio.to_thread(cl_mod.release_idle, 5.0)
     assert _workers() == 0
