@@ -308,7 +308,7 @@ async def answer_rows(  # REQ-2135, REQ-2165
 ) -> tuple[list[dict], Any, Any] | Response:
     """The rows of a lowered statement (:func:`answerable_statement`), its plan and its result, run
     through the one pipeline at ``as_of`` (``AsOf.key``, REQ-1163), or the refusal."""
-    from provisa.api.rest.cypher_router import _dict_rows, _run_plan
+    from provisa.api.rest.cypher_router import _dict_rows, _run_plan, sql_shown_to
     from provisa.gql.assembler import assemble_rows, take_cut
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
@@ -337,7 +337,7 @@ async def answer_rows(  # REQ-2135, REQ-2165
         return cypher_error(400, exc.code, str(exc), **exc.params)
     if plan.span_attrs is not None:
         plan.span_attrs["provisa.query_text"] = query
-    executed = await _run_plan(plan, state)
+    executed = await _run_plan(plan, state, sql_shown=sql_shown_to(state, role_id))
     if isinstance(executed, Response):
         return executed
     return assemble_rows(take_cut(_dict_rows(executed), plan.warnings), graph_vars), plan, executed
@@ -514,7 +514,7 @@ async def _answered_query(  # REQ-2135
     query: str, request: Request, surface: Any, role_id: str, state: Any
 ) -> Response:
     """Answer the SPARQL query ``query`` in the graph session bound now."""
-    from provisa.api.rest.cypher_router import statement_stats
+    from provisa.api.rest.cypher_router import refuse_sql_unshown, statement_stats
     from provisa.cache.middleware import build_cache_headers
     from provisa.executor import stats as query_stats
     from provisa.sparql_query.results import (
@@ -538,6 +538,7 @@ async def _answered_query(  # REQ-2135
     # REQ-1911: X-Provisa-Stats: true answers the statement's time split with it.
     stats_enabled = request.headers.get("x-provisa-stats", "").lower() == "true"
     if stats_enabled:
+        refuse_sql_unshown(state, role_id)
         query_stats.begin()
     t0 = time.perf_counter()
     answered = await _solutions(query, compiled, read, request.headers, surface, role_id, state)

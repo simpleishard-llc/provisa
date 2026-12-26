@@ -126,7 +126,7 @@ async def graph(state, monkeypatch) -> None:  # noqa: F811
     from provisa.cache.store import NoopCacheStore
     from provisa.executor.result import QueryResult
 
-    async def _run(_plan, _state) -> QueryResult:
+    async def _run(_plan, _state, *, sql_shown) -> QueryResult:
         return QueryResult(rows=[], column_names=["n"])
 
     monkeypatch.setenv("PROVISA_PUBLIC_URL", BASE)

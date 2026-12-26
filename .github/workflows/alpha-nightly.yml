@@ -6,9 +6,12 @@
 # This workflow is the start of it, at 17:00 America/New_York. scripts/release_nightly.py skips
 # the night when main has not moved since the last alpha, picks the next alpha number, and pushes
 # release/<version> at main's newest commit. A push by this workflow's token starts no workflow,
-# so each of the alpha's suites and the dry-run build is started here, on the new branch. The time
-# box ends when the lead runs "Release: cut" on that branch, which reports what is still failing
-# and lists it in the notes; scripts/release_merge.py then takes the published release to main.
+# so each of the alpha's suites is started here, on the new branch, and then "Release: package"
+# (release-package.yml), which commits the notes and starts the dry runs on that commit: the cut
+# tags the commit the dry runs built and publishes their packages, and the suites' runs count across
+# the documentation-only notes commit. The time box ends when the lead runs "Release: cut" on that
+# branch, which reports what is still failing and lists it in the notes; scripts/release_merge.py
+# then takes the published release to main.
 #
 # A scheduled workflow runs from the default branch: this file is read from main. A cron is in
 # UTC and has no time zone, so there is one for each New York offset (21:00 UTC in daylight time,
@@ -52,7 +55,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           python3 scripts/release_nightly.py --schedule "$SCHEDULE" >> "$GITHUB_OUTPUT"
 
-      - name: Start the suites and the dry-run build
+      # The suites first, on the branch's first commit; then the packaging, whose dry runs build the
+      # notes commit it adds (build-dmg.yml is started there, not here).
+      - name: Start the suites, then package the alpha
         if: steps.branch.outputs.version != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,9 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           for workflow in $(python3 scripts/release_gate.py --version "$VERSION" --list); do
-            if [ "$workflow" = build-dmg.yml ]; then
-              gh workflow run build-dmg.yml --ref "release/$VERSION" -f version="$VERSION" -f publish=false
-            else
-              gh workflow run "$workflow" --ref "release/$VERSION"
-            fi
+            [ "$workflow" = build-dmg.yml ] && continue
+            gh workflow run "$workflow" --ref "release/$VERSION"
           done
+          gh workflow run release-package.yml --ref "release/$VERSION" -f version="$VERSION"
