@@ -103,7 +103,8 @@ _SAID = [
         "age",
     ),
     (
-        _Integrity(
+        # Oracle's number is read of Oracle's driver's errors alone.
+        type("IntegrityError", (Exception,), {"__module__": "oracledb.exceptions"})(
             "ORA-00001: unique constraint (HR.UQ_PEOPLE) violated on table HR.PEOPLE columns (SSN)"
             "\nORA-03301: (ORA-00001 details) row with column values (SSN:'hidden') already exists"
         ),
@@ -1007,8 +1008,16 @@ def test_a_type_is_told_by_its_name_where_the_database_raised_it(sqlstate, words
     marked = f"{pg_error.MARK} {sqlstate}: {message}{pg_error.END}"
     assert str(told(_postgres(sqlstate, message))) == said
     assert str(told(_postgres(sqlstate, message, context="SQL function"))) == said
+    # A role is told no type: a statement can choose its cast by a row's value.
     statement = _role("SELECT 1 FROM t")
-    assert postgres_said({b"C": sqlstate, b"M": message}, statement) == said
+    untyped = {
+        "22001": _words_of("22001"),
+        "22003": "value out of range",
+        "22P02": "a value could not be converted",
+        "22023": _words_of("22023"),
+    }[sqlstate]
+    assert postgres_said({b"C": sqlstate, b"M": message}, statement) == untyped
+    assert str(told(_postgres(sqlstate, message), statement)) == untyped
     # Under Provisa's mark, which a client can write round a type of its choosing, it is not.
     of_a_form = str(told(duckdb.InvalidInputException(f"Invalid Input Error: {marked}")))
     assert of_a_form == _words_of(sqlstate)
@@ -1392,8 +1401,11 @@ def test_a_streams_batches_are_told_and_end_as_they_do():
 
 def test_the_wires_error_is_told_as_the_drivers_is():
     fields = {b"C": "22P02", b"M": 'invalid input syntax for type integer: "hidden"'}
-    assert (
-        postgres_said(fields, _role("SELECT 1 FROM t")) == "invalid input syntax for type integer"
+    # A role's statement is told no type (it can choose its cast by a row's value).
+    statement = _role("SELECT 1 FROM t")
+    assert postgres_said(fields, statement) == "a value could not be converted"
+    assert str(told(_postgres("22P02", fields[b"M"]), statement)) == postgres_said(
+        fields, statement
     )
 
 
