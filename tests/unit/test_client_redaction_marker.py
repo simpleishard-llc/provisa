@@ -599,9 +599,9 @@ def test_the_assistants_admin_query_tells_each_error_bare():
 
 
 def test_a_failed_tool_is_told_to_the_model_bare():
-    from provisa.api.mcp.chat import _tool_error
+    from provisa.api.mcp.chat import tool_error
 
-    assert _tool_error(RuntimeError(EVENT)) == f"Error: {BARE}"
+    assert tool_error(RuntimeError(EVENT)) == f"Error: {BARE}"
 
 
 def test_a_catalog_publish_tells_each_refused_asset_bare():

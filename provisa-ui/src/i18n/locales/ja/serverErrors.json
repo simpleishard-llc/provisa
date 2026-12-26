@@ -616,7 +616,8 @@
       "log_path_refused": "ソース {{source}} のログ: {{reason}}",
       "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
       "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
-      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください"
+      "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください",
+      "trigger_agent_required": "トリガー {{trigger}}: エージェントのトリガーには開始するエージェントを指定します"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -1183,7 +1184,10 @@
       "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
-      "no_chat_page": "エージェント {{name}} にはチャットページがありません"
+      "no_chat_page": "エージェント {{name}} にはチャットページがありません",
+      "approval_empty": "確認せずに行えることをご自身の言葉で書いてください",
+      "no_question": "そのような回答待ちの質問はここにありません",
+      "question_names_no_change": "この質問は変更を求めていません"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

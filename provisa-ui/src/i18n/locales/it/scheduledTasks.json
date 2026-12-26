@@ -90,6 +90,13 @@
     "deleteAria": "Elimina {{name}}",
     "filterPlaceholder": "Filtra trigger e colonne",
     "closeForm": "Chiudi il modulo",
-    "noMatch": "Nessun trigger corrisponde"
+    "noMatch": "Nessun trigger corrisponde",
+    "kindAgent": "Agente",
+    "agentLabel": "Agente",
+    "agentPlaceholder": "Seleziona un agente…",
+    "agentHint": "Agisce per te, entro ciò che hai approvato nella sua pagina. Senza un'approvazione non fa nulla.",
+    "personLabel": "Agisce per",
+    "validationAgentRequired": "Scegli l'agente che avvia.",
+    "agentsLoadFailed": "Impossibile leggere gli agenti: {{error}}"
   }
 }

@@ -35,12 +35,14 @@ def _values(trigger: ScheduledTrigger, *, webhook_name: str | None = None) -> di
         kind = "sql"
     elif trigger.command is not None:
         kind = "command"  # REQ-2054
+    elif trigger.agent is not None:
+        kind = "agent"  # REQ-2471
     elif trigger.url is not None or (webhook_name or trigger.webhook_name) is not None:
         kind = "webhook"
     else:
         raise ValueError(
             f"trigger {trigger.id!r} names nothing to run: a trigger runs a SQL statement, a "
-            "command or a webhook"
+            "command, a webhook or an agent"
         )
     return {
         "id": trigger.id,
@@ -49,6 +51,8 @@ def _values(trigger: ScheduledTrigger, *, webhook_name: str | None = None) -> di
         "on_table": trigger.on_table,  # REQ-2054
         "on_event": trigger.on_event,
         "command": trigger.command,
+        "agent": trigger.agent,  # REQ-2471
+        "person": trigger.person,
         "kind": kind,
         "url": trigger.url,
         "webhook_name": webhook_name or trigger.webhook_name,

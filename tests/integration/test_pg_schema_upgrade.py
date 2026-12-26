@@ -400,6 +400,11 @@ _CREATE_ONLY = {
         "name domain_id other_domains roles commands instructions skills opening_message "
         "suggested_questions chat_page"
     ),
+    "agent_approvals": "user_id agent_name text roles given_at",
+    "agent_own_actions": (
+        "id user_id agent_name at trigger_id says command arguments statement reads outcome error "
+        "earlier"
+    ),
     "agent_setting_values": "user_id agent_name setting value",
     "api_endpoints": "id source_id path method table_name columns ttl created_at",
     "api_sources": "id type base_url spec_url auth created_at",

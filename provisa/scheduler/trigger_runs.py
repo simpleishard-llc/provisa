@@ -13,7 +13,8 @@
 Every trigger runs here, whatever fired it -- its schedule, or a change or event-loop event of the
 table it is on: in the org whose model holds it, as the principal ``scheduler:<id>``, its target
 dispatched as any call of it is (a SQL statement through the one pipeline as its role, a command
-through the one governed dispatch as its role, a webhook posted). Each run's end is kept on the
+through the one governed dispatch as its role, a webhook posted, an agent started for its person
+under the approval they gave it, REQ-2471). Each run's end is kept on the
 trigger's ``trigger_runs`` row: when it ran, whether it succeeded, was refused or failed, why, and
 what fired it. A refused or failed run is logged too.
 
@@ -23,7 +24,7 @@ and kept and sent as telemetry (``trigger_load.keep``), as is a firing skipped b
 trigger's last run was still going (:func:`record_skipped`).
 """
 
-# Requirements: REQ-1003, REQ-2054
+# Requirements: REQ-1003, REQ-2054, REQ-2471
 
 from __future__ import annotations
 
@@ -145,7 +146,19 @@ async def run_trigger(
                     )
                 elif trigger["kind"] == "command":
                     rows = await _run_command(trigger, given, state)
-                else:
+                elif trigger["kind"] == "agent":  # REQ-2471
+                    from provisa.api.mcp.standing_approval import run_unattended
+
+                    await run_unattended(
+                        state,
+                        org_id,
+                        trigger["agent"],
+                        trigger["person"],
+                        trigger_id=trigger["id"],
+                        fired_by=fired_by,
+                        given={**trigger["args"], **given},
+                    )
+                else:  # webhook
                     url = trigger["url"] or await _named_webhook_url(trigger, state)
                     await post_webhook(url, trigger["id"], {**trigger["args"], **given})
             outcome = SUCCEEDED

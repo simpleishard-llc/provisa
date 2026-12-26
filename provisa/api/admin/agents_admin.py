@@ -29,6 +29,12 @@ What a person sees and sets of an agent they may use:
   each setting with its value for the caller. What the chat page and the embedded chat draw.
 * ``PUT /admin/agents/{name}/settings`` -- the caller's own values, all of them: a setting left out
   goes back to its default. Answered with the page.
+* ``GET /admin/agents/{name}/approval`` -- what the caller approved it to do without asking
+  (REQ-2471), what it did by itself for them, and the questions that wait for them.
+* ``PUT /admin/agents/{name}/approval`` -- give or edit it: the text, for the roles the caller acts
+  as. ``DELETE`` withdraws it.
+* ``POST /admin/agents/{name}/questions/{id}`` -- answer one that waits: have its change made, as
+  the caller, or dismiss it.
 * ``GET /admin/agent-widgets`` -- the widgets a layout block may be, each with its parameters.
 
 What their owners define, for a holder of ``agent_rw`` in the agent's domain:
@@ -46,10 +52,11 @@ An environment deploy, merge or undo that changes an agent asks for ``agent_rw``
 (:func:`agent_change_right`).
 """
 
-# Requirements: REQ-2465, REQ-2219, REQ-2469
+# Requirements: REQ-2465, REQ-2219, REQ-2469, REQ-2471
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -94,6 +101,7 @@ if TYPE_CHECKING:
     from provisa.core.models import Agent, ProvisaConfig
 
 router = APIRouter(prefix="/admin", tags=["admin", "agents"])
+log = logging.getLogger(__name__)
 
 AGENT_RW = Capability.AGENT_RW.value
 
@@ -128,6 +136,19 @@ class SettingValuesBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     values: dict[str, Any]
+
+
+class ApprovalBody(BaseModel):  # REQ-2471
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+
+
+class AnswerBody(BaseModel):  # REQ-2471
+    model_config = ConfigDict(extra="forbid")
+
+    #: Have the change made; false dismisses the question.
+    run: bool
 
 
 def _db() -> Any:
@@ -484,6 +505,114 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
                     )
             await agent_repo.keep_values(conn, name, person, body.values)
     return parts.page(body.values)
+
+
+async def _approval(request: Request, name: str) -> dict:
+    """What the caller approved the agent to do, what it did and what it asks."""
+    from provisa.agents import approvals
+
+    person = _agent_user(request)
+    async with _db().acquire() as conn:
+        held = await approvals.given(conn, name, person)
+        kept = await approvals.listed(conn, name, person)
+    return {
+        "approval": None
+        if held is None
+        else {"text": held.text, "roles": list(held.roles), "givenAt": held.given_at},
+        "actions": [
+            {
+                "id": k["id"],
+                "at": k["at"],
+                "triggerId": k["trigger_id"],
+                "says": k["says"],
+                "command": k["command"],
+                "arguments": k["arguments"],
+                "statement": k["statement"],
+                "outcome": k["outcome"],
+                "error": k["error"],
+                "earlier": k["earlier"],
+            }
+            for k in kept
+        ],
+    }
+
+
+@router.get("/agents/{name}/approval")
+async def get_approval(request: Request, name: str) -> dict:  # REQ-2471
+    _agent_user(request)
+    await agent_to_use(acting_role_of_request(request), name)
+    return await _approval(request, name)
+
+
+@router.put("/agents/{name}/approval")
+async def give_approval(request: Request, name: str, body: ApprovalBody) -> dict:  # REQ-2471
+    from provisa.agents import approvals
+    from provisa.api.app import state
+    from provisa.api.mcp.standing_approval import roles_named
+
+    person = _agent_user(request)
+    role = acting_role_of_request(request)
+    await agent_to_use(role, name)
+    text = body.text.strip()
+    if not text:
+        raise ApiError(
+            422, "agents.approval_empty", "Say in your own words what it may do without asking"
+        )
+    async with _db().acquire() as conn:
+        await approvals.give(conn, name, person, text, roles_named(state, role))
+    return await _approval(request, name)
+
+
+@router.delete("/agents/{name}/approval")
+async def withdraw_approval(request: Request, name: str) -> dict:  # REQ-2471
+    """Open to whoever gave one, entitled to the agent still or not: a person can always take back
+    what they approved."""
+    from provisa.agents import approvals
+
+    person = _agent_user(request)
+    async with _db().acquire() as conn:
+        await approvals.withdraw(conn, name, person)
+    return await _approval(request, name)
+
+
+@router.post("/agents/{name}/questions/{question_id}")
+async def answer_question(
+    request: Request, name: str, question_id: str, body: AnswerBody
+) -> dict:  # REQ-2471
+    """The change runs as the caller, within the agent's domains; how it ended is on its row, a
+    refusal of the caller's own rights among it."""
+    from provisa.agents import approvals, mcp_address
+    from provisa.api.app import state
+    from provisa.api.mcp import standing_approval
+
+    person = _agent_user(request)
+    served = await agent_at_mcp_address(request, name)
+    async with _db().acquire() as conn:
+        async with conn.transaction():  # one refused below waits on
+            taken = await approvals.take_question(
+                conn,
+                name,
+                person,
+                question_id,
+                approvals.RUNNING if body.run else approvals.DISMISSED,
+            )
+            if taken is None:
+                raise ApiError(404, "agents.no_question", "No such question of yours waits here")
+            if body.run and taken["command"] is None and taken["statement"] is None:
+                raise ApiError(422, "agents.question_names_no_change", "It asks for no change")
+    if body.run:
+        with mcp_address.serving(served):
+            try:
+                await standing_approval.answer(
+                    state,
+                    acting_role_of_request(request),
+                    taken,
+                    scope=served.scope(),
+                    request=request,
+                )
+            except Exception:  # noqa: BLE001 - kept on the question's row, which is answered below
+                log.exception("agent %s: the change a person had made failed", name)
+    return await _approval(request, name)
 
 
 @router.get("/agent-widgets")

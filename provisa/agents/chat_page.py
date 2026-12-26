@@ -17,7 +17,9 @@ is what the engine is told of the agent for one request:
   (``agents.mcp_address``), its purpose, its results and what they show now;
 * which tools it has: the engine's own, less those that show the product or administer it
   (``tool_groups.agent_has``), and two of its own, :data:`SKILL_TOOL` and :data:`UPDATE_RESULTS`;
-* what those two do.
+* what those two do;
+* how it stands with the approval the person gave it in advance (REQ-2471, ``agents.approvals``),
+  and the tools that go with it.
 
 UPDATE_RESULTS is the one way a message changes the Results view. The model never writes a row or a
 figure: a result is named by the number of the step that made it, and only a text is written out.
@@ -26,7 +28,7 @@ against the contract, and are one version. The conversation, its versions and wh
 current are the browser's; each request says what the results show now. The tool writes no data.
 """
 
-# Requirements: REQ-2465, REQ-2479
+# Requirements: REQ-2465, REQ-2479, REQ-2471
 
 from __future__ import annotations
 
@@ -37,7 +39,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from provisa.agents import mcp_address
+from provisa.agents import approvals, mcp_address
 from provisa.agents.contract import (
     AgentContract,
     AgentResult,
@@ -52,7 +54,7 @@ from provisa.agents.mcp_address import SKILL_TOOL, ServedAgent
 UPDATE_RESULTS = "update_results"
 
 #: The tools an agent has that the engine does not, and whether each only reads.
-ONLY_READS = {SKILL_TOOL: True, UPDATE_RESULTS: False}
+ONLY_READS = {SKILL_TOOL: True, UPDATE_RESULTS: False, **dict.fromkeys(approvals.TOOLS, False)}
 
 #: How a step's number stands at the start of its result.
 _STEP = re.compile(r"\AStep (\d+)\n")
@@ -205,6 +207,13 @@ class AgentTurn:
     #: What the results show now, as the last version of them said (:meth:`updated`); None before
     #: there is one.
     showing: Mapping[str, Any] | None = None
+    #: How the turn stands with the person's approval in advance; None where none is asked after.
+    standing: approvals.Standing | None = None
+
+    @property
+    def attended(self) -> bool:
+        """Whether the person is there: not in a run a trigger started."""
+        return self.standing is None or self.standing.attended
 
     @property
     def name(self) -> str:
@@ -216,6 +225,8 @@ class AgentTurn:
 
     def keeps_results(self) -> bool:
         """Whether there is a Results view for a message to change."""
+        if not self.attended:
+            return False
         agent = self.served.agent
         layout = [LayoutBlock.model_validate(b) for b in agent["layout"]]
         return "results" in views_offered(self.contract, layout, agent["views"])
@@ -236,7 +247,9 @@ class AgentTurn:
                 }
             ]
         )
-        return [*own, self._update_tool()] if self.keeps_results() else own
+        if self.keeps_results():
+            own.append(self._update_tool())
+        return own if self.standing is None else [*own, *approvals.tools(self.standing)]
 
     def _update_tool(self) -> dict[str, Any]:
         returned = self.contract.returned()
@@ -299,6 +312,8 @@ class AgentTurn:
             told.append(f"Your purpose: {agent['purpose']}")
         if self.keeps_results():
             told.append(self._told_of_results(agent["update_when"]))
+        if self.standing is not None:
+            told.append(approvals.told(self.standing))
         return "\n\n".join(told)
 
     def _told_of_results(self, update_when: str | None) -> str:

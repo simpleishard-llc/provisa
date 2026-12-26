@@ -90,6 +90,13 @@
     "deleteAria": "Excluir {{name}}",
     "filterPlaceholder": "Filtrar gatilhos e colunas",
     "closeForm": "Fechar o formulário",
-    "noMatch": "Nenhum gatilho corresponde"
+    "noMatch": "Nenhum gatilho corresponde",
+    "kindAgent": "Agente",
+    "agentLabel": "Agente",
+    "agentPlaceholder": "Selecione um agente…",
+    "agentHint": "Ele age por você, dentro do que você aprovou na página dele. Sem uma aprovação, ele não faz nada.",
+    "personLabel": "Age por",
+    "validationAgentRequired": "Escolha o agente que ele inicia.",
+    "agentsLoadFailed": "Não foi possível ler os agentes: {{error}}"
   }
 }

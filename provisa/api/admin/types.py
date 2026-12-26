@@ -2636,9 +2636,11 @@ class ScheduledTaskType:  # REQ-533, REQ-2054
     on_table: str | None
     on_event: str | None
     webhook_url: str | None
-    kind: str  # REQ-1003, REQ-2054: "webhook" | "sql" | "command"
+    kind: str  # REQ-1003, REQ-2054, REQ-2471: "webhook" | "sql" | "command" | "agent"
     sql: str | None  # REQ-1003: SQL statement for a SQL trigger
     command: str | None  # REQ-2054: the command a command trigger runs
+    agent: str | None  # REQ-2471: the agent an agent trigger starts
+    person: str | None  # and who it acts for, under the approval they gave it
     role: str | None  # the role a SQL or command trigger runs as
     enabled: bool
     # Its last run (REQ-2054): when, how it ended (succeeded | refused | failed), why when it

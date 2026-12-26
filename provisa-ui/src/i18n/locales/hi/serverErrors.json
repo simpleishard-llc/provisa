@@ -616,7 +616,8 @@
       "log_path_refused": "स्रोत {{source}} का लॉग: {{reason}}",
       "log_not_attached": "लॉग स्रोत {{source}} से नहीं जोड़ा गया: {{reason}}",
       "log_attached": "{{logs_source}} का लॉग अब स्रोत {{source}} के पास है",
-      "table_is_a_sources_log": "तालिका '{{name}}' स्रोत {{source}} का लॉग है: लॉग को उसी स्रोत पर बंद करें"
+      "table_is_a_sources_log": "तालिका '{{name}}' स्रोत {{source}} का लॉग है: लॉग को उसी स्रोत पर बंद करें",
+      "trigger_agent_required": "ट्रिगर {{trigger}}: एजेंट ट्रिगर उस एजेंट का नाम देता है जिसे वह शुरू करता है"
     },
     "secrets": {
       "env_reference_object_locked": "यह ऑब्जेक्ट ऑपरेटर का है: यह सर्वर के अपने एनवायरनमेंट को पढ़ता है और इसे यहाँ बदला नहीं जा सकता। इसके बजाय अपना ऑब्जेक्ट जोड़ें।",
@@ -1183,7 +1184,10 @@
       "unknown_reference": "एजेंट ऐसे आइटम ({{kind}}) का नाम लेता है जो मौजूद नहीं है: {{names}}",
       "change_not_permitted": "इससे एजेंट {{name}} बदल जाएगा: इसके लिए {{domains}} में {{right}} चाहिए",
       "setting_refused": "सेटिंग {{setting}} सहेजी नहीं गई: {{reason}}",
-      "no_chat_page": "एजेंट {{name}} का कोई चैट पेज नहीं है"
+      "no_chat_page": "एजेंट {{name}} का कोई चैट पेज नहीं है",
+      "approval_empty": "अपने शब्दों में कहें कि यह बिना पूछे क्या कर सकता है",
+      "no_question": "यहाँ आपका ऐसा कोई प्रश्न प्रतीक्षा में नहीं है",
+      "question_names_no_change": "यह प्रश्न किसी बदलाव के लिए नहीं है"
     },
     "improvement_request": {
       "sign_in_required": "सुधार का अनुरोध करने के लिए साइन इन करें।",

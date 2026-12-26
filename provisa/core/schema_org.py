@@ -627,6 +627,40 @@ agent_setting_values = Table(
     Column("value", JSON, nullable=False),
 )
 
+# REQ-2471: what a person approved an agent to do without asking, in their own words, and the roles
+# they acted as when they gave it: the most it reaches. See the matching block in schema.sql.
+agent_approvals = Table(
+    "agent_approvals",
+    metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("agent_name", Text, primary_key=True),
+    Column("text", Text, nullable=False),
+    Column("roles", JSON, nullable=False),
+    Column("given_at", DateTime(timezone=True), nullable=False),
+)
+
+# REQ-2471: what an agent did by itself for a person, and what it asks them while they are away.
+agent_own_actions = Table(
+    "agent_own_actions",
+    metadata,
+    Column("id", Text, primary_key=True),
+    Column("user_id", Text, nullable=False),
+    Column("agent_name", Text, nullable=False),
+    Column("at", DateTime(timezone=True), nullable=False),
+    Column("trigger_id", Text),  # the trigger that started it; NULL in a conversation
+    Column("says", Text, nullable=False),  # what covered it, what it asks, or its closing word
+    # The change made or asked about: a command with its arguments, or a statement.
+    Column("command", Text),
+    Column("arguments", JSON(none_as_null=True)),
+    Column("statement", Text),
+    Column("reads", Text),  # the query of the rows the statement touches
+    # running | succeeded | failed | waiting | dismissed | said
+    Column("outcome", Text, nullable=False),
+    Column("error", Text),
+    Column("earlier", JSON(none_as_null=True)),  # the rows as they were, as the person may see them
+    Index("agent_own_actions_person", "user_id", "agent_name", "at"),
+)
+
 roles = Table(
     "roles",
     metadata,
@@ -2261,13 +2295,18 @@ scheduled_triggers = Table(
     # kind "command" (REQ-2054): the registered command it runs, as ``role``.
     Column("command", Text),
     Column("role", Text),
+    # kind "agent" (REQ-2471): the agent it starts, and the person it acts for, under the approval
+    # they gave it in advance.
+    Column("agent", Text),
+    Column("person", Text),
     Column("enabled", Boolean, nullable=False, server_default=true()),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     CheckConstraint(
         "(kind = 'sql' AND sql IS NOT NULL AND role IS NOT NULL)"
         " OR (kind = 'webhook' AND (url IS NOT NULL OR webhook_name IS NOT NULL))"
-        " OR (kind = 'command' AND command IS NOT NULL AND role IS NOT NULL)",
+        " OR (kind = 'command' AND command IS NOT NULL AND role IS NOT NULL)"
+        " OR (kind = 'agent' AND agent IS NOT NULL AND person IS NOT NULL)",
         name="scheduled_triggers_kind_fields",
     ),
     CheckConstraint(

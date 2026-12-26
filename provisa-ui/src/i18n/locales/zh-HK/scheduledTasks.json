@@ -90,6 +90,13 @@
     "deleteAria": "刪除 {{name}}",
     "filterPlaceholder": "篩選觸發器和欄",
     "closeForm": "關閉表單",
-    "noMatch": "沒有相符的觸發器"
+    "noMatch": "沒有相符的觸發器",
+    "kindAgent": "代理",
+    "agentLabel": "代理",
+    "agentPlaceholder": "選擇代理…",
+    "agentHint": "它在您於其頁面上批准的範圍內代您行事。沒有批准，它甚麼也不做。",
+    "personLabel": "代誰行事",
+    "validationAgentRequired": "請選擇它啟動的代理。",
+    "agentsLoadFailed": "無法讀取代理：{{error}}"
   }
 }

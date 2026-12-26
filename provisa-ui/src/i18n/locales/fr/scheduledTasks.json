@@ -90,6 +90,13 @@
     "deleteAria": "Supprimer {{name}}",
     "filterPlaceholder": "Filtrer les déclencheurs et les colonnes",
     "closeForm": "Fermer le formulaire",
-    "noMatch": "Aucun déclencheur ne correspond"
+    "noMatch": "Aucun déclencheur ne correspond",
+    "kindAgent": "Agent",
+    "agentLabel": "Agent",
+    "agentPlaceholder": "Choisir un agent…",
+    "agentHint": "Il agit pour vous, dans les limites de ce que vous avez approuvé sur sa page. Sans approbation, il ne fait rien.",
+    "personLabel": "Agit pour",
+    "validationAgentRequired": "Choisissez l'agent qu'il démarre.",
+    "agentsLoadFailed": "Impossible de lire les agents : {{error}}"
   }
 }

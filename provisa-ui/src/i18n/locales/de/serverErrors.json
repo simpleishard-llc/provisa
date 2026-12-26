@@ -616,7 +616,8 @@
       "log_path_refused": "Das Log der Quelle {{source}}: {{reason}}",
       "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
       "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
-      "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus"
+      "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus",
+      "trigger_agent_required": "Trigger {{trigger}}: Ein Agent-Trigger nennt den Agenten, den er startet"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -1183,7 +1184,10 @@
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
-      "no_chat_page": "Der Agent {{name}} hat keine Chatseite"
+      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
+      "approval_empty": "Sagen Sie in Ihren eigenen Worten, was er tun darf, ohne zu fragen",
+      "no_question": "Hier wartet keine solche Frage an Sie",
+      "question_names_no_change": "Diese Frage verlangt keine Änderung"
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",

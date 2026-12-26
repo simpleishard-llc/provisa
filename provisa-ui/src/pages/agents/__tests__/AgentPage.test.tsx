@@ -111,6 +111,7 @@ function answered(url: string, init: RequestInit | undefined): Response | Promis
     saved.push(JSON.parse(init!.body as string));
     return json({ ...page, settings: [{ ...SETTING, value: 25 }] });
   }
+  if (url.endsWith("/sales_desk/approval")) return json({ approval: null, actions: [] });
   if (url.endsWith("/admin/mcp/chat"))
     return new Promise((resolve, reject) => {
       init!.signal?.addEventListener("abort", () =>

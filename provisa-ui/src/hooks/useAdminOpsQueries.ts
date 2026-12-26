@@ -210,18 +210,19 @@ export function useToggleScheduledTask() {
 }
 
 /** A trigger's definition, as it is created or updated: a cron schedule, or a table and the event
- * of it that fires it; and a webhook, a SQL statement or a command to run. */
+ * of it that fires it; and a webhook, a SQL statement or a command to run, or an agent to start. */
 export interface CreateScheduledTaskInput {
   id: string;
   name: string;
   cron?: string;
   onTable?: string;
   onEvent?: string;
-  kind: "webhook" | "sql" | "command";
+  kind: "webhook" | "sql" | "command" | "agent";
   webhookName?: string;
   argsJson?: string;
   sql?: string;
   command?: string;
+  agent?: string;
   role?: string;
 }
 
@@ -237,6 +238,7 @@ function taskVariables(input: CreateScheduledTaskInput) {
     argsJson: input.argsJson ?? null,
     sql: input.sql ?? null,
     command: input.command ?? null,
+    agent: input.agent ?? null,
     role: input.role ?? null,
   };
 }

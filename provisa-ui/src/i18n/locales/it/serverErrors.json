@@ -616,7 +616,8 @@
       "log_path_refused": "Il log dell'origine {{source}}: {{reason}}",
       "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
       "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
-      "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine"
+      "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine",
+      "trigger_agent_required": "Trigger {{trigger}}: un trigger di agente indica l'agente che avvia"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -1183,7 +1184,10 @@
       "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
-      "no_chat_page": "L'agente {{name}} non ha una pagina di chat"
+      "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
+      "approval_empty": "Di' con parole tue che cosa può fare senza chiedere",
+      "no_question": "Qui non c'è nessuna tua domanda in attesa come questa",
+      "question_names_no_change": "Questa domanda non chiede alcuna modifica"
     },
     "improvement_request": {
       "sign_in_required": "Accedi per chiedere una correzione.",

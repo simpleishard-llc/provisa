@@ -8443,9 +8443,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         on_table: Optional[str] = None,
         on_event: Optional[str] = None,
         command: Optional[str] = None,
+        agent: Optional[str] = None,
     ) -> MutationResult:
         """Create a trigger -- on a cron schedule, or (REQ-2054) on a table's change or event --
-        running a webhook, a SQL statement or a command, and register it live (REQ-1003/1004)."""
+        running a webhook, a SQL statement or a command, or starting an agent for the caller
+        (REQ-2471), and register it live (REQ-1003/1004)."""
         require_capability(info, "query_development")  # REQ-1327: a trigger runs a statement
         return await _ops.create_scheduled_task_op(
             info.context["request"],
@@ -8460,6 +8462,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             on_table=on_table,
             on_event=on_event,
             command=command,
+            agent=agent,
         )
 
     @strawberry.mutation
@@ -8477,6 +8480,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         on_table: Optional[str] = None,
         on_event: Optional[str] = None,
         command: Optional[str] = None,
+        agent: Optional[str] = None,
     ) -> MutationResult:
         """Give one of the org's triggers a new definition -- checked as a new one is -- and
         register it live; whether it is enabled stays as it was."""
@@ -8494,6 +8498,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             on_table=on_table,
             on_event=on_event,
             command=command,
+            agent=agent,
             replace=True,
         )
 

@@ -2687,9 +2687,12 @@ export interface ScheduledTask {
   /** change | error | quarantine. */
   onEvent: string | null;
   webhookUrl: string | null;
-  kind: "webhook" | "sql" | "command";
+  kind: "webhook" | "sql" | "command" | "agent";
   sql: string | null;
   command: string | null;
+  /** The agent it starts, and the person it acts for (REQ-2471). */
+  agent: string | null;
+  person: string | null;
   role: string | null;
   enabled: boolean;
   lastRunAt: string | null;

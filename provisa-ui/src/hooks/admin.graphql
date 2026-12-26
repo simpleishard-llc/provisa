@@ -1311,6 +1311,8 @@ query ScheduledTasks {
     kind
     sql
     command
+    agent
+    person
     role
     enabled
     lastRunAt
@@ -2111,6 +2113,7 @@ mutation CreateScheduledTask(
   $onTable: String
   $onEvent: String
   $command: String
+  $agent: String
 ) {
   createScheduledTask(
     id: $id
@@ -2124,6 +2127,7 @@ mutation CreateScheduledTask(
     onTable: $onTable
     onEvent: $onEvent
     command: $command
+    agent: $agent
   ) {
     ...MutationResult
   }
@@ -2142,6 +2146,7 @@ mutation UpdateScheduledTask(
   $onTable: String
   $onEvent: String
   $command: String
+  $agent: String
 ) {
   updateScheduledTask(
     id: $id
@@ -2155,6 +2160,7 @@ mutation UpdateScheduledTask(
     onTable: $onTable
     onEvent: $onEvent
     command: $command
+    agent: $agent
   ) {
     ...MutationResult
   }

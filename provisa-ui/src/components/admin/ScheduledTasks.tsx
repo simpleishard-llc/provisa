@@ -10,7 +10,8 @@
 
 // REQ-2054: the admin Triggers page -- every automatic run in one place. A trigger fires on a cron
 // schedule, when a registered table changes, or on a table's error or quarantine event; it runs a
-// webhook, a SQL statement or a command, as a role. The list shows each with how its last run
+// webhook, a SQL statement or a command, as a role, or starts an agent for the person who saved it
+// (REQ-2471). The list shows each with how its last run
 // ended; a row's detail opens in the right-hand panel, where it is read, edited, enabled or
 // disabled and deleted. What the page shows and edits is what the org's model declares.
 // REQ-2282: under the triggers, the embedding of each natural_language column, which runs by itself.
@@ -51,6 +52,7 @@ import {
   type CreateScheduledTaskInput,
 } from "../../hooks/useAdminOpsQueries";
 import { useRoles, useTables } from "../../hooks/useAdminQueries";
+import { fetchAgents } from "../../api/agents";
 import { fetchActions, type TrackedFunction, type TrackedWebhook } from "../../api/actions";
 import type { ScheduledTask } from "../../api/admin";
 import { DetailFields, type DetailField } from "../detail/DetailFields";
@@ -81,6 +83,7 @@ interface TriggerForm {
   args: Record<string, string>;
   sql: string;
   command: string | null;
+  agent: string | null;
   role: string | null;
 }
 
@@ -96,6 +99,7 @@ const EMPTY: TriggerForm = {
   args: {},
   sql: "",
   command: null,
+  agent: null,
   role: null,
 };
 
@@ -114,6 +118,7 @@ function formOf(task: ScheduledTask, webhooks: TrackedWebhook[]): TriggerForm {
     webhookName: webhooks.find((w) => w.url === task.webhookUrl)?.name ?? "",
     sql: task.sql ?? "",
     command: task.command,
+    agent: task.agent,
     role: task.role,
   };
 }
@@ -134,6 +139,7 @@ function inputOf(form: TriggerForm): CreateScheduledTaskInput {
       webhookName: form.webhookName,
       argsJson: Object.keys(form.args).length ? JSON.stringify(form.args) : undefined,
     };
+  if (form.kind === "agent") return { ...base, agent: form.agent ?? undefined };
   if (form.kind === "sql") return { ...base, sql: form.sql.trim(), role: form.role ?? undefined };
   return { ...base, command: form.command ?? undefined, role: form.role ?? undefined };
 }
@@ -152,6 +158,7 @@ export function ScheduledTasks({ title }: { title: string }) {
 
   const [webhooks, setWebhooks] = useState<TrackedWebhook[]>([]);
   const [commands, setCommands] = useState<TrackedFunction[]>([]);
+  const [agents, setAgents] = useState<string[]>([]);
   const [actionsError, setActionsError] = useState("");
   useEffect(() => {
     fetchActions()
@@ -174,7 +181,9 @@ export function ScheduledTasks({ title }: { title: string }) {
       ? t("scheduledTasks.kindWebhook")
       : kind === "sql"
         ? t("scheduledTasks.kindSql")
-        : t("scheduledTasks.kindCommand");
+        : kind === "agent"
+          ? t("scheduledTasks.kindAgent")
+          : t("scheduledTasks.kindCommand");
   const eventLabel = (event: string | null) =>
     event === "quarantine"
       ? t("scheduledTasks.eventQuarantine")
@@ -186,7 +195,13 @@ export function ScheduledTasks({ title }: { title: string }) {
       ? (task.cronExpression ?? "")
       : t("scheduledTasks.firesOnTable", { table: task.onTable, event: eventLabel(task.onEvent) });
   const targetOf = (task: ScheduledTask) =>
-    task.kind === "sql" ? task.sql : task.kind === "command" ? task.command : task.webhookUrl;
+    task.kind === "sql"
+      ? task.sql
+      : task.kind === "command"
+        ? task.command
+        : task.kind === "agent"
+          ? task.agent
+          : task.webhookUrl;
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
   const outcomeLabel = (outcome: string) =>
     outcome === "succeeded"
@@ -228,6 +243,20 @@ export function ScheduledTasks({ title }: { title: string }) {
   const [mode, setMode] = useState<"read" | "edit" | "create">("read");
   const [form, setForm] = useState<TriggerForm>(EMPTY);
   const [formMsg, setFormMsg] = useState("");
+  // The agents the person may use, read once a trigger is to start one.
+  const startsAgent = form.kind === "agent";
+  useEffect(() => {
+    if (!startsAgent) return;
+    fetchAgents()
+      .then((offers) => setAgents(offers.map((a) => a.name)))
+      .catch((e: unknown) =>
+        setActionsError(
+          t("scheduledTasks.agentsLoadFailed", {
+            error: e instanceof Error ? e.message : String(e),
+          }),
+        ),
+      );
+  }, [startsAgent, t]);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState("");
@@ -347,7 +376,9 @@ export function ScheduledTasks({ title }: { title: string }) {
       return t("scheduledTasks.validationWebhookRequired");
     if (f.kind === "sql" && !f.sql.trim()) return t("scheduledTasks.validationSqlRequired");
     if (f.kind === "command" && !f.command) return t("scheduledTasks.validationCommandRequired");
-    if (f.kind !== "webhook" && !f.role) return t("scheduledTasks.validationRoleRequired");
+    if (f.kind === "agent" && !f.agent) return t("scheduledTasks.validationAgentRequired");
+    if ((f.kind === "sql" || f.kind === "command") && !f.role)
+      return t("scheduledTasks.validationRoleRequired");
     return null;
   };
 
@@ -462,6 +493,7 @@ export function ScheduledTasks({ title }: { title: string }) {
             { value: "webhook", label: t("scheduledTasks.kindWebhook") },
             { value: "sql", label: t("scheduledTasks.kindSql") },
             { value: "command", label: t("scheduledTasks.kindCommand") },
+            { value: "agent", label: t("scheduledTasks.kindAgent") },
           ]}
           value={form.kind}
           onChange={(v) => {
@@ -530,7 +562,21 @@ export function ScheduledTasks({ title }: { title: string }) {
           />
         </FormField>
       )}
-      {form.kind !== "webhook" && (
+      {form.kind === "agent" && (
+        <FormField size="medium" hint={t("scheduledTasks.agentHint")}>
+          <Select
+            label={t("scheduledTasks.agentLabel")}
+            aria-label={t("scheduledTasks.agentLabel")}
+            placeholder={t("scheduledTasks.agentPlaceholder")}
+            data={agents}
+            value={form.agent}
+            onChange={(v) => setForm({ ...form, agent: v })}
+            searchable
+            data-testid="scheduled-task-agent"
+          />
+        </FormField>
+      )}
+      {(form.kind === "sql" || form.kind === "command") && (
         <FormField size="medium">
           <Select
             label={t("scheduledTasks.roleLabel")}
@@ -579,14 +625,19 @@ export function ScheduledTasks({ title }: { title: string }) {
           ? t("scheduledTasks.sqlLabel")
           : task.kind === "command"
             ? t("scheduledTasks.commandLabel")
-            : t("scheduledTasks.webhookLabel"),
+            : task.kind === "agent"
+              ? t("scheduledTasks.agentLabel")
+              : t("scheduledTasks.webhookLabel"),
       value: targetOf(task) ? (
         <Text ff="monospace" fz="sm" component="span">
           {targetOf(task)}
         </Text>
       ) : null,
     },
-    ...(task.kind !== "webhook"
+    ...(task.kind === "agent"
+      ? [{ label: t("scheduledTasks.personLabel"), value: task.person }]
+      : []),
+    ...(task.kind === "sql" || task.kind === "command"
       ? [{ label: t("scheduledTasks.roleLabel"), value: task.role }]
       : []),
     {

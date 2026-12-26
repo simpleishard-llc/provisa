@@ -616,7 +616,8 @@
       "log_path_refused": "Het logboek van bron {{source}}: {{reason}}",
       "log_not_attached": "Het logboek is niet aan bron {{source}} gekoppeld: {{reason}}",
       "log_attached": "Het logboek van {{logs_source}} hoort nu bij bron {{source}}",
-      "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit"
+      "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit",
+      "trigger_agent_required": "Trigger {{trigger}}: een agenttrigger noemt de agent die hij start"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -1183,7 +1184,10 @@
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
-      "no_chat_page": "De agent {{name}} heeft geen chatpagina"
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
+      "approval_empty": "Zeg in uw eigen woorden wat hij mag doen zonder te vragen",
+      "no_question": "Hier wacht geen vraag van dien aard op u",
+      "question_names_no_change": "Deze vraag vraagt om geen wijziging"
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

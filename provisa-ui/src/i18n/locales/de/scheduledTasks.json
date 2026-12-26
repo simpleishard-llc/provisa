@@ -90,6 +90,13 @@
     "deleteAria": "{{name}} löschen",
     "filterPlaceholder": "Trigger und Spalten filtern",
     "closeForm": "Formular schließen",
-    "noMatch": "Keine Trigger gefunden"
+    "noMatch": "Keine Trigger gefunden",
+    "kindAgent": "Agent",
+    "agentLabel": "Agent",
+    "agentPlaceholder": "Agenten auswählen…",
+    "agentHint": "Er handelt für Sie im Rahmen dessen, was Sie auf seiner Seite freigegeben haben. Ohne Freigabe tut er nichts.",
+    "personLabel": "Handelt für",
+    "validationAgentRequired": "Wählen Sie den Agenten, den er startet.",
+    "agentsLoadFailed": "Die Agenten konnten nicht gelesen werden: {{error}}"
   }
 }

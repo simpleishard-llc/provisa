@@ -2879,6 +2879,8 @@ class Query:  # REQ-021, REQ-042
                     kind=row["kind"],  # REQ-1003
                     sql=row["sql"],
                     command=row["command"],
+                    agent=row["agent"],
+                    person=row["person"],
                     role=row["role"],
                     enabled=row["enabled"],
                     last_run_at=run["ran_at"].isoformat() if run is not None else None,

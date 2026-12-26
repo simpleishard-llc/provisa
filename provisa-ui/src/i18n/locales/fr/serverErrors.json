@@ -616,7 +616,8 @@
       "log_path_refused": "Le journal de la source {{source}} : {{reason}}",
       "log_not_attached": "Le journal n'a pas été rattaché à la source {{source}} : {{reason}}",
       "log_attached": "Le journal de {{logs_source}} appartient désormais à la source {{source}}",
-      "table_is_a_sources_log": "La table '{{name}}' est le journal de la source {{source}} : désactivez le journal dans cette source"
+      "table_is_a_sources_log": "La table '{{name}}' est le journal de la source {{source}} : désactivez le journal dans cette source",
+      "trigger_agent_required": "Déclencheur {{trigger}} : un déclencheur d'agent nomme l'agent qu'il démarre"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -1183,7 +1184,10 @@
       "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
       "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}",
       "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}",
-      "no_chat_page": "L'agent {{name}} n'a pas de page de chat"
+      "no_chat_page": "L'agent {{name}} n'a pas de page de chat",
+      "approval_empty": "Dites avec vos propres mots ce qu'il peut faire sans demander",
+      "no_question": "Aucune question de ce type ne vous attend ici",
+      "question_names_no_change": "Cette question ne demande aucune modification"
     },
     "improvement_request": {
       "sign_in_required": "Connectez-vous pour demander une correction.",

@@ -49,6 +49,7 @@ import { RoutePageHelp } from "../../components/RoutePageHelp";
 import { WorkSurfaceHeader } from "../../components/WorkSurfaceHeader";
 import { useChatSession } from "../../hooks/useChatSession";
 import type { ChatAgent, ChatMsg, ResultsVersion } from "../../hooks/useMcpChat";
+import { AgentApproval } from "./AgentApproval";
 import { AgentBlocks, resultBlocks, useSuggestions, type AgentBlocksOf } from "./AgentBlocks";
 import {
   changedResults,
@@ -292,6 +293,7 @@ export function AgentOpen({
                 data-testid="agent-view"
               />
             )}
+            <AgentApproval name={offer.name} busy={busy} />
             <Button
               size="xs"
               variant="default"

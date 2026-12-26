@@ -90,6 +90,13 @@
     "deleteAria": "{{name}} हटाएँ",
     "filterPlaceholder": "ट्रिगर और कॉलम फ़िल्टर करें",
     "closeForm": "फ़ॉर्म बंद करें",
-    "noMatch": "कोई ट्रिगर मेल नहीं खाता"
+    "noMatch": "कोई ट्रिगर मेल नहीं खाता",
+    "kindAgent": "एजेंट",
+    "agentLabel": "एजेंट",
+    "agentPlaceholder": "एजेंट चुनें…",
+    "agentHint": "यह आपके लिए काम करता है, उसी सीमा में जो आपने इसके पेज पर स्वीकृत की है। स्वीकृति के बिना यह कुछ नहीं करता।",
+    "personLabel": "किसके लिए काम करता है",
+    "validationAgentRequired": "वह एजेंट चुनें जिसे यह शुरू करता है।",
+    "agentsLoadFailed": "एजेंट पढ़े नहीं जा सके: {{error}}"
   }
 }

@@ -90,6 +90,13 @@
     "deleteAria": "Delete {{name}}",
     "filterPlaceholder": "Filter triggers and columns",
     "closeForm": "Close the form",
-    "noMatch": "No triggers match"
+    "noMatch": "No triggers match",
+    "kindAgent": "Agent",
+    "agentLabel": "Agent",
+    "agentPlaceholder": "Select agent…",
+    "agentHint": "It acts for you, within what you approved on its page. Without an approval it does nothing.",
+    "personLabel": "Acts for",
+    "validationAgentRequired": "Choose the agent it starts.",
+    "agentsLoadFailed": "The agents could not be read: {{error}}"
   }
 }

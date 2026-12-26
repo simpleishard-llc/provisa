@@ -616,7 +616,8 @@
       "log_path_refused": "El registro de la fuente {{source}}: {{reason}}",
       "log_not_attached": "El registro no se adjuntó a la fuente {{source}}: {{reason}}",
       "log_attached": "El registro de {{logs_source}} pertenece ahora a la fuente {{source}}",
-      "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente"
+      "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente",
+      "trigger_agent_required": "Disparador {{trigger}}: un disparador de agente nombra el agente que inicia"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -1183,7 +1184,10 @@
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
       "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
-      "no_chat_page": "El agente {{name}} no tiene página de chat"
+      "no_chat_page": "El agente {{name}} no tiene página de chat",
+      "approval_empty": "Diga con sus propias palabras lo que puede hacer sin preguntar",
+      "no_question": "Aquí no hay ninguna pregunta suya pendiente como esa",
+      "question_names_no_change": "Esta pregunta no pide ningún cambio"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

@@ -616,7 +616,8 @@
       "log_path_refused": "היומן של המקור {{source}}: {{reason}}",
       "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
       "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
-      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור"
+      "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור",
+      "trigger_agent_required": "טריגר {{trigger}}: טריגר של סוכן מציין את הסוכן שהוא מפעיל"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -1183,7 +1184,10 @@
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
-      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט"
+      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
+      "approval_empty": "אמרו במילים שלכם מה הוא רשאי לעשות בלי לשאול",
+      "no_question": "אין כאן שאלה כזו שממתינה לכם",
+      "question_names_no_change": "השאלה הזו אינה מבקשת שינוי"
     },
     "improvement_request": {
       "sign_in_required": "היכנסו כדי לבקש תיקון.",

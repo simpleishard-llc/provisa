@@ -616,7 +616,8 @@
       "log_path_refused": "The log of source {{source}}: {{reason}}",
       "log_not_attached": "The log was not attached to source {{source}}: {{reason}}",
       "log_attached": "The log of {{logs_source}} is now held by source {{source}}",
-      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source"
+      "table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source",
+      "trigger_agent_required": "Trigger {{trigger}}: an agent trigger names the agent it starts"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -1183,7 +1184,10 @@
       "invalid": "The agent is not valid: {{reason}}",
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",
-      "setting_refused": "The setting {{setting}} was not saved: it {{reason}}"
+      "setting_refused": "The setting {{setting}} was not saved: it {{reason}}",
+      "approval_empty": "Say in your own words what it may do without asking",
+      "no_question": "No such question of yours waits here",
+      "question_names_no_change": "This question asks for no change"
     },
     "improvement_request": {
       "sign_in_required": "Sign in to ask for a fix.",

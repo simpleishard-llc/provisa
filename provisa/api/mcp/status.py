@@ -302,6 +302,9 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
     show now, as the last version of them said."""
     from provisa.agents.chat_page import AgentTurn
     from provisa.api.admin.agents_admin import agent_to_chat_with
+    from provisa.api.admin.capabilities import acting_role_of_request, require_person
+    from provisa.api.app import state
+    from provisa.api.mcp.standing_approval import standing_of
 
     name, showing = body.get("agent"), body.get("showing")
     if name is None:
@@ -310,7 +313,13 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
         raise HTTPException(
             status_code=400, detail="agent is an agent's name, and showing an object"
         )
-    return AgentTurn(await agent_to_chat_with(request, name), showing)
+    served = await agent_to_chat_with(request, name)
+    person = require_person(
+        request, "auth.required", "Authentication required", unsecured="anonymous"
+    )
+    # REQ-2471: read with every message, so an approval withdrawn covers nothing from then on.
+    standing = await standing_of(state, name, person, acting_role_of_request(request))
+    return AgentTurn(served, showing, standing)
 
 
 class _ChatStream(StreamingResponse):  # REQ-2470

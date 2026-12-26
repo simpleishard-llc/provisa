@@ -107,7 +107,9 @@ def test_what_each_firing_gives():
 
 
 def _refusal(trigger: ScheduledTrigger, args: list[str]) -> str | None:
-    return trigger_refusal(trigger, commands={"c": args}, tables={_BRONZE}, roles={"r"})
+    return trigger_refusal(
+        trigger, commands={"c": args}, tables={_BRONZE}, roles={"r"}, agents=set()
+    )
 
 
 def test_a_command_that_takes_only_what_the_trigger_gives_is_accepted():
@@ -124,7 +126,7 @@ def test_a_command_that_takes_more_than_the_trigger_gives_is_refused():
 
 def test_a_trigger_on_an_unregistered_table_a_missing_command_or_role_is_refused():
     assert "not registered" in (
-        trigger_refusal(_on(), commands={"c": []}, tables=set(), roles={"r"}) or ""
+        trigger_refusal(_on(), commands={"c": []}, tables=set(), roles={"r"}, agents=set()) or ""
     )
     assert "no command" in (_refusal(_on(command="gone"), []) or "")
     assert "no role" in (_refusal(_on(role="nobody"), []) or "")

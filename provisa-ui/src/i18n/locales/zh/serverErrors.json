@@ -616,7 +616,8 @@
       "log_path_refused": "数据源 {{source}} 的日志：{{reason}}",
       "log_not_attached": "日志未附加到数据源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日志现在归数据源 {{source}} 所有",
-      "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志"
+      "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志",
+      "trigger_agent_required": "触发器 {{trigger}}：代理触发器须指明它启动的代理"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",
@@ -1183,7 +1184,10 @@
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
       "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
       "setting_refused": "设置 {{setting}} 未保存：{{reason}}",
-      "no_chat_page": "代理 {{name}} 没有聊天页面"
+      "no_chat_page": "代理 {{name}} 没有聊天页面",
+      "approval_empty": "请用您自己的话说明它无需询问即可做什么",
+      "no_question": "这里没有等待您处理的此类问题",
+      "question_names_no_change": "此问题不要求任何更改"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",

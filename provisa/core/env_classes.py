@@ -215,6 +215,9 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "favorites",
         # REQ-2465: each person's own values for the settings of this environment's agents.
         "agent_setting_values",
+        # REQ-2471: what each person approved this environment's agents to do, and what they did.
+        "agent_approvals",
+        "agent_own_actions",
         # REQ-2411: this environment's shared channels: members, invitations and posts.
         "channels",
         "channel_members",
