@@ -31,7 +31,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from provisa.core.secret_hosts import UnreadableAddress, destinations, names_in, read_kept
+from provisa.core.secret_hosts import UnreadableAddress, destinations, held_to, names_in, shown
 from provisa.core.secrets import holds_secret
 
 REQUEST_CREDENTIALS = "request_credentials"
@@ -425,11 +425,11 @@ async def kept_for_a_host(name: str, call_input: Mapping[str, Any]) -> str | Non
 
     admin_db, org_id = secrets_store.request_org()
     held = await secrets_store.listing(admin_db, org_id, owner_id=secrets_store.ORG_OWNER)
-    bound = [i for i in held if i.name in used and i.host is not None]
+    bound = [i for i in held if i.name in used and held_to(i.host) is not None]
     if not bound:
         return None
     said = "; ".join(
-        f"{i.reference} was saved for {', '.join(read_kept(i.host or ''))}" for i in bound
+        f"{i.reference} was saved for {', '.join(map(shown, held_to(i.host) or ()))}" for i in bound
     )
     return (
         f"Not proposed: {said}. You may name it in a source only. The user can use it here by "

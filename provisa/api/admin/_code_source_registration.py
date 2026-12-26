@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from provisa.core.secret_hosts import sent_with
+from provisa.core.secret_hosts import sent_with, source_service
 
 if TYPE_CHECKING:
     from provisa.api.admin.types import MutationResult
@@ -86,7 +86,8 @@ async def record_code(
     # hash it is pinned to, which only a re-pin (or going back to dev) changes.
     try:
         # REQ-2457: the source kept prepared knows where its secrets go.
-        said = sent_with(source_type, {"path": path, "base_url": base_url, "mapping": mapping})
+        service = source_service(source_type, {}, source_id, mapping)
+        said = sent_with(service, {"path": path, "base_url": base_url, "mapping": mapping})
         ready = await prepare(source_id, source_type, said["mapping"], await context_for(state))
     except BundleRefused as refused:
         return MutationResult(

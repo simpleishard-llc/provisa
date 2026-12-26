@@ -25,6 +25,26 @@ export interface OtherHostUse {
   used_for: string[];
 }
 
+/** REQ-2457: the source whose code a destination is (a code source's secrets go to its code, not
+ *  to a host), or null for a host. The server names it `code:<source>@<digest>`. */
+export function codeSourceOf(destination: string): string | null {
+  const found = /^code:(.+)@[0-9a-f]{16}$/.exec(destination);
+  return found ? found[1] : null;
+}
+
+/** Each destination as the person reads it: a host as written, a code source's code in words. */
+export function shownDestinations(
+  destinations: string[],
+  codeOf: (source: string) => string,
+): string {
+  return destinations
+    .map((d) => {
+      const source = codeSourceOf(d);
+      return source === null ? d : codeOf(source);
+    })
+    .join(", ");
+}
+
 type Asker = (uses: OtherHostUse[]) => Promise<boolean>;
 let asker: Asker | null = null;
 

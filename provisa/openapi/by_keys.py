@@ -39,6 +39,7 @@ each row's key column, never by position (:func:`by_key`)."""
 
 from __future__ import annotations
 
+from provisa.openapi.address import joined
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -294,7 +295,7 @@ def stored(fetch: KeyFetch, table: OpenAPIQuery, spec: dict) -> dict:
     return {
         "operation_id": op.operation_id,
         "method": op.method.upper(),
-        "path": op.path if op.server is None else op.server.rstrip("/") + op.path,
+        "path": op.path if op.server is None else joined(op.server, op.path),
         "rows_field": op.rows_field,
         "pagination": paging_row(op.pagination) if getting else None,
         # The table's own operation is called with the table's own defaults and arguments.

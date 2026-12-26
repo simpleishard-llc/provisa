@@ -104,12 +104,26 @@ export class SecretExists extends Error {
   readonly secretName: string;
   /** The hosts the stored one was entered for; null for one saved elsewhere. */
   readonly hosts: string[] | null;
-  constructor(message: string, secretName: string, hosts: string[] | null) {
+  /** The other uses that stop once it is replaced: each place, and where it sends it. */
+  readonly stops: StoppingUse[];
+  constructor(
+    message: string,
+    secretName: string,
+    hosts: string[] | null,
+    stops: StoppingUse[] = [],
+  ) {
     super(message);
     this.name = "SecretExists";
     this.secretName = secretName;
     this.hosts = hosts;
+    this.stops = stops;
   }
+}
+
+/** REQ-2457: a stored use of a secret that a replacement held to other hosts stops. */
+export interface StoppingUse {
+  place: string;
+  sends_to: string[];
 }
 
 /** Create or replace one secret — the same call, because the name is the identity. `replace: false`
@@ -129,7 +143,7 @@ export async function putSecret(
     const data = await res.json();
     const message = serverMessage(data, requestFailed("save secret", res.status));
     if (data.code === "secrets.exists") {
-      throw new SecretExists(message, name, data.params?.hosts ?? null);
+      throw new SecretExists(message, name, data.params?.hosts ?? null, data.params?.stops ?? []);
     }
     throw new Error(message);
   }

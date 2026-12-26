@@ -569,13 +569,14 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
     def _mark_secrets(self) -> None:
         """Each setting that names a secret knows where this source sends it, which is what the
         vault asks before it gives the value (provisa.core.secret_hosts)."""
-        from provisa.core.secret_hosts import names_in, sent_with, service_of
+        from provisa.core.secret_hosts import names_in, sent_with, source_service
 
         settings = {name: getattr(self, name) for name in SECRET_SETTINGS}
         if self.cdc is not None:
             settings["cdc"] = self.cdc.model_dump()
         if names_in(settings):
-            marked = sent_with(service_of(self.type.value, self.federation_hints), settings)
+            service = source_service(self.type.value, self.federation_hints, self.id, self.mapping)
+            marked = sent_with(service, settings)
             for name in SECRET_SETTINGS:
                 object.__setattr__(self, name, marked[name])
 

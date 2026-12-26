@@ -155,7 +155,7 @@ async def detect(hints: dict[str, str], user: str, password: str, engine: Any) -
     try:
         await driver.connect("", 0, "", user, password)
     except Exception as exc:  # noqa: BLE001 -- why it cannot be connected is every check's reason
-        failure = _reason(exc)
+        failure = _reason(exc, password)
     try:
         attach_failure = failure
         if not failure:
@@ -164,7 +164,7 @@ async def detect(hints: dict[str, str], user: str, password: str, engine: Any) -
                     _lowered(_ANSWERS, settings.sql_dialect).bound(driver.bind_style, ())
                 )
             except Exception as exc:  # noqa: BLE001 -- the source's own error is the reason
-                attach_failure = _reason(exc)
+                attach_failure = _reason(exc, password)
         checks = [_attach(settings.url, engine, attach_failure)]
         for capability in (PREDICATE, JOIN, AGGREGATE, KEY_RANGE):
             rows: list[tuple] | None = None
@@ -174,7 +174,7 @@ async def detect(hints: dict[str, str], user: str, password: str, engine: Any) -
                     lowered = _lowered(_CHECKS[capability][0], settings.sql_dialect)
                     rows = (await driver.execute(lowered.bound(driver.bind_style, ()))).rows
                 except Exception as exc:  # noqa: BLE001 -- the source's own error is the reason
-                    reason = _reason(exc)
+                    reason = _reason(exc, password)
             checks.append(_check_rows(capability, rows, reason))
         return checks
     finally:
@@ -182,5 +182,19 @@ async def detect(hints: dict[str, str], user: str, password: str, engine: Any) -
             await driver.close()
 
 
-def _reason(exc: BaseException) -> str:
+def _reason(exc: BaseException, password: str) -> str:
+    """Why a check failed. A refusal of Provisa's own says it in its words. A driver's error is told
+    by its kind once a credential was sent (REQ-2457): a server can repeat the password it was given
+    in its error, and Detect answers that error to the browser as a result."""
+    from provisa.core.connection_failure import cause
+    from provisa.core.secret_hosts import HeldElsewhere, UnreadableAddress
+    from provisa.jdbc_source.jdbc import JdbcRefused
+    from provisa.jdbc_source.settings import InvalidJdbcSource
+    from provisa.jdbc_source.url import DriverOptionsRefused, FileUrlRefused, MissingDialect
+
+    own = (InvalidJdbcSource, DriverOptionsRefused, FileUrlRefused, MissingDialect, JdbcRefused)
+    if isinstance(exc, (*own, HeldElsewhere, UnreadableAddress)):
+        return f"{type(exc).__name__}: {exc}".splitlines()[0]
+    if password:
+        return cause(exc, credential=True)
     return f"{type(exc).__name__}: {exc}".splitlines()[0]

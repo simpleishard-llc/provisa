@@ -249,6 +249,12 @@ async def _store(
             replace=body.replace,
         )
     except secrets_store.SecretExists as exists:  # REQ-2457: replaced only once that is confirmed
+        # Replaced, it is held to the hosts given now: each other use that sends it elsewhere stops.
+        stops = []
+        if body.hosts is not None and owner_id == ORG_OWNER:
+            from provisa.api.admin._secret_hosts import stopping_uses
+
+            stops = await stopping_uses(org_id, name, list(body.hosts))
         raise ApiError(
             409,
             "secrets.exists",
@@ -256,6 +262,7 @@ async def _store(
             org=org_id,
             name=name,
             hosts=exists.info.as_dict()["hosts"],
+            stops=stops,
         ) from exists
     except ValueError as exc:
         raise ApiError(400, "secrets.invalid", str(exc), org=org_id) from exc

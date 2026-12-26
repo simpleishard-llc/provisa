@@ -175,3 +175,27 @@ describe("a source save through GraphQL", () => {
     expect(JSON.parse(await sent[0].text()).query).not.toContain("params");
   });
 });
+
+describe("a code source", () => {
+  const code = "code:rates@0123456789abcdef";
+  const TO_CODE = {
+    code: "secrets.other_host",
+    params: { uses: [{ name: "PG", saved_for: ["db.example.com"], used_for: [code] }] },
+  };
+
+  it("is asked about in words that say its code is given the value, and the yes names it", async () => {
+    answers = [
+      { status: 409, body: TO_CODE },
+      { status: 200, body: { ok: true } },
+    ];
+    render(<SecretHostConfirm />);
+    const answer = fetch("/admin/dbt/register", { method: "POST", body: "{}" });
+    const use = await screen.findByTestId("secret-host-confirm-use");
+    expect(use).toHaveTextContent("the code of source rates itself");
+    expect(use).toHaveTextContent("wherever its code chooses");
+    expect(use).not.toHaveTextContent(code);
+    fireEvent.click(screen.getByTestId("secret-host-confirm-yes"));
+    expect((await answer).status).toBe(200);
+    expect(header(1)).toBe(encodeURIComponent(JSON.stringify([["PG", code]])));
+  });
+});

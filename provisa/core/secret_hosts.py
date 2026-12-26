@@ -37,9 +37,11 @@ from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus
 
 import yaml
+
+from provisa.core.secret_address import HOST_PARAMETERS, read, snowflake_host
 
 if TYPE_CHECKING:
     from provisa.core.database import Database
@@ -60,42 +62,18 @@ _ADDRESS_FIELDS = frozenset(
 )
 #: Settings that hold a URI naming something and no place anything is sent.
 _NAMES_ONLY = frozenset({"default_graph_uri"})
-#: The words that name a host in a driver's connection text, or among the hints a driver is given.
-#: Compared without spaces, underscores and case.
-_HOST_PARAMETERS = frozenset(
-    {
-        "host",
-        "hostaddr",
-        "hostname",
-        "server",
-        "servername",
-        "address",
-        "addr",
-        "networkaddress",
-        "datasource",
-        "failoverpartner",
-        "proxy",
-        "proxyhost",
-        "proxyserver",
-        "proxyservername",
-        "socksproxyhost",
-    }
-)
 #: Settings a driver is given by name, beside the source's own.
 _DRIVER_SETTINGS = frozenset({"federation_hints", "cdc"})
 #: Settings that hold a statement or prose: what looks like ``host = 'x'`` in one is no connection.
 _STATEMENTS = frozenset(
     {"sql", "query", "statement", "query_template", "expression", "code", "description"}
 )
-#: Schemes whose authority is a store's name and no host: shown with the scheme.
-_STORE_SCHEMES = frozenset(
-    {"s3", "s3a", "s3n", "gs", "az", "abfs", "abfss", "wasb", "wasbs", "gdrive", "onedrive"}
-)
 _SCHEME = re.compile(r"(?:jdbc:)?([A-Za-z][A-Za-z0-9+.\-]*)://")
 #: An address inside other text, to where its authority ends.
 _ADDRESS_WITHIN = re.compile(r"(?:jdbc:)?[A-Za-z][A-Za-z0-9+.\-]*://[^\s\"'<>]*")
-_PARAMETER = re.compile(r"(?:^|[;&?,\s])\s*([A-Za-z][A-Za-z_ ]*?)\s*=\s*([^;&\s]*)")
-_HOST = re.compile(r"[a-z0-9_](?:[a-z0-9_.\-]*[a-z0-9_])?")
+_PARAMETER = re.compile(r"(?:^|[;&?,\s{(])\s*([A-Za-z%][A-Za-z0-9%_ ]*?)\s*=\s*([^;&\s)}]*)")
+#: What an Oracle service is named by: anything else is read by the driver as part of its address.
+_ORACLE_SERVICE = re.compile(r"[\w.$#\-]*")
 _SPACE = re.compile(r"[\s\x00-\x1f\x7f]+")
 #: ``${secret:NAME}``, as the resolver reads one (provisa.core.secrets).
 _ORG_SECRET = re.compile(r"\$\{secret:([^}#]+)(?:#[^}]*)?\}")
@@ -131,75 +109,28 @@ def kept(hosts: Iterable[str]) -> str:
 
 
 def read_kept(stored: str) -> list[str]:
-    return stored.split(_SEPARATOR)
+    return stored.split(_SEPARATOR) if stored else []
 
 
-def _host(written: str) -> str | None:
-    """The host of ``host``, ``host:port`` or ``[ipv6]:port``, or None when it is none of them."""
-    try:
-        parts = urlsplit(f"//{written}")
-        parts.port  # noqa: B018  (raises on a port that is none)
-        name = parts.hostname
-    except ValueError:
+#: What a secret's row holds for one held to no host. No host is written so.
+UNHELD = "*"
+
+
+def held_to(stored: str | None) -> tuple[str, ...] | None:
+    """The hosts a secret's row holds it to, or None for one held to none."""
+    if stored is None or stored == UNHELD:
         return None
-    if name is None or parts.path or parts.query or parts.fragment:
-        return None
-    if ":" in name:
-        return name  # an IPv6 address, which urlsplit has validated
-    try:
-        # A name in another script is shown as DNS is asked for it, so it cannot pass for a
-        # look-alike written in Latin letters.
-        name = name.rstrip(".").encode("idna").decode("ascii").lower()
-    except UnicodeError:
-        return None
-    return name if _HOST.fullmatch(name) else None
+    return tuple(read_kept(stored))
 
 
 def _host_parameters(text: str) -> list[str]:
-    """The hosts ``name=value`` pairs in a driver's connection text name."""
+    """The hosts ``name=value`` pairs in a driver's connection text name, a name decoded as the
+    driver decodes it."""
     return [
         value.strip()
         for name, value in _PARAMETER.findall(text)
-        if re.sub(r"[ _]", "", name).lower() in _HOST_PARAMETERS and value.strip()
+        if re.sub(r"[ _]", "", unquote_plus(name)).lower() in HOST_PARAMETERS and value.strip()
     ]
-
-
-def hosts_of(address: str) -> list[str]:
-    """The hosts ``address`` names: a URL's, a ``host:port``, a comma-separated list of either,
-    and one a parameter of it names. One that cannot be read is given as written, without the
-    user name, password and parameters an address may carry; an address that can be read two ways
-    gives both."""
-    found = _SCHEME.match(address)
-    if found is None and re.search(r"[;=]", re.split(r"[/?#]", address, maxsplit=1)[0]):
-        return [_SPACE.sub(" ", address)]  # connection text, which no field for a host holds
-    scheme = found.group(1).lower() if found else ""
-    rest = address[found.end() :] if found else address
-    authorities = {re.split(r"[/?#]", rest, maxsplit=1)[0].rpartition("@")[2].split(";")[0]}
-    if address.startswith("jdbc:"):
-        # A jdbc: address keeps its parameters after a ";", where a password may hold an "@".
-        authorities.add(re.split(r"[/?#;]", rest, maxsplit=1)[0].rpartition("@")[2])
-    named = [part for value in _host_parameters(rest) for part in value.split(",") if part]
-    if scheme in _STORE_SCHEMES:
-        return [f"{scheme}://{_SPACE.sub(' ', a)}" for a in sorted(authorities)] + named
-    out = []
-    for authority in [*sorted(authorities), *named]:
-        for i, part in enumerate(p.strip() for p in authority.split(",")):
-            if not part or (i > 0 and part.isdigit() and int(part) < 65536):
-                continue  # SQL Server writes a port after a comma
-            host = _host(part)
-            out.append(_SPACE.sub(" ", part) if host is None else host)
-    return out
-
-
-def is_readable(host: str) -> bool:
-    """Whether ``host`` (one of :func:`hosts_of`) is a host or a store, and not text that could not
-    be read as either."""
-    scheme, separator, name = host.partition("://")
-    if separator:
-        return scheme in _STORE_SCHEMES and _HOST.fullmatch(name.lower()) is not None
-    if ":" in host:
-        return _host(f"[{host}]") == host
-    return _host(host) == host
 
 
 def _addresses(name: str, value: Any, *, driver: bool = False) -> Iterator[tuple[str, str]]:
@@ -225,7 +156,7 @@ def _addresses(name: str, value: Any, *, driver: bool = False) -> Iterator[tuple
         named = (
             word in _ADDRESS_FIELDS
             or word.endswith(("_url", "_uri"))
-            or (driver and re.sub(r"[ _]", "", word) in _HOST_PARAMETERS)
+            or (driver and re.sub(r"[ _]", "", word) in HOST_PARAMETERS)
         )
         if named or _SCHEME.match(text):
             yield name, text
@@ -238,16 +169,41 @@ def _addresses(name: str, value: Any, *, driver: bool = False) -> Iterator[tuple
 
 
 def destinations(service: str, settings: Mapping[str, Any]) -> list[str]:
-    """Every host a source with ``settings`` connects to, sorted. ``service`` (its brand, else its
-    type) stands for one whose settings name no address: MotherDuck, Athena, GitHub. Raises
-    :class:`UnreadableAddress` for an address that is not a host."""
+    """Every host a source with ``settings`` connects to, sorted, each read as its driver reads it
+    (``provisa.core.secret_address``). ``service`` (its brand, else its type) stands for one whose
+    settings name no address: MotherDuck, Athena, GitHub. Raises :class:`UnreadableAddress` for an
+    address that cannot be read for certain."""
+    if isinstance(service, CodeOf):
+        return [str(service)]
+    settings = _as_driver_reads(service, settings)
     hosts = set()
     for field, address in _addresses("", settings):
-        read = hosts_of(address)
-        if not read or not all(is_readable(h) for h in read):
+        read_ = read(address)
+        if not read_:
             raise UnreadableAddress(field)
-        hosts.update(read)
+        hosts.update(read_)
+    if not hosts and ":" in service:
+        raise UnreadableAddress("brand")  # a brand is a name, never an address of its own
     return sorted(hosts) or [service]
+
+
+def _as_driver_reads(service: str, settings: Mapping[str, Any]) -> Mapping[str, Any]:
+    """``settings`` with what a driver makes of them where it is not what they say: a Snowflake
+    account is reached at its address under Snowflake's domain, and an Oracle service is written
+    into the address the driver connects to."""
+    if service == "oracle" and not _ORACLE_SERVICE.fullmatch(str(settings.get("database") or "")):
+        raise UnreadableAddress("database")
+    if service != "snowflake":
+        return settings
+    hints = dict(settings.get("federation_hints") or {})
+    account = str(hints.pop("account", None) or settings.get("host") or "")
+    if account and not re.fullmatch(r"[A-Za-z0-9_.\-]+", account):
+        raise UnreadableAddress("account")
+    return {
+        **settings,
+        "federation_hints": hints,
+        "host": snowflake_host(account) if account else "",
+    }
 
 
 def service_of(source_type: str, hints: Any) -> str:
@@ -257,6 +213,52 @@ def service_of(source_type: str, hints: Any) -> str:
         return KAGGLE
     brand = hints.get("brand") if isinstance(hints, Mapping) else None
     return brand if isinstance(brand, str) and brand else source_type
+
+
+class CodeOf(str):
+    """Where a code source's secrets go: to its code itself, named by the source and a digest of
+    what defines the code (REQ-2457). No setting says where code sends a value, so its addresses are
+    not read; a yes is for this source with this code, and other code or another source asks again.
+    Only :func:`code_of` makes one, so no brand or hint can spell it."""
+
+
+#: What a code source's mapping holds besides its code: what it is given, not what runs.
+_NOT_THE_CODE = frozenset({"secrets", "settings", "content_hash", "llm", "workers"})
+_CODE_TEXT = re.compile(r"code:(.+)@[0-9a-f]{16}")
+
+
+def code_of(source_type: str, source_id: str, mapping: Any) -> CodeOf | None:
+    """The destination of a source of ``source_type`` whose code a user wrote, or None for any other
+    source. A built-in code source runs Provisa's own code, which sends to the addresses it is
+    given, so it is read by them."""
+    import hashlib
+    import json
+
+    from provisa.codesource.languages import LANGUAGES
+
+    if source_type not in LANGUAGES:
+        return None
+    held = mapping if isinstance(mapping, Mapping) else {}
+    defining = {str(k): v for k, v in held.items() if k not in _NOT_THE_CODE}
+    written = json.dumps([source_type, defining], sort_keys=True, default=str)
+    return CodeOf(f"code:{source_id}@{hashlib.sha256(written.encode()).hexdigest()[:16]}")
+
+
+def code_source_of(destination: str) -> str | None:
+    """The source whose code ``destination`` is, or None for a host."""
+    found = _CODE_TEXT.fullmatch(destination)
+    return found.group(1) if found else None
+
+
+def shown(destination: str) -> str:
+    """A destination as the person reads it: a host as written, a code source's code in words."""
+    source = code_source_of(destination)
+    return destination if source is None else f"the code of source {source!r} itself"
+
+
+def source_service(source_type: str, hints: Any, source_id: str, mapping: Any) -> str:
+    """:func:`service_of` for a source whose id and mapping are known: its code for a code source."""
+    return code_of(source_type, source_id, mapping) or service_of(source_type, hints)
 
 
 def names_in(value: Any) -> set[str]:
@@ -292,10 +294,13 @@ class OtherHost:
     def pairs(self) -> set[tuple[str, str]]:
         return {(self.name, host) for host in self.used_for}
 
+    def saved(self) -> str:
+        return ", ".join(map(shown, self.saved_for)) or "nothing yet"
+
     def said(self) -> str:
         return (
-            f"{self.reference} was saved for {', '.join(self.saved_for)}; this would send it to "
-            f"{', '.join(self.used_for)}."
+            f"{self.reference} was saved for {self.saved()}; this would give it to "
+            f"{', '.join(map(shown, self.used_for))}."
         )
 
 
@@ -310,8 +315,8 @@ class HeldElsewhere(ValueError):
         super().__init__(
             f"{self.use.said()} Nothing was sent: save it again where it is used, which asks."
             if self.use.used_for
-            else f"{self.use.reference} was saved for {', '.join(self.use.saved_for)}, and this "
-            "use of it does not say where it sends it. Nothing was sent."
+            else f"{self.use.reference} was saved for {self.use.saved()}, and this use of it does "
+            "not say where it sends it. Nothing was sent."
         )
         self.params = {"uses": [self.use.as_dict()]}
 
@@ -415,13 +420,23 @@ def resolving(written: str) -> Iterator[None]:
 def of_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """A ``sources`` row whose references know where the source sends them, for a reader that
     makes no ``Source`` of it (whose own do)."""
-    return sent_with(service_of(str(row["type"]), row.get("federation_hints")), row)
+    return sent_with(
+        source_service(
+            str(row["type"]), row.get("federation_hints"), str(row.get("id")), row.get("mapping")
+        ),
+        row,
+    )
 
 
 def _item_service(section: str, item: Mapping[str, Any]) -> str:
     """What an item of a configuration's section is one of, as the call it is used in says it."""
     if section == "sources":
-        return service_of(str(item.get("type")), item.get("federation_hints"))
+        return source_service(
+            str(item.get("type")),
+            item.get("federation_hints"),
+            str(item.get("id")),
+            item.get("mapping"),
+        )
     if section == "vector_models":
         return str(item.get("provider"))
     if section == "ai_endpoints":
@@ -476,15 +491,21 @@ def require_held_to(name: str, reference: str, held_to: Iterable[str]) -> None:
 
 async def used_elsewhere(admin_db: "Database", org_id: str, uses: Iterable[Use]) -> list[OtherHost]:
     """The secrets ``uses`` refer to that are held to other hosts than the ones each connects to,
-    each secret once. A secret with no host was not saved through the form and is held to none.
-    Raises :class:`UnreadableAddress` when a held one goes to an address that cannot be read."""
+    each secret once. A secret saved on the secrets page is held to none; one whose hosts were
+    never recorded (saved before hosts were kept, :func:`record_hosts_in_use` not yet run over it)
+    is held to no host yet, so any use asks. Raises :class:`UnreadableAddress` when a held one goes
+    to an address that cannot be read."""
     from provisa.core import secrets_store
 
     named = [(names, use) for use in uses if (names := names_in(use[1]))]
     if not named:
         return []
     listed = await secrets_store.listing(admin_db, org_id, owner_id=secrets_store.ORG_OWNER)
-    held = {i.name: (i.reference, read_kept(i.host)) for i in listed if i.host is not None}
+    held = {
+        i.name: (i.reference, list(hosts))
+        for i in listed
+        if (hosts := () if i.host is None else held_to(i.host)) is not None
+    }
     elsewhere: dict[str, set[str]] = {}
     for names, (service, settings) in named:
         for name in names & held.keys():
@@ -506,3 +527,121 @@ async def require_sendable(
         admin_db, org_id, [(service, {**addresses, "auth": credential})]
     ):
         raise HeldElsewhere(other)
+
+
+# ---------------------------------------------------------------- the uses a secret already has
+
+#: One stored use of secrets: where it is, as the person reads it, what it is a use of, and its
+#: settings.
+Placed = tuple[str, str, Mapping[str, Any]]
+
+
+def placed_uses(stored: Iterable[Any], extra: Iterable[Placed] = ()) -> list[Placed]:
+    """Each stored row (``secret_references.StoredUse``) as the use it is: a source's settings sent
+    where the source sends them, any other row's where its addresses say, else to its table."""
+    found: list[Placed] = list(extra)
+    for use in stored:
+        row = use.row
+        if use.table == "sources":
+            # As a reader of the row marks it (of_row): every address of the row counts.
+            service = source_service(
+                str(row.get("type")), row.get("federation_hints"), str(use.id), row.get("mapping")
+            )
+            found.append((use.place, service, row))
+        else:
+            found.append((use.place, use.table, row))
+    return found
+
+
+def hosts_in_use(uses: Iterable[Placed]) -> dict[str, dict[str, tuple[str, ...] | None]]:
+    """By secret name, each place that uses it and the hosts it sends it to; None for a place whose
+    address cannot be read."""
+    found: dict[str, dict[str, tuple[str, ...] | None]] = {}
+    for place, service, settings in uses:
+        names = names_in(settings)
+        if not names:
+            continue
+        try:
+            hosts: tuple[str, ...] | None = tuple(destinations(service, settings))
+        except UnreadableAddress:
+            hosts = None
+        for name in names:
+            found.setdefault(name, {})[place] = hosts
+    return found
+
+
+async def has_unrecorded(admin_db: "Database", org_id: str) -> bool:
+    """Whether the org holds a secret saved before hosts were kept."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_admin import secrets_store
+    from provisa.core.secrets_store import ORG_OWNER
+
+    async with admin_db.acquire() as conn:
+        found = await conn.execute_core(
+            select(secrets_store.c.name)
+            .where(
+                secrets_store.c.org_id == org_id,
+                secrets_store.c.owner_id == ORG_OWNER,
+                secrets_store.c.host.is_(None),
+            )
+            .limit(1)
+        )
+        return found.first() is not None
+
+
+async def record_hosts_in_use(
+    admin_db: "Database", org_id: str, uses: Iterable[Placed]
+) -> dict[str, tuple[str, ...]]:
+    """Hold each org secret saved before hosts were kept to the hosts its uses send it to, once:
+    any other use asks (REQ-2457). A use whose address cannot be read adds no host; it is refused
+    where it is used, naming the field. Returns what was recorded, by name."""
+    import logging
+
+    from sqlalchemy import select, update
+
+    from provisa.core.schema_admin import secrets_store
+    from provisa.core.secrets_store import ORG_OWNER
+
+    of_org = (
+        secrets_store.c.org_id == org_id,
+        secrets_store.c.owner_id == ORG_OWNER,
+        secrets_store.c.host.is_(None),
+    )
+    async with admin_db.acquire() as conn:
+        unrecorded = [
+            r[0] for r in (await conn.execute_core(select(secrets_store.c.name).where(*of_org)))
+        ]
+    if not unrecorded:
+        return {}
+    found = hosts_in_use(uses)
+    recorded: dict[str, tuple[str, ...]] = {}
+    async with admin_db.acquire() as conn, conn.transaction():
+        for name in unrecorded:
+            places = found.get(name, {})
+            for place, hosts in places.items():
+                if hosts is None:
+                    logging.getLogger(__name__).warning(
+                        "secret %r: %s holds an address that cannot be read; it adds no host",
+                        name,
+                        place,
+                    )
+            hosts = tuple(sorted({h for held in places.values() if held for h in held}))
+            await conn.execute_core(
+                update(secrets_store)
+                .where(*of_org, secrets_store.c.name == name)
+                .values(host=kept(hosts))
+            )
+            recorded[name] = hosts
+    return recorded
+
+
+def stopping(name: str, hosts: Iterable[str], uses: Iterable[Placed]) -> list[dict[str, Any]]:
+    """The uses of ``name`` that stop once it is held to ``hosts`` alone: each place and where it
+    sends it (empty where its address cannot be read)."""
+    kept_for = set(hosts)
+    return [
+        {"place": place, "sends_to": [shown(h) for h in held or ()]}
+        for place, held in sorted(hosts_in_use(uses).get(name, {}).items())
+        if held is None or not set(held) <= kept_for
+    ]

@@ -20,6 +20,7 @@ admin's one-at-a-time registration): one function, one row, so the two origins c
 
 from __future__ import annotations
 
+from provisa.openapi.address import joined
 import json
 import re
 from typing import TYPE_CHECKING, Any
@@ -518,7 +519,7 @@ async def register_openapi_endpoint(
             "source_id": table.source_id,
             # An operation that declares an address of its own is called there: the caller takes
             # an absolute path as it is and puts the source's address before any other.
-            "path": match.path if match.server is None else match.server.rstrip("/") + match.path,
+            "path": match.path if match.server is None else joined(match.server, match.path),
             "method": "GET",
             "table_name": table.table_name,
             "columns": columns,

@@ -19,6 +19,7 @@ resolvers. state / _rebuild_schemas are imported lazily inside functions.
 from __future__ import annotations
 
 
+from provisa.openapi.address import joined
 import logging
 from collections.abc import Coroutine, Iterable
 from dataclasses import dataclass, field
@@ -88,7 +89,7 @@ async def _dynamic_openapi_columns(base_url: str, query) -> list[dict]:
 
     from provisa.security import sandbox_egress
 
-    url = base_url.rstrip("/") + query.path
+    url = joined(base_url, query.path)
     params = {p["name"]: "" for p in query.query_params}
     try:
         # REQ-2006: a held org's endpoint is a public destination, each redirect checked.

@@ -49,7 +49,7 @@ from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select, update
 
 from provisa.core.schema_admin import deployment_encryption_key, secrets_store
-from provisa.core.secret_hosts import kept, read_kept, require_held_to
+from provisa.core.secret_hosts import UNHELD, held_to, kept, require_held_to
 from provisa.core.secrets import SecretsProvider
 
 if TYPE_CHECKING:
@@ -103,8 +103,9 @@ class SecretInfo:
     updated_by: str | None
     #: REQ-1560: ORG_OWNER, or the id of the person whose vault holds it.
     owner_id: str = ORG_OWNER
-    #: REQ-2457: the hosts it was entered for (secret_hosts.kept), or None for one that was
-    #: not entered in the credentials form.
+    #: REQ-2457: the hosts it is held to (secret_hosts.kept); ``secret_hosts.UNHELD`` for one saved
+    #: on the secrets page, held to none; None for one saved before hosts were kept, until the
+    #: hosts of its uses are recorded (secret_hosts.record_hosts_in_use).
     host: str | None = None
 
     @property
@@ -126,7 +127,7 @@ class SecretInfo:
             "updated_by": self.updated_by,
             "scope": "user" if self.personal else "org",
             "reference": self.reference,
-            "hosts": None if self.host is None else read_kept(self.host),
+            "hosts": None if (held := held_to(self.host)) is None else list(held),
         }
 
 
@@ -354,7 +355,9 @@ async def put(
                 "value": blob,
                 "description": description,
                 "updated_by": actor,
-                "host": None if hosts is None else kept(hosts),
+                # A secret saved with no hosts is held to none, said so (a NULL is one saved
+                # before hosts were kept).
+                "host": UNHELD if hosts is None else kept(hosts),
             },
             index_elements=["org_id", "owner_id", "name"],
             update_columns=(
@@ -396,10 +399,11 @@ async def also_for(  # REQ-2457
         row = (
             await conn.execute_core(select(secrets_store.c.host).where(*of_it).with_for_update())
         ).fetchone()
-        if row is None or row[0] is None:
+        held_now = None if row is None else held_to(row[0])
+        if held_now is None:
             return  # deleted, or held to no host, since it was asked about
         await conn.execute_core(
-            update(secrets_store).where(*of_it).values(host=kept([*read_kept(row[0]), *hosts]))
+            update(secrets_store).where(*of_it).values(host=kept([*held_now, *hosts]))
         )
     held = _bound.get()
     if held is not None and held.org_id == org_id and name in held.org_hosts:
@@ -529,7 +533,8 @@ async def _held(
     cipher = _cipher(mint=False)
     try:
         values = {name: cipher.decrypt(blob).decode() for name, blob, _ in rows}
-        return values, {name: tuple(read_kept(host)) for name, _, host in rows if host is not None}
+        hosts = {name: held_to(host) for name, _, host in rows}
+        return values, {name: held for name, held in hosts.items() if held is not None}
     except InvalidTag as exc:
         # The authentication failure of a wrapped key opened with the wrong master key. Its own
         # message is empty, which is what a client was shown.

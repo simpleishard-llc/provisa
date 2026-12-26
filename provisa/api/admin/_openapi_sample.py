@@ -17,6 +17,7 @@ accepts or edits each suggestion, and the columns they declare are what the tabl
 
 from __future__ import annotations
 
+from provisa.openapi.address import joined
 from typing import Any
 
 import httpx
@@ -90,7 +91,7 @@ async def sample_columns(
     address = query.server or resolve_secrets(source.base_url)
     _apply_auth(source.auth, headers, given, to=address)
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-        resp = await client.get(address.rstrip("/") + path, params=given or None, headers=headers)
+        resp = await client.get(joined(address, path), params=given or None, headers=headers)
     if resp.is_error:
         raise LookupError(
             f"table {table_name!r}: the sample call answered HTTP {resp.status_code}: {resp.text[:300]}"

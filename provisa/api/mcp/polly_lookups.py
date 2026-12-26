@@ -90,6 +90,7 @@ ONLY_READS: dict[str, bool] = {
     "read_screen": True,
     "navigate": False,
     "present_choice": False,
+    "request_credentials": False,
     "show_plan": False,
     "run_helpers": False,  # its helpers only read, and run beside each other, not beside others
     # The open web, read by the model's vendor.

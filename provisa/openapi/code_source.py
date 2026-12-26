@@ -49,6 +49,7 @@ Provisa, which no organisation's code environment holds.
 # Requirements: REQ-2267, REQ-1986, REQ-2100, REQ-1874
 from __future__ import annotations
 
+from provisa.openapi.address import joined
 import hashlib
 import json
 import keyword
@@ -401,7 +402,7 @@ class OpenAPICode:
         )
 
         match = openapi_operation(self.spec, self.source_id, q.operation_id, q.pagination)
-        path = match.path if match.server is None else match.server.rstrip("/") + match.path
+        path = match.path if match.server is None else joined(match.server, match.path)
         return ApiEndpoint(
             source_id=self.source_id,
             path=path,
@@ -467,7 +468,7 @@ class OpenAPICode:
         from provisa.api_source.models import ApiColumn, ApiEndpoint, ParamType, operation_key
 
         m = lookup.operation
-        path = m.path if m.server is None else m.server.rstrip("/") + m.path
+        path = m.path if m.server is None else joined(m.server, m.path)
         rows = self.endpoint(table, self.plan.tables[table].operation).columns
         body = ApiColumn(
             name=lookup.parameter or _KEYS_BODY,

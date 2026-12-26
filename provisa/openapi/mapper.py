@@ -477,8 +477,25 @@ def _own_server(path_item: SchemaPath, operation: SchemaPath) -> str | None:
     for node in (operation, path_item):
         servers = node.read_value().get("servers")
         if servers:
-            return servers[0]["url"]
+            return _server(str(servers[0]["url"]))
     return None
+
+
+def _server(address: str) -> str:
+    """A server an operation declares: an http(s) address with a host, or a path on the source's
+    own (``/v2``). Anything else is read one way by the check and another by the call (REQ-2457),
+    so it is refused by name."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(address)
+    absolute = parts.scheme in ("http", "https") and bool(parts.hostname)
+    on_the_source = address.startswith("/") and not address.startswith("//")
+    if not (absolute or on_the_source) or "\\" in address:
+        raise ValueError(
+            f"the operation's server {address!r} is neither an http(s) address with a host nor a "
+            "path starting with '/'"
+        )
+    return address
 
 
 def operation_servers(queries: list, mutations: list, base_url: str) -> list[str]:
@@ -750,6 +767,10 @@ def _map_operations(
     for path, path_item in (_at(root, "paths") or _NOTHING).str_items():
         if not isinstance(path_item.read_value(), dict):
             continue
+        if not path.startswith("/"):
+            # REQ-2457: the path is put after the address, where text that is not a path is read
+            # as part of the host (provisa.openapi.address).
+            raise ValueError(f"the spec's path {path!r} does not start with '/'")
 
         for method in ("get", "post", "put", "patch", "delete"):
             operation = _at(path_item, method)

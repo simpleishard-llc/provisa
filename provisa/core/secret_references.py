@@ -402,3 +402,81 @@ async def referenced_names(
     async with admin_db.acquire() as conn:
         found |= await _names_in_tables(conn, scoped)
     return found
+
+
+@dataclass(frozen=True)
+class StoredUse:
+    """One stored row that names org secrets: where it is (its table and key, and the environment,
+    None for a platform row) and the row itself, its encrypted values opened (REQ-2457)."""
+
+    table: str
+    id: Any
+    environment: str | None
+    row: "Mapping[str, Any]"
+
+    @property
+    def place(self) -> str:
+        where = f"{self.table} {self.id}" if self.id is not None else self.table
+        return where if self.environment is None else f"{where} ({self.environment})"
+
+
+def _opened(text: str) -> Any:
+    import json
+
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text  # not JSON: the text it is
+
+
+async def _rows_naming(
+    conn: "Connection", table: SATable, where: Any, environment: str | None
+) -> list[StoredUse]:
+    from sqlalchemy import or_
+
+    searched = searched_columns(table)
+    sealed = decrypted_columns(table)
+    tests = [cast(c, Text).contains("${secret:", autoescape=True) for c in searched]
+    tests += [c.is_not(None) for c in sealed]
+    if not tests:
+        return []
+    statement = select(table)
+    # A code source names its secrets in its mapping without the reference around them.
+    if table.name != "sources":
+        statement = statement.where(or_(*tests))
+    if where is not None:
+        statement = statement.where(where)
+    found: list[StoredUse] = []
+    for record in (await conn.execute_core(statement)).fetchall():
+        row = dict(record._mapping)
+        for column in sealed:
+            if row.get(column.name) is not None:
+                row[column.name] = _opened(_plaintext(row[column.name]))
+        key = next((row[c.name] for c in table.primary_key.columns), None)
+        found.append(StoredUse(table.name, key, environment, row))
+    return found
+
+
+async def stored_uses(
+    admin_db: "Database", org_id: str, *, environments: "Mapping[str, Database]"
+) -> list[StoredUse]:
+    """Every stored row of the org that may name an org secret, in any environment and on the
+    platform plane: the same tables :func:`references` reads."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    found: list[StoredUse] = []
+    token = set_current_org(org_id)
+    try:
+        for environment in sorted(environments):
+            async with environments[environment].acquire() as conn:
+                for table in _model_tables():
+                    found += await _rows_naming(conn, table, None, environment)
+    finally:
+        reset_current_org(token)
+    async with admin_db.acquire() as conn:
+        for table in _platform_tables():
+            if table.name == "orgs":
+                found += await _rows_naming(conn, table, table.c.id == org_id, None)
+            elif "org_id" in table.c:
+                found += await _rows_naming(conn, table, table.c.org_id == org_id, None)
+    return found

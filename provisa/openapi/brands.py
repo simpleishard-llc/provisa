@@ -30,6 +30,7 @@ presented, including OAuth client credentials.
 # Requirements: REQ-1923, REQ-2265, REQ-1874, REQ-2282
 from __future__ import annotations
 
+from provisa.openapi.address import joined
 import gzip
 import json
 import string
@@ -183,7 +184,7 @@ class Brand:
         """The address of the call that succeeds only with a working credential."""
         if self.verify_at:
             return self.verify_at.format(**setup)
-        return base_url.rstrip("/") + self.verify_path
+        return joined(base_url, self.verify_path)
 
     def source_spec_path(self, setup: dict[str, str]) -> str:
         """The spec location a source added with ``setup`` records (``sources.path``)."""
@@ -318,7 +319,7 @@ def declared_versions(spec: dict, header: str) -> dict[str, dict[str, str]]:
             versions[operation_key(method, path)] = sent
             servers = operation.get("servers") or item.get("servers")
             if servers:
-                versions[operation_key(method, servers[0]["url"].rstrip("/") + path)] = sent
+                versions[operation_key(method, joined(servers[0]["url"], path))] = sent
     return versions
 
 

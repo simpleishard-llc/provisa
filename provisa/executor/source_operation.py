@@ -34,6 +34,7 @@ This module knows, per source type, what a source offers and how one operation i
 
 from __future__ import annotations
 
+from provisa.openapi.address import joined
 import json
 import re
 from collections.abc import Iterator
@@ -517,7 +518,7 @@ async def _call_openapi(state, source_id: str, operation: str, args: dict) -> li
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.request(
             mutation.method.upper(),
-            address.rstrip("/") + path,
+            joined(address, path),
             params=given or None,
             headers=headers,
             **sent,

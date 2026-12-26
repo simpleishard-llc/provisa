@@ -31,6 +31,7 @@ from provisa.core.secrets_store import NAME
 from tests.polly_people import APP
 from tests.unit.gate_identity import grant
 from tests.unit.test_mcp_chat import _block, _install_fake_anthropic, _state
+from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
 
 ORG = "acme"
 #: One no redaction could guess, and one it would let through as a common word.

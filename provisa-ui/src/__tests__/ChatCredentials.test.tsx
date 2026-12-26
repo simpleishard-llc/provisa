@@ -46,9 +46,13 @@ function sse(events: Record<string, unknown>[]): Response {
 
 const saved = (name: string, vault = "secret") =>
   new Response(JSON.stringify({ name, reference: `\${${vault}:${name}}`, hosts: FORM.hosts }));
-const exists = (hosts: string[] | null) =>
+const exists = (hosts: string[] | null, stops: { place: string; sends_to: string[] }[] = []) =>
   new Response(
-    JSON.stringify({ code: "secrets.exists", detail: "exists", params: { name: "N", hosts } }),
+    JSON.stringify({
+      code: "secrets.exists",
+      detail: "exists",
+      params: { name: "N", hosts, stops },
+    }),
     { status: 409 },
   );
 
@@ -184,6 +188,18 @@ describe("the credentials form", () => {
     const puts = requests.filter((r) => r.method === "PUT").map((r) => JSON.parse(r.body).replace);
     expect(puts).toEqual([false, true]);
     expectOnlyInTheVaultRequest(2);
+  });
+
+  it("says which other uses stop before a secret is replaced", async () => {
+    const stops = [{ place: "sources reports (prod)", sends_to: ["other.example"] }];
+    await open(FORM, [exists(["old.example"], stops), saved("SALES_PG_PASSWORD")]);
+    type("password", MARKER);
+    press("save");
+    const said = await screen.findByTestId("chat-credentials-stops");
+    expect(said).toHaveTextContent("sources reports (prod) (other.example)");
+    expect(screen.getByTestId("chat-credentials-exists")).toHaveTextContent(
+      "holds the new value to db.example.com alone",
+    );
   });
 
   it("saves under another name instead of replacing", async () => {

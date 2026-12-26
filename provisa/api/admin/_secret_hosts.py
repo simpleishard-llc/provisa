@@ -38,12 +38,13 @@ from provisa.core.secret_hosts import (
     UnreadableAddress,
     Use,
     names_in,
-    service_of,
+    source_service,
     used_elsewhere,
 )
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
+    from provisa.core.secret_hosts import Placed
 
 #: What the user agreed to: a percent-encoded JSON list of [secret name, host] pairs.
 CONFIRMED_HEADER = "x-provisa-secret-hosts-confirmed"
@@ -83,6 +84,7 @@ async def _unconfirmed(
     from provisa.core import secrets_store
 
     admin_db, org_id = secrets_store.request_org() if vault is None else vault
+    await record_older_secrets(admin_db, org_id)
     found = await used_elsewhere(admin_db, org_id, uses)
     agreed = _confirmed(request)
     if any(not use.pairs() <= agreed for use in found):
@@ -152,7 +154,14 @@ async def source_refusal(
     try:
         uses = await _unconfirmed(
             info.context["request"],
-            [(service_of(input.type, settings["federation_hints"]), settings)],
+            [
+                (
+                    source_service(
+                        input.type, settings["federation_hints"], input.id, settings["mapping"]
+                    ),
+                    settings,
+                )
+            ],
         )
     except UnreadableAddress as unread:
         return MutationResult(
@@ -214,3 +223,56 @@ async def require_each_saved_for(
         raise ApiError(422, unread.code, str(unread), None, **unread.params) from unread
     if found:
         raise ApiError(409, CODE, _said(found), None, uses=[u.as_dict() for u in found])
+
+
+# ---------------------------------------------------------------- the uses a secret already has
+
+
+async def org_uses(org_id: str) -> "list[Placed]":
+    """Every stored use of the org's secrets, in every environment and on the platform plane, and
+    the deployment's configuration for the deployment's own org."""
+    from provisa.api.admin._config_io import read_config
+    from provisa.api.admin.secrets_router import _admin_pool, _environment_planes
+    from provisa.api.app import state
+    from provisa.core.secret_hosts import config_uses, placed_uses
+    from provisa.core.secret_references import stored_uses
+
+    stored = await stored_uses(
+        _admin_pool(), org_id, environments=await _environment_planes(org_id)
+    )
+    configured: list[Placed] = []
+    if org_id == state.org_id:
+        configured = [
+            (f"the configuration's {service}", service, settings)
+            for service, settings in config_uses(read_config())
+        ]
+    return placed_uses(stored, configured)
+
+
+#: The orgs whose older secrets have been held to their uses' hosts in this process, and those
+#: being done now (gathering the environments builds their runtimes, which asks again).
+_recorded: set[str] = set()
+_recording: set[str] = set()
+
+
+async def record_older_secrets(admin_db: "Database", org_id: str) -> None:
+    """REQ-2457: a secret saved before hosts were kept is held to the hosts of the sources and
+    settings that use it, once, before anything else asks about it."""
+    from provisa.core.secret_hosts import has_unrecorded, record_hosts_in_use
+
+    if org_id in _recorded or org_id in _recording:
+        return
+    _recording.add(org_id)
+    try:
+        if await has_unrecorded(admin_db, org_id):
+            await record_hosts_in_use(admin_db, org_id, await org_uses(org_id))
+        _recorded.add(org_id)
+    finally:
+        _recording.discard(org_id)
+
+
+async def stopping_uses(org_id: str, name: str, hosts: "list[str]") -> list[dict[str, Any]]:
+    """REQ-2457: the uses of the org secret ``name`` that stop once it is held to ``hosts``."""
+    from provisa.core.secret_hosts import stopping
+
+    return stopping(name, hosts, await org_uses(org_id))

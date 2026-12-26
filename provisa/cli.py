@@ -194,9 +194,12 @@ def _control_plane_drift() -> str | None:
     from provisa.core import schema_admin, schema_org
     from provisa.core.database import create_engine_from_url
 
-    for plane, meta in (
-        ("platform", schema_admin.metadata),
-        ("tenant", schema_org.metadata),
+    # The registry's tables are brought up to date by the start itself (init_registry_schema adds
+    # the columns they lack), so a column missing there is no reason to stop.
+    completed_on_start = {t.name for t in schema_admin.REGISTRY_TABLES}
+    for plane, meta, skipped in (
+        ("platform", schema_admin.metadata, completed_on_start),
+        ("tenant", schema_org.metadata, set()),
     ):
         engine = create_engine_from_url(os.environ[f"{plane.upper()}_DATABASE_URL"])
         try:
@@ -204,8 +207,8 @@ def _control_plane_drift() -> str | None:
                 insp = sa.inspect(conn)
                 present = set(insp.get_table_names())
                 for table in meta.tables.values():
-                    if table.name not in present:
-                        continue  # a table the ORM will create on start — not drift
+                    if table.name not in present or table.name in skipped:
+                        continue  # a table the start creates or completes — not drift
                     have = {c["name"] for c in insp.get_columns(table.name)}
                     for col in table.columns:
                         if col.name not in have:

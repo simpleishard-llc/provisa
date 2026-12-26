@@ -99,7 +99,11 @@ async def test_a_source_that_cannot_be_connected_to_fails_every_check_with_why(o
     checks = await gd.detect(
         _hints("postgresql+psycopg2://127.0.0.1:1/none", "postgres"), "u", "p", duckdb_engine
     )
-    assert checks and all(not c.passed and "OperationalError" in c.reason for c in checks)
+    # A credential was sent, so the driver's words are not repeated: the failure is told by kind.
+    assert checks and all(
+        not c.passed and c.reason == "the server could not be reached at that address"
+        for c in checks
+    )
 
 
 def test_the_checks_are_written_in_the_sources_dialect():

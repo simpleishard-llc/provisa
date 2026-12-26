@@ -14,7 +14,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { setHostAsker, type OtherHostUse } from "../lib/secretHostConfirm";
+import {
+  codeSourceOf,
+  setHostAsker,
+  shownDestinations,
+  type OtherHostUse,
+} from "../lib/secretHostConfirm";
 import { WRAP } from "./chatWrap";
 import { FormFooter } from "./form/FormLayout";
 import { ModalLayout } from "./modal/ModalLayout";
@@ -51,15 +56,21 @@ export function SecretHostConfirm() {
       data-testid="secret-host-confirm"
     >
       <Stack gap="xs">
-        {uses?.map((use) => (
-          <Text size="sm" key={use.name} style={WRAP}>
-            {t("chatCredentials.otherHost", {
-              name: use.name,
-              saved: use.saved_for.join(", "),
-              used: use.used_for.join(", "),
-            })}
-          </Text>
-        ))}
+        {uses?.map((use) => {
+          const codeOf = (source: string) => t("chatCredentials.codeOf", { source });
+          const saved = shownDestinations(use.saved_for, codeOf) || t("chatCredentials.nothingYet");
+          const used = shownDestinations(use.used_for, codeOf);
+          const toCode = use.used_for.some((d) => codeSourceOf(d) !== null);
+          return (
+            <Text size="sm" key={use.name} style={WRAP} data-testid="secret-host-confirm-use">
+              {t(toCode ? "chatCredentials.otherHostCode" : "chatCredentials.otherHost", {
+                name: use.name,
+                saved,
+                used,
+              })}
+            </Text>
+          );
+        })}
       </Stack>
       <FormFooter
         onCancel={() => settle(false)}

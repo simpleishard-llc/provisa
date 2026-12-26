@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from provisa.openapi.address import joined
 from provisa.security import sandbox_egress  # REQ-2006
 
 import asyncio
@@ -563,7 +564,7 @@ def prepare_call(
         url = base_url  # the endpoint IS the source's address (it declares no path of its own)
     elif not url.startswith("http"):
         # Prepend base_url if path is relative
-        url = base_url.rstrip("/") + "/" + url.lstrip("/")
+        url = joined(base_url, "/" + url.lstrip("/"))
 
     headers.update(source_headers or {})
     _apply_auth(auth, headers, query_params, to=url)

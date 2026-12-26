@@ -26,6 +26,7 @@ import {
 } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { putSecret, SecretExists, type Vault } from "../api/secrets";
+import { shownDestinations } from "../lib/secretHostConfirm";
 import { serverMessage } from "../i18n/serverMessage";
 import { signInSource, SignInRefused } from "../lib/sourceSignIn";
 import type { CredentialsAnswer, CredentialsForm } from "../mcp/clientTools";
@@ -241,11 +242,26 @@ export function ChatCredentials({
                     {existing.hosts
                       ? t("chatCredentials.replaceAskHosts", {
                           name: existing.secretName,
-                          saved: existing.hosts.join(", "),
+                          saved: shownDestinations(existing.hosts, (source) =>
+                            t("chatCredentials.codeOf", { source }),
+                          ),
                           used: form.hosts.join(", "),
                         })
                       : t("chatCredentials.replaceAsk", { name: existing.secretName })}
                   </Text>
+                  {existing.stops.length > 0 && (
+                    <Text size="sm" style={WRAP} data-testid="chat-credentials-stops">
+                      {t("chatCredentials.replaceStops", {
+                        uses: existing.stops
+                          .map((use) =>
+                            use.sends_to.length > 0
+                              ? `${use.place} (${use.sends_to.join(", ")})`
+                              : use.place,
+                          )
+                          .join("; "),
+                      })}
+                    </Text>
+                  )}
                 </Alert>
               </FormField>
             )}

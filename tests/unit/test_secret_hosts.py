@@ -31,7 +31,9 @@ from provisa.api.admin import _secret_hosts as sh
 from provisa.api.errors import ApiError
 from provisa.api.mcp import request_credentials as rc
 from provisa.core import schema_admin, secrets_store
-from provisa.core.secret_hosts import destinations, hosts_of, is_readable, names_in
+from provisa.core.secret_address import is_readable
+from provisa.core.secret_address import read as hosts_of
+from provisa.core.secret_hosts import destinations, names_in
 from provisa.core.secrets_runtime import configure_secrets, reset_secrets
 from provisa.core.secrets_store import ORG_OWNER, SecretExists
 from tests.unit.test_landing_ttl_admin import _db, _mutation, _source_input
