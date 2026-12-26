@@ -2485,6 +2485,14 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
         # stored view.
         await note_stored_views(state, plan)
         return
+    from provisa.core.read_live import ReadNotLive, live
+
+    if live() and await _reads_row_level(state, plan.physical_tree):
+        # REQ-2471: a table replicated row by row is read from its row cache.
+        raise ReadNotLive(
+            "it reads a table replicated row by row, whose rows are read from its row cache, so "
+            "it cannot be read from the source itself"
+        )
     await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
     await pushdown_row_materialize(
         state,

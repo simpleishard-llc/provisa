@@ -131,3 +131,45 @@ async def test_run_sql_live_reads_live_and_refuses_a_copy(monkeypatch):
     await mcp_tools.run_sql(SimpleNamespace(), "analyst", READ, live=True)
     await mcp_tools.run_sql(SimpleNamespace(), "analyst", READ)
     assert seen == [(True, refuse_a_copy), (False, None)]
+
+
+def test_the_key_is_the_registered_tables_as_the_roles_governance_reads_it(planning):  # noqa: F811
+    """Review 2 R2, with nothing stood in: the key a write is held to is read from the registered
+    tables and the role's own governance context, and a table with none is refused by name."""
+    from provisa.agents.approvals import Action
+    from provisa.api.mcp import standing_approval
+    from tests.unit.test_req_913_one_parse import ORDERS
+
+    for table in planning.tables:
+        for column in table["columns"]:
+            column["is_primary_key"] = table["id"] == ORDERS and column["column_name"] == "id"
+    checked = standing_approval._checked(
+        planning, "analyst", Action(sql="UPDATE sales.orders SET amount = 1 WHERE amount > 10")
+    )
+    assert [name for name, _type in checked.key] == ["id"]
+    with pytest.raises(standing_approval.RowsNotKept, match="has no registered key"):
+        standing_approval._checked(
+            planning, "analyst", Action(sql="DELETE FROM sales.customers WHERE region = 'EU'")
+        )
+
+
+def test_a_read_live_reuses_no_landed_rows_of_an_api_table():
+    from provisa.api.data.materialization import landing_ttl
+
+    table = {"cache_ttl": 300, "source_id": "api", "table_name": "orders"}
+    assert landing_ttl(table, SimpleNamespace()) == 300
+    with reading_live():
+        assert landing_ttl(table, SimpleNamespace()) == 0  # read for this statement alone
+
+
+async def test_a_read_live_of_a_table_replicated_row_by_row_is_refused(monkeypatch):
+    from provisa.federation import query_residency
+
+    async def row_level(_state, _tree):  # type: ignore[no-untyped-def]
+        return True
+
+    monkeypatch.setattr(query_residency, "_reads_row_level", row_level)
+    monkeypatch.setattr(query_residency, "answers_in_force", lambda _state: None)
+    plan = SimpleNamespace(physical_tree=None, pk_bounds=(), role_id="analyst")
+    with reading_live(), pytest.raises(ReadNotLive, match="row cache"):
+        await query_residency.prepare_engine_residency(SimpleNamespace(), plan)

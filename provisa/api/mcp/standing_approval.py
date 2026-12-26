@@ -182,13 +182,16 @@ def touched_read(statement: Any) -> str | None:
     return read.sql(dialect="postgres", identify=True, normalize_functions=False, comments=False)
 
 
-def registered_key(gov: Any, tables: Any, target: Any) -> tuple[str, ...]:
+def registered_key(gov: Any, tables: Any, target: Any) -> tuple[tuple[str, str], ...]:
     """The names a read of ``target`` (the table a write changes) answers its registered key under,
-    for the role ``gov`` (its governance context) was built for; ``tables`` are the registered
-    tables (``state.tables``). :class:`RowsNotKept` when the table has no registered key, or the
-    role does not read every column of it as it is stored: the write cannot be held to the rows
-    its read returns (REQ-2471, lead decision 2026-12-26)."""
+    each with its column's registered type, for the role ``gov`` (its governance context) was
+    built for; ``tables`` are the registered tables (``state.tables``). :class:`RowsNotKept` when
+    the table has no registered key, or the role does not read every column of it as it is stored
+    (hidden, masked or faked, or read otherwise by a member of a meta-role): the write cannot be
+    held to the rows its read returns (REQ-2471, lead decision 2026-12-26)."""
+    from provisa.api.mcp.column_state import column_state
     from provisa.compiler.naming import table_id_of
+    from provisa.compiler.rls import PLAIN
     from provisa.compiler.stage2 import exposed_names
 
     name = target.sql(dialect="postgres")
@@ -202,17 +205,25 @@ def registered_key(gov: Any, tables: Any, target: Any) -> tuple[str, ...]:
             f"{name} has no registered key, so the write cannot be held to the rows read first: "
             "it does not run. Its key is registered on the table's page"
         )
-    visible = gov.visible_columns.get(tid)
-    unread = [k for k in key if (visible is not None and k not in visible)]
-    masked = [k for k in key if (tid, k) in gov.masking_rules]
-    if unread or masked:
+    members = gov.member_reads.get(tid)
+
+    def as_stored(column: str) -> bool:
+        if column_state(gov, tid, column) != "plain":
+            return False
+        if members is None:
+            return True
+        treatment = members.resolved(column)
+        return treatment is not None and treatment[0] == PLAIN
+
+    otherwise = [k for k in key if not as_stored(k)]
+    if otherwise:
         raise RowsNotKept(
-            f"the role does not read the key of {name} as it is stored "
-            f"({', '.join([*unread, *masked])}), so the write cannot be held to the rows read "
-            "first: it does not run"
+            f"the role does not read the key of {name} as it is stored ({', '.join(otherwise)}), "
+            "so the write cannot be held to the rows read first: it does not run"
         )
     exposed = exposed_names(gov, tid)
-    return tuple(exposed[k] for k in key)
+    types = dict(gov.all_columns[tid])
+    return tuple((exposed[k], types[k]) for k in key)
 
 
 def _governance(state: Any, role: str) -> Any:
@@ -223,7 +234,11 @@ def _governance(state: Any, role: str) -> Any:
     return role_governance(state, built_surface(state.surfaces[role]), role)
 
 
-def _literal(value: Any) -> Any:
+def _literal(value: Any, data_type: str) -> Any:
+    """A key's ``value`` as the read answered it (as JSON writes it: a decimal, a date or a time
+    as its text, a UUID as itself), written back as a value of its column's ``data_type``."""
+    from uuid import UUID
+
     from sqlglot import exp
 
     if value is None:
@@ -232,17 +247,17 @@ def _literal(value: Any) -> Any:
         )
     if isinstance(value, bool):
         return exp.Boolean(this=value)
-    if isinstance(value, (int, float)):
+    if isinstance(value, int):
         return exp.Literal.number(value)
-    if isinstance(value, str):
-        return exp.Literal.string(value)
+    if isinstance(value, (str, float, UUID)):
+        return exp.cast(exp.Literal.string(str(value)), exp.DataType.build(data_type, "postgres"))
     raise RowsNotKept(
         f"a key read as {type(value).__name__} ({value!r}) cannot hold the write to its row: it "
         "does not run"
     )
 
 
-def pinned(sql: str, key: tuple[str, ...], rows: list[dict]) -> str:
+def pinned(sql: str, key: tuple[tuple[str, str], ...], rows: list[dict]) -> str:
     """``sql``, an UPDATE or a DELETE whose touched rows were read as ``rows``, held to them: its
     WHERE ANDed with their ``key`` (REQ-2471, lead decision 2026-12-26). It changes no row the
     read did not return, whatever its WHERE answers when it runs, and none that no longer holds
@@ -252,13 +267,13 @@ def pinned(sql: str, key: tuple[str, ...], rows: list[dict]) -> str:
 
     statement = sqlglot.parse_one(sql, read="postgres")
     assert isinstance(statement, (exp.Update, exp.Delete)) and key  # _checked
-    keys = [tuple(row[k] for k in key) for row in rows]
-    literals = [[_literal(v) for v in k] for k in keys]
+    keys = [tuple(row[k] for k, _type in key) for row in rows]
+    literals = [[_literal(v, t) for v, (_k, t) in zip(k, key, strict=True)] for k in keys]
     if len(set(keys)) != len(keys):
         raise RowsNotKept(
             "two rows read share a key, so the key does not tell the rows apart: it does not run"
         )
-    columns = [exp.column(k, quoted=True) for k in key]
+    columns = [exp.column(k, quoted=True) for k, _type in key]
     match: Any
     if not keys:
         match = exp.false()

@@ -73,10 +73,10 @@ class Action:
     #: it. Provisa derives it from the statement (``standing_approval.touched_read``); an agent
     #: never gives it.
     reads: str | None = None
-    #: The names the read answers the statement's table's registered key under: the write runs held
-    #: to the keys its read returned (``standing_approval.pinned``). Derived with ``reads``; never
-    #: kept.
-    key: tuple[str, ...] = ()
+    #: The names the read answers the statement's table's registered key under, each with its
+    #: column's type: the write runs held to the keys its read returned
+    #: (``standing_approval.pinned``). Derived with ``reads``; never kept.
+    key: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def of(cls, given: Mapping[str, Any]) -> "Action | None":

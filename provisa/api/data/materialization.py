@@ -671,7 +671,12 @@ def landing_ttl(table: dict, state, endpoint_ttl: int | None = None) -> int:  # 
     its source or the organisation says, unless the table itself sets a TTL; then the rows each
     set of arguments answers are reused for it. Any other table's is the first one set of its own,
     its source's, the response cache's default and, for an API endpoint, the endpoint's. A TTL of
-    0 is set: the rows are never kept."""
+    0 is set: the rows are never kept. A read live (``core.read_live``, REQ-2471) keeps and
+    reuses none: 0."""
+    from provisa.core.read_live import live
+
+    if live():
+        return 0
     own = table.get("cache_ttl")
     if own is not None:
         return int(own)

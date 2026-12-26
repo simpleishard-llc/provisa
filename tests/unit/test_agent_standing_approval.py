@@ -104,6 +104,7 @@ async def desk(org, monkeypatch):  # noqa: F811
     governance.table_map = {"sales.orders": 1, "sales.stock": 2, "sales.x": 3, "sales.notes": 4}
     governance.all_columns = {tid: [("id", "integer"), ("status", "text")] for tid in (1, 2, 3)}
     governance.all_columns[4] = [("status", "text")]
+    governance.visible_columns = dict.fromkeys((1, 2, 3, 4))  # every column served
     monkeypatch.setattr(standing_approval, "_governance", lambda _state, _role: governance)
     state.tenant_db = org.db
     state.admin_db = org.db

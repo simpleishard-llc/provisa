@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from uuid import UUID
 
 import pytest
 import sqlglot
@@ -30,6 +31,8 @@ from provisa.agents import approvals
 from provisa.api.data import action_exec
 from provisa.api.mcp import standing_approval
 from provisa.api.mcp import tools as mcp_tools
+from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads
+from provisa.security.masking import MaskingRule, MaskType
 from provisa.core.schema_org import agent_own_actions, user_role_assignments
 from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
 from tests.unit.test_agent_standing_approval import ROWS, _act, desk  # noqa: F401
@@ -490,7 +493,9 @@ def test_a_volatile_where_changes_no_row_its_read_did_not_return():
     ]
     kept = {r["id"] for r in rows}
     assert 0 < len(kept) < 1000
-    write = standing_approval.pinned(VOLATILE, ("id",), [{"id": r["id"]} for r in rows])
+    write = standing_approval.pinned(
+        VOLATILE, (("id", "integer"),), [{"id": r["id"]} for r in rows]
+    )
     deleted = {r[0] for r in con.execute(write + " RETURNING id").fetchall()}
     assert deleted and deleted <= kept
 
@@ -524,19 +529,47 @@ async def test_a_write_on_a_table_with_no_registered_key_is_refused_by_name(desk
 )
 def test_rows_whose_keys_do_not_tell_them_apart_hold_no_write(rows, why):
     with pytest.raises(standing_approval.RowsNotKept, match=why):
-        standing_approval.pinned('DELETE FROM "t"', ("id",), rows)
+        standing_approval.pinned('DELETE FROM "t"', (("id", "integer"),), rows)
 
 
 def test_a_write_whose_read_returned_no_row_changes_none():
-    assert standing_approval.pinned('DELETE FROM "t" WHERE "a" > 1', ("id",), []) == (
+    assert standing_approval.pinned('DELETE FROM "t" WHERE "a" > 1', (("id", "integer"),), []) == (
         'DELETE FROM "t" WHERE ("a" > 1) AND (FALSE)'
     )
 
 
 def test_a_composite_key_holds_each_row_by_all_its_columns():
     assert standing_approval.pinned(
-        'UPDATE "t" SET "a" = 1', ("k", "n"), [{"k": "x", "n": 1}, {"k": "y", "n": 2}]
-    ) == ('UPDATE "t" SET "a" = 1 WHERE (("k" = \'x\' AND "n" = 1) OR ("k" = \'y\' AND "n" = 2))')
+        'UPDATE "t" SET "a" = 1',
+        (("k", "text"), ("n", "integer")),
+        [{"k": "x", "n": 1}, {"k": "y", "n": 2}],
+    ) == (
+        'UPDATE "t" SET "a" = 1 WHERE '
+        '(("k" = CAST(\'x\' AS TEXT) AND "n" = 1) OR ("k" = CAST(\'y\' AS TEXT) AND "n" = 2))'
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "data_type", "written"),
+    [
+        (
+            UUID("6f1c2a3e-1b2c-4d5e-8f90-123456789abc"),
+            "uuid",
+            "CAST('6f1c2a3e-1b2c-4d5e-8f90-123456789abc' AS UUID)",
+        ),
+        ("12345.67", "decimal(10,2)", "CAST('12345.67' AS DECIMAL(10, 2))"),
+        ("2026-12-26", "date", "CAST('2026-12-26' AS DATE)"),
+        ("2026-12-26T10:00:00Z", "timestamptz", "CAST('2026-12-26T10:00:00Z' AS TIMESTAMPTZ)"),
+        (2**60 + 1, "bigint", str(2**60 + 1)),
+    ],
+    ids=["uuid", "decimal as its digits", "date as its text", "instant as its text", "bigint"],
+)
+def test_a_key_is_written_back_as_a_value_of_its_columns_type(value, data_type, written):
+    """A key comes back as JSON writes it (serialize.result_records): a decimal, a date and an
+    instant as text, a UUID as itself. It holds the write as a value of its column's type."""
+    assert standing_approval.pinned('DELETE FROM "t"', (("id", data_type),), [{"id": value}]) == (
+        f'DELETE FROM "t" WHERE ("id" IN ({written}))'
+    )
 
 
 def _keyed(**over: Any) -> Any:
@@ -545,10 +578,23 @@ def _keyed(**over: Any) -> Any:
     gov = GovernanceContext()
     gov.table_map = {"s.t": 1}
     gov.all_columns = {1: [("k", "text"), ("n", "integer"), ("a", "text")]}
+    gov.visible_columns = {1: None}
     for name, value in over.items():
         setattr(gov, name, value)
     return gov
 
+
+_MASK = MaskingRule(mask_type=MaskType.constant, value="***")
+_FAKE = MaskingRule(mask_type=MaskType.fake, value=None)
+# A meta-role whose second member is not served k: a row only it admits reads k as NULL.
+_MEMBERS = MemberReads(
+    flags=("region = 'US'", "region = 'EU'"),
+    columns={
+        "k": ((PLAIN, None, "text"), (HIDDEN, None, "text")),
+        "n": ((PLAIN, None, "integer"), (PLAIN, None, "integer")),
+        "a": ((PLAIN, None, "text"), (PLAIN, None, "text")),
+    },
+)
 
 _TABLES = [
     {
@@ -564,20 +610,34 @@ _TABLES = [
 
 def test_the_key_is_the_tables_registered_key_by_the_names_the_read_answers():
     target = sqlglot.parse_one('DELETE FROM "s"."t"', read="postgres").this
-    assert standing_approval.registered_key(_keyed(), _TABLES, target) == ("k", "n")
+    assert standing_approval.registered_key(_keyed(), _TABLES, target) == (
+        ("k", "text"),
+        ("n", "integer"),
+    )
     published = _keyed(published_name={(1, "n"): "number"})
-    assert standing_approval.registered_key(published, _TABLES, target) == ("k", "number")
+    assert standing_approval.registered_key(published, _TABLES, target) == (
+        ("k", "text"),
+        ("number", "integer"),
+    )
 
 
 @pytest.mark.parametrize(
     ("over", "why"),
     [
         ({"visible_columns": {1: frozenset({"k", "a"})}}, r"as it is stored \(n\)"),
-        ({"masking_rules": {(1, "k"): ("rule", "text")}}, r"as it is stored \(k\)"),
+        ({"masking_rules": {(1, "k"): (_MASK, "text")}}, r"as it is stored \(k\)"),
+        ({"masking_rules": {(1, "n"): (_FAKE, "integer")}}, r"as it is stored \(n\)"),
+        ({"member_reads": {1: _MEMBERS}}, r"as it is stored \(k\)"),
     ],
-    ids=["a key column hidden from the role", "a key column masked"],
+    ids=[
+        "a key column hidden from the role",
+        "a key column masked",
+        "a key column faked",
+        "a key column one member of a meta-role does not read",
+    ],
 )
 def test_a_key_the_role_does_not_read_whole_holds_no_write(over, why):
+    """Review 2 R2: a pin on a key read otherwise than it is stored may reach rows never read."""
     target = sqlglot.parse_one('DELETE FROM "s"."t"', read="postgres").this
     with pytest.raises(standing_approval.RowsNotKept, match=why):
         standing_approval.registered_key(_keyed(**over), _TABLES, target)
