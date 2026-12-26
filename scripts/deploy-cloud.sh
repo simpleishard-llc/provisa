@@ -195,7 +195,9 @@ build_api() {
   # which the Dockerfile's provisa-wheel stage builds from this checkout for both architectures.
   # Each module file is given its architecture's name (_encoders.cpython-312-<arch>-linux-gnu.so),
   # so the one pushed tree imports on an amd64 node and an arm64 one alike. A checkout's own
-  # (macOS) module stays out.
+  # (macOS) module stays out. The built-in connectors' worker (provisa-connectors, REQ-2267) is one
+  # program with no such name to be found by: each architecture's travels under the architecture
+  # `uname -m` answers, and push_api keeps the node's own.
   echo "== compiling provisa's encoders (linux/amd64, linux/arm64)"
   rm -rf "$STAGE/encoders"
   local platform arch wheel
@@ -205,15 +207,20 @@ build_api() {
       --output "type=local,dest=$STAGE/encoders/$arch" "$REPO" >/dev/null
     wheel="$(ls "$STAGE/encoders/$arch"/provisa-*-manylinux_2_28_"$arch".whl)"
     unzip -q -o "$wheel" 'provisa/_encoders*.so' -d "$STAGE/encoders/$arch/tree"
+    unzip -q -o "$wheel" 'provisa/provisa-connectors' -d "$STAGE/encoders/$arch/tree"
     mkdir -p "$STAGE/encoders/tree/provisa"
     mv "$STAGE/encoders/$arch"/tree/provisa/_encoders*.so \
       "$STAGE/encoders/tree/provisa/_encoders.cpython-312-$arch-linux-gnu.so"
+    mv "$STAGE/encoders/$arch/tree/provisa/provisa-connectors" \
+      "$STAGE/encoders/tree/provisa/provisa-connectors.$arch"
   done
   tar czf "$STAGE/api.tgz" -C "$REPO" --exclude='__pycache__' --exclude='*.pyc' \
-    --exclude='provisa/_graph_render' --exclude='provisa/_encoders*-darwin.so' provisa \
+    --exclude='provisa/_graph_render' --exclude='provisa/_encoders*-darwin.so' \
+    --exclude='provisa/provisa-connectors' provisa \
     -C "$REPO/vendor/buenavista" buenavista \
     -C "$STAGE/encoders/tree" provisa/_encoders.cpython-312-x86_64-linux-gnu.so \
-    provisa/_encoders.cpython-312-aarch64-linux-gnu.so
+    provisa/_encoders.cpython-312-aarch64-linux-gnu.so \
+    provisa/provisa-connectors.x86_64 provisa/provisa-connectors.aarch64
 }
 
 push_api() {
@@ -227,6 +234,8 @@ push_api() {
   ssh_node "sudo find $OVERLAY_NEXT/provisa -mindepth 1 -maxdepth 1 ! -name _graph_render -exec rm -rf {} + \
     && sudo rm -rf $OVERLAY_NEXT/buenavista \
     && sudo tar xzf /tmp/provisa-api-deploy.tgz -C $OVERLAY_NEXT \
+    && sudo mv $OVERLAY_NEXT/provisa/provisa-connectors.\$(uname -m) $OVERLAY_NEXT/provisa/provisa-connectors \
+    && sudo find $OVERLAY_NEXT/provisa -maxdepth 1 -name 'provisa-connectors.*' -delete \
     && echo \"host provisa=\$(sudo ls $OVERLAY_NEXT/provisa | wc -l)\""
 }
 

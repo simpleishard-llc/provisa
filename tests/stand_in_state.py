@@ -22,12 +22,19 @@ The admin modules take ``schema_helpers._get_pool`` at import the same way (``sc
 the first to import one of them leaves that module reading the test's own database. Which test is
 first depends on how the tests are split, so the replacement itself is refused
 (``pool_replacements``): a test sets ``state.model_db``, which the real one reads.
+
+A test may replace a method of the process's state on the state itself
+(``monkeypatch.setattr(state, "_active_runtime", ...)``). The undo sets back what it read, the
+method bound to the state, as an attribute of the state's own. It answers as the class's does, but
+hides the class's: a later test that replaces the method on the class then has no effect. So the
+state is given back without it (``give_back_the_methods``).
 """
 
 from __future__ import annotations
 
 import ast
 import sys
+import types
 from collections.abc import Generator
 
 import pytest
@@ -71,6 +78,26 @@ def give_back_the_pool() -> list[str]:
     return sorted(left)
 
 
+def give_back_the_methods() -> list[str]:
+    """The methods an undone replacement left on the process's state itself, each removed so the
+    class's own answers. Only the class's own function bound to that state is one: a replacement
+    still in place is left."""
+    app = sys.modules.get("provisa.api.app")
+    if app is None:
+        return []
+    own = vars(app.state)
+    left = [
+        name
+        for name, value in own.items()
+        if isinstance(value, types.MethodType)
+        and value.__self__ is app.state
+        and value.__func__ is getattr(type(app.state), name, None)
+    ]
+    for name in left:
+        del own[name]
+    return sorted(left)
+
+
 def pool_replacements(source: str) -> list[int]:
     """The lines of ``source`` that replace a ``_get_pool`` by name: the name (or a dotted path that
     ends in it) given to a call as text, as ``monkeypatch.setattr`` and ``patch`` take it; a keyword
@@ -98,6 +125,7 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
     """After every fixture's own teardown, ``monkeypatch``'s included: what is still replaced then
     stays replaced. A fixture's teardown would run before some of them."""
     result = yield
+    give_back_the_methods()
     left = give_back_the_state()
     pools = give_back_the_pool()
     if left:

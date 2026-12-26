@@ -17,7 +17,8 @@ is a struct of them, a list a list, an enum its text. Two values Arrow has no ex
 text with the IR type in the field's metadata: a ``numeric`` (its digits, exact) and a ``json``
 value (the code-source wire's JSON of it).
 
-:func:`rows_of` reads a batch back into rows as the rest of Provisa takes them.
+:func:`rows_of` reads a batch back into rows as the rest of Provisa takes them, :func:`table_of` the
+batches of a read as the one Arrow table they are.
 """
 
 # Requirements: REQ-2098
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Iterable
 from decimal import Decimal
 from typing import Any
 
@@ -117,6 +119,19 @@ def _back(value: Any, field: pa.Field) -> Any:
     if pa.types.is_list(kind):
         return [_back(v, kind.value_field) for v in value]
     return value
+
+
+def column_values(column: pa.Array | pa.ChunkedArray, field: pa.Field) -> list[Any]:
+    """A column a host sent, as the values the rest of Provisa takes."""
+    return [_back(value, field) for value in column.to_pylist()]
+
+
+def table_of(batches: Iterable[bytes], schema: pa.Schema) -> pa.Table:
+    """The rows of the Arrow IPC streams a host sent against ``schema``, together and as sent."""
+    sent: list[pa.RecordBatch] = []
+    for ipc in batches:
+        sent.extend(pa.ipc.open_stream(pa.py_buffer(ipc)))
+    return pa.Table.from_batches(sent, schema=schema)
 
 
 def rows_of(ipc: bytes) -> list[dict]:
