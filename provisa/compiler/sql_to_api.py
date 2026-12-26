@@ -498,9 +498,9 @@ def _condition(node: exp.Expr, column, related=None) -> Condition:
                 parts.append(part)
         return Junction(kind, tuple(parts), sql)
     if isinstance(node, exp.Not):
-        inner = node.this.this if isinstance(node.this, exp.Paren) else node.this
-        if isinstance(inner, exp.Is):
-            return _is_null(inner, column, negate=not inner.args.get("negate"), sql=sql)
+        # NOT x IS NULL is x IS NOT NULL; NOT (...) is the negation written, a _not.
+        if isinstance(node.this, exp.Is):
+            return _is_null(node.this, column, negate=not node.this.args.get("negate"), sql=sql)
         return Junction("not", (_condition(node.this, column, related),), sql)
     op = _COMPARISONS.get(type(node))
     if op is not None:
@@ -1800,7 +1800,7 @@ class _ShapedReader:
     def read(self, select: exp.Select) -> SqlRead:
         table = _from_table(select)
         _shaped(isinstance(table, exp.Table))
-        entries = [(item.alias_or_name, item.unalias()) for item in select.expressions]
+        entries = [(item.alias_or_name, item) for item in select.expressions]
         meta = _served_table(table, self.ctx)
         plain = select.copy()
         plain.set("joins", None)
@@ -1809,24 +1809,30 @@ class _ShapedReader:
         # What is not read below -- a window, a subquery -- the statement's compile tells.
         root = _read_rows(plain, _ShapedTable(plain, self.ctx), self.ctx, self.path_map)
         _shaped(not root.is_aggregate)
-        return replace(root, joins=joins, placed=placed)
+        # A root's column is answered under its GraphQL name, which the statement need not
+        # select it by.
+        keys = iter(alias or _gql(self.ctx, meta, phys) for phys, alias in root.columns)
+        fields = {join.name for join in joins}
+        answered = tuple(name if name in fields else next(keys) for name in placed)
+        return replace(root, joins=joins, placed=answered)
 
     def _level(
         self, meta: TableMeta, entries: list[tuple[str, exp.Expr]], joins: list[exp.Join]
     ) -> tuple[list[exp.Expr], tuple[JoinedRead, ...], tuple[str, ...]]:
-        """The fields of one table's rows (``entries``, each its answer's name and value): the
-        columns as items to read (each under its name), and each grouped read of ``joins`` as the
-        relationship field it reads."""
+        """The fields of one table's rows (``entries``, each its answer's name and the item that
+        selects it: a JSON object's value, aliased by its key, or a root's own SELECT item): the
+        columns as items to read, and each grouped read of ``joins`` as the relationship field it
+        reads."""
         reads: dict[str, exp.Join] = {}
         for join in joins:
             _shaped(isinstance(join.this, exp.Subquery))
             reads[_alias_name(join.this)] = join
         columns: list[exp.Expr] = []
         nested: list[JoinedRead] = []
-        for name, value in entries:
-            found = _read_value(value)
+        for name, item in entries:
+            found = _read_value(item.unalias())
             if found is None:
-                columns.append(exp.alias_(value.copy(), name, quoted=True))
+                columns.append(item.copy())
                 continue
             read_alias, to_many = found
             _shaped(read_alias in reads)
@@ -1892,8 +1898,15 @@ class _ShapedReader:
         entries: list[tuple[str, exp.Expr]] = []
         for pair in json_value.expressions:
             _shaped(isinstance(pair, exp.JSONKeyValue) and isinstance(pair.this, exp.Literal))
-            entries.append((pair.this.name, pair.expression))
-        columns, nested, placed = self._level(target, entries, rows.args.get("joins") or [])
+            key = pair.this.name
+            entries.append((key, exp.alias_(pair.expression.copy(), key, quoted=True)))
+        row_joins = rows.args.get("joins") or []
+        # A junction-backed relationship reads its target beside its junction (sql_nodes.Hop
+        # from_joins): the one table joined beside the reads nested in it.
+        junction = [j for j in row_joins if isinstance(j.this, exp.Table)]
+        _shaped(len(junction) <= 1)
+        reads = [j for j in row_joins if not isinstance(j.this, exp.Table)]
+        columns, nested, placed = self._level(target, entries, reads)
         order, distinct = self._numbers(numbers, inner, target, alias)
         probe = exp.Select(expressions=columns or [exp.Star()])
         probe.set("from_", exp.From(this=target_table.copy()))
@@ -1903,7 +1916,7 @@ class _ShapedReader:
             probe.set("order", exp.Order(expressions=[o.copy() for o in order]))
         reader = _ShapedTable(probe, self.ctx)
         read = _read_rows(probe, reader, self.ctx, self.path_map)
-        relationship = self._relationship(parent, name, target, to_many, inner, outer)
+        relationship = self._relationship(parent, name, target, to_many, inner, outer, junction)
         limit, offset = self._page(kept, to_many, bool(distinct), relationship)
         return JoinedRead(
             field=name if relationship[0] == name else relationship[0],
@@ -2018,46 +2031,35 @@ class _ShapedReader:
         to_many: bool,
         inner: list[exp.Expr],
         outer: list[exp.Expr],
+        junction: list[exp.Join],
     ) -> tuple[str, JoinMeta]:
         """The relationship field of ``parent`` the read is: the one answered under its own name,
-        or else the one of ``parent`` to ``target`` on the read's key."""
-        _shaped(len(inner) == 1 and len(outer) == 1 and isinstance(inner[0], exp.Column))
+        or else the one of ``parent`` to ``target`` on the read's key (or through its junction)."""
+        _shaped(len(inner) == len(outer) and all(isinstance(k, exp.Column) for k in inner))
         # The key is named as the statement writes the column, which the role need not read.
         written = _ident(inner[0].this)
+        through = _ident(junction[0].this.this) if junction else None
         candidates: list[tuple[str, JoinMeta]] = []
         for (type_name, field_name), meta in self.ctx.joins.items():
             if type_name != parent.type_name or meta.target.table_id != target.table_id:
                 continue
-            if (meta.cardinality == "one-to-many") != to_many or meta.via is not None:
+            if (meta.cardinality == "one-to-many") != to_many:
                 continue
-            column = meta.target_column
-            if written not in (column, self.ctx.physical_to_sql.get((target.table_id, column))):
+            if meta.via is not None:
+                if through != semantic_table_name(meta.via.table):
+                    continue
+            elif through is not None or len(inner) != 1:
                 continue
+            else:
+                column = meta.target_column
+                known = (column, self.ctx.physical_to_sql.get((target.table_id, column)))
+                if written not in known:
+                    continue
             if field_name == name:
                 return field_name, meta
             candidates.append((field_name, meta))
         _shaped(bool(candidates))
         return candidates[0]
-
-
-def is_graphql_shape(select: exp.Expr) -> bool:
-    """Whether ``select`` joins a grouped read (a derived table answering ``_value``): the shape
-    the GraphQL compiler gives a relationship field."""
-    if not isinstance(select, exp.Select):
-        return False
-    for join in select.args.get("joins") or []:
-        read = join.this
-        if isinstance(read, exp.Subquery) and isinstance(read.this, exp.Select):
-            if any(item.alias_or_name == READ_VALUE for item in read.this.expressions):
-                return True
-    return False
-
-
-def _reads_related(select: exp.Expr) -> bool:
-    """Whether ``select``'s WHERE holds a subquery: a relationship's condition, as the GraphQL
-    compiler writes one."""
-    where = select.args.get("where") if isinstance(select, exp.Select) else None
-    return where is not None and where.find(exp.Select) is not None
 
 
 def _compiles_to(
@@ -2069,9 +2071,8 @@ def _compiles_to(
     flat: bool = False,
 ) -> bool:
     """Whether ``graphql`` compiles to ``tree``: the statement the GraphQL page shows for it
-    (api/admin/dev_queries.py) -- compiled before governance, shaped or ``flat``, semantic, its
-    values the provisa-params directive -- read as ``tree`` was read."""
-    from provisa.compiler.params import render_with_params, with_params
+    (api/admin/dev_queries.py) -- compiled before governance, shaped or ``flat``, semantic -- its
+    values in their places, as :func:`parse_statement` reads them."""
     from provisa.compiler.parser import parse_query
     from provisa.compiler.sql_gen import compile_query
     from provisa.compiler.sql_rewrite import make_semantic_sql
@@ -2082,15 +2083,20 @@ def _compiles_to(
     if len(compiled) != 1:
         return False
     (one,) = compiled
-    shown = make_semantic_sql(with_params(one.statement_copy(), one.params), ctx)
-    again = parse_statement(without_key_marks(render_with_params(shown)))
+    shown = make_semantic_sql(one.statement_copy(), ctx)
+    for placeholder in list(shown.find_all(exp.Parameter)):
+        placeholder.replace(exp.convert(one.params[int(placeholder.this.this) - 1]))
+    again = parse_statement(without_key_marks(shown.sql(dialect="postgres")))
     return _ungrouped(again) == _ungrouped(tree)
 
 
 def _ungrouped(tree: exp.Expr) -> exp.Expr:
     """``tree`` without the parentheses that group its conditions, which its structure states:
     ``a AND b`` and ``(a AND b)`` are one condition."""
-    return tree.copy().transform(lambda node: node.this if isinstance(node, exp.Paren) else node)
+    bare = tree.copy()
+    for paren in list(bare.find_all(exp.Paren)):
+        paren.replace(paren.this)
+    return bare
 
 
 def _shaped_read(
@@ -2102,9 +2108,8 @@ def _shaped_read(
     """The read and the GraphQL query of a statement the GraphQL compiler wrote from that query;
     None for any other statement. REQ-2377 (amended 2026-12-26) requires the None: a statement
     that is not Provisa's own shape is read clause by clause, and refused there by name."""
-    if not is_graphql_shape(tree) and not _reads_related(tree):
+    if not isinstance(tree, exp.Select):
         return None
-    assert isinstance(tree, exp.Select)
     try:
         read = _ShapedReader(ctx, path_map).read(tree)
         graphql = graphql_query(read, schema, ctx)
@@ -2238,11 +2243,20 @@ def _joined_flat(tree: exp.Select) -> tuple[exp.Select, exp.Select | None, dict[
             continue
         alias = _alias_name(lateral)
         rows = lateral.this.this if isinstance(lateral.this, exp.Subquery) else None
-        _shaped(isinstance(rows, exp.Select) and rows.is_star and not rows.args.get("joins"))
+        _shaped(isinstance(rows, exp.Select))
         assert isinstance(rows, exp.Select)
         table = _from_table(rows)
         _shaped(isinstance(table, exp.Table) and _alias_name(table) == alias)
         assert isinstance(table, exp.Table)
+        # A junction-backed list reads its target beside its junction (sql_nodes.Hop from_joins).
+        beside = rows.args.get("joins") or []
+        _shaped(
+            all(
+                isinstance(j.this, exp.Table) and _alias_name(j.this) == f"{alias}_via"
+                for j in beside
+            )
+        )
+        _shaped(len(beside) <= 1 and (rows.is_star or bool(beside)))
         where = rows.args.get("where")
         _shaped(where is not None)
         assert where is not None
@@ -2260,9 +2274,46 @@ def _joined_flat(tree: exp.Select) -> tuple[exp.Select, exp.Select | None, dict[
             offset,
             distinct,
         )
-        join.set("this", table.copy())
+        read: exp.Expr = table.copy()
+        if beside:
+            read.set("joins", [beside[0].copy()])
+            read = exp.Subquery(this=read)
+        join.set("this", read)
         join.set("on", on)
+    flat.set("joins", _paired_junctions(flat.args.get("joins") or []))
     return flat, base, laterals
+
+
+def _paired_junctions(joins: list[exp.Join]) -> list[exp.Join]:
+    """``joins`` with each junction-backed relationship's two LEFT joins (``sql_nodes.Hop
+    left_joins``: the junction, then its target under the junction's name without ``_via``) as
+    the one LEFT join of the pair within parentheses, which keeps a row with no related row and
+    no junction row of one with no target."""
+    out: list[exp.Join] = []
+    index = 0
+    while index < len(joins):
+        join = joins[index]
+        after = joins[index + 1] if index + 1 < len(joins) else None
+        via = join.this
+        if (
+            after is not None
+            and isinstance(via, exp.Table)
+            and isinstance(after.this, exp.Table)
+            and join.side == after.side == "LEFT"
+            and via.alias
+            and after.this.alias
+            and _alias_name(via) == f"{_alias_name(after.this)}_via"
+        ):
+            target = after.this.copy()
+            target.set("joins", [exp.Join(this=via.copy(), on=after.args["on"].copy())])
+            out.append(
+                exp.Join(this=exp.Subquery(this=target), side="LEFT", on=join.args["on"].copy())
+            )
+            index += 2
+            continue
+        out.append(join)
+        index += 1
+    return out
 
 
 def _order_keys(
@@ -2323,6 +2374,75 @@ def _select_of(table: exp.Table) -> exp.Select:
     return probe
 
 
+#: The value a relationship's condition is marked by while the rest of a plain statement is read
+#: (:func:`_marked_relationships`); no value a statement compares holds it.
+_RELATED_MARK = "\x00related:"
+
+
+def _marked_relationships(flat: exp.Select) -> dict[str, exp.Expr]:
+    """Each relationship's condition in ``flat`` (``COALESCE(key IN (SELECT ...), FALSE)``, as
+    :class:`_ShapedTable` reads it) replaced, in place, by its key's comparison with a mark; the
+    conditions by their marks."""
+    marked: dict[str, exp.Expr] = {}
+    for node in list(flat.find_all(exp.Coalesce)):
+        test = node.this
+        if not (isinstance(test, exp.In) and test.args.get("query") is not None):
+            continue
+        _shaped(isinstance(test.this, exp.Column) and test.this.args.get("table") is not None)
+        mark = f"{_RELATED_MARK}{len(marked)}"
+        marked[mark] = node.copy()
+        node.replace(exp.EQ(this=test.this.copy(), expression=exp.Literal.string(mark)))
+    return marked
+
+
+class _RelatedConditions:
+    """The marked relationship conditions of a plain statement, each read on its table's rows."""
+
+    def __init__(
+        self,
+        marked: Mapping[str, exp.Expr],
+        tables: Mapping[str, exp.Table],
+        ctx: CompilationContext,
+    ) -> None:
+        self.marked = marked
+        self.tables = tables
+        self.ctx = ctx
+
+    def _read(self, mark: str) -> Condition:
+        node = self.marked[mark]
+        owner = _ident(node.this.this.args.get("table"))
+        _shaped(owner in self.tables)
+        assert owner is not None
+        probe = exp.Select(expressions=[exp.Star()])
+        probe.set("from_", exp.From(this=self.tables[owner].copy()))
+        return _ShapedTable(probe, self.ctx)._related(node)
+
+    def swap(self, cond: Condition | None) -> Condition | None:
+        if cond is None:
+            return None
+        if isinstance(cond, Comparison):
+            if isinstance(cond.value, str) and cond.value.startswith(_RELATED_MARK):
+                return self._read(cond.value)
+            return cond
+        if isinstance(cond, Junction):
+            parts = tuple(self.swap(p) for p in cond.parts)
+            return replace(cond, parts=tuple(p for p in parts if p is not None))
+        return replace(
+            cond, cond=self.swap(cond.cond), links=tuple(self.swapped(j) for j in cond.links)
+        )
+
+    def swapped(self, join: JoinedRead) -> JoinedRead:
+        def each(conds: tuple[Condition, ...]) -> tuple[Condition, ...]:
+            return tuple(c for c in (self.swap(c) for c in conds) if c is not None)
+
+        return replace(
+            join,
+            on=each(join.on),
+            where=each(join.where),
+            joins=tuple(self.swapped(j) for j in join.joins),
+        )
+
+
 def _plain_read(
     tree: exp.Expr,
     schema: GraphQLSchema,
@@ -2345,8 +2465,9 @@ def _plain_read(
         root_alias = _alias_name(root_table)
         tables = {root_alias: root_table}
         for join in flat.args.get("joins") or []:
-            if isinstance(join.this, exp.Table) and join.this.alias:
-                tables[_alias_name(join.this)] = join.this
+            for table in join.this.find_all(exp.Table):
+                if table.alias:
+                    tables[_alias_name(table)] = table
         ordered: dict[str, list[exp.Ordered]] = {}
         held = flat.args.get("order")
         for term in held.expressions if held is not None else []:
@@ -2356,10 +2477,20 @@ def _plain_read(
             assert owner is not None
             ordered.setdefault(owner, []).append(term)
         flat.set("order", None)
-        if base is not None:
-            flat.set("limit", None)
-            flat.set("offset", None)
+        # The statement's own page is the root field's, whatever rows it counts: the compiler
+        # pages a plain read's joined rows so (sql_gen: LIMIT over a flat join).
+        stated = _page(flat)
+        flat.set("limit", None)
+        flat.set("offset", None)
+        marked = _marked_relationships(flat)
         read = read_tree(flat, ctx, path_map)
+        if marked:
+            related = _RelatedConditions(marked, tables, ctx)
+            read = replace(
+                read,
+                where=related.swap(read.where),
+                joins=tuple(related.swapped(j) for j in read.joins),
+            )
         root_terms = ordered.pop(root_alias, [])
         joins = _listed(read.joins, read.meta, ctx, path_map, laterals, ordered, tables)
         joins = _gql_columns(_unprefixed(joins, ""), ctx)
@@ -2376,7 +2507,7 @@ def _plain_read(
             elif key not in placed:
                 placed.append(key)
         read = replace(read, joins=_placed_plain(names, joins, ""), placed=tuple(placed))
-        pages: list[tuple[int | None, int | None]] = [(read.limit, read.offset)]
+        pages: list[tuple[int | None, int | None]] = [stated]
         orders: list[tuple[OrderKey, ...]]
         if base is not None:
             limit, offset = _page(base)
@@ -2396,7 +2527,7 @@ def _plain_read(
             candidate = replace(read, order=order, limit=limit, offset=offset)
             try:
                 graphql = graphql_query(candidate, schema, ctx)
-            except NoEquivalent:
+            except (_NotShaped, NoEquivalent):
                 continue
             if _compiles_to(tree, graphql, schema, ctx, flat=True):
                 return candidate, graphql
@@ -2673,6 +2804,9 @@ def _row_selection(
         named = join.field if name == join.field else f"{name}: {join.field}"
         out.append((name, f"{named}{_args(args)} {{ {' '.join(selection or ['__typename'])} }}"))
     if read.placed:
+        # Only a reader of Provisa's own statements places the fields (_ShapedReader,
+        # _plain_read), and it reads them all.
+        _shaped(sorted(read.placed) == sorted(key for key, _ in out))
         out.sort(key=lambda item: read.placed.index(item[0]))
     return [text for _, text in out]
 
@@ -2698,7 +2832,7 @@ def _list_args(
         args.append(("distinct_on", _value(names, distinct_type, join.sql)))
     if join.limit is not None:
         args.append(("limit", str(join.limit)))
-    if join.offset:
+    if join.offset is not None:
         args.append(("offset", str(join.offset)))
     return args
 
@@ -3208,6 +3342,9 @@ class Equivalent:
     query: Any = None  # object-ok: text, or a gRPC/MCP call's JSON
     clause: str | None = None
     reason: str | None = None
+    #: Of the GraphQL equivalent: the form of Provisa's own statement it was read from ("shaped"
+    #: or "plain", :func:`_shaped_read`, :func:`_plain_read`); None for a statement read as written.
+    form: str | None = None
 
     @staticmethod
     def refused(exc: NoEquivalent) -> "Equivalent":
@@ -3220,6 +3357,12 @@ def _read_as_written(
     ctx: CompilationContext,
     path_map: Mapping[str, Mapping[str, Any]],
 ) -> tuple[SqlRead, str]:
+    for cast in tree.find_all(exp.Cast):
+        typed = isinstance(cast.this, exp.Literal) and cast.this.is_string
+        if typed and cast.find_ancestor(exp.Where, exp.Having, exp.Join) is not None:
+            # A typed value converts only where the statement is Provisa's own (its compile
+            # checks it): written by hand, the type can say other rows than GraphQL's text.
+            raise NoEquivalent(_text(cast), "only a literal value is compared on a root field")
     read = read_tree(tree, ctx, path_map)
     return read, graphql_query(read, schema, ctx)
 
@@ -3240,15 +3383,17 @@ def graphql_equivalents(
     runs a read with its ``run_sql`` tool, so its equivalent is the statement as written (``sql``)
     under that tool, offered where the GraphQL one is. ``tree`` is the statement read: ``sql``
     parsed, a metric's read expanded and its tables qualified (:func:`qualify_tables`)."""
+    form: str | None = None
     try:
-        read, graphql = (
-            _shaped_read(tree, schema, ctx, path_map)
-            or _plain_read(tree, schema, ctx, path_map)
-            or _read_as_written(tree, schema, ctx, path_map)
-        )
+        own = _shaped_read(tree, schema, ctx, path_map)
+        form = "shaped" if own is not None else None
+        if own is None:
+            own = _plain_read(tree, schema, ctx, path_map)
+            form = "plain" if own is not None else None
+        read, graphql = own or _read_as_written(tree, schema, ctx, path_map)
     except NoEquivalent as exc:
         return {s: Equivalent.refused(exc) for s in GRAPHQL_SURFACES}
-    out: dict[str, Equivalent] = {"graphql": Equivalent(graphql)}
+    out: dict[str, Equivalent] = {"graphql": Equivalent(graphql, form=form)}
     for surface, build in (("rest", rest_request), ("jsonapi", jsonapi_request)):
         try:
             out[surface] = Equivalent(build(read, schema, ctx))

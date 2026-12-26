@@ -37,7 +37,6 @@ from provisa.compiler.sql_to_api import (
     Equivalent,
     NoEquivalent,
     graphql_equivalents,
-    is_graphql_shape,
     parse_statement,
     qualify_tables,
 )
@@ -75,18 +74,21 @@ def _expanded(tree: exp.Expr, state: Any) -> exp.Expr:  # object-ok: AppState
 
 def _lowered(
     graphql: str,
+    form: str,
     schema: Any,  # object-ok: GraphQLSchema
     label_map: Any,  # object-ok: CypherLabelMap
     ctx: Any,  # object-ok: CompilationContext
 ) -> Equivalent:
-    """``graphql`` lowered to Cypher in its answer's shape, or the reason it has no form."""
+    """``graphql`` lowered to Cypher in the shape of the ``form`` it was read from (shaped: as
+    GraphQL answers it; plain: its fields), or the reason it has no form."""
     from provisa.compiler.parser import parse_query
     from provisa.cypher.printer import CypherPrintRefused, print_cypher
-    from provisa.graphql_front.lower import GRAPHQL, GraphQLLoweringRefused, lower_root
+    from provisa.graphql_front.lower import FIELDS, GRAPHQL, GraphQLLoweringRefused, lower_root
 
     document = parse_query(schema, graphql, None, ctx=ctx)
     try:
-        root = lower_root(document, 0, ctx, label_map, None, GRAPHQL)
+        projection = GRAPHQL if form == "shaped" else FIELDS
+        root = lower_root(document, 0, ctx, label_map, None, projection)
         return Equivalent(print_cypher(root.statement))
     except (GraphQLLoweringRefused, CypherPrintRefused) as exc:
         return Equivalent(None, "the statement", f"has no Cypher form: {exc}")
@@ -109,14 +111,17 @@ def _cypher(
     try:
         cypher = semantic_sql_to_cypher(tree.sql(dialect="postgres"), label_map, ctx, rows=True)
     except UnresolvedRelationship as exc:
-        # REQ-464: a join no one relationship type resolves has no Cypher form.
-        return Equivalent(None, "JOIN", str(exc))
+        if graphql.form is None:
+            # REQ-464: a join no one relationship type resolves has no Cypher form.
+            return Equivalent(None, "JOIN", str(exc))
+        cypher = None
     if cypher is not None:
         return Equivalent(cypher)
-    if graphql.query is not None and is_graphql_shape(tree):
-        # REQ-2377 (amended 2026-12-26): Provisa's own GraphQL-shape SQL has the Cypher of the
-        # GraphQL query it was written from, answered in that query's shape.
-        return _lowered(graphql.query, schema, label_map, ctx)
+    if graphql.form is not None:
+        # REQ-2377 (amended 2026-12-26): Provisa's own statement has the Cypher of the GraphQL
+        # query it was written from, answered in the statement's shape: nested, or each field
+        # under its own name.
+        return _lowered(graphql.query, graphql.form, schema, label_map, ctx)
     if graphql.clause is not None:
         return Equivalent(None, graphql.clause, graphql.reason)
     having = tree.args.get("having")
