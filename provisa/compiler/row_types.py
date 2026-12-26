@@ -11,8 +11,7 @@
 """The row types of registered tables, which no statement a role writes may name (REQ-039).
 
 PostgreSQL gives every table a type of its name, whose fields are the table's columns as the source
-holds them: ``to_jsonb(NULL::public.people)`` gives the name of each, a column the role is not
-served and one never registered among them. A type is sent to the source as it was written, so it is
+holds them, not those a role is served. A type is sent to the source as it was written, so it is
 read here by the names the source knows a table by -- its schema and stored name -- and not by those
 the model serves it under."""
 

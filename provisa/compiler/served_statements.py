@@ -56,22 +56,28 @@ def _is_statement(node: exp.Pivot) -> bool:
     return node.arg_key != "pivots"
 
 
+def _is_word_table(named: Any) -> bool:
+    """Whether ``named`` is the word TABLE, which PostgreSQL reserves: a name is written quoted."""
+    return isinstance(named, exp.Identifier) and not named.quoted and named.name.upper() == "TABLE"
+
+
 def _is_table_command(node: exp.Expr) -> bool:
-    """Whether ``node`` is PostgreSQL's ``TABLE t``, every column of ``t``, where a query stands:
-    in parentheses the parser reads it as a relation named TABLE under the alias ``t`` (TABLE is
-    reserved, so a table of that name is written quoted), and after INSERT as the table whose rows
-    are inserted."""
+    """Whether ``node`` is PostgreSQL's ``TABLE t``, every column of ``t``, where a query stands.
+    In parentheses the parser reads it as a relation, or a column, named TABLE under the alias
+    ``t``; after INSERT, as the table whose rows are inserted or, in parentheses, as the target's
+    column list, which leaves the INSERT no rows. A MERGE's own INSERT is no statement."""
     if isinstance(node, exp.Insert):
-        return isinstance(node.args.get("source"), exp.Table)
-    if not (isinstance(node, exp.Table) and isinstance(node.parent, exp.Subquery)):
-        return False
-    named = node.this
-    return (
-        isinstance(named, exp.Identifier)
-        and not named.quoted
-        and not node.db
-        and named.name.upper() == "TABLE"
-    )
+        if isinstance(node.parent, exp.When):
+            return False
+        return isinstance(node.args.get("source"), exp.Table) or not (
+            node.expression or node.args.get("default")
+        )
+    if isinstance(node, exp.Table):
+        return isinstance(node.parent, exp.Subquery) and not node.db and _is_word_table(node.this)
+    if isinstance(node, exp.Paren) and isinstance(node.this, exp.Alias):
+        column = node.this.this
+        return isinstance(column, exp.Column) and _is_word_table(column.this)
+    return False
 
 
 class StatementNotServed(NotAvailableHere):

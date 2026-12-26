@@ -26,6 +26,7 @@ import psycopg
 import pytest
 import sqlglot
 
+from provisa.compiler.rls import RLSContext
 from provisa.compiler.served_statements import StatementNotServed, refuse_unserved
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_types import RegisteredTable
@@ -209,6 +210,8 @@ def test_a_function_that_acts_on_its_server_is_refused_however_it_is_quoted():
         "SELECT * FROM (TABLE people)",
         "SELECT 1 FROM a JOIN (table people) t ON true",
         "INSERT INTO people TABLE other",
+        "INSERT INTO people (TABLE other)",
+        "SELECT (TABLE other)",
         "SELECT * FROM (DESCRIBE people) t",
         "SELECT * FROM (PIVOT people ON id USING max(id)) t",
     ],
@@ -226,6 +229,8 @@ def test_a_command_in_a_querys_place_is_refused_plainly(sql):
         "INSERT INTO people VALUES (1)",
         "INSERT INTO people (id) SELECT id FROM other",
         "INSERT INTO people DEFAULT VALUES",
+        "MERGE INTO people p USING other o ON p.id = o.id "
+        "WHEN NOT MATCHED THEN INSERT (id) VALUES (o.id)",
     ],
 )
 def test_what_is_no_command_is_served(sql):
@@ -294,7 +299,11 @@ async def test_over_pgwire(source):  # noqa: F811
         server.shutdown()
 
 
-async def test_an_insert_of_a_whole_table_is_refused_plainly(sql_client, source):  # noqa: F811
+@pytest.mark.parametrize("ruled", [True, False], ids=["row_rule", "hidden_column_alone"])
+async def test_an_insert_of_a_whole_table_is_refused_plainly(sql_client, source, ruled):  # noqa: F811
+    _, state = source
+    if not ruled:
+        state.rls_contexts[_RULED] = RLSContext.empty()
     sql = "INSERT INTO public.people TABLE public.people"
     got = await sql_client.post(
         "/data/sql", json={"sql": sql, "role": _RULED}, headers={"x-provisa-role": _RULED}

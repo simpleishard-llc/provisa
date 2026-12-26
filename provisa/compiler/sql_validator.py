@@ -14,7 +14,7 @@ Rules:
   V006 – Every relation must be a registered table (or a CTE, or a pure row generator), for every
           role including domain_access ["*"]: a table function or unregistered name reaches the
           engine's internals or its host filesystem, not governed data. Nor does a statement the
-          role wrote name a registered table's row type, which tells its columns (row_types).
+          role wrote name a registered table's row type (row_types).
   V007 – No call of a function that reads or acts on its server outside the governed tables, or
           of one of the product's own (transpiler.server_functions).
   V008 – No name of Provisa's own (``_provisa_...``) for a table, a column, a CTE or an output.
@@ -945,14 +945,12 @@ def _check_row_types(  # REQ-039
 ) -> list[ValidationViolation]:
     """V006 for each registered table's row type a role's own statement names
     (:func:`~provisa.compiler.row_types.row_types_named`). A statement a surface built casts to
-    its columns' own types, and a view's body is its administrator's: neither is the role's."""
+    its columns' own types, and a view's body is its administrator's: neither is the role's. The
+    refusal does not say what the type is of: the table may be one the role is not to know of."""
     if not gov_ctx.role_wrote:
         return []
     return [
-        ValidationViolation(
-            "V006",
-            f"{node.sql(dialect='postgres')} is not served: a table's row type names its columns",
-        )
+        ValidationViolation("V006", f"Type {node.sql(dialect='postgres')} is not served")
         for node in row_types_named(tree, ctx)
         if not _in_view_body(node)
     ]
