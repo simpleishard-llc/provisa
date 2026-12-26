@@ -12,13 +12,17 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from "react"
 import { Network, Sigma, X } from "lucide-react";
 import { ActionIcon, Checkbox, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { autoAliasConflicts, buildSemanticMetricSql } from "./sqlHelpers";
+import { buildSemanticMetricSql } from "./sqlHelpers";
 import { CanvasTableCard } from "../../components/canvas/CanvasTableCard";
 import { CARD_W, CARD_HEADER_H, COL_ROW_H, columnsTop } from "../../components/canvas/geometry";
-import { approvedEdges, buildJoinSql, type ApprovedJoin } from "../../components/canvas/joinGraph";
-import { fetchApprovedJoins } from "../../api/admin";
-import type { CanvasTable, CanvasJoin, CanvasMetric, JoinCanvasProps } from "./types";
-import type { Metric, ListedTable } from "../../types/admin";
+import {
+  editSqlCanvas,
+  fetchSqlCanvas,
+  type SqlCanvasEdit,
+  type SqlCanvasModel,
+} from "../../api/admin";
+import type { CanvasMetric, JoinCanvasProps } from "./types";
+import type { Metric } from "../../types/admin";
 import { dimensionLabel } from "../metrics/metricQueries";
 
 // REQ-1322: metric card on the canvas. Distinct accent styling; checkboxes pick
@@ -140,248 +144,254 @@ function MetricCanvasCard({
   );
 }
 
-export function JoinCanvas({ tables, metrics, onGenerateSql }: JoinCanvasProps) {
-  const [canvasTables, setCanvasTables] = useState<CanvasTable[]>([]);
-  const [canvasJoins, setCanvasJoins] = useState<CanvasJoin[]>([]);
-  const [canvasMetrics, setCanvasMetrics] = useState<CanvasMetric[]>([]);
-  const [selectedDims, setSelectedDims] = useState<Map<string, Set<string>>>(new Map());
-  const [selectedColumns, setSelectedColumns] = useState<Map<string, Set<string>>>(new Map());
-  // The tables no join reaches, named when → SQL was asked for (buildJoinSql).
-  const [unjoined, setUnjoined] = useState<string[]>([]);
+// REQ-2429: the Canvas always shows the SQL. The statement is the one source: the server reads it
+// into what the Canvas draws (POST /data/sql/canvas), and each Canvas edit is an edit of the
+// statement the server writes back (POST /data/sql/canvas/edit), its other clauses as written.
+// The Canvas keeps only where each card sits, by alias. The UI never parses SQL.
+const READ_DELAY_MS = 250;
+const GAP = 60;
+
+/** Where a card the reader has not placed sits: a row across the canvas, wrapping. */
+function autoPlace(index: number): { x: number; y: number } {
+  const perRow = 4;
+  return {
+    x: 24 + (index % perRow) * (CARD_W + GAP),
+    y: 24 + Math.floor(index / perRow) * 260,
+  };
+}
+
+export function JoinCanvas({ tables, metrics, sql, onSqlChange, active }: JoinCanvasProps) {
   const { t } = useTranslation();
-  // The joins the acting role's statements may write (GET /data/sql/approved-joins).
-  const [approvedJoins, setApprovedJoins] = useState<ApprovedJoin[]>([]);
-  const [joinsError, setJoinsError] = useState<string | null>(null);
+  // What the server last drew of a statement that parses; kept while the SQL has an error.
+  const [model, setModel] = useState<SqlCanvasModel | null>(null);
+  const [parseError, setParseError] = useState<SqlCanvasModel["error"]>(null);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [positions, setPositions] = useState<Map<string, { x: number; y: number }>>(new Map());
+  // The statement the latest read or edit was for: an answer for any other is stale.
+  const latest = useRef(sql);
   useEffect(() => {
-    let live = true;
-    fetchApprovedJoins().then(
-      (joins) => {
-        if (live) setApprovedJoins(joins);
-      },
-      (err: unknown) => {
-        if (live) setJoinsError(err instanceof Error ? err.message : String(err));
-      },
-    );
-    return () => {
-      live = false;
-    };
+    latest.current = sql;
+  }, [sql]);
+  const pendingPlace = useRef<{ x: number; y: number } | null>(null);
+
+  const drawnAliases = useRef<Set<string>>(new Set());
+  const accept = useCallback((drawn: SqlCanvasModel) => {
+    if (drawn.error !== null) {
+      setParseError(drawn.error);
+      return;
+    }
+    setParseError(null);
+    const place = pendingPlace.current;
+    if (place !== null) {
+      // A dropped table sits where it was dropped: the alias the server gave it is the new one.
+      const added = drawn.tables.find((tb) => !drawnAliases.current.has(tb.alias));
+      if (added) setPositions((p) => new Map(p).set(added.alias, place));
+      pendingPlace.current = null;
+    }
+    drawnAliases.current = new Set(drawn.tables.map((tb) => tb.alias));
+    setModel(drawn);
   }, []);
-  const tableNames = useMemo(() => new Map(tables.map((tbl) => [tbl.id, tbl.tableName])), [tables]);
+
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    const handle = window.setTimeout(() => {
+      fetchSqlCanvas(sql, controller.signal).then(
+        (drawn) => {
+          if (latest.current !== sql) return;
+          setReadError(null);
+          accept(drawn);
+        },
+        (err: unknown) => {
+          if (controller.signal.aborted || latest.current !== sql) return;
+          setReadError(err instanceof Error ? err.message : String(err));
+        },
+      );
+    }, READ_DELAY_MS);
+    return () => {
+      window.clearTimeout(handle);
+      controller.abort();
+    };
+  }, [sql, active, accept]);
+
+  const tableById = useMemo(() => new Map(tables.map((tb) => [tb.id, tb])), [tables]);
+  const metricMap = useMemo(() => new Map(metrics.map((mt) => [mt.name, mt])), [metrics]);
+  const drawnTables = useMemo(
+    () =>
+      (model?.tables ?? []).flatMap((tb, i) => {
+        const tbl = tableById.get(tb.tableId);
+        if (!tbl) return [];
+        const at = positions.get(tb.alias) ?? autoPlace(i);
+        return [{ alias: tb.alias, tbl, x: at.x, y: at.y }];
+      }),
+    [model, tableById, positions],
+  );
+  const byAlias = useMemo(() => new Map(drawnTables.map((d) => [d.alias, d])), [drawnTables]);
+  const blocked = parseError !== null || (model !== null && !model.editable);
+
+  const edit = useCallback(
+    async (change: SqlCanvasEdit) => {
+      if (parseError !== null) return;
+      const from = latest.current;
+      try {
+        const done = await editSqlCanvas(from, change);
+        if (latest.current !== from) return;
+        setEditError(null);
+        onSqlChange(done.sql);
+        latest.current = done.sql;
+        accept(done.canvas);
+      } catch (err: unknown) {
+        setEditError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [parseError, onSqlChange, accept],
+  );
+
   const [connectingMouse, setConnectingMouse] = useState<{ x: number; y: number } | null>(null);
-  const connectingRef = useRef<{ tableName: string; colName: string; colIdx: number } | null>(null);
+  const connectingRef = useRef<{ alias: string; colName: string; colIdx: number } | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
-
-  const tableMap = useMemo(() => {
-    const m: Record<string, ListedTable> = {};
-    for (const t of tables) m[t.tableName] = t;
-    return m;
-  }, [tables]);
-
-  const metricMap = useMemo(() => {
-    const m: Record<string, Metric> = {};
-    for (const mt of metrics) m[mt.name] = mt;
-    return m;
-  }, [metrics]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    // REQ-1322: metric drops render a metric card, never a table card.
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const at = {
+      x: Math.max(0, e.clientX - rect.left - CARD_W / 2),
+      y: Math.max(0, e.clientY - rect.top - CARD_HEADER_H / 2),
+    };
+    // REQ-1322: a metric starts its own semantic query; the server compiler expands it.
     const metricName = e.dataTransfer.getData("metricName");
     if (metricName) {
-      if (!metricMap[metricName]) return;
-      if (canvasMetrics.some((cm) => cm.name === metricName)) return;
-      const mRect = canvasRef.current?.getBoundingClientRect();
-      if (!mRect) return;
-      setCanvasMetrics((prev) => [
-        ...prev,
-        {
-          name: metricName,
-          x: Math.max(0, e.clientX - mRect.left - CARD_W / 2),
-          y: Math.max(0, e.clientY - mRect.top - CARD_HEADER_H / 2),
-        },
-      ]);
+      if (!metricMap.has(metricName)) return;
+      if (sql.trim() !== "") {
+        // A metric's semantic query is a statement of its own: it never replaces one written.
+        setEditError(t("sqlJoinCanvas.metricNeedsEmpty"));
+        return;
+      }
+      setEditError(null);
+      onSqlChange(buildSemanticMetricSql(metricName, []));
       return;
     }
     const tableName = e.dataTransfer.getData("tableName");
-    if (!tableName) return;
-    if (canvasTables.some((ct) => ct.tableName === tableName)) return;
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const x = e.clientX - rect.left - CARD_W / 2;
-    const y = e.clientY - rect.top - CARD_HEADER_H / 2;
-    setCanvasTables((prev) => {
-      const next = [...prev, { tableName, x: Math.max(0, x), y: Math.max(0, y) }];
-      // Draw the joins the server approves between the new table and the tables already on the
-      // canvas: exactly the joins a statement may write (components/canvas/joinGraph.approvedEdges).
-      const existingNames = new Set(prev.map((ct) => ct.tableName));
-      const newJoins: CanvasJoin[] = approvedEdges(
-        approvedJoins,
-        tableNames,
-        new Set([...existingNames, tableName]),
-      ).filter((e) => e.fromTable === tableName || e.toTable === tableName);
-      if (newJoins.length > 0) {
-        setCanvasJoins((prevJ) => {
-          // One join per canonical id: a relationship registered in both directions yields the same
-          // id twice, and two joins under one React key leave a stale line when one is removed.
-          const seen = new Set(prevJ.map((j) => j.id));
-          const added = newJoins.filter((j) => !seen.has(j.id) && Boolean(seen.add(j.id)));
-          return [...prevJ, ...added];
-        });
-      }
-      return next;
-    });
+    if (!tableName || blocked) return;
+    const tbl = tables.find((tb) => tb.tableName === tableName);
+    if (!tbl) return;
+    pendingPlace.current = at;
+    void edit({ op: "addTable", tableId: tbl.id });
   };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-  };
-
-  const handleMoveCard = useCallback((tableName: string, x: number, y: number) => {
-    setCanvasTables((prev) =>
-      prev.map((ct) => (ct.tableName === tableName ? { ...ct, x, y } : ct)),
-    );
-  }, []);
-
-  const handleRemoveCard = useCallback((tableName: string) => {
-    setCanvasTables((prev) => prev.filter((ct) => ct.tableName !== tableName));
-    setCanvasJoins((prev) =>
-      prev.filter((j) => j.fromTable !== tableName && j.toTable !== tableName),
-    );
-    setSelectedColumns((prev) => {
-      const next = new Map(prev);
-      next.delete(tableName);
-      return next;
-    });
-  }, []);
 
   const handleStartConnect = useCallback(
-    (tableName: string, colName: string) => {
-      const ct = canvasTables.find((c) => c.tableName === tableName);
-      if (!ct) return;
-      const tbl = tableMap[tableName];
-      if (!tbl) return;
-      const colIdx = tbl.columns.findIndex((c) => c.columnName === colName);
+    (alias: string, colName: string) => {
+      const d = byAlias.get(alias);
+      if (!d) return;
+      const colIdx = d.tbl.columns.findIndex((c) => c.columnName === colName);
       if (colIdx === -1) return;
-      connectingRef.current = { tableName, colName, colIdx };
-
+      connectingRef.current = { alias, colName, colIdx };
       const onMouseMove = (ev: MouseEvent) => {
         const rect = canvasRef.current?.getBoundingClientRect();
         if (!rect) return;
         setConnectingMouse({ x: ev.clientX - rect.left, y: ev.clientY - rect.top });
       };
-
       const onMouseUp = (ev: MouseEvent) => {
         document.removeEventListener("mousemove", onMouseMove);
         document.removeEventListener("mouseup", onMouseUp);
-
         const target = (ev.target as HTMLElement).closest("[data-col]") as HTMLElement | null;
-        if (target && connectingRef.current) {
-          const toTable = target.dataset.table;
+        const from = connectingRef.current;
+        if (target && from) {
+          const toAlias = target.dataset.table;
           const toCol = target.dataset.col;
-          const from = connectingRef.current;
-          if (toTable && toCol && (toTable !== from.tableName || toCol !== from.colName)) {
-            const id = `${from.tableName}-${from.colName}-to-${toTable}-${toCol}`;
-            setCanvasJoins((prev) => {
-              if (prev.some((j) => j.id === id)) return prev;
-              return [
-                ...prev,
-                {
-                  id,
-                  fromTable: from.tableName,
-                  fromCol: from.colName,
-                  toTable,
-                  toCol,
-                  cardinality: "many-to-one",
-                },
-              ];
+          if (toAlias && toCol && toAlias !== from.alias) {
+            void edit({
+              op: "addJoin",
+              fromAlias: from.alias,
+              fromColumn: from.colName,
+              toAlias,
+              toColumn: toCol,
             });
           }
         }
         connectingRef.current = null;
         setConnectingMouse(null);
       };
-
       document.addEventListener("mousemove", onMouseMove);
       document.addEventListener("mouseup", onMouseUp);
     },
-    [canvasTables, tableMap],
+    [byAlias, edit],
   );
 
-  const handleGenerateSql = () => {
-    // REQ-1322/1321: metric cards win — emit the semantic query only; the server
-    // compiler expands it. Never generate joins/aggregation client-side for metrics.
-    if (canvasMetrics.length > 0) {
-      const cm = canvasMetrics[0];
-      const dims = [...(selectedDims.get(cm.name) ?? [])];
-      onGenerateSql(buildSemanticMetricSql(cm.name, dims));
-      return;
-    }
-    if (canvasTables.length === 0) return;
-    // The first table, then every table the joins reach from it, each joined on the join that
-    // reached it (components/canvas/joinGraph.buildJoinSql); a table none reaches is named.
-    const built = buildJoinSql(
-      canvasTables.map((ct) => tableMap[ct.tableName]),
-      canvasJoins,
-      new Map(
-        canvasTables.map((ct) => [
-          ct.tableName,
-          new Set(
-            tableMap[ct.tableName].columns.filter((c) => c.isPrimaryKey).map((c) => c.columnName),
-          ),
-        ]),
-      ),
-      selectedColumns,
-    );
-    if ("unjoined" in built) {
-      setUnjoined(built.unjoined);
-      return;
-    }
-    setUnjoined([]);
-    onGenerateSql(autoAliasConflicts(built.sql));
+  const toggleColumns = async (alias: string, cols: string[]) => {
+    for (const column of cols) await edit({ op: "toggleColumn", alias, column });
   };
 
-  const handleClear = () => {
-    setCanvasTables([]);
-    setCanvasJoins([]);
-    setCanvasMetrics([]);
-    setSelectedDims(new Map());
-    setConnectingMouse(null);
-    connectingRef.current = null;
-  };
-
-  const fromPort = (ct: CanvasTable, colIdx: number) => ({
-    x: ct.x + CARD_W,
-    y: ct.y + columnsTop(true) + colIdx * COL_ROW_H + COL_ROW_H / 2,
+  const fromPort = (d: { x: number; y: number }, colIdx: number) => ({
+    x: d.x + CARD_W,
+    y: d.y + columnsTop(true) + colIdx * COL_ROW_H + COL_ROW_H / 2,
   });
-  const toPort = (ct: CanvasTable, colIdx: number) => ({
-    x: ct.x,
-    y: ct.y + columnsTop(true) + colIdx * COL_ROW_H + COL_ROW_H / 2,
+  const toPort = (d: { x: number; y: number }, colIdx: number) => ({
+    x: d.x,
+    y: d.y + columnsTop(true) + colIdx * COL_ROW_H + COL_ROW_H / 2,
   });
-
   const bezierPath = (from: { x: number; y: number }, to: { x: number; y: number }) => {
     const dx = Math.max(40, Math.abs(to.x - from.x) * 0.5);
     return `M ${from.x},${from.y} C ${from.x + dx},${from.y} ${to.x - dx},${to.y} ${to.x},${to.y}`;
   };
-
   const bezierMid = (from: { x: number; y: number }, to: { x: number; y: number }) => {
     const dx = Math.max(40, Math.abs(to.x - from.x) * 0.5);
-    const cp1x = from.x + dx,
-      cp1y = from.y;
-    const cp2x = to.x - dx,
-      cp2y = to.y;
-    const t = 0.5;
-    const x =
-      Math.pow(1 - t, 3) * from.x +
-      3 * Math.pow(1 - t, 2) * t * cp1x +
-      3 * (1 - t) * Math.pow(t, 2) * cp2x +
-      Math.pow(t, 3) * to.x;
-    const y =
-      Math.pow(1 - t, 3) * from.y +
-      3 * Math.pow(1 - t, 2) * t * cp1y +
-      3 * (1 - t) * Math.pow(t, 2) * cp2y +
-      Math.pow(t, 3) * to.y;
-    return { x, y };
+    const c1 = { x: from.x + dx, y: from.y };
+    const c2 = { x: to.x - dx, y: to.y };
+    const p = 0.5;
+    const q = 1 - p;
+    return {
+      x: q ** 3 * from.x + 3 * q ** 2 * p * c1.x + 3 * q * p ** 2 * c2.x + p ** 3 * to.x,
+      y: q ** 3 * from.y + 3 * q ** 2 * p * c1.y + 3 * q * p ** 2 * c2.y + p ** 3 * to.y,
+    };
   };
+
+  // Each join line between two drawn cards: its id, ends and whether a relationship approves it.
+  const lines = (model?.joins ?? []).flatMap((j) => {
+    const a = byAlias.get(j.fromAlias);
+    const b = byAlias.get(j.toAlias);
+    if (!a || !b) return [];
+    const ai = a.tbl.columns.findIndex(
+      (c) => c.columnName.toLowerCase() === j.fromColumn.toLowerCase(),
+    );
+    const bi = b.tbl.columns.findIndex(
+      (c) => c.columnName.toLowerCase() === j.toColumn.toLowerCase(),
+    );
+    if (ai === -1 || bi === -1) return [];
+    const id = `${j.fromAlias}__${j.fromColumn}__${j.toAlias}__${j.toColumn}`;
+    return [{ id, join: j, fp: fromPort(a, ai), tp: toPort(b, bi) }];
+  });
+
+  const metric = model?.metric ?? null;
+  const metricDef = metric === null ? undefined : metricMap.get(metric.name);
+  const notes: { testId: string; text: string }[] = [];
+  if (parseError !== null) {
+    notes.push({
+      testId: "join-canvas-sql-error",
+      text:
+        parseError.line === null
+          ? t("sqlJoinCanvas.sqlErrorNoPosition", { message: parseError.message })
+          : t("sqlJoinCanvas.sqlError", {
+              line: parseError.line,
+              col: parseError.col,
+              message: parseError.message,
+            }),
+    });
+  }
+  if (readError !== null)
+    notes.push({
+      testId: "join-canvas-read-error",
+      text: t("sqlJoinCanvas.readFailed", { reason: readError }),
+    });
+  if (editError !== null)
+    notes.push({
+      testId: "join-canvas-edit-error",
+      text: t("sqlJoinCanvas.editRefused", { reason: editError }),
+    });
+  if (model !== null && !model.editable && model.metric === null)
+    notes.push({ testId: "join-canvas-read-only", text: t("sqlJoinCanvas.readOnly") });
 
   return (
     <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
@@ -389,67 +399,40 @@ export function JoinCanvas({ tables, metrics, onGenerateSql }: JoinCanvasProps) 
         style={{
           display: "flex",
           alignItems: "center",
+          flexWrap: "wrap",
           gap: "0.5rem",
           padding: "0.4rem 0.75rem",
           borderBottom: "1px solid var(--border)",
           flexShrink: 0,
           background: "var(--surface)",
+          minHeight: 32,
         }}
       >
-        <button
-          className="btn-primary"
-          style={{ fontSize: "0.78rem", padding: "0.25rem 0.6rem" }}
-          onClick={handleGenerateSql}
-          disabled={canvasTables.length === 0 && canvasMetrics.length === 0}
-        >
-          → SQL
-        </button>
-        <button
-          className="btn-secondary"
-          style={{ fontSize: "0.78rem", padding: "0.25rem 0.6rem" }}
-          onClick={handleClear}
-          disabled={canvasTables.length === 0 && canvasMetrics.length === 0}
-        >
-          Clear
-        </button>
-        <span
-          style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginInlineStart: "0.5rem" }}
-        >
-          {canvasTables.length > 0
-            ? `${canvasTables.length} table${canvasTables.length !== 1 ? "s" : ""}, ${canvasJoins.length} join${canvasJoins.length !== 1 ? "s" : ""}`
+        <Text span fz="0.72rem" c="var(--text-muted)" data-testid="join-canvas-count">
+          {drawnTables.length > 0
+            ? t("sqlJoinCanvas.count", { tables: drawnTables.length, joins: lines.length })
             : ""}
-        </span>
-        {joinsError && (
-          <span
+        </Text>
+        {notes.map((n) => (
+          <Text
+            key={n.testId}
+            span
             role="alert"
-            data-testid="join-canvas-joins-error"
-            style={{ fontSize: "0.72rem", color: "var(--danger, #c0392b)" }}
+            data-testid={n.testId}
+            fz="0.72rem"
+            c="var(--danger, #c0392b)"
           >
-            {t("sqlCanvasTableCard.joinsUnavailable", { reason: joinsError })}
-          </span>
-        )}
-        {unjoined.length > 0 && (
-          <span
-            role="alert"
-            data-testid="join-canvas-unjoined"
-            style={{ fontSize: "0.72rem", color: "var(--danger, #c0392b)" }}
-          >
-            {t("sqlCanvasTableCard.unjoined", { tables: unjoined.join(", ") })}
-          </span>
-        )}
+            {n.text}
+          </Text>
+        ))}
       </div>
 
       <div
         ref={canvasRef}
         onDrop={handleDrop}
-        onDragOver={handleDragOver}
+        onDragOver={(e) => e.preventDefault()}
         data-testid="join-canvas"
-        style={{
-          flex: 1,
-          position: "relative",
-          overflow: "hidden",
-          background: "var(--bg)",
-        }}
+        style={{ flex: 1, position: "relative", overflow: "hidden", background: "var(--bg)" }}
       >
         <div
           style={{
@@ -461,7 +444,7 @@ export function JoinCanvas({ tables, metrics, onGenerateSql }: JoinCanvasProps) 
           }}
         />
 
-        {canvasTables.length === 0 && canvasMetrics.length === 0 && (
+        {drawnTables.length === 0 && metric === null && (
           <div
             style={{
               position: "absolute",
@@ -476,9 +459,7 @@ export function JoinCanvas({ tables, metrics, onGenerateSql }: JoinCanvasProps) 
             }}
           >
             <Network size={40} style={{ opacity: 0.3 }} />
-            <span style={{ fontSize: "0.85rem", opacity: 0.6 }}>
-              Drag tables from the sidebar onto this canvas
-            </span>
+            <span style={{ fontSize: "0.85rem", opacity: 0.6 }}>{t("sqlJoinCanvas.dropHint")}</span>
           </div>
         )}
 
@@ -493,31 +474,19 @@ export function JoinCanvas({ tables, metrics, onGenerateSql }: JoinCanvasProps) 
             zIndex: 5,
           }}
         >
-          {canvasJoins.map((join) => {
-            const fromCt = canvasTables.find((c) => c.tableName === join.fromTable);
-            const toCt = canvasTables.find((c) => c.tableName === join.toTable);
-            if (!fromCt || !toCt) return null;
-            const fromTbl = tableMap[join.fromTable];
-            const toTbl = tableMap[join.toTable];
-            if (!fromTbl || !toTbl) return null;
-            const fromColIdx = fromTbl.columns.findIndex((c) => c.columnName === join.fromCol);
-            const toColIdx = toTbl.columns.findIndex((c) => c.columnName === join.toCol);
-            if (fromColIdx === -1 || toColIdx === -1) return null;
-            const fp = fromPort(fromCt, fromColIdx);
-            const tp = toPort(toCt, toColIdx);
-            return (
-              <path
-                key={join.id}
-                data-testid={`canvas-join-line-${join.id}`}
-                d={bezierPath(fp, tp)}
-                fill="none"
-                stroke="var(--primary)"
-                strokeWidth={2}
-                opacity={0.7}
-              />
-            );
-          })}
-
+          {lines.map(({ id, join, fp, tp }) => (
+            <path
+              key={id}
+              data-testid={`canvas-join-line-${id}`}
+              data-approved={join.approved ? "true" : "false"}
+              d={bezierPath(fp, tp)}
+              fill="none"
+              stroke={join.approved ? "var(--primary)" : "var(--warning, #d08000)"}
+              strokeWidth={2}
+              strokeDasharray={join.approved ? undefined : "6,4"}
+              opacity={0.8}
+            />
+          ))}
           {/* eslint-disable react-hooks/refs --
               transient connecting-line overlay reads connectingRef.current during
               render; the read is paired with connectingMouse state, which is updated
@@ -525,16 +494,12 @@ export function JoinCanvas({ tables, metrics, onGenerateSql }: JoinCanvasProps) 
           {connectingMouse &&
             connectingRef.current &&
             (() => {
-              const fromCt = canvasTables.find(
-                (c) => c.tableName === connectingRef.current!.tableName,
-              );
-              if (!fromCt) return null;
-              const fp = fromPort(fromCt, connectingRef.current.colIdx);
-              const tp = connectingMouse;
-              const dx = Math.max(40, Math.abs(tp.x - fp.x) * 0.5);
+              const d = byAlias.get(connectingRef.current!.alias);
+              if (!d) return null;
+              const fp = fromPort(d, connectingRef.current.colIdx);
               return (
                 <path
-                  d={`M ${fp.x},${fp.y} C ${fp.x + dx},${fp.y} ${tp.x - dx},${tp.y} ${tp.x},${tp.y}`}
+                  d={bezierPath(fp, connectingMouse)}
                   fill="none"
                   stroke="var(--primary)"
                   strokeWidth={1.5}
@@ -546,22 +511,11 @@ export function JoinCanvas({ tables, metrics, onGenerateSql }: JoinCanvasProps) 
           {/* eslint-enable react-hooks/refs */}
         </svg>
 
-        {canvasJoins.map((join) => {
-          const fromCt = canvasTables.find((c) => c.tableName === join.fromTable);
-          const toCt = canvasTables.find((c) => c.tableName === join.toTable);
-          if (!fromCt || !toCt) return null;
-          const fromTbl = tableMap[join.fromTable];
-          const toTbl = tableMap[join.toTable];
-          if (!fromTbl || !toTbl) return null;
-          const fromColIdx = fromTbl.columns.findIndex((c) => c.columnName === join.fromCol);
-          const toColIdx = toTbl.columns.findIndex((c) => c.columnName === join.toCol);
-          if (fromColIdx === -1 || toColIdx === -1) return null;
-          const fp = fromPort(fromCt, fromColIdx);
-          const tp = toPort(toCt, toColIdx);
+        {lines.map(({ id, join, fp, tp }) => {
           const mid = bezierMid(fp, tp);
           return (
             <div
-              key={`label-${join.id}`}
+              key={`label-${id}`}
               style={{
                 position: "absolute",
                 left: mid.x,
@@ -572,120 +526,153 @@ export function JoinCanvas({ tables, metrics, onGenerateSql }: JoinCanvasProps) 
                 alignItems: "center",
                 gap: "0.25rem",
                 background: "var(--surface)",
-                border: "1px solid var(--border)",
+                border: `1px ${join.approved ? "solid" : "dashed"} var(--border)`,
                 borderRadius: "12px",
                 padding: "2px 6px",
                 fontSize: "0.68rem",
                 boxShadow: "0 1px 4px rgba(0,0,0,0.15)",
               }}
             >
-              <select
-                value={join.cardinality}
-                onChange={(e) =>
-                  setCanvasJoins((prev) =>
-                    prev.map((j) =>
-                      j.id === join.id
-                        ? { ...j, cardinality: e.target.value as "many-to-one" | "one-to-many" }
-                        : j,
-                    ),
-                  )
+              {!join.approved && (
+                <Text
+                  span
+                  fz="0.66rem"
+                  c="var(--warning, #d08000)"
+                  data-testid={`canvas-join-unapproved-${id}`}
+                >
+                  {t("sqlJoinCanvas.notApproved")}
+                </Text>
+              )}
+              <ActionIcon
+                type="button"
+                variant="transparent"
+                size="xs"
+                c="var(--text-muted)"
+                aria-label={t("sqlJoinCanvas.removeJoin")}
+                data-testid={`canvas-join-remove-${id}`}
+                disabled={blocked}
+                onClick={() =>
+                  void edit({
+                    op: "removeJoin",
+                    fromAlias: join.fromAlias,
+                    fromColumn: join.fromColumn,
+                    toAlias: join.toAlias,
+                    toColumn: join.toColumn,
+                  })
                 }
-                style={{
-                  fontSize: "0.68rem",
-                  background: "none",
-                  border: "none",
-                  color: "var(--text)",
-                  cursor: "pointer",
-                  padding: 0,
-                }}
               >
-                <option value="many-to-one">N:1</option>
-                <option value="one-to-many">1:N</option>
-              </select>
-              <button
-                data-testid={`canvas-join-remove-${join.id}`}
-                onClick={() => setCanvasJoins((prev) => prev.filter((j) => j.id !== join.id))}
-                style={{
-                  background: "none",
-                  border: "none",
-                  color: "var(--text-muted)",
-                  cursor: "pointer",
-                  padding: 0,
-                  lineHeight: 1,
-                  fontSize: "0.7rem",
-                }}
-              >
-                ✕
-              </button>
+                <X size={11} />
+              </ActionIcon>
             </div>
           );
         })}
 
-        {canvasMetrics.map((cm) => {
-          const metric = metricMap[cm.name];
-          if (!metric) return null;
+        {metric !== null && metricDef && (
+          <MetricCanvasCard
+            cm={{ name: metric.name, ...(positions.get(`metric:${metric.name}`) ?? autoPlace(0)) }}
+            metric={metricDef}
+            onMove={(x, y) =>
+              setPositions((p) => new Map(p).set(`metric:${metric.name}`, { x, y }))
+            }
+            onRemove={() => onSqlChange("")}
+            selectedDims={new Set(metric.dimensions)}
+            onToggleDim={(dim) => {
+              const dims = metric.dimensions.includes(dim)
+                ? metric.dimensions.filter((d) => d !== dim)
+                : [...metric.dimensions, dim];
+              onSqlChange(buildSemanticMetricSql(metric.name, dims));
+            }}
+          />
+        )}
+
+        {drawnTables.map((d) => {
+          const selected = new Set(
+            (model?.columns ?? []).filter((c) => c.alias === d.alias).map((c) => c.column),
+          );
           return (
-            <MetricCanvasCard
-              key={cm.name}
-              cm={cm}
-              metric={metric}
-              onMove={(x, y) =>
-                setCanvasMetrics((prev) =>
-                  prev.map((c) => (c.name === cm.name ? { ...c, x, y } : c)),
-                )
+            <CanvasTableCard
+              key={d.alias}
+              ct={{ tableName: d.alias, x: d.x, y: d.y }}
+              label={
+                d.alias === d.tbl.tableName ? d.tbl.tableName : `${d.tbl.tableName} ${d.alias}`
               }
-              onRemove={() => {
-                setCanvasMetrics((prev) => prev.filter((c) => c.name !== cm.name));
-                setSelectedDims((prev) => {
-                  const next = new Map(prev);
-                  next.delete(cm.name);
-                  return next;
-                });
+              tbl={d.tbl}
+              onMove={(x, y) => setPositions((p) => new Map(p).set(d.alias, { x, y }))}
+              onRemove={() => void edit({ op: "removeTable", alias: d.alias })}
+              onStartConnect={(colName) => handleStartConnect(d.alias, colName)}
+              selection={{
+                selected,
+                onToggle: (column) => void edit({ op: "toggleColumn", alias: d.alias, column }),
+                onSetAll: (cols) => {
+                  const want = new Set(cols);
+                  const flips = d.tbl.columns
+                    .map((c) => c.columnName)
+                    .filter((c) => want.has(c) !== selected.has(c));
+                  void toggleColumns(d.alias, flips);
+                },
               }}
-              selectedDims={selectedDims.get(cm.name) ?? new Set()}
-              onToggleDim={(dim) =>
-                setSelectedDims((prev) => {
-                  const next = new Map(prev);
-                  const dims = new Set(next.get(cm.name) ?? []);
-                  if (dims.has(dim)) dims.delete(dim);
-                  else dims.add(dim);
-                  next.set(cm.name, dims);
-                  return next;
-                })
-              }
             />
           );
         })}
 
-        {canvasTables.map((ct) => {
-          const tbl = tableMap[ct.tableName];
-          if (!tbl) return null;
-          return (
-            <CanvasTableCard
-              key={ct.tableName}
-              ct={ct}
-              tbl={tbl}
-              onMove={(x, y) => handleMoveCard(ct.tableName, x, y)}
-              onRemove={() => handleRemoveCard(ct.tableName)}
-              onStartConnect={(colName) => handleStartConnect(ct.tableName, colName)}
-              selection={{
-                selected: selectedColumns.get(ct.tableName) ?? new Set(),
-                onToggle: (colName) =>
-                  setSelectedColumns((prev) => {
-                    const next = new Map(prev);
-                    const cols = new Set(next.get(ct.tableName) ?? []);
-                    if (cols.has(colName)) cols.delete(colName);
-                    else cols.add(colName);
-                    next.set(ct.tableName, cols);
-                    return next;
-                  }),
-                onSetAll: (cols) =>
-                  setSelectedColumns((prev) => new Map(prev).set(ct.tableName, new Set(cols))),
-              }}
-            />
-          );
-        })}
+        {model !== null && model.also.length > 0 && (
+          <div
+            data-testid="join-canvas-also"
+            style={{
+              position: "absolute",
+              insetInlineEnd: 12,
+              bottom: 12,
+              maxWidth: 380,
+              maxHeight: "45%",
+              overflowY: "auto",
+              zIndex: 30,
+              background: "var(--surface)",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              padding: "0.4rem 0.6rem",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.12)",
+            }}
+          >
+            <Text fz="0.7rem" fw={600} c="var(--text-muted)" mb={4}>
+              {t("sqlJoinCanvas.alsoInSql")}
+            </Text>
+            {model.also.map((a, i) => (
+              <div
+                key={`${a.kind}-${i}`}
+                data-testid={`join-canvas-also-${a.kind}`}
+                style={{ marginBottom: 4 }}
+              >
+                {ALSO_LABELLED.has(a.kind) && (
+                  <Text span fz="0.66rem" c="var(--text-muted)" style={{ marginInlineEnd: 6 }}>
+                    {t(`sqlJoinCanvas.alsoKind.${a.kind}`)}
+                  </Text>
+                )}
+                <Text
+                  span
+                  fz="0.7rem"
+                  ff="monospace"
+                  style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
+                >
+                  {a.sql}
+                </Text>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
+// The kinds of "also in the SQL" whose SQL does not say what it is (a clause's starts with its
+// keyword: WHERE, ORDER BY ...).
+const ALSO_LABELLED = new Set([
+  "cte",
+  "relation",
+  "select",
+  "on",
+  "using",
+  "union",
+  "statement",
+  "statements",
+]);

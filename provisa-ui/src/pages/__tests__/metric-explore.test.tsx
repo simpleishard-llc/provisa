@@ -11,6 +11,7 @@
 // REQ-1322: role-aware schema browser groups + metric-driven canvas semantic SQL.
 
 import { noMetricLinks } from "../../test-utils/metricLinks";
+import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
@@ -18,14 +19,60 @@ import { SchemaBrowser } from "../sql/SchemaBrowser";
 import { JoinCanvas } from "../sql/JoinCanvas";
 import { groupModelingTables, buildSemanticMetricSql } from "../sql/sqlHelpers";
 import type { Metric, RegisteredTable, TableColumn } from "../../types/admin";
+import type { SqlCanvasModel } from "../../api/admin";
 
-// The canvas draws the joins the server approves for the acting role (GET /data/sql/approved-joins).
-const approvedJoins = vi.hoisted(() => vi.fn());
+// REQ-2429: the canvas draws what the server reads of the statement (POST /data/sql/canvas) and
+// writes each edit through it (POST /data/sql/canvas/edit). Here the server reads a metric query
+// as its metric and chosen dimensions (sql_canvas.canvas_of), and a table query as below.
+const canvasApi = vi.hoisted(() => ({ read: vi.fn(), edit: vi.fn() }));
 vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),
-  fetchApprovedJoins: approvedJoins,
+  fetchSqlCanvas: canvasApi.read,
+  editSqlCanvas: canvasApi.edit,
 }));
-approvedJoins.mockResolvedValue([]);
+
+const EMPTY_CANVAS: SqlCanvasModel = {
+  tables: [],
+  joins: [],
+  columns: [],
+  star: [],
+  metric: null,
+  also: [],
+  editable: true,
+  error: null,
+};
+
+/** The server's reading of a semantic metric query (REQ-1322). */
+function readMetric(sql: string): SqlCanvasModel {
+  const m = sql.match(
+    /^SELECT ([\s\S]*?),? ?value\nFROM metrics\.(\w+)|^SELECT value FROM metrics\.(\w+)$/,
+  );
+  if (!m) return EMPTY_CANVAS;
+  if (m[3]) return { ...EMPTY_CANVAS, metric: { name: m[3], dimensions: [] }, editable: false };
+  return {
+    ...EMPTY_CANVAS,
+    metric: { name: m[2], dimensions: m[1].split(", ").filter(Boolean) },
+    editable: false,
+  };
+}
+canvasApi.read.mockImplementation(async (sql: string) => readMetric(sql));
+
+/** The SQL page's hold of the statement: the canvas shows it and writes it back. */
+function CanvasOnSql(props: { tables: RegisteredTable[]; metrics: Metric[]; initial?: string }) {
+  const [sql, setSql] = useState(props.initial ?? "");
+  return (
+    <>
+      <JoinCanvas
+        tables={props.tables}
+        metrics={props.metrics}
+        sql={sql}
+        onSqlChange={setSql}
+        active
+      />
+      <pre data-testid="statement">{sql}</pre>
+    </>
+  );
+}
 
 function makeCol(overrides: Partial<TableColumn> = {}): TableColumn {
   return {
@@ -233,22 +280,12 @@ describe("JoinCanvas metric drop (REQ-1322 / REQ-1321)", () => {
     });
   }
 
-  function renderCanvas() {
-    const onGenerateSql = vi.fn();
-    render(
-      <JoinCanvas
-        tables={[factTable, dimTable, plainTable]}
-        metrics={[revenueMetric]}
-        onGenerateSql={onGenerateSql}
-      />,
-    );
-    return { onGenerateSql };
-  }
+  const statement = () => screen.getByTestId("statement").textContent;
 
-  it("renders a metric card listing exactly the server's dimensions", () => {
-    renderCanvas();
+  it("renders a metric card listing exactly the server's dimensions", async () => {
+    render(<CanvasOnSql tables={[factTable, dimTable, plainTable]} metrics={[revenueMetric]} />);
     dropMetric("revenue");
-    const card = screen.getByTestId("canvas-metric-card-revenue");
+    const card = await screen.findByTestId("canvas-metric-card-revenue");
     const listed = [...card.querySelectorAll("[data-testid^='canvas-metric-dim-revenue-']")].map(
       (el) => el.getAttribute("data-testid")?.slice("canvas-metric-dim-revenue-".length),
     );
@@ -257,60 +294,61 @@ describe("JoinCanvas metric drop (REQ-1322 / REQ-1321)", () => {
     expect(listed).toEqual(["orders.status", "customers.region"]);
   });
 
-  it("labels a role-playing dimension readably; checking it sends its path name", async () => {
+  it("labels a role-playing dimension readably; checking it writes its path name", async () => {
     // REQ-1319 (amended 2026-12-04): dim_date reached by order and ship dates, once per path.
     const user = userEvent.setup();
-    const onGenerateSql = vi.fn();
     render(
-      <JoinCanvas
+      <CanvasOnSql
         tables={[factTable]}
         metrics={[
           { ...revenueMetric, dimensions: ["order_date.dim_date.year", "ship_date.dim_date.year"] },
         ]}
-        onGenerateSql={onGenerateSql}
       />,
     );
     dropMetric("revenue");
-    expect(screen.getByText("dim_date.year (order_date)")).toBeInTheDocument();
+    expect(await screen.findByText("dim_date.year (order_date)")).toBeInTheDocument();
     expect(screen.getByText("dim_date.year (ship_date)")).toBeInTheDocument();
     await user.click(screen.getByTestId("canvas-metric-dim-revenue-ship_date.dim_date.year"));
-    await user.click(screen.getByText("→ SQL"));
-    expect(onGenerateSql).toHaveBeenLastCalledWith(
+    expect(statement()).toBe(
       "SELECT ship_date.dim_date.year, value\nFROM metrics.revenue\nGROUP BY ship_date.dim_date.year",
     );
   });
 
-  it("says a metric has no dimensions when the server lists none", () => {
-    render(
-      <JoinCanvas
-        tables={[factTable]}
-        metrics={[{ ...revenueMetric, dimensions: [] }]}
-        onGenerateSql={vi.fn()}
-      />,
-    );
+  it("says a metric has no dimensions when the server lists none", async () => {
+    render(<CanvasOnSql tables={[factTable]} metrics={[{ ...revenueMetric, dimensions: [] }]} />);
     dropMetric("revenue");
-    expect(screen.getByText("No related dimension columns found")).toBeInTheDocument();
+    expect(await screen.findByText("No related dimension columns found")).toBeInTheDocument();
   });
 
-  it("generates exactly the semantic SQL — no joins, no aggregation", async () => {
+  it("writes exactly the semantic SQL — no joins, no aggregation", async () => {
     const user = userEvent.setup();
-    const { onGenerateSql } = renderCanvas();
+    render(<CanvasOnSql tables={[factTable, dimTable, plainTable]} metrics={[revenueMetric]} />);
     dropMetric("revenue");
-
     // No dims checked → bare semantic query
-    await user.click(screen.getByText("→ SQL"));
-    expect(onGenerateSql).toHaveBeenLastCalledWith("SELECT value FROM metrics.revenue");
-
+    expect(statement()).toBe("SELECT value FROM metrics.revenue");
     // Check a dimension → SELECT dim, value ... GROUP BY dim
-    await user.click(screen.getByTestId("canvas-metric-dim-revenue-customers.region"));
-    await user.click(screen.getByText("→ SQL"));
-    expect(onGenerateSql).toHaveBeenLastCalledWith(
+    await user.click(await screen.findByTestId("canvas-metric-dim-revenue-customers.region"));
+    expect(statement()).toBe(
       "SELECT customers.region, value\nFROM metrics.revenue\nGROUP BY customers.region",
     );
     // Never contains a JOIN or aggregate emitted by the UI
-    const sql = onGenerateSql.mock.calls.at(-1)![0] as string;
-    expect(sql).not.toMatch(/\bJOIN\b/i);
-    expect(sql).not.toMatch(/\bSUM\s*\(/i);
+    expect(statement()).not.toMatch(/\bJOIN\b/i);
+    expect(statement()).not.toMatch(/\bSUM\s*\(/i);
+  });
+
+  it("never replaces a statement already written with a metric's query", async () => {
+    render(
+      <CanvasOnSql
+        tables={[factTable]}
+        metrics={[revenueMetric]}
+        initial="SELECT amount FROM sales.orders"
+      />,
+    );
+    dropMetric("revenue");
+    expect(statement()).toBe("SELECT amount FROM sales.orders");
+    expect(screen.getByTestId("join-canvas-edit-error")).toHaveTextContent(
+      "A metric starts its own query: clear the SQL first.",
+    );
   });
 });
 
@@ -334,28 +372,47 @@ describe("JoinCanvas join removal", () => {
     tableName: "customers",
     columns: [makeCol({ id: 2, columnName: "id", computedSqlAlias: "id" })],
   });
-  function dropTable(name: string, x: number) {
-    fireEvent.drop(screen.getByTestId("join-canvas"), {
-      dataTransfer: { getData: (key: string) => (key === "tableName" ? name : "") },
-      clientX: x,
-      clientY: 200,
-    });
-  }
+  const joined =
+    "SELECT * FROM sales.orders JOIN sales.customers ON orders.customer_id = customers.id";
+  const crossed = "SELECT * FROM sales.orders CROSS JOIN sales.customers";
+  const drawn = (withJoin: boolean): SqlCanvasModel => ({
+    ...EMPTY_CANVAS,
+    tables: [
+      { alias: "orders", tableId: 1 },
+      { alias: "customers", tableId: 2 },
+    ],
+    star: ["orders", "customers"],
+    joins: withJoin
+      ? [
+          {
+            fromAlias: "orders",
+            fromColumn: "customer_id",
+            toAlias: "customers",
+            toColumn: "id",
+            approved: true,
+          },
+        ]
+      : [],
+  });
 
-  it("draws the one join the server approves for the pair, and removing it clears the diagram", async () => {
-    // The server lists each approved pair once, however many ways the relationship is registered.
-    approvedJoins.mockResolvedValueOnce([
-      { fromTableId: 1, fromColumn: "customer_id", toTableId: 2, toColumn: "id" },
-    ]);
-    render(<JoinCanvas tables={[ordersT, customersT]} metrics={[]} onGenerateSql={vi.fn()} />);
-    await waitFor(() => expect(approvedJoins).toHaveBeenCalled());
-    await Promise.resolve();
-    dropTable("customers", 100);
-    dropTable("orders", 500);
+  it("draws the one join the statement makes, and removing it is an edit of the statement", async () => {
+    canvasApi.read.mockImplementation(async (sql: string) => drawn(sql === joined));
+    canvasApi.edit.mockResolvedValueOnce({ sql: crossed, canvas: drawn(false) });
+    render(<CanvasOnSql tables={[ordersT, customersT]} metrics={[]} initial={joined} />);
     const id = "orders__customer_id__customers__id";
-    expect(screen.getAllByTestId(`canvas-join-line-${id}`)).toHaveLength(1);
+    expect(await screen.findAllByTestId(`canvas-join-line-${id}`)).toHaveLength(1);
     fireEvent.click(screen.getByTestId(`canvas-join-remove-${id}`));
-    expect(screen.queryByTestId(`canvas-join-line-${id}`)).not.toBeInTheDocument();
-    expect(screen.queryByTestId(`canvas-join-remove-${id}`)).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByTestId(`canvas-join-line-${id}`)).not.toBeInTheDocument(),
+    );
+    expect(canvasApi.edit).toHaveBeenCalledWith(joined, {
+      op: "removeJoin",
+      fromAlias: "orders",
+      fromColumn: "customer_id",
+      toAlias: "customers",
+      toColumn: "id",
+    });
+    expect(screen.getByTestId("statement").textContent).toBe(crossed);
+    canvasApi.read.mockImplementation(async (sql: string) => readMetric(sql));
   });
 });

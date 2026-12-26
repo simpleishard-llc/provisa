@@ -101,8 +101,12 @@ def _edit(sql: str, **edit) -> str:
 
 def _only_inserted(before: str, after: str, inserted: str) -> None:
     """``after`` is ``before`` with ``inserted`` written at one point and nothing else changed."""
+    assert after.count(inserted) == before.count(inserted) + 1, after
     at = next(
-        (i for i, (x, y) in enumerate(zip(before, after, strict=False)) if x != y), len(before)
+        i
+        for i in range(len(before) + 1)
+        if after[:i] + after[i + len(inserted) :] == before
+        and after[i : i + len(inserted)] == inserted
     )
     assert after == before[:at] + inserted + before[at:], after
 
