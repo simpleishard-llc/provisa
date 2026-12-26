@@ -529,14 +529,18 @@ _OF_A_TYPED_VALUE = re.compile(
     r"(?:smallint|integer|bigint|date|timestamp|interval) out of range"
     r"|malformed (?:array|range|multirange|record) literal|invalid input value for enum [\w.]+"
 )
-#: What a role is told of a value a type refused, by its SQLSTATE: the type is not told, since a
-#: statement can choose its cast by a row's value, and so read the value back from the type named.
+#: What a role is told of a value a type refused, by its SQLSTATE alone: a statement can choose
+#: its cast by a row's value, and read the value back from which of PostgreSQL's sentences of the
+#: SQLSTATE is told, each of a type (``integer out of range``, ``numeric field overflow``).
 _UNTYPED = {
     "22P02": _CONVERTED,
     "22007": _CONVERTED,
     "22003": "value out of range",
     "22008": "value out of range",
 }
+#: The other SQLSTATEs of a value that PostgreSQL words in more than one sentence: a role is told
+#: their condition's name.
+_OF_SEVERAL_SENTENCES = frozenset({"2201E"})
 
 #: The function each engine's own error is raised with, by which a form of Provisa's calls it; a
 #: PostgreSQL that runs forms has ``provisa_raise`` (``metadata_server_forms.RAISE_FUNCTIONS_SQL``).
@@ -1175,10 +1179,13 @@ def _of_a_role(names: _Names) -> bool:
 
 
 def _untyped(sqlstate: str, said: str, typed: tuple[re.Pattern[str], ...]) -> str:
-    """``said``, PostgreSQL's words of a value, without the type it names: of its SQLSTATE alone."""
-    if not any(sentence.fullmatch(said) for sentence in typed):
-        return said
-    return _UNTYPED.get(sqlstate) or _words_of(sqlstate)
+    """What a role is told of PostgreSQL's words of a value, ``said`` as they are told: of its
+    SQLSTATE alone where PostgreSQL has more than one sentence for it, or names a type in it."""
+    if sqlstate in _UNTYPED:
+        return _UNTYPED[sqlstate]
+    if sqlstate in _OF_SEVERAL_SENTENCES or any(sentence.fullmatch(said) for sentence in typed):
+        return _words_of(sqlstate)
+    return said
 
 
 #: PostgreSQL's refusal of a table or a function, which it raises as it starts the statement.

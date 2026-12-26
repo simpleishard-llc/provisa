@@ -87,6 +87,22 @@ def test_a_limit_computed_from_a_row_is_told_by_its_condition():
     assert "9223372036854775007" not in _shown(said)
 
 
+def test_a_json_path_error_in_a_later_batch_is_told_by_its_condition():
+    from provisa.executor.drivers.duckdb_arrow import answered_batches
+    from provisa.security.source_errors import SourceBatches
+
+    def reader():
+        yield "a batch"
+        raise OSError(f"Binder Error: JSON path error near '{_SECRET} violates unique constraint'")
+
+    batches = SourceBatches(answered_batches(reader()), None)
+    assert next(batches) == "a batch"
+    with pytest.raises(duckdb.BinderException) as raised:
+        next(batches)
+    assert str(raised.value) == "Binder Error: JSON path error"
+    assert _SECRET not in _shown(raised.value)
+
+
 def test_a_column_the_statement_names_is_still_told_whole():
     said = _duckdb_raised("SELECT nope FROM t", _SECRET)
     assert str(said).startswith('Binder Error: Referenced column "nope" not found')
@@ -121,6 +137,40 @@ def test_a_role_is_told_no_type_a_value_could_not_be_converted_to(sqlstate, mess
     for word in ("integer", "uuid", "date", "smallint", "bigint", "timestamp", "varying", "enum"):
         assert word not in told_role.replace("SQLSTATE", "")
     assert _SECRET not in told_role
+
+
+#: PostgreSQL's messages of a value, several under one SQLSTATE, as a cast of a row's value to
+#: one type or another raises them.
+_ONE_STATE = {
+    "22P02": [
+        'invalid input syntax for type integer: "z"',
+        'invalid input syntax for type uuid: "z"',
+        '"z" is not a valid binary digit',
+        'malformed array literal: "z"',
+        'invalid input value for enum mood: "z"',
+    ],
+    "22003": [
+        "smallint out of range",
+        "integer out of range",
+        "numeric field overflow",
+        "value overflows numeric format",
+        '"1e400" is out of range for type double precision',
+        'value "99999999999" is out of range for type integer',
+    ],
+    "22008": ["timestamp out of range", "date/time field value out of range"],
+    "22007": ['invalid input syntax for type date: "z"', 'invalid input syntax for type time: "z"'],
+    "2201E": ["cannot take logarithm of zero", "cannot take logarithm of a negative number"],
+}
+
+
+@pytest.mark.parametrize("sqlstate", sorted(_ONE_STATE))
+def test_a_role_is_told_one_text_for_each_sqlstate_of_a_value(sqlstate):
+    statement = _role("SELECT id FROM t WHERE CAST(note AS int) > 0 OR CAST(note AS bit) = '1'")
+    said = set()
+    for message in _ONE_STATE[sqlstate]:
+        said.add(str(told(_postgres(sqlstate, message), statement)))
+        said.add(postgres_said({b"C": sqlstate, b"M": message}, statement))
+    assert len(said) == 1, said
 
 
 def test_one_cast_type_or_many_a_role_is_told_the_same():
