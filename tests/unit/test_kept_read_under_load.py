@@ -165,7 +165,7 @@ def test_a_read_decided_as_what_is_known_of_a_source_changes_is_not_kept(monkeyp
     """It may be decided by what was known before, and its source's kept reads have ended by then."""
     serving = http_graphql._Serving(http_graphql._ServerFacts(True, (), False))
     monkeypatch.setattr(serving, "_open", True)
-    monkeypatch.setattr(serving, "_answers_at", lambda _state, _path: None)
+    monkeypatch.setattr(serving, "_answers_at", lambda _state, _path, _media=None: None)
     monkeypatch.setattr("provisa.auth.wiring.resolve_default_org_id", lambda _config: "acme")
     front: list[object] = []
     monkeypatch.setattr(serving, "_built", lambda *of: front.append(of))  # None: goes no further

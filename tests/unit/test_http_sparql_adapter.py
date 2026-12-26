@@ -391,10 +391,10 @@ def test_a_kept_read_that_reaches_the_role_s_row_limit_is_pythons(server):
     """Kept under the limit, the read is handed to Python once its rows reach it: what the limit
     cut is said in the answer, once Python has looked for another row."""
     query = f"SELECT ?t WHERE {{ ?t a {_TRIPS} }} ORDER BY ?t"
-    _set(server, limits__default_row_limit=3)
+    _set(server, limits__default_row_limit=4)
     try:
         assert _kept(server, query) == _ask(server, query, **_PYTHONS)
-        _write_source(server, "INSERT INTO public.trips (id) VALUES (40)")
+        _write_source(server, "INSERT INTO public.trips (id) VALUES (40), (41)")
         try:
             served = _state(server)["served"]
             cut = _ask(server, query)
@@ -402,7 +402,7 @@ def test_a_kept_read_that_reaches_the_role_s_row_limit_is_pythons(server):
             assert cut == _ask(server, query, **_PYTHONS)
             assert "x-provisa-warnings" in dict(cut.headers)
         finally:
-            _write_source(server, "DELETE FROM public.trips WHERE id = 40")
+            _write_source(server, "DELETE FROM public.trips WHERE id IN (40, 41)")
     finally:
         _set(server, limits__default_row_limit=None)
 
@@ -566,11 +566,14 @@ def traced(postgres):  # noqa: F811
 def test_a_kept_reads_span_and_metrics_are_pythons(traced, method):
     query = READS["rows"]
     agent = {"User-Agent": "kept/1"}
+    verb = "GET" if method == "get" else "POST"
 
     def signals() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         time.sleep(1.5)  # the adapter's are written by the thread that tends it
         with _connect(traced) as sock:
-            seen = json.loads(_send(sock, "GET", "/test/signals?path=/data/sparql", b"", {}).body)
+            seen = json.loads(
+                _send(sock, "GET", f"/test/signals?path=/data/sparql&method={verb}", b"", {}).body
+            )
         span = seen["spans"][0]
         assert span.pop("duration_ms") > 0
         for own in ("ts", "trace_id", "span_id"):

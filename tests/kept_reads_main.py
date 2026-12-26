@@ -256,9 +256,10 @@ otel_compat.register_query_instruments(_counted, _counted)
 
 
 async def _signals(request: Request) -> JSONResponse:
-    """The server spans of the requests to ``path`` (GraphQL's when it names none), newest first,
-    and what was counted."""
-    name = f"POST {request.query_params.get('path', '/data/graphql')}"
+    """The server spans of the requests to ``path`` (GraphQL's when it names none) by ``method``
+    (POST when it names none), newest first, and what was counted."""
+    method = request.query_params.get("method", "POST")
+    name = f"{method} {request.query_params.get('path', '/data/graphql')}"
     # REQ-2442: a span is put in the recent-spans view off the request path, after its response.
     assert otel_setup.spans_handed_on()
     spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == name]
