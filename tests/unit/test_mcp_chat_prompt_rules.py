@@ -427,3 +427,8 @@ class TestQueriesShownTagged:  # REQ-2433
         assert "Show every query you write in a code block tagged with its language" in s
         for tag in ("```sql", "```graphql", "```cypher", "```sparql"):
             assert tag in s
+
+    def test_a_reader_given_no_tool_is_still_told_to_tag_queries(self):
+        """REQ-2246: the rule names no tool, so no reader's guidance leaves it out."""
+        s = _flat(chat_mod._guide().within(frozenset()))
+        assert "Show every query you write in a code block tagged with its language" in s

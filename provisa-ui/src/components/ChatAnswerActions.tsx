@@ -23,6 +23,7 @@ import { explorerHandoff } from "../lib/explorerHandoff";
 import { useEditorInserter } from "../lib/editorInsert";
 import { HOVER_BAR_ICON, HoverBarButton } from "./HoverBar";
 import { Tip } from "./Tip";
+import { POLLY_ATTR } from "./modal/pollyLayer";
 import {
   QUERY_EDITORS,
   QUERY_LANGUAGE_NAMES,
@@ -130,7 +131,9 @@ function QueryMenu({
           </ActionIcon>
         </Tip>
       </Menu.Target>
-      <Menu.Dropdown>
+      {/* Portaled out of Polly's panel, so it carries her attribute: a click in it is hers, never
+          counted against a dialog open beneath her (REQ-2277). */}
+      <Menu.Dropdown {...{ [POLLY_ATTR]: "answer-query-menu" }}>
         {queries.map((query, i) => (
           <Menu.Item
             key={i}

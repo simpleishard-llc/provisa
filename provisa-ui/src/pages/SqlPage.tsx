@@ -613,7 +613,14 @@ export function SqlPage() {
     if (payload.sql == null) return;
     const merged = mergeActive();
     // Handed SQL is machine-written: it arrives formatted, in a fresh tab.
-    const pretty = prettifySql(payload.sql);
+    let pretty = payload.sql;
+    try {
+      pretty = prettifySql(payload.sql);
+    } catch {
+      // By design, not a fallback (REQ-2433): SQL that does not parse (a statement from Polly's
+      // answer with a placeholder in it) cannot be formatted, so it opens exactly as written and
+      // the editor shows where it does not parse, as Prettify does.
+    }
     const tab = emptyTab(newTabId(), nextTabTitle(merged), pretty);
     setTabs([...merged, tab]);
     setActiveTabId(tab.id);

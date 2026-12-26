@@ -21,6 +21,7 @@ import { render, screen, waitFor, fireEvent, within } from "../test-utils/render
 import { ChatPanel } from "../components/ChatPanel";
 import { queriesIn } from "../components/chatQueries";
 import { useEditorInsert } from "../lib/editorInsert";
+import { lastAskedIndex, type ChatMsg } from "../hooks/useMcpChat";
 import { removeStored } from "../lib/browserStorage";
 import { promptHistoryKey } from "../hooks/usePromptHistory";
 
@@ -341,5 +342,67 @@ describe("Polly's answer actions", () => {
     );
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(screen.queryByTestId("chat-message-open-query")).toBeNull();
+  });
+
+  it("an answer with several queries offers each behind the same buttons, in a menu", async () => {
+    inserted.length = 0;
+    render(
+      <>
+        <Where />
+        <FakeSqlEditor />
+        <ChatPanel />
+      </>,
+      { initialEntries: ["/sql"] },
+    );
+    await answer("Two ways", "First:\n\n```sql\nSELECT 1\n```\n\nOr:\n\n```sql\nSELECT 2\n```");
+    const bar = within(message("First:"));
+    fireEvent.click(bar.getByRole("button", { name: "Insert at cursor" }));
+    const inserts = await screen.findAllByTestId("chat-message-insert-query-item");
+    expect(inserts).toHaveLength(2);
+    expect(inserts[1].closest("[data-polly]")).not.toBeNull();
+    fireEvent.click(inserts[1]);
+    expect(inserted).toEqual(["SELECT 2"]);
+    fireEvent.click(bar.getByRole("button", { name: "Open a query in its editor" }));
+    const opens = await screen.findAllByTestId("chat-message-open-query-item");
+    expect(opens.map((o) => o.textContent)).toEqual([
+      "Open in SQL editor: SELECT 1",
+      "Open in SQL editor: SELECT 2",
+    ]);
+    fireEvent.click(opens[0]);
+    await waitFor(() =>
+      expect(JSON.parse(screen.getByTestId("where").dataset.state!)).toEqual({
+        sql: "SELECT 1",
+        autoRun: false,
+      }),
+    );
+  });
+
+  it("the reader's last question is what they asked, not their answer to a confirmation or a choice", async () => {
+    const { ChatMessageList } = await import("../components/ChatMessageList");
+    const messages: ChatMsg[] = [
+      { role: "user", text: "register orders", asked: true },
+      { role: "assistant", text: "Register orders?" },
+      { role: "user", text: "Confirmed" },
+      { role: "assistant", text: "Registered." },
+    ];
+    render(
+      <ChatMessageList
+        messages={messages}
+        busy={false}
+        me={{ kind: "person", name: "Ada", picture: null }}
+        answeredBy={{ kind: "polly" }}
+        actions={{ lastAsked: lastAskedIndex(messages), retry: vi.fn(), editLast: vi.fn() }}
+      />,
+    );
+    expect(
+      within(message("register orders")).getByRole("button", { name: "Edit and resend" }),
+    ).toBeInTheDocument();
+    expect(
+      within(message("Confirmed")).queryByRole("button", { name: "Edit and resend" }),
+    ).toBeNull();
+    expect(
+      within(message("Registered.")).getByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
+    expect(within(message("Register orders?")).queryByRole("button", { name: "Retry" })).toBeNull();
   });
 });

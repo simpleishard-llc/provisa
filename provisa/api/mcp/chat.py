@@ -1621,15 +1621,16 @@ _GUIDANCE = (
     "list_tables and describe_table instead. Prefer search_catalog to "
     "find relevant "
     "datasets, describe_table to confirm structure, and explain_sql before run_sql on non-trivial "
-    "queries. "
-    # REQ-2433: the reader opens a query shown in an answer in its editor, or inserts it there.
-    "Show every query you write in a code block tagged with its language (```sql, ```graphql, "
-    "```cypher or ```sparql). "
-    "A question about what a policy, regulation, contract, specification or standard "
+    "queries. A question about what a policy, regulation, contract, specification or standard "
     "says, or what a business term means, is answered from the org's reference library: call "
     "search_reference_library, answer from the passages it returns and cite each one you use by "
     "its path (document > part > chapter > section), with its page when it has one, and only "
     "those you use. "
+    # REQ-2433: the reader opens a query shown in an answer in its editor, or inserts it there. A
+    # section of its own, naming no tool, so every reader's guidance keeps it (REQ-2246).
+    + CUT
+    + "Show every query you write in a code block tagged with its language (```sql, ```graphql, "
+    "```cypher or ```sparql). "
     # REQ-2467: a wrong or missing answer, fixed at its source.
     + CUT
     + improvement_tools.GUIDANCE

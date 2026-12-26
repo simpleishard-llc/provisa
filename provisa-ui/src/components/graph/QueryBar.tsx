@@ -127,7 +127,8 @@ export function QueryBar({
   };
 
   // REQ-2433: a query from Polly's answer, put in at the bar's cursor and not run. Collapsed, the
-  // bar keeps where its cursor was left (its end before it was ever opened), and opens on the insert.
+  // bar keeps where its cursor was left (its end before it was ever opened, or once reformatted or
+  // cleared), opens on the insert, and opening puts the cursor back there.
   const caretRef = useRef<{ from: number; to: number } | null>(null);
   const queryRef = useRef(query);
   useEffect(() => {
@@ -159,6 +160,7 @@ export function QueryBar({
   useEditorInsert(sparql ? "/sparql" : "/graph", insertAtCursor);
 
   const handleClear = () => {
+    caretRef.current = null;
     setQuery("");
     onQueryChange("");
   };
@@ -175,6 +177,8 @@ export function QueryBar({
           )
           .trimStart();
     if (formatted !== query) {
+      // Reformatted, the offsets kept no longer point where they did: the cursor goes to the end.
+      caretRef.current = null;
       setQuery(formatted);
       onQueryChange(formatted);
     }
@@ -242,6 +246,11 @@ export function QueryBar({
               ]}
               onCreateEditor={(view) => {
                 viewRef.current = view;
+                const end = view.state.doc.length;
+                const { from, to } = caretRef.current ?? { from: end, to: end };
+                view.dispatch({
+                  selection: { anchor: Math.min(from, end), head: Math.min(to, end) },
+                });
                 if (pendingFocusRef.current) {
                   pendingFocusRef.current = false;
                   view.focus();

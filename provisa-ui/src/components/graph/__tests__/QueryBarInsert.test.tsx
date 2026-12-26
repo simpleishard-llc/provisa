@@ -12,11 +12,44 @@
 // at its cursor (its end before it was opened), and runs nothing.
 
 import { describe, it, expect, vi } from "vitest";
-import { act, render, renderHook } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
 import { MantineProvider } from "@mantine/core";
 import "../../../i18n";
 import { QueryBar } from "../QueryBar";
 import { useEditorInserter } from "../../../lib/editorInsert";
+
+// CodeMirror measures text with Range.getClientRects, which jsdom does not implement.
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect = () => new DOMRect();
+
+const SPARQL = "SELECT ?o WHERE { ?o a :Order }";
+
+function sparqlBar(changed: (q: string) => void) {
+  return render(
+    <MantineProvider>
+      <QueryBar
+        onRun={vi.fn()}
+        initialQuery={SPARQL}
+        onQueryChange={changed}
+        autoImpute={false}
+        namesOf={() => []}
+        onToggleAutoImpute={vi.fn()}
+        language="sparql"
+      />
+    </MantineProvider>,
+  );
+}
+
+async function openBar(): Promise<EditorView> {
+  fireEvent.click(document.querySelector(".gf-header-query-collapsed")!);
+  const content = await waitFor(() => {
+    const el = document.querySelector(".cm-content");
+    expect(el).not.toBeNull();
+    return el as HTMLElement;
+  });
+  return EditorView.findFromDOM(content)!;
+}
 
 describe("inserting into the query bar", () => {
   it.each([
@@ -45,5 +78,46 @@ describe("inserting into the query bar", () => {
     expect(run).not.toHaveBeenCalled();
     view.unmount();
     expect(result.current).toBeNull();
+  });
+
+  it("opened, the bar takes the insert at its cursor", async () => {
+    const changed = vi.fn();
+    sparqlBar(changed);
+    const view = await openBar();
+    act(() => view.dispatch({ selection: { anchor: 7 } }));
+    const { result } = renderHook(() => useEditorInserter("/sparql"));
+    act(() => result.current!("DISTINCT "));
+    expect(view.state.doc.toString()).toBe("SELECT DISTINCT ?o WHERE { ?o a :Order }");
+  });
+
+  it("closed after the reader left its cursor mid-text, the insert goes there and the bar opens with the cursor after it", async () => {
+    const changed = vi.fn();
+    sparqlBar(changed);
+    const opened = await openBar();
+    act(() => opened.dispatch({ selection: { anchor: 7 } }));
+    act(() => {
+      opened.contentDOM.focus();
+    });
+    act(() => {
+      opened.contentDOM.blur();
+    });
+    await waitFor(() => expect(document.querySelector(".cm-content")).toBeNull());
+    const { result } = renderHook(() => useEditorInserter("/sparql"));
+    act(() => result.current!("DISTINCT "));
+    expect(changed).toHaveBeenLastCalledWith("SELECT DISTINCT ?o WHERE { ?o a :Order }");
+    const reopened = EditorView.findFromDOM(
+      await waitFor(() => {
+        const el = document.querySelector(".cm-content");
+        expect(el).not.toBeNull();
+        return el as HTMLElement;
+      }),
+    )!;
+    expect(reopened.state.selection.main.head).toBe(16);
+  });
+
+  it("first opened, the cursor is at the end", async () => {
+    sparqlBar(vi.fn());
+    const view = await openBar();
+    expect(view.state.selection.main.head).toBe(SPARQL.length);
   });
 });
