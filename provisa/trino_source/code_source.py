@@ -185,37 +185,38 @@ def tables_of(rows: list[tuple[str, str, str, str]]) -> dict[str, dict]:
 
 async def discover(found: Coordinator, password: str | None) -> dict[str, dict]:
     """The tables of the catalog (its schema, where the source names one), from Trino's
-    information_schema, read with the source's credential (``password``: its value, read now)."""
-    import asyncio
+    information_schema, read with the source's credential (``password``: its value, read now)
+    over Trino's client protocol: the statement POSTed to /v1/statement, each page its nextUri
+    names read in turn. TLS is verified against the system's certificate authorities."""
+    import httpx
 
-    statement = columns_statement(found)
-
-    def _read() -> list[tuple[str, str, str, str]]:
-        from urllib.parse import urlsplit
-
-        import trino
-
-        address = urlsplit(found.server)
-        auth = None
-        if password is not None:
-            auth = trino.auth.BasicAuthentication(found.user, password)
-        connection = trino.dbapi.connect(
-            host=address.hostname,
-            port=address.port,
-            http_scheme=address.scheme,
-            user=found.user,
-            catalog=found.catalog,
-            auth=auth,
-            source="provisa",
+    auth = None
+    if password is not None:
+        auth = httpx.BasicAuth(found.user, password)
+    headers = {
+        "X-Trino-User": found.user,
+        "X-Trino-Source": "provisa",
+        "X-Trino-Catalog": found.catalog,
+    }
+    rows: list[tuple[str, str, str, str]] = []
+    async with httpx.AsyncClient(auth=auth, headers=headers, timeout=60) as client:
+        answer = await client.post(
+            f"{found.server}/v1/statement", content=columns_statement(found).encode()
         )
-        try:
-            cursor = connection.cursor()
-            cursor.execute(statement)
-            return [tuple(row) for row in cursor.fetchall()]
-        finally:
-            connection.close()
-
-    return tables_of(await asyncio.get_running_loop().run_in_executor(None, _read))
+        while True:
+            answer.raise_for_status()
+            page = answer.json()
+            if "error" in page:
+                error = page["error"]
+                raise ConfigRefused(
+                    f"the Trino source's catalog {found.catalog!r} could not be read: "
+                    f"{error['errorName']}: {error['message']}"
+                )
+            rows.extend(tuple(row) for row in page.get("data", []))  # a page may carry no rows
+            if "nextUri" not in page:
+                break
+            answer = await client.get(page["nextUri"])
+    return tables_of(rows)
 
 
 def configuration(found: Coordinator, tables: dict[str, dict]) -> dict:

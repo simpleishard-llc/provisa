@@ -294,3 +294,53 @@ def test_a_read_left_before_its_last_page_cancels_the_query(read):
         time.sleep(0.1)
     deletes = [p for m, p, *_ in served.requests if m == "DELETE"]
     assert deletes and deletes[0].startswith("/v1/statement/executing/q1/")
+
+
+def test_the_tables_are_discovered_from_information_schema_page_by_page():
+    import asyncio
+
+    with coordinator() as served:
+        found = tc.Coordinator(
+            server=served.url, catalog="lake", schema="s", user="reader", password=None
+        )
+        served.pages = [
+            (200, {"id": "q1", "nextUri": f"{served.url}/v1/statement/queued/q1/1"}),
+            (
+                200,
+                {
+                    "id": "q1",
+                    "data": [["s", "t", "id", "bigint"]],
+                    "nextUri": f"{served.url}/v1/statement/executing/q1/2",
+                },
+            ),
+            (200, {"id": "q1", "data": [["s", "t", "name", "varchar"]]}),
+        ]
+        tables = asyncio.run(tc.discover(found, "s3cret"))
+    assert tables == {
+        "t": {
+            "schema": "s",
+            "table": "t",
+            "columns": [{"name": "id", "type": "bigint"}, {"name": "name", "type": "varchar"}],
+        }
+    }
+    method, path, headers, body = served.requests[0]
+    assert (method, path, body) == ("POST", "/v1/statement", tc.columns_statement(found))
+    assert headers["authorization"] == "Basic " + base64.b64encode(b"reader:s3cret").decode()
+    assert headers["x-trino-catalog"] == "lake"
+
+
+def test_a_catalog_trino_cannot_read_is_refused_with_trinos_words():
+    import asyncio
+
+    with coordinator() as served:
+        found = tc.Coordinator(
+            server=served.url, catalog="nope", schema=None, user="reader", password=None
+        )
+        served.pages = [
+            (
+                200,
+                {"id": "q1", "error": {"errorName": "CATALOG_NOT_FOUND", "message": "no nope"}},
+            )
+        ]
+        with pytest.raises(tc.ConfigRefused, match="CATALOG_NOT_FOUND: no nope"):
+            asyncio.run(tc.discover(found, None))
