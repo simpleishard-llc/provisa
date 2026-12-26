@@ -164,7 +164,7 @@ def _cypher(boot, statement: str) -> list[dict]:
 def _sql(boot, statement: str) -> list[dict]:
     status, answer = _call(boot, "/data/sql", {"sql": statement})
     assert status == 200, answer
-    return _rows(answer)
+    return answer["data"]["sql"]
 
 
 def _bolt(boot, statements: list[str]) -> list[list[dict]]:
@@ -264,21 +264,21 @@ def test_sql_over_pgwire_orders_every_row_and_answers_within_the_cap(server):
 def _graphql(boot, query: str) -> list[dict]:
     status, answer = _call(boot, "/data/graphql", {"query": query})
     assert status == 200 and not answer.get("errors"), answer
-    return answer["data"]["ranked"]
+    return answer["data"]["s__ranked"]
 
 
 def test_graphql_orders_every_row_and_answers_within_the_cap(server):
-    top = _graphql(server, '{ ranked(order_by: "id desc", limit: 2) { id } }')
+    top = _graphql(server, '{ s__ranked(order_by: "id desc", limit: 2) { id } }')
     assert top == [{"id": 8}, {"id": 7}]
-    assert [r["id"] for r in _graphql(server, '{ ranked(order_by: "id desc") { id } }')] == [
+    assert [r["id"] for r in _graphql(server, '{ s__ranked(order_by: "id desc") { id } }')] == [
         8,
         7,
         6,
         5,
         4,
     ]
-    assert len(_graphql(server, "{ ranked(limit: 100) { id } }")) == _CAP
-    assert _graphql(server, "{ ranked(offset: 5) { id } }") == []
+    assert len(_graphql(server, "{ s__ranked(limit: 100) { id } }")) == _CAP
+    assert _graphql(server, "{ s__ranked(offset: 5) { id } }") == []
 
 
 _CYPHER_RANKED_TOP = "CALL ranked() YIELD id RETURN id ORDER BY id DESC LIMIT 2"
