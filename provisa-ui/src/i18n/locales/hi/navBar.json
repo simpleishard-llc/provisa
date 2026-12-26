@@ -112,6 +112,7 @@
     "shortContainerRegistries": "कंटेनर",
     "shortObservability": "टेलीमेट्री",
     "shortPlatformObservability": "प्लेटफ़ॉर्म टेलीमेट्री",
-    "shortRequests": "अनुरोध"
+    "shortRequests": "अनुरोध",
+    "itemAgents": "एजेंट"
   }
 }

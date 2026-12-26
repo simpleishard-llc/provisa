@@ -28,9 +28,9 @@ export function surfaceTrail(pathname: string): SurfaceTrail {
     if (item) return { section: group.labelKey, page: { to: item.to, labelKey: item.labelKey } };
   }
   for (const entry of NAV_BAR) {
-    if (entry.kind === "link" && under(pathname, entry.to)) {
-      return { section: null, page: { to: entry.to, labelKey: entry.labelKey } };
-    }
+    if (entry.kind !== "link") continue;
+    const page = [entry, ...(entry.pages ?? [])].find((e) => under(pathname, e.to));
+    if (page) return { section: null, page: { to: page.to, labelKey: page.labelKey } };
   }
   throw new Error(`${pathname} is no page of the navigation: a work surface's header needs one`);
 }

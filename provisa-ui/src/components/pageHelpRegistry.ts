@@ -115,7 +115,19 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     purpose: p("explore"),
     more: ["mcpExplore.intro"],
     docs: "conformance/mcp/",
-    placement: "list",
+    placement: "own",
+  },
+  "/agents": {
+    purpose: p("agents"),
+    more: ["agents.helpUse"],
+    docs: "commands/",
+    placement: "title",
+  },
+  "/agents/:name": {
+    purpose: p("agent"),
+    more: ["agents.helpViews", "agents.helpUpdates"],
+    docs: "commands/",
+    placement: "own",
   },
   "/python": { purpose: p("python"), docs: "python-client/", placement: "list" },
   "/notebook": {

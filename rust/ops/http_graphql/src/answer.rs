@@ -308,7 +308,11 @@ impl Adapter {
                 // answer's errors, sent or not.
                 Err(stopped) if !(sending.begun || source.past_first(&stopped)) => return Err(stopped.short(number)),
                 Err(stopped) => {
-                    match stopped.said() {
+                    let said = match stopped.said() {
+                        Some(said) => said.words(&self.teller).await,
+                        None => None,
+                    };
+                    match said {
                         Some(said) => {
                             // As Python ends a root whose rows fail part way (cache/parts.py).
                             sending.text.extend_from_slice(field.run.cut_short(sending.document() > start));
@@ -317,6 +321,8 @@ impl Adapter {
                             errors.push([br#"{"message":"#, quoted.as_bytes(), br#","path":["#, name, b"]}"].concat());
                             self.cut_short(String::from_utf8_lossy(name).into(), said);
                         }
+                        // The request itself is over, or Python could not say what failed: the
+                        // connection ends before the answer does.
                         None => whole = false,
                     }
                     (500, None)

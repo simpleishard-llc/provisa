@@ -1182,7 +1182,8 @@
       "invalid": "Агент недействителен: {{reason}}",
       "unknown_reference": "Агент ссылается на несуществующий объект ({{kind}}): {{names}}",
       "change_not_permitted": "Это изменит агента {{name}}: для этого нужно право {{right}} в {{domains}}",
-      "setting_refused": "Настройка {{setting}} не сохранена: {{reason}}"
+      "setting_refused": "Настройка {{setting}} не сохранена: {{reason}}",
+      "no_chat_page": "У агента {{name}} нет страницы чата"
     },
     "improvement_request": {
       "sign_in_required": "Войдите, чтобы попросить об исправлении.",

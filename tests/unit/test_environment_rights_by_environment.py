@@ -28,6 +28,7 @@ import httpx
 import pytest
 from sqlalchemy import insert, select
 
+from provisa.api import data_change_commands
 from provisa.api.admin import (  # noqa: F401 -- each binds the app's state as it is imported
     discovery,
     fakes_router,
@@ -89,6 +90,8 @@ ACTS: dict[str, tuple[str, str, dict | None]] = {
     "reset": ("POST", "/{env}/mutations/reset", None),
 }
 REFUSED = (403, "environments.capability_required")
+#: The answer to a token issued for another environment than the one its request changes.
+ELSEWHERE = (403, "environments.token_addresses_another")
 
 
 class _Deployment:
@@ -423,3 +426,242 @@ async def test_one_who_is_no_member_of_the_org_is_refused(deployment):
         )
     status, _answer = await deployment.ask("ada", "PATCH", "/prod", json={"protected": False})
     assert status == 403
+
+
+# -- a token addresses the environment it was issued for (REQ-1503) --------------------------------
+
+
+@pytest.mark.parametrize("act", ACTS)
+async def test_a_token_changes_no_environment_but_its_own(deployment, act):
+    """Boss administers prod and qa, and a token of prod's changes nothing in qa."""
+    method, path, body = ACTS[act]
+    token = await deployment.token("boss", "prod", "org_admin")
+    status, answer = await deployment.ask(
+        "boss", method, path.format(env="qa"), token=token, json=body
+    )
+    assert (status, _code(answer)) == ELSEWHERE, answer.text
+
+
+async def test_a_token_manages_the_environment_it_was_issued_for(deployment):
+    body = {"protected": True}
+    for env, other in (("dev", "prod"), ("prod", "dev"), ("qa", "dev")):
+        token = await deployment.token("kit", env, "approver")
+        status, answer = await deployment.ask("kit", "PATCH", f"/{env}", token=token, json=body)
+        assert status == 200, answer.text
+        status, answer = await deployment.ask("kit", "PATCH", f"/{other}", token=token, json=body)
+        assert (status, _code(answer)) == ELSEWHERE, answer.text
+        status, answer = await deployment.ask("kit", "PATCH", f"/{other}", served=env, json=body)
+        assert status == 200, answer.text
+
+
+async def test_a_sandbox_token_changes_any_environment_of_its_sandbox(deployment, monkeypatch):
+    monkeypatch.setattr("provisa.auth.pat.is_demo_sandbox", lambda org_id: org_id == ORG)
+    token = await deployment.token("kit", "dev", "approver")
+    status, answer = await deployment.ask(
+        "kit", "PATCH", "/qa", token=token, json={"protected": True}
+    )
+    assert status == 200, answer.text
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "", {"name": "mine", "data_mode": "unbound"}),
+        ("GET", "/-/repo-integration", None),
+        ("PUT", "/-/repo-integration", {"remote": None}),
+        ("GET", "/-/repo/history?ref=prod", None),
+        ("GET", "/-/repo/files?ref=prod", None),
+    ],
+)
+async def test_an_act_on_the_organization_takes_a_token_of_prod(deployment, method, path, body):
+    token = await deployment.token("kit", "dev", "approver")
+    status, answer = await deployment.ask("kit", method, path, token=token, json=body)
+    assert (status, _code(answer)) == ELSEWHERE, answer.text
+
+
+async def test_a_token_decides_requests_into_its_own_environment_alone(deployment):
+    held = await deployment.proposed("prod")
+    path, no = f"/-/merge-requests/{held}/decide", {"approve": False, "note": "no"}
+    token = await deployment.token("kit", "dev", "approver")
+    status, answer = await deployment.ask("kit", "POST", path, token=token, json=no)
+    assert (status, _code(answer)) == ELSEWHERE, answer.text
+    assert await deployment.state_of(held) == env_approvals.REQUESTED
+    token = await deployment.token("kit", "prod", "approver")
+    status, answer = await deployment.ask("kit", "POST", path, token=token, json=no)
+    assert status == 200, answer.text
+
+
+async def test_owning_another_environment_does_not_open_it_to_a_token(deployment):
+    async with deployment.platform.acquire() as conn:
+        await conn.execute_core(
+            environments.update().where(environments.c.name == "qa").values(created_by="ada")
+        )
+    token = await deployment.token("ada", "dev", "keeper")
+    for method, path, body in (
+        ("POST", "/qa/deploy", {"ref": "qa", "message": "m"}),
+        ("POST", "/qa/rebuild", None),
+        ("POST", "/qa/push", None),
+    ):
+        status, answer = await deployment.ask("ada", method, path, token=token, json=body)
+        assert (status, _code(answer)) == ELSEWHERE, answer.text
+
+
+async def test_deleting_an_owned_environment_takes_a_token_of_it(deployment):
+    async with deployment.platform.acquire() as conn:
+        await conn.execute_core(
+            environments.update().where(environments.c.name == "qa").values(created_by="ada")
+        )
+    async with deployment.stores["qa"].acquire() as conn:
+        await conn.execute_core(
+            roles_table.update()
+            .where(roles_table.c.id == "keeper")
+            .values(capabilities=[*_SWITCHES, "environment_owned_management"])
+        )
+    token = await deployment.token("ada", "dev", "keeper")
+    status, answer = await deployment.ask("ada", "DELETE", "/qa", token=token)
+    assert (status, _code(answer)) == ELSEWHERE, answer.text
+
+
+async def test_a_token_proposes_from_its_environment_and_lands_in_it(deployment):
+    """Proposing changes nothing in prod; a merge that lands at once changes its target."""
+    merge = {"from_env": "dev", "message": "done"}
+    dev = await deployment.token("kit", "dev", "approver")
+    status, answer = await deployment.ask("kit", "POST", "/prod/merge", token=dev, json=merge)
+    assert status == 200, answer.text
+    assert answer.json()["requires_approval"] is True
+    status, answer = await deployment.ask(
+        "kit", "GET", "/prod/merge-preview?from_env=dev", token=dev
+    )
+    assert status == 200, answer.text
+    status, answer = await deployment.ask("kit", "POST", "/qa/merge", token=dev, json=merge)
+    assert (status, _code(answer)) == ELSEWHERE, answer.text
+
+    qa = await deployment.token("kit", "qa", "approver")
+    status, answer = await deployment.ask("kit", "POST", "/qa/merge", token=qa, json=merge)
+    assert _code(answer) != ELSEWHERE[1], answer.text
+    assert status not in (401, 403), answer.text
+    # Retiring the source changes it too, and a merge between two others is neither's.
+    retiring = {**merge, "retire_source": True}
+    status, answer = await deployment.ask("kit", "POST", "/qa/merge", token=qa, json=retiring)
+    assert (status, _code(answer)) == ELSEWHERE, answer.text
+    status, answer = await deployment.ask("kit", "POST", "/prod/merge", token=qa, json=merge)
+    assert (status, _code(answer)) == ELSEWHERE, answer.text
+
+
+# -- a deploy reads the branch it names (REQ-1524) -------------------------------------------------
+
+
+async def test_a_deploy_of_another_environments_branch_asks_to_browse_it(deployment):
+    """Ada manages dev and only reads qa; kit manages both."""
+    deploy = {"ref": "qa", "message": "m", "dry_run": True}
+    status, answer = await deployment.ask("ada", "POST", "/dev/deploy", served="dev", json=deploy)
+    assert (status, _code(answer)) == REFUSED, answer.text
+    assert answer.json()["params"]["env"] == "qa"
+    # Kit may browse it, signed in or with the token of the environment changed: the branch is
+    # then looked for, and this repository has none by the name.
+    token = await deployment.token("kit", "dev", "approver")
+    for given in ({"served": "dev"}, {"token": token}):
+        status, answer = await deployment.ask("kit", "POST", "/dev/deploy", json=deploy, **given)
+        assert (status, _code(answer)) == (404, "environments.unknown_ref"), answer.text
+    # Its own branch, a commit and a remote's branch name no other environment.
+    for ref in ("dev", "a" * 40, "origin/main"):
+        status, answer = await deployment.ask(
+            "ada", "POST", "/dev/deploy", served="dev", json={**deploy, "ref": ref}
+        )
+        assert status != 403, answer.text
+
+
+# -- the environment commands ----------------------------------------------------------------------
+
+COMMANDS = {
+    "environment_reset_mutations": {},
+    "environment_recopy_sources": {"sources": None},
+    "environment_generate_model": {"runs": None, "seed": 1, "scale": 1.0, "digest": None},
+}
+
+
+async def _command(
+    deployment, name: str, env: str, role: str, identity: AuthIdentity, served: str
+) -> str:
+    """What the command answers: "done", or the code it is refused with."""
+    import provisa.api.app as app_mod
+    from provisa.api.errors import ApiError
+    from provisa.audit.context import audit_identity_scope
+    from provisa.auth.derived_roles import principal_scope
+
+    state = app_mod.state
+    state.contexts[role] = object()
+    with (
+        serving(ORG, served),
+        audit_identity_scope(identity.user_id, "http"),
+        principal_scope(state, identity, role),
+    ):
+        try:
+            await getattr(data_change_commands, name)({"env": env, **COMMANDS[name]}, state, role)
+        except ApiError as refused:
+            return refused.code
+    return "done"
+
+
+def _caller(who: str, roles: list[str], *, token_of: str | None = None) -> AuthIdentity:
+    """``who`` as the sign-in resolved them: by password, or by a token of one environment."""
+    pat = token_of is not None
+    return AuthIdentity(
+        user_id=who,
+        email=None,
+        display_name=None,
+        roles=list(roles),
+        acting_roles=list(roles),
+        active_org_id=ORG,
+        raw_claims={"scopes": list(roles), "token_name": "t"} if pat else {},
+        credential="pat" if pat else None,
+        credential_env=token_of,
+        owner_roles=list(roles) if pat else None,
+    )
+
+
+@pytest.fixture(params=["claims", "provisa"])
+def source(request, deployment):
+    import provisa.api.app as app_mod
+
+    app_mod.state.auth_config = {
+        **(app_mod.state.auth_config or {}),
+        "assignments_source": request.param,
+    }
+    return request.param
+
+
+#: What each command answers a caller who may give it, in an environment of inherited data.
+ALLOWED = {
+    "environment_reset_mutations": "done",
+    "environment_recopy_sources": "done",
+    "environment_generate_model": "environments.not_synthetic",
+}
+
+
+@pytest.mark.parametrize("name", COMMANDS)
+async def test_a_command_works_for_a_token(deployment, source, name):
+    identity = _caller("lee", ["org_admin"], token_of="dev")
+    got = await _command(deployment, name, "dev", "org_admin", identity, "dev")
+    assert got == ALLOWED[name]
+
+
+@pytest.mark.parametrize("name", COMMANDS)
+async def test_a_command_changes_no_environment_but_the_tokens(deployment, source, name):
+    """Boss administers qa, by a session served anywhere and by a token of qa's."""
+    session = _caller("boss", ["org_admin"])
+    assert await _command(deployment, name, "qa", "org_admin", session, "prod") == ALLOWED[name]
+    token = _caller("boss", ["org_admin"], token_of="prod")
+    got = await _command(deployment, name, "qa", "org_admin", token, "prod")
+    assert got == ELSEWHERE[1]
+
+
+@pytest.mark.parametrize("name", COMMANDS)
+@pytest.mark.parametrize("token_of", [None, "dev"])
+async def test_a_command_acts_as_several_roles_together(deployment, source, name, token_of):
+    identity = _caller("lee", ["analyst", "org_admin"], token_of=token_of)
+    got = await _command(deployment, name, "dev", "meta:analyst+org_admin", identity, "dev")
+    assert got == ALLOWED[name]
+    identity = _caller("ada", ["analyst", "viewer"], token_of=token_of)
+    got = await _command(deployment, name, "dev", "meta:analyst+viewer", identity, "dev")
+    assert got not in ("done", ALLOWED[name])

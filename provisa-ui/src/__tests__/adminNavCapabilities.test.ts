@@ -312,6 +312,7 @@ describe("admin surface capabilities", () => {
       "context",
       "/data-products",
       "explore",
+      "/agents", // REQ-2465
       "security",
     ]);
     expect(

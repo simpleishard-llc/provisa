@@ -13,7 +13,7 @@
 // as any link is, and Back returns to the graph as it was.
 
 import { detailHref } from "../components/list/useDetailParam";
-import { NAV_BAR, NAV_GROUPS } from "../components/navGroups";
+import { NAV_GROUPS, barPage } from "../components/navGroups";
 import { meetsRequirement, type CapabilityRequirement } from "./capabilities";
 
 /** Each thing a graph draws or joins, by the page it lives on. */
@@ -140,8 +140,8 @@ export function termReviewHref(scan: number, draft?: number): string {
  * one, so a path with none is a defect, not a page every member opens. */
 export function pageRequirement(href: string): CapabilityRequirement {
   const path = href.split("?")[0];
-  const link = NAV_BAR.find((e) => e.kind === "link" && e.to === path);
-  if (link?.kind === "link") return link;
+  const link = barPage(path);
+  if (link !== undefined) return link;
   for (const group of NAV_GROUPS) {
     const item = group.items.find((i) => i.to === path && !i.comingSoon);
     if (item) return item;

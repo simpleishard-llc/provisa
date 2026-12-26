@@ -147,7 +147,7 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
 
   // ── Confirmations ──────────────────────────────────────────────────────────────────────────────
   "components/ConfirmDialog.tsx::#1": { kind: "confirm", what: "the shared confirmation" },
-  "components/ChatPanel.tsx::#2": { kind: "confirm", what: "asks before Polly acts" },
+  "components/ChatRequests.tsx::#1": { kind: "confirm", what: "asks before Polly acts" },
   "components/DependentsDialog.tsx::dependentsDialog.title": {
     kind: "confirm",
     what: "why an object cannot be deleted yet: what still refers to it",
@@ -253,7 +253,7 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   "tour/TourMenu.tsx::tour.menu.title": { kind: "picker", what: "the tour to take" },
 
   // ── Prompts ───────────────────────────────────────────────────────────────────────────────────
-  "components/ChatPanel.tsx::#3": { kind: "prompt", what: "a file Polly asks for" },
+  "components/ChatRequests.tsx::#2": { kind: "prompt", what: "a file Polly asks for" },
   "components/erd/ErdLayoutMenu.tsx::erdLayouts.saveAsTitle": {
     kind: "prompt",
     what: "the name to save an ERD layout under",

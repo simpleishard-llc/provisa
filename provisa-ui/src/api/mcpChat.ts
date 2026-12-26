@@ -15,7 +15,8 @@ const API_BASE = import.meta.env.VITE_API_BASE || "";
 /** REQ-1804: whether Polly (the chat assistant) has a usable vendor/model/credential. */
 export interface McpChatStatus {
   configured: boolean;
-  reason: string;
+  /** What is missing; null for a person who may not administer the organization. */
+  reason: string | null;
 }
 
 export async function fetchMcpChatStatus(): Promise<McpChatStatus> {

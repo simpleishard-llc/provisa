@@ -243,6 +243,10 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
         "contract",
         "settings",
         "layout",
+        "purpose",
+        "update_when",
+        "plan",
+        "views",
     ),
     # REQ-2180: the build reads an offer's product, role and data level (its synthetic masks);
     # the rest of its terms are read from the store when asked.
