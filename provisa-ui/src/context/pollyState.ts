@@ -29,6 +29,54 @@ export interface PollyState {
   showExchange: (exchange: PollyExchange) => void;
   /** The exchange last handed to showExchange, numbered so a second showing of it is its own. */
   shownExchange: { id: number; exchange: PollyExchange } | null;
+  /**
+   * REQ-2436: whether Polly's model is configured (REQ-1804), as last read; null until read. An
+   * inline Polly entry is shown only when true.
+   */
+  configured: boolean | null;
+  setConfigured: (configured: boolean) => void;
+  /** REQ-2436: open an inline Polly box anchored where the reader works. One at a time. */
+  askInline: (ask: InlineAskRequest) => void;
+  /** The inline box open now, or null. */
+  inlineAsk: InlineAsk | null;
+  closeInline: () => void;
+}
+
+/** REQ-2436: one request a box offers: sent at once, or put in its request box to finish. */
+export interface InlineAction {
+  label: string;
+  testId: string;
+  /** Sent as it is. */
+  prompt?: string;
+  /** Put in the request box, for the reader to finish and send. */
+  prefill?: string;
+}
+
+/** REQ-2436: where an editor ask's answer goes, on the reader's choice. Each says why it did not
+ *  write (the editor no longer holds what was asked about), or null once written. */
+export interface InlineApply {
+  replace: (text: string) => string | null;
+  insertBelow: (text: string) => string | null;
+}
+
+/** REQ-2436: what a page asks an inline box for. */
+export interface InlineAskRequest {
+  /** What the box is anchored to. */
+  anchor: HTMLElement;
+  /** Where focus goes back to when the box closes. */
+  returnFocus: () => void;
+  /** Offered as buttons. */
+  actions: InlineAction[];
+  /** The prompt a typed request is sent as. */
+  typed: (request: string) => string;
+  /** For an ask from an editor or an error: where an answer's statement may go. */
+  apply?: InlineApply;
+  /** True for an ask whose answer changes nothing on the screen until the reader chooses. */
+  holdScreen: boolean;
+}
+
+export interface InlineAsk extends InlineAskRequest {
+  id: number;
 }
 
 export interface PollyExchange {

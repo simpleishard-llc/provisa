@@ -8,9 +8,14 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchMcpChatStatus } from "../api/mcpChat";
-import { PollyContext, type PollyExchange } from "./pollyState";
+import {
+  PollyContext,
+  type InlineAsk,
+  type InlineAskRequest,
+  type PollyExchange,
+} from "./pollyState";
 
 export function PollyProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -18,11 +23,14 @@ export function PollyProvider({ children }: { children: ReactNode }) {
   // the button instead of an open panel that only reveals the problem after the user has already
   // typed and sent a message.
   const [checkingConfig, setCheckingConfig] = useState(false);
+  // REQ-2436: the inline entries are shown only on a configured model, read by Polly's panel.
+  const [configured, setConfigured] = useState<boolean | null>(null);
   const [unconfiguredReason, setUnconfiguredReason] = useState<string | null>(null);
   const openPolly = useCallback(async () => {
     setCheckingConfig(true);
     try {
       const status = await fetchMcpChatStatus();
+      setConfigured(status.configured);
       if (status.configured) {
         setOpen(true);
       } else {
@@ -45,6 +53,14 @@ export function PollyProvider({ children }: { children: ReactNode }) {
     setShownExchange((prev) => ({ id: (prev?.id ?? 0) + 1, exchange }));
     setOpen(true);
   }, []);
+  const [inlineAsk, setInlineAsk] = useState<InlineAsk | null>(null);
+  // Numbered across the session: each ask's question is found by its number in the conversation.
+  const askSeq = useRef(0);
+  const askInline = useCallback((ask: InlineAskRequest) => {
+    askSeq.current += 1;
+    setInlineAsk({ ...ask, id: askSeq.current });
+  }, []);
+  const closeInline = useCallback(() => setInlineAsk(null), []);
   const value = useMemo(
     () => ({
       open,
@@ -55,8 +71,25 @@ export function PollyProvider({ children }: { children: ReactNode }) {
       closePolly,
       showExchange,
       shownExchange,
+      configured,
+      setConfigured,
+      askInline,
+      inlineAsk,
+      closeInline,
     }),
-    [open, checkingConfig, unconfiguredReason, openPolly, closePolly, showExchange, shownExchange],
+    [
+      open,
+      checkingConfig,
+      unconfiguredReason,
+      openPolly,
+      closePolly,
+      showExchange,
+      shownExchange,
+      configured,
+      askInline,
+      inlineAsk,
+      closeInline,
+    ],
   );
   return <PollyContext.Provider value={value}>{children}</PollyContext.Provider>;
 }

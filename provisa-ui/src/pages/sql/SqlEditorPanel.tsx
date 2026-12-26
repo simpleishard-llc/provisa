@@ -54,6 +54,10 @@ import { EditorTabStrip } from "../../components/EditorTabStrip";
 import { statementHasOwnLimit, statementLabel } from "./sqlHelpers";
 import type { TimesTaken } from "./timeTravelArgs";
 import { ConvertToApiModal } from "./ConvertToApiModal";
+import { AskPollyButton, INLINE_POLLY_HOST } from "../../components/InlinePolly";
+import { useInlinePollyReady } from "../../components/inlinePollyReady";
+import { usePolly } from "../../context/pollyState";
+import { SQL_LANGUAGE, editorAsk } from "./inlinePollySql";
 
 /** The height of the NL strip's box and button (Mantine's xs input). */
 const NL_ROW_HEIGHT = "1.875rem";
@@ -185,6 +189,9 @@ export function SqlEditorPanel({
   const [viewSaveError, setViewSaveError] = React.useState("");
   // REQ-2377: the statement Convert to API was pressed for; null while its answer is closed.
   const [converting, setConverting] = React.useState<string | null>(null);
+  // REQ-2436: Polly asked about the editor's selection, in a box anchored at the editor.
+  const inlineReady = useInlinePollyReady();
+  const { askInline } = usePolly();
 
   // REQ-1968, REQ-2277 rule 2: an empty box never disables an action. The press checks what that
   // action needs: the statement, or the NL box for Generate.
@@ -344,6 +351,7 @@ export function SqlEditorPanel({
           position: "relative",
         }}
         className={HOVER_BAR_HOST}
+        {...(inlineReady ? { [INLINE_POLLY_HOST]: "" } : {})}
       >
         {nlLoading && (
           <div
@@ -430,6 +438,15 @@ export function SqlEditorPanel({
             }}
             testId="sql-convert-api"
           />
+          {inlineReady && (
+            <AskPollyButton
+              testId="sql-ask-polly"
+              // The editor this button floats over has been created: it set the view.
+              onAsk={(anchor) =>
+                askInline(editorAsk(editorViewRef.current!, anchor, SQL_LANGUAGE, t))
+              }
+            />
+          )}
         </HoverBar>
         {converting !== null && (
           <ConvertToApiModal

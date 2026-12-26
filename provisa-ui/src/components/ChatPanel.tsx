@@ -29,6 +29,9 @@ import { ChatConversation } from "./ChatConversation";
 import { ChatChoice, ChatDialogs } from "./ChatRequests";
 import { FormFooter } from "./form/FormLayout";
 import { Tip } from "./Tip";
+import { fetchMcpChatStatus } from "../api/mcpChat";
+import { INLINE_POLLY_HOST, INLINE_POLLY_TRIGGER, InlinePollyBox } from "./InlinePolly";
+import { useShortcutForFocus } from "./shortcut/shortcuts";
 
 const DEFAULT_WIDTH = 360;
 
@@ -60,7 +63,27 @@ export function ChatPanel() {
     openPolly,
     closePolly,
     shownExchange,
+    configured,
+    setConfigured,
+    inlineAsk,
   } = usePolly();
+
+  // REQ-2436: inline Polly is offered only on a configured model (REQ-1804), so whether it is is
+  // read once her panel is mounted (for who holds the chat right), not only when it is opened. A
+  // failed read leaves it unknown, and inline Polly is not offered.
+  useEffect(() => {
+    let live = true;
+    fetchMcpChatStatus()
+      .then((status) => {
+        if (live) setConfigured(status.configured);
+      })
+      .catch((e: unknown) => console.error("Polly's configuration could not be read:", e));
+    return () => {
+      live = false;
+    };
+  }, [setConfigured]);
+  // REQ-2436: one shortcut opens inline Polly wherever focus is in a region that offers it.
+  useShortcutForFocus("askPolly", INLINE_POLLY_HOST, INLINE_POLLY_TRIGGER, configured === true);
 
   // Resizable width (REQ-1795), persisted per browser so it survives closing/reopening the
   // panel and page reloads. Dragged from a handle on the drawer's left edge.
@@ -99,9 +122,19 @@ export function ChatPanel() {
     push({ role: "assistant", text: answer });
   }, [shownExchange]);
 
+  // REQ-2436: the inline box, with this panel's session; what she asks the reader while the panel
+  // is closed is asked over the page.
+  const inline = inlineAsk && (
+    <>
+      <InlinePollyBox key={inlineAsk.id} ask={inlineAsk} session={session} panelOpen={open} />
+      {!open && <ChatDialogs session={session} polly />}
+    </>
+  );
+
   if (!open) {
     return (
       <>
+        {inline}
         <Tip text={t("chatPanel.toggleTooltip")} position="left">
           <ActionIcon
             variant="filled"
@@ -232,6 +265,7 @@ export function ChatPanel() {
         <ChatChoice session={session} />
       </Box>
       <ChatDialogs session={session} polly />
+      {inline}
     </>
   );
 }

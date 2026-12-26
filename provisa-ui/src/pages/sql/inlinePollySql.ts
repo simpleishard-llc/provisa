@@ -1,0 +1,159 @@
+// Copyright (c) 2026 Kenneth Stott
+// Canary: 9c3e7a15-2b84-4d6f-a019-5e8d2c7b4f61
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2436: the inline Polly asks a query editor offers, from a selection or from an error under it.
+// What is asked about is the editor's selection, or its whole text when nothing is selected; an
+// answer's statement goes back there only when the reader chooses Replace selection or Insert
+// below, and only while the editor still holds what was asked about.
+
+import type { EditorView } from "@codemirror/view";
+import type { TFunction } from "i18next";
+import type { InlineApply, InlineAskRequest } from "../../context/pollyState";
+
+/** The language an editor holds: its name in a sentence and its code fence's tag. */
+export interface EditorLanguage {
+  name: string;
+  fence: string;
+}
+
+export const SQL_LANGUAGE: EditorLanguage = { name: "SQL", fence: "sql" };
+
+/** What an ask is about: the selection, or the whole text when nothing is selected. */
+function target(view: EditorView) {
+  const sel = view.state.selection.main;
+  const doc = view.state.doc;
+  const [from, to] = sel.empty ? [0, doc.length] : [sel.from, sel.to];
+  return { from, to, text: doc.sliceString(from, to) };
+}
+
+/** Writes into `view` at `from`..`to` only while it still holds `original` there. */
+export function editorApply(
+  view: EditorView,
+  from: number,
+  to: number,
+  original: string,
+  changed: string,
+): InlineApply {
+  const holds = () => view.state.doc.sliceString(from, to) === original;
+  return {
+    replace: (text) => {
+      if (!holds()) return changed;
+      view.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: from + text.length },
+      });
+      return null;
+    },
+    insertBelow: (text) => {
+      if (!holds()) return changed;
+      const at = view.state.doc.lineAt(to).to;
+      const insert = `\n${text}`;
+      view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length } });
+      return null;
+    },
+  };
+}
+
+/** An ask from the editor: Explain, Fix, Optimize, or a typed request about the selection. */
+export function editorAsk(
+  view: EditorView,
+  anchor: HTMLElement,
+  lang: EditorLanguage,
+  t: TFunction,
+): InlineAskRequest {
+  const { from, to, text } = target(view);
+  const vars = { lang: lang.name, fence: lang.fence, text };
+  return {
+    anchor,
+    returnFocus: () => view.focus(),
+    actions: [
+      {
+        label: t("inlinePolly.explain"),
+        testId: "inline-polly-explain",
+        prompt: t("inlinePolly.promptExplain", vars),
+      },
+      {
+        label: t("inlinePolly.fix"),
+        testId: "inline-polly-fix",
+        prompt: t("inlinePolly.promptFix", vars),
+      },
+      {
+        label: t("inlinePolly.optimize"),
+        testId: "inline-polly-optimize",
+        prompt: t("inlinePolly.promptOptimize", vars),
+      },
+    ],
+    typed: (request) => t("inlinePolly.promptTyped", { ...vars, request }),
+    apply: editorApply(view, from, to, text, t("inlinePolly.editorChanged")),
+    holdScreen: true,
+  };
+}
+
+/** An ask from an error the editor's statement raised: Explain, Fix, or a typed request. */
+export function errorAsk(
+  view: EditorView,
+  anchor: HTMLElement,
+  error: string,
+  lang: EditorLanguage,
+  t: TFunction,
+): InlineAskRequest {
+  const { from, to, text } = target(view);
+  const vars = { lang: lang.name, fence: lang.fence, text, error };
+  return {
+    anchor,
+    returnFocus: () => anchor.focus(),
+    actions: [
+      {
+        label: t("inlinePolly.explain"),
+        testId: "inline-polly-explain",
+        prompt: t("inlinePolly.promptErrorExplain", vars),
+      },
+      {
+        label: t("inlinePolly.fix"),
+        testId: "inline-polly-fix",
+        prompt: t("inlinePolly.promptErrorFix", vars),
+      },
+    ],
+    typed: (request) => t("inlinePolly.promptErrorTyped", { ...vars, request }),
+    apply: editorApply(view, from, to, text, t("inlinePolly.editorChanged")),
+    holdScreen: true,
+  };
+}
+
+/** An ask from a result column's header: Describe this column, or Filter (finished by the reader).
+ *  Only the column's name and type and the statement are sent, never a row's values. Filtering is
+ *  what the reader asked for, so she may set the grid's filter herself (REQ-2430). */
+export function columnAsk(
+  anchor: HTMLElement,
+  column: string,
+  type: string,
+  statement: string,
+  t: TFunction,
+): InlineAskRequest {
+  const vars = { column, type, statement };
+  return {
+    anchor,
+    returnFocus: () => anchor.focus(),
+    actions: [
+      {
+        label: t("inlinePolly.filter"),
+        testId: "inline-polly-filter",
+        prefill: t("inlinePolly.prefillFilter", vars),
+      },
+      {
+        label: t("inlinePolly.describeColumn"),
+        testId: "inline-polly-describe",
+        prompt: t("inlinePolly.promptDescribeColumn", vars),
+      },
+    ],
+    typed: (request) => t("inlinePolly.promptColumnTyped", { ...vars, request }),
+    holdScreen: false,
+  };
+}

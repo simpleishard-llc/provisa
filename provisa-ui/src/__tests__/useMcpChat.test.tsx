@@ -43,6 +43,7 @@ describe("useMcpChat current_route", () => {
           runAdminMutation: vi.fn(),
           chooseFile: vi.fn(),
           changed: vi.fn(),
+          refuse: () => null,
         },
         "/admin/ai-models",
       ),
@@ -72,6 +73,7 @@ describe("useMcpChat current_route", () => {
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
 
@@ -113,6 +115,7 @@ describe("useMcpChat streaming text accumulation", () => {
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
 
@@ -139,9 +142,15 @@ describe("useMcpChat tool strip", () => {
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
-  const sent = (sql: string, id: string) => ({ type: "tool_use", id, name: "run_sql", input: { sql } });
+  const sent = (sql: string, id: string) => ({
+    type: "tool_use",
+    id,
+    name: "run_sql",
+    input: { sql },
+  });
   const ended = (id: string, is_error: boolean) => ({
     type: "tool_result",
     id,
@@ -222,16 +231,18 @@ describe("useMcpChat history", () => {
   }
 
   const chat = (navigate: () => void = vi.fn()) =>
-    renderHook(({ role }) =>
-      useMcpChat(role, {
-        navigate,
-        confirm: vi.fn(),
-        runMutation: vi.fn(),
-        presentChoice: vi.fn(),
-        runAdminMutation: vi.fn(),
-        chooseFile: vi.fn(),
-        changed: vi.fn(),
-      }),
+    renderHook(
+      ({ role }) =>
+        useMcpChat(role, {
+          navigate,
+          confirm: vi.fn(),
+          runMutation: vi.fn(),
+          presentChoice: vi.fn(),
+          runAdminMutation: vi.fn(),
+          chooseFile: vi.fn(),
+          changed: vi.fn(),
+          refuse: () => null,
+        }),
       { initialProps: { role: "analyst" } },
     );
 
@@ -379,7 +390,10 @@ describe("useMcpChat history", () => {
     await act(async () => result.current.send("open the sources page"));
     expect(posted[1]).toEqual([
       { role: "user", content: "open the sources page" },
-      { role: "user", content: expect.stringContaining('environment changed from "prod" to "dev"') },
+      {
+        role: "user",
+        content: expect.stringContaining('environment changed from "prod" to "dev"'),
+      },
     ]);
     await act(async () => result.current.send("thanks"));
     expect(posted[2]).toEqual([

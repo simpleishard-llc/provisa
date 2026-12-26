@@ -82,6 +82,7 @@ function renderAnalyze(analyzePlan: ExplainResponse | null, analyzeError = "") {
       sqlText="SELECT id FROM orders"
       setSqlText={vi.fn()}
       setRole={vi.fn()}
+      editorViewRef={{ current: null }}
     />,
   );
 }

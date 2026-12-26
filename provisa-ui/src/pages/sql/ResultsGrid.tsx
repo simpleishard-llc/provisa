@@ -46,6 +46,10 @@ import {
   telemetryParamValue,
 } from "../../components/telemetry/traceDetails";
 import { Tip } from "../../components/Tip";
+import { AskPollyButton, INLINE_POLLY_HOST } from "../../components/InlinePolly";
+import { useInlinePollyReady } from "../../components/inlinePollyReady";
+import { usePolly } from "../../context/pollyState";
+import { columnAsk } from "./inlinePollySql";
 
 interface ResultsGridProps {
   grid: ResultsGridState;
@@ -76,6 +80,8 @@ interface ResultsGridProps {
   /** REQ-029: shown where the rows would be when the result was written to the results store
       instead of coming back. The toolbar stays, so the reader can narrow the query and run again. */
   notice?: ReactNode;
+  /** REQ-2436: the statement that made these rows; given, each column's header offers Ask Polly. */
+  pollyStatement?: string;
 }
 
 export function ResultsGrid({
@@ -91,8 +97,12 @@ export function ResultsGrid({
   selectedRow,
   cellHref,
   notice,
+  pollyStatement,
 }: ResultsGridProps) {
   const { t } = useTranslation();
+  const inlineReady = useInlinePollyReady();
+  const { askInline } = usePolly();
+  const askColumns = inlineReady && pollyStatement !== undefined;
   // REQ-2115: Polly's read_screen reports the grid's columns and row count, never its rows.
   // REQ-2430: and each column's type, whether the rows are a sample, and the sort and grouping in
   // force, so she sets the grid's own controls from where they stand.
@@ -451,6 +461,7 @@ export function ResultsGrid({
                         width: colWidths[c] ?? autoWidths[c] ?? 140,
                         minWidth: COL_MIN,
                       }}
+                      {...(askColumns ? { [INLINE_POLLY_HOST]: "" } : {})}
                     >
                       <div className="th-label" onClick={() => handleSort(c)}>
                         {/* REQ-2430: the column's name is the sort control a reader and Polly reach
@@ -572,6 +583,22 @@ export function ResultsGrid({
                             rowsHeld={rowsHeld}
                             onApply={(spec) => setFilterSpec(c, spec)}
                           />
+                          {askColumns && (
+                            <AskPollyButton
+                              testId={`results-ask-polly-${c}`}
+                              onAsk={(anchor) =>
+                                askInline(
+                                  columnAsk(
+                                    anchor,
+                                    columnLabel(c),
+                                    columnKinds[c],
+                                    pollyStatement,
+                                    t,
+                                  ),
+                                )
+                              }
+                            />
+                          )}
                         </div>
                       )}
                       <div

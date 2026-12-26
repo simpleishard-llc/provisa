@@ -1178,6 +1178,7 @@ export function SqlPage() {
                 running={running}
                 stopped={stopped}
                 resultError={resultError}
+                editorViewRef={editorViewRef}
                 noQuery={noQueryTab === activeTabId}
                 resultRedirect={resultRedirect}
                 resultRows={resultRows}

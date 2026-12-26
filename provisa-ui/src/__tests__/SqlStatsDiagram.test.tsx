@@ -57,6 +57,7 @@ function renderStats(queryStats: unknown) {
       sqlText="SELECT 1"
       setSqlText={vi.fn()}
       setRole={vi.fn()}
+      editorViewRef={{ current: null }}
     />,
   );
 }

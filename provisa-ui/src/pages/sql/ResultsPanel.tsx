@@ -14,7 +14,7 @@ import type { ResultRedirect } from "../../types/resultRedirect";
 import { ResultRedirectNotice } from "../../components/ResultRedirectNotice";
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Box, Button, Table } from "@mantine/core";
+import { Badge, Box, Button, Group, Table } from "@mantine/core";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { entityName } from "../../components/entityName";
 import { History, BarChart2, Maximize2 } from "lucide-react";
@@ -37,6 +37,11 @@ import { ResultPanel } from "../../components/explore/ResultPanel";
 import { statementLabel } from "./statementResults";
 import type { StatementResult } from "./statementResults";
 import type { ScreenSample } from "../../mcp/screenState";
+import type { EditorView } from "@codemirror/view";
+import { AskPollyButton, INLINE_POLLY_HOST } from "../../components/InlinePolly";
+import { useInlinePollyReady } from "../../components/inlinePollyReady";
+import { usePolly } from "../../context/pollyState";
+import { SQL_LANGUAGE, errorAsk } from "./inlinePollySql";
 
 interface ResultsPanelProps {
   resultTab: ResultTab;
@@ -70,6 +75,8 @@ interface ResultsPanelProps {
   sqlText: string;
   setSqlText: React.Dispatch<React.SetStateAction<string>>;
   setRole: React.Dispatch<React.SetStateAction<string>>;
+  /** REQ-2436: the editor the statement is in, where Polly's fix of an error may go. */
+  editorViewRef: React.MutableRefObject<EditorView | null>;
 }
 
 export function ResultsPanel({
@@ -96,8 +103,11 @@ export function ResultsPanel({
   sqlText,
   setSqlText,
   setRole,
+  editorViewRef,
 }: ResultsPanelProps) {
   const { t } = useTranslation();
+  const inlineReady = useInlinePollyReady();
+  const { askInline } = usePolly();
   const { profile, handleDownloadProfile } = grid;
   const [analyzeExpanded, setAnalyzeExpanded] = React.useState(false);
   // A wide or long result set is cramped in the results strip; the expand control reopens the
@@ -197,18 +207,38 @@ export function ResultsPanel({
         ) : resultRedirect ? (
           <ResultRedirectNotice redirect={resultRedirect} />
         ) : resultError ? (
-          <pre
-            data-testid="sql-results-error"
-            style={{
-              margin: "0.75rem",
-              fontSize: "0.8rem",
-              color: "var(--destructive)",
-              whiteSpace: "pre-wrap",
-              fontFamily: "monospace",
-            }}
+          // REQ-2436: Ask Polly stands beside the error, not in it, so the error reads as it was said.
+          <Group
+            align="flex-start"
+            gap={4}
+            wrap="nowrap"
+            style={{ margin: "0.75rem" }}
+            {...(inlineReady ? { [INLINE_POLLY_HOST]: "" } : {})}
           >
-            {resultError}
-          </pre>
+            <pre
+              data-testid="sql-results-error"
+              style={{
+                margin: 0,
+                flex: 1,
+                minWidth: 0,
+                fontSize: "0.8rem",
+                color: "var(--destructive)",
+                whiteSpace: "pre-wrap",
+                fontFamily: "monospace",
+              }}
+            >
+              {resultError}
+            </pre>
+            {inlineReady && (
+              <AskPollyButton
+                testId="sql-error-ask-polly"
+                // The statement that raised the error was run from the editor: it has its view.
+                onAsk={(anchor) =>
+                  askInline(errorAsk(editorViewRef.current!, anchor, resultError, SQL_LANGUAGE, t))
+                }
+              />
+            )}
+          </Group>
         ) : resultRows.length === 0 ? (
           <div
             data-testid="sql-results-empty"
@@ -239,6 +269,7 @@ export function ResultsPanel({
               rowsSample={rowsSample}
               // REQ-1441: in the workbench the statement in the editor IS the construction.
               provenance={[{ label: t("tablePreview.provStatement"), value: sqlText }]}
+              pollyStatement={sqlText}
             />
             <ModalLayout
               opened={resultsExpanded}
@@ -254,6 +285,7 @@ export function ResultsPanel({
                 rowsPartial={rowsPartial}
                 rowsSample={rowsSample}
                 provenance={[{ label: t("tablePreview.provStatement"), value: sqlText }]}
+                pollyStatement={sqlText}
               />
             </ModalLayout>
           </div>

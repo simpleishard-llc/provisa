@@ -43,6 +43,7 @@ function renderResults(rows: Record<string, unknown>[], answered = false) {
       sqlText="SELECT id FROM orders"
       setSqlText={vi.fn()}
       setRole={vi.fn()}
+      editorViewRef={{ current: null }}
     />,
   );
 }
