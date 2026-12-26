@@ -410,7 +410,7 @@ async def _streamed(g: Graph, call: str, column: str) -> dict[str, object]:
 
 
 def _declared_columns(callable_name: str) -> list[str]:
-    (command,) = [c for c in declared() if c["binding"]["callable"] == callable_name]
+    (command,) = [c for c in declared() if c.get("binding", {}).get("callable") == callable_name]
     return [c["name"] for c in command["output_columns"]]
 
 
