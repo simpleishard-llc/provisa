@@ -1,0 +1,15 @@
+# REQ-2494: the traces sources' collector configuration, written by provisa.traces.collector.render.
+# Checked in as the configuration of no traces source: one pipeline that receives nothing and
+# writes nothing, so the collector starts with no port open. Each traces source adds its own
+# receiver, token, push options and pipeline.
+receivers:
+  nop: {}
+exporters:
+  nop: {}
+service:
+  pipelines:
+    traces/none:
+      receivers:
+      - nop
+      exporters:
+      - nop
