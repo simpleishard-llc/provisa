@@ -52,6 +52,6 @@ test("the results grid's commands float over it on hover and on focus", async ({
   // Not hovered, focus inside the grid: shown.
   await page.mouse.move(1, 1);
   await expect.poll(shown).toBe("0");
-  await table.locator("thead .th-filter").first().focus();
+  await table.locator("thead .th-filter input").first().focus();
   await expect.poll(shown).toBe("1");
 });
