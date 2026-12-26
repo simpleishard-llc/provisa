@@ -14,6 +14,7 @@ terms -- so each query is checked by what it returns."""
 
 # Requirements: REQ-2135, REQ-2141
 
+import collections
 import dataclasses
 
 import math
@@ -1228,6 +1229,157 @@ def test_exists_beside_another_filter_is_read_as_well(con):
         'SELECT ?n WHERE { ?s p:name ?n FILTER(?n != "Ann") FILTER EXISTS { ?s rel:KNOWS ?o } }',
     )
     assert [r["n"] for r in rows] == ["Bo"]
+
+
+def _pairs(rows: list[dict], a: str, b: str) -> list[tuple]:
+    return sorted(((r[a], r[b]) for r in rows), key=lambda t: (t[0], t[1] is None, t[1]))
+
+
+@pytest.mark.parametrize(
+    ("test", "kept"),
+    [("FILTER EXISTS", {"Ann": 2}), ("FILTER NOT EXISTS", {"Bo": 3}), ("MINUS", {"Bo": 3})],
+)
+def test_an_exists_inside_an_optional_is_read(con, test, kept):
+    """Ann knows Bo, who knows Cy; Bo knows Cy, who knows no one. The OPTIONAL binds ?k only where
+    its EXISTS, NOT EXISTS or MINUS holds, and every person answers once."""
+    rows = _answer(
+        con,
+        f"SELECT ?n ?k WHERE {{ ?s p:name ?n OPTIONAL {{ ?s rel:KNOWS ?k {test} "
+        "{ ?k rel:KNOWS ?j } } }",
+    )
+    want = [(n, _person(kept[n]) if n in kept else None) for n in ("Ann", "Bo", "Cy", "Di")]
+    assert _pairs(rows, "n", "k") == want
+
+
+def test_an_exists_inside_an_optional_keeps_one_row_per_unmatched_solution(con):
+    """Acme employs Ann (41) and Bo (35), Beta employs Cy (29), Corp no one: only Ann is over 40."""
+    rows = _answer(
+        con,
+        "SELECT ?n ?s WHERE { ?c c:name ?n OPTIONAL { ?s rel:WORKS_AT ?c "
+        "FILTER EXISTS { ?s p:age ?a FILTER(?a > 40) } } }",
+    )
+    assert _pairs(rows, "n", "s") == [("Acme", _person(1)), ("Beta", None), ("Corp", None)]
+
+
+def test_an_optional_filter_of_an_exists_and_a_condition_reads_both(con):
+    """Ann (41) and Bo (35) are over 30 and know someone; Cy (29) is not over 30."""
+    rows = _answer(
+        con,
+        "SELECT ?n ?s WHERE { ?c c:name ?n OPTIONAL { ?s rel:WORKS_AT ?c ; p:age ?a "
+        "FILTER(?a > 30 && EXISTS { ?s rel:KNOWS ?k }) } }",
+    )
+    assert _pairs(rows, "n", "s") == [
+        ("Acme", _person(1)),
+        ("Acme", _person(2)),
+        ("Beta", None),
+        ("Corp", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("test", "unmatched"),
+    [
+        ("FILTER EXISTS", ["Cy", "Di"]),
+        ("FILTER NOT EXISTS", ["Ann", "Bo"]),
+        ("MINUS", ["Ann", "Bo"]),
+    ],
+)
+def test_an_exists_inside_an_optional_variable_predicate_is_read(con, test, unmatched):
+    """The OPTIONAL reads each predicate of ?s where ?s knows someone (Ann, Bo), or where it
+    knows no one (Cy, Di); the others answer it unmatched."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ ?s p:name ?n OPTIONAL {{ ?s ?p ?o {test} {{ ?s rel:KNOWS ?k }} }} "
+        "FILTER(!BOUND(?p)) }",
+    )
+    assert sorted(r["n"] for r in rows) == unmatched
+
+
+@pytest.mark.parametrize(
+    ("test", "counts"),
+    [("FILTER EXISTS", {"Ann": 7, "Bo": 7}), ("FILTER NOT EXISTS", {"Cy": 6, "Di": 4})],
+)
+def test_an_exists_beside_an_optional_variable_predicate_is_read(con, test, counts):
+    """A solution per triple of ?s, its two classes each one: Ann and Bo know someone and have an
+    age and an employer (7 each), Cy has an age and an employer (6), Di neither (4)."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ ?s p:name ?n OPTIONAL {{ ?s ?p ?o }} {test} {{ ?s rel:KNOWS ?k }} }}",
+    )
+    assert collections.Counter(r["n"] for r in rows) == counts
+
+
+@pytest.mark.parametrize(
+    ("test", "names"),
+    [
+        ("FILTER EXISTS", ["Ann"]),
+        ("FILTER NOT EXISTS", ["Bo", "Cy", "Di"]),
+        ("MINUS", ["Bo", "Cy", "Di"]),
+    ],
+)
+def test_an_exists_reads_the_term_a_values_row_in_the_group_gives(con, test, names):
+    """VALUES inside the group gives ?k Bo before the FILTER reads it: only Ann knows Bo."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ VALUES ?k {{ <{_person(2)}> }} ?s p:name ?n "
+        f"{test} {{ ?s rel:KNOWS ?k }} }}",
+    )
+    assert sorted(r["n"] for r in rows) == names
+
+
+@pytest.mark.parametrize(
+    ("test", "names"), [("FILTER EXISTS", ["Ann", "Bo"]), ("FILTER NOT EXISTS", ["Cy", "Di"])]
+)
+def test_an_exists_does_not_read_a_values_row_after_the_group(con, test, names):
+    """A VALUES after the WHERE joins its solutions once the FILTER has read them (SPARQL 1.1,
+    18.2.4.3): ?k is unbound in the EXISTS, which holds of anyone who knows someone."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ ?s p:name ?n {test} {{ ?s rel:KNOWS ?k }} }} "
+        f"VALUES ?k {{ <{_person(2)}> }}",
+    )
+    assert sorted(r["n"] for r in rows) == names
+
+
+@pytest.mark.parametrize(
+    ("test", "names"), [("FILTER EXISTS", ["Ann"]), ("FILTER NOT EXISTS", ["Cy"])]
+)
+def test_an_exists_reads_the_subject_a_values_row_after_the_group_gives(con, test, names):
+    """VALUES ?s gives Ann and Cy, each still the EXISTS's ?s: Ann knows someone, Cy no one."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ ?s p:name ?n {test} {{ ?s rel:KNOWS ?x }} }} "
+        f"VALUES ?s {{ <{_person(1)}> <{_person(3)}> }}",
+    )
+    assert sorted(r["n"] for r in rows) == names
+
+
+def test_minus_reads_the_subject_a_values_row_in_the_group_gives(con):
+    """VALUES ?s gives Ann and Cy; Ann knows someone, so MINUS removes her."""
+    rows = _answer(
+        con,
+        f"SELECT ?n WHERE {{ VALUES ?s {{ <{_person(1)}> <{_person(3)}> }} ?s p:name ?n "
+        "MINUS { ?s rel:KNOWS ?k } }",
+    )
+    assert [r["n"] for r in rows] == ["Cy"]
+
+
+def test_an_exists_does_not_read_a_variable_a_later_pattern_binds(con):
+    """The FILTER reads the group's solutions alone: ?k in the EXISTS is its own, not the ?k the
+    joined group binds (SPARQL 1.1, 18.6). Only Ann knows someone (Bo) who knows someone (Cy); Ann
+    does not know Cy, yet the EXISTS holds of her."""
+    rows = _answer(
+        con,
+        "SELECT ?n WHERE { { ?s p:name ?n FILTER EXISTS { ?s rel:KNOWS ?k } } "
+        "{ ?s rel:KNOWS ?m . ?m rel:KNOWS ?k } }",
+    )
+    assert [r["n"] for r in rows] == ["Ann"]
+
+
+@pytest.mark.parametrize(("test", "count"), [("FILTER EXISTS", 4), ("FILTER NOT EXISTS", 0)])
+def test_an_exists_holding_of_every_row_keeps_each(con, test, count):
+    rows = _answer(con, f"SELECT ?n WHERE {{ ?s p:name ?n {test} {{ ?s a ?c }} }}")
+    assert len(rows) == count
 
 
 def test_in_an_empty_list_holds_of_nothing(con):

@@ -141,6 +141,14 @@ def test_an_iri_subject_answers_as_its_iri_and_is_read_by_it(monkeypatch):
     assert select(s, "SELECT ?n WHERE { ex:bob ex:name ?n }") == [{"n": _s("Bob")}]
 
 
+def test_a_variable_predicate_reads_a_session_node_of_no_class_once(monkeypatch):
+    """A node of no class has no rdf:type: ``?s ?p ?o`` answers its one triple once (REQ-2135)."""
+    s = _session(monkeypatch)
+    update(s, 'INSERT DATA { ex:x ex:title "One" }')
+    rows = select(s, "SELECT ?p ?o WHERE { ex:x ?p ?o }")
+    assert [(r["p"], r["o"]) for r in rows] == [(URIRef(f"{EX}title"), _s("One"))]
+
+
 def test_an_edge_between_session_nodes_is_walked(monkeypatch):
     s = _session(monkeypatch)
     update(s, 'INSERT DATA { ex:a ex:knows ex:b . ex:b ex:name "B" }')

@@ -382,12 +382,86 @@ def _renamed(group: _Group, old: str, new: str) -> None:
 
     group.triples = [(put(s), put(p), put(o)) for s, p, o in group.triples]
     group.graph_nodes = [(put(t), g) for t, g in group.graph_nodes]
+    group.filters = [_expr_renamed(f, was, now) for f in group.filters]
+    group.binds = [(new if v == old else v, _expr_renamed(e, was, now)) for v, e in group.binds]
     group.aliases.pop(old, None)
+    group.aliases = {f: new if v == old else v for f, v in group.aliases.items()}
     if old in group.pins:
         group.pins[new] = group.pins.pop(old)
     group.same = [(new if a == old else a, new if b == old else b) for a, b in group.same]
     for nested in (*group.optionals, *group.absent, *group.present):
         _renamed(nested, old, new)
+
+
+def _expr_renamed(e: Any, was: RdfVariable, now: RdfVariable) -> Any:
+    """The expression ``e`` with the variable ``was`` named ``now``, wherever in it (an EXISTS's
+    pattern too, which rdflib keeps on the expression's attributes); ``e`` itself unchanged."""
+    if isinstance(e, RdfVariable):
+        return now if e == was else e
+    if isinstance(e, CompValue):
+        out = type(e).__new__(type(e))
+        out.__dict__.update({k: _expr_renamed(v, was, now) for k, v in e.__dict__.items()})
+        for k, v in e.items():
+            out[k] = _expr_renamed(v, was, now)
+        return out
+    if isinstance(e, (list, tuple, set)):
+        return type(e)(_expr_renamed(x, was, now) for x in e)
+    return e
+
+
+def _copied(group: _Group) -> _Group:
+    """``group`` and the patterns in it as new groups, to be renamed apart from ``group``."""
+    return dataclasses.replace(
+        group,
+        triples=list(group.triples),
+        filters=list(group.filters),
+        binds=list(group.binds),
+        optionals=[_copied(o) for o in group.optionals],
+        absent=[_copied(a) for a in group.absent],
+        present=[_copied(w) for w in group.present],
+        graph_nodes=list(group.graph_nodes),
+        aliases=dict(group.aliases),
+        pins=dict(group.pins),
+        same=list(group.same),
+        calls=list(group.calls),
+    )
+
+
+#: The variables the compiler names (_opened_objects, _in_graph, _numbered, _localized): each is
+#: one pattern's own already.
+_COMPILER_VAR = re.compile(r"_object\d+|__g\d+|__gv\d+|__local\d+")
+
+
+def _all_vars(group: _Group) -> set[str]:
+    """Every variable ``group`` names, in its patterns, FILTERs and BINDs and those inside it."""
+    out = {str(t) for triple in group.triples for t in triple if _is_var(t)}
+    out |= {v for f in group.filters for v in _expr_vars(f)}
+    out |= {v for var, e in group.binds for v in {var, *_expr_vars(e)}}
+    out |= set(group.aliases.values())
+    for nested in (*group.optionals, *group.absent, *group.present):
+        out |= _all_vars(nested)
+    return out
+
+
+def _scope_vars(group: _Group) -> set[str]:
+    """The variables a solution of ``group`` may bind: its patterns', a GRAPH pattern's (by the
+    variable it stands for), its BINDs', its VALUES rows' and its OPTIONALs'."""
+    out = _bound_vars(group) | set(group.aliases.values())
+    for o in group.optionals:
+        out |= _scope_vars(o)
+    return out
+
+
+def _localized(inner: _Group, scope: set[str], names: Iterator[int]) -> _Group:
+    """The pattern ``inner`` of an EXISTS, a NOT EXISTS, a MINUS, with each variable outside
+    ``scope`` (the variables of the solution it is read against) named its own: SPARQL 1.1
+    (18.6) reads such a variable as unbound there, so a pattern joined to the group later never
+    binds it."""
+    out = _copied(inner)
+    for var in sorted(_all_vars(inner) - scope):
+        if not _COMPILER_VAR.fullmatch(var):
+            _renamed(out, var, f"__local{next(names)}")
+    return out
 
 
 _FRESH_GRAPH_VAR = re.compile(r"__g\d+")
@@ -442,8 +516,8 @@ def _conjuncts(e: Any) -> list[Any]:
     return [e]
 
 
-def _one_pattern(p: CompValue, what: str, names: Iterator[int]) -> _Group:
-    groups = _alternatives(p, names)
+def _one_pattern(p: CompValue, what: str, names: Iterator[int], outer: frozenset[str]) -> _Group:
+    groups = _alternatives(p, names, outer)
     if len(groups) != 1:
         raise SparqlRefused(f"A {what} holding a UNION is not supported")
     _no_calls(groups[0], what)
@@ -462,6 +536,12 @@ def _no_calls(group: _Group, what: str) -> None:
 
 def _pattern_vars(group: _Group) -> set[str]:
     return {str(t) for triple in group.triples for t in triple if _is_var(t)} | group.columns()
+
+
+def _given_vars(group: _Group) -> set[str]:
+    """The variables ``group``'s BINDs and VALUES rows bind, and those a GRAPH pattern's own
+    variables stand for."""
+    return {var for var, _ in group.binds} | set(group.aliases.values())
 
 
 def _opened_objects(group: _Group, names: Iterator[int]) -> _Group:
@@ -502,6 +582,9 @@ def _substituted(group: _Group, row: dict[Any, Any]) -> _Group:
         graph_nodes=[(put(t), g) for t, g in group.graph_nodes],
         optionals=[_substituted(o, row) for o in group.optionals],
         absent=[_substituted(a, row) for a in group.absent],
+        # An EXISTS pattern's variables outside the group were named its own (_localized), so
+        # what the row gives is the group's: SPARQL 1.1 (18.6) puts it in the pattern.
+        present=[_substituted(w, row) for w in group.present],
         aliases=aliases,
         pins=pins,
     )
@@ -515,12 +598,57 @@ def _with_row(group: _Group, row: dict[Any, Any], names: Iterator[int]) -> _Grou
     if any(isinstance(s, RdfLiteral) for s, _, _ in placed.triples):
         return None
     placed.binds = [*((str(k), v) for k, v in row.items()), *placed.binds]
-    return _opened_objects(placed, names)
+    return _reopened(placed, names)
 
 
-def _alternatives(p: CompValue, names: Iterator[int]) -> list[_Group]:
+def _reopened(group: _Group, names: Iterator[int]) -> _Group:
+    """``group`` and the patterns in it each with its constant objects of variable predicates
+    opened (_opened_objects), as a term put in place of a variable leaves them."""
+    _opened_objects(group, names)
+    for nested in (*group.optionals, *group.absent, *group.present):
+        _reopened(nested, names)
+    return group
+
+
+def _constants(group: _Group) -> dict[Any, Any]:
+    """The terms ``group``'s VALUES rows and BINDs of a constant give its variables."""
+    return {
+        RdfVariable(var): term
+        for var, term in group.binds
+        if isinstance(term, (URIRef, RdfLiteral))
+    }
+
+
+def _tested_against(
+    group: _Group,
+    condition: Any,
+    scope: set[str],
+    names: Iterator[int],
+    outer: frozenset[str],
+) -> bool:
+    """Put the FILTER EXISTS or FILTER NOT EXISTS ``condition`` on ``group``, read against the
+    solutions binding ``scope``: SPARQL 1.1 (18.6) puts each term the solution binds in its
+    pattern, and reads every other variable of the pattern as its own. False where the group then
+    has no solution."""
+    kind = condition.name.removeprefix("Builtin_")
+    inner = _one_pattern(condition.graph, kind, names, outer | scope)
+    inner = _substituted(_localized(inner, scope | outer, names), _constants(group))
+    if any(isinstance(s, RdfLiteral) for s, _, _ in inner.triples):
+        return kind != "EXISTS"  # a literal is no subject: the pattern never matches
+    (group.present if kind == "EXISTS" else group.absent).append(_reopened(inner, names))
+    return True
+
+
+_EXISTS_KINDS = ("Builtin_EXISTS", "Builtin_NOTEXISTS")
+
+
+def _alternatives(
+    p: CompValue, names: Iterator[int], outer: frozenset[str] = frozenset()
+) -> list[_Group]:
     """``p`` as the groups whose solutions together are its own (a UNION's sides apart). ``names``
-    numbers the query's fresh variables (_opened_objects)."""
+    numbers the query's fresh variables (_opened_objects). ``outer`` holds the variables of the
+    solutions an enclosing EXISTS pattern is read against: SPARQL 1.1 (18.6) puts their terms in
+    the whole of that pattern, so they are bound in each EXISTS and MINUS inside it too."""
     name = p.name
     if name == "BGP":
         return [_opened_objects(_Group(triples=list(p.triples)), names)]
@@ -530,53 +658,83 @@ def _alternatives(p: CompValue, names: Iterator[int]) -> list[_Group]:
             if rows is not None:
                 return [
                     group
-                    for a in _alternatives(rest, names)
+                    for a in _alternatives(rest, names, outer)
                     for row in rows
                     if (group := _with_row(a, row, names)) is not None
                 ]
-        return [a.joined(b) for a in _alternatives(p.p1, names) for b in _alternatives(p.p2, names)]
+        return [
+            a.joined(b)
+            for a in _alternatives(p.p1, names, outer)
+            for b in _alternatives(p.p2, names, outer)
+        ]
     if name == "Union":
-        return [*_alternatives(p.p1, names), *_alternatives(p.p2, names)]
+        return [*_alternatives(p.p1, names, outer), *_alternatives(p.p2, names, outer)]
     if name == "Filter":
-        groups = _alternatives(p.p, names)
-        for condition in _conjuncts(p.expr):
-            kind = getattr(condition, "name", None)
-            for g in groups:
-                if kind in ("Builtin_EXISTS", "Builtin_NOTEXISTS"):
-                    inner = _one_pattern(condition.graph, kind.removeprefix("Builtin_"), names)
-                    (g.present if kind == "Builtin_EXISTS" else g.absent).append(inner)
+        groups = _alternatives(p.p, names, outer)
+        held = []
+        for g in groups:
+            scope = _scope_vars(g)
+            holds = True
+            for condition in _conjuncts(p.expr):
+                if getattr(condition, "name", None) in _EXISTS_KINDS:
+                    holds = _tested_against(g, condition, scope, names, outer) and holds
                 else:
                     g.filters.append(condition)
-        return groups
+            if holds:
+                held.append(g)
+        return held
     if name == "Minus":
-        # SPARQL 18.5: a solution sharing no variable with the right side is never removed.
-        groups = _alternatives(p.p1, names)
-        inner = _one_pattern(p.p2, "MINUS", names)
+        # SPARQL 18.5: a solution sharing no variable with the right side is never removed. The
+        # right side is read on its own: a variable of it the left side does not bind is its own.
+        groups = _alternatives(p.p1, names, outer)
+        inner = _one_pattern(p.p2, "MINUS", names, outer)
         for g in groups:
-            if _pattern_vars(g) & _pattern_vars(inner):
-                g.absent.append(inner)
+            scope = _scope_vars(g)
+            if (_pattern_vars(g) | _given_vars(g)) & _pattern_vars(inner):
+                placed = _substituted(_localized(inner, scope | outer, names), _constants(g))
+                g.absent.append(_reopened(placed, names))
         return groups
     if name == "Extend":
-        groups = _alternatives(p.p, names)
+        groups = _alternatives(p.p, names, outer)
         for g in groups:
             g.binds.append((str(p.var), p.expr))
         return groups
     if name == "LeftJoin":
-        optional = _alternatives(p.p2, names)
+        optional = _alternatives(p.p2, names, outer)
         if len(optional) != 1:
             raise SparqlRefused("An OPTIONAL holding a UNION is not supported")
         _no_calls(optional[0], "OPTIONAL")
-        if p.expr is not None and getattr(p.expr, "name", None) != "TrueFilter":
-            optional[0].filters.append(p.expr)
-        groups = _alternatives(p.p1, names)
+        conditions = (
+            _conjuncts(p.expr)
+            if p.expr is not None and getattr(p.expr, "name", None) != "TrueFilter"
+            else []
+        )
+        groups = _alternatives(p.p1, names, outer)
         for g in groups:
-            g.optionals.append(optional[0])
+            # The OPTIONAL extends each solution of the group: a term the group gives a variable
+            # is the OPTIONAL's too, and its FILTER is read over both (SPARQL 1.1, 18.5 LeftJoin).
+            given = _constants(g)
+            opt = _reopened(_substituted(optional[0], given), names) if given else optional[0]
+            if conditions:
+                opt = dataclasses.replace(
+                    opt,
+                    filters=list(opt.filters),
+                    present=list(opt.present),
+                    absent=list(opt.absent),
+                )
+                scope = _scope_vars(g) | _scope_vars(opt)
+                for condition in conditions:
+                    if getattr(condition, "name", None) not in _EXISTS_KINDS:
+                        opt.filters.append(condition)
+                    elif not _tested_against(opt, condition, scope, names, outer):
+                        opt.filters.append(RdfLiteral(False))  # its EXISTS never holds
+            g.optionals.append(opt)
         return groups
     if name == "Graph":
         # REQ-2135 (amended 2026-11-23): a GRAPH pattern reads a session graph's objects alone.
         if not isinstance(p.term, URIRef):
             raise SparqlRefused("A GRAPH pattern names its graph by a variable; name it by its IRI")
-        groups = _alternatives(p.p, names)
+        groups = _alternatives(p.p, names, outer)
         for g in groups:
             _in_graph(g, str(p.term))
         return groups
@@ -653,6 +811,10 @@ class _PartOrder:
     side: tuple[str, Any] | None
     value: CypherExpr
     lanes: list[CypherExpr]
+
+
+#: A pattern that matches every row, with nothing to read (_presences).
+_ALWAYS = Literal(True, "boolean")
 
 
 class _NoSolution(Exception):
@@ -1280,6 +1442,13 @@ class _Lowering:
         placed_before = set(self._placed)
         matches = self._clauses(nodes, edges, labels, optional)
         if optional:
+            # Its EXISTS, NOT EXISTS and MINUS patterns are its own conditions: the OPTIONAL
+            # matches where they hold (SPARQL 1.1, 18.5 LeftJoin), read before its variables are
+            # unbound where it does not.
+            try:
+                conditions.extend(self._tested(group, labels, bindings))
+            except _NoSolution:
+                conditions.append(Literal(False, "boolean"))  # it never matches
             conditions = self._optional_bindings(
                 [v for v in nodes if v not in placed_before],
                 matches,
@@ -1328,6 +1497,7 @@ class _Lowering:
             *(v for _, e in group.binds for v in _expr_vars(e)),
             *(v for c in mods.get("order", []) for v in _expr_vars(c.expr)),
             *(v for o in group.optionals for v in _bound_vars(o)),
+            *(v for t in (*group.present, *group.absent) for v in _all_vars(t)),
             *group.columns(),
         }
 
@@ -1353,13 +1523,16 @@ class _Lowering:
                 continue
             opt_labels = self._optional_labels(opt, labels)
             before, after = group.optionals[:i], group.optionals[i + 1 :]
-            required = _Group(
-                [*group.triples, *opt.triples],
-                [*group.filters, *opt.filters],
-                [*group.binds, *opt.binds],
-                [*before, *opt.optionals, *after],
-                list(group.absent),
+            required = dataclasses.replace(
+                group,
+                triples=[*group.triples, *opt.triples],
+                filters=[*group.filters, *opt.filters],
+                binds=[*group.binds, *opt.binds],
+                optionals=[*before, *opt.optionals, *after],
+                absent=[*group.absent, *opt.absent],
+                present=[*group.present, *opt.present],
                 graph_nodes=[*group.graph_nodes, *opt.graph_nodes],
+                aliases={},
                 pins={**group.pins, **opt.pins},
                 same=[*group.same, *opt.same],
                 calls=list(group.calls),
@@ -1386,6 +1559,11 @@ class _Lowering:
             raise SparqlRefused(
                 "A FILTER in an OPTIONAL naming a variable an OPTIONAL inside it binds is not "
                 "supported"
+            )
+        if any(v in inner for t in (*opt.present, *opt.absent) for v in _all_vars(t)):
+            raise SparqlRefused(
+                "An EXISTS, NOT EXISTS or MINUS in an OPTIONAL naming a variable an OPTIONAL "
+                "inside it binds is not supported"
             )
         return found[0]
 
@@ -1497,7 +1675,10 @@ class _Lowering:
         ]
         if value_only:
             return out
-        out[:0] = [(Predicate(RDF_TYPE, constant=c), None) for c in self.vocab.classes_of[label]]
+        if label in self.vocab.classes_of:  # a session node of no class has no rdf:type (REQ-2135)
+            out[:0] = [
+                (Predicate(RDF_TYPE, constant=c), None) for c in self.vocab.classes_of[label]
+            ]
         # REQ-2376: the edge a variable predicate stands for is a hop no predicate names -- its
         # target within the domains the domain filter selects. An object a class or predicate
         # names (``object_label``, above) is governed by the role alone.
@@ -1635,6 +1816,8 @@ class _Lowering:
         cases = self._presences(wanted, labels, bindings)
         if not cases:
             raise _NoSolution
+        if any(c is _ALWAYS for c in cases):
+            return Literal(True, "boolean")
         out = cases[0]
         for c in cases[1:]:
             out = Binary("OR", out, c)
@@ -1663,9 +1846,12 @@ class _Lowering:
     ) -> list[CypherExpr]:
         """The conditions that no predicate of the OPTIONAL ``opt`` matches the row, each read
         where its own column or edge is. Raises where one always does."""
+        presences = self._presences(opt, labels, bindings)
+        if any(c is _ALWAYS for c in presences):
+            raise _NoSolution  # the pattern matches every row
         return [
             Case(None, [(present, Literal(False, "boolean"))], Literal(True, "boolean"))
-            for present in self._presences(opt, labels, bindings)
+            for present in presences
         ]
 
     def _presences(
@@ -1674,8 +1860,8 @@ class _Lowering:
         labels: dict[str, str],
         bindings: dict[str, tuple[CypherExpr, str | None]],
     ) -> list[CypherExpr]:
-        """That the pattern ``opt`` matches the row, one condition per predicate it may read.
-        Raises where one always holds with nothing to read."""
+        """That the pattern ``opt`` matches the row, one condition per predicate it may read;
+        ``_ALWAYS`` for one that holds of every row, with nothing to read."""
         opt_labels = {**labels, **self._optional_labels(opt, labels)}
         self._opened |= _opened_vars(opt)
         fixed = {v: b[0].iri for v, b in bindings.items() if isinstance(b[0], IriConst)}
@@ -1708,7 +1894,7 @@ class _Lowering:
             elif where is not None:
                 out.append(where)
             else:
-                raise _NoSolution  # holds of every row: the OPTIONAL always matches
+                out.append(_ALWAYS)  # holds of every row: the pattern always matches
         return out
 
     # -- the ontology's axioms (REQ-2163) -------------------------------------------------
@@ -1758,12 +1944,16 @@ class _Lowering:
             def put(x: Any) -> Any:
                 return fixed.get(str(x), x) if _is_var(x) else x
 
+            given = {RdfVariable(var): iri for var, iri in fixed.items()}
             expanded.append(
-                _Group(
-                    [(put(s), put(p), put(o)) for s, p, o in group.triples],
-                    list(group.filters),
-                    [*group.binds, *((var, iri) for var, iri in fixed.items())],
-                    list(group.optionals),
+                dataclasses.replace(
+                    group,
+                    triples=[(put(s), put(p), put(o)) for s, p, o in group.triples],
+                    filters=list(group.filters),
+                    binds=[*group.binds, *((var, iri) for var, iri in fixed.items())],
+                    optionals=list(group.optionals),
+                    absent=[_substituted(a, given) for a in group.absent],
+                    present=[_substituted(w, given) for w in group.present],
                     calls=list(group.calls),
                 )
             )
