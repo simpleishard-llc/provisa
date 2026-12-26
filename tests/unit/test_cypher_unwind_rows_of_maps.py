@@ -313,6 +313,61 @@ def test_a_key_is_set_as_the_value_it_is(server, label, written):
             ask(server, f"MATCH (n:{label}) REMOVE n.{prop}_s, n.{prop}_n, n.{prop}_b", {})
 
 
+@pytest.mark.parametrize("label", ["Trips", "Rides"])
+def test_an_id_key_is_compared_as_the_value_it_is(server, label):
+    """``n.id = row.id`` (#2 of the report): never the key's text beside the column's number."""
+    rows = [{"id": 1}, {"id": 2}]
+    read = "UNWIND {} AS row MATCH (n:{}) WHERE n.id = row.id RETURN n.id AS v ORDER BY v"
+    expected = [{"v": 1}, {"v": 2}]
+    asked = [
+        (read.format("$rows", label), {"rows": rows}, expected),
+        (read.format(_literal(rows), label), {}, expected),
+    ]
+    assert not _wrong(server, asked)
+
+
+@pytest.mark.parametrize("label", ["Trips", "Rides"])
+def test_a_kept_translation_reads_each_requests_values(server, label):
+    """The same text and key types with other values: the nodes of these values, never of the
+    values the translation was first made for."""
+    ids = [r["i"] for r in _http(server, f"MATCH (n:{label}) RETURN id(n) AS i ORDER BY n.id", {})]
+    by_key = f"UNWIND $rows AS row MATCH (n:{label}) WHERE n.id = row.k RETURN n.id AS v"
+    by_id = f"UNWIND $rows AS row MATCH (n:{label}) WHERE id(n) = row.id RETURN n.id AS v"
+    asked = []
+    for at in (0, 1, 2):
+        asked += [
+            (by_key, {"rows": [{"k": at + 1}]}, [{"v": at + 1}]),
+            (by_id, {"rows": [{"id": ids[at]}]}, [{"v": at + 1}]),
+        ]
+    assert not _wrong(server, asked)
+
+
+def test_a_whole_map_is_set_as_the_values_it_holds(server):
+    """SET s = row, SET s += row and SET n += row.props: each value as the map gives it, a date
+    over Bolt a date."""
+    from neo4j.time import Date
+
+    day = dt.date(2024, 1, 1)
+    rows = [{"k": 1, "name": "x", "on": day, "props": {"a": 1, "b": "y"}}]
+    made = "UNWIND $rows AS row CREATE (s:Batch) SET s = row"
+    _bolt(server, made.replace("SET s = row", "SET s = row.props"), {"rows": rows})
+    assert _bolt(server, "MATCH (s:Batch) RETURN s.a AS a, s.b AS b", {}) == [{"a": 1, "b": "y"}]
+    _bolt(server, "MATCH (s:Batch) DETACH DELETE s", {})
+    flat = [{k: v for k, v in r.items() if k != "props"} for r in rows]
+    _bolt(server, made, {"rows": flat})
+    read = "MATCH (s:Batch) RETURN s.k AS k, s.name AS name, s.on AS on"
+    assert _bolt(server, read, {}) == [{"k": 1, "name": "x", "on": Date(2024, 1, 1)}]
+    added = "UNWIND $rows AS row MATCH (s:Batch {k: row.k}) SET s += row RETURN s.z AS z"
+    assert _bolt(server, added, {"rows": [{"k": 1, "z": 2.5}]}) == [{"z": 2.5}]
+    _bolt(server, "MATCH (s:Batch) DETACH DELETE s", {})
+    trips = "UNWIND $rows AS row MATCH (n:Trips) WHERE n.id = row.k SET n += row.props"
+    _http(server, trips, {"rows": [{"k": 1, "props": {"a": 1, "b": "y"}}]})
+    held = "MATCH (n:Trips) WHERE n.a IS NOT NULL RETURN n.id AS id, n.a AS a, n.b AS b"
+    for ask in (_http, _bolt):
+        assert ask(server, held, {}) == [{"id": 1, "a": 1, "b": "y"}]
+    _http(server, "MATCH (n:Trips) REMOVE n.a, n.b", {})
+
+
 def test_a_node_of_any_of_several_labels_is_read_of_each(server):
     """(n:A|B) and n:A OR n:B: a table's label, its type name carrying its domain, beside a graph
     session's own."""

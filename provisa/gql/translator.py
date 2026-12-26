@@ -1246,6 +1246,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._json_value_vars: set[str] = set()
         # A variable a WITH binds to null (WITH null AS m): m[k] is null.
         self._null_vars: set[str] = set()
+        # A variable an UNWIND binds to each item of a list of nulls, or of none, the client gives:
+        # null, of no type (expr_context.resolve_variable).
+        self._nothing_vars: set[str] = set()
         # A variable a WITH binds to a parameter (WITH $expr AS expr) -> the parameter's name.
         self._param_vars: dict[str, str] = {}
         # A WITH stage's CTE -> its ORDER BY, where that orders by columns the stage projects:
@@ -2425,9 +2428,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             context = self._temporal_context()
             given, value = context.given_value(uw.expression)
             if given and given_maps.holds_nothing(value):
-                # A list of nulls, or none, names no type its items are of: read as text, which
-                # every null is.
-                self._null_vars.add(uw.variable)
+                # A list of nulls, or none, names no type its items are of: its rows are read of
+                # it as text, and each item is null.
+                self._nothing_vars.add(uw.variable)
                 array_expr = exp.Cast(
                     this=array_expr, to=exp.DataType.build("TEXT[]", dialect="postgres")
                 )
@@ -3103,11 +3106,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             for i in items
             if i.alias and isinstance(i.expression, ExprLiteral) and i.expression.kind == "null"
         }
-        # A variable null in every row (an UNWIND of a list of nulls) is null under its new name.
-        nulls |= {
+        nothing = {
             i.alias or i.expression.name
             for i in items
-            if isinstance(i.expression, Variable) and i.expression.name in self._null_vars
+            if isinstance(i.expression, Variable) and i.expression.name in self._nothing_vars
         }
         bound_params: dict[str, str] = {}
         map_vars: set[str] = set()
@@ -3286,6 +3288,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._json_list_lists = json_list_lists
         self._json_value_vars = json_values
         self._null_vars = nulls
+        self._nothing_vars = nothing
         self._param_vars = bound_params
         self._map_unwind_vars = map_vars
         self._map_key_types = map_keys

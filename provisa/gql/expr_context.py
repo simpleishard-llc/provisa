@@ -423,6 +423,8 @@ class TranslatorExprContext:
         # resolve_property needs to spell the map access (element_at(node, 'prop')).
         if name in self._t._map_unwind_vars or name in self._over:
             return exp.column(name)
+        if name in self._t._nothing_vars:
+            return exp.Null()  # an item of a list of nulls, or of none, the client gives
         alias, meta = self._t._var_table.get(name, (name, None))
         # A WITH-projected scalar (in _cte_sources, no node mapping) lives as a column named ``name``
         # inside CTE ``alias`` — resolve to that qualified column. Returning the bare CTE table alias
@@ -854,7 +856,7 @@ class TranslatorExprContext:
         if isinstance(expr, Property) and isinstance(expr.obj, Variable):
             registered = self.property_type(exp.column(expr.obj.name), expr.name)
             if registered is not None and _MAP_VALUE_TYPE.fullmatch(registered.strip()):
-                return MapKey(registered.strip())
+                return MapKey(registered.strip(), nulls=True)  # a column may hold null
         return None
 
     def property_type(self, obj: exp.Expression, name: str) -> str | None:
@@ -1011,7 +1013,9 @@ class TranslatorExprContext:
             return expr.kind == "null"
         if not isinstance(expr, Variable):
             return False
-        return expr.name in (self._over_nulls if expr.name in self._over else self._t._null_vars)
+        if expr.name in self._over:
+            return expr.name in self._over_nulls
+        return expr.name in self._t._null_vars or expr.name in self._t._nothing_vars
 
     def graph_kind(self, name: str) -> str | None:
         """What the pattern variable ``name`` binds -- "node", "relationship", "path", or "list"

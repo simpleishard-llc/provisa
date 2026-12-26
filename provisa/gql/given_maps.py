@@ -175,6 +175,8 @@ def one_key(keys: Iterable[MapKey | None]) -> MapKey | None:
     if lists and nulls:
         return None  # a JSON null is no engine's empty list
     held.discard(MapKey(None))
+    nulls = nulls or any(k is not None and k.nulls for k in held)
+    held = {k if k is None else replace(k, nulls=False) for k in held}
     found: MapKey | None = None
     if len(held) == 1:
         found = held.pop()
