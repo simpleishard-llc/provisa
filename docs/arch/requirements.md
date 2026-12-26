@@ -29737,3 +29737,15 @@ Maintainer 2026-12-25, with [REQ-2484](#REQ-2484). (Lead, the detail:) PROVISA S
 **Code:** —
 
 **Tests:** —
+
+## 4. Source Connectors
+
+### REQ-2486 · Source Connectors {#REQ-2486}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26: a Trino source cannot be live on the DuckDB or PostgreSQL engine because Trino does not speak pgwire, and code sources do, so a Trino source built as a Rust code source is read live. (Lead, the detail:) TRINO AND PRESTO ARE READ LIVE THROUGH A BUILT-IN RUST CODE SOURCE. (1) The Trino / Presto source type is served by a built-in Rust code source ([REQ-2227](#REQ-2227), [REQ-2267](#REQ-2267) THE BUILT-IN CONNECTORS CODE RUNS IN RUST), reached by each engine as code sources are, over pgwire, so it is Live (read in place) on every engine. (2) The filters, columns and limits the engine pushes to the code source reach Trino in the SQL it is sent, written by the query compiler in Trino''s dialect; nothing the engine can push is read whole and filtered after. (3) Tables and columns come from Trino''s information_schema; paging follows Trino''s own; the source''s credentials and TLS settings are used as they are today. (4) The source type, its form and its settings are unchanged for the person registering it.
+
+**Code:** —
+
+**Tests:** —
