@@ -90,6 +90,7 @@ class TestWhichStatementCapsItsAnswer:
             "WITH t AS (SELECT count(*) AS n FROM r) SELECT n FROM t",
             "SELECT array_agg(id) FROM r",
             "SELECT json_agg(id) FROM r",
+            "SELECT COUNT_IF(id > 1) FROM r",
             "SELECT region FROM r GROUP BY region",
             "SELECT DISTINCT region FROM r",
             "SELECT id, row_number() OVER (ORDER BY id) FROM r",
@@ -102,6 +103,14 @@ class TestWhichStatementCapsItsAnswer:
     )
     def test_a_form_that_counts_skips_or_writes(self, text):
         assert not capped_by_its_statement(_sql(text))
+
+    @pytest.mark.parametrize("name", ["count", "collect", "sum", "string_agg"])
+    def test_an_aggregate_a_translator_writes_by_its_name(self, name):
+        import sqlglot.expressions as exp
+
+        called = exp.Anonymous(this=name, expressions=[exp.column("id")])
+        inner = exp.select(exp.alias_(called, "n")).from_("r")
+        assert not capped_by_its_statement(exp.select("n").from_(inner.subquery("w")))
 
 
 class TestGovernedRows:

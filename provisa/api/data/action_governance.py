@@ -254,8 +254,8 @@ def capped_by_its_statement(tree: Any) -> bool:
         if isinstance(node, exp.SetOperation):
             if node.args.get("distinct"):
                 return False
-        elif node.name.lower().endswith("_agg"):
-            return False  # an aggregate the parser names by its text only
+        elif _aggregate_named(node.name):
+            return False  # an aggregate a translator wrote by its name (Cypher's count, collect)
     return True
 
 
@@ -265,6 +265,17 @@ def answer_cap(state: Any, role_id: str) -> int | None:
 
     role = model_in_force(state).roles.get(role_id) or {}
     return resolve_row_cap(role, role.get("max_rows"))
+
+
+def _aggregate_named(name: str) -> bool:
+    """Whether a function called by ``name`` aggregates rows: one SQL knows as an aggregate,
+    an ``…_agg`` one, or Cypher's ``collect``."""
+    import sqlglot.expressions as exp
+
+    known = exp.FUNCTION_BY_NAME.get(name.upper())
+    if known is not None and issubclass(known, exp.AggFunc):
+        return True
+    return name.lower().endswith("_agg") or name.lower() == "collect"
 
 
 async def govern_action_rows(
