@@ -137,9 +137,15 @@ def test_the_extension_serves_each_encoder_as_a_submodule():
     """provisa._encoders is one module; pgwire is its submodule (graphql and grpc join it)."""
     cargo = _toml(EXTENSION / "Cargo.toml")
     assert cargo["lib"] == {"name": "_encoders", "crate-type": ["cdylib"]}
-    assert cargo["dependencies"]["pgwire_encoder"] == {"path": "../pgwire"}
-    # The same pyo3 as the encoder crate, so the two link as one.
-    assert cargo["dependencies"]["pyo3"] == _toml(PGWIRE / "Cargo.toml")["dependencies"]["pyo3"]
+    # REQ-2404: the crate builds without Python; the module turns its Python on.
+    assert cargo["dependencies"]["pgwire_encoder"] == {"path": "../pgwire", "features": ["python"]}
+    pgwire = _toml(PGWIRE / "Cargo.toml")
+    assert pgwire["features"]["python"] == ["dep:pyo3", "arrow/pyarrow"]
+    assert "pyarrow" not in pgwire["dependencies"]["arrow"]["features"]
+    # The same pyo3 as the encoder crate, so the two link as one; the crate's is optional.
+    crate_pyo3 = dict(pgwire["dependencies"]["pyo3"])
+    assert crate_pyo3.pop("optional") is True
+    assert cargo["dependencies"]["pyo3"] == crate_pyo3
     lib = (EXTENSION / "src" / "lib.rs").read_text()
     assert '#[pyo3(name = "_encoders")]' in lib
     # The init it calls is the one the encoder crate's #[pymodule] exports.

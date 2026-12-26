@@ -73,7 +73,10 @@ test.describe("golden records adopted on the Ontology page", () => {
     }
     await page.getByTestId("golden-save").click();
 
-    const adopted = page.getByTestId("entity-golden").getByRole("link", { name: NAME });
+    // The table's own link, named domain.table; its relationships' links also name the table.
+    const adopted = page
+      .getByTestId("entity-golden")
+      .getByRole("link", { name: `${DOMAIN}.${NAME}`, exact: true });
     await expect(adopted).toBeVisible({ timeout: 90_000 });
     await adopted.click();
     await expect(page.getByTestId("table-identity-query-links")).toBeVisible({ timeout: 60_000 });
