@@ -23,6 +23,8 @@ import {
   usePollyRoom,
 } from "./modal/pollyLayer";
 import { usePolly } from "../context/pollyState";
+import { useCapability } from "../hooks/useCapability";
+import { followUps } from "../lib/followUps";
 import { useChatSession } from "../hooks/useChatSession";
 import { useResizableSize } from "../hooks/useResizableSize";
 import { ChatConversation } from "./ChatConversation";
@@ -81,6 +83,20 @@ export function ChatPanel() {
 
   const session = useChatSession();
   const { messages, busy, clear, pushMessage } = session;
+
+  // REQ-2434: the next steps for her last answer, from what it produced: every message of hers
+  // since the reader's last, and the calls that answer made.
+  const canCreateView = useCapability("create_view");
+  const sinceAsked = messages.slice(messages.findLastIndex((m) => m.role === "user") + 1);
+  const nextSteps =
+    messages.length === 0
+      ? []
+      : followUps({
+          tools: session.tools,
+          answer: sinceAsked.map((m) => m.text).join("\n\n"),
+          failed: session.error !== null,
+          canCreateView,
+        }).map((k) => t(`chatPanel.followUp.${k}`));
 
   // REQ-2012: a tour step's question and its stored answer join the conversation as an exchange,
   // once for each showing; an exchange already last in the conversation (Back to the step) is not
@@ -227,6 +243,7 @@ export function ChatPanel() {
           answeredBy={{ kind: "polly" }}
           placeholder={t("chatPanel.composerPlaceholder")}
           suggestions={suggestedQuestions}
+          followUps={nextSteps}
           onLeave={closePolly}
         />
         <ChatChoice session={session} />

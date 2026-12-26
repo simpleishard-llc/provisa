@@ -40,6 +40,8 @@ import {
 } from "../hooks/useMcpChat";
 import { useSpeechToText } from "../hooks/useSpeechToText";
 import { insertAtCaret } from "../lib/insertAtCaret";
+import { followUpChips } from "../lib/followUps";
+import { ChatFollowUps } from "./ChatFollowUps";
 import { ChatMessageList } from "./ChatMessageList";
 import { personName, type ChatAuthor } from "./chatAuthor";
 import { WRAP } from "./chatWrap";
@@ -52,6 +54,7 @@ export function ChatConversation({
   answeredBy,
   placeholder,
   suggestions,
+  followUps = [],
   opening,
   under,
   onLeave,
@@ -64,6 +67,8 @@ export function ChatConversation({
   placeholder: string;
   /** REQ-1806: questions to start from, shown until the first message. */
   suggestions: string[];
+  /** REQ-2434: the follow-up chips of the last answer, each its text; none, no row. */
+  followUps?: string[];
   /** What is shown before the first message, above the suggestions. */
   opening?: ReactNode;
   /** What a message shows under its text. */
@@ -164,6 +169,19 @@ export function ChatConversation({
     box.focus();
     box.setSelectionRange(caret, caret);
   }, [draft]);
+
+  // REQ-2434 (amended 2026-12-21): the follow-up row sits on the input while it is empty and no
+  // answer is being made. Typing or pasting into the empty input, or its x, hides it until the next
+  // answer: the answer it was hidden for is its last message.
+  const followUpRowRef = useRef<HTMLDivElement>(null);
+  const lastMessage = messages[messages.length - 1];
+  const [followUpsHiddenFor, setFollowUpsHiddenFor] = useState<ChatMsg | null>(null);
+  const showFollowUps =
+    followUps.length > 0 && !busy && draft === "" && followUpsHiddenFor !== lastMessage;
+  const chooseFollowUp = (text: string) => {
+    caretAfterInsert.current = text.length;
+    setDraft(text);
+  };
 
   // REQ-1821: the tool-call log has a max height (it can grow long over a multi-step turn), so it
   // needs to auto-scroll to the newest entry the same way the message list would, rather than
@@ -378,16 +396,43 @@ export function ChatConversation({
         </Stack>
       )}
 
+      {showFollowUps && (
+        <ChatFollowUps
+          items={followUps}
+          rowRef={followUpRowRef}
+          onChoose={chooseFollowUp}
+          onDismiss={() => {
+            setFollowUpsHiddenFor(lastMessage);
+            textareaRef.current?.focus();
+          }}
+          onBack={() => textareaRef.current?.focus()}
+        />
+      )}
       <Textarea
         ref={textareaRef}
         className={flashPrompt ? "chat-panel-textarea-flash" : undefined}
         placeholder={placeholder}
         value={draft}
-        onChange={(e) => setDraft(e.currentTarget.value)}
+        onChange={(e) => {
+          if (draft === "" && showFollowUps) setFollowUpsHiddenFor(lastMessage);
+          setDraft(e.currentTarget.value);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             onSend();
+            return;
+          }
+          // REQ-2434: from the empty input, Left and Right go onto the follow-up chips; Up and
+          // Down stay the prompt history's.
+          if (
+            showFollowUps &&
+            (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+            !(e.shiftKey || e.altKey || e.ctrlKey || e.metaKey)
+          ) {
+            const chips = followUpChips(followUpRowRef.current);
+            e.preventDefault();
+            chips[e.key === "ArrowRight" ? 0 : chips.length - 1].focus();
             return;
           }
           promptHistory.onKeyDown(e);

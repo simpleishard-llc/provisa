@@ -68,6 +68,16 @@
       "done": "Concluído",
       "failed": "Falhou",
       "unfinished": "Não concluído"
+    },
+    "followUp": {
+      "label": "Próximos passos",
+      "chart": "Fazer um gráfico",
+      "applyAll": "Aplicar a todos os dados",
+      "saveView": "Salvar como visão",
+      "run": "Executar",
+      "explain": "Explicar",
+      "fix": "Corrigir",
+      "dismiss": "Ocultar sugestões"
     }
   }
 }

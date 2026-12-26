@@ -54,6 +54,16 @@
       "done": "Done",
       "failed": "Failed",
       "unfinished": "Not finished"
+    },
+    "followUp": {
+      "label": "Next steps",
+      "chart": "Chart this",
+      "applyAll": "Apply to all the data",
+      "saveView": "Save as view",
+      "run": "Run it",
+      "explain": "Explain it",
+      "fix": "Fix it",
+      "dismiss": "Hide suggestions"
     }
   }
 }

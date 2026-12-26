@@ -186,11 +186,15 @@ def check(tools: set[str]) -> None:
 
 
 class Outcome(NamedTuple):
-    """What one call came to: what the model is told, and what the browser alone is shown."""
+    """What one call came to: what the model is told, and what the browser alone is shown.
+    ``rows`` is a row answer's count summary (row_count, total_rows, truncated), carried on the
+    call's end so the chat panel can offer the next step for that result (REQ-2434); None for any
+    other call."""
 
     content: str
     is_error: bool
     artifact: dict | None
+    rows: dict | None = None
 
 
 #: Runs one call within the block it is given, a failure told in its outcome.
@@ -280,6 +284,8 @@ def _ended(call: dict, outcome: Outcome) -> list[dict]:
         "name": call["name"],
         "is_error": outcome.is_error,
     }
+    if outcome.rows is not None:
+        end.update(outcome.rows)
     return [end] if outcome.artifact is None else [outcome.artifact, end]
 
 

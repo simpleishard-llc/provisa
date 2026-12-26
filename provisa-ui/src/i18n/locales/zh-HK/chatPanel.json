@@ -68,6 +68,16 @@
       "done": "已完成",
       "failed": "失敗",
       "unfinished": "未完成"
+    },
+    "followUp": {
+      "label": "後續步驟",
+      "chart": "繪製圖表",
+      "applyAll": "套用到全部資料",
+      "saveView": "儲存為檢視",
+      "run": "執行",
+      "explain": "解釋",
+      "fix": "修正",
+      "dismiss": "隱藏建議"
     }
   }
 }

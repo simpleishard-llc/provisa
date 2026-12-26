@@ -2606,9 +2606,28 @@ async def _outcome(
                     attachments=attachments,
                 )
             )
-            return polly_lookups.Outcome(dumps_plain(result), False, artifact)
+            return polly_lookups.Outcome(
+                dumps_plain(result), False, artifact, _row_summary(call["name"], result)
+            )
     except Exception as exc:  # noqa: BLE001 - reported back to the model, see pragma
         return polly_lookups.Outcome(_tool_error(exc), True, None)
+
+
+#: The tools whose answer is rows capped by mcp_tools.capped_rows: their summary reaches the
+#: browser with the call's end (REQ-2434).
+_ROW_ANSWERS = frozenset({"run_sql", "call_command"})
+
+
+def _row_summary(name: str, result: Any) -> dict | None:
+    """A row answer's count summary for the browser (REQ-2434: a partial result offers Apply to all
+    the data); None for a tool that answers no rows."""
+    if name not in _ROW_ANSWERS:
+        return None
+    return {
+        "row_count": result["row_count"],
+        "total_rows": result["total_rows"],
+        "truncated": result["truncated"],
+    }
 
 
 def _as_agent(agent: AgentTurn, convo: list[Any], execute: polly_lookups.Execute) -> Any:

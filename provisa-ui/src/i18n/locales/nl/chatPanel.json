@@ -68,6 +68,16 @@
       "done": "Klaar",
       "failed": "Mislukt",
       "unfinished": "Niet afgerond"
+    },
+    "followUp": {
+      "label": "Volgende stappen",
+      "chart": "Maak hier een grafiek van",
+      "applyAll": "Op alle gegevens toepassen",
+      "saveView": "Opslaan als view",
+      "run": "Uitvoeren",
+      "explain": "Uitleggen",
+      "fix": "Oplossen",
+      "dismiss": "Suggesties verbergen"
     }
   }
 }

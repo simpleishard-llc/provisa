@@ -230,6 +230,15 @@ interface AssistantTurn {
   version: (version: ResultsVersion) => void;
 }
 
+/** A row answer's count summary, which the server sends with the end of a call that answered rows
+ *  (REQ-2434: a partial result offers Apply to all the data). */
+export interface ToolRows {
+  row_count: number;
+  total_rows: number;
+  /** Rows were left out of what the call answered. */
+  truncated: boolean;
+}
+
 export interface ToolEvent {
   /** The call's own id, which its end names (REQ-2470): two calls of one tool may run at once. */
   id: string;
@@ -237,13 +246,31 @@ export interface ToolEvent {
   input?: unknown;
   running?: boolean;
   error?: boolean;
+  /** Run by the browser, not the server (the server's `client` mark on its start). */
+  client?: boolean;
+  /** What a row answer gave, once it ended. */
+  rows?: ToolRows;
 }
 
-/** `tools` with the running call `id` ended. */
-export function withToolEnded(tools: ToolEvent[], id: string, isError: boolean): ToolEvent[] {
+/** `tools` with the running call `id` ended, with the rows it answered when it answered rows. */
+export function withToolEnded(
+  tools: ToolEvent[],
+  id: string,
+  isError: boolean,
+  rows?: ToolRows,
+): ToolEvent[] {
   return tools.map((tool) =>
-    tool.id === id && tool.running ? { ...tool, running: false, error: isError } : tool,
+    tool.id === id && tool.running
+      ? { ...tool, running: false, error: isError, ...(rows && { rows }) }
+      : tool,
   );
+}
+
+/** The row summary a `tool_result` stream event carries; undefined for a call that answered no
+ *  rows (the server adds it to row answers alone). */
+function rowsOfEnd(ev: Partial<ToolRows>): ToolRows | undefined {
+  if (ev.truncated === undefined) return undefined;
+  return { row_count: ev.row_count!, total_rows: ev.total_rows!, truncated: ev.truncated };
 }
 
 export interface ChatError {
@@ -283,8 +310,8 @@ export function useMcpChat(
   // REQ-1815: the in-flight fetch a "Stop" click aborts.
   const abortRef = useRef<AbortController | null>(null);
 
-  const markToolResolved = (id: string, isError: boolean) =>
-    setTools((prev) => withToolEnded(prev, id, isError));
+  const markToolResolved = (id: string, isError: boolean, rows?: ToolRows) =>
+    setTools((prev) => withToolEnded(prev, id, isError, rows));
 
   /** POST one turn of `convo` and consume its SSE stream. Returns the pending
    *  `awaiting_client_tools` event if the server paused, or null if the turn truly finished. */
@@ -349,9 +376,18 @@ export function useMcpChat(
           agent?.onResults(ev.version);
         } else if (ev.type === "plan") showPlan(ev.steps);
         else if (ev.type === "tool_use")
-          setTools((p) => [...p, { id: ev.id, name: ev.name, input: ev.input, running: true }]);
+          setTools((p) => [
+            ...p,
+            {
+              id: ev.id,
+              name: ev.name,
+              input: ev.input,
+              running: true,
+              client: ev.client === true,
+            },
+          ]);
         else if (ev.type === "tool_result") {
-          markToolResolved(ev.id, ev.is_error);
+          markToolResolved(ev.id, ev.is_error, rowsOfEnd(ev));
           onServerToolResult?.(ev.name, ev.is_error);
         } else if (ev.type === "awaiting_client_tools") awaiting = ev;
         else if (ev.type === "error") setError({ message: ev.error, action: ev.action });

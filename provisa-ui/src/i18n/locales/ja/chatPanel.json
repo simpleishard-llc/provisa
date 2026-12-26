@@ -68,6 +68,16 @@
       "done": "完了",
       "failed": "失敗",
       "unfinished": "未完了"
+    },
+    "followUp": {
+      "label": "次のステップ",
+      "chart": "グラフにする",
+      "applyAll": "すべてのデータに適用",
+      "saveView": "ビューとして保存",
+      "run": "実行する",
+      "explain": "説明する",
+      "fix": "修正する",
+      "dismiss": "候補を隠す"
     }
   }
 }
