@@ -191,6 +191,7 @@
     "doneNone": "Il n'a encore rien fait de lui-même.",
     "byTrigger": "démarré par le déclencheur {{trigger}}",
     "earlierRows": "Avant la modification ({{shown}} lignes sur {{total}}) :",
+    "earlierWithheld": "Les lignes d'avant la modification ne sont pas affichées : votre rôle ne peut plus les lire.",
     "outcome_running": "Fin non enregistrée",
     "outcome_succeeded": "Fait",
     "outcome_failed": "Échec",

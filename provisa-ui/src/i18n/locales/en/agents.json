@@ -191,6 +191,7 @@
     "doneNone": "It has done nothing by itself yet.",
     "byTrigger": "started by the trigger {{trigger}}",
     "earlierRows": "Before the change ({{shown}} of {{total}} rows):",
+    "earlierWithheld": "The rows as they were before the change are not shown: your role can no longer read them.",
     "outcome_running": "No end recorded",
     "outcome_succeeded": "Done",
     "outcome_failed": "Failed",

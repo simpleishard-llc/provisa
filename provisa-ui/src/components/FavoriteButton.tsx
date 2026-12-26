@@ -70,6 +70,7 @@ export function FavoriteButton({
   return (
     <Tip text={t("favorites.add")} named>
       <ActionIcon
+        data-changes="true"
         variant="subtle"
         size="sm"
         aria-label={t("favorites.add")}

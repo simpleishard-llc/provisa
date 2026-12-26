@@ -114,6 +114,11 @@ export function AgentApproval({ name, busy }: { name: string; busy: boolean }) {
               {action.error}
             </Text>
           )}
+          {action.earlierWithheld && (
+            <Text size="sm" c="dimmed" data-testid={`agent-earlier-withheld-${action.id}`}>
+              {t("agents.earlierWithheld")}
+            </Text>
+          )}
           {action.earlier !== null && (
             <>
               <Text size="sm">

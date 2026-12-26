@@ -211,6 +211,7 @@ export function Microsoft365Fields({ sourceId, fields, setFields }: Props) {
             </FormField>
             {!notSetUp && (
               <Button
+                data-changes="true"
                 type="button"
                 onClick={connect}
                 loading={connecting}

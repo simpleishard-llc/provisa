@@ -191,6 +191,7 @@
     "doneNone": "Ele ainda não fez nada sozinho.",
     "byTrigger": "iniciado pelo gatilho {{trigger}}",
     "earlierRows": "Antes da alteração ({{shown}} de {{total}} linhas):",
+    "earlierWithheld": "As linhas anteriores à alteração não são mostradas: a sua função já não pode lê-las.",
     "outcome_running": "Sem fim registrado",
     "outcome_succeeded": "Feito",
     "outcome_failed": "Falhou",

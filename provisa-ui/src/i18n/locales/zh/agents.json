@@ -191,6 +191,7 @@
     "doneNone": "它还没有自行做过任何事。",
     "byTrigger": "由触发器 {{trigger}} 启动",
     "earlierRows": "更改之前（{{total}} 行中的 {{shown}} 行）：",
+    "earlierWithheld": "未显示更改前的行：您的角色已无法读取它们。",
     "outcome_running": "未记录结束",
     "outcome_succeeded": "已完成",
     "outcome_failed": "失败",

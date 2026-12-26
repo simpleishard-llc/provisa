@@ -192,6 +192,8 @@ export interface AgentOwnAction {
   error: string | null;
   /** The rows a statement changed, as they were before it. */
   earlier: { rows: Record<string, unknown>[]; total_rows: number } | null;
+  /** Earlier rows were kept, but the caller's role can no longer read them (REQ-2471). */
+  earlierWithheld: boolean;
 }
 
 /** What the caller approved an agent to do without asking, and what came of it. */

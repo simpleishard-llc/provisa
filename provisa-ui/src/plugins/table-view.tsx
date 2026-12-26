@@ -586,7 +586,7 @@ export function ResponseTableOverlay() {
           </button>
         </Tip>
         <Tip text="Download CSV">
-          <button data-changes="false" onClick={handleDownloadCSV} disabled={!hasData}>
+          <button data-changes="true" onClick={handleDownloadCSV} disabled={!hasData}>
             <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
               <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z" />
               <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z" />
@@ -607,7 +607,7 @@ export function ResponseTableOverlay() {
           </button>
         </Tip>
         <Tip text="Copy CSV to clipboard">
-          <button data-changes="false" onClick={handleCopyCSV} disabled={!hasData}>
+          <button data-changes="true" onClick={handleCopyCSV} disabled={!hasData}>
             {copiedCsv ? (
               <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
                 <path d="M13.854 3.646a.5.5 0 0 1 0 .708l-7 7a.5.5 0 0 1-.708 0l-3.5-3.5a.5.5 0 1 1 .708-.708L6.5 10.293l6.646-6.647a.5.5 0 0 1 .708 0z" />
@@ -713,7 +713,7 @@ export function ResponseTableOverlay() {
             {hasData && (
               <span className="response-table-pager">
                 <Tip text="Previous page">
-                  <button data-changes="false" onClick={handlePrevPage} disabled={page === 0}>
+                  <button data-changes="true" onClick={handlePrevPage} disabled={page === 0}>
                     ‹
                   </button>
                 </Tip>

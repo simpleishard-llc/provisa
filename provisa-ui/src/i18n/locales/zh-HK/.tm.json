@@ -483,6 +483,7 @@
   "zh-HK/agents.json::agents.doneTitle": "What it did",
   "zh-HK/agents.json::agents.earlier": "Earlier results",
   "zh-HK/agents.json::agents.earlierRows": "Before the change ({{shown}} of {{total}} rows):",
+  "zh-HK/agents.json::agents.earlierWithheld": "The rows as they were before the change are not shown: your role can no longer read them.",
   "zh-HK/agents.json::agents.edit": "Edit",
   "zh-HK/agents.json::agents.editNamed": "Edit {{name}}",
   "zh-HK/agents.json::agents.filePath": "File",

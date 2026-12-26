@@ -54,6 +54,13 @@ def _is_file(database: str) -> bool:
     return database not in ("", ":memory:") and not database.startswith(":memory:")
 
 
+#: The statements that change rows; DuckDB answers one without RETURNING with a one-row
+#: ``Count`` result.
+_CHANGES_ROWS = frozenset(
+    {duckdb.StatementType.INSERT, duckdb.StatementType.UPDATE, duckdb.StatementType.DELETE}
+)
+
+
 def _arrow_result(cursor: Any) -> QueryResult:  # noqa: ANN401 — a DuckDB connection or cursor
     """The result of the statement ``cursor`` last ran, read through DuckDB's Arrow export, never
     its DB-API rows (REQ-2194): the table, with its rows built from it now, on this thread
@@ -61,6 +68,26 @@ def _arrow_result(cursor: Any) -> QueryResult:  # noqa: ANN401 — a DuckDB conn
     if not cursor.description:
         return QueryResult(rows=[], column_names=[])
     return ArrowResult(cursor.to_arrow_table(), to_rows=arrow_rows).with_rows()
+
+
+def _answered(cursor: Any, sql: str) -> QueryResult:  # noqa: ANN401 — a DuckDB connection
+    """``_arrow_result``, a write without RETURNING reporting the rows it changed as its count,
+    the way every other driver reports one (QueryResult.rowcount), not as a ``Count`` row."""
+    # DuckDB answers the last statement of the text.
+    last = cursor.extract_statements(sql)[-1]
+    counted = [d[0] for d in cursor.description or ()] == ["Count"]
+    if not counted or last.type not in _CHANGES_ROWS or _returns_rows(last.query):
+        return _arrow_result(cursor)
+    [(count,)] = cursor.fetchall()
+    return QueryResult(rows=[], column_names=[], rowcount=count)
+
+
+def _returns_rows(sql: str) -> bool:
+    """Whether the write answers rows of its own, a RETURNING column possibly named Count."""
+    import sqlglot
+    from sqlglot import exp
+
+    return sqlglot.parse_one(sql, read="duckdb").find(exp.Returning) is not None
 
 
 class _ArrowCursor:
@@ -220,7 +247,7 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
             conn.execute(LOSSLESS_ARROW)
             with request_deadline.cancel_on_deadline(conn.interrupt):
                 conn.execute(*args)
-                return _arrow_result(conn)
+                return _answered(conn, args[0])
 
     @contextmanager
     def _opened_to_write(self) -> Iterator[Any]:
@@ -245,7 +272,7 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
             conn.execute(LOSSLESS_ARROW)
             with request_deadline.cancel_on_deadline(conn.interrupt):
                 conn.execute(*args)
-                return _arrow_result(conn)
+                return _answered(conn, args[0])
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def load(self, load: RowLoad) -> None:  # REQ-586

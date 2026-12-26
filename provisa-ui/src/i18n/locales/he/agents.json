@@ -191,6 +191,7 @@
     "doneNone": "הוא עדיין לא עשה דבר בעצמו.",
     "byTrigger": "הופעל על ידי הטריגר {{trigger}}",
     "earlierRows": "לפני השינוי ({{shown}} מתוך {{total}} שורות):",
+    "earlierWithheld": "השורות כפי שהיו לפני השינוי אינן מוצגות: התפקיד שלך אינו יכול עוד לקרוא אותן.",
     "outcome_running": "לא נרשם סיום",
     "outcome_succeeded": "בוצע",
     "outcome_failed": "נכשל",

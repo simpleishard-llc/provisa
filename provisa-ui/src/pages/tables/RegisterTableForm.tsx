@@ -1123,6 +1123,7 @@ export function RegisterTableForm({
           action={
             productsMode ? (
               <Button
+                data-changes="true"
                 onClick={() => void registerProducts()}
                 loading={registeringProducts}
                 disabled={!confirmable(productsPreview)}

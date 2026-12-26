@@ -224,6 +224,7 @@ export function GoogleWorkspaceFields({ sourceId, fields, setFields }: Props) {
           </FormField>
           {!notSetUp && (
             <Button
+              data-changes="true"
               type="button"
               onClick={connect}
               loading={connecting}

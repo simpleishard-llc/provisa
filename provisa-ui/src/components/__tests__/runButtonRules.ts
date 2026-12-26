@@ -185,12 +185,16 @@ function importedChanges(
   return out;
 }
 
-/** Of the API client's modules (`modules`: each one's path without its extension -> its source),
- * the functions each exports that send a change: a request with a changing method, made by
- * itself or by another such function it calls. */
-export function changingCalls(modules: Readonly<Record<string, string>>): Map<string, Set<string>> {
+/** Of the app's modules (`modules`: each one's path without its extension -> its source), the
+ * functions each exports that send a change: a request with a changing method, made by itself or
+ * by another such function it calls. `tsx` names the modules whose file is .tsx. */
+export function changingCalls(
+  modules: Readonly<Record<string, string>>,
+  tsx: ReadonlySet<string> = new Set(),
+): Map<string, Set<string>> {
   const parsed = Object.entries(modules).map(([path, source]) => {
-    const sf = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+    const kind = tsx.has(path) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const sf = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, kind);
     return { path, sf, functions: declared(sf) };
   });
   const changing = new Map(parsed.map(({ path }) => [path, new Set<string>()]));
@@ -246,14 +250,26 @@ function sendsIn(node: ts.Node, scope: Sends, inline = true): boolean {
       inline &&
       ts.isPropertyAssignment(n) &&
       n.name.getText() === "method" &&
-      ts.isStringLiteralLike(n.initializer) &&
-      CHANGING.test(n.initializer.text)
+      (ts.isStringLiteralLike(n.initializer)
+        ? CHANGING.test(n.initializer.text)
+        : requestOptions(n.parent) && reaches(n.initializer, new Set(), true))
     )
       found = true;
     else ts.forEachChild(n, visit);
   };
   visit(node);
   return found;
+}
+
+/** Whether `node` is the options of a request (`fetch(url, { method })`, `request(...)`): there a
+ * method picked by a condition (`isNew ? "POST" : "PUT"`) counts, not in an object of any call. */
+function requestOptions(node: ts.Node): boolean {
+  const call = node.parent;
+  if (!ts.isCallExpression(call)) return false;
+  const callee = ts.isPropertyAccessExpression(call.expression)
+    ? call.expression.name
+    : call.expression;
+  return ts.isIdentifier(callee) && /fetch|request/i.test(callee.text);
 }
 
 const unwrapped = (e: ts.Expression): ts.Expression =>
@@ -441,13 +457,15 @@ function scopesOf(
 
 /** Of the hook modules (`modules`: each one's path without its extension -> its source), what each
  * hook's value holds that sends a change: through the API client (`changing`), a GraphQL mutation,
- * a request it makes itself with a changing method, or another such hook. */
+ * a request it makes itself with a changing method, or another such hook. `tsx` names the modules
+ * whose file is .tsx, parsed with JSX. */
 export function changingHooks(
   modules: Readonly<Record<string, string>>,
   changing: ReadonlyMap<string, Set<string>>,
+  tsx: ReadonlySet<string> = new Set(),
 ): Map<string, Map<string, HookSends>> {
   const parsed = Object.entries(modules).map(([path, source]) => {
-    const kind = path.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const kind = tsx.has(path) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
     const sf = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, kind);
     return { path, sf };
   });

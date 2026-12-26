@@ -232,6 +232,51 @@ describe("the change rule follows hooks, requests of a component's own and hande
     expect(lines(`const x = <Button onClick={() => fetch("u")}>Go</Button>;`)).toEqual([]);
   });
 
+  it("a request whose method a condition picks, not an object that only names a method", () => {
+    expect(
+      lines(
+        `const x = <Button onClick={() => fetch("u", { method: isNew ? "POST" : "PUT" })}>Go</Button>;`,
+      ),
+    ).toEqual([1]);
+    expect(
+      lines(
+        `const x = <Button onClick={() => request("u", { method: m ?? "DELETE" })}>Go</Button>;`,
+      ),
+    ).toEqual([1]);
+    expect(
+      lines(`const x = <Select onChange={(v) => setForm({ ...form, method: v ?? "POST" })} />;`),
+    ).toEqual([]);
+  });
+
+  it("reads a hook module drawn with JSX, and a hook module's plain function that sends", () => {
+    const changed = changingCalls(
+      {
+        [`${HOOKS}/useDialog`]: [
+          `export function dropIt() { return fetch("t", { method: "DELETE" }); }`,
+          `export function useDialog() {`,
+          `  const [run] = useMutation(Q);`,
+          `  return { open: () => <Modal />, go: () => run() };`,
+          `}`,
+        ].join("\n"),
+      },
+      new Set([`${HOOKS}/useDialog`]),
+    );
+    expect([...changed.get(`${HOOKS}/useDialog`)!]).toEqual(["dropIt"]);
+    const of = changingHooks(
+      {
+        [`${HOOKS}/useDialog`]: [
+          `export function useDialog() {`,
+          `  const [run] = useMutation(Q);`,
+          `  return { open: () => <Modal />, go: () => run() };`,
+          `}`,
+        ].join("\n"),
+      },
+      new Map(),
+      new Set([`${HOOKS}/useDialog`]),
+    );
+    expect([...of.get(`${HOOKS}/useDialog`)!.get("useDialog")!]).toEqual(["go"]);
+  });
+
   it("a control whose change sends one, unless it is marked", () => {
     expect(
       lines(`${imports}const { toggle } = useToggle();\nconst x = <Switch onChange={toggle} />;`),
@@ -292,8 +337,20 @@ describe("the app", () => {
           readFileSync(path, "utf8"),
         ]),
       );
-    const changing = changingCalls(modulesIn(join(SRC, "api")));
-    const hooks = changingHooks(modulesIn(join(SRC, "hooks")), changing);
+    // The API client and every hook module: src/hooks and a use* module beside its page. A plain
+    // function of src/hooks (removeFavorite) sends as the API client's do.
+    const all = modulesIn(SRC);
+    const hookModules = Object.fromEntries(
+      Object.entries(all).filter(
+        ([path]) => path.startsWith(join(SRC, "hooks") + "/") || /\/use[A-Z][^/]*$/.test(path),
+      ),
+    );
+    const tsx = new Set(componentFiles(SRC).map((path) => path.replace(/\.tsx$/, "")));
+    const changing = changingCalls(
+      { ...modulesIn(join(SRC, "api")), ...modulesIn(join(SRC, "hooks")) },
+      tsx,
+    );
+    const hooks = changingHooks(hookModules, changing, tsx);
     const files = componentFiles(SRC).map((path) =>
       parseChangeFile(path, readFileSync(path, "utf8")),
     );

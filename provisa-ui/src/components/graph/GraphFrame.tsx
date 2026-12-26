@@ -614,6 +614,7 @@ export function GraphFrame({
               named
             >
               <ActionIcon
+                data-changes="true"
                 variant="subtle"
                 className={`gf-icon-btn${isFavorited?.(editQuery.trim()) ? " gf-icon-btn--on" : ""}`}
                 aria-label={

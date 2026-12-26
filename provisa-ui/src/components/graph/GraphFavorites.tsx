@@ -125,6 +125,7 @@ export function GraphFavorites({
                     />
                     <HoverBarDivider />
                     <HoverBarButton
+                      changes
                       className="graph-fav-del"
                       label={t("graphSidebar.remove")}
                       icon={<Trash2 size={HOVER_BAR_ICON} aria-hidden />}

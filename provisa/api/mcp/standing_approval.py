@@ -454,9 +454,15 @@ async def _run(
         return await run_command(state, role, action.command, arguments, request=request)
     assert sql is not None  # Action.of
     counts: list[int | None] = []
-    answer = await mcp_tools.run_sql(
-        state, role, sql, answered=lambda _plan, result: counts.append(result.rowcount)
-    )
+
+    def counted_rows(_plan: Any, result: Any) -> None:
+        # A write with RETURNING answers its rows, one per row changed, and a driver reports no
+        # count beside them (executor.drivers: rowcount is None with a result set); one without
+        # answers only the count.
+        returning = result.rowcount is None and result.column_names
+        counts.append(len(result.rows) if returning else result.rowcount)
+
+    answer = await mcp_tools.run_sql(state, role, sql, answered=counted_rows)
     if keys is not None and counts != [keys]:
         [count] = counts or [None]
         changed = "did not say how many rows it changed" if count is None else f"changed {count}"

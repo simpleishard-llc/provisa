@@ -307,7 +307,12 @@ export function OfferCard({
         <Group gap="xs" wrap="nowrap">
           {!owner &&
             (offer.query_now ? (
-              <Button size="xs" onClick={onQueryNow} data-testid={`${testId}-query-now`}>
+              <Button
+                data-changes="false"
+                size="xs"
+                onClick={onQueryNow}
+                data-testid={`${testId}-query-now`}
+              >
                 {t("dataProductOffers.queryNow")}
               </Button>
             ) : (

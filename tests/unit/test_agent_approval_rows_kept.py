@@ -732,6 +732,24 @@ async def test_a_write_that_changed_other_than_its_rows_read_ends_failed(
     assert did["earlier"] == {"rows": ROWS, "total_rows": 1}
 
 
+@pytest.mark.parametrize(("returned", "outcome"), [(ROWS, "succeeded"), (ROWS * 2, "failed")])
+async def test_a_write_with_returning_is_counted_by_the_rows_it_answers(
+    desk,  # noqa: F811
+    model,  # noqa: F811
+    returned,
+    outcome,
+):
+    """A driver reports no count beside the rows a RETURNING answers (executor.drivers)."""
+    desk.changes["returned"] = returned
+    await desk.approve(COVERS)
+    model.script(
+        [_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7 RETURNING id")], "Done."
+    )
+    await desk.say()
+    [did] = await desk.kept()
+    assert did["outcome"] == outcome
+
+
 async def test_a_write_that_changed_its_rows_read_succeeds(desk, model):  # noqa: F811
     await desk.approve(COVERS)
     model.script([_write("UPDATE sales.orders SET status = 'closed' WHERE id = 7")], "Done.")

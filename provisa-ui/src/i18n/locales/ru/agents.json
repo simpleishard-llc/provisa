@@ -191,6 +191,7 @@
     "doneNone": "Он ещё ничего не сделал самостоятельно.",
     "byTrigger": "запущен триггером {{trigger}}",
     "earlierRows": "До изменения (строк: {{shown}} из {{total}}):",
+    "earlierWithheld": "Строки до изменения не показаны: ваша роль больше не может их читать.",
     "outcome_running": "Завершение не записано",
     "outcome_succeeded": "Выполнено",
     "outcome_failed": "Ошибка",

@@ -510,7 +510,7 @@ export async function runUiActions(
         const picker = pickerWithin(el) ?? el;
         if (changes(picker, undefined, true)) {
           const name = accessibleName(picker).trim() || describeTarget(action.target);
-          const asked = `Choose ${chosenText(action.option)} in "${name}"? It changes something.`;
+          const asked = `Choose ${chosenText(action.option)} in "${name}"? It may change something.`;
           if (!(await ctx.confirm(asked))) {
             steps.push(
               `The user declined: nothing was chosen in ${describeTarget(action.target)}.`,

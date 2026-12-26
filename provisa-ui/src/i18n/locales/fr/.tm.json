@@ -483,6 +483,7 @@
   "fr/agents.json::agents.doneTitle": "What it did",
   "fr/agents.json::agents.earlier": "Earlier results",
   "fr/agents.json::agents.earlierRows": "Before the change ({{shown}} of {{total}} rows):",
+  "fr/agents.json::agents.earlierWithheld": "The rows as they were before the change are not shown: your role can no longer read them.",
   "fr/agents.json::agents.edit": "Edit",
   "fr/agents.json::agents.editNamed": "Edit {{name}}",
   "fr/agents.json::agents.filePath": "File",

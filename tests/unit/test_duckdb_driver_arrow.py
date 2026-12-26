@@ -14,6 +14,7 @@ import asyncio
 import uuid
 from datetime import time, timedelta, timezone
 
+import duckdb
 import pyarrow as pa
 import pytest
 from dateutil.relativedelta import relativedelta
@@ -132,3 +133,38 @@ def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver):
     assert len(first) == FETCH_CHUNK_ROWS
     assert (error.sqlstate, str(error)) == ("22003", "integer out of range")
     assert after.rows == [(42,)]
+
+
+@pytest.mark.parametrize("database", ["memory", "file"])
+def test_a_write_reports_how_many_rows_it_changed_and_one_with_returning_its_rows(
+    tmp_path, database
+):
+    """DuckDB answers a write with a one-row ``Count`` result; the driver reports it as the
+    count of rows changed, as every other driver does, and a write with RETURNING as its rows."""
+    path = ":memory:" if database == "memory" else str(tmp_path / "shop.duckdb")
+    if database == "file":
+        duckdb.connect(path).close()
+    d = DuckDBDriver()
+
+    async def run():
+        await d.connect("", 0, path, "", "")
+        try:
+            await d.execute(
+                authored("CREATE TABLE orders AS SELECT range AS id FROM range(5)", "duckdb")
+            )
+            changed = await d.execute(
+                authored("UPDATE orders SET id = id + 10 WHERE id < 3", "duckdb")
+            )
+            returned = await d.execute(
+                authored("DELETE FROM orders WHERE id >= 10 RETURNING id", "duckdb")
+            )
+            added = await d.execute(authored("INSERT INTO orders VALUES (1), (2)", "duckdb"))
+            return changed, returned, added
+        finally:
+            await d.close()
+
+    changed, returned, added = asyncio.run(run())
+    assert (changed.rowcount, changed.rows, changed.column_names) == (3, [], [])
+    assert returned.rowcount is None
+    assert sorted(returned.rows) == [(10,), (11,), (12,)]
+    assert (added.rowcount, added.rows) == (2, [])

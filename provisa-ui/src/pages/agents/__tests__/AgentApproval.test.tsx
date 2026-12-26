@@ -28,6 +28,7 @@ const action = (over: Partial<AgentOwnAction>): AgentOwnAction => ({
   outcome: "succeeded",
   error: null,
   earlier: null,
+  earlierWithheld: false,
   ...over,
 });
 
@@ -94,6 +95,15 @@ it("has a waiting question's change made when the person says so", async () => {
   expect(sent).toEqual([
     { method: "POST", path: "/admin/agents/stock_desk/questions/q1", body: { run: true } },
   ]);
+});
+
+it("says the earlier rows are withheld from a role that can no longer read them", async () => {
+  held.actions = [action({ earlierWithheld: true })];
+  await open();
+  const withheld = await screen.findByTestId("agent-earlier-withheld-a1");
+  expect(withheld.textContent).toBe(
+    "The rows as they were before the change are not shown: your role can no longer read them.",
+  );
 });
 
 it("offers to do nothing for a question that names no change", async () => {

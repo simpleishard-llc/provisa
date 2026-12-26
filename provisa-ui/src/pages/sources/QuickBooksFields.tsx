@@ -167,6 +167,7 @@ export function QuickBooksFields<F extends ConnectionForm>({
           />
         </FormField>
         <Button
+          data-changes="true"
           type="button"
           onClick={signIn}
           loading={signingIn}

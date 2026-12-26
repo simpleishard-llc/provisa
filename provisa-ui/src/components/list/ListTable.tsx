@@ -604,6 +604,7 @@ function SelectAllCell({ selection }: { selection: ListSelection }) {
   return (
     <Table.Th className="list-select">
       <Checkbox
+        data-changes="false"
         size="xs"
         aria-label={t("list.selectAll")}
         data-testid="list-select-all"
@@ -627,6 +628,7 @@ function SelectRowCell({ selection, rowKey }: { selection: ListSelection; rowKey
     <Table.Td className="list-select" onClick={(e) => e.stopPropagation()}>
       {rowKey !== undefined && selection.shown.includes(rowKey) && (
         <Checkbox
+          data-changes="false"
           size="xs"
           aria-label={t("list.selectRow")}
           data-testid={`list-select-${rowKey}`}

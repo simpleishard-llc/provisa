@@ -191,6 +191,7 @@
     "doneNone": "Hij heeft nog niets zelf gedaan.",
     "byTrigger": "gestart door de trigger {{trigger}}",
     "earlierRows": "Vóór de wijziging ({{shown}} van {{total}} rijen):",
+    "earlierWithheld": "De rijen van vóór de wijziging worden niet getoond: uw rol mag ze niet meer lezen.",
     "outcome_running": "Geen einde vastgelegd",
     "outcome_succeeded": "Gedaan",
     "outcome_failed": "Mislukt",
