@@ -1,0 +1,52 @@
+/* REQ-2432: a Polly hint is a brief sparkle on her launcher, never a toast. It sits on the
+   launcher's top-right corner (the launcher is fixed 16px from the bottom and right, 44px wide)
+   and takes no pointer, so the launcher under it stays the target. Under prefers-reduced-motion
+   it is a still dot (ChatPanel picks the class from useReducedMotion). */
+.polly-hint-mark {
+  position: fixed;
+  bottom: 46px;
+  right: 12px;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mantine-color-yellow-5);
+}
+
+.polly-hint-sparkle {
+  width: 18px;
+  height: 18px;
+  filter: drop-shadow(0 0 3px var(--mantine-color-yellow-3));
+  animation: polly-hint-sparkle 0.8s ease-in-out 3 both;
+}
+
+.polly-hint-dot {
+  width: 10px;
+  height: 10px;
+  bottom: 50px;
+  right: 16px;
+  border-radius: 50%;
+  background: var(--mantine-color-yellow-5);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+@keyframes polly-hint-sparkle {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15) rotate(45deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.3) rotate(90deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .polly-hint-sparkle {
+    animation: none;
+  }
+}

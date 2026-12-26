@@ -68,6 +68,20 @@
       "done": "已完成",
       "failed": "失敗",
       "unfinished": "未完成"
+    },
+    "hint": {
+      "reshape": {
+        "tip": "Polly 可以替你篩選和排序這些結果。",
+        "request": "幫我篩選和排序這些結果。"
+      },
+      "filterSample": {
+        "tip": "Polly 可以將此篩選套用到全部資料，而不只是已載入的列。",
+        "request": "將我的篩選套用到全部資料，而不只是已載入的列。"
+      },
+      "askAgain": {
+        "tip": "Polly 可以和你一起逐步解決這個問題。",
+        "request": "幫我得到這個問題的答案：{{question}}"
+      }
     }
   }
 }

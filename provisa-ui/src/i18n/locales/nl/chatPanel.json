@@ -68,6 +68,20 @@
       "done": "Klaar",
       "failed": "Mislukt",
       "unfinished": "Niet afgerond"
+    },
+    "hint": {
+      "reshape": {
+        "tip": "Polly kan deze resultaten voor u filteren en sorteren.",
+        "request": "Filter en sorteer deze resultaten voor mij."
+      },
+      "filterSample": {
+        "tip": "Polly kan dit filter op alle gegevens toepassen, niet alleen op de geladen rijen.",
+        "request": "Pas mijn filter toe op alle gegevens, niet alleen op de geladen rijen."
+      },
+      "askAgain": {
+        "tip": "Polly kan deze vraag stap voor stap met u uitwerken.",
+        "request": "Help me een antwoord te krijgen op: {{question}}"
+      }
     }
   }
 }

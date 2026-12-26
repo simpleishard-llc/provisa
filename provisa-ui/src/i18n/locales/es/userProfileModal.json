@@ -47,6 +47,9 @@
     "patEnvironmentHelp": "Un token funciona en un solo entorno: el que estaba consultando cuando lo emitió. Un token nuevo funcionará en {{env}}.",
     "patRoles": "Roles",
     "patRolesHelp": "El token solo puede actuar con los roles que elija aquí, y solo mientras usted los tenga.",
-    "patRolesPlaceholder": "Elija roles"
+    "patRolesPlaceholder": "Elija roles",
+    "preferencesHeading": "Preferencias",
+    "pollyHints": "Sugerencias de Polly",
+    "pollyHintsHelp": "El botón de Polly destella cuando ella podría hacer lo que usted está haciendo a mano."
   }
 }

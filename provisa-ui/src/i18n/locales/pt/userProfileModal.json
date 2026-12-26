@@ -47,6 +47,9 @@
     "patEnvironmentHelp": "Um token funciona em um único ambiente: aquele que você estava consultando ao emiti-lo. Um novo token funcionará em {{env}}.",
     "patRoles": "Funções",
     "patRolesHelp": "O token só pode agir com as funções que você escolher aqui, e somente enquanto você as tiver.",
-    "patRolesPlaceholder": "Escolha funções"
+    "patRolesPlaceholder": "Escolha funções",
+    "preferencesHeading": "Preferências",
+    "pollyHints": "Sugestões da Polly",
+    "pollyHintsHelp": "O botão da Polly brilha quando ela poderia fazer o que está a fazer à mão."
   }
 }

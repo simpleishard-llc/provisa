@@ -52,6 +52,8 @@ export function ChatConversation({
   answeredBy,
   placeholder,
   suggestions,
+  offered = null,
+  onOfferDone,
   opening,
   under,
   onLeave,
@@ -64,6 +66,11 @@ export function ChatConversation({
   placeholder: string;
   /** REQ-1806: questions to start from, shown until the first message. */
   suggestions: string[];
+  /** REQ-2432: the request a Polly hint offers, shown as a suggestion until it is chosen or the
+      person sends something else; never sent for them. */
+  offered?: string | null;
+  /** Told when the offered request is chosen or another message is sent. */
+  onOfferDone?: () => void;
   /** What is shown before the first message, above the suggestions. */
   opening?: ReactNode;
   /** What a message shows under its text. */
@@ -128,8 +135,35 @@ export function ChatConversation({
         ? suggestions[asIndex - 1]
         : draft;
     setDraft("");
+    onOfferDone?.();
     say(text);
   };
+
+  // REQ-2432: what a Polly hint offers, a suggestion the person chooses or leaves.
+  const offeredBlock = offered && (
+    <Stack gap={6} align="flex-start" mb="xs" data-testid="chat-panel-offered">
+      <Text size="xs" c="dimmed">
+        {t("chatPanel.tryAsking")}
+      </Text>
+      <Button
+        variant="light"
+        size="xs"
+        justify="flex-start"
+        maw="100%"
+        mih={30}
+        h="auto"
+        py={6}
+        styles={{ label: { whiteSpace: "normal", textAlign: "start", lineHeight: 1.4 } }}
+        onClick={() => {
+          onOfferDone?.();
+          say(offered);
+        }}
+        disabled={busy}
+      >
+        {offered}
+      </Button>
+    </Stack>
+  );
 
   // REQ-1815: Stop refocuses + briefly highlights the prompt box so the user can immediately
   // continue typing, instead of just silently killing the request.
@@ -261,6 +295,7 @@ export function ChatConversation({
 
       <ScrollArea style={{ flex: 1 }} mb="sm" viewportRef={messagesScrollRef}>
         {messages.length === 0 && opening}
+        {messages.length === 0 && offeredBlock}
         {messages.length === 0 && suggestions.length > 0 && (
           <Stack gap={6} align="flex-start" data-testid="chat-panel-suggestions">
             <Text size="xs" c="dimmed">
@@ -293,6 +328,7 @@ export function ChatConversation({
           answeredBy={answeredBy}
           under={under}
         />
+        {messages.length > 0 && offeredBlock}
       </ScrollArea>
 
       {queue.length > 0 && (

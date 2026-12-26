@@ -47,6 +47,9 @@
     "patEnvironmentHelp": "Een token werkt in één omgeving: de omgeving die u bekeek toen u het uitgaf. Een nieuw token werkt in {{env}}.",
     "patRoles": "Rollen",
     "patRolesHelp": "Het token kan alleen handelen met de rollen die u hier kiest, en alleen zolang u ze hebt.",
-    "patRolesPlaceholder": "Kies rollen"
+    "patRolesPlaceholder": "Kies rollen",
+    "preferencesHeading": "Voorkeuren",
+    "pollyHints": "Tips van Polly",
+    "pollyHintsHelp": "De knop van Polly fonkelt wanneer zij kan doen wat u met de hand doet."
   }
 }

@@ -54,6 +54,20 @@
       "done": "Done",
       "failed": "Failed",
       "unfinished": "Not finished"
+    },
+    "hint": {
+      "reshape": {
+        "tip": "Polly can filter and sort these results for you.",
+        "request": "Filter and sort these results for me."
+      },
+      "filterSample": {
+        "tip": "Polly can apply this filter to all the data, not only the rows loaded.",
+        "request": "Apply my filter to all the data, not only the rows loaded."
+      },
+      "askAgain": {
+        "tip": "Polly can work out this question with you, step by step.",
+        "request": "Help me get an answer to: {{question}}"
+      }
     }
   }
 }

@@ -13305,5 +13305,14 @@
   "ru/serverErrors.json::serverErrors.discovery.defined_table_value_type_unreadable": "Redis values of type {{value_type}} cannot be read on this engine: hash and string can.",
   "ru/serverErrors.json::serverErrors.discovery.defined_table_range_invalid": "The time range {{range}} is not a number followed by s, m, h or d, such as 1h.",
   "ru/serverErrors.json::serverErrors.discovery.defined_table_engine_reads_live": "This engine reads {{source_type}} through its own connector, which has no defined tables. Pick the table from the list.",
-  "ru/serverErrors.json::serverErrors.discovery.defined_table_registered": "Table {{table}} of this source is already registered."
+  "ru/serverErrors.json::serverErrors.discovery.defined_table_registered": "Table {{table}} of this source is already registered.",
+  "ru/chatPanel.json::chatPanel.hint.reshape.tip": "Polly can filter and sort these results for you.",
+  "ru/chatPanel.json::chatPanel.hint.reshape.request": "Filter and sort these results for me.",
+  "ru/chatPanel.json::chatPanel.hint.filterSample.tip": "Polly can apply this filter to all the data, not only the rows loaded.",
+  "ru/chatPanel.json::chatPanel.hint.filterSample.request": "Apply my filter to all the data, not only the rows loaded.",
+  "ru/chatPanel.json::chatPanel.hint.askAgain.tip": "Polly can work out this question with you, step by step.",
+  "ru/chatPanel.json::chatPanel.hint.askAgain.request": "Help me get an answer to: {{question}}",
+  "ru/userProfileModal.json::userProfileModal.preferencesHeading": "Preferences",
+  "ru/userProfileModal.json::userProfileModal.pollyHints": "Polly hints",
+  "ru/userProfileModal.json::userProfileModal.pollyHintsHelp": "Polly's button sparkles when she could do what you are doing by hand."
 }

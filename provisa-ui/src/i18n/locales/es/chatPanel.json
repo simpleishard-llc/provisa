@@ -68,6 +68,20 @@
       "done": "Hecho",
       "failed": "Falló",
       "unfinished": "Sin terminar"
+    },
+    "hint": {
+      "reshape": {
+        "tip": "Polly puede filtrar y ordenar estos resultados por usted.",
+        "request": "Filtra y ordena estos resultados por mí."
+      },
+      "filterSample": {
+        "tip": "Polly puede aplicar este filtro a todos los datos, no solo a las filas cargadas.",
+        "request": "Aplica mi filtro a todos los datos, no solo a las filas cargadas."
+      },
+      "askAgain": {
+        "tip": "Polly puede resolver esta pregunta con usted, paso a paso.",
+        "request": "Ayúdame a obtener una respuesta a: {{question}}"
+      }
     }
   }
 }

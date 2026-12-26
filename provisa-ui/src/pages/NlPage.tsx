@@ -55,6 +55,7 @@ import { kept, restored, type KeptResult } from "../lib/resultWithQuery";
 import { readBulk, writeBulk } from "../lib/bulkStorage";
 import { explorerHandoff } from "../lib/explorerHandoff";
 import { AnswerCard } from "./nl/AnswerCard";
+import { askedInPlainEnglish } from "../context/pollyHints";
 import { ResultTable } from "./nl/ResultTable";
 import {
   EMPTY_BRANCH,
@@ -257,6 +258,8 @@ export function NlPage() {
       cancelRef.current?.();
       cancelRef.current = null;
 
+      // REQ-2432: a similar question asked again this session offers a Polly hint.
+      askedInPlainEnglish(q);
       const roleId = actingRoles;
       runRef.current += 1;
       setGlobalError(null);

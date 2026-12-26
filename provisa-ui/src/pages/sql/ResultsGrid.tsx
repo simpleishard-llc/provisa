@@ -13,7 +13,7 @@
 // viewer, and the table preview modal.
 
 import { columnLabel } from "../../lib/columnKeys";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Anchor, Badge, Button, Text, TextInput } from "@mantine/core";
@@ -105,6 +105,11 @@ export function ResultsGrid({
     sort: grid.sorts.map((s) => ({ column: columnLabel(s.col), dir: s.dir })),
     groupBy: grid.groupBy.map(columnLabel),
   });
+  // REQ-2432: the reader's first filter on a sample or partial result offers a Polly hint.
+  const { setRowsPartial } = grid;
+  useEffect(() => {
+    setRowsPartial(rowsPartial || rowsSample !== null);
+  }, [setRowsPartial, rowsPartial, rowsSample]);
   // Trace/span ids in any column drill down to the full span record.
   // REQ-2277 rule 4: a trace's or span's details open by the URL; the shell draws the dialog.
   const telemetry = useDialogParam(TELEMETRY_PARAM);

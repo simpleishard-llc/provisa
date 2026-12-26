@@ -469,8 +469,29 @@ function actionLabel(action: UiAction): string {
   }
 }
 
+// REQ-2432: how many runs are pressing controls now. A press made by a run is not the reader's own,
+// so it never counts toward a Polly hint (context/pollyHints.ts).
+let running = 0;
+
+/** True while Polly's (or the tour's) steps are pressing controls on the screen. */
+export function uiActionsRunning(): boolean {
+  return running > 0;
+}
+
 /** Runs `actions` in order on the screen now open, stopping at the first that cannot be done. */
 export async function runUiActions(
+  actions: readonly UiAction[],
+  ctx: UiActionContext,
+): Promise<UiActionsResult> {
+  running++;
+  try {
+    return await runSteps(actions, ctx);
+  } finally {
+    running--;
+  }
+}
+
+async function runSteps(
   actions: readonly UiAction[],
   ctx: UiActionContext,
 ): Promise<UiActionsResult> {

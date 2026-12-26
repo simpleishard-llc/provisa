@@ -47,6 +47,9 @@
     "patEnvironmentHelp": "Ein Token funktioniert in einer Umgebung: der, die Sie beim Ausstellen gelesen haben. Ein neues Token funktioniert in {{env}}.",
     "patRoles": "Rollen",
     "patRolesHelp": "Das Token kann nur in den hier ausgewählten Rollen handeln, und nur solange Sie diese innehaben.",
-    "patRolesPlaceholder": "Rollen auswählen"
+    "patRolesPlaceholder": "Rollen auswählen",
+    "preferencesHeading": "Einstellungen",
+    "pollyHints": "Polly-Hinweise",
+    "pollyHintsHelp": "Pollys Schaltfläche funkelt, wenn sie erledigen könnte, was Sie gerade von Hand tun."
   }
 }

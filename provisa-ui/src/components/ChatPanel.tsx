@@ -8,11 +8,21 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Box, Button, CloseButton, Group, Text, Title } from "@mantine/core";
-import { Eraser, MessageCircle } from "lucide-react";
+import {
+  ActionIcon,
+  Box,
+  Button,
+  CloseButton,
+  Group,
+  Text,
+  Title,
+  VisuallyHidden,
+} from "@mantine/core";
+import { useReducedMotion } from "@mantine/hooks";
+import { Eraser, MessageCircle, Sparkle } from "lucide-react";
 import { ModalLayout } from "./modal/ModalLayout";
 import {
   POLLY_ATTR,
@@ -23,6 +33,8 @@ import {
   usePollyRoom,
 } from "./modal/pollyLayer";
 import { usePolly } from "../context/pollyState";
+import { clearPollyHint, setPollyLauncherShown, usePollyHint } from "../context/pollyHints";
+import "./PollyHint.css";
 import { useChatSession } from "../hooks/useChatSession";
 import { useResizableSize } from "../hooks/useResizableSize";
 import { ChatConversation } from "./ChatConversation";
@@ -99,10 +111,45 @@ export function ChatPanel() {
     push({ role: "assistant", text: answer });
   }, [shownExchange]);
 
+  // REQ-2432: Polly hints. The launcher on screen (Polly closed) is where a hint can show; one
+  // ends when she opens or the reader leaves the page whose results it names.
+  const hint = usePollyHint();
+  const still = useReducedMotion();
+  const { pathname } = useLocation();
+  useEffect(() => {
+    setPollyLauncherShown(!open);
+    return () => setPollyLauncherShown(false);
+  }, [open]);
+  useEffect(() => {
+    clearPollyHint();
+  }, [pathname]);
+  const hintText = hint ? t(hint.trigger.tip, hint.values) : null;
+  // What the hint offers her, shown as a suggestion when she opens; never sent for the reader.
+  const [offered, setOffered] = useState<string | null>(null);
+
   if (!open) {
     return (
       <>
-        <Tip text={t("chatPanel.toggleTooltip")} position="left">
+        {/* REQ-2432: the hint's sentence is announced once, politely, so the sparkle is never the
+            only signal. The region is on screen before the sentence goes into it. */}
+        <VisuallyHidden role="status" aria-live="polite" data-testid="polly-hint-announce">
+          {hintText ?? ""}
+        </VisuallyHidden>
+        {hint && (
+          <span
+            aria-hidden="true"
+            data-testid="polly-hint-mark"
+            data-hint={hint.trigger.id}
+            data-still={still ? "true" : "false"}
+            className={
+              still ? "polly-hint-mark polly-hint-dot" : "polly-hint-mark polly-hint-sparkle"
+            }
+            style={{ zIndex: POLLY_Z + 1 }}
+          >
+            {!still && <Sparkle size={16} fill="currentColor" strokeWidth={1.5} />}
+          </span>
+        )}
+        <Tip text={hintText ?? t("chatPanel.toggleTooltip")} position="left">
           <ActionIcon
             variant="filled"
             size="xl"
@@ -113,7 +160,11 @@ export function ChatPanel() {
             loading={checkingConfig}
             // REQ-2277 (amended 2026-12-16): Polly opens while a dialog is open, above its overlay.
             style={{ position: "fixed", bottom: 16, right: 16, zIndex: POLLY_Z }}
-            onClick={() => void openPolly()}
+            data-polly-hint={hint?.trigger.id}
+            onClick={() => {
+              setOffered(hint ? t(hint.trigger.request, hint.values) : null);
+              void openPolly();
+            }}
           >
             <MessageCircle size={20} />
           </ActionIcon>
@@ -227,6 +278,8 @@ export function ChatPanel() {
           answeredBy={{ kind: "polly" }}
           placeholder={t("chatPanel.composerPlaceholder")}
           suggestions={suggestedQuestions}
+          offered={offered}
+          onOfferDone={() => setOffered(null)}
           onLeave={closePolly}
         />
         <ChatChoice session={session} />

@@ -29,6 +29,7 @@ import {
   type FilterSpec,
 } from "./columnFilter";
 import { getStoredJson, setStored } from "../../lib/browserStorage";
+import { ReshapeCounter, type ReshapeAct } from "../../context/pollyHints";
 
 /** A group header row (collapsible) or a data row, in render order. */
 export type GridItem =
@@ -87,6 +88,9 @@ export interface ResultsGridState {
       client filter/sort/slice, and the pager advances on hasMore. */
   serverPaged: boolean;
   hasMore: boolean;
+  /** REQ-2432: the grid drawing the rows says whether they are a sample or partial, for the Polly
+      hint the reader's first filter on such a result offers. */
+  setRowsPartial: (partial: boolean) => void;
 }
 
 interface PersistedGridChoices {
@@ -157,6 +161,32 @@ export function useResultsGrid(
     () => (resultColumns.length > 0 ? resultColumns : Object.keys(resultRows[0] ?? {})),
     [resultRows, resultColumns],
   );
+
+  // REQ-2432: the reader's own filters and sorts on ONE result count toward a Polly hint. A result
+  // is the rows handed in; a server-paged grid refetches its rows on every filter and sort, so
+  // there it is the table the grid shows.
+  const resultKey: unknown =
+    server != null ? (storageKey ?? baseColumns.join("\u0000")) : resultRows;
+  const resultKeyRef = useRef(resultKey);
+  const rowsPartialRef = useRef(false);
+  const sortsRef = useRef(sorts);
+  const counterRef = useRef<{ key: unknown; counter: ReshapeCounter } | null>(null);
+  useEffect(() => {
+    resultKeyRef.current = resultKey;
+    sortsRef.current = sorts;
+  });
+  const setRowsPartial = useCallback((partial: boolean) => {
+    rowsPartialRef.current = partial;
+  }, []);
+  const readerActed = useCallback((act: ReshapeAct) => {
+    const key = resultKeyRef.current;
+    let held = counterRef.current;
+    if (held === null || held.key !== key) {
+      held = { key, counter: new ReshapeCounter() };
+      counterRef.current = held;
+    }
+    held.counter.act(act, rowsPartialRef.current);
+  }, []);
 
   // Grouping never changes the column set — group values become collapsible
   // row headers within the table, not aggregates.
@@ -288,32 +318,40 @@ export function useResultsGrid(
     setPage(0);
   }, []);
 
-  const setFilterSpec = useCallback((col: string, spec: FilterSpec | null) => {
-    setFilterSpecs((prev) => {
-      const next = { ...prev };
-      if (spec) next[col] = spec;
-      else delete next[col];
-      return next;
-    });
-    setFilters((prev) => {
-      if (!(col in prev)) return prev;
-      const next = { ...prev };
-      delete next[col];
-      return next;
-    });
-    setPage(0);
-  }, []);
+  const setFilterSpec = useCallback(
+    (col: string, spec: FilterSpec | null) => {
+      if (spec) readerActed({ kind: "filter", column: col });
+      setFilterSpecs((prev) => {
+        const next = { ...prev };
+        if (spec) next[col] = spec;
+        else delete next[col];
+        return next;
+      });
+      setFilters((prev) => {
+        if (!(col in prev)) return prev;
+        const next = { ...prev };
+        delete next[col];
+        return next;
+      });
+      setPage(0);
+    },
+    [readerActed],
+  );
 
-  const setFilterText = useCallback((col: string, text: string) => {
-    setFilters((prev) => ({ ...prev, [col]: text }));
-    setFilterSpecs((prev) => {
-      if (!(col in prev)) return prev;
-      const next = { ...prev };
-      delete next[col];
-      return next;
-    });
-    setPage(0);
-  }, []);
+  const setFilterText = useCallback(
+    (col: string, text: string) => {
+      if (text !== "") readerActed({ kind: "filter", column: col });
+      setFilters((prev) => ({ ...prev, [col]: text }));
+      setFilterSpecs((prev) => {
+        if (!(col in prev)) return prev;
+        const next = { ...prev };
+        delete next[col];
+        return next;
+      });
+      setPage(0);
+    },
+    [readerActed],
+  );
 
   const valuesOf = useCallback((col: string) => distinctValues(resultRows, col), [resultRows]);
 
@@ -333,16 +371,22 @@ export function useResultsGrid(
     setPage(0);
   }, []);
 
-  const handleSort = useCallback((col: string) => {
-    setPage(0);
-    setSorts((prev) => {
-      const idx = prev.findIndex((s) => s.col === col);
-      if (idx === -1) return [...prev, { col, dir: "asc" }];
-      if (prev[idx].dir === "asc")
-        return prev.map((s, i) => (i === idx ? { ...s, dir: "desc" } : s));
-      return prev.filter((_, i) => i !== idx);
-    });
-  }, []);
+  const handleSort = useCallback(
+    (col: string) => {
+      // The click that takes a column's sort away (after descending) sets nothing.
+      const current = sortsRef.current.find((s) => s.col === col);
+      if (current?.dir !== "desc") readerActed({ kind: "sort", column: col });
+      setPage(0);
+      setSorts((prev) => {
+        const idx = prev.findIndex((s) => s.col === col);
+        if (idx === -1) return [...prev, { col, dir: "asc" }];
+        if (prev[idx].dir === "asc")
+          return prev.map((s, i) => (i === idx ? { ...s, dir: "desc" } : s));
+        return prev.filter((_, i) => i !== idx);
+      });
+    },
+    [readerActed],
+  );
 
   const handleResizeStart = useCallback((col: string, e: React.MouseEvent) => {
     e.preventDefault();
@@ -471,5 +515,6 @@ export function useResultsGrid(
     resetGrid,
     serverPaged,
     hasMore: serverHasMore,
+    setRowsPartial,
   };
 }

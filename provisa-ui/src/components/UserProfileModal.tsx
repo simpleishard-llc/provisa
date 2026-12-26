@@ -9,7 +9,18 @@
 // permission from the copyright holder.
 
 import { DestructiveConfirmButton } from "./form/DestructiveConfirmButton";
-import { Alert, Badge, Button, Group, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import {
+  Alert,
+  Badge,
+  Button,
+  Group,
+  Stack,
+  Switch,
+  Table,
+  Text,
+  TextInput,
+  Title,
+} from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,6 +28,7 @@ import { useAuth } from "../context/AuthContext";
 import { deleteAccount, leaveOrg, updateProfile } from "../api/admin";
 import { PersonalAccessTokens } from "./PersonalAccessTokens";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "./form/FormLayout";
+import { setPollyHintsOff, usePollyHintsOff } from "../context/pollyHints";
 
 interface Props {
   onClose: () => void;
@@ -47,6 +59,8 @@ export function UserProfileModal({ onClose }: Props) {
   const [membershipError, setMembershipError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState("");
   const dirty = first !== (givenName ?? "") || last !== (familyName ?? "");
+  // REQ-2432: the user setting that turns every Polly hint off, with the person's preferences.
+  const pollyHintsOff = usePollyHintsOff();
 
   async function handleLeave(orgId: string) {
     setMembershipError(null);
@@ -272,6 +286,27 @@ export function UserProfileModal({ onClose }: Props) {
               ))}
             </Group>
           )}
+        </section>
+
+        <section data-testid="profile-preferences">
+          <Title
+            order={4}
+            tt="uppercase"
+            fz="0.75rem"
+            c="dimmed"
+            fw={600}
+            mb="xs"
+            style={{ letterSpacing: "0.05em" }}
+          >
+            {t("userProfileModal.preferencesHeading")}
+          </Title>
+          <Switch
+            data-testid="pref-polly-hints"
+            label={t("userProfileModal.pollyHints")}
+            description={t("userProfileModal.pollyHintsHelp")}
+            checked={!pollyHintsOff}
+            onChange={(e) => setPollyHintsOff(!e.currentTarget.checked)}
+          />
         </section>
 
         {/* REQ-1263: leaving an org is an account action; the dev principal has no account. */}

@@ -47,6 +47,9 @@
     "patEnvironmentHelp": "令牌仅在一个环境中有效：即签发时您正在查看的环境。新令牌将在 {{env}} 中有效。",
     "patRoles": "角色",
     "patRolesHelp": "令牌只能以您在此选择的角色执行操作,且仅在您拥有这些角色期间有效。",
-    "patRolesPlaceholder": "选择角色"
+    "patRolesPlaceholder": "选择角色",
+    "preferencesHeading": "偏好设置",
+    "pollyHints": "Polly 提示",
+    "pollyHintsHelp": "当 Polly 可以替您完成正在手动做的事情时，她的按钮会闪烁。"
   }
 }
