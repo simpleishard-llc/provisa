@@ -100,7 +100,7 @@ def test_the_attach_refuses_a_cap_below_the_worker_count(workers):
 
 
 def test_the_runtime_configures_the_pool_right_after_the_attach(workers):
-    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, _CatalogGate
 
     workers(2)
     executed: list[str] = []
@@ -121,6 +121,7 @@ def test_the_runtime_configures_the_pool_right_after_the_attach(workers):
     runtime._released = set()
     runtime._raw_attach_ddl = {}
     runtime._attached_as = {}
+    runtime._catalog_gate = _CatalogGate()
     runtime._unreachable = {}
     runtime._attach_source = {}
     runtime._catalog_of = lambda _source: "dev"  # type: ignore[method-assign]
@@ -138,7 +139,7 @@ def test_the_runtime_configures_the_pool_right_after_the_attach(workers):
 def test_an_environments_own_attach_has_its_own_pool_configured(workers):
     """REQ-1529, REQ-1909: a source an environment binds to another database is attached a second
     time under a catalog of its own; the pool configured is that catalog's, not the first one's."""
-    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, _CatalogGate
 
     workers(2)
     executed: list[str] = []
@@ -158,6 +159,7 @@ def test_an_environments_own_attach_has_its_own_pool_configured(workers):
     runtime._released = set()
     runtime._raw_attach_ddl = {}
     runtime._attached_as = {}
+    runtime._catalog_gate = _CatalogGate()
     runtime._unreachable = {}
     runtime._attach_source = {}
     runtime._catalog_of = lambda _source: "dev"  # type: ignore[method-assign]
