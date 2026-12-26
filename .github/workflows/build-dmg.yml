@@ -11,8 +11,8 @@
 #   python-runtime (the provisa-python-runtime wheels) ─ windows, publish-python-runtime-pypi
 #   prebuilt + packages ── install-host (install-host.sh, then the smoke checks) ─┤
 #   full-set (a release: every run of its full set green on its commit) ──────────┘
-#   publish_from_run: publish-source + full-set ── attach-from-run (release-attach-from-run.yml) ── every publish job above
-#                                                                 └ attach-records ── publish
+#   publish_from_run: publish-source + full-set ── attach-extensions ── attach-from-run (release-attach-from-run.yml) ── every publish job above
+#                                                                                    └ attach-records ── publish
 #
 # REQ-1989 (amended 2026-12-17): every job that publishes anything (PyPI, an image push, the
 # undraft) needs full-set green first. A release publishing earlier runs' builds skips every build
@@ -34,7 +34,14 @@
 # publish-spacy-model-pypi the spaCy model (provisa-spacy-en-core-web-sm, REQ-2282), each from its
 # own environment; then publish-provisa-pypi
 # the server's platform wheels and sdist (provisa pins provisa-notebook at its own version).
-# provisa-pg-ext goes from build-pg-extensions.yml, which builds it.
+# provisa-pg-ext goes to PyPI from build-pg-extensions.yml, whose trusted publisher it is.
+#
+# The extension packages are built in the dry run too (REQ-1989: built once): provisa-duckdb-ext by
+# the prebuilt leg (build-duckdb-extensions.yml, called), provisa-pg-ext by build-pg-extensions.yml's
+# own dry run on the same commit ("Release: package" starts both, and the cut names that run as
+# pg_ext_from_run). A release publishing earlier runs' builds attaches their files to the draft
+# (attach-extensions) before attach-from-run checks it: the tag builds no extension again, and a
+# bumped pg-ext version never goes out with the previous release's wheels.
 #
 # A tag starts nothing. Run by hand (Actions -> Build Provisa Packages -> Run workflow) on
 # release/<version>, on the commit holding the release's notes ("Release: package" commits them and
@@ -86,6 +93,14 @@ on:
           the same version (on its tag, or its dry run at the tagged commit itself) whose builds
           are published instead of building again (every build leg is skipped). Every leg and the
           install test must have a green build among them; each leg is taken from its latest (scripts/ci/publish_from_run.py publish).
+        type: string
+        required: false
+        default: ""
+      pg_ext_from_run:
+        description: >-
+          With publish_from_run: the run of build-pg-extensions.yml on this commit (its dry run on
+          release/<version>, or its run on the tag) whose provisa-pg-ext wheels, bundles and
+          reports the release attaches (scripts/ci/publish_from_run.py publish --pg-ext-run).
         type: string
         required: false
         default: ""
@@ -386,6 +401,8 @@ jobs:
       windows: ${{ steps.source.outputs.windows }}
       linux: ${{ steps.source.outputs.linux }}
       packages_dry_run: ${{ steps.source.outputs.packages_dry_run }}
+      # The run of build-pg-extensions.yml whose files attach-extensions puts on the draft.
+      pg_ext: ${{ steps.source.outputs.pg_ext }}
     steps:
       # The whole history: the check asks whether the tag contains the run's commit.
       - name: Checkout
@@ -400,6 +417,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FROM_RUN: ${{ inputs.publish_from_run }}
+          PG_EXT_RUN: ${{ inputs.pg_ext_from_run }}
           VERSION: ${{ inputs.version }}
           PUBLISHING: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
         run: |
@@ -408,8 +426,8 @@ jobs:
             echo "::error::publish_from_run is for a release only: started on the tag $VERSION with publish checked"
             exit 1
           fi
-          python3 scripts/ci/publish_from_run.py publish --runs "$FROM_RUN" --version "$VERSION" \
-            --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          python3 scripts/ci/publish_from_run.py publish --runs "$FROM_RUN" --pg-ext-run "$PG_EXT_RUN" \
+            --version "$VERSION" --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
         if: inputs.publish_from_run != ''
@@ -444,6 +462,64 @@ jobs:
           retention-days: 1
 
 
+  # The extension packages' files the dry runs built, on the draft before attach-from-run checks
+  # it: provisa-duckdb-ext's platform tarballs and reports from the prebuilt leg's run (its wheels
+  # are attach-from-run's), and provisa-pg-ext's bundles, wheels (Windows's too, which the undraft
+  # does not require) and reports from build-pg-extensions.yml's run (publish-source checked it).
+  # The tag builds neither again (REQ-1989), and attach-from-run carries a pg-ext wheel from an
+  # earlier release only at this version's own number. A full build on the tag attaches its own:
+  # the prebuilt leg passes publish to build-duckdb-extensions.yml, and build-pg-extensions.yml
+  # started there attaches what it builds.
+  attach-extensions:
+    name: Attach the extension packages the dry runs built
+    needs: [full-set, publish-source]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && inputs.publish_from_run != '' && needs.full-set.result == 'success' && needs.publish-source.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # attaches to the draft release
+      actions: read # the dry runs' artifacts
+    steps:
+      # The attach action and the tag's notes page (ensure-release's body).
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/actions
+            docs/releases
+
+      - name: Download the DuckDB extension files of the prebuilt leg's run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{provisa-duckdb-ext-osx-arm64,provisa-duckdb-ext-linux-x64,provisa-duckdb-ext-linux-arm64,provisa-duckdb-ext-windows-x64,provisa-duckdb-ext-sbom}"
+          path: extensions/duckdb/
+          run-id: ${{ needs.publish-source.outputs.installed }}
+          github-token: ${{ github.token }}
+
+      # The Windows bundle is an optional build: absent when it failed, as on a run on the tag.
+      - name: Download the PG extension files of build-pg-extensions.yml's run
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{provisa-pg-ext-darwin-arm64,provisa-pg-ext-linux-x64,provisa-pg-ext-linux-arm64,provisa-pg-ext-darwin-arm64-pg17,provisa-pg-ext-linux-x64-pg17,provisa-pg-ext-linux-arm64-pg17,provisa-pg-ext-windows-x64,provisa-pg-ext-wheels,provisa-pg-ext-sbom}"
+          path: extensions/pg/
+          run-id: ${{ needs.publish-source.outputs.pg_ext }}
+          github-token: ${{ github.token }}
+
+      - name: Attach them to the draft release
+        uses: ./.github/actions/attach-release-assets
+        with:
+          tag: ${{ inputs.version }}
+          files: |
+            extensions/duckdb/provisa-duckdb-ext-*/provisa-duckdb-ext-*.tar.gz
+            extensions/duckdb/provisa-duckdb-ext-*/provisa-duckdb-ext-*.tar.gz.sha256
+            extensions/duckdb/provisa-duckdb-ext-sbom/provisa-duckdb-ext-sbom.cdx.json
+            extensions/duckdb/provisa-duckdb-ext-sbom/provisa-duckdb-ext-cve-report.json
+            extensions/pg/provisa-pg-ext-*/provisa-pg-ext-*.tar.gz
+            extensions/pg/provisa-pg-ext-*/provisa-pg-ext-*.tar.gz.sha256
+            extensions/pg/provisa-pg-ext-wheels/provisa_pg_ext-*.whl
+            extensions/pg/provisa-pg-ext-wheels/provisa_pg_ext_pg*-*.whl
+            extensions/pg/provisa-pg-ext-sbom/provisa-pg-ext-sbom.cdx.json
+            extensions/pg/provisa-pg-ext-sbom/provisa-pg-ext-cve-report.json
+
   # REQ-1989 (amended 2026-12-17): a release publishing earlier runs' builds skips every build leg,
   # and each leg is what attaches its assets to the draft. release-attach-from-run.yml creates the
   # draft, attaches those runs' assets -- each leg's from the run publish-source chose for it (the
@@ -452,8 +528,8 @@ jobs:
   # undrafts nothing here (publish false): the publish leg does, after PyPI and the images.
   attach-from-run:
     name: Attach the earlier runs' builds to the draft release
-    needs: [full-set, publish-source]
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && inputs.publish_from_run != '' && needs.full-set.result == 'success' && needs.publish-source.result == 'success' }}
+    needs: [full-set, publish-source, attach-extensions]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && !cancelled() && inputs.publish_from_run != '' && needs.full-set.result == 'success' && needs.publish-source.result == 'success' && needs.attach-extensions.result == 'success' }}
     # packages: write -- the attach workflow's publish job (release-publish.yml) may push images;
     # it is skipped here (publish false), but a caller grants what its callee's jobs ask for.
     permissions:
@@ -765,7 +841,7 @@ jobs:
   # skipped for a red gate leaves the release a draft.
   publish:
     name: Attach and publish
-    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-from-run, attach-records, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-demo-image]
+    needs: [python-runtime, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-source, attach-extensions, attach-from-run, attach-records, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-demo-image]
     # Not on a run building some legs (publish-source skipped there), and on a release only with
     # the full set green (a dry run skips full-set and publishes nothing).
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.publish-source.result == 'success' && (needs.full-set.result == 'success' || !(inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version)) }}
