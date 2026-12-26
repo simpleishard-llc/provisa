@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "Tabeltoewijzing: {{sourceType}}",
-    "close": "Sluiten",
-    "tableName": "Tabelnaam",
-    "tableNamePlaceholder": "bijv. user_sessions",
     "keyPattern": "Sleutelpatroon",
     "keyPatternPlaceholder": "bijv. user:*",
     "keyColumn": "Naam sleutelkolom",
@@ -13,31 +9,12 @@
     "valueTypeString": "String",
     "valueTypeZset": "Sorted Set",
     "valueTypeList": "List",
-    "collection": "Collectie",
-    "collectionPlaceholder": "bijv. users",
-    "autoDiscoverSchema": "Schema automatisch detecteren",
     "indexPattern": "Indexpatroon",
     "indexPatternPlaceholder": "bijv. nginx-access-*",
     "metricName": "Metricnaam",
     "metricNamePlaceholder": "bijv. http_request_duration_seconds",
     "valueColumnName": "Naam waardekolom",
     "defaultTimeRange": "Standaardtijdbereik",
-    "defaultTimeRangePlaceholder": "bijv. 1h, 24h, 7d",
-    "labelsAsColumns": "Labels als kolommen",
-    "labelPlaceholder": "bijv. method",
-    "removeLabel": "Label {{label}} verwijderen",
-    "addLabel": "Label toevoegen",
-    "columns": "Kolommen",
-    "addColumn": "Kolom",
-    "columnName": "Naam",
-    "columnType": "Type",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "Kolom {{index}} verwijderen",
-    "fieldRedis": "Redis-veld",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "Dot-Path",
-    "fieldDefault": "Veld"
+    "defaultTimeRangePlaceholder": "bijv. 1h, 24h, 7d"
   }
 }

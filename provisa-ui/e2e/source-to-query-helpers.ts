@@ -217,12 +217,19 @@ export async function submitSourceAndExpectListed(
   await headActionOffered(edit);
 }
 
-/**
- * Open the schema discovery of a source whose detail panel is open in its read view, as a
- * just-created source's is: its Discover button is in the panel's head.
- */
-export async function openSourceDiscovery(page: Page, sourceId: string) {
-  await clickHeadAction(page.getByTestId(`sources-discover-${sourceId}`));
+/** Open Register tables on a source and define a table there (REQ-2234): what it reads is typed,
+ * and its columns are read from the source. */
+export async function openTableDefinition(
+  page: Page,
+  sourceId: string,
+  sourceType: string,
+  domain: string = DOMAIN,
+) {
+  await openRegisterForm(page, sourceId, domain);
+  await page
+    .getByTestId(`register-table-${sourceType}-mode`)
+    .getByText("Defined here", { exact: true })
+    .click();
   await expect(page.getByTestId("schema-discovery")).toBeVisible({ timeout: 10000 });
 }
 
