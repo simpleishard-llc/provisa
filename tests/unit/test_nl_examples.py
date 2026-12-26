@@ -106,8 +106,9 @@ async def page(org, monkeypatch):  # noqa: F811
 
     model, limiter = _Model(), _Limiter()
     state = org.state
-    # REQ-2469 (amended 2026-12-24): Ask your data is an agent, so its reader holds chat.
-    state.roles["analyst"]["capabilities"] = ["chat"]
+    # REQ-2469 (amended 2026-12-24): Ask your data is an agent, so its reader holds chat; chat
+    # reads no data by itself, so the reader keeps the right that reads it.
+    state.roles["analyst"]["capabilities"] = [*state.roles["analyst"]["capabilities"], "chat"]
     state.response_cache_store = RedisCacheStore(None)
     state.redis_url = None
     state.model_stamp = next(_stamps)  # the embedded store outlives a test
