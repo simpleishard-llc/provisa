@@ -45,6 +45,7 @@ from provisa.compiler.definitions import (
     _OPENS_TEMPORARY_TABLE_RE,
     NotAvailableHere,
 )
+from provisa.compiler.write_admission import refuse_reads_uncarried
 from provisa.core.domain_policy import refuse_reserved_name
 
 
@@ -355,6 +356,13 @@ def action_of(sql: str) -> Action | None:
         target = tree.this
         if not isinstance(target, exp.Table) or target.db or target.name not in held:
             return None
+        if target.args.get("joins") or any(
+            tree.args.get(part) for part in ("from_", "using", "order", "limit")
+        ):
+            raise NotAvailableHere(
+                f"{tree.key.upper()} of temporary table {target.name}: no FROM, USING, JOIN, "
+                "ORDER BY or LIMIT; a subquery in the WHERE reads other tables"
+            )
         name = target.name
         if tree.args.get("returning") is not None or tree.args.get("from_") is not None:
             raise NotAvailableHere(
@@ -364,6 +372,7 @@ def action_of(sql: str) -> Action | None:
         assert session is not None
         where = tree.args.get("where")
         condition = where.this if where is not None else exp.true()
+        refuse_reads_uncarried(tree)
         columns = [c for c, _ in session.tables[name].columns]
 
         def taken() -> exp.Expr:

@@ -144,6 +144,8 @@ class SourceDescriptor:
     runs_with_write: bool = False
     #: The write statement forms its own SQL refuses, beside its route's (REQ-1981, REQ-2000).
     write_refused_forms: frozenset[str] = frozenset()
+    #: Which of ``order`` (ORDER BY) and ``limit`` its own UPDATE and DELETE take (REQ-2074).
+    write_row_bounds: frozenset[str] = frozenset()
 
     # --- What its configuration takes ------------------------------------------------------
     #: Each table carries the query that produces its rows (REQ-1668, REQ-1683).
