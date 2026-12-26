@@ -50,7 +50,8 @@ from provisa.api.error_answer import error_answer
 from provisa.core import domain_policy
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.sql_validator import GovernanceRefused
-from provisa.security.rights import Capability, InsufficientRightsError, check_capability
+from provisa.security.rights import Capability
+from provisa.api.data.endpoint_helpers import _check_role_capability
 from provisa.compiler.complexity import ComplexityLimitExceeded
 
 log = logging.getLogger(__name__)
@@ -758,12 +759,12 @@ async def sql_explain_endpoint(  # REQ-1519
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def _check_sql_capabilities(role) -> None:
-    if role:
-        try:
-            check_capability(role, Capability.QUERY_DEVELOPMENT)
-        except InsufficientRightsError as e:
-            raise HTTPException(status_code=403, detail=str(e))
+def _check_sql_capabilities(role: dict | None) -> None:
+    """Refuse (403) a role without QUERY_DEVELOPMENT. A missing or empty role record holds no
+    capability (REQ-042), so it is refused too."""
+    if not role:
+        _check_role_capability(None, Capability.QUERY_DEVELOPMENT)
+    _check_role_capability(role, Capability.QUERY_DEVELOPMENT)
 
 
 def _check_qualifier_binding(tree) -> str | None:
