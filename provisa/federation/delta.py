@@ -170,6 +170,7 @@ async def apply_sql_delta(
     store_dsn: str,
     *,
     still_wanted: "Callable[[], Awaitable[None]] | None" = None,
+    believe_no_rows: bool = False,
 ) -> tuple[int, object | None]:
     """Read the delta from a SQL source and apply it to the replica by primary key (REQ-874).
 
@@ -186,10 +187,16 @@ async def apply_sql_delta(
     the rows removed counted; nothing changed and nothing gone -> ``(0, cursor)`` with no write.
     The cursor advances to the max watermark over the returned rows (``advance_cursor``).
     ``still_wanted`` is awaited once the rows are read: it raises when the replica is not to take
-    them (``data_replicator``)."""
+    them (``data_replicator``).
+
+    A source that answers no rows while the copy holds some raises
+    :class:`~provisa.federation.key_compare.SourceAnsweredNoRows`, the copy untouched, unless
+    ``believe_no_rows`` (``replica_state.believes_no_rows``, REQ-926: an empty answer is believed
+    the second time): every row then leaves the copy, and the cursor is None, so the next build
+    copies whole."""
     from provisa.core import landing_filter
     from provisa.events.source_loader import _quoted
-    from provisa.federation.key_compare import SqlKeys, remove_gone
+    from provisa.federation.key_compare import SourceAnsweredNoRows, SqlKeys, remove_gone
     from provisa.federation.materialize_exec import apply_cdc, build_table
     from provisa.federation.store_writer import remove_keys, store_connection, store_rows
 
@@ -240,6 +247,7 @@ async def apply_sql_delta(
         return (await engine.execute_native(pools, source.id, read)).rows
 
     gone = 0
+    emptied = False
     if still_wanted is not None:
         await still_wanted()
     async with store_connection(store_dsn) as conn:
@@ -250,23 +258,33 @@ async def apply_sql_delta(
             if kept is not None:
                 names = [exp.column(name, quoted=True) for name in pk_columns]
                 own_keys = exp.select(*names).from_(relation).where(kept).subquery("kept")
-            gone = await remove_gone(
-                SqlKeys(at_source, own_keys, key_columns),
-                SqlKeys(
-                    lambda tree, values: store_rows(conn, tree, values),
-                    exp.table_(address.table, db=address.schema, quoted=True),
-                    key_columns,
-                ),
-                lambda keys: remove_keys(conn, tbl, pk_columns, keys),
-                what=f"{table.schema_name}.{table.table_name}",
+            source_keys = SqlKeys(at_source, own_keys, key_columns)
+            copy_keys = SqlKeys(
+                lambda tree, values: store_rows(conn, tree, values),
+                exp.table_(address.table, db=address.schema, quoted=True),
+                key_columns,
             )
+
+            async def remove(keys: list[Any]) -> None:
+                await remove_keys(conn, tbl, pk_columns, keys)
+
+            what = f"{table.schema_name}.{table.table_name}"
+            try:
+                gone = await remove_gone(source_keys, copy_keys, remove, what=what)
+            except SourceAnsweredNoRows:
+                if not believe_no_rows:
+                    raise
+                gone = await remove_gone(
+                    source_keys, copy_keys, remove, what=what, believe_no_rows=True
+                )
+                emptied = True
     marked = [event.row for event in events if event.operation == "delete"]
     if marked:
         # REQ-2282: the copy no longer holds them, so nothing read from it names them.
         from provisa.vector.text_runtime import rows_changed
 
         await rows_changed(state, (source.id, table.schema_name, table.table_name), marked)
-    return len(rows) + gone, advance_cursor(rows, wm, cursor)
+    return len(rows) + gone, None if emptied else advance_cursor(rows, wm, cursor)
 
 
 async def source_max_watermark(state: Any, engine: Any, source: Any, table: Any) -> object | None:

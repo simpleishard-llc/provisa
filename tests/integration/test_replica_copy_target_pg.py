@@ -94,7 +94,7 @@ class _ReadsStore:
     def __init__(self):
         self.swaps = 0
 
-    async def copy(self, prior_hash):
+    async def copy(self, prior_hash, *, keep_if_empty):
         raise AssertionError("this engine copies nothing")
 
     async def after_swap(self):
@@ -305,5 +305,40 @@ async def test_the_engines_own_copy_fills_a_build_table_hashes_it_and_swaps_it_i
             "SELECT tablename FROM pg_tables WHERE schemaname = %s", (SCHEMA,)
         ).fetchall()
         assert tables == [(TABLE,)]
+    finally:
+        con.close()
+
+
+async def test_the_engines_own_copy_of_a_source_answering_no_rows_keeps_the_replica_once(store):
+    """REQ-926, amended 2026-12-12: an empty answer not yet believed is rolled back, the replica
+    standing as it was; believed, it is swapped in like any other."""
+    from provisa.federation.pg_quoting import pg_table
+    from provisa.federation.replica_target import pg_statement_copy
+
+    dsn, look = store
+    look.execute("CREATE SCHEMA remote")
+    look.execute(
+        "CREATE TABLE remote.orders AS SELECT g AS id, 'n' || g AS name, (g || '.25')::numeric "
+        "AS amount, now()::timestamp AS placed_at, g % 2 = 0 AS open, NULL::json AS doc, "
+        "NULL::interval AS wait FROM generate_series(1, 5) g"
+    )
+    con, cur = _engine_cursor(dsn)
+    try:
+        args = dict(
+            source_relation=pg_table("remote", "orders"),
+            schema=SCHEMA,
+            table=TABLE,
+            columns=COLUMNS,
+        )
+        _copied, first_hash, _changed = pg_statement_copy(cur, prior_hash=None, **args)
+        look.execute("DELETE FROM remote.orders")
+        copied, _hash, changed = pg_statement_copy(
+            cur, prior_hash=first_hash, keep_if_empty=True, **args
+        )
+        assert (copied, changed) == (0, False) and _count(look) == 5
+        copied, _hash, changed = pg_statement_copy(
+            cur, prior_hash=first_hash, keep_if_empty=False, **args
+        )
+        assert (copied, changed) == (0, True) and _count(look) == 0
     finally:
         con.close()

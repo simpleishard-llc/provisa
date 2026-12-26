@@ -35,7 +35,9 @@ async def test_a_delta_applied_stores_the_cursor_and_clears_skipped(db):
     assert json.loads(after_delta.delta_cursor) == 250
 
 
-async def test_a_whole_rebuild_without_a_cursor_leaves_the_stored_one(db):
+async def test_a_whole_rebuild_of_a_source_with_no_rows_clears_the_cursor(db):
+    """REQ-926: the copy is empty, so the next build copies whole; a stored cursor would make it a
+    delta that misses every row below it."""
     async with db.acquire() as conn:
         await replica_state.request_build(conn, KEY, replica_state.REASON_MODEL)
         await replica_state.record_delta_applied(conn, KEY, cursor=7)
@@ -45,4 +47,4 @@ async def test_a_whole_rebuild_without_a_cursor_leaves_the_stored_one(db):
         rec = await replica_state.read(conn, KEY)
     assert rec is not None
     assert rec.delta_skipped == "operator_requested"
-    assert json.loads(rec.delta_cursor) == 7  # unchanged
+    assert rec.delta_cursor is None

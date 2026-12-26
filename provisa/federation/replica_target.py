@@ -1057,6 +1057,7 @@ def pg_statement_copy(
     prior_hash: str | None,
     projection: "Sequence[exp.Expr]" = (exp.Star(),),
     where: exp.Expr | None = None,
+    keep_if_empty: bool = False,
 ) -> tuple[int, str, bool]:
     """Build the replica ``schema.table`` from ``source_relation`` as PostgreSQL's own statements,
     in one transaction on ``cur``'s connection: fill a build table with ``INSERT ... SELECT``,
@@ -1075,7 +1076,10 @@ def pg_statement_copy(
     ``where`` is the table's landing filter (REQ-2062) as a predicate tree, or None.
     ``projection`` is the select list over ``source_relation`` (nodes) when it is not ``*``: a
     natively array, struct or map column read as the JSON PostgreSQL produces (REQ-1965). The
-    INSERT ... SELECT is built as one tree and written once for PostgreSQL (REQ-913)."""
+    INSERT ... SELECT is built as one tree and written once for PostgreSQL (REQ-913).
+
+    ``keep_if_empty`` (REQ-926): a source that answers no rows is not believed this time, so a
+    copy of none is rolled back too, and the replica left as it was."""
     from provisa.federation.replica_guard import require_pg_replica_table, require_replicas_schema
 
     require_replicas_schema(schema, table, action="build the replica at")
@@ -1113,7 +1117,7 @@ def pg_statement_copy(
         cur.execute(hashed.sql("postgres"))
         count, low, high = cur.fetchone()
         content_hash = f"pg:{count:x}:{low}:{high}"
-        if content_hash == prior_hash:
+        if content_hash == prior_hash or (copied == 0 and keep_if_empty):
             cur.execute("ROLLBACK")
             return copied, content_hash, False
         _pg_swap(cur, schema, table, build, vectors)

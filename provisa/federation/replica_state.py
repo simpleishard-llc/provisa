@@ -76,6 +76,7 @@ from sqlalchemy.exc import IntegrityError
 
 from provisa.core import config_stamp
 from provisa.core.schema_org import mv_build_state, replica_build_log, replica_state
+from provisa.federation.data_replicator import SOURCE_ANSWERED_NO_ROWS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -381,6 +382,23 @@ class ReplicaRecord:
         return max(self.completed_at, self.verified_at)
 
     @property
+    def asked_by_operator(self) -> bool:
+        """Whether the build running now was asked for by an operator: the request is one made
+        since the copy last completed. A request's reason stays on the record after its build, so
+        a refresh that falls due later is not taken for the operator's."""
+        return (
+            self.requested_reason == REASON_OPERATOR
+            and self.requested_at is not None
+            and (self.completed_at is None or self.requested_at > self.completed_at)
+        )
+
+    @property
+    def answered_no_rows(self) -> bool:
+        """Whether the last completed build kept the copy because its source answered no rows
+        (REQ-926): the count of empty answers in a row stands at one."""
+        return any(note.get("code") == SOURCE_ANSWERED_NO_ROWS for note in self.build_notes)
+
+    @property
     def exists(self) -> bool:
         """Whether a build of this replica has ever completed, in any store."""
         return self.completed_at is not None
@@ -479,6 +497,23 @@ def _record(row: Any) -> ReplicaRecord:
         index_state=row[34],
         source_token=row[36],
     )
+
+
+def believes_no_rows(record: ReplicaRecord | None, store: str) -> bool:
+    """Whether a build of the replica ``record`` describes empties its copy when the source
+    answers no rows without an error (REQ-926, amended 2026-12-12: an empty answer is believed the
+    second time). THE one place this is decided, for a whole copy and for a delta alike.
+
+    Believed: when there is no copy in ``store`` to keep; when an operator asked for this build;
+    and when the last completed build already kept the copy on an empty answer. Otherwise the
+    copy is kept and the build completes with the note :data:`SOURCE_ANSWERED_NO_ROWS`
+    (:func:`record_completed`). The count is that note on the shared record, so it survives a
+    restart and is the same on every worker: a completed build with rows replaces the notes and
+    starts the count again, and a failed one (:func:`record_failed`) leaves them, so a read that
+    fails never counts."""
+    if record is None or not record.exists_in(store):
+        return True
+    return record.asked_by_operator or record.answered_no_rows
 
 
 async def add_note(conn: "Connection", key: ReplicaKey, note: "BuildNote") -> None:
@@ -1097,14 +1132,20 @@ async def record_delta_applied(
 ) -> None:  # REQ-874
     """Record that a delta was applied: store the advanced cursor and clear ``delta_skipped``
     (this build was a delta, not a whole rebuild). ``cursor`` is max(cursor-field) over the
-    applied rows (unchanged when the delta was empty)."""
-    import json
-
+    applied rows (unchanged when the delta was empty); None when the build emptied the copy."""
     await conn.execute_core(
         update(replica_state)
         .where(_is(key))
-        .values(delta_cursor=json.dumps(cursor, default=str), delta_skipped=None)
+        .values(delta_cursor=_stored_cursor(cursor), delta_skipped=None)
     )
+
+
+def _stored_cursor(cursor: Any) -> str | None:
+    """A delta cursor as the record holds it: NULL for none, so a copy emptied by its build is
+    copied whole next (``delta.SKIP_FIRST_BUILD``) and no row below an old cursor is missed."""
+    import json
+
+    return None if cursor is None else json.dumps(cursor, default=str)
 
 
 async def record_whole_rebuild(
@@ -1112,13 +1153,13 @@ async def record_whole_rebuild(
 ) -> None:  # REQ-874
     """Record that this build was a whole rebuild, not a delta: ``skipped`` is the declared
     reason (``delta.SKIP_*``, shown on the status line), and ``cursor`` sets the delta cursor to
-    the rebuilt data's max cursor-field so the next delta resumes from it (None leaves it)."""
-    import json
-
-    values: dict[str, Any] = {"delta_skipped": skipped}
-    if cursor is not None:
-        values["delta_cursor"] = json.dumps(cursor, default=str)
-    await conn.execute_core(update(replica_state).where(_is(key)).values(**values))
+    the rebuilt data's max cursor-field so the next delta resumes from it. None, the source held
+    no rows, clears it: the copy is empty, and the next build copies whole (REQ-926)."""
+    await conn.execute_core(
+        update(replica_state)
+        .where(_is(key))
+        .values(delta_skipped=skipped, delta_cursor=_stored_cursor(cursor))
+    )
 
 
 async def record_progress(conn: "Connection", key: ReplicaKey, *, rows_copied: int) -> None:
@@ -1311,7 +1352,28 @@ async def record_completed(
     When this is the first replica in this store of a promoted table, or of one kept for good
     (``kept_for_good``: its cache_ttl never expires, REQ-2031), the replica-state stamp
     advances with the completion (REQ-826, ``mark_first_completion``): the completion and the
-    stamp are one transaction, so no process is told of a replica that was not recorded."""
+    stamp are one transaction, so no process is told of a replica that was not recorded.
+
+    A build that kept the copy because its source answered no rows (its notes carry
+    :data:`SOURCE_ANSWERED_NO_ROWS`, REQ-926) leaves what the copy was built from as it was: its
+    content hash, definition, columns, probe token, store and whole-copy count still describe
+    the copy that stands, and the next build compares with them."""
+    kept = any(note.code == SOURCE_ANSWERED_NO_ROWS for note in notes)
+    built: dict[str, Any] = (
+        {}
+        if kept
+        else {
+            "source_token": source_token,
+            "content_hash": content_hash,
+            "built_store": store,
+            "definition_hash": definition_hash,
+            "built_columns": built_columns,
+        }
+    )
+    # A delta copies the changes only: its count says nothing of the table's size, so the last
+    # whole build's count stands; nor does a build that kept the copy it had.
+    if not kept and method != DELTA_METHOD:
+        built["completed_rows"] = rows_copied
     async with conn.transaction():
         await mark_first_completion(conn, key, store, kept_for_good=kept_for_good)
         await _log_build(
@@ -1337,18 +1399,11 @@ async def record_completed(
                 ),
                 build_holder=None,
                 rows_copied=rows_copied,
-                # A delta copies the changes only: its count says nothing of the table's size,
-                # so the last whole build's count stands.
-                **({} if method == DELTA_METHOD else {"completed_rows": rows_copied}),
+                **built,
                 build_method=method,
                 completed_at=now,
                 verified_at=None,
-                source_token=source_token,
                 next_refresh_at=next_refresh_at,
-                content_hash=content_hash,
-                built_store=store,
-                definition_hash=definition_hash,
-                built_columns=built_columns,
                 last_error=None,
                 last_error_code=None,
                 last_error_params=None,

@@ -241,6 +241,24 @@ def unreadable_messages_note(unreadable: list[str]) -> BuildNote | None:
     )
 
 
+#: REQ-926 (amended 2026-12-12): the note of a build whose source answered no rows, without an
+#: error, while the copy held some: the copy was kept, and the next build answered no rows too
+#: empties it (``replica_state.believes_no_rows``, the one place that is decided).
+SOURCE_ANSWERED_NO_ROWS = "replication.source_answered_no_rows"
+
+
+def kept_on_no_rows(method: str, notes: "tuple[BuildNote, ...]" = ()) -> BuildOutcome:
+    """The outcome of a build that kept the copy it had because its source answered no rows: no
+    row copied, nothing swapped, and the note that counts the empty answer (REQ-926). What the
+    copy was built from stays on the record as it was (``replica_state.record_completed``)."""
+    return BuildOutcome(
+        rows_copied=0,
+        method=method,
+        changed=False,
+        notes=(*notes, BuildNote(SOURCE_ANSWERED_NO_ROWS, {})),
+    )
+
+
 #: The note of a mail source's build that left out mailboxes its vendor said are not there or
 #: may not be read.
 MAILBOXES_LEFT_OUT = "replication.mailboxes_left_out"
@@ -331,6 +349,12 @@ class BuildOutcome:
     #: runner awaits it then, and never for a build that failed.
     committed: Callable[[], Awaitable[None]] | None = field(default=None, compare=False, repr=False)
 
+    @property
+    def no_rows_kept(self) -> bool:
+        """Whether the build kept the copy it had because its source answered no rows
+        (:func:`kept_on_no_rows`, REQ-926)."""
+        return any(note.code == SOURCE_ANSWERED_NO_ROWS for note in self.notes)
+
 
 class _Source(Protocol):
     """A source may also carry ``notes()``: called once its batches are read to the end, it
@@ -361,10 +385,11 @@ class _Target(Protocol):
 class _Engine(Protocol):
     caps: EngineCaps
 
-    async def copy(self, prior_hash: str | None) -> BuildOutcome:
+    async def copy(self, prior_hash: str | None, *, keep_if_empty: bool) -> BuildOutcome:
         """Run the copy as the engine's own statement, swap included. ``prior_hash`` is the
         content hash of the replica's last build; a copy whose own hash equals it is discarded
-        and reported unchanged."""
+        and reported unchanged. ``keep_if_empty``: a copy of no rows is discarded too, and
+        reported as :func:`kept_on_no_rows` (REQ-926)."""
         ...
 
     async def after_swap(self) -> None:
@@ -387,6 +412,7 @@ class ReplicaJob:
         prior_hash: str | None,
         still_wanted: Callable[[], Awaitable[None]] | None = None,
         check: Any = None,
+        keep_if_empty: bool = False,
     ) -> None:
         if check is not None and method is Method.ENGINE_STATEMENT:
             raise ValueError("a table with a preflight check is streamed, not copied by its engine")
@@ -400,10 +426,13 @@ class ReplicaJob:
         self._still_wanted = still_wanted
         # REQ-1165: the table's check, run over the rows this build streams (replica_preflight).
         self._check = check
+        # REQ-926: the source's empty answer is not believed this time
+        # (``replica_state.believes_no_rows``): a read of no rows keeps the copy.
+        self._keep_if_empty = keep_if_empty
 
     async def run(self, progress: Progress) -> BuildOutcome:
         if self.method is Method.ENGINE_STATEMENT:
-            outcome = await self._engine.copy(self._prior_hash)
+            outcome = await self._engine.copy(self._prior_hash, keep_if_empty=self._keep_if_empty)
             if outcome.changed:
                 await self._engine.after_swap()
             return outcome
@@ -449,6 +478,10 @@ class ReplicaJob:
                     notes=notes,
                     committed=committed,
                 )
+            if copied == 0 and self._keep_if_empty:
+                # The build table is removed (the finally below) and the copy stands. Where the
+                # read reached is not kept: the next build reads again.
+                return kept_on_no_rows(self.method.value, notes)
             if check is not None:
                 # REQ-1165: the check's verdict on the whole table; ABORT and QUARANTINE raise,
                 # so the build table is removed (the finally below) and the replica is unchanged.
@@ -506,6 +539,8 @@ class GroupPart:
     still_wanted: Callable[[], Awaitable[None]] | None = None
     #: REQ-1165: the table's check over the rows the read gives it (replica_preflight).
     check: Any = None
+    #: REQ-926: the read giving this table no rows keeps its copy (``ReplicaJob``).
+    keep_if_empty: bool = False
 
 
 #: A group build's progress: the table, and the rows copied into it so far.
@@ -631,6 +666,8 @@ class ReplicaGroupJob:
                     changed=False,
                     notes=notes,
                 )
+            if copied == 0 and part.keep_if_empty:
+                return kept_on_no_rows(method, notes)
             if check is not None:
                 # REQ-1165: this table's verdict; ABORT and QUARANTINE are its outcome, unswapped.
                 await check.end()
@@ -675,6 +712,7 @@ def data_replicator(
     prior_hash: str | None = None,
     still_wanted: Callable[[], Awaitable[None]] | None = None,
     check: Any = None,
+    keep_if_empty: bool = False,
 ) -> ReplicaJob:
     """The job that builds one replica from ``source`` into ``target`` on ``engine``.
 
@@ -685,7 +723,9 @@ def data_replicator(
     content hash of the replica's last build, when it has one. ``still_wanted`` is awaited
     just before a streamed build swaps and raises when the table is no longer declared.
     ``check`` is the table's preflight (``replica_preflight.RowCheck``): a table with one is
-    streamed, never copied by the engine's own statement, which swaps with no moment to check."""
+    streamed, never copied by the engine's own statement, which swaps with no moment to check.
+    ``keep_if_empty``: a source that answers no rows leaves the copy as it was, and the build says
+    so (:func:`kept_on_no_rows`, REQ-926)."""
     method = choose_method(source.caps, target.caps, engine.caps)
     if check is not None and method is Method.ENGINE_STATEMENT:
         method = choose_method(source.caps, target.caps, replace(engine.caps, runs=frozenset()))
@@ -699,4 +739,5 @@ def data_replicator(
         prior_hash=prior_hash,
         still_wanted=still_wanted,
         check=check,
+        keep_if_empty=keep_if_empty,
     )

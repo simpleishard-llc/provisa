@@ -55,8 +55,8 @@ class StoreReadingEngine:
         self._backend = backend
         self._state = state
 
-    async def copy(self, prior_hash: str | None) -> BuildOutcome:
-        del prior_hash
+    async def copy(self, prior_hash: str | None, *, keep_if_empty: bool) -> BuildOutcome:
+        del prior_hash, keep_if_empty
         raise NoReplicationMethod(["the engine runs no statement-level copy"])
 
     async def after_swap(self) -> None:
@@ -90,10 +90,16 @@ class PgStatementCopy:
         self._projection = projection  # the select list, nodes (``*`` reads the columns by name)
         self._where = where  # REQ-2062: the table's landing filter as a tree, or None
 
-    async def copy(self, prior_hash: str | None) -> BuildOutcome:
+    async def copy(self, prior_hash: str | None, *, keep_if_empty: bool) -> BuildOutcome:
         import asyncio
 
-        copied, content_hash, changed = await asyncio.to_thread(self._copy, prior_hash)
+        from provisa.federation.data_replicator import kept_on_no_rows
+
+        copied, content_hash, changed = await asyncio.to_thread(
+            self._copy, prior_hash, keep_if_empty
+        )
+        if copied == 0 and keep_if_empty and content_hash != prior_hash:
+            return kept_on_no_rows(Method.ENGINE_STATEMENT.value)  # REQ-926: rolled back
         return BuildOutcome(
             rows_copied=copied,
             method=Method.ENGINE_STATEMENT.value,
@@ -101,7 +107,7 @@ class PgStatementCopy:
             changed=changed,
         )
 
-    def _copy(self, prior_hash: str | None) -> tuple[int, str, bool]:
+    def _copy(self, prior_hash: str | None, keep_if_empty: bool) -> tuple[int, str, bool]:
         from provisa.federation.pg_quoting import pg_table
         from provisa.federation.replica_target import pg_statement_copy
 
@@ -123,6 +129,7 @@ class PgStatementCopy:
                 table=self._address.table,
                 columns=self._columns,
                 prior_hash=prior_hash,
+                keep_if_empty=keep_if_empty,
                 projection=self._projection,
                 where=self._where,
             )

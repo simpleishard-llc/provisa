@@ -395,6 +395,8 @@ async def test_unchanged_content_is_discarded_only_against_a_replica_in_this_sto
             definition_hash=definition,
             built_columns=first.built_columns,
             exists_in=lambda asked: asked == store,
+            asked_by_operator=False,
+            answered_no_rows=False,
         )
 
     wiring["record"] = record("store-a")
@@ -597,7 +599,7 @@ async def test_the_engines_own_copy_is_chosen_when_the_engine_reaches_the_table(
     class _CopyingEngine:
         caps = EngineCaps(reaches_source=True, runs=frozenset({EngineRun.STATEMENT}))
 
-        async def copy(self, prior_hash):
+        async def copy(self, prior_hash, *, keep_if_empty):
             copied.append(prior_hash)
             return BuildOutcome(rows_copied=150_000, method="engine_statement")
 
@@ -765,7 +767,7 @@ async def test_the_engines_own_copy_attaches_nothing_of_a_moved_source(
     class _CopyingEngine:
         caps = EngineCaps(reaches_source=True, runs=frozenset({EngineRun.STATEMENT}))
 
-        async def copy(self, prior_hash):
+        async def copy(self, prior_hash, *, keep_if_empty):
             copied.append(prior_hash)
             return BuildOutcome(rows_copied=1, method="engine_statement")
 
@@ -961,8 +963,10 @@ async def test_a_delta_table_with_a_cursor_applies_the_delta_and_advances_it(wir
     captured: dict = {}
 
     async def _apply(
-        state, engine, source, table, args, address, cursor, store_dsn, *, still_wanted
-    ):
+        state, engine, source, table, args, address, cursor, store_dsn, *, still_wanted,
+        believe_no_rows,
+    ):  # fmt: skip
+        assert believe_no_rows is False  # the copy stands and no empty answer is counted yet
         await still_wanted()  # the table is declared still, its source where it was
         captured["cursor"] = cursor
         captured["store_dsn"] = store_dsn
@@ -976,7 +980,8 @@ async def test_a_delta_table_with_a_cursor_applies_the_delta_and_advances_it(wir
     monkeypatch.setattr("provisa.federation.replica_state.record_delta_applied", _record_delta)
     wiring["record"] = SimpleNamespace(
         delta_cursor="7", definition_hash=None, requested_reason="refresh", content_hash=None,
-        exists_in=lambda store: store == "store-a",
+        exists_in=lambda store: store == "store-a", asked_by_operator=False,
+        answered_no_rows=False,
     )  # fmt: skip
 
     backend = _Backend()

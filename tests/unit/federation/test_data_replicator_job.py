@@ -64,7 +64,7 @@ class _Engine:
         self.caps = caps
         self.calls: list[str] = []
 
-    async def copy(self, prior_hash):
+    async def copy(self, prior_hash, *, keep_if_empty):
         self.calls.append("copy")
         changed = prior_hash != "pg:same"
         return BuildOutcome(42, "engine_statement", content_hash="pg:same", changed=changed)

@@ -278,6 +278,10 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
             batch_rows=BATCH_ROWS,
             still_wanted=still_wanted,
             prior_hash=replica_builds._prior_hash(state, record, definition),
+            # REQ-926: an empty answer is believed the second time, as for every copy.
+            keep_if_empty=not replica_state.believes_no_rows(
+                record, replica_builds.store_identity(state)
+            ),
         )
         async with state.tenant_db.acquire() as conn:
             await replica_state.record_started(
@@ -288,6 +292,8 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
         if outcome.changed:
             forget_ensured(address.schema, address.table)
         await replica_builds.confirm_source_stayed(read, source.id)
+    if outcome.no_rows_kept:
+        return outcome
     return replace(
         outcome,
         definition_hash=definition,

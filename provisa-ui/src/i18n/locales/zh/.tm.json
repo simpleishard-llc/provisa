@@ -7822,6 +7822,7 @@
   "zh/replicaBuild.json::replicaBuild.none": "No replica has been built for this table.",
   "zh/replicaBuild.json::replicaBuild.note.andMore": "{{ids}} and {{more}} more",
   "zh/replicaBuild.json::replicaBuild.note.indexes_not_planned": "This replica is complete and readable, but its indexes could not be planned, so it is read without them until it is built again: {{reason}}",
+  "zh/replicaBuild.json::replicaBuild.note.source_answered_no_rows": "The source answered this refresh with no rows while the copy holds some, so the copy is kept. If the next refresh is answered with no rows too, the copy is emptied. To empty it now, build the copy again from this page.",
   "zh/replicaBuild.json::replicaBuild.note.mailboxes_at_quota": "Mailboxes left out, because they are at their storage quota and Microsoft will not track their changes until space is freed: {{total}}. They are: {{accounts}}",
   "zh/replicaBuild.json::replicaBuild.note.mailboxes_failed": "Mailboxes whose read failed part way: {{total}}. What was read of them is kept and their read continues at the next refresh. They are: {{accounts}}",
   "zh/replicaBuild.json::replicaBuild.note.mailboxes_left_out": "Mailboxes left out, because Microsoft or Google says they are not there or may not be read: {{total}}. They are: {{accounts}}",

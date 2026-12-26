@@ -27,7 +27,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from provisa.federation import singlestore_pipeline as sp
-from provisa.federation.data_replicator import BuildOutcome, Method
+from provisa.federation.data_replicator import BuildOutcome, Method, kept_on_no_rows
 
 #: How much of a CSV file is read to find its header line.
 _HEADER_PROBE_BYTES = 65_536
@@ -75,6 +75,7 @@ async def build_by_pipeline(
     columns: list[str],
     region_filter: str | None = None,
     still_wanted: Callable[[], Awaitable[None]],
+    keep_if_empty: bool = False,
 ) -> BuildOutcome:
     """Build the replica ``target`` addresses from ``origin`` through a one-shot pipeline.
 
@@ -82,7 +83,8 @@ async def build_by_pipeline(
     transaction from an unkeyed build table, so the pipeline needs no duplicate-key policy.
     ``columns`` are the replica's column names. The caller binds the org's vault (``org_vault``)
     so the source's secret references resolve. ``still_wanted`` is awaited before the replica is
-    replaced: it raises when it is not to be."""
+    replaced: it raises when it is not to be. ``keep_if_empty``: a pipeline that lands no rows
+    leaves the replica as it was (REQ-926, ``data_replicator.kept_on_no_rows``)."""
     from provisa.core.secrets import resolve_secrets_in_dict
     from provisa.federation.replica_target import ROWS_IN_TRANSACTION
 
@@ -137,6 +139,10 @@ async def build_by_pipeline(
         await target.run_on_build([finish[0], *prepare, sp.start_foreground(schema, pipeline)])
         rows = await target.build_row_count()
         await target.run_on_build(finish)
+        if rows == 0 and keep_if_empty:
+            # REQ-926: the source's empty answer is not believed this time; the copy stands.
+            await target.abort()
+            return kept_on_no_rows(Method.STORE_PIPELINE.value)
         await still_wanted()
     except BaseException:
         try:

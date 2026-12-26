@@ -54,6 +54,7 @@
       "mailboxes_failed": "Postfächer, deren Lesen mittendrin fehlgeschlagen ist: {{total}}. Was von ihnen gelesen wurde, bleibt erhalten, und das Lesen wird bei der nächsten Aktualisierung fortgesetzt. Es sind: {{accounts}}",
       "place_not_kept": "Dieses Replikat ist vollständig, aber der Stand, den sein Lesevorgang erreicht hat, konnte nicht gespeichert werden. Die nächste Änderungsprüfung fordert den Lesevorgang daher erneut an: {{reason}}",
       "indexes_not_planned": "Dieses Replikat ist vollständig und lesbar, aber seine Indizes konnten nicht geplant werden. Es wird daher ohne sie gelesen, bis es neu erstellt wird: {{reason}}",
+      "source_answered_no_rows": "Die Quelle hat diese Aktualisierung ohne Zeilen beantwortet, während die Kopie welche enthält; die Kopie bleibt daher erhalten. Wird auch die nächste Aktualisierung ohne Zeilen beantwortet, wird die Kopie geleert. Um sie jetzt zu leeren, erstellen Sie die Kopie auf dieser Seite neu.",
       "andMore": "{{ids}} und {{more}} weitere",
       "other": "Der letzte Build hat vermerkt: {{code}}"
     },

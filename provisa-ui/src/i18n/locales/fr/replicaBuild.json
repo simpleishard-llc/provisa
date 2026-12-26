@@ -54,6 +54,7 @@
       "mailboxes_failed": "Boîtes aux lettres dont la lecture a échoué en cours de route : {{total}}. Ce qui en a été lu est conservé et leur lecture reprend à la prochaine actualisation. Ce sont : {{accounts}}",
       "place_not_kept": "Cette réplique est complète, mais l'endroit atteint par sa lecture n'a pas pu être conservé : la prochaine vérification des modifications redemandera donc la lecture : {{reason}}",
       "indexes_not_planned": "Cette réplique est complète et lisible, mais ses index n'ont pas pu être planifiés : elle est donc lue sans eux jusqu'à sa prochaine construction : {{reason}}",
+      "source_answered_no_rows": "La source a répondu à cette actualisation sans aucune ligne alors que la copie en contient : la copie est donc conservée. Si la prochaine actualisation reçoit aussi une réponse sans ligne, la copie est vidée. Pour la vider maintenant, reconstruisez la copie depuis cette page.",
       "andMore": "{{ids}} et {{more}} autres",
       "other": "Le dernier build a noté : {{code}}"
     },

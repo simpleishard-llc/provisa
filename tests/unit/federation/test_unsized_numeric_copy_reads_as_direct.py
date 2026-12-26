@@ -98,7 +98,7 @@ def _landing_columns(column: dict = UNSIZED) -> list[tuple[str, str]]:
 class _ReadsStore:
     caps = EngineCaps(False, frozenset())
 
-    async def copy(self, prior_hash):
+    async def copy(self, prior_hash, *, keep_if_empty):
         raise AssertionError("this engine copies nothing")
 
     async def after_swap(self):
