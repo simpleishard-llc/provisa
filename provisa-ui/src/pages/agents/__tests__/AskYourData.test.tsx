@@ -30,6 +30,8 @@ import {
   withMeasure,
 } from "../../nl/answer";
 
+// The roles acted as, which a test may change.
+const acting = vi.hoisted(() => ({ roles: "analyst,steward" }));
 vi.mock("../../../context/AuthContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../context/AuthContext")>()),
   // "Role: All": the selected roles as one set, never the first of them alone (REQ-1620).
@@ -37,7 +39,7 @@ vi.mock("../../../context/AuthContext", async (importOriginal) => ({
     capabilities: ["chat", "query_development"],
     loading: false,
     role: { id: "analyst" },
-    actingRoles: "analyst,steward",
+    actingRoles: acting.roles,
     availableRoles: [{ id: "analyst" }],
     selectedRole: { id: "analyst" },
     selectedRoles: [{ id: "analyst" }, { id: "steward" }],
@@ -96,6 +98,7 @@ let kept: Record<string, AgentValue>;
 let strictFixed: boolean;
 let saved: Record<string, AgentValue>[];
 let refusal: string | null;
+let pages: number;
 
 const page = () => {
   const setting = (name: string, type: string, byDefault: AgentValue, options: string[]) => ({
@@ -144,7 +147,10 @@ function answered(url: string, init: RequestInit | undefined): Response | Promis
       uri: "",
       shipped: true,
     });
-  if (url.endsWith("/page")) return json(page());
+  if (url.endsWith("/page")) {
+    pages += 1;
+    return json(page());
+  }
   if (url.endsWith("/contract")) return json({ ask: [], results: [] });
   if (url.endsWith("/settings")) {
     if (refusal !== null) return json({ detail: refusal }, 422);
@@ -275,14 +281,15 @@ function Elsewhere() {
   return null;
 }
 
+const tree = () => (
+  <Routes>
+    <Route path="/agents/:name" element={<AgentPage />} />
+    <Route path="*" element={<Elsewhere />} />
+  </Routes>
+);
+
 function open() {
-  return render(
-    <Routes>
-      <Route path="/agents/:name" element={<AgentPage />} />
-      <Route path="*" element={<Elsewhere />} />
-    </Routes>,
-    { initialEntries: [`/agents/${NAME}`] },
-  );
+  return render(tree(), { initialEntries: [`/agents/${NAME}`] });
 }
 
 async function askFor(text: string): Promise<Turn> {
@@ -315,6 +322,8 @@ beforeEach(() => {
   strictFixed = false;
   saved = [];
   refusal = null;
+  pages = 0;
+  acting.roles = "analyst,steward";
   turns = [];
   fetchNlExamples.mockReset().mockResolvedValue(EXAMPLES);
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
@@ -381,6 +390,31 @@ describe("the question box", () => {
     expect(await screen.findByText("This role may only use approved relationships")).toBeTruthy();
   });
 
+  it("is free for a role that may bypass the relationship guard, from the person's own choice", async () => {
+    kept = { strict: false }; // the person last chose non-strict
+    open();
+    const strict = await screen.findByTestId("agent-value-strict");
+    expect(strict).not.toBeChecked();
+    expect(strict).not.toBeDisabled();
+    await userEvent.click(strict);
+    // Back at its default, the choice is left out and follows the agent.
+    await waitFor(() => expect(saved).toEqual([{}]));
+    await waitFor(() => expect(screen.getByTestId("agent-value-strict")).toBeChecked());
+  });
+
+  it("takes Strict as the roles now acted as hold it", async () => {
+    const { rerender } = open();
+    const free = await screen.findByTestId("agent-value-strict");
+    expect(free).not.toBeDisabled();
+    expect(pages).toBe(1);
+    strictFixed = true;
+    acting.roles = "analyst";
+    rerender(tree());
+    await waitFor(() => expect(pages).toBe(2));
+    await waitFor(() => expect(screen.getByTestId("agent-value-strict")).toBeDisabled());
+    expect(screen.getByTestId("agent-value-strict")).toBeChecked();
+  });
+
   it("asks as the selected set of roles, in the header alone", async () => {
     open();
     const turn = await askFor("how many pets");
@@ -388,6 +422,15 @@ describe("the question box", () => {
     expect(turn.body).not.toHaveProperty("role");
     expect(turn.body.agent).toBe(NAME);
     expect(turn.body.messages.at(-1)!.content).toBe("how many pets");
+  });
+
+  it("sends on Enter alone, and empties the box for the next", async () => {
+    open();
+    const input = await screen.findByTestId("agent-question");
+    await userEvent.type(input, "pets{Enter}");
+    await waitFor(() => expect(turns).toHaveLength(1));
+    expect(turns[0].body.messages.at(-1)!.content).toBe("pets");
+    expect(input).toHaveValue("");
   });
 
   it("sends on Cmd or Ctrl+Enter, once", async () => {
@@ -436,6 +479,7 @@ describe("the example questions", () => {
     expect(
       new Set(fetchNlExamples.mock.calls.map((c) => JSON.stringify([c[0], [...c[1]], c[2]]))),
     ).toEqual(new Set([JSON.stringify(["analyst,steward", DOMAINS, "en"])]));
+    expect(fetchNlExamples).toHaveBeenCalledTimes(1);
   });
 
   it("are not waited for: the box works before they are written", async () => {
@@ -603,13 +647,17 @@ describe("the answer", () => {
     expect(screen.queryByTestId("agent-answer-heading")).not.toBeInTheDocument();
   });
 
-  it("says a failed turn failed", async () => {
+  it("says a failed turn failed, and leaves nothing of it working or answered", async () => {
     open();
     const turn = await askFor("pets");
+    expect(screen.getByLabelText("Working")).toBeInTheDocument();
     await turn.answer({ type: "error", error: "The model did not answer." });
     expect(await screen.findByTestId("agent-failed")).toHaveTextContent(
       "The model did not answer.",
     );
+    expect(screen.queryByLabelText("Working")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-answer-heading")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-queries")).not.toBeInTheDocument();
   });
 });
 
@@ -621,12 +669,33 @@ describe("the kept conversation", () => {
     const second = open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
     expect(screen.getByTestId("agent-queries")).toHaveTextContent("sql query");
+    // A question typed and not sent is not kept beside the answer of another.
+    await userEvent.type(screen.getByTestId("agent-question"), "how many pets");
+    second.unmount();
+    const third = open();
+    expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
+    expect(screen.getByTestId("agent-question")).toHaveValue("");
     await userEvent.click(screen.getByTestId("agent-new-conversation"));
     await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toBeNull());
-    second.unmount();
+    third.unmount();
     open();
     await screen.findByTestId("agent-question");
     expect(screen.queryByTestId("agent-answer-heading")).not.toBeInTheDocument();
+  });
+});
+
+describe("a turn left unfinished", () => {
+  it("is not working when the page is opened again, and the kept answer stands", async () => {
+    const first = await askedAnd("how many owners", BY_USER);
+    await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toHaveLength(2));
+    await askFor("and pets");
+    expect(screen.getByLabelText("Working")).toBeInTheDocument();
+    first.unmount();
+    open();
+    expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
+    expect(screen.queryByLabelText("Working")).not.toBeInTheDocument();
+    await userEvent.type(screen.getByTestId("agent-question"), "pets");
+    expect(screen.getByTestId("agent-ask")).not.toBeDisabled();
   });
 });
 
