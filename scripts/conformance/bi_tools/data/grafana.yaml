@@ -1,0 +1,209 @@
+tool: grafana
+version: 13.3.0 (plugin 13.0.4)
+captured: '2026-12-26'
+method: 'Automated: grafana/grafana:13.3.0 (bundled grafana-postgresql-datasource 13.0.4) through its
+  HTTP API: a dashboard of panels filtered by $__timeFilter saved and read back, then each panel''s query
+  run through /api/ds/query, one request a panel, over each range, the first 6 times.'
+steps:
+- '1: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+- '2: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+- '3: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+- '4: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+- '5: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+- '6: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+- '7: dashboard ''Orders'' opened, 2026-02-01 to 2026-03-01'
+- '8: dashboard ''Orders'' opened, 2024-06-01 to 2024-07-01'
+- '9: dashboard ''Orders'' opened, 2024-06-01 to 2024-07-01'
+- '10: dashboard ''Orders'' opened, now-30d to now'
+statements:
+- id: 1
+  step: '1: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT floor(extract(epoch from placed)/86400)*86400 AS "time", sum(total) AS revenue FROM conformance.bi_order
+    WHERE placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z' GROUP BY 1 ORDER BY 1
+- id: 2
+  step: '1: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT o.placed AS time, c.region, o.total FROM conformance.bi_order o JOIN conformance.bi_customer
+    c ON c.id = o.customer_id WHERE o.placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+    ORDER BY 1
+- id: 3
+  step: '1: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT c_timestamptz AS time, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE
+    c_timestamptz BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+- id: 4
+  step: '2: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT floor(extract(epoch from placed)/86400)*86400 AS "time", sum(total) AS revenue FROM conformance.bi_order
+    WHERE placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z' GROUP BY 1 ORDER BY 1
+- id: 5
+  step: '2: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT o.placed AS time, c.region, o.total FROM conformance.bi_order o JOIN conformance.bi_customer
+    c ON c.id = o.customer_id WHERE o.placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+    ORDER BY 1
+- id: 6
+  step: '2: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT c_timestamptz AS time, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE
+    c_timestamptz BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+- id: 7
+  step: '3: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT floor(extract(epoch from placed)/86400)*86400 AS "time", sum(total) AS revenue FROM conformance.bi_order
+    WHERE placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z' GROUP BY 1 ORDER BY 1
+- id: 8
+  step: '3: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT o.placed AS time, c.region, o.total FROM conformance.bi_order o JOIN conformance.bi_customer
+    c ON c.id = o.customer_id WHERE o.placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+    ORDER BY 1
+- id: 9
+  step: '3: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT c_timestamptz AS time, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE
+    c_timestamptz BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+- id: 10
+  step: '4: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT floor(extract(epoch from placed)/86400)*86400 AS "time", sum(total) AS revenue FROM conformance.bi_order
+    WHERE placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z' GROUP BY 1 ORDER BY 1
+- id: 11
+  step: '4: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT o.placed AS time, c.region, o.total FROM conformance.bi_order o JOIN conformance.bi_customer
+    c ON c.id = o.customer_id WHERE o.placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+    ORDER BY 1
+- id: 12
+  step: '4: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT c_timestamptz AS time, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE
+    c_timestamptz BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+- id: 13
+  step: '5: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT floor(extract(epoch from placed)/86400)*86400 AS "time", sum(total) AS revenue FROM conformance.bi_order
+    WHERE placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z' GROUP BY 1 ORDER BY 1
+- id: 14
+  step: '5: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT o.placed AS time, c.region, o.total FROM conformance.bi_order o JOIN conformance.bi_customer
+    c ON c.id = o.customer_id WHERE o.placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+    ORDER BY 1
+- id: 15
+  step: '5: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT c_timestamptz AS time, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE
+    c_timestamptz BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+- id: 16
+  step: '6: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT floor(extract(epoch from placed)/86400)*86400 AS "time", sum(total) AS revenue FROM conformance.bi_order
+    WHERE placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z' GROUP BY 1 ORDER BY 1
+- id: 17
+  step: '6: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT o.placed AS time, c.region, o.total FROM conformance.bi_order o JOIN conformance.bi_customer
+    c ON c.id = o.customer_id WHERE o.placed BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+    ORDER BY 1
+- id: 18
+  step: '6: dashboard ''Orders'' opened, 2026-01-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT c_timestamptz AS time, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE
+    c_timestamptz BETWEEN '2026-01-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+- id: 19
+  step: '7: dashboard ''Orders'' opened, 2026-02-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT floor(extract(epoch from placed)/86400)*86400 AS "time", sum(total) AS revenue FROM conformance.bi_order
+    WHERE placed BETWEEN '2026-02-01T00:00:00Z' AND '2026-03-01T00:00:00Z' GROUP BY 1 ORDER BY 1
+- id: 20
+  step: '7: dashboard ''Orders'' opened, 2026-02-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT o.placed AS time, c.region, o.total FROM conformance.bi_order o JOIN conformance.bi_customer
+    c ON c.id = o.customer_id WHERE o.placed BETWEEN '2026-02-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+    ORDER BY 1
+- id: 21
+  step: '7: dashboard ''Orders'' opened, 2026-02-01 to 2026-03-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT c_timestamptz AS time, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE
+    c_timestamptz BETWEEN '2026-02-01T00:00:00Z' AND '2026-03-01T00:00:00Z'
+- id: 22
+  step: '8: dashboard ''Orders'' opened, 2024-06-01 to 2024-07-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT floor(extract(epoch from placed)/86400)*86400 AS "time", sum(total) AS revenue FROM conformance.bi_order
+    WHERE placed BETWEEN '2024-06-01T00:00:00Z' AND '2024-07-01T00:00:00Z' GROUP BY 1 ORDER BY 1
+- id: 23
+  step: '8: dashboard ''Orders'' opened, 2024-06-01 to 2024-07-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT o.placed AS time, c.region, o.total FROM conformance.bi_order o JOIN conformance.bi_customer
+    c ON c.id = o.customer_id WHERE o.placed BETWEEN '2024-06-01T00:00:00Z' AND '2024-07-01T00:00:00Z'
+    ORDER BY 1
+- id: 24
+  step: '8: dashboard ''Orders'' opened, 2024-06-01 to 2024-07-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT c_timestamptz AS time, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE
+    c_timestamptz BETWEEN '2024-06-01T00:00:00Z' AND '2024-07-01T00:00:00Z'
+- id: 25
+  step: '9: dashboard ''Orders'' opened, 2024-06-01 to 2024-07-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT floor(extract(epoch from placed)/86400)*86400 AS "time", sum(total) AS revenue FROM conformance.bi_order
+    WHERE placed BETWEEN '2024-06-01T00:00:00Z' AND '2024-07-01T00:00:00Z' GROUP BY 1 ORDER BY 1
+- id: 26
+  step: '9: dashboard ''Orders'' opened, 2024-06-01 to 2024-07-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT o.placed AS time, c.region, o.total FROM conformance.bi_order o JOIN conformance.bi_customer
+    c ON c.id = o.customer_id WHERE o.placed BETWEEN '2024-06-01T00:00:00Z' AND '2024-07-01T00:00:00Z'
+    ORDER BY 1
+- id: 27
+  step: '9: dashboard ''Orders'' opened, 2024-06-01 to 2024-07-01'
+  conn: 5
+  protocol: simple
+  sql: SELECT c_timestamptz AS time, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE
+    c_timestamptz BETWEEN '2024-06-01T00:00:00Z' AND '2024-07-01T00:00:00Z'
+- id: 28
+  step: '10: dashboard ''Orders'' opened, now-30d to now'
+  conn: 5
+  protocol: simple
+  sql: SELECT floor(extract(epoch from placed)/86400)*86400 AS "time", sum(total) AS revenue FROM conformance.bi_order
+    WHERE placed BETWEEN '2026-11-26T13:41:55.331Z' AND '2026-12-26T13:41:55.331Z' GROUP BY 1 ORDER BY
+    1
+- id: 29
+  step: '10: dashboard ''Orders'' opened, now-30d to now'
+  conn: 5
+  protocol: simple
+  sql: SELECT o.placed AS time, c.region, o.total FROM conformance.bi_order o JOIN conformance.bi_customer
+    c ON c.id = o.customer_id WHERE o.placed BETWEEN '2026-11-26T13:41:55.341Z' AND '2026-12-26T13:41:55.341Z'
+    ORDER BY 1
+- id: 30
+  step: '10: dashboard ''Orders'' opened, now-30d to now'
+  conn: 5
+  protocol: simple
+  sql: SELECT c_timestamptz AS time, c_timestamp, c_date, c_int4 FROM conformance.types_fixture WHERE
+    c_timestamptz BETWEEN '2026-11-26T13:41:55.35Z' AND '2026-12-26T13:41:55.35Z'
