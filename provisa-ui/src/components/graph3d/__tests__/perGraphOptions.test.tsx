@@ -169,4 +169,66 @@ describe("the options of each graph", () => {
     view.rerender(<OntologySnippet preset={C360} name="g" testId="snip" />);
     await waitFor(() => expect(radio("snip", "depth", "3")).toBeChecked());
   });
+
+  // REQ-2174 (maintainer 2026-12-21, "also when expanding to modal use same options"): Related
+  // tables is one of a product's graph's options, the same inline and expanded.
+  describe("Related tables", () => {
+    const related = (id: string) => screen.getByTestId(`${id}-related`);
+
+    it("is on in a product's graph inline and expanded until it is turned off", async () => {
+      await show(C360);
+      expect(related("snip")).toBeChecked();
+      await expand();
+      expect(related("graph3d")).toBeChecked();
+    });
+
+    it("turned off inline is off expanded, and turned on expanded is on inline", async () => {
+      await show(C360);
+      fireEvent.click(related("snip"));
+      expect(related("snip")).not.toBeChecked();
+      await expand();
+      expect(related("graph3d")).not.toBeChecked();
+      fireEvent.click(related("graph3d"));
+      expect(related("graph3d")).toBeChecked();
+      expect(related("snip")).toBeChecked();
+    });
+
+    it("is kept apart for two products across a reload", async () => {
+      const first = await show(C360);
+      fireEvent.click(related("snip"));
+      first.unmount();
+      const second = await show(RISK);
+      expect(related("snip")).toBeChecked();
+      second.unmount();
+      await show(C360);
+      expect(related("snip")).not.toBeChecked();
+      await expand();
+      expect(related("graph3d")).not.toBeChecked();
+    });
+
+    it("is left as it was when another layer is chosen in the expanded graph", async () => {
+      await show(C360);
+      await expand();
+      // Turned on in the expanded graph itself, whatever it opened with.
+      if (!(related("graph3d") as HTMLInputElement).checked) fireEvent.click(related("graph3d"));
+      expect(related("graph3d")).toBeChecked();
+      fireEvent.click(screen.getByTestId("graph3d-layers-menu"));
+      fireEvent.click(await screen.findByTestId("graph3d-layers-menu-option-data"));
+      expect(related("graph3d")).toBeChecked();
+      expect(related("snip")).toBeChecked();
+    });
+
+    it.each([
+      ["on", false],
+      ["off", true],
+    ])("stays %s when the expanded graph's preset is changed", async (_, turnOff) => {
+      await show(C360);
+      if (turnOff) fireEvent.click(related("snip"));
+      await expand();
+      fireEvent.click(radio("graph3d", "preset", "Taxonomy"));
+      fireEvent.click(radio("graph3d", "preset", "Ontology"));
+      for (const id of ["graph3d", "snip"])
+        expect((related(id) as HTMLInputElement).checked).toBe(!turnOff);
+    });
+  });
 });
