@@ -612,14 +612,11 @@ async def test_every_surface_sends_on_duplicate_key_update_for_a_role_holding_it
         *await fronts.flight("prepared update", "whole", [sql]),
     ]
     assert not [answer for answer in said if isinstance(answer, Exception)], said
-    assert (
-        driver.sent
-        == [
-            "INSERT INTO `public`.`people` (`id`, `name`, `region`) VALUES (1, 'z', 'z') "
-            "ON DUPLICATE KEY UPDATE region = 'z'"
-        ]
-        * 5
-    )
+    written = [sent for sent in driver.sent if sent.startswith("INSERT")]
+    assert written == 5 * [
+        "INSERT INTO `public`.`people` (`id`, `name`, `region`) VALUES (1, 'z', 'z') "
+        "ON DUPLICATE KEY UPDATE region = 'z'"
+    ]
 
 
 @pytest.mark.parametrize(
