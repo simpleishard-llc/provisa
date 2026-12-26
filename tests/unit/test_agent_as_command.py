@@ -95,6 +95,7 @@ async def desk(org, monkeypatch):
     }
     org.state.contexts = {r: SimpleNamespace(tables={}, joins={}) for r in org.state.roles}
     org.state.model_stamp = 1  # the model version a call's record names (REQ-2410)
+    org.state.multitenancy = False  # an install of one org: its vendor key is the env's
     # What a call records is not asked here (tests/unit/test_audit_pipeline.py asks it).
     monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *a, **k: None)
     served = _Desk(org)
