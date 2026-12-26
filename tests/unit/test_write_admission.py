@@ -606,6 +606,16 @@ def test_the_forms_beside_them_are_admitted_by_their_grants(sql, operations):
     assert apply_governance(sql, gov)
 
 
+def test_a_column_a_partition_clause_names_is_written_like_one_listed():
+    only_id = _gov(writable=("id",))
+    for named in ("region", "REGION"):
+        with pytest.raises(ColumnNotWritable, match="column 'region'"):
+            apply_governance(
+                f"INSERT INTO sales.orders PARTITION ({named}) (id) SELECT 1, 'x'", only_id
+            )
+    assert apply_governance("INSERT INTO sales.orders PARTITION (p0) (id) SELECT 1", only_id)
+
+
 _WHENS = (
     "WHEN MATCHED AND s.id = 1 THEN UPDATE SET region = 'x' WHEN MATCHED THEN DELETE "
     "WHEN NOT MATCHED BY SOURCE THEN DO NOTHING WHEN NOT MATCHED THEN INSERT (id) VALUES (1)"

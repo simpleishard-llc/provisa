@@ -1085,6 +1085,19 @@ def written_columns(tree: exp.Expression, gov: "GovernanceContext", table_id: in
     return every_column
 
 
+def _with_partition_columns(
+    gov: "GovernanceContext", table_id: int, table: exp.Table, columns: list[str]
+) -> list[str]:
+    """``columns`` and those an INSERT's ``PARTITION (...)`` names beside them: a name in it is a
+    column the rows give (``PARTITION (region)``), written like one listed, or a partition's own
+    name (``PARTITION (p0)``), which writes none."""
+    partition = table.args.get("partition")
+    named = partition.expressions if partition is not None else []
+    every = {c for c, _ in gov.all_columns.get(table_id, [])}
+    written = [_registered_column(gov, table_id, c) for c in named]
+    return [*columns, *(c for c in written if c in every and c not in columns)]
+
+
 def _fold_insert_columns(tree: exp.Expression) -> None:
     """REQ-1366: the columns an INSERT lists, each unquoted one as PostgreSQL reads it -- in lower
     case -- in place, quoted: ``INSERT INTO t (id, REGION)`` writes the column ``region``, which
@@ -1215,7 +1228,7 @@ def admit_write(
         columns = (
             listed if listed is not None else [c for c, _ in gov.all_columns.get(table_id, [])]
         )
-        _require_columns(gov, grant, name, columns)
+        _require_columns(gov, grant, name, _with_partition_columns(gov, table_id, table, columns))
         conflict = tree.args.get("conflict")
         if (
             conflict is not None
