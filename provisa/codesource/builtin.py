@@ -16,10 +16,10 @@ its org's folder, ``code/builtin/<source id>`` -- records the code as the ``buil
 (``mapping["code"] = {"kind": "builtin"}``) with its content hash, and declares the built-in's
 credential as the source's secret reference (``mapping["secrets"]``,
 provisa/codesource/credentials.py). A credential given as a value is refused by name. The
-code-source runtime then serves the source (:func:`served`): an OpenAPI source from its saved
-operations by Provisa's Rust worker (provisa/codesource/connectors.py), another by reading its code
-with Provisa's Python reader and running it in Provisa's Python host, as every Python code source
-runs.
+code-source runtime then serves the source (:func:`served`): an OpenAPI or remote GraphQL source
+from its saved operations by Provisa's Rust worker (provisa/codesource/connectors.py), another by
+reading its code with Provisa's Python reader and running it in Provisa's Python host, as every
+Python code source runs.
 
 What the code is written from is the source as saved: an OpenAPI source's spec is the one its
 ``path`` names (read as ``load_source_spec`` reads it, with its mapping's exclusions), its address
@@ -187,10 +187,13 @@ def host_command(directory: Path, entry: str, manifest: Manifest) -> HostCommand
 
 def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
     """What the code of the built-in ``source_type`` in ``directory`` declares, and how it is
-    served: an OpenAPI source's by the Rust worker, another's by Provisa's Python host."""
+    served: an OpenAPI or remote GraphQL source's by the Rust worker, another's by Provisa's
+    Python host."""
     module = module_of(source_type)
-    if source_type == "openapi":
-        code = module.OpenAPICode.load(directory)
+    if source_type in ("openapi", "graphql_remote"):
+        code = (module.OpenAPICode if source_type == "openapi" else module.GraphQLCode).load(
+            directory
+        )
         manifest = code.manifest()
         return manifest, code.host_command(directory, manifest)
     manifest = read_code(directory, module.ENTRY)

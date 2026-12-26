@@ -133,7 +133,33 @@ def standalone_call(statement: ClientStatement, state, role_id: str) -> tuple[st
     # REQ-2168: written as its SQL command binding; answered as the command it names.
     called = called_name(node, callables)
     assert called is not None  # selected above
+    if not scalar_call and _shaped_by_its_statement(tree, node, callables[called], state):
+        return None
     return callables[called]["name"], list(node.expressions)
+
+
+def _shaped_by_its_statement(tree, node, command: dict, state) -> bool:
+    """Whether the statement orders, cuts or groups the rows of the call ``node`` of ``command``
+    that localization composes (REQ-1159): its path, where the statement is answered as written
+    and the role's row cap bounds its answer (REQ-005). A client's own LIMIT round the whole call
+    (the SQL Explorer's sample) does not; nor is a call localization does not compose -- a
+    webhook's, or a source write's (REQ-1924) -- shaped by its statement here: it is answered as
+    the call's own rows, as before."""
+    import sqlglot.expressions as exp
+
+    from provisa.executor.source_operation import writes_called_in
+
+    if command["name"] in (getattr(state, "tracked_webhooks", None) or {}):
+        return False
+    if writes_called_in(tree, {node.name: command}):
+        return False
+    held = node.find_ancestor(exp.Select)
+    shaped = ("order", "offset", "distinct", "group", "having")
+    for select in tree.find_all(exp.Select):
+        kinds = (*shaped, "limit") if select is held else shaped
+        if any(select.args.get(k) for k in kinds):
+            return True
+    return False
 
 
 def _argument(node, params: list | None):
