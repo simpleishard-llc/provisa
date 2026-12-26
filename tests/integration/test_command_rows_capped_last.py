@@ -114,7 +114,7 @@ def server():
                         "write",
                     ],
                     # The gds procedures are meta commands granted to viewer, developer's parent.
-                    "parents": ["developer"],
+                    "parents": ["developer", "data_writer"],
                     "domain_access": ["*"],
                     "max_rows": _CAP,
                 }
