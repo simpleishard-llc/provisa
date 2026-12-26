@@ -12,9 +12,11 @@
 
 A tool connects to the proxy as it would to PostgreSQL; the proxy passes every byte through, both
 ways, and writes one JSON line per statement the client runs: a simple Query, or an extended-protocol
-Bind of a parsed statement, with the parameter type OIDs from its Parse and the values and formats
-from its Bind. Each line names the connection's user and application_name from its startup packet,
-so one recording holds several tools, told apart by the user each signs in as. The server's answers
+Bind of a parsed statement, with the parameter type OIDs from its Parse, the statement's name, the
+values and formats and the result formats from its Bind, and the row limit of the Execute that ran
+it. Each line names the connection (a number the proxy gives it, from 1) and its user and
+application_name from its startup packet, so one recording holds several tools, told apart by the
+user each signs in as, and each tool's connections told apart. The server's answers
 are not recorded: the replay asks PostgreSQL and Provisa again (replay.py).
 
 SSL and GSS encryption requests are refused with 'N', so the conversation stays readable; every tool
@@ -30,6 +32,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import datetime as dt
+import itertools
 import json
 import struct
 import sys
@@ -44,6 +48,10 @@ CANCEL_REQUEST = 80877102
 #: recognised and replaced (capture.py) whatever format the client sent it in.
 _BINARY_INTS = {21: ">h", 23: ">i", 20: ">q", 26: ">I"}
 _BOOL = 16
+#: Binary dates and timestamps decode to their text form too, so a recorded date filter reads as
+#: the date it is: days, or microseconds, since 2000-01-01.
+_DATE, _TIMESTAMP, _TIMESTAMPTZ = 1082, 1114, 1184
+_EPOCH = dt.datetime(2000, 1, 1)
 
 
 def _cstr(body: bytes, at: int) -> tuple[str, int]:
@@ -72,9 +80,10 @@ def parse_message(body: bytes) -> tuple[str, str, list[int]]:
     return name, query, oids
 
 
-def bind_message(body: bytes) -> tuple[str, list[int], list[bytes | None]]:
-    """A Bind message: (statement name, parameter format codes, parameter values)."""
-    _portal, at = _cstr(body, 0)
+def _bind(body: bytes) -> tuple[str, str, list[int], list[bytes | None], list[int]]:
+    """A Bind message: (portal, statement name, parameter format codes, parameter values, result
+    format codes)."""
+    portal, at = _cstr(body, 0)
     statement, at = _cstr(body, at)
     (nfmt,) = struct.unpack_from(">h", body, at)
     at += 2
@@ -91,7 +100,28 @@ def bind_message(body: bytes) -> tuple[str, list[int], list[bytes | None]]:
         else:
             values.append(body[at : at + length])
             at += length
+    (nresult,) = struct.unpack_from(">h", body, at)
+    at += 2
+    results = list(struct.unpack_from(f">{nresult}h", body, at)) if nresult else []
+    return portal, statement, formats, values, results
+
+
+def bind_message(body: bytes) -> tuple[str, list[int], list[bytes | None]]:
+    """A Bind message: (statement name, parameter format codes, parameter values)."""
+    _portal, statement, formats, values, _results = _bind(body)
     return statement, formats, values
+
+
+def bind_result_formats(body: bytes) -> list[int]:
+    """A Bind message's result format codes: none is text for every column, one is for all."""
+    return _bind(body)[4]
+
+
+def execute_message(body: bytes) -> tuple[str, int]:
+    """An Execute message: (portal, row limit; 0 is no limit)."""
+    portal, at = _cstr(body, 0)
+    (limit,) = struct.unpack_from(">i", body, at)
+    return portal, limit
 
 
 def param_formats(formats: list[int], count: int) -> list[int]:
@@ -114,19 +144,33 @@ def param_entry(type_oid: int, fmt: int, value: bytes | None) -> dict[str, Any]:
         return {"type": type_oid, "value": str(struct.unpack(_BINARY_INTS[type_oid], value)[0])}
     if type_oid == _BOOL and len(value) == 1:
         return {"type": type_oid, "value": "t" if value[0] else "f"}
+    if type_oid == _DATE and len(value) == 4:
+        (days,) = struct.unpack(">i", value)
+        return {"type": type_oid, "value": (_EPOCH + dt.timedelta(days=days)).date().isoformat()}
+    if type_oid in (_TIMESTAMP, _TIMESTAMPTZ) and len(value) == 8:
+        (micros,) = struct.unpack(">q", value)
+        stamp = (_EPOCH + dt.timedelta(microseconds=micros)).isoformat(sep=" ")
+        return {"type": type_oid, "value": stamp + ("+00" if type_oid == _TIMESTAMPTZ else "")}
     return {"type": type_oid, "value": value.hex(), "format": 1}
 
 
 class Session:
-    """One client connection's statements: what it parsed, by name, and what it ran."""
+    """One client connection's statements: what it parsed, by name, and what it ran.
 
-    def __init__(self, out: IO[str]) -> None:
+    An extended statement is written when its Execute arrives, with that Execute's row limit; one
+    bound and never executed (the next message is neither Describe, Flush nor Execute) is written
+    without a limit."""
+
+    def __init__(self, out: IO[str], conn: int) -> None:
         self.out = out
+        self.conn = conn
         self.params: dict[str, str] = {}
         self.prepared: dict[str, tuple[str, list[int]]] = {}
+        self.bound: dict[str, Any] | None = None
 
     def _write(self, entry: dict[str, Any]) -> None:
         entry = {
+            "conn": self.conn,
             "user": self.params.get("user", ""),
             "application_name": self.params.get("application_name", ""),
             **entry,
@@ -134,7 +178,21 @@ class Session:
         self.out.write(json.dumps(entry) + "\n")
         self.out.flush()
 
+    def close(self) -> None:
+        """Write the statement bound and not yet written, if any."""
+        if self.bound is not None:
+            self._write(self.bound)
+            self.bound = None
+
     def message(self, kind: bytes, body: bytes) -> None:
+        if kind == b"E":
+            if self.bound is not None:
+                self.bound["limit"] = execute_message(body)[1]
+            self.close()
+            return
+        if kind in (b"D", b"H"):  # Describe and Flush come between a Bind and its Execute
+            return
+        self.close()
         if kind == b"Q":
             self._write({"protocol": "simple", "sql": body.rstrip(b"\0").decode(errors="replace")})
         elif kind == b"P":
@@ -145,13 +203,13 @@ class Session:
             query, oids = self.prepared.get(statement, ("", []))
             fmts = param_formats(formats, len(values))
             types = oids + [0] * (len(values) - len(oids))
-            self._write(
-                {
-                    "protocol": "extended",
-                    "sql": query,
-                    "params": [param_entry(t, f, v) for t, f, v in zip(types, fmts, values)],
-                }
-            )
+            self.bound = {
+                "protocol": "extended",
+                "statement": statement,
+                "sql": query,
+                "params": [param_entry(t, f, v) for t, f, v in zip(types, fmts, values)],
+                "result_formats": bind_result_formats(body),
+            }
 
 
 async def _read_exact(reader: asyncio.StreamReader, n: int) -> bytes:
@@ -174,8 +232,9 @@ async def _client(
     writer: asyncio.StreamWriter,
     upstream: tuple[str, int],
     out: IO[str],
+    conn: int,
 ) -> None:
-    session = Session(out)
+    session = Session(out, conn)
     up_reader, up_writer = await asyncio.open_connection(*upstream)
     try:
         while True:
@@ -206,14 +265,16 @@ async def _client(
     except (ConnectionError, asyncio.IncompleteReadError):
         pass
     finally:
+        session.close()
         up_writer.close()
         writer.close()
 
 
 async def serve(listen: tuple[str, int], upstream: tuple[str, int], out_path: Path) -> None:
+    conns = itertools.count(1)
     with out_path.open("a") as out:
         server = await asyncio.start_server(
-            lambda r, w: _client(r, w, upstream, out), listen[0], listen[1]
+            lambda r, w: _client(r, w, upstream, out, next(conns)), listen[0], listen[1]
         )
         print(f"recording {listen[0]}:{listen[1]} -> {upstream[0]}:{upstream[1]} into {out_path}")
         sys.stdout.flush()
