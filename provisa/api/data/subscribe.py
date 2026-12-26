@@ -336,8 +336,9 @@ async def _provider_sse_generator(  # REQ-258, REQ-260
     else:
         provider = get_provider(provider_type, provider_config)
 
-    async for event in _stream_provider_events(provider, table, disconnect):
-        yield event
+    async with aclosing(_stream_provider_events(provider, table, disconnect)) as events:
+        async for event in events:
+            yield event
 
 
 async def _sse_generator(  # REQ-219, REQ-258
@@ -505,10 +506,12 @@ async def _acquire_sse_slot(state, role_id: str) -> str | None:  # REQ-369, REQ-
 
 
 async def _release_slot_when_done(gen, state, key: str | None):
-    """Wrap an SSE generator so the concurrency slot is released when it ends."""
+    """Wrap an SSE generator so the concurrency slot is released when it ends; the generator is
+    closed with it, so what it holds (a listener, a provider, a place in a poll) is let go then."""
     try:
-        async for chunk in gen:
-            yield chunk
+        async with aclosing(gen) as chunks:
+            async for chunk in chunks:
+                yield chunk
     finally:
         if key:
             await state.rate_limiter.release(key)
@@ -635,10 +638,11 @@ async def subscribe(
         async def _live_event_stream() -> AsyncGenerator[str, None]:
             try:
                 # The owner's role lost ends the stream with a last frame saying so (stream_end.py).
-                async for chunk in ending_by_name(
-                    _live_rows(), subscription_id, f"live query {query_id}"
-                ):
-                    yield chunk
+                async with aclosing(_live_rows()) as rows:
+                    async for chunk in ending_by_name(
+                        rows, subscription_id, f"live query {query_id}"
+                    ):
+                        yield chunk
             finally:
                 feed.close()
 
