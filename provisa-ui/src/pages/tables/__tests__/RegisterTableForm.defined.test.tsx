@@ -138,12 +138,8 @@ describe("a table defined in Register tables", () => {
     const { user, proceed } = await define("mongodb");
     fill(/^Collection/, "users");
     addColumn(0, "age");
-    await user.click(
-      screen
-        .getAllByRole("textbox", { name: "Type" })
-        .concat(screen.queryAllByRole("combobox", { name: "Type" }))[0],
-    );
-    await user.click(await screen.findByRole("option", { name: "integer" }));
+    await user.click(screen.getByLabelText("Type", { selector: "input" }));
+    await user.click(await screen.findByRole("option", { name: "integer", hidden: true }));
     expect((await proceed()).columns).toMatchObject([{ name: "age", dataType: "integer" }]);
   });
 

@@ -16,7 +16,7 @@
 
 import { describe, it, expect, vi } from "vitest";
 import { useEffect, useState } from "react";
-import { fireEvent, render, screen, waitFor } from "../../test-utils/render";
+import { fireEvent, render, screen, waitFor, within } from "../../test-utils/render";
 import { sourceFormAnswer } from "../../test-utils/sourceForm";
 import userEvent from "@testing-library/user-event";
 import type { Source } from "../../types/admin";
@@ -130,8 +130,9 @@ describe("Sources page refetch with a source's setup open", () => {
     await userEvent.click(await screen.findByTestId("sources-add-toggle"));
     await userEvent.click((await screen.findAllByTestId("source-type-option-postgresql"))[0]);
     fireEvent.change(screen.getByTestId("sources-id-input"), { target: { value: "orders-kafka" } });
-    fireEvent.change(screen.getByLabelText(/^Host/), { target: { value: "broker" } });
-    fireEvent.change(screen.getByLabelText(/^Database/), { target: { value: "orders" } });
+    const form = within(screen.getByTestId("sources-split-panel"));
+    fireEvent.change(form.getByLabelText(/^Host/), { target: { value: "broker" } });
+    fireEvent.change(form.getByLabelText(/^Database/), { target: { value: "orders" } });
     await userEvent.click(screen.getByTestId("sources-submit")); // the page refetches its list
 
     // Mid-refetch: the setup is open, not replaced by the page loader.

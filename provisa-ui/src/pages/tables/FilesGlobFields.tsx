@@ -13,7 +13,6 @@
 
 import { useTranslation } from "react-i18next";
 import { Loader, SegmentedControl, TextInput } from "@mantine/core";
-import type { ReactNode } from "react";
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import type { useCombineFiles } from "./useCombineFiles";
 
@@ -23,7 +22,7 @@ export function FilesGlobFields({
   checking,
 }: {
   combine: ReturnType<typeof useCombineFiles>;
-  hint: ReactNode;
+  hint: string | undefined;
   /** The files the glob names are being read. */
   checking: boolean;
 }) {

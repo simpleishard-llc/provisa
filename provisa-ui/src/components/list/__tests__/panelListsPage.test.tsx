@@ -97,6 +97,7 @@ import { FindTermsHarness } from "../../../test-utils/findTermsDialog";
 import type { GlossaryTermDetail } from "../../../api/glossary";
 import type { LibraryDocument } from "../../../api/referenceLibrary";
 import type { TableRow } from "../../../types/admin";
+import { FormLayout } from "../../form/FormLayout";
 import { NEW_DEFINITION } from "../../../pages/tables/definedTables";
 import type { ColumnForm } from "../../../pages/tables/types";
 
@@ -369,17 +370,19 @@ describe("a defined table's columns", () => {
     const [definition, setDefinition] = useState(NEW_DEFINITION);
     held(columns);
     return (
-      <SchemaDiscovery
-        sourceId="m"
-        sourceType="mongodb"
-        definition={definition}
-        setDefinition={setDefinition}
-        required={() => ({ required: true, error: undefined, onBlur: () => {}, ref: () => {} })}
-        columns={columns}
-        setColumns={setColumns}
-        roleIds={["analyst"]}
-        irTypes={["text", "integer"]}
-      />
+      <FormLayout>
+        <SchemaDiscovery
+          sourceId="m"
+          sourceType="mongodb"
+          definition={definition}
+          setDefinition={setDefinition}
+          required={() => ({ required: true, error: undefined, onBlur: () => {}, ref: () => {} })}
+          columns={columns}
+          setColumns={setColumns}
+          roleIds={["analyst"]}
+          irTypes={["text", "integer"]}
+        />
+      </FormLayout>
     );
   }
   async function discover() {
