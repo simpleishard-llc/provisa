@@ -13329,5 +13329,6 @@
   "nl/metricsPage.json::sqlJoinCanvas.alsoKind.using": "USING join",
   "nl/metricsPage.json::sqlJoinCanvas.alsoKind.union": "UNION branch",
   "nl/metricsPage.json::sqlJoinCanvas.alsoKind.statement": "Statement",
-  "nl/metricsPage.json::sqlJoinCanvas.alsoKind.statements": "Further statements"
+  "nl/metricsPage.json::sqlJoinCanvas.alsoKind.statements": "Further statements",
+  "nl/serverErrors.json::serverErrors.subscribe.owner_not_asked": "The subscription ended: the directory that says what this account holds could not be asked; try again"
 }

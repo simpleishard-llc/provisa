@@ -11,20 +11,23 @@
 """A client-started sink or subscription stream ends with its owner's role (REQ-812).
 
 The owner is the principal whose request started it, and the roles that request acted as. Each is
-re-read from where every sign-in's roles are read (``provisa.auth.held_assignments``) at most every
-:data:`RECHECK` while it runs -- before the next change is served and while no change comes -- so a
+re-read from where every sign-in's roles are read (``provisa.auth.held_assignments``, and where
+the roles are the sign-in's claims the role they map to, REQ-120) at most every :data:`RECHECK`
+while it runs -- before the next change is served and while no change comes -- so a
 role removed in the control plane, expired (REQ-2077), or dropped from a token's scopes ends it on
 whichever process of whichever node it runs on. Nothing has to be told: the control plane is read.
 
-Where the roles are the sign-in's own claims (``auth.assignments_source: claims``) the claims an
-identity was signed in with are not read again by ``held_assignments``, so the sign-in itself is
-(:func:`_sign_in_now`): a provider that can say what the identity holds now
-(``AuthProvider.rereads``: basic, simple, LDAP, Firebase) is asked; one that cannot (OAuth/OIDC,
-Keycloak, SAML: a signed token or assertion, with no back channel to ask again) is trusted only
-until the sign-in's token expires, and then the sink or stream ends. The groups a directory holds
-for its subject (``auth.directory``, REQ-2440) are asked for again meanwhile, wherever the roles are
-held. A personal access token is read again wherever the roles are held, with what its owner's
-identity provider gives them now (:func:`_token_now`, REQ-1263).
+Wherever the roles are held (``auth.assignments_source``), the sign-in is read again too
+(:func:`_sign_in_now`), as an open pgwire or Bolt connection reads it (``provisa.auth.standing``):
+for its entitlement lists and attributes and, where the roles are its own claims, for the roles. A
+provider that can say what the identity holds now (``AuthProvider.rereads``: basic, simple, LDAP,
+Firebase) is asked; one that cannot (OAuth/OIDC, Keycloak, SAML: a signed token or assertion, with
+no back channel to ask again) is trusted only until the sign-in's token expires, and then the sink
+or stream ends. The groups a directory holds for its subject (``auth.directory``, REQ-2440) are
+asked for again meanwhile. A provider or directory that cannot be asked ends it
+(:class:`OwnerNotAsked`): what the owner holds is unknown. A personal access token is read again
+wherever the roles are held, with what its owner's identity provider gives them now
+(:func:`_token_now`, REQ-1263).
 
 What is asked again may name other entitlement lists than the request carried (REQ-2219). The reads
 of a sink or stream are made as its :class:`ReadsAs`, which the same check brings up to date: the
@@ -47,8 +50,10 @@ from provisa.core.request_context import current_session_vars
 from provisa.entitlements.lists import idp_lists_hash, parse_idp_entitlements
 from provisa.entitlements.runtime import bound_request, bound_request_scope
 
-# How long a sink or stream may run on a role check: the most a removed role is outlived by.
-RECHECK = 30.0
+# How long a sink or stream may run on a role check: the most a removed role is outlived by. The
+# 5 seconds within which an access change holds (REQ-2404), on which an open connection asks an
+# outside directory again (provisa.auth.standing._ASK_AGAIN_S, REQ-2440).
+RECHECK = 5.0
 
 T = TypeVar("T")
 
@@ -87,6 +92,20 @@ class OwnerSignInExpired(OwnerRightEnded):
             "The subscription ended: the sign-in it was started under has expired; "
             "sign in again and start it again"
         )
+        self.params = {}
+
+
+class OwnerNotAsked(OwnerRightEnded):  # REQ-2440
+    """What the owner of a sink or stream holds cannot be told: the provider or directory that
+    holds its account could not be asked. An open connection is refused its statement then; a sink
+    or stream has none to refuse, and ends."""
+
+    code = "subscribe.owner_not_asked"
+
+    def __init__(self) -> None:
+        from provisa.auth.models import DIRECTORY_NOT_ASKED
+
+        super().__init__(f"The subscription ended: {DIRECTORY_NOT_ASKED}")
         self.params = {}
 
 
@@ -164,21 +183,35 @@ async def holds(state: Any, owner: Owner, reads: ReadsAs | None = None) -> bool:
         # roles its own request names; no assignment grants them, so none can be taken away.
         return True
     from provisa.auth.held_assignments import held_assignments, token_scopes
+    from provisa.auth.role_mapping import resolve_role
     from provisa.core.assignments_source import CLAIMS
 
     identity = owner.identity
     if token_scopes(identity) is not None:
         identity = await _token_now(state, owner)
-    # The default is held_assignments' own: the source every sign-in's roles are read from.
-    elif state.auth_config.get("assignments_source", CLAIMS) == CLAIMS:
+    else:
+        # Wherever the roles are held, as an open connection reads it (provisa.auth.standing): the
+        # claims are the sign-in's, and REQ-2440 the provider that can be asked, and the directory,
+        # hold the lists.
         identity = await _sign_in_now(state, owner)
-    elif identity.before_directory is not None:
-        # REQ-2440: the control plane holds the roles, and the directory the lists.
-        identity = await _asked_again(_provider(state), owner)
     held = {a.role_id for a in await held_assignments(state, identity, owner.org_id)}
+    auth = state.auth_config
+    # The default is held_assignments' own: the source every sign-in's roles are read from.
+    if token_scopes(identity) is None and auth.get("assignments_source", CLAIMS) == CLAIMS:
+        # REQ-120: where the claims are the roles, the role they map to is held, as the HTTP
+        # request that started it was let act as it; "analyst" is the configuration's own default
+        # for an unset default_role (AuthConfig.default_role), the one HTTP reads
+        # (provisa.auth.wiring).
+        held.add(
+            resolve_role(
+                identity, auth.get("role_mapping", []), auth.get("default_role", "analyst")
+            )
+        )
     if not set(owner.roles) <= held:
         return False
-    if reads is not None and identity is not owner.identity:
+    if reads is not None:
+        # REQ-1382: the attributes the org records for the person now, whether or not the sign-in
+        # was read again.
         from provisa.auth.derived_roles import principal_of
 
         attributes, derived = principal_of(state, identity)
@@ -213,11 +246,14 @@ async def _token_now(state: Any, owner: Owner) -> Any:  # REQ-1263
 async def _asked_again(provider: Any, owner: Owner) -> Any:
     """``owner``'s identity as its provider and the directory hold it now. An account that no longer
     signs in holds no role (:class:`OwnerRoleLost`); one whose token says what it does not hold must
-    sign in again (:class:`OwnerSignInExpired`)."""
-    from provisa.auth.models import SignInAgain
+    sign in again (:class:`OwnerSignInExpired`); one whose provider or directory cannot be asked
+    ends it (:class:`OwnerNotAsked`)."""
+    from provisa.auth.models import DirectoryUnreachable, SignInAgain
 
     try:
         return await provider.ask_again(owner.identity)
+    except DirectoryUnreachable as down:
+        raise OwnerNotAsked() from down
     except SignInAgain as outdated:
         raise OwnerSignInExpired() from outdated
     except ValueError as gone:

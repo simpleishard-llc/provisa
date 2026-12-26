@@ -698,7 +698,8 @@
       "owner_role_lost": "La suscripción terminó: su propietario ya no tiene el rol con el que se inició ({{roles}})",
       "sink_cap_reached": "Ya tienes {{cap}} sinks de Kafka en ejecución, el máximo que permite el operador ({{setting}})",
       "sink_needs_write": "El rol '{{role}}' no tiene el permiso de escritura que necesita un sink de Kafka",
-      "owner_sign_in_expired": "La suscripción terminó: el inicio de sesión con el que se inició ha caducado; vuelve a iniciar sesión e iníciala de nuevo"
+      "owner_sign_in_expired": "La suscripción terminó: el inicio de sesión con el que se inició ha caducado; vuelve a iniciar sesión e iníciala de nuevo",
+      "owner_not_asked": "La suscripción terminó: no se pudo consultar el directorio que indica lo que tiene esta cuenta; inténtalo de nuevo"
     },
     "users": {
       "assignment_not_found": "No se encontró la asignación",

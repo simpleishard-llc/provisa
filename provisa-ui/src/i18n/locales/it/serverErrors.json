@@ -698,7 +698,8 @@
       "owner_role_lost": "La sottoscrizione è terminata: il suo proprietario non ha più il ruolo con cui è stata avviata ({{roles}})",
       "sink_cap_reached": "Hai già {{cap}} sink Kafka in esecuzione, il massimo consentito dall'operatore ({{setting}})",
       "sink_needs_write": "Il ruolo '{{role}}' non ha il diritto di scrittura richiesto da un sink Kafka",
-      "owner_sign_in_expired": "La sottoscrizione è terminata: l'accesso con cui è stata avviata è scaduto; accedi di nuovo e riavviala"
+      "owner_sign_in_expired": "La sottoscrizione è terminata: l'accesso con cui è stata avviata è scaduto; accedi di nuovo e riavviala",
+      "owner_not_asked": "La sottoscrizione è terminata: non è stato possibile interrogare la directory che indica cosa detiene questo account; riprova"
     },
     "users": {
       "assignment_not_found": "Assegnazione non trovata",

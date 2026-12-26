@@ -698,7 +698,8 @@
       "owner_role_lost": "订阅已结束：其所有者不再拥有启动它时所用的角色 ({{roles}})",
       "sink_cap_reached": "您已有 {{cap}} 个正在运行的 Kafka 接收器，已达运营方允许的上限 ({{setting}})",
       "sink_needs_write": "角色 '{{role}}' 缺少 Kafka 接收器所需的写入权限",
-      "owner_sign_in_expired": "订阅已结束：启动它时的登录已过期；请重新登录并再次启动"
+      "owner_sign_in_expired": "订阅已结束：启动它时的登录已过期；请重新登录并再次启动",
+      "owner_not_asked": "订阅已结束：无法查询说明此账户所持有内容的目录；请重试"
     },
     "users": {
       "assignment_not_found": "未找到分配",

@@ -647,7 +647,7 @@ Taking away a role grant, a membership, an account or a personal access token ho
 - **Requests already running** finish under the rights they began with.
 - **Open pgwire and Bolt connections** are checked before each statement. A connection whose roles changed goes on with the ones its user now holds, and keeps its prepared statements. A result or cursor it was still reading ends with an error that says so; run the statement again. A connection whose account, token, membership or named role is gone is closed with "not permitted".
 - **A result fetched in parts** is checked again when a later request asks for more rows (a pgwire `Execute` after a `Sync`, a `FETCH` from a cursor).
-- **Running subscriptions and Kafka sinks** check their owner's access every 30 seconds.
+- **Running subscriptions and Kafka sinks** check their owner's access every 5 seconds, and read their owner's sign-in again as an open connection does, whichever `assignments_source` holds the roles. A subscription or sink whose owner's provider or directory can't be asked ends, and its last message says so. One started with an OIDC, OAuth or SAML token ends when that token expires.
 - **A worker that cannot reach the control plane** for 5 seconds refuses requests until it can. An open connection is told to try again and stays open. It is told the same while its worker loads a role created moments ago.
 - **A grant or token with an expiry** ends at that instant. An open pgwire or Bolt connection that signed in with a token (a personal access token, a Provisa session token or an identity provider's) is closed at its next statement after the token expires, and the error says it expired. A password has no expiry.
 

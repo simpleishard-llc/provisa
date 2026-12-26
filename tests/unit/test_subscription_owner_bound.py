@@ -661,6 +661,7 @@ def test_the_refusals_and_the_setting_are_catalogued_in_every_locale():
         assert "{{setting}}" in subscribe["sink_cap_reached"], lang
         assert "{{role}}" in subscribe["sink_needs_write"], lang
         assert subscribe["owner_sign_in_expired"], lang
+        assert subscribe["owner_not_asked"], lang
         settings = json.loads((lang / "settings.json").read_text(encoding="utf-8"))
         field = settings["settings"]["subscriptions"]["max_sinks_per_principal"]
         assert field["label"] and field["help"], lang

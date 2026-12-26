@@ -698,7 +698,8 @@
       "owner_role_lost": "A assinatura terminou: seu proprietário não tem mais a função sob a qual ela foi iniciada ({{roles}})",
       "sink_cap_reached": "Você já tem {{cap}} sinks do Kafka em execução, o máximo que o operador permite ({{setting}})",
       "sink_needs_write": "O papel '{{role}}' não tem o direito de escrita que um sink do Kafka exige",
-      "owner_sign_in_expired": "A assinatura terminou: o login sob o qual ela foi iniciada expirou; entre novamente e inicie-a outra vez"
+      "owner_sign_in_expired": "A assinatura terminou: o login sob o qual ela foi iniciada expirou; entre novamente e inicie-a outra vez",
+      "owner_not_asked": "A assinatura terminou: não foi possível consultar o diretório que informa o que esta conta possui; tente novamente"
     },
     "users": {
       "assignment_not_found": "Atribuição não encontrada",
