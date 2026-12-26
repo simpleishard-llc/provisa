@@ -176,7 +176,8 @@
       "parameter_required": "Table '{{table}}' requires the parameter(s) {{parameters}}: give each a value (a WHERE condition on its column in SQL, an argument in GraphQL).",
       "parameter_wrong_type": "The parameter {{parameter}} takes a value of type {{type}}; '{{value}}' is not one.",
       "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}",
-      "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished."
+      "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished.",
+      "statement_not_served": "This statement is not served: only a query, a data write (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) and a session's own temporary tables are."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter for '{{source_type}}' does not implement discover_schema",
@@ -208,7 +209,13 @@
       "vendor_unknown": "{{vendor}} lists no models here; enter the model name.",
       "answer_unreadable": "The model's answer held no readable list.",
       "source_tables_outside_domains": "The chosen source tables are outside the domains selected in the domain filter: {{names}}.",
-      "target_tables_outside_domains": "The chosen target tables are outside the domains selected in the domain filter: {{names}}."
+      "target_tables_outside_domains": "The chosen target tables are outside the domains selected in the domain filter: {{names}}.",
+      "defined_table_field_required": "A {{field}} is required.",
+      "defined_table_key_pattern_unreadable": "This engine reads the Redis table {{table}} only from the keys {{expected}}, not {{pattern}}. Name the table after its key prefix.",
+      "defined_table_value_type_unreadable": "Redis values of type {{value_type}} cannot be read on this engine: hash and string can.",
+      "defined_table_range_invalid": "The time range {{range}} is not a number followed by s, m, h or d, such as 1h.",
+      "defined_table_engine_reads_live": "This engine reads {{source_type}} through its own connector, which has no defined tables. Pick the table from the list.",
+      "defined_table_registered": "Table {{table}} of this source is already registered."
     },
     "llm": {
       "request_failed": "The request to the model failed: {{reason}}",
@@ -1178,6 +1185,7 @@
     "agents": {
       "database_unavailable": "The control plane is not reachable",
       "not_found": "No agent named {{name}}",
+      "no_chat_page": "The agent {{name}} has no chat page",
       "invalid": "The agent is not valid: {{reason}}",
       "unknown_reference": "The agent names a {{kind}} that does not exist: {{names}}",
       "change_not_permitted": "This would change the agent {{name}}: that needs {{right}} in {{domains}}",

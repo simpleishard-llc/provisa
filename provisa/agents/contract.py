@@ -61,6 +61,8 @@ from pydantic import (
 ValueType = Literal["text", "number", "boolean", "date", "choice", "choices", "domains"]
 ResultType = Literal["rows", "estimates", "text"]
 Width = Literal["whole", "half", "third"]
+#: How a person sees the one conversation: its results as they stand now, or all of it.
+View = Literal["results", "chat"]
 
 #: The value every start takes; no further value may be called this.
 QUESTION = "question"
@@ -185,6 +187,8 @@ class AgentResult(_Named):
     """A named typed value the agent returns and keeps current. How it is drawn is the layout's."""
 
     type: ResultType
+    # What it holds and what should change it, in plain words: what the agent judges by.
+    description: str = ""
 
 
 class Estimate(_Named):
@@ -401,6 +405,23 @@ def layout_refusal(
         if refusal is not None:
             return f"layout block {at} ({block.widget}) {refusal}"
     return None
+
+
+def views_refusal(views: Sequence[View]) -> str | None:
+    """Why ``views`` cannot be the views a page offers, or None when they can."""
+    twice = named_twice(list(views))
+    return f"names the view {twice} more than once" if twice else None
+
+
+def views_offered(
+    contract: AgentContract, layout: Sequence[LayoutBlock], views: Sequence[View]
+) -> list[View]:
+    """The views the agent's page offers, the one it opens in first: those it names, else Results
+    and Chat for an agent with a result to keep current, and Chat alone for one that has none."""
+    if views:
+        return list(views)
+    draws = any(_WIDGETS[b.widget].group == "answer" for b in layout)
+    return ["results", "chat"] if contract.results or draws else ["chat"]
 
 
 def _block_refusal(
@@ -834,6 +855,7 @@ def describe_page(
     contract: AgentContract,
     settings: Sequence[AgentSetting],
     layout: Sequence[LayoutBlock],
+    views: Sequence[View],
     domains: list[str],
     kept: Mapping[str, Any],
 ) -> dict[str, Any]:
@@ -843,6 +865,7 @@ def describe_page(
     return {
         "settings": [{**_typed(s, domains), "value": values[s.name]} for s in settings],
         "page": "own" if layout else "plain",
+        "views": views_offered(contract, layout, views),
         "layout": [
             {
                 "widget": b.widget,

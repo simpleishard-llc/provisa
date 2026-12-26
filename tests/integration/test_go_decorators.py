@@ -25,7 +25,7 @@ import pytest
 
 from provisa.codesource import loader
 from provisa.codesource import worker as w
-from provisa.codesource.arrow_rows import row_schema, schema_text
+from provisa.codesource.arrow_rows import row_schema, schema_text, table_of
 from provisa.codesource.manifest import Manifest, Requirement
 from provisa.golang.build import build_host
 from provisa.golang.reader import ensure_reader, read_code
@@ -175,19 +175,23 @@ def test_a_joins_keys_are_loaded_in_batches_and_matched_back_by_hash(built, star
     assert [len(b) for b in batches] == [2, 1]
     names = [p.name for p in score.parameters]
     schema = row_schema(manifest, score).append(pa.field(loader.KEY, pa.utf8()))
-    answered = [
-        row
-        for batch in started.rows_each(
+    answered = table_of(
+        started.batches_each(
             "ChurnScore",
             [([w.ABSENT for _ in names], names) for _ in batches],
             schema=schema_text(schema),
             keyed=True,
             takes=score.takes,
             contexts=[{**EMPTY, "keys": b} for b in batches],
-        )
-        for row in batch
-    ]
-    rows = loader.assign("churn_score", keys, hashes, answered, set(unique))
+        ),
+        schema,
+    )
+    each, given = loader.assign("churn_score", keys, hashes, answered, set(unique))
+    assert given == {
+        "customer_id": ["ada", "bo", "ada", "cyd"],
+        "tier": ["gold", None, "gold", "silver"],
+    }
+    rows = each.to_pylist()
     assert [(r["customer_id"], r["tier"], r["score"], r["batch"]) for r in rows] == [
         ("ada", "gold", 3.0, 1),
         ("bo", "basic", 2.0, 1),

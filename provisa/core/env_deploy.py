@@ -230,14 +230,18 @@ async def plan_deploy(
     ref: str,
     seed: bool = False,
     base_sha: str | None = None,
+    agent_right: AgentChangeRight | None = None,
 ) -> DeployReport:
     """What :func:`deploy_tree` would do, without doing any of it.
 
     Validation runs here in full, so a plan that returns is a plan that can be applied: the report a
-    person approves and the deploy they approved are computed from the same check.
+    person approves and the deploy they approved are computed from the same check. ``agent_right``,
+    when given, is told every agent the load would change (REQ-2465).
     """
     async with db.acquire() as conn:
-        return await _load(conn, org_id, env, tree, ref, seed, base_sha, apply=False)
+        return await _load(
+            conn, org_id, env, tree, ref, seed, base_sha, apply=False, agent_right=agent_right
+        )
 
 
 async def deploy_tree(
@@ -386,6 +390,8 @@ async def land(
         # tags on them too; the tree's role files, and so their tags, are out of its scope.
         rows["tag_assignments"].extend(await _role_tags_here(conn, schema))
     if not apply:
+        if agent_right is not None:  # REQ-2465: a plan may be asked which agents it changes
+            _ask_for_agents(incoming, current, agent_right)
         return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts)
     _ask_for_agents(incoming, current, agent_right)
 
@@ -1011,8 +1017,8 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             rows["tag_assignments"].extend(_tags(nested["tags"], path, problems, agent_name=name))
 
         else:
-            # metrics, roles, materialized_views, stores, regions -- a flat kind keyed by its
-            # path.
+            # metrics, roles, materialized_views, stores, regions, triggers -- a flat kind keyed
+            # by its path.
             key = "name" if table == "metrics" else "id"
             own, nested = (body, {"tags": []})
             if table in ("metrics", "roles"):  # REQ-2208: a metric's and a role's tags

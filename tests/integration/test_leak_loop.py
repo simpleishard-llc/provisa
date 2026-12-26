@@ -26,6 +26,7 @@ from __future__ import annotations
 import collections
 import json
 import os
+import re
 import socket
 import time
 import urllib.parse
@@ -102,7 +103,9 @@ def _boot() -> WorkerBoot:
     )
     boot.create_database()
     boot.start()
-    boot.wait_all_ready(timeout=300)
+    # Traced from its first line on, the server took 275 s to be ready on one runner and over 300 s
+    # on another (runs 51693665469, 51704569778): how long it takes is not what is measured here.
+    boot.wait_all_ready(timeout=900)
     return boot
 
 
@@ -158,13 +161,26 @@ def _fd_kinds(proc: psutil.Process) -> collections.Counter[str]:
     return kinds
 
 
+def _staying(proc: psutil.Process) -> tuple[int, int]:
+    """The process's descriptors and threads: the fewest of several readings over a second. The
+    jobs that came due while the probe held the process start together as it answers, and most are
+    gone in half a second: 111 to 115 threads read then, where the fewest of each of 30 readings
+    over 140 passes was 110 or 111 (run 51802909942). What leaked is in every reading."""
+    fds, threads = proc.num_fds(), proc.num_threads()
+    for _ in range(5):
+        time.sleep(0.2)
+        fds, threads = min(fds, proc.num_fds()), min(threads, proc.num_threads())
+    return fds, threads
+
+
 def _measure(boot: WorkerBoot, token: str, *, hold: bool = False) -> dict[str, Any]:
     proc = _worker(boot)
     probe = _probe(boot, token, hold=hold)  # collects the process's garbage first: read after it
+    fds, threads = _staying(proc)
     return {
         "rss_bytes": proc.memory_info().rss,
-        "fds": proc.num_fds(),
-        "threads": proc.num_threads(),
+        "fds": fds,
+        "threads": threads,
         "sockets": len(proc.net_connections(kind="inet")),
         "tasks": probe["tasks"],
         "traced_bytes": probe["traced_bytes"],
@@ -198,7 +214,15 @@ def _stacks_of(boot: WorkerBoot, token: str, names: dict[str, int]) -> str:
     assert status == 200, tenancy.said(boot, "leak probe stacks", status, body)
     shown = []
     for name in names:
-        thread = next((t for t in body["stacks"] if t["name"].startswith(name)), None)
+        # A pool's worker carries its number; "provisa-bg:<task>" is another thread's name.
+        thread = next(
+            (
+                t
+                for t in body["stacks"]
+                if re.fullmatch(re.escape(name) + r"([_-]\d.*)?", t["name"])
+            ),
+            None,
+        )
         if thread is not None:
             shown.append(f"  {thread['name']}:\n" + "".join(thread["stack"][-6:]))
     return "stacks of threads that rose:\n" + "\n".join(shown) + "\n"

@@ -18,13 +18,11 @@ a statement that sets a credential is the first time the server sees it."""
 
 from __future__ import annotations
 
-import gc
-import time
-
 import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
+from tests.redaction_costs import assert_twice_the_text_about_doubles_the_cost
 
 TYPED = "Zq7reviewTen"
 SHORT = "q7z"
@@ -50,27 +48,6 @@ def _every_reading(sql: str) -> list[str]:
     return [_kept(sql), redaction.redact(sql, "acme"), redaction.client_redact(sql, "acme")]
 
 
-def _timed(texts: list[str]) -> list[float]:
-    """The CPU time this thread spends hiding each text: the work done, not the wall clock, which
-    counts the time other workers and processes on a loaded runner take from it (review 15's
-    doubling check failed in Unit run 50422645674 on a load spike). A first, short text compiles
-    the patterns, so the first measured text pays no setup."""
-    took = []
-    _kept(texts[0][:1_000])
-    redaction.redact(texts[0][:1_000], "acme")
-    gc.collect()
-    gc.freeze()
-    try:
-        for text in texts:
-            start = time.thread_time()
-            _kept(text)
-            redaction.redact(text, "acme")
-            took.append(time.thread_time() - start)
-    finally:
-        gc.unfreeze()
-    return took
-
-
 # High: a time cost that grows with the square of the statement's length. Each literal joined to a
 # value (``|| 'b'`` after a join, MySQL's adjacent ``'b'``) copies the list of spans read so far.
 
@@ -84,10 +61,15 @@ def _timed(texts: list[str]) -> list[float]:
     ],
     ids=["concatenated", "mysql_adjacent_set_password", "mysql_adjacent_identified"],
 )
-def test_joined_literals_cost_time_in_proportion(build):
+def test_joined_literals_cost_time_in_proportion(monkeypatch, build):
     """320 kB of ``'b' `` after SET PASSWORD took 8.5 s; 160 kB took 2.2 s."""
-    took = _timed([build(20_000), build(40_000)])
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
+
+    def hide(n: int) -> None:
+        text = build(n)
+        _kept(text)
+        redaction.redact(text, "acme")
+
+    assert_twice_the_text_about_doubles_the_cost(monkeypatch, hide, 20_000)
 
 
 # High: a DO block's body written as a plain or E string (``DO 'BEGIN ... END'``) is SQL Postgres

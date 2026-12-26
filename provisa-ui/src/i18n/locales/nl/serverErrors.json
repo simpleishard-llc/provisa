@@ -176,7 +176,8 @@
       "parameter_required": "Tabel '{{table}}' vereist de parameter(s) {{parameters}}: geef elk een waarde (een WHERE-voorwaarde op de kolom in SQL, een argument in GraphQL).",
       "parameter_wrong_type": "De parameter {{parameter}} neemt een waarde van type {{type}}; '{{value}}' is dat niet.",
       "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}",
-      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is."
+      "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is.",
+      "statement_not_served": "Deze instructie wordt niet ondersteund: alleen een query, een gegevensschrijfbewerking (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) en de eigen tijdelijke tabellen van een sessie worden ondersteund."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter voor '{{source_type}}' implementeert discover_schema niet",
@@ -208,7 +209,13 @@
       "vendor_unknown": "{{vendor}} toont hier geen modellen; voer de modelnaam in.",
       "answer_unreadable": "Het antwoord van het model bevatte geen leesbare lijst.",
       "source_tables_outside_domains": "De gekozen brontabellen vallen buiten de domeinen die in het domeinfilter zijn geselecteerd: {{names}}.",
-      "target_tables_outside_domains": "De gekozen doeltabellen vallen buiten de domeinen die in het domeinfilter zijn geselecteerd: {{names}}."
+      "target_tables_outside_domains": "De gekozen doeltabellen vallen buiten de domeinen die in het domeinfilter zijn geselecteerd: {{names}}.",
+      "defined_table_field_required": "{{field}} is verplicht.",
+      "defined_table_key_pattern_unreadable": "Deze engine leest de Redis-tabel {{table}} alleen uit de sleutels {{expected}}, niet uit {{pattern}}. Noem de tabel naar het sleutelvoorvoegsel.",
+      "defined_table_value_type_unreadable": "Deze engine kan geen Redis-waarden van het type {{value_type}} lezen; hash en string wel.",
+      "defined_table_range_invalid": "Het tijdsbereik {{range}} is geen getal gevolgd door s, m, h of d, zoals 1h.",
+      "defined_table_engine_reads_live": "Deze engine leest {{source_type}} via een eigen connector, die geen gedefinieerde tabellen kent. Kies de tabel uit de lijst.",
+      "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd."
     },
     "llm": {
       "request_failed": "Het verzoek aan het model is mislukt: {{reason}}",
@@ -1181,7 +1188,8 @@
       "invalid": "De agent is ongeldig: {{reason}}",
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
-      "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}"
+      "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina"
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

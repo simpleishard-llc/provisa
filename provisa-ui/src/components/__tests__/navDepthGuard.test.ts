@@ -45,6 +45,14 @@ const ENTRY_PAGES: Readonly<Record<string, string>> = {
   "/welcome": "a new organisation's welcome, opened once when the organisation is made",
 };
 
+/** Pages a page of the bar opens, one of many from its list (REQ-2465: Agents). */
+const OPENED_FROM: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    NAV_BAR.flatMap((e) => (e.kind === "link" ? (e.pages ?? []).map((p) => [p.to, e.to]) : [])),
+  ),
+  "/agents/:name": "/agents",
+};
+
 /** The components that draw navigation: the bar, the section's list and the one vertical menu. */
 const NAVIGATION_COMPONENTS = new Set([
   "components/NavBar.tsx",
@@ -87,7 +95,12 @@ describe("navigation depth (REQ-2277 rule 3)", () => {
 
   it("reaches every page at level one or two", () => {
     const deeper = PAGE_ROUTES.map((r) => r.path).filter(
-      (p) => !LEVEL_ONE.has(p) && !LEVEL_TWO.has(p) && !(p in ALIASES) && !(p in ENTRY_PAGES),
+      (p) =>
+        !LEVEL_ONE.has(p) &&
+        !LEVEL_TWO.has(p) &&
+        !(p in ALIASES) &&
+        !(p in ENTRY_PAGES) &&
+        !(p in OPENED_FROM),
     );
     expect(deeper).toEqual([]);
   });

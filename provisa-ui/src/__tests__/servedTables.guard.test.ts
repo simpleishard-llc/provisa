@@ -31,6 +31,13 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "api/accessRequests.ts": ["requestAccess"],
   // A request for a fix (REQ-2467), which changes nothing itself.
   "api/improvementRequests.ts": ["sendDraft", "referRequest", "setRequestKind", "acceptRequest"],
+  // An agent, which holds no table: its definition, its page, a person's settings (REQ-2465).
+  "api/agents.ts": [
+    "saveAgentSettings",
+    "saveAgentDefinition",
+    "previewAgentPage",
+    "deleteAgentDefinition",
+  ],
   // The access reviews.
   "api/accessReview.ts": ["startAccessReview", "decideAccessReviewRow", "saveAccessReviewSchedule"],
   // The AI models' settings.
@@ -153,6 +160,8 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   "lib/engineWake.ts": ["prewarmEngine"],
   // Closes a sandbox.
   "lib/sandboxClosing.ts": ["installSandboxClosing"],
+  // Tells a read from a write by its method, and sends nothing itself.
+  "lib/serverStarting.ts": ["isRead"],
   // A sign-in for a source not saved yet.
   "lib/sourceSignIn.ts": ["call"],
   // Queries.
@@ -246,6 +255,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "saveDiscoveryScoreFilter",
     "saveDiscoveryThreshold",
     "clearRejectedCandidates",
+    // A table defined in its source's mapping (REQ-2234), refused once registered: registering it
+    // afterwards is what changes a table.
+    "defineSourceTable",
     // The deployment's settings.
     "setFederationEngine",
     "setOrgEngine",

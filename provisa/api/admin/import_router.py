@@ -265,7 +265,9 @@ class ImportAgentText(BaseModel):  # REQ-2465
 
     name: str
     domain_id: str
+    purpose: str | None
     instructions: str | None
+    update_when: str | None
     skills: list[Skill]  # each file's text
     opening_message: str | None
     suggested_questions: list[str]

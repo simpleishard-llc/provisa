@@ -140,8 +140,8 @@ if ($LASTEXITCODE -ne 0) { throw "the bundled native runtime is not a consistent
 if ($LASTEXITCODE -ne 0) { throw "the embedding library (sentence-transformers, CPU torch) missing from the bundled native runtime" }
 # -I: from the repository root, -c would import the checkout's provisa (no compiled module)
 # in place of the runtime's.
-& $RuntimePy -I -c "import provisa, provisa._encoders.pgwire, pathlib; assert (pathlib.Path(provisa.__file__).parent / '_encoders.THIRD_PARTY_NOTICES').is_file()" 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "provisa._encoders (or its notices) missing from the bundled native runtime" }
+& $RuntimePy -I -c "import provisa, provisa._encoders.pgwire, pathlib; assert all((pathlib.Path(provisa.__file__).parent / name).is_file() for name in ('_encoders.THIRD_PARTY_NOTICES', 'provisa-connectors.exe'))" 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "provisa._encoders, provisa-connectors (or their notices) missing from the bundled native runtime" }
 & $RuntimePy -I -c "import provisa_notebook; provisa_notebook.pyodide_dir()" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "provisa-notebook assets missing from the bundled native runtime" }
 & $RuntimePy -I -c "import mcp_proxy" 2>&1 | Out-Null

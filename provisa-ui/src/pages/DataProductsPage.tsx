@@ -50,6 +50,7 @@ import { fetchProductLineage, type ProductLineage } from "../api/lineage";
 import { catalogTableName, lineageRelationLabel, relationName } from "../naming";
 import { DataProductFormCard } from "./data-products/DataProductFormCard";
 import { useMetaProducts, useMetaReader, useProductCore } from "./data-products/useProductCore";
+import { GraphFavorite } from "../components/graph3d/GraphFavorite";
 import { ProductMapButton } from "../components/graph3d/OntologyGraph";
 import { EMPTY_FORM, type DataProductForm } from "./data-products/types";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
@@ -731,6 +732,7 @@ export function DataProductsPage() {
         </PageActions>
       </div>
 
+      <GraphFavorite />
       {error && (
         <Alert color="red" mb="sm">
           {error}

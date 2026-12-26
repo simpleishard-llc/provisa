@@ -304,8 +304,9 @@ bundle_native_payload() {
   # REQ-2194: provisa's wheel carries its compiled encoders (provisa._encoders) and their notices.
   # -I: from the repository root, `-c` would import the checkout's provisa (no compiled module).
   "$py" -I -c "import provisa, sqlite3, mcp_proxy, provisa._encoders.pgwire, pathlib; \
-assert (pathlib.Path(provisa.__file__).parent / '_encoders.THIRD_PARTY_NOTICES').is_file()" || {
-    err "native runtime is missing provisa/sqlite3/mcp_proxy/provisa._encoders (or its notices) after install."
+package = pathlib.Path(provisa.__file__).parent; \
+assert all((package / name).is_file() for name in ('_encoders.THIRD_PARTY_NOTICES', 'provisa-connectors'))" || {
+    err "native runtime is missing provisa/sqlite3/mcp_proxy/provisa._encoders/provisa-connectors (or their notices) after install."
     exit 1
   }
   # The embedded extra carries the vector extra: the default config's embedding model runs on

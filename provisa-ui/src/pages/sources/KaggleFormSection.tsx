@@ -41,10 +41,11 @@ interface KaggleFormSectionProps {
   // of what the user typed there, which they'd naturally expect to be honored (confirmed live:
   // typed "c", got "kg_1789848538582_spotify-global-chart-totals-and-lyrics_data" instead).
   sourceIdHint?: string;
-  onSourcesRegistered: (sourceIds: string[]) => void;
+  /** The one `files` source made of the dataset, by its id. */
+  onSourceCreated: (sourceId: string) => void;
 }
 
-export function KaggleFormSection({ sourceIdHint, onSourcesRegistered }: KaggleFormSectionProps) {
+export function KaggleFormSection({ sourceIdHint, onSourceCreated }: KaggleFormSectionProps) {
   const { t } = useTranslation();
   const [token, setToken] = useState("");
   const [step, setStep] = useState<Step>("token");
@@ -162,7 +163,7 @@ export function KaggleFormSection({ sourceIdHint, onSourcesRegistered }: KaggleF
       if (!createResult.success) {
         throw new Error(`${staged.suggestedSourceId}: ${createResult.message}`);
       }
-      onSourcesRegistered([staged.suggestedSourceId]);
+      onSourceCreated(staged.suggestedSourceId);
     } catch (e) {
       setRegisterError(e instanceof Error ? e.message : String(e));
     } finally {

@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Alert, Code, Group, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Plus } from "lucide-react";
@@ -32,7 +32,7 @@ import { ListRow } from "../../components/list/ListTable";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
 import { PanelBody } from "../../components/list/PanelBody";
 import { SplitPane } from "../../components/list/SplitPane";
-import { useRememberedDetail } from "../../components/list/useDetailParam";
+import { namedIn, useRememberedDetail } from "../../components/list/useDetailParam";
 import { ErdToggle } from "../../components/erd/ErdToggle";
 import { ErdView } from "../../components/erd/ErdView";
 import { ErdEntityFocusActions } from "../../components/erd/ErdFocusActions";
@@ -109,7 +109,7 @@ export function EntitiesPage() {
 function EntitiesTabs() {
   const { t } = useTranslation();
   const erd = useErdView();
-  const chosen = useSearchParams()[0].get("entity");
+  const chosen = namedIn("entities", useLocation().search);
   const [tab, setTab] = useUrlTab<EntityTab>("tab", ENTITY_TABS);
   const [search, setSearch] = useUrlFilter();
   const [state, setState] = useState<EntityList | null>(null);

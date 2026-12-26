@@ -68,6 +68,27 @@
   "sqlJoinCanvas": {
     "removeMetric": "Retirer la métrique {{metricName}}",
     "dimensionsHeading": "Dimensions",
-    "noDimensions": "Aucune colonne de dimension associée trouvée"
+    "noDimensions": "Aucune colonne de dimension associée trouvée",
+    "count": "Tables : {{tables}} · Jointures : {{joins}}",
+    "dropHint": "Faites glisser des tables depuis la barre latérale sur ce canevas",
+    "sqlError": "Le SQL contient une erreur ligne {{line}}, colonne {{col}} : {{message}}. Le canevas affiche la requête telle qu'elle a été lue en dernier.",
+    "sqlErrorNoPosition": "Le SQL contient une erreur : {{message}}. Le canevas affiche la requête telle qu'elle a été lue en dernier.",
+    "readFailed": "Le canevas n'a pas pu lire le SQL : {{reason}}",
+    "editRefused": "Non modifié : {{reason}}",
+    "readOnly": "Le canevas affiche cette requête en lecture seule ; modifiez-la dans le SQL.",
+    "metricNeedsEmpty": "Une métrique démarre sa propre requête : videz d'abord le SQL.",
+    "notApproved": "Relation non approuvée",
+    "removeJoin": "Supprimer cette jointure",
+    "alsoInSql": "Aussi dans le SQL (lecture seule)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Sous-requête ou autre source",
+      "select": "Expression",
+      "on": "Condition de jointure",
+      "using": "Jointure USING",
+      "union": "Branche UNION",
+      "statement": "Instruction",
+      "statements": "Autres instructions"
+    }
   }
 }

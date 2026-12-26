@@ -13,7 +13,7 @@
 - ``GET /admin/favorites``: my favorites, each marked whether I can still open it.
 - ``GET /admin/favorites/{id}``: my favorite, a diagram's with its state: what I read of it now.
 - ``POST /admin/favorites``: keep a query (its language and text), a view, metric or report, or a
-  diagram (the page it is on and that page's state).
+  diagram (the page or graph it is and the state of that).
 - ``PATCH /admin/favorites/{id}``: rename my favorite.
 - ``DELETE /admin/favorites/{id}``: remove my favorite.
 
@@ -32,11 +32,14 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 
+from provisa.api.admin._platform_guard import has_right
 from provisa.api.admin.capabilities import require_person
 from provisa.api.admin.erd_layouts_router import LayoutBody
 from provisa.api.errors import ApiError
 from provisa.core.repositories import favorite as favorite_repo
+from provisa.security.rights import Capability
 
 router = APIRouter(prefix="/admin/favorites", tags=["favorites"])
 
@@ -77,6 +80,44 @@ class ErdState(LayoutBody):
     tickedDomains: list[str]
 
 
+class GraphSettings(BaseModel):
+    """A 2D or 3D graph's settings, by the names the browser keeps them under (GraphExplorer.tsx,
+    useGraphOptions.ts). A null selection is every choice."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    preset: str
+    layers: list[str]
+    orphans: bool
+    rotate: bool
+    attraction: float
+    grid: bool
+    layout: str
+    lateral: bool
+    domains: list[str] | None
+    edgeTypes: list[str] | None
+    hiddenStatuses: list[str]
+    tags: list[str]
+    sensitivities: list[str]
+    flat: bool
+    depth: str
+    includeParameterized: bool
+    includeViews: bool
+
+
+class GraphState(BaseModel):
+    """A 2D or 3D graph as it was left (api/favorites.ts, ``GraphDiagramState``)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    settings: GraphSettings
+    # The terms and products focused, by the graph's node ids: ``term:<id>`` and ``p:<id>``.
+    focus: list[str]
+    # The Ontology page's search, which focuses its graph; "" for any other.
+    search: str
+    tickedDomains: list[str]
+
+
 class CreateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -85,7 +126,7 @@ class CreateBody(BaseModel):
     language: Literal["sql", "graphql", "cypher", "sparql"] | None = None
     text: str | None = None
     objectId: str | None = None
-    state: ErdState | None = None
+    state: ErdState | GraphState | None = None
     # The id a browser kept this favorite under, when it is copied from there.
     copiedFrom: str | None = Field(default=None, min_length=1)
 
@@ -150,12 +191,32 @@ def _reader(request: Request) -> favorite_repo.FavoriteReader:
 
         return {e["name"] for e in (await entity_tables(request))["entities"]}
 
+    async def _terms(conn: Any) -> set[int]:
+        from provisa.core.repositories.glossary import term_domains
+        from provisa.core.schema_org import glossary_terms
+
+        if not has_right(request, Capability.GLOSSARY_READ.value):
+            return set()
+        rows = await conn.execute_core(select(glossary_terms.c.id))
+        scopes = await term_domains(conn)
+        return {r.id for r in rows.fetchall() if reader.term(scopes.get(r.id, set()))}
+
+    async def _products(conn: Any) -> set[str]:
+        # REQ-1659: whoever reads data products reads every one, whatever its domain.
+        from provisa.core.schema_org import data_products
+
+        if not has_right(request, Capability.DATA_PRODUCT_READ.value):
+            return set()
+        return {r.id for r in (await conn.execute_core(select(data_products.c.id))).fetchall()}
+
     return favorite_repo.FavoriteReader(
         table=lambda table_id: reader.column(table_id, None),
         metric=reader.metric,
         domain=lambda domain_id: scope.lists_domain(domain_id, False),
         relationship=_relationship,
         entities=_entities,
+        terms=_terms,
+        products=_products,
     )
 
 

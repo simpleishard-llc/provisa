@@ -1327,6 +1327,16 @@ def _build_relationship_mappings(
     names = _names_table.context_names(ctx_typed)
     aliases: dict[str, list[RelationshipMapping]] = {}
     table_ids = {meta.type_name: meta.table_id for meta in ctx_typed.tables.values()}
+    # Each side once however many relationships share it: every table's link to its registration
+    # has the one target side, which names every table of the model.
+    sides: dict[tuple[int, int], exp.Expr] = {}
+
+    def written_target(table_id: int, side: exp.Expr) -> exp.Expr:
+        key = (table_id, id(side))  # the context's joins hold ``side``
+        if key not in sides:
+            sides[key] = ctx_typed.written_side(table_id, side)
+        return sides[key]
+
     for (source_type_name, gql_field_name), join_meta in ctx_typed.joins.items():
         if getattr(join_meta, "disable_cypher", False):
             continue
@@ -1369,7 +1379,7 @@ def _build_relationship_mappings(
             else ctx_typed.written_side(source_id, source_expr),
             target_expr=None
             if target_expr is None
-            else ctx_typed.written_side(join_meta.target.table_id, target_expr),
+            else written_target(join_meta.target.table_id, target_expr),
             many=(cardinality == "one-to-many"),
             via=via,
             registered=join_meta.registered,

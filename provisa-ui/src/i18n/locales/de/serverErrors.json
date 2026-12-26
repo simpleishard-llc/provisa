@@ -176,7 +176,8 @@
       "parameter_required": "Die Tabelle '{{table}}' erfordert den Parameter bzw. die Parameter {{parameters}}: Geben Sie jedem einen Wert (in SQL eine WHERE-Bedingung auf seiner Spalte, in GraphQL ein Argument).",
       "parameter_wrong_type": "Der Parameter {{parameter}} nimmt einen Wert vom Typ {{type}}; '{{value}}' ist keiner.",
       "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}",
-      "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist."
+      "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist.",
+      "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter für '{{source_type}}' implementiert discover_schema nicht",
@@ -208,7 +209,13 @@
       "vendor_unknown": "{{vendor}} listet hier keine Modelle auf; geben Sie den Modellnamen ein.",
       "answer_unreadable": "Die Antwort des Modells enthielt keine lesbare Liste.",
       "source_tables_outside_domains": "Die gewählten Quelltabellen liegen außerhalb der im Domänenfilter ausgewählten Domänen: {{names}}.",
-      "target_tables_outside_domains": "Die gewählten Zieltabellen liegen außerhalb der im Domänenfilter ausgewählten Domänen: {{names}}."
+      "target_tables_outside_domains": "Die gewählten Zieltabellen liegen außerhalb der im Domänenfilter ausgewählten Domänen: {{names}}.",
+      "defined_table_field_required": "{{field}} ist erforderlich.",
+      "defined_table_key_pattern_unreadable": "Diese Engine liest die Redis-Tabelle {{table}} nur aus den Schlüsseln {{expected}}, nicht aus {{pattern}}. Benennen Sie die Tabelle nach ihrem Schlüsselpräfix.",
+      "defined_table_value_type_unreadable": "Redis-Werte vom Typ {{value_type}} können auf dieser Engine nicht gelesen werden, hash und string schon.",
+      "defined_table_range_invalid": "Der Zeitraum {{range}} ist keine Zahl gefolgt von s, m, h oder d, zum Beispiel 1h.",
+      "defined_table_engine_reads_live": "Diese Engine liest {{source_type}} über ihren eigenen Konnektor, der keine definierten Tabellen kennt. Wählen Sie die Tabelle aus der Liste.",
+      "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert."
     },
     "llm": {
       "request_failed": "Die Anfrage an das Modell ist fehlgeschlagen: {{reason}}",
@@ -1181,7 +1188,8 @@
       "invalid": "Der Agent ist ungültig: {{reason}}",
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
-      "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}"
+      "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
+      "no_chat_page": "Der Agent {{name}} hat keine Chatseite"
     },
     "improvement_request": {
       "sign_in_required": "Melden Sie sich an, um eine Korrektur zu beantragen.",

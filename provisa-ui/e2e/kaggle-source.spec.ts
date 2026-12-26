@@ -76,6 +76,10 @@ async function addedSource(page: Page, pattern: RegExp, before: Set<string>): Pr
   await expect(page.locator(".data-table td").filter({ hasText: sourceId })).toBeVisible({
     timeout: 60000,
   });
+  // REQ-2234: its setup opens on Register tables, as for a source of any other type.
+  await expect(page.getByTestId("source-setup-stepper")).toHaveAttribute("data-active", "1", {
+    timeout: 60000,
+  });
   return sourceId;
 }
 
@@ -123,8 +127,8 @@ test.describe("Kaggle source through the real UI, live Kaggle API (REQ-1780/1781
     const before = await sourceIds(page);
     await page.getByTestId("kaggle-register-button").click();
     // Matches the rest of this form's server-side-registration types (handleOpenapiRegister/
-    // handleGrpcRegister): the form closes itself on success and the new row shows up in the
-    // sources list below — that IS the success signal, there is no separate in-form banner.
+    // handleGrpcRegister): the form closes itself on success, the new row shows up in the sources
+    // list and its setup opens — that IS the success signal, there is no separate in-form banner.
     // The id_prefix is honored verbatim (schema_mutation.py's stage_kaggle_dataset) — one Source
     // per dataset now, so there is no per-file "_<table_name>" suffix to disambiguate.
     const sourceId = await addedSource(page, /^kg_\d+_iris-flower-dataset$/, before);

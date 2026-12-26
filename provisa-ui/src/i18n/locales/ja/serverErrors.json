@@ -176,7 +176,8 @@
       "parameter_required": "テーブル '{{table}}' にはパラメーター {{parameters}} が必要です。それぞれに値を指定してください（SQL ではその列に対する WHERE 条件、GraphQL では引数）。",
       "parameter_wrong_type": "パラメーター {{parameter}} は型 {{type}} の値を取ります。'{{value}}' はその型の値ではありません。",
       "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}",
-      "view_being_rebuilt": "ビュー {{view}} を再構築しています。行の構築後に、このビューまたはこのビューが読み取るビューが再定義されました。再構築が完了すると読み取れます。"
+      "view_being_rebuilt": "ビュー {{view}} を再構築しています。行の構築後に、このビューまたはこのビューが読み取るビューが再定義されました。再構築が完了すると読み取れます。",
+      "statement_not_served": "このステートメントは使用できません。使用できるのは、クエリ、データの書き込み (INSERT, UPDATE, DELETE, MERGE, TRUNCATE)、およびセッション自身の一時テーブルだけです。"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」のアダプターは discover_schema を実装していません",
@@ -208,7 +209,13 @@
       "vendor_unknown": "{{vendor}} はここではモデルを一覧表示しません。モデル名を入力してください。",
       "answer_unreadable": "モデルの回答に読み取れるリストがありませんでした。",
       "source_tables_outside_domains": "選択したソーステーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。",
-      "target_tables_outside_domains": "選択したターゲットテーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。"
+      "target_tables_outside_domains": "選択したターゲットテーブルは、ドメインフィルターで選択したドメインの外にあります: {{names}}。",
+      "defined_table_field_required": "{{field}} は必須です。",
+      "defined_table_key_pattern_unreadable": "このエンジンは Redis テーブル {{table}} をキー {{expected}} からのみ読み取り、{{pattern}} からは読み取りません。テーブルにはキーのプレフィックスと同じ名前を付けてください。",
+      "defined_table_value_type_unreadable": "このエンジンでは {{value_type}} 型の Redis の値を読み取れません。hash と string は読み取れます。",
+      "defined_table_range_invalid": "時間範囲 {{range}} は、1h のように数字の後に s、m、h、d のいずれかを付けた形式ではありません。",
+      "defined_table_engine_reads_live": "このエンジンは {{source_type}} を独自のコネクターで読み取り、定義したテーブルには対応していません。一覧からテーブルを選択してください。",
+      "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。"
     },
     "llm": {
       "request_failed": "モデルへのリクエストが失敗しました: {{reason}}",
@@ -1181,7 +1188,8 @@
       "invalid": "エージェントが無効です: {{reason}}",
       "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
-      "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}"
+      "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
+      "no_chat_page": "エージェント {{name}} にはチャットページがありません"
     },
     "improvement_request": {
       "sign_in_required": "修正をリクエストするにはサインインしてください。",

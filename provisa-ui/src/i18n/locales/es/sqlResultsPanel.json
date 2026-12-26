@@ -24,6 +24,7 @@
     "pageIndicator": "Página {{page}} / {{total}}",
     "filterPlaceholder": "Filtrar filas…",
     "groupByCol": "Agrupar por {{label}}",
+    "sortByCol": "Ordenar por {{label}}",
     "ungroupLevel": "Desagrupar nivel {{level}}",
     "resizeColumn": "Redimensionar columna",
     "nullValue": "null",

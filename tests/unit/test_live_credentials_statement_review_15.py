@@ -19,13 +19,13 @@ here."""
 
 from __future__ import annotations
 
-import gc
 import time
 
 import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
+from tests.redaction_costs import assert_twice_the_text_about_doubles_the_cost
 
 VALUE = "zebra"
 HELD = "Zr8kQ2mWp9vT4xLb"
@@ -46,25 +46,6 @@ def _kept(sql: str) -> tuple[str, str]:
     return redaction.redact_statement(sql, "acme", "sql"), redaction.redact(sql, "acme")
 
 
-def _timed(texts: list[str]) -> list[float]:
-    """The CPU time this thread spends hiding each text: the work done, not the wall clock, which
-    counts the time other workers and processes on a loaded runner take from it (Unit run
-    50422645674 measured 0.80, 2.47 and 4.18 s for SET texts of 50, 100 and 200 kB whose hiding
-    takes 0.35, 0.71 and 1.43 s on a quiet machine). A first, short text compiles the patterns, so the first measured text pays no setup."""
-    took = []
-    _kept(texts[0][:1_000])
-    gc.collect()
-    gc.freeze()
-    try:
-        for text in texts:
-            start = time.thread_time()
-            _kept(text)
-            took.append(time.thread_time() - start)
-    finally:
-        gc.unfreeze()
-    return took
-
-
 # High: a time cost that grows with the square of the statement's length. Each block comment never
 # closed stops a reading, and the next reading (begun at the next ALTER) scans to the text's end for
 # the comment's close and reads the statement's parentheses from the text's start.
@@ -78,11 +59,12 @@ def _timed(texts: list[str]) -> list[float]:
     ],
     ids=["unclosed_block_comments", "unclosed_block_comments_with_rows"],
 )
-def test_unclosed_block_comments_cost_time_in_proportion(unit, count):
+def test_unclosed_block_comments_cost_time_in_proportion(monkeypatch, unit, count):
     """92 kB of the second form took 9 s for the kept statement and 9 s for the log line; 46 kB
     took 2.3 s each."""
-    took = _timed(["SELECT " + unit * count, "SELECT " + unit * (2 * count)])
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
+    assert_twice_the_text_about_doubles_the_cost(
+        monkeypatch, lambda n: _kept("SELECT " + unit * n), count
+    )
 
 
 # Each doubling of a hostile statement at most about doubles the time (REQ-2087, amended
@@ -102,11 +84,35 @@ def test_unclosed_block_comments_cost_time_in_proportion(unit, count):
     ],
     ids=["block", "rows", "misaligned_block", "dollar", "set", "lists"],
 )
-def test_each_doubling_at_most_about_doubles_the_time(unit):
-    texts = ["SELECT " + unit * (size // len(unit)) for size in (50_000, 100_000, 200_000)]
-    took = _timed(texts)
-    for smaller, larger in zip(took, took[1:]):
-        assert not (larger > 3 * smaller and larger > 0.3), took
+def test_each_doubling_at_most_about_doubles_the_time(monkeypatch, unit):
+    def hide(size: int) -> None:
+        _kept("SELECT " + unit * (size // len(unit)))
+
+    for size in (50_000, 100_000):
+        assert_twice_the_text_about_doubles_the_cost(monkeypatch, hide, size)
+
+
+def test_a_core_shared_during_one_reading_is_no_cost_of_the_text(monkeypatch):
+    """Unit run 51768231321: a slowed core made one reading of the longer text cost five times its
+    work, in this thread's own CPU time. CPU burned in the first reading of it stands in."""
+    unit = "SET password = 'a' /* "
+    longer = len("SELECT " + unit * (100_000 // len(unit)))
+    redact = redaction.redact
+    slowed = []
+
+    def contended(sql: str, org: str) -> str:
+        if len(sql) == longer and not slowed:
+            slowed.append(sql)
+            until = time.thread_time() + 4
+            while time.thread_time() < until:
+                pass
+        return redact(sql, org)
+
+    monkeypatch.setattr(redaction, "redact", contended)
+    assert_twice_the_text_about_doubles_the_cost(
+        monkeypatch, lambda size: _kept("SELECT " + unit * (size // len(unit))), 50_000
+    )
+    assert slowed
 
 
 # Medium: the other side of a comparison with a credential column ends at a comparison written

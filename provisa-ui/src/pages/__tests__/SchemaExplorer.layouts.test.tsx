@@ -72,7 +72,8 @@ vi.mock("../../context/DomainFilterContext", () => ({
   useDomainFilter: () => ({ domains: ["sales"], checkedDomains, selectDomains }),
 }));
 const kept = vi.hoisted(() => ({ create: vi.fn(), fetch: vi.fn() }));
-vi.mock("../../api/favorites", () => ({
+vi.mock("../../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../api/favorites")>()),
   createFavorite: kept.create,
   fetchFavorite: kept.fetch,
 }));

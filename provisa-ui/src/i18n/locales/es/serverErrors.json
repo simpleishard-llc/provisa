@@ -176,7 +176,8 @@
       "parameter_required": "La tabla '{{table}}' requiere el parámetro o los parámetros {{parameters}}: dé un valor a cada uno (una condición WHERE sobre su columna en SQL, un argumento en GraphQL).",
       "parameter_wrong_type": "El parámetro {{parameter}} toma un valor de tipo {{type}}; '{{value}}' no lo es.",
       "statement_failed": "La sentencia falló dentro del servidor ({{kind}}): {{error}}",
-      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado."
+      "view_being_rebuilt": "La vista {{view}} se está volviendo a crear: ella, o una vista que lee, se redefinió después de crearse sus filas. Se podrá leer cuando esa compilación haya terminado.",
+      "statement_not_served": "Esta instrucción no se admite: solo se admiten una consulta, una escritura de datos (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) y las tablas temporales propias de la sesión."
     },
     "discovery": {
       "adapter_missing_discover_schema": "El adaptador para '{{source_type}}' no implementa discover_schema",
@@ -208,7 +209,13 @@
       "vendor_unknown": "{{vendor}} no lista modelos aquí; escriba el nombre del modelo.",
       "answer_unreadable": "La respuesta del modelo no contenía ninguna lista legible.",
       "source_tables_outside_domains": "Las tablas de origen elegidas están fuera de los dominios seleccionados en el filtro de dominios: {{names}}.",
-      "target_tables_outside_domains": "Las tablas de destino elegidas están fuera de los dominios seleccionados en el filtro de dominios: {{names}}."
+      "target_tables_outside_domains": "Las tablas de destino elegidas están fuera de los dominios seleccionados en el filtro de dominios: {{names}}.",
+      "defined_table_field_required": "Se requiere {{field}}.",
+      "defined_table_key_pattern_unreadable": "Este motor lee la tabla de Redis {{table}} solo de las claves {{expected}}, no de {{pattern}}. Dé a la tabla el nombre de su prefijo de clave.",
+      "defined_table_value_type_unreadable": "Este motor no puede leer valores de Redis de tipo {{value_type}}; sí puede leer hash y string.",
+      "defined_table_range_invalid": "El intervalo de tiempo {{range}} no es un número seguido de s, m, h o d, como 1h.",
+      "defined_table_engine_reads_live": "Este motor lee {{source_type}} con su propio conector, que no admite tablas definidas. Elija la tabla de la lista.",
+      "defined_table_registered": "La tabla {{table}} de este origen ya está registrada."
     },
     "llm": {
       "request_failed": "La solicitud al modelo falló: {{reason}}",
@@ -1181,7 +1188,8 @@
       "invalid": "El agente no es válido: {{reason}}",
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
-      "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}"
+      "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
+      "no_chat_page": "El agente {{name}} no tiene página de chat"
     },
     "improvement_request": {
       "sign_in_required": "Inicie sesión para pedir una corrección.",

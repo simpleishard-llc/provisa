@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import gc
+import weakref
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -483,6 +485,24 @@ def test_mask_cache_is_invalidated_by_each_key_part():
     assert len(built) == 3
     cache.get_or_build(("viewer", "idp1", "held1", ("b", 2)), build, now=NOW)
     assert len(built) == 4
+
+
+def test_a_rebuilt_model_lets_go_the_last_ones_masks_and_indexes():
+    """REQ-2149: an index is an object per table, column and relationship of a role's schema; kept
+    per model version, every rebuild of an org's model added one per role."""
+    cache = MaskCache()
+    held = []
+    for version in (("b", 1), ("b", 2), ("b", 3)):
+        for role in ("viewer", "analyst"):
+            index = cache.index((version, role), _index)
+            assert cache.index((version, role), _index) is index
+            mask = cache.get_or_build((role, "i", "h", version), lambda: _mask({}), now=NOW)
+            held.append((weakref.ref(index), weakref.ref(mask)))
+            del index, mask
+    gc.collect()
+    assert [(i() is not None, m() is not None) for i, m in held] == [(False, False)] * 4 + [
+        (True, True)
+    ] * 2
 
 
 def test_a_cached_mask_past_its_expiry_is_recomputed():

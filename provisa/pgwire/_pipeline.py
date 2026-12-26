@@ -1098,9 +1098,11 @@ def file_keeps(
     if declared is None:
         # A remote file (REQ-1997), one not read yet since the server started, or one gone.
         return f"what the file of {source_id!r} declares is not read on this node"
+    # Only what the statement reads: the source's every column was typed for each new statement.
+    named = {table.name.lower() for table in physical.find_all(sqlglot.exp.Table)}
     registered = {
         table: columns
-        for schemas in source_column_types(state, source_id).values()
+        for schemas in source_column_types(state, source_id, named).values()
         for tables in schemas.values()
         for table, columns in tables.items()
     }
@@ -2271,9 +2273,15 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
         return False
 
     _refuse_composed_mutators(tree, commands)
+    from provisa.api.data.action_governance import capped_by_its_statement
+
+    # REQ-005: the role's row cap bounds the statement's answer, after it orders and limits the
+    # command's rows, where the statement is one that cap bounds as it does a table read. A
+    # catalog statement is answered uncapped (REQ-2190), so the command's rows stay capped there.
+    capped = current_catalog_request.get() is not None or not capped_by_its_statement(tree)
 
     async def _run(name: str, args: dict) -> list[dict]:
-        return await invoke_tracked_function(name, args, state, role_id)
+        return await invoke_tracked_function(name, args, state, role_id, capped=capped)
 
     # normalized_sql is postgres downstream (then transpiled per route), so build the inline
     # relations in the postgres dialect for a faithful round-trip.
@@ -3476,7 +3484,7 @@ async def _govern_anew(
         view_command,
         view_command_inputs,
     )
-    from provisa.compiler.stage2 import govern, governed_tree
+    from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
     from provisa.pgwire.governed_plan import role_governance
     from provisa.security.selected_domains import refuse_outside
 
@@ -3507,6 +3515,8 @@ async def _govern_anew(
     from provisa.compiler.prepared import prepare_front_end
 
     from provisa.compiler.definitions import DefinitionNotAvailable
+    from provisa.compiler.served_statements import StatementNotServed
+    from provisa.compiler.write_admission import WritePartNotCarried
     from provisa.core.json_refusal import JsonColumnDrift
 
     try:
@@ -3515,6 +3525,10 @@ async def _govern_anew(
         )
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
+        raise
+    except (StatementNotServed, WritePartNotCarried):
+        # Nor is a statement that is neither a query nor a data write, or a write holding a part
+        # that is not carried to its source.
         raise
     except JsonColumnDrift:
         # Nor is a metric over a column whose type at its source has changed (REQ-2320).
@@ -3767,6 +3781,7 @@ async def _govern_anew(
     _writes = is_write(_parsed_input)
     _admission_vars = session_vars() if _writes else None
     with write_refusals_recorded(sql, role_id, _parsed_input, gov_ctx, state):  # REQ-1386
+        refuse_row_bounds(_parsed_input, gov_ctx)
         if _expanded:
             # The marked statement is governed in place: nothing reads it after.
             governed_statement = await _off_loop(
@@ -3793,7 +3808,7 @@ async def _govern_anew(
     # governed statement as a row rule is (mv/view_read.py).
     from provisa.mv.view_read import read_stored_view_tree
 
-    if await read_stored_view_tree(governed_statement, state, gov_ctx):
+    if await read_stored_view_tree(governed_statement, state, gov_ctx, _travel):
         _read_on_tree = True
     if _read_on_tree:
         governed_semantic = governed_statement.sql(dialect="postgres")
@@ -9395,7 +9410,7 @@ async def _govern_compiled(
         as_postgres,
         built_as_read,
     )
-    from provisa.compiler.stage2 import govern, governed_tree
+    from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
 
     state, role_id = view.state, view.role_id
     exec_params = statement.exec_params
@@ -9414,8 +9429,10 @@ async def _govern_compiled(
     # Cypher, GraphQL, REST) meet the same refusal the raw-SQL path's do, at the same point —
     # parsed, not yet governed (provisa/compiler/definitions.py).
     from provisa.compiler.definitions import refuse_definition
+    from provisa.compiler.served_statements import refuse_unserved
 
     refuse_definition(_compiled_tree)
+    refuse_unserved(_compiled_tree)
 
     # REQ-1319: the compiled path serves Flight and the gRPC proxy — a metric ask arriving
     # as semantic SQL (metrics.<name>) must expand through the SAME single expansion the
@@ -9573,6 +9590,7 @@ async def _govern_compiled(
 
     _admission_vars = session_vars if is_write(_compiled_tree) else None
     with write_refusals_recorded(sql, role_id, _compiled_tree, gov_ctx, state):  # REQ-1386
+        refuse_row_bounds(_compiled_tree, gov_ctx)
         if _views_expanded:
             # The marked statement is governed in place: nothing reads it after.
             governed_statement = await _off_loop(
@@ -9591,7 +9609,7 @@ async def _govern_compiled(
     # stage.
     from provisa.mv.view_read import read_stored_view_tree
 
-    await read_stored_view_tree(governed_statement, state, gov_ctx)
+    await read_stored_view_tree(governed_statement, state, gov_ctx, _travel)
     governed_sql = governed_statement.sql(dialect="postgres")
     return _GovernedCompiled(
         sql,

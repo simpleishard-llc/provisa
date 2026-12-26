@@ -13,6 +13,7 @@
 // generated relationships the server registers for the three entities.
 
 import type { EntityTables } from "../api/entities";
+import { domainToSqlName } from "../naming";
 import type { Domain, ListedColumn, ListedTable, Relationship } from "../types/admin";
 
 export const CUSTOMER = "customer";
@@ -58,7 +59,8 @@ export const entityTable = (
     alias: null,
     sourceId: `${domainId}-db`,
     schemaName: "public",
-    sqlName: `${domainId}.${tableName}`,
+    sqlSchema: domainToSqlName(domainId),
+    sqlName: tableName,
     description: null,
     columns,
     viewSql: null,

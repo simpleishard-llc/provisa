@@ -34,6 +34,7 @@ from provisa.compiler.cte_utils import (
     one_with,
     physical_tables,
     reads_of,
+    relations_given,
     shown_to,
 )
 from provisa.compiler.governed_relation import (
@@ -152,6 +153,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     write_returns_rows: dict[int, bool] = field(default_factory=dict)
     # The statement forms a write to each table does not carry, from the same record.
     write_refused_forms: dict[int, frozenset[str]] = field(default_factory=dict)
+    # Which of ORDER BY ("order") and LIMIT ("limit") an UPDATE or DELETE of each table may hold:
+    # its source type's (write_row_bounds). A table with no entry takes neither.
+    write_row_bounds: dict[int, frozenset[str]] = field(default_factory=dict)
     # table_id -> the SQLGlot dialect of its source, which runs a write of it: what a name in the
     # write reads is that dialect's to say (_WriteReads). A table with no entry is judged by the
     # strictest of them.
@@ -1537,10 +1541,14 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         _and_rule(gov, tm.table_id, predicate)
 
     if source_types is not None:
-        from provisa.core.source_type_descriptor import dialects
+        from provisa.core.source_type_descriptor import declared, dialects
 
         for tbl in tables:
-            dialect = dialects().get(source_types.get(tbl.get("source_id") or "") or "")
+            source_type = source_types.get(tbl.get("source_id") or "") or ""
+            bounds = declared("write_row_bounds").get(source_type)
+            if bounds is not None:
+                gov.write_row_bounds[tbl["id"]] = bounds
+            dialect = dialects().get(source_type)
             if dialect is not None:
                 gov.dialects[tbl["id"]] = dialect
 
@@ -4679,13 +4687,30 @@ def _plain_write(write: exp.Expr, role_where: exp.Where | None) -> bool:  # pyri
     FROM or USING, no WITH and no subquery. Then every column it names is the target's, decided
     here, and the write is governed as written; otherwise its expressions are read in a leading
     CTE over the governed relation (:func:`_keyed_write`)."""
-    if write.args.get("from_") or write.args.get("using") or write.args.get("joins"):
+    if write.args.get("from_") or write.args.get("using"):
         return False
     if write.args.get("with_") is not None:
         return False
     parts = [*(write.expressions if isinstance(write, exp.Update) else []), role_where]
-    parts.append(write.args.get("returning"))
+    parts += [write.args.get(part) for part in ("order", "limit", "returning")]
     return not any(p is not None and p.find(exp.Query) is not None for p in parts)
+
+
+def refuse_row_bounds(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]
+    """Refuse by name the ORDER BY or LIMIT of an UPDATE or DELETE ``tree`` holds, unless its
+    table's source takes it (``write_row_bounds``) and the write is sent there whole, as one
+    statement: at the root, reading only its target (:func:`_plain_write`). Written by key, in
+    steps, a LIMIT would bound each step."""
+    from provisa.compiler.write_admission import refuse_row_bounds as refuse, the_write
+
+    write = the_write(tree)  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
+    if not isinstance(write, (exp.Update, exp.Delete)):
+        return
+    tid = _table_id_for_node(write.this, gov_ctx)
+    taken: frozenset[str] = frozenset()
+    if tid is not None and write is tree and _plain_write(write, write.args.get("where")):
+        taken = gov_ctx.write_row_bounds.get(tid, frozenset())
+    refuse(write, taken)
 
 
 def _govern_plain_write(reads: _WriteReads, role_where: exp.Where | None) -> None:
@@ -4696,7 +4721,8 @@ def _govern_plain_write(reads: _WriteReads, role_where: exp.Where | None) -> Non
     row rule unless the grant states its own, and its U or D rule)."""
     write = reads.write
     parts = [_value_set(e) for e in write.expressions] if isinstance(write, exp.Update) else []
-    for part in [*parts, role_where]:
+    # An ORDER BY chooses the rows a LIMIT leaves: it is read as the WHERE is.
+    for part in [*parts, role_where, write.args.get("order"), write.args.get("limit")]:
         if part is None:
             continue
         _refuse_unnamed_reads(write, part)
@@ -4803,8 +4829,6 @@ def _keyed_write(
     items.extend(write.args.get("using") or [])
     for item in items:
         body = body.join(item.copy(), join_type="CROSS")
-    for join in write.args.get("joins") or []:
-        body.append("joins", join.copy())
     if role_where is not None:
         body = body.where(role_where.this.copy())
     if brought:
@@ -4813,7 +4837,6 @@ def _keyed_write(
     ref = exp.Table(this=exp.to_identifier(name, quoted=True))
     if isinstance(write, exp.Update):
         write.set("from_", exp.From(this=ref))
-        write.set("joins", None)
     else:
         write.set("using", [ref])
     cte = exp.CTE(this=body, alias=_table_alias(name))
@@ -5085,15 +5108,6 @@ def _refuse_unnamed_reads(write: exp.Expr, part: exp.Expr) -> None:  # pyright: 
             )
 
 
-def _items_given(item: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """The relations the FROM item ``item`` shows: itself, or those of the join in its parentheses,
-    which an alias hides; and those of the joins written on it, whatever it may read of them
-    (``cte_utils.shown_to``)."""
-    group = isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query)
-    items = _items_given(item.this) if group and not item.args.get("alias") else [item]
-    return items + [i for j in item.args.get("joins") or [] for i in _items_given(j.this)]
-
-
 def _shown(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
     """The relations ``select`` shows ``node``, which stands in it: those in its reach
     (:func:`_in_reach`) but for one a SEMI or ANTI join past which ``node`` stands joined."""
@@ -5109,12 +5123,12 @@ def _in_reach(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright:
         assert child.parent is not None
         child = child.parent
     from_ = select.args.get("from_")
-    first = _items_given(from_.this) if from_ is not None else []
+    first = relations_given(from_.this) if from_ is not None else []
     joins = select.args.get("joins") or []
     if child.arg_key in ("with_", "from_"):
         return []
     if child.arg_key != "joins":
-        return first + [i for j in joins for i in _items_given(j.this)]
+        return first + [i for j in joins for i in relations_given(j.this)]
     at = next(i for i, j in enumerate(joins) if j is child)
     within = node
     while within.parent is not child:
@@ -5127,11 +5141,11 @@ def _in_reach(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright:
         )
         if not lateral or item.args.get("joins"):
             return []
-        return first + [i for j in joins[:at] for i in _items_given(j.this)]
+        return first + [i for j in joins[:at] for i in relations_given(j.this)]
     side = first
     for join in joins[: at + 1]:
         comma = not any(join.args.get(k) for k in ("on", "using", "kind", "side", "method"))
-        side = _items_given(join.this) if comma else side + _items_given(join.this)
+        side = relations_given(join.this) if comma else side + relations_given(join.this)
     return side
 
 
@@ -5167,8 +5181,7 @@ class _WriteReads:  # REQ-039
             from_ = self.write.args.get("from_")
             held = [from_.this] if from_ is not None else []
             held += self.write.args.get("using") or []
-            held += [j.this for j in self.write.args.get("joins") or []]
-        return [i for item in held for i in _items_given(item) if shown_to(i, self.write)]
+        return [i for item in held for i in relations_given(item) if shown_to(i, self.write)]
 
     @cached_property
     def outer(self) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]

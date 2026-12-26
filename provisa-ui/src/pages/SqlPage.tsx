@@ -54,7 +54,12 @@ import { ExploreMain, ExploreShell, ExploreStack } from "../components/explore/E
 import { JoinCanvas } from "./sql/JoinCanvas";
 import { SqlEditorPanel } from "./sql/SqlEditorPanel";
 import { ResultsPanel } from "./sql/ResultsPanel";
-import { joinStatements, toStatementResult, type StatementResult } from "./sql/statementResults";
+import {
+  joinStatements,
+  sampleTaken,
+  toStatementResult,
+  type StatementResult,
+} from "./sql/statementResults";
 import { ViewModal } from "./sql/ViewModal";
 import type { Registration } from "./tables/draftTable";
 import { domainToSqlName } from "../naming";
@@ -212,6 +217,8 @@ export function SqlPage() {
   const resultRedirect = activeTab.resultRedirect ?? null;
   const resultColumnTypes = activeTab.resultColumnTypes ?? NO_COLUMN_TYPES;
   const resultPartial = activeTab.resultPartial ?? false;
+  // REQ-2430: absent, as resultPartial is, on a tab that has not run.
+  const resultSample = activeTab.resultSample ?? null;
   const statements = activeTab.statements ?? NO_STATEMENTS;
   const statementIndex = activeTab.statementIndex ?? 0;
   const updateTab = useCallback((id: string, patch: Partial<SqlTab>) => {
@@ -280,6 +287,7 @@ export function SqlPage() {
             resultRows: r.rows,
             resultError: r.error,
             resultPartial: r.partial ?? false,
+            resultSample: r.sample ?? null,
             statements: r.statements,
             statementIndex: r.statementIndex,
           };
@@ -810,6 +818,7 @@ export function SqlPage() {
         resultError: r.error,
         resultRedirect: r.redirect,
         resultPartial: r.partial,
+        resultSample: r.sample,
       });
       if (tabId === activeTabIdRef.current) resetGrid();
       resultQueries.current.set(tabId, query);
@@ -820,6 +829,7 @@ export function SqlPage() {
           rows: r.rows,
           error: r.error,
           partial: r.partial,
+          sample: r.sample,
           statements: list,
           statementIndex: index,
         }),
@@ -848,12 +858,14 @@ export function SqlPage() {
     updateTab(tabId, { resultError: "", resultRedirect: null });
     const t0 = performance.now();
     let run: Awaited<ReturnType<typeof runSqlEach>>;
+    // REQ-2430: the sample each statement is sent with, by its place in the batch.
+    let samples: ReturnType<typeof sampleTaken>[] = [];
     try {
       // Each statement is sampled on its own, so the batch is split as the server splits it; the
       // server answers one result per statement (runSqlEach answers a failure as its error).
-      const sent = (await splitSql(aliased, controller.signal)).map((s) =>
-        wrapSampledSql(s, sampleMode, sampleSize),
-      );
+      const split = await splitSql(aliased, controller.signal);
+      samples = split.map((s) => sampleTaken(s, sampleMode, sampleSize));
+      const sent = split.map((s) => wrapSampledSql(s, sampleMode, sampleSize));
       run = await runSqlEach(
         joinStatements(sent),
         role,
@@ -876,7 +888,8 @@ export function SqlPage() {
     const durationMs = Math.round(performance.now() - t0);
     updateTab(tabId, { execMs: durationMs });
     setQueryStats(run.provisa_stats ?? null);
-    const results = run.answers.map(toStatementResult);
+    // The server answers one result per statement sent, in order.
+    const results = run.answers.map((a, i) => toStatementResult(a, samples[i]));
     if (results.length > 0) showStatement(tabId, results, 0, aliased);
     else {
       // Refused as a whole, or a batch of no statements (comments alone).
@@ -888,6 +901,7 @@ export function SqlPage() {
         resultColumnTypes: NO_COLUMN_TYPES,
         resultRows: [],
         resultPartial: false,
+        resultSample: null,
       });
       if (tabId === activeTabIdRef.current) resetGrid();
       resultQueries.current.set(tabId, aliased);
@@ -1075,12 +1089,12 @@ export function SqlPage() {
           }}
         >
           <JoinCanvas
+            key={activeTabId}
             tables={tables}
             metrics={metrics}
-            onGenerateSql={(generatedSql) => {
-              setSqlText(generatedSql);
-              setTopTab("sql");
-            }}
+            sql={sqlText}
+            onSqlChange={setSqlText}
+            active={topTab === "canvas"}
           />
         </div>
 
@@ -1169,6 +1183,7 @@ export function SqlPage() {
                 resultRows={resultRows}
                 resultColumns={resultColumns}
                 rowsPartial={resultPartial}
+                rowsSample={resultSample}
                 answered={execMs !== null}
                 statements={statements}
                 statementIndex={statementIndex}
