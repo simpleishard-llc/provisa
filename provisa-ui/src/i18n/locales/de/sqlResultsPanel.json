@@ -23,6 +23,7 @@
     "pageIndicator": "Seite {{page}} / {{total}}",
     "filterPlaceholder": "Zeilen filtern…",
     "groupByCol": "Nach {{label}} gruppieren",
+    "sortByCol": "Nach {{label}} sortieren",
     "ungroupLevel": "Gruppierungsebene {{level}} aufheben",
     "resizeColumn": "Spaltenbreite ändern",
     "nullValue": "null",
