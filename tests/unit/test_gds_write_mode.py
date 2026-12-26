@@ -399,6 +399,16 @@ _NODE_ALGORITHMS = [
 ]
 
 
+async def _streamed(g: Graph, call: str, column: str) -> dict[str, object]:
+    """Each node's ``column`` of the stream ``call``, by the node's name."""
+    names = {
+        r["id"]: r["name"]
+        for label in ("Pet", "Vet")
+        for r in await g.run(f"MATCH (n:{label}) RETURN id(n) AS id, n.name AS name")
+    }
+    return {names[r["nodeId"]]: r[column] for r in await g.run(call)}
+
+
 def _declared_columns(callable_name: str) -> list[str]:
     (command,) = [c for c in declared() if c["binding"]["callable"] == callable_name]
     return [c["name"] for c in command["output_columns"]]
@@ -407,13 +417,7 @@ def _declared_columns(callable_name: str) -> list[str]:
 @pytest.mark.parametrize(("name", "column", "undirected"), _NODE_ALGORITHMS)
 async def test_each_algorithm_writes_what_its_stream_answers(g, name, column, undirected):
     await g.run(_UNDIRECTED if undirected else _PROJECT)
-    streamed = {
-        r["name"]: r["value"]
-        for r in await g.run(
-            f"CALL gds.{name}.stream('g') YIELD nodeId, {column} "
-            f"RETURN gds.util.asNode(nodeId).name AS name, {column} AS value"
-        )
-    }
+    streamed = await _streamed(g, f"CALL gds.{name}.stream('g')", column)
     (row,) = await g.run(f"CALL gds.{name}.write('g', {{writeProperty: 'w'}})")
     assert row["nodePropertiesWritten"] == 5
     assert row["configuration"]["writeProperty"] == "w"
@@ -437,14 +441,11 @@ async def test_each_algorithm_refuses_a_property_of_the_model(g, name, _column, 
 
 async def test_louvain_writes_each_levels_community_when_asked(g):
     await g.run(_PROJECT)
-    streamed = {
-        r["name"]: r["ids"]
-        for r in await g.run(
-            "CALL gds.louvain.stream('g', {includeIntermediateCommunities: true}) "
-            "YIELD nodeId, intermediateCommunityIds "
-            "RETURN gds.util.asNode(nodeId).name AS name, intermediateCommunityIds AS ids"
-        )
-    }
+    streamed = await _streamed(
+        g,
+        "CALL gds.louvain.stream('g', {includeIntermediateCommunities: true})",
+        "intermediateCommunityIds",
+    )
     (row,) = await g.run(
         "CALL gds.louvain.write('g', {writeProperty: 'c', includeIntermediateCommunities: true})"
     )
