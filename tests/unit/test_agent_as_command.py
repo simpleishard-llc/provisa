@@ -85,7 +85,7 @@ class _Desk:
 
 
 @pytest.fixture
-async def desk(org):
+async def desk(org, monkeypatch):
     for name, value in vars(_state()).items():
         if name not in vars(org.state):
             setattr(org.state, name, value)
@@ -95,7 +95,8 @@ async def desk(org):
     }
     org.state.contexts = {r: SimpleNamespace(tables={}, joins={}) for r in org.state.roles}
     org.state.model_stamp = 1  # the model version a call's record names (REQ-2410)
-    org.state.record_db = org.db  # where a call is recorded: the org's own database
+    # What a call records is not asked here (tests/unit/test_audit_pipeline.py asks it).
+    monkeypatch.setattr("provisa.audit.pipeline.enqueue_audit", lambda *a, **k: None)
     served = _Desk(org)
     await served.store(contract=CONTRACT, purpose="Says how sales are.")
     token = set_current_org("acme")
