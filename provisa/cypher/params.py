@@ -44,10 +44,13 @@ def bind_params(  # REQ-571
     param_names: list[str],
     provided: dict[str, Any],
 ) -> list[Any]:
-    """Resolve param_names against provided dict → ordered value list.
+    """Resolve param_names against provided dict → ordered value list, each as the engine is
+    handed it (gql.temporal.bindable).
 
     Raises CypherParamError for any name not present in provided.
     """
+    from provisa.gql.temporal import bindable
+
     values: list[Any] = []
     missing = [n for n in param_names if n not in provided]
     if missing:
@@ -55,7 +58,7 @@ def bind_params(  # REQ-571
             f"Unbound Cypher parameters: {missing!r}. Provide values in the 'params' request field."
         )
     for name in param_names:
-        values.append(provided[name])
+        values.append(bindable(provided[name]))
     return values
 
 

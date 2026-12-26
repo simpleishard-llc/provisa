@@ -1056,6 +1056,17 @@ def _under_group(number: exp.Expr, select: exp.Select, grouped: list[exp.Expr]) 
     return False
 
 
+def _reads_key(node: exp.Expr) -> bool:
+    """Whether ``node`` reads one key of a map, or of its JSON, as the translator writes it."""
+    if not isinstance(node, exp.Anonymous) or len(node.expressions) != 2:
+        return False
+    at = node.expressions[1]
+    called = node.name.upper()
+    return called in ("JSON_EXTRACT", "JSON_EXTRACT_SCALAR", "ELEMENT_AT") and (
+        isinstance(at, exp.Literal) and at.is_string
+    )
+
+
 def _held_values(node: exp.Expr, given: Sequence[Any]) -> list[Any] | None:
     """Every value ``node`` may be, and maybe others, where it is a value the statement holds: of a
     gds procedure's rows, or of an UNWIND of a parameter or a list; else None."""
@@ -1077,8 +1088,13 @@ def _held_values(node: exp.Expr, given: Sequence[Any]) -> list[Any] | None:
     # A value of the relation itself, or a field of one. What an expression makes of them
     # (``x + 1``, ``list[i]``) is none of the values held.
     value_of = node
-    while isinstance(value_of, (exp.Paren, exp.Cast, exp.JSONExtract, exp.JSONExtractScalar)):
-        value_of = value_of.this
+    while True:
+        if isinstance(value_of, (exp.Paren, exp.Cast, exp.JSONExtract, exp.JSONExtractScalar)):
+            value_of = value_of.this
+        elif _reads_key(value_of):
+            value_of = value_of.expressions[0]
+        else:
+            break
     if not isinstance(value_of, exp.Column):
         return None
     for column in node.find_all(exp.Column):

@@ -43,6 +43,7 @@ Requirements: REQ-665, REQ-666, REQ-667, REQ-668, REQ-670, REQ-2176
 from __future__ import annotations
 
 import re
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -51,6 +52,7 @@ import sqlglot.expressions as exp
 from provisa.compiler.sql_literals import literal_expr
 from provisa.compiler.sql_types import key_list
 from provisa.cypher.counters import carried_labels, set_values, unknown, written_rows
+from provisa.gql.expr_ast import CypherExpr
 from provisa.gql.label_map import (
     CypherLabelMap,
     JunctionMapping,
@@ -1113,6 +1115,12 @@ class _MatchedRowWhere:
 
     def property_is_table_column(self, obj: exp.Expression, name: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         return name in self._mapping.properties
+
+    def over_items(self, var: str, written: CypherExpr) -> AbstractContextManager[None]:
+        return nullcontext()
+
+    def reads_map(self, expr: CypherExpr) -> bool:
+        return False  # a write's own expressions read the node it writes
 
     def property_type(self, obj: exp.Expression, name: str) -> str | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         return None

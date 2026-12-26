@@ -22,14 +22,17 @@ from __future__ import annotations
 
 import json
 
+import contextlib
 import copy
 import dataclasses
+import re
 from collections import ChainMap
 from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot.expressions as exp
 
-from provisa.gql import virtual
+from provisa.gql import temporal, virtual
+from provisa.gql.given_maps import MapKey, holds_map, holds_nothing, key_types
 from provisa.gql.label_map import (
     LABELS_COLUMN,
     SESSION_REL_ID,
@@ -69,7 +72,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586
 from provisa.gql.translator_helpers import via_column as _via_column  # REQ-1586
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from provisa.gql.expr_ast import ListComprehension
     from provisa.gql.ir import CypherAST, PathPattern
@@ -124,6 +127,15 @@ _STRING_FUNCTIONS = frozenset(
     }
 )
 
+#: The registered types a map literal's value of that column is read back as.
+_MAP_VALUE_TYPE = re.compile(
+    r"(?:tinyint|smallint|int|integer|bigint|real|double(?: precision)?|boolean|text|varchar)",
+    re.IGNORECASE,
+)
+
+#: What a map the client gives is marked with: how each of its keys is read.
+GIVEN_KEYS = "provisa_given_keys"
+
 _TEXT_TYPES = ("text", "varchar", "char", "character", "string", "citext", "nvarchar", "nchar")
 
 
@@ -166,6 +178,17 @@ _GRAPH_FUNCTIONS = frozenset(
 
 #: Each function of a path held as its JSON, and the list of it the function reads.
 _PATH_LISTS = {"nodes": "$.nodes", "relationships": "$.edges", "length": "$.edges"}
+
+
+def _keyed(expr: CypherExpr) -> CypherExpr:
+    """``expr`` without its brackets, ``m['k']`` as the ``m.k`` it is."""
+    from provisa.gql.expr_ast import Index, Literal, Paren
+
+    while isinstance(expr, Paren):
+        expr = expr.inner
+    if isinstance(expr, Index) and isinstance(expr.index, Literal) and expr.index.kind == "string":
+        return Property(obj=expr.obj, name=str(expr.index.value))
+    return expr
 
 
 def _anon(name: str, *args: exp.Expression) -> exp.Anonymous:
@@ -362,6 +385,10 @@ class TranslatorExprContext:
 
     def __init__(self, translator: _Translator) -> None:
         self._t = translator
+        #: Each variable a comprehension, a quantifier or a reduce binds to an item of a list ->
+        #: whether the map it is is held as its JSON, and how its keys are read; None for no map.
+        self._over_nulls: set[str] = set()  # those each item of which is null
+        self._over: dict[str, tuple[bool, dict[str, MapKey]] | None] = {}
 
     # -- symbol leaves ----------------------------------------------------- #
 
@@ -394,7 +421,7 @@ class TranslatorExprContext:
         # An UNWIND-of-collect variable names the UNNEST column itself (``UNNEST(a) AS _uw0(node)``),
         # so it stays a bare identifier — resolving it to the join alias would strip the name
         # resolve_property needs to spell the map access (element_at(node, 'prop')).
-        if name in self._t._map_unwind_vars:
+        if name in self._t._map_unwind_vars or name in self._over:
             return exp.column(name)
         alias, meta = self._t._var_table.get(name, (name, None))
         # A WITH-projected scalar (in _cte_sources, no node mapping) lives as a column named ``name``
@@ -459,6 +486,12 @@ class TranslatorExprContext:
             if self._as_node_type(name) is not None:
                 return self._json_node_property(obj, name, labels)
             return self._json_node_value(obj, name)
+        keys = self._map_keys_of(obj)
+        if keys is not None:
+            if name in keys:
+                return self._map_key(obj, name, keys[name])
+            if not (isinstance(obj, exp.Column) and self._holds_json_map(obj.name)):
+                return self.map_key_json(obj, name)
         if isinstance(obj, exp.Column) and self._holds_json_map(obj.name):
             # A map a command answered (REQ-2448): its key, as JSON, which the answer decodes.
             from provisa.gql.expr_visitor import _element_or_map_key
@@ -556,21 +589,6 @@ class TranslatorExprContext:
                         ),
                     )
                 return value if held is None else exp.Cast(this=value, to=held)
-            if var in t._map_unwind_vars:
-                cast = exp.Cast(
-                    this=_anon("element_at", exp.column(var), exp.Literal.string(name)),
-                    to=exp.DataType.build("json"),
-                )
-                from provisa.gql.temporal import TEMPORAL_TYPES
-
-                typed = t._map_unwind_types.get(var, {}).get(name)
-                text = _anon("JSON_EXTRACT_SCALAR", cast, exp.Literal.string("$"))
-                if typed is None:
-                    return text
-                # A key every map gives a value of one type: that value, not its text. JSON has no
-                # date or time: one is read from its text.
-                temporal = typed in TEMPORAL_TYPES
-                return exp.Cast(this=text if temporal else cast, to=exp.DataType.build(typed))
             # REQ-1586: an attribute of a junction-backed relationship is a column of the junction
             # row, so r.attr anchors on the junction alias — in RETURN, in expressions, and in a
             # WHERE, where it becomes a predicate on the join rather than on assembled rows.
@@ -676,10 +694,149 @@ class TranslatorExprContext:
             return len(info[1].key_columns) <= 1
         return bool(info and info[1] is not None and info[1].properties.get(name))
 
+    def _is_map(self, var: str) -> bool:
+        """Whether ``var`` is a map an UNWIND gives, or the client: one its engine holds as a map
+        of JSON values, or as one JSON value."""
+        t = self._t
+        if var in self._over:
+            return self._over[var] is not None
+        return var in t._map_unwind_vars or (var in t._map_key_types and var in t._json_value_vars)
+
+    def _as_engine_map(self, var: str) -> bool:
+        """Whether ``var`` is held as an engine's own map of JSON values, not as one JSON."""
+        over = self._over.get(var)
+        if var in self._over:
+            return over is not None and not over[0]
+        return var in self._t._map_unwind_vars
+
+    def _keys_of(self, var: str) -> dict[str, MapKey]:
+        """How each key of ``var`` (:meth:`_is_map`) is read."""
+        over = self._over.get(var)
+        return self._t._map_key_types.get(var, {}) if over is None else over[1]
+
+    @contextlib.contextmanager
+    def over_items(self, var: str, written: CypherExpr) -> Iterator[None]:
+        before = {var: self._over[var]} if var in self._over else {}
+        maps = self._t._maps_listed(written)
+        self._over[var] = maps
+        given, value = self.given_value(written)
+        held_null = var in self._over_nulls
+        if given and holds_nothing(value):
+            self._over_nulls.add(var)
+        else:
+            self._over_nulls.discard(var)
+        try:
+            yield
+        finally:
+            del self._over[var]
+            self._over_nulls.discard(var)
+            if held_null:
+                self._over_nulls.add(var)
+            self._over.update(before)
+
+    def _map_keys_of(self, obj: exp.Expression) -> dict[str, MapKey] | None:
+        """How each key of ``obj``, a map an UNWIND or the client gives, is read; None for any
+        other value."""
+        if isinstance(obj, exp.Column):
+            return self._keys_of(obj.name) if self._is_map(obj.name) else None
+        return obj.meta.get(GIVEN_KEYS)
+
+    def reads_map(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is read from a map: one an UNWIND, a WITH or the client gives."""
+        from provisa.gql.expr_ast import Index, Paren
+
+        inner = expr
+        while isinstance(inner, (Paren, Property, Index)):
+            inner = inner.inner if isinstance(inner, Paren) else inner.obj
+        if inner is expr:
+            return False
+        if isinstance(inner, Variable):
+            return self._is_map(inner.name) or self._holds_json_map(inner.name)
+        return self.gives_maps(inner)
+
+    def map_key_json(self, held: exp.Expression, name: str) -> exp.Expression:
+        """Key ``name`` of the map ``held`` as one JSON value, which the answer decodes."""
+        if isinstance(held, exp.Column) and self._as_engine_map(held.name):
+            value = _anon("element_at", held.copy(), exp.Literal.string(name))
+            path = "$"
+            held = exp.Cast(this=value, to=exp.DataType.build("json"))
+        else:
+            path = "$." + json.dumps(name)
+        return exp.Paren(this=_anon("JSON_EXTRACT", held.copy(), exp.Literal.string(path)))
+
+    def _map_key(self, held: exp.Expression, name: str, key: MapKey) -> exp.Expression:
+        """Key ``name`` of the map ``held``, of the one type every map gives it: that value, null
+        where a map has none. A scalar is read from its text, a list from its JSON."""
+        if key.type is None:
+            return exp.Null()
+        value = self.map_key_json(held, name).this
+        inner, path = value.expressions
+        if key.mark is not None:
+            path = exp.Literal.string(f"{path.this}.{json.dumps(key.mark)}")
+        called = "JSON_EXTRACT" if key.type.endswith("[]") else "JSON_EXTRACT_SCALAR"
+        read = _anon(called, inner, path)
+        if key.type == "VARCHAR":
+            return read
+        return exp.Cast(this=read, to=exp.DataType.build(key.type, dialect="postgres"))
+
+    def map_key(self, expr: CypherExpr) -> MapKey | None:
+        """How ``expr``, a key of a map an UNWIND or the client gives, is read; None for one read
+        as its JSON and for any other expression."""
+        expr = _keyed(expr)
+        if not isinstance(expr, Property):
+            return None
+        if isinstance(expr.obj, Variable):
+            if not self._is_map(expr.obj.name):
+                return None
+            return self._keys_of(expr.obj.name).get(expr.name)
+        found, value = self.given_value(expr.obj)
+        return key_types(value).get(expr.name) if found and isinstance(value, dict) else None
+
+    def is_map_value(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is what a map an UNWIND or the client gives holds, read as its JSON."""
+        from provisa.gql.expr_ast import Index, Paren, Property
+
+        inner = expr
+        while isinstance(inner, (Paren, Property, Index)):
+            inner = inner.inner if isinstance(inner, Paren) else inner.obj
+        if inner is expr or not self.is_json_value(expr):
+            return False
+        if isinstance(inner, Variable) and self._is_map(inner.name):
+            return True
+        return self.gives_maps(inner)
+
+    def gives_maps(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a map, or a list holding one, the client gives."""
+        found, value = self.given_value(expr)
+        return found and holds_map(value)
+
+    def value_type(self, expr: CypherExpr) -> MapKey | None:
+        """The type of ``expr``, a value a map literal holds, where it is known when the statement
+        is read: a parameter's, a registered column's, or a string's; else None."""
+        from provisa.gql.expr_ast import Property
+
+        found, value = self.given_value(expr)
+        if found:
+            held = key_types({"value": value}).get("value")
+            return None if held is None or held.mark is not None else held
+        if self.is_text(expr):
+            return MapKey("VARCHAR")
+        kind = self.temporal_kind(expr)
+        if kind in temporal.POINTS_IN_TIME:
+            return MapKey(temporal.SQL_TYPES[kind])
+        if isinstance(expr, Property) and isinstance(expr.obj, Variable):
+            registered = self.property_type(exp.column(expr.obj.name), expr.name)
+            if registered is not None and _MAP_VALUE_TYPE.fullmatch(registered.strip()):
+                return MapKey(registered.strip())
+        return None
+
     def property_type(self, obj: exp.Expression, name: str) -> str | None:
         """The registered data type of ``var.name`` where ``var`` is bound to one registered table
         (REQ-778), or the type a node drawn from several tables reads it as; None where the
         property is no such table's column."""
+        keys = self._map_keys_of(obj)
+        if keys is not None:
+            return keys[name].type if name in keys else None
         var = obj.name if isinstance(obj, exp.Column) and not obj.table else None
         domain = self._t._domain_nodes.get(var) if var else None
         if domain is not None:
@@ -747,6 +904,9 @@ class TranslatorExprContext:
         if isinstance(expr, Parameter):
             # The value the client gives it, a string.
             return expr.name in self._t._params and isinstance(self._t._params[expr.name], str)
+        key = self.map_key(expr)
+        if key is not None:
+            return key.type == "VARCHAR"
         if isinstance(expr, Property):
             if not isinstance(expr.obj, Variable):
                 return False
@@ -782,6 +942,9 @@ class TranslatorExprContext:
             return True
         if isinstance(expr, Variable):
             return expr.name in self._t._list_vars
+        key = self.map_key(expr)
+        if key is not None:
+            return key.type is not None and is_list_type(key.type)
         if isinstance(expr, Property):
             if not isinstance(expr.obj, Variable):
                 return False
@@ -819,7 +982,9 @@ class TranslatorExprContext:
 
         if isinstance(expr, Literal):
             return expr.kind == "null"
-        return isinstance(expr, Variable) and expr.name in self._t._null_vars
+        if not isinstance(expr, Variable):
+            return False
+        return expr.name in (self._over_nulls if expr.name in self._over else self._t._null_vars)
 
     def graph_kind(self, name: str) -> str | None:
         """What the pattern variable ``name`` binds -- "node", "relationship", "path", or "list"
@@ -971,15 +1136,16 @@ class TranslatorExprContext:
         return union_type(name, list(self._t._lm.nodes), self._t._lm)
 
     def _holds_json_map(self, var: str) -> bool:
-        """Whether ``var`` is held as one JSON value whose keys are read from that JSON: not an
-        UNWIND's map, whose keys are read by their own types."""
+        """Whether ``var`` is held as one JSON value whose keys are read from that JSON: not a map
+        the engine holds as one, each key's value its JSON."""
+        if var in self._over:
+            return self._is_map(var) and not self._as_engine_map(var)
         return var in self._t._json_value_vars and var not in self._t._map_unwind_vars
 
     def is_json_value(self, expr: CypherExpr) -> bool:
-        from provisa.gql.expr_ast import Binary, Index, Paren, Unary
+        from provisa.gql.expr_ast import Binary, FunctionCall, Index, Paren, Unary
 
-        while isinstance(expr, Paren):
-            expr = expr.inner
+        expr = _keyed(expr)
         if isinstance(expr, Unary) and expr.op == "-":
             return self.is_json_value(expr.operand) or self.is_json_property(expr.operand)
         if isinstance(expr, Binary) and expr.op in ("+", "-", "*", "/", "%", "^"):
@@ -989,8 +1155,22 @@ class TranslatorExprContext:
                 self.is_json_value(s) or self.is_json_property(s) for s in sides
             ) and not any(self.is_text(s) or self.is_list(s) for s in sides)
         if isinstance(expr, Index):
-            # An item of a variable bound to a list of several types.
+            # An item of a variable bound to a list of several types, or of a list of maps the
+            # client gives.
+            if self.gives_maps(expr.obj) or self.is_json_value(expr.obj):
+                return True
             return isinstance(expr.obj, Variable) and expr.obj.name in self._t._json_list_vars
+        if isinstance(expr, FunctionCall):
+            return (
+                expr.name.lower() in ("head", "last")
+                and len(expr.args) == 1
+                and self.gives_maps(expr.args[0])
+            )
+        if isinstance(expr, Parameter):
+            found, value = self.given_value(expr)
+            return found and isinstance(value, dict)
+        if isinstance(expr, Property) and self.map_key(expr) is not None:
+            return False  # read by its own type
         if (
             isinstance(expr, Property)
             and isinstance(expr.obj, Variable)
@@ -1014,9 +1194,11 @@ class TranslatorExprContext:
                 return self._carried_node_type(expr.obj.name, expr.name) is None
             # A key of a map a command answered, at any depth: its JSON.
             inner = expr.obj
-            while isinstance(inner, Property):
-                inner = inner.obj
-            return isinstance(inner, Variable) and self._holds_json_map(inner.name)
+            while isinstance(inner, (Property, Index, Paren)):
+                inner = inner.inner if isinstance(inner, Paren) else inner.obj
+            if isinstance(inner, Variable):
+                return self._holds_json_map(inner.name) or self._is_map(inner.name)
+            return self.gives_maps(inner)
         return isinstance(expr, Variable) and expr.name in self._t._json_value_vars
 
     def holds_list_items(self, expr: CypherExpr) -> bool:
@@ -1044,6 +1226,9 @@ class TranslatorExprContext:
         date time property was written in (REQ-2176), or None."""
         from provisa.gql import temporal
 
+        key = self.map_key(expr)
+        if key is not None:
+            return key.zone
         if isinstance(expr, Property) and isinstance(expr.obj, Variable):
             written = self._property_zone(expr.obj.name, expr.name)
             if written is not None:
@@ -1071,6 +1256,9 @@ class TranslatorExprContext:
         """A registered column's temporal kind, by its registered type."""
         from provisa.gql import temporal
 
+        key = self.map_key(node)
+        if key is not None:
+            return temporal.kind_of_type(key.type) if key.type is not None else None
         if not isinstance(node.obj, Variable):
             return None
         registered = self.property_type(exp.column(node.obj.name), node.name)
@@ -1085,6 +1273,14 @@ class TranslatorExprContext:
             t._param_seen.add(name)
         idx = t._param_order.index(name) + 1
         placeholder = exp.Parameter(this=exp.Literal.number(idx))
+        given = t._params.get(name)
+        if holds_map(given):
+            # REQ-347: bound as its JSON text, which no source's driver reads another way.
+            parsed = _anon("JSON_PARSE", placeholder)
+            if not isinstance(given, dict):
+                return _anon("json_items", parsed)
+            parsed.meta[GIVEN_KEYS] = key_types(given)
+            return parsed
         # REQ-2173: a temporal value is bound as its text (temporal.bindable), read as its kind;
         # a point as its list.
         held = t._param_kinds.get(temporal.parameter_key(name))
@@ -1247,6 +1443,8 @@ class TranslatorExprContext:
             held = _anon("JSON_EXTRACT", element.copy(), exp.Literal.string("$.properties"))
             return held if name == "properties" else self._set_keys(held)
         if result is None and name == "keys" and len(args) == 1:
+            if element is not None and self._holds_json_map(element.name):
+                return _anon("JSON_KEYS", _anon("TO_JSON", args[0]))
             # keys() of a map -- a literal, a parameter, a variable bound to one, or null -- is the
             # map's own keys, in order (null for null).
             return _anon("map_keys", args[0])

@@ -1094,6 +1094,10 @@ def _json_valued(
     if isinstance(e, exp.Anonymous) and e.name.upper() in ("MAX", "MIN") and e.expressions:
         return "value" if _json_valued(e.expressions[0], json_columns) == "value" else None
     called = str(e.this).upper() if isinstance(e, exp.Anonymous) else None
+    if called == "JSON_ITEMS":
+        return "list"  # a list of maps the client gives, or a property held as JSON
+    if called == "JSON_PARSE":
+        return "value"  # a map the client gives (expr_context.resolve_parameter)
     if called == AS_NODES.upper():
         return "list"  # nodes, each its JSON object (REQ-2448)
     if isinstance(e, exp.Array):
@@ -1112,14 +1116,15 @@ def _json_valued(
         held = row.this if isinstance(row, exp.Alias) else row
         is_json = isinstance(held, exp.Anonymous) and str(held.this).upper() == "TO_JSON"
         return "list" if is_json else None
-    if called in ("ARRAY_APPEND", "SLICE") and e.expressions:
+    if called in ("ARRAY_APPEND", "SLICE", "FILTER") and e.expressions:
         return "list" if _json_valued(e.expressions[0]) == "list" else None
     if called == "ARRAY_PREPEND" and len(e.expressions) == 2:
         return "list" if _json_valued(e.expressions[1]) == "list" else None
     if called == "ELEMENT_AT" and e.expressions:
         return "value" if _json_valued(e.expressions[0]) == "list" else None
     if called == "TRANSFORM" and e.expressions:
-        # reverse() of a list: its items read back in turn (expr_visitor._reversed_list).
+        # reverse() of a list: its items read back in turn (expr_visitor._reversed_list); or
+        # [x IN list | x], its items as they are.
         return _json_valued(e.expressions[0]) if _reads_items(e) else None
     if isinstance(e, (exp.Add, exp.DPipe)):
         sides = {_json_valued(e.this), _json_valued(e.expression)}
@@ -1134,11 +1139,13 @@ def _json_valued(
 
 
 def _reads_items(e: exp.Expression) -> bool:
-    """Whether a TRANSFORM over indexes reads a list's items (reverse()): its lambda is an
-    ELEMENT_AT of a list of JSON-encoded values."""
+    """Whether a TRANSFORM answers a list's items: over its indexes (reverse()), its lambda an
+    ELEMENT_AT of a list of JSON-encoded values; or over the items, its lambda the item."""
     if len(e.expressions) != 2 or not isinstance(e.expressions[1], exp.Lambda):
         return False
     body = e.expressions[1].this
+    if isinstance(body, exp.Column) and not body.table:
+        return [body.name] == [v.name for v in e.expressions[1].expressions]
     return (
         isinstance(body, exp.Anonymous)
         and str(body.this).upper() == "ELEMENT_AT"

@@ -184,8 +184,11 @@ class CypherTranslation:
 
         from provisa.gql.temporal import bindable
 
-        bind_params(list(self.param_names), params)
-        return [bindable(params.get(name)) for name in self.ordered_params]
+        named = dict(zip(self.param_names, bind_params(list(self.param_names), params)))
+        return [
+            named[name] if name in named else bindable(params.get(name))
+            for name in self.ordered_params
+        ]
 
     @functools.cached_property
     def text(self) -> str:
@@ -206,11 +209,18 @@ class CypherTranslation:
 def parameter_shape(params: dict[str, Any]) -> list[tuple[str, ...]]:
     """The shape, not the values: which parameters are supplied and as what type -- a temporal
     value as its kind (a local time or date time, one with an offset) and its zone, which its
-    translation is made for (REQ-2173), so a local value is never answered as a zoned one's."""
+    translation is made for (REQ-2173), so a local value is never answered as a zoned one's; and
+    maps as the type each key is read as (given_maps.shape)."""
+    from provisa.gql.given_maps import shape
     from provisa.gql.temporal import value_kind, value_zone
 
     return sorted(
-        (name, type(value).__name__, value_kind(value) or "", value_zone(value) or "")
+        (
+            name,
+            type(value).__name__,
+            value_kind(value) or shape(value),
+            value_zone(value) or "",
+        )
         for name, value in params.items()
     )
 

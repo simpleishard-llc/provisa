@@ -32,7 +32,7 @@ from sqlalchemy.exc import IntegrityError
 from provisa.core.ir_types import CalendarText, infinity_of
 from provisa.core.numeric_type import FLOAT_SPECIALS
 from provisa.core.schema_org import node_ids, rel_ids
-from provisa.gql import virtual
+from provisa.gql import given_maps, virtual
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind, PathDepthExceeded
 
 
@@ -196,16 +196,22 @@ def _json_list(col: str, value: Any) -> Any:
     raise CypherAssemblyError(f"Unexpected list column value type for {col!r}: {type(value)}")
 
 
+def _answered_json(value: Any) -> Any:
+    """A decoded JSON value as the answer holds it: a virtual node by its number, and a value of a
+    map the client gave as the value it was (given_maps)."""
+    return virtual.numbered(given_maps.decoded(value))
+
+
 def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
     if value is None:
         return None
     if kind == GraphVarKind.JSON_MAP:
-        return virtual.numbered(_json_maps(col, value))
+        return _answered_json(_json_maps(col, value))
     if kind == GraphVarKind.JSON_LIST:
-        return virtual.numbered(_json_list(col, value))
+        return _answered_json(_json_list(col, value))
     if kind == GraphVarKind.JSON_VALUE:
         try:
-            return virtual.numbered(json.loads(value) if isinstance(value, str) else value)
+            return _answered_json(json.loads(value) if isinstance(value, str) else value)
         except json.JSONDecodeError as exc:
             raise CypherAssemblyError(f"Malformed JSON in column {col!r}: {exc}") from exc
     if kind == GraphVarKind.PROPERTIES:

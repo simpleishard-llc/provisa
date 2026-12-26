@@ -1917,7 +1917,12 @@ def value_zone(value: object) -> str | None:
 
 def bindable(value: object) -> object:
     """A client's value as the engine is handed it: a temporal value as the text its placeholder
-    is cast from (:func:`value_kind`), a point as its list, anything else as it is."""
+    is cast from (:func:`value_kind`), a point as its list, a map or a list holding one as its
+    JSON text (provisa.gql.given_maps), anything else as it is."""
+    from provisa.gql import given_maps
+
+    if given_maps.holds_map(value):
+        return given_maps.encoded(value)
     if isinstance(value, Duration):
         return f"{value.months} months {value.days} days {value.micros} microseconds"
     if isinstance(value, spatial.Point):

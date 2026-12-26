@@ -10,6 +10,8 @@ A minimal fake ``ExprContext`` resolves the scoped leaves (variables, properties
 to plain columns so the context-free lowering can be asserted as concrete SQL.
 """
 
+import contextlib
+
 import sqlglot.expressions as exp
 
 from provisa.gql.expr_ast import MapProjection, PatternComprehension, SubqueryExpr
@@ -29,6 +31,12 @@ class _FakeCtx:
 
     def property_is_table_column(self, obj, name):
         return True  # every property here is a plain column of the variable's table
+
+    def over_items(self, var, written):
+        return contextlib.nullcontext()  # nor is a list's item
+
+    def reads_map(self, expr):
+        return False  # no variable here is a map
 
     def property_type(self, obj, name):
         return None  # no registered types: comparisons are not type-checked here

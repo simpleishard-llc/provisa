@@ -274,7 +274,7 @@ _TEXT_TYPES = re.compile(r"^(varchar|text|char|character|string|nvarchar)", re.I
 _BOOLEAN_TYPES = re.compile(r"^(bool|boolean)$", re.I)
 
 
-def _kind_of_type(data_type: str) -> str | None:
+def kind_of_type(data_type: str) -> str | None:
     """number / text / boolean for a registered type a literal can be told apart from, or None
     for one an engine compares a literal's text to by its own rules (a date, a timestamp)."""
     if _NUMBER_TYPES.match(data_type):
@@ -310,7 +310,7 @@ def type_mismatch(
 ) -> CypherMistake | None:
     """The refusal of ``prop op lit`` (or ``lit op prop``) whose literal is of a kind the
     property's registered type is never equal or ordered to; None when they compare."""
-    column = _kind_of_type(data_type)
+    column = kind_of_type(data_type)
     value = _kind_of_literal(lit)
     if column is None or value is None or column == value:
         return None

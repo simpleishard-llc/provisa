@@ -27,13 +27,14 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any, Protocol, cast
 
 import sqlglot.expressions as exp
 
 from provisa.compiler.params import IMPLIED_VALUE
 from provisa.core.cypher_refusal import arithmetic_refusal, conversion_refusal
-from provisa.gql.mistakes import invalid_regex, regex_problem, type_mismatch
+from provisa.gql.mistakes import invalid_regex, kind_of_type, regex_problem, type_mismatch
 from provisa.gql import virtual
 from provisa.gql.expr_ast import (
     Binary,
@@ -170,6 +171,14 @@ class ExprContext(Protocol):
         """Whether ``obj.name`` is a registered table's own (typed) column, as opposed to a value
         the translator builds itself — the VARCHAR identity of a node drawn from several tables,
         or a scalar extracted from an assembled row."""
+        ...
+
+    def over_items(self, var: str, written: CypherExpr) -> AbstractContextManager[None]:
+        """While open, ``var`` is each item of the list ``written``: a map's keys are read so."""
+        ...
+
+    def reads_map(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is read from a map: one an UNWIND, a WITH or the client gives."""
         ...
 
     def property_type(self, obj: exp.Expression, name: str) -> str | None:
@@ -627,6 +636,12 @@ def _reversed_list(items: exp.Expression) -> exp.Expression:
     )
 
 
+#: The functions whose value is a whole number.
+_COUNTING_FUNCTIONS = frozenset({"id", "size", "length", "count"})
+
+#: The kind of a scalar the client gives.
+_GIVEN_KINDS = {int: "number", float: "number", str: "text", bool: "boolean"}
+
 #: The kind of value a conversion function gives (_value_kind).
 _CONVERTED_KIND = {
     "tointeger": "number",
@@ -844,6 +859,12 @@ class ExprLowering:
     ) -> exp.Expression:
         """``body`` lowered with ``var`` bound to each item of ``source``, the list ``written``
         lowers to."""
+        with self._ctx.over_items(var, written):
+            return self._over_each(var, source, body, written)
+
+    def _over_each(
+        self, var: str, source: exp.Expression, body: CypherExpr, written: CypherExpr
+    ) -> exp.Expression:
         kinds = self._item_kinds.get(var)
         if isinstance(written, ListLiteral):
             self._item_kinds[var] = frozenset(self._static_kind(i) for i in written.items)
@@ -976,8 +997,12 @@ class ExprLowering:
             )
             held = self._ctx.element_property_type(self._element_sources[node.obj.name], node.name)
             return value if held is None else exp.Cast(this=value, to=held)
+        if self._ctx.is_null(node.obj):
+            return exp.Null()  # null.k is null (openCypher)
         if not isinstance(node.obj, (MapLiteral, Variable)):
             held = self.lower(node.obj)
+            if isinstance(node.obj, Parameter) and self._given_type(node.obj) is dict:
+                return self._ctx.resolve_property(held, node.name)
             if _json_valued(held) == "value" or self._ctx.is_json_value(node.obj):
                 # A map read from a list of several types is its JSON: its key, read as JSON
                 # (null where it has none), bracketed as DuckDB's -> needs in a lambda.
@@ -1036,6 +1061,8 @@ class ExprLowering:
         reads it as that number."""
         if not (isinstance(node, Property) and node.name == "id"):
             return False
+        if self._ctx.reads_map(node):
+            return False  # a map's key: the value the map gives it
         obj = self.lower(node.obj)
         if self._ctx.property_is_table_column(obj, node.name):
             return False
@@ -1271,6 +1298,36 @@ class ExprLowering:
             return _CONVERTED_KIND.get(node.name.lower())
         return None
 
+    def _kind_beside_map(self, node: CypherExpr) -> str | None:
+        """:meth:`_value_kind` of a side of a comparison with a map's value, of a registered
+        column, a value the client gives and a number function's value too."""
+        while isinstance(node, Paren):
+            node = node.inner
+        kind = self._value_kind(node)
+        if kind is not None:
+            return kind
+        if isinstance(node, Property):
+            registered = self._ctx.property_type(self.lower(node.obj), node.name)
+            return None if registered is None else kind_of_type(registered)
+        if isinstance(node, FunctionCall):
+            return "number" if node.name.lower() in _COUNTING_FUNCTIONS else None
+        given = self._given_type(node)
+        return None if given is None else _GIVEN_KINDS.get(given)
+
+    def _as_beside(
+        self, key: CypherExpr, value: exp.Expression, other: CypherExpr
+    ) -> exp.Expression:
+        """``value``, a map's string, beside ``other``, a date or a UUID column: read as that
+        column's type, as the client may give either as its text (JSON has no other)."""
+        if not self._ctx.is_text(key) or self._ctx.is_text(other):
+            return value
+        kind = self._ctx.temporal_kind(other)
+        if kind in temporal.POINTS_IN_TIME:
+            return exp.Cast(this=value, to=exp.DataType.build(temporal.SQL_TYPES[kind]))
+        return (
+            exp.Cast(this=value, to=exp.DataType.build("UUID")) if self._is_uuid(other) else value
+        )
+
     def _compared(self, side: CypherExpr) -> exp.Expression:
         """One side of a comparison: a float literal as written, so what it is compared to keeps
         its own type (issue #130); a comparison answers a boolean, never the literal's value."""
@@ -1293,8 +1350,14 @@ class ExprLowering:
             same = self._same_element(node)
             if same is not None:
                 return same
-            self._refuse_mismatched_comparison(node)
-            left_kind, right_kind = self._value_kind(node.left), self._value_kind(node.right)
+            if self._ctx.reads_map(node.left) or self._ctx.reads_map(node.right):
+                # The kind of a map's value is the row's, not the statement's, so another kind
+                # beside it is unequal rather than the user's mistake.
+                left_kind = self._kind_beside_map(node.left)
+                right_kind = self._kind_beside_map(node.right)
+            else:
+                self._refuse_mismatched_comparison(node)
+                left_kind, right_kind = self._value_kind(node.left), self._value_kind(node.right)
             if left_kind and right_kind and left_kind != right_kind:
                 # Values of two kinds ('1' and 1): never the engine's implicit cast of one to the
                 # other. A type error where the language says so (SPARQL), else never equal and
@@ -1327,6 +1390,11 @@ class ExprLowering:
             left = exp.Paren(this=left)
         if isinstance(node.right, IsNull) and op not in ("AND", "OR", "XOR"):
             right = exp.Paren(this=right)
+        if op in _BINARY_CMP:
+            if self._ctx.reads_map(node.left):
+                left = self._as_beside(node.left, left, node.right)
+            if self._ctx.reads_map(node.right):
+                right = self._as_beside(node.right, right, node.left)
         if op in _BINARY_ARITH:
             # REQ-2173: a duration with a temporal value or another duration, as openCypher reads it.
             left_kind = self._ctx.temporal_kind(node.left)
@@ -1431,8 +1499,8 @@ class ExprLowering:
                 right = exp.Cast(this=right, to=listed)
             return self._lower_in(left, node.right, right)
         if op in ("STARTS WITH", "ENDS WITH", "CONTAINS") and {
-            self._value_kind(node.left),
-            self._value_kind(node.right),
+            self._kind_beside_map(side) if self._ctx.reads_map(side) else self._value_kind(side)
+            for side in (node.left, node.right)
         } & {"number", "boolean"}:
             # A string predicate of a value that is no string is null (openCypher).
             return exp.Null()
@@ -1532,6 +1600,16 @@ class ExprLowering:
             absent = self._ctx.resolve_graph_absent(node.operand.name)
             if absent is not None:
                 return exp.Not(this=exp.Paren(this=absent)) if node.negated else absent
+        if self._ctx.reads_map(node.operand) and self._json_item(node.operand):
+            # A map's null is its JSON's null, a key it has not is SQL's.
+            kind = _anon("json_kind", self.lower(node.operand))
+            null = exp.Literal.string("null")
+            compare = exp.NEQ if node.negated else exp.EQ
+            return exp.Paren(
+                this=compare(
+                    this=exp.Coalesce(this=kind, expressions=[null]), expression=null.copy()
+                )
+            )
         is_expr = exp.Is(this=self.lower(node.operand), expression=exp.Null())
         if node.implied:
             is_expr.meta[IMPLIED_VALUE] = True
@@ -1879,7 +1957,7 @@ class ExprLowering:
         if self._ctx.is_null(node.obj) or self._ctx.is_null(node.index):
             return exp.Null()  # null[k] and m[null] are null (openCypher)
         if (
-            isinstance(node.obj, (MapLiteral, Variable))
+            (isinstance(node.obj, (MapLiteral, Variable)) or self._ctx.is_json_value(node.obj))
             and isinstance(node.index, Literal)
             and node.index.kind == "string"
         ):
@@ -1923,7 +2001,7 @@ class ExprLowering:
             )
         # Cypher lists are 0-indexed; the engine element_at is 1-indexed → shift positive indices.
         base = self.lower(node.obj)
-        held_json = _json_text_of(base)
+        held_json = base if self._ctx.is_json_value(node.obj) else _json_text_of(base)
         if (
             held_json is not None
             and isinstance(node.index, Literal)
@@ -2079,8 +2157,10 @@ class ExprLowering:
         # reduce(list, init, (acc, x) -> step, acc -> acc)
         source = self.lower(node.source)
         init = self.lower(node.init)
+        with self._ctx.over_items(node.var, node.source):
+            stepped = self.lower(node.step)
         step = exp.Lambda(
-            this=self.lower(node.step),
+            this=stepped,
             expressions=[exp.to_identifier(node.accumulator), exp.to_identifier(node.var)],
         )
         identity = _lam(node.accumulator, exp.column(node.accumulator))

@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot.expressions as exp
 
-from provisa.gql import temporal, virtual
+from provisa.gql import given_maps, temporal, virtual
 from provisa.gql.expr_ast import (
     Binary,
     CypherExpr,
@@ -270,6 +270,7 @@ _KIND_TYPES = {
     "integer": "BIGINT",
     "float": "DOUBLE",
     "boolean": "BOOLEAN",
+    "string": "VARCHAR",
     "list<integer>": "BIGINT[]",
     "list<float>": "DOUBLE[]",
     "list<boolean>": "BOOLEAN[]",
@@ -298,29 +299,41 @@ def _schema_procedure_rows(
     return exp.Values(expressions=rows, alias=alias)
 
 
-def _map_key_types(source: CypherExpr) -> dict[str, str]:
-    """For an UNWIND of map literals written in the statement, each key whose every value is of
-    one type, other than a string, -> that type's engine type."""
+#: The domain a node of any one of several labels, (n:A|B), is read as.
+ALTERNATION = "__alt_"
+
+
+def _map_key_types(
+    source: CypherExpr, type_of: Callable[[CypherExpr], given_maps.MapKey | None]
+) -> dict[str, given_maps.MapKey]:
+    """For an UNWIND of map literals written in the statement, or a collect() of one, each key
+    whose every value is of one type -> how it is read. ``type_of``: that of a value that is no
+    literal. A key it does not name is read as its JSON."""
     from provisa.gql.expr_ast import ListLiteral
     from provisa.gql.expr_visitor import _literal_kind
     from provisa.gql.temporal import constructed_kind
 
+    if isinstance(source, FunctionCall) and source.name.lower() == "collect":
+        source = ListLiteral(items=list(source.args))
     if not isinstance(source, ListLiteral) or not all(
         isinstance(item, MapLiteral) for item in source.items
     ):
         return {}
-    kinds: dict[str, set[str | None]] = {}
+
+    def read(value: CypherExpr) -> given_maps.MapKey | None:
+        if isinstance(value, ExprLiteral) and value.kind == "null":
+            return given_maps.MapKey(None)
+        kind = constructed_kind(value) or _literal_kind(value)
+        if kind is None:
+            return type_of(value)
+        return given_maps.MapKey(_KIND_TYPES[kind]) if kind in _KIND_TYPES else None
+
+    kinds: dict[str, list[given_maps.MapKey | None]] = {}
     for item in source.items:
         for key, value in cast(MapLiteral, item).entries:
-            kinds.setdefault(key, set()).add(constructed_kind(value) or _literal_kind(value))
-    found: dict[str, str] = {}
-    for key, of_key in kinds.items():
-        written = {k for k in of_key if k is not None and k != "list<>"}
-        if written == {"integer", "float"}:
-            written = {"float"}
-        if len(written) == 1 and (only := written.pop()) in _KIND_TYPES:
-            found[key] = _KIND_TYPES[only]
-    return found
+            kinds.setdefault(key, []).append(read(value))
+    found = {key: given_maps.one_key(held) for key, held in kinds.items()}
+    return {key: held for key, held in found.items() if held is not None}
 
 
 #: The graph functions of a path, node or relationship: null of null.
@@ -1192,9 +1205,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._unwind_count: int = 0
         # UNWIND variables whose source array contains MAP elements (e.g. collect({...}))
         self._map_unwind_vars: set[str] = set()
-        # An UNWIND of map literals written in the statement -> each key's engine type, where every
+        # A variable that is a map an UNWIND gives, or the client -> each key's type, where every
         # map gives that key a value of one type (a key's value is otherwise read as its text).
-        self._map_unwind_types: dict[str, dict[str, str]] = {}
+        self._map_key_types: dict[str, dict[str, given_maps.MapKey]] = {}
+        # A list of maps a WITH collects -> its maps' keys, as an UNWIND of it reads them.
+        self._map_array_types: dict[str, dict[str, given_maps.MapKey]] = {}
         # Variables whose value is a MAP array (from collect({...}) or similar)
         self._map_array_vars: set[str] = set()
         #: Each variable bound to a list of graph elements (_element_list_kind): collect(n) of a
@@ -2070,6 +2085,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             for i in (self._ast.return_clause.items if self._ast.return_clause else [])
             if self._is_element_list(i.expression) or self._collects_json_keys(i.expression)
         }
+        map_lists = {
+            (i.alias or i.name).lower()
+            for i in (self._ast.return_clause.items if self._ast.return_clause else [])
+            if self._collected_map(i.expression) in self._map_unwind_vars
+            or (isinstance(i.expression, Variable) and i.expression.name in self._map_array_vars)
+        }
         for projection in select.expressions:
             name = projection.alias_or_name
             if not name or name.lower() in self._graph_vars or name.startswith(_KEY_PREFIX):
@@ -2077,24 +2098,28 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             held = projection.this if isinstance(projection, exp.Alias) else projection
             if name.lower() in element_lists:
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
+            elif name.lower() in map_lists:
+                self._graph_vars[name.lower()] = GraphVarKind.JSON_MAP
             elif _holds_json_maps(projection):
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_MAP
             elif isinstance(held, exp.Column) and held.name in self._json_list_vars:
                 # A list of several types a WITH carries: each item its JSON.
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
+            elif isinstance(held, exp.Column) and held.name in self._map_unwind_vars:
+                self._graph_vars[name.lower()] = GraphVarKind.JSON_MAP
             elif _is_json_list(projection) or self._lists_union_values(projection):
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_LIST
             elif _json_valued(projection, self._json_value_vars) == "value":
                 self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
 
     def _collects_json_keys(self, expr: CypherExpr) -> bool:
-        """Whether ``expr`` is a collect() of a key held as its JSON (REQ-2448): of a map a command
-        answered, or a property of no one type of the node an id is."""
+        """Whether ``expr`` is a collect() of a value held as its JSON (REQ-2448): a map, or a key
+        of one a command answered, or a property of no one type of the node an id is."""
         return (
             isinstance(expr, FunctionCall)
             and expr.name.lower() == "collect"
             and len(expr.args) == 1
-            and isinstance(expr.args[0], Property)
+            and isinstance(expr.args[0], (Property, Variable))
             and self._temporal_context().is_json_value(expr.args[0])
         )
 
@@ -2397,7 +2422,17 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             alias = f"_uw{self._unwind_count}"
             self._unwind_count += 1
             array_expr = self._build_unwind_expr(uw.expression)
-            if self._temporal_context().is_json_property(uw.expression):
+            context = self._temporal_context()
+            given, value = context.given_value(uw.expression)
+            if given and given_maps.holds_nothing(value):
+                self._null_vars.add(uw.variable)
+            maps = self._maps_listed(uw.expression)
+            if maps is not None:
+                # REQ-347: rows of maps, each held by the engine as a map or, one the client gives
+                # (resolve_parameter), as its JSON.
+                as_json, self._map_key_types[uw.variable] = maps
+                (self._json_value_vars if as_json else self._map_unwind_vars).add(uw.variable)
+            elif context.is_json_property(uw.expression) or context.is_map_value(uw.expression):
                 # REQ-2176: a property held as JSON (a session label's, written with values of
                 # several kinds or a list of them) unwinds to its items, a value that is no list
                 # to itself, null to no rows; each item is one JSON value.
@@ -2409,14 +2444,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 self._json_value_vars.add(uw.variable)
             if isinstance(uw.expression, Variable) and uw.expression.name in self._json_list_lists:
                 self._json_list_vars.add(uw.variable)
-            # Detect MAP-element arrays: a list holding map literals, or a variable assigned from
-            # collect({...}) in a preceding WITH clause.
-            source = uw.expression
-            if any(isinstance(node, MapLiteral) for node in walk(source)) or (
-                isinstance(source, Variable) and source.name in self._map_array_vars
-            ):
-                self._map_unwind_vars.add(uw.variable)
-                self._map_unwind_types[uw.variable] = _map_key_types(source)
             unnest = exp.Unnest(
                 offset=False,
                 expressions=[array_expr],
@@ -2580,9 +2607,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if not node.variable or node.variable in self._var_table:
             return
         if node.label_alternation and len(node.labels) > 1:
-            ad_hoc = f"__alt_{node.variable}__"
+            ad_hoc = f"{ALTERNATION}{node.variable}__"
             if ad_hoc not in self._lm.domains:
-                self._lm = self._lm.with_domain(ad_hoc, node.labels)
+                self._lm = self._lm.with_domain(ad_hoc, self._types_of_any(node.labels))
             self._domain_nodes[node.variable] = ad_hoc
             self._var_table[node.variable] = (node.variable, None)
         elif node.labels:
@@ -2595,6 +2622,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         else:
             self._domain_nodes[node.variable] = "__all__"
             self._var_table[node.variable] = (node.variable, None)
+
+    def _types_of_any(self, labels: list[str]) -> list[str]:
+        """The node types a node of any one of ``labels`` is of: each is written as a label alone
+        is, by its table's or its domain's name."""
+        types: list[str] = []
+        for label in labels:
+            type_label, domain_label = self._resolve_node_type([label])
+            types += [type_label] if type_label else self._lm.domains[domain_label or ""]
+        return list(dict.fromkeys(types))
 
     def _build_first_node_from(self, first_node: "NodePattern") -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Build FROM expr for the first node; None if lateral-bound or not resolvable."""
@@ -3063,6 +3099,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if i.alias and isinstance(i.expression, ExprLiteral) and i.expression.kind == "null"
         }
         bound_params: dict[str, str] = {}
+        map_vars: set[str] = set()
+        map_keys: dict[str, dict[str, given_maps.MapKey]] = {}
+        map_arrays: dict[str, dict[str, given_maps.MapKey]] = {}
         for i in items:
             name = i.alias or (i.expression.name if isinstance(i.expression, Variable) else None)
             if not name:
@@ -3071,6 +3110,21 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 bound_params[name] = i.expression.name
             elif isinstance(i.expression, Variable) and i.expression.name in self._param_vars:
                 bound_params[name] = self._param_vars[i.expression.name]
+            if isinstance(i.expression, Variable):
+                held_as = i.expression.name
+                if held_as in self._map_unwind_vars:
+                    map_vars.add(name)
+                if held_as in self._map_key_types:
+                    map_keys[name] = self._map_key_types[held_as]
+                if held_as in self._map_array_types:
+                    map_arrays[name] = self._map_array_types[held_as]
+            elif (collected := self._collected_map(i.expression)) is not None:
+                map_arrays[name] = self._map_key_types.get(collected, {})
+            elif _collects_maps(i.expression):
+                map_arrays[name] = _map_key_types(i.expression, self._temporal_context().value_type)
+            given, client_value = self._temporal_context().given_value(i.expression)
+            if given and isinstance(client_value, dict):
+                map_keys[name] = given_maps.key_types(client_value)
         split = self._carried_nodes(items)
         self._split_carried = {k: (cte_name, c) for k, c in self._carried_columns(items).items()}
         self._term_vars = {
@@ -3096,6 +3150,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if name and (
                 _is_mixed_list(item.expression, self._json_list_vars, self._is_graph_element)
                 or _comprehends_elements(item.expression)
+                or (self._maps_listed(item.expression) or (False,))[0]
             ):
                 json_lists.add(name)
             if name and _lists_mixed_lists(
@@ -3143,7 +3198,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             else:
                 new_var_table[key] = (cte_name, None)
                 # collect({...}) produces a MAP array — track the alias for UNWIND resolution
-                if _collects_maps(expr) and key:
+                collected = self._collected_map(expr)
+                if key and (_collects_maps(expr) or collected in self._map_unwind_vars):
                     self._map_array_vars.add(key)
         for item in items:
             bare = item.expression.name if isinstance(item.expression, Variable) else None
@@ -3220,6 +3276,44 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._json_value_vars = json_values
         self._null_vars = nulls
         self._param_vars = bound_params
+        self._map_unwind_vars = map_vars
+        self._map_key_types = map_keys
+        self._map_array_types = map_arrays
+
+    def _maps_listed(self, source: CypherExpr) -> tuple[bool, dict[str, given_maps.MapKey]] | None:
+        """Where ``source`` is a list of maps -- the client's, one holding map literals, or one a
+        WITH collected -- whether each is held as its JSON, and how its keys are read; else
+        None."""
+        while isinstance(source, Paren):
+            source = source.inner
+        context = self._temporal_context()
+        given, value = context.given_value(source)
+        if given:
+            listed = isinstance(value, (list, tuple)) and given_maps.holds_map(value)
+            return (True, given_maps.key_types(value)) if listed else None
+        if isinstance(source, Variable):
+            if source.name in self._map_array_vars:
+                return False, self._map_array_types.get(source.name, {})
+            if source.name in self._map_array_types:
+                return True, self._map_array_types[source.name]
+            return None
+        collected = self._collected_map(source)
+        if collected is not None:
+            return collected in self._json_value_vars, self._map_key_types.get(collected, {})
+        if any(isinstance(node, MapLiteral) for node in walk(source)):
+            return False, _map_key_types(source, context.value_type)
+        return None
+
+    def _collected_map(self, expr: CypherExpr) -> str | None:
+        """The variable, a map an UNWIND or the client gives, ``expr`` collects, or None."""
+        if not (isinstance(expr, FunctionCall) and expr.name.lower() == "collect"):
+            return None
+        held = expr.args[0] if len(expr.args) == 1 else None
+        if isinstance(held, Variable) and (
+            held.name in self._map_unwind_vars or held.name in self._json_value_vars
+        ):
+            return held.name
+        return None
 
     def _resolve_node_type(self, labels: list[str]) -> tuple[str | None, str | None]:
         """Return (type_name_key, domain_label). Raises on ambiguity.
