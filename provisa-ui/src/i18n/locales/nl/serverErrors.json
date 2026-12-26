@@ -1182,7 +1182,8 @@
       "invalid": "De agent is ongeldig: {{reason}}",
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
-      "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}"
+      "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina"
     },
     "improvement_request": {
       "sign_in_required": "Meld u aan om een correctie te vragen.",

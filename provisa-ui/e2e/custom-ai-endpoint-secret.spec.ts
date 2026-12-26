@@ -110,9 +110,9 @@ test.describe("custom AI endpoint via a Secrets-vault key, verified through /exp
     });
 
     // -- 3. Type into /explore's chat surface and get a real turn, with a real tool call. -------
-    // The Explore group opens on its entry page; its list then leads to /explore.
-    await page.getByTestId("nav-group-explore").click();
-    await page.locator('.section-nav a[href="/explore"]').click();
+    // REQ-2465: the general chat is the first entry of Agents.
+    await page.locator('[data-tour="nav-agents"]').click();
+    await page.getByTestId("agent-general-open").click();
     const inputWrapper = page.getByTestId("mcp-chat-input");
     await expect(inputWrapper).toBeVisible({ timeout: 30000 });
     const editor = inputWrapper.locator(".cs-message-input__content-editor");

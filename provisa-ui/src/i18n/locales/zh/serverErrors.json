@@ -1182,7 +1182,8 @@
       "invalid": "代理无效：{{reason}}",
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
       "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
-      "setting_refused": "设置 {{setting}} 未保存：{{reason}}"
+      "setting_refused": "设置 {{setting}} 未保存：{{reason}}",
+      "no_chat_page": "代理 {{name}} 没有聊天页面"
     },
     "improvement_request": {
       "sign_in_required": "请登录以请求修复。",

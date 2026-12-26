@@ -1182,7 +1182,8 @@
       "invalid": "एजेंट मान्य नहीं है: {{reason}}",
       "unknown_reference": "एजेंट ऐसे आइटम ({{kind}}) का नाम लेता है जो मौजूद नहीं है: {{names}}",
       "change_not_permitted": "इससे एजेंट {{name}} बदल जाएगा: इसके लिए {{domains}} में {{right}} चाहिए",
-      "setting_refused": "सेटिंग {{setting}} सहेजी नहीं गई: {{reason}}"
+      "setting_refused": "सेटिंग {{setting}} सहेजी नहीं गई: {{reason}}",
+      "no_chat_page": "एजेंट {{name}} का कोई चैट पेज नहीं है"
     },
     "improvement_request": {
       "sign_in_required": "सुधार का अनुरोध करने के लिए साइन इन करें।",

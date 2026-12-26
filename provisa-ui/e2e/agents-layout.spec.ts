@@ -1,0 +1,182 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+// Canary: bba5f410-628a-41de-a175-c883acf25e36
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2465: an agent's page, drawn at 1280 and 1900 wide from the layout its form saves: the results,
+// what a later question changes in them, the conversation, and the form beside its live view. The
+// agent, its page and its form are the server's own; only the model's turns are answered here.
+
+import { test, expect, BACKEND_URL, type Page } from "./coverage";
+
+test.describe.configure({ timeout: 180_000 });
+
+const NAME = "layout_desk";
+const ROLE = "org_admin";
+const SYSTEM = new Set(["meta", "ontology", "ops", "entities"]);
+
+async function noWiderThanTheWindow(page: Page): Promise<void> {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect.soft(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+}
+
+const madeBy = {
+  tool: "run_sql",
+  statement: "SELECT region, amount FROM sales",
+  command: null,
+  total_rows: 4,
+  truncated: false,
+};
+const version = (shows: string, changed: string, scale: number) => ({
+  type: "results",
+  version: {
+    shows,
+    changed,
+    at: new Date().toISOString(),
+    results: {
+      sales: {
+        type: "rows",
+        columns: ["region", "amount"],
+        value: ["north", "south", "east", "west"].map((region, i) => ({
+          region,
+          amount: (i + 1) * 1200 * scale,
+        })),
+        made_by: madeBy,
+      },
+      summary: { type: "text", value: "The **west** sold the most, the north the least." },
+    },
+    now: { scale },
+  },
+});
+const TURNS = [
+  [version("Sales by region, May", "Everything is new", 1), "May was led by the west."],
+  [version("Sales by region, May, returns taken off", "Returns are taken off", 0.8), "Done."],
+] as const;
+
+for (const width of [1280, 1900]) {
+  test(`an agent's page and its form fit at ${width}px`, async ({ page, request }, testInfo) => {
+    const shot = async (name: string) => {
+      await testInfo.attach(`${name}-${width}.png`, {
+        body: await page.screenshot({ fullPage: true }),
+        contentType: "image/png",
+      });
+      await noWiderThanTheWindow(page);
+    };
+    const headers = { "x-provisa-role": ROLE };
+    const model = await request.post(`${BACKEND_URL}/admin/graphql`, {
+      headers,
+      data: { query: "{ domains { id } }" },
+    });
+    expect(model.status(), await model.text()).toBe(200);
+    const { data } = (await model.json()) as { data: { domains: { id: string }[] } };
+    const domain = data.domains.map((d) => d.id).find((id) => id !== "" && !SYSTEM.has(id));
+    const saved = await request.put(`${BACKEND_URL}/admin/agent-definitions/${NAME}`, {
+      headers,
+      data: {
+        domainId: domain,
+        roles: [ROLE],
+        purpose: "Answers questions about sales, by region and month",
+        instructions: "Sales are net of returns.",
+        openingMessage: "Ask about **sales** by region, month or product.",
+        suggestedQuestions: ["How did May go?", "Which region grew the most?"],
+        chatPage: true,
+        contract: {
+          ask: [{ name: "months", type: "number", default: 1 }],
+          results: [
+            { name: "sales", type: "rows", description: "Sales by region" },
+            { name: "summary", type: "text", description: "What stands out" },
+          ],
+        },
+        settings: [{ name: "currency", type: "text", default: "USD", setter: "person" }],
+        views: ["results", "chat"],
+        layout: [
+          { widget: "guidance", parameters: { text: "Figures are from the sales domain." } },
+          { widget: "suggested_questions" },
+          { widget: "domains", width: "half" },
+          { widget: "setting", width: "half", parameters: { setting: "currency" } },
+          { widget: "question_box" },
+          { widget: "answer_heading" },
+          { widget: "text", parameters: { result: "summary" } },
+          { widget: "chart", width: "half", parameters: { result: "sales" } },
+          { widget: "table", width: "half", parameters: { result: "sales" } },
+          { widget: "queries" },
+        ],
+      },
+    });
+    expect(saved.status(), await saved.text()).toBe(200);
+
+    let turn = 0;
+    await page.route("**/admin/mcp/chat/status", (route) =>
+      route.fulfill({ json: { configured: true, reason: "" } }),
+    );
+    await page.route("**/admin/mcp/chat", (route) => {
+      const [results, text] = TURNS[turn++ % TURNS.length];
+      const events = [results, { type: "text", text }, { type: "done" }];
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""),
+      });
+    });
+    await page.setViewportSize({ width, height: 1000 });
+
+    await page.goto("/agents");
+    await expect(page.getByTestId(`agent-${NAME}`)).toBeVisible({ timeout: 60_000 });
+    await shot("agents");
+    await page.getByTestId(`agent-${NAME}-open`).click();
+    await expect(page.getByTestId("agent-question")).toBeVisible();
+    await shot("agent-empty");
+
+    await page.getByTestId("agent-question").fill("How did May go?");
+    await page.getByTestId("agent-ask").click();
+    await expect(page.getByTestId("agent-showing")).toContainText("Sales by region, May");
+    await shot("agent-results");
+    await page.getByTestId("agent-question").fill("Take the returns off");
+    await page.getByTestId("agent-ask").click();
+    await expect(page.getByTestId("agent-showing")).toContainText("returns taken off");
+    await shot("agent-changed");
+    await page.getByTestId("agent-view").getByText(/^Chat/).click();
+    await expect(page.getByTestId("agent-update")).toHaveCount(2);
+    await shot("agent-chat");
+
+    await page.goto(`/commands?command=${encodeURIComponent(`agent:${NAME}`)}`);
+    await expect(page.getByTestId("agent-read")).toBeVisible({ timeout: 60_000 });
+    await shot("agent-read");
+    for (const section of ["instructions", "contract", "page"]) {
+      await page.getByTestId(`agent-section-${section}`).click();
+      if (section === "page") {
+        await expect(
+          page.getByTestId("agent-live-view").getByTestId("agent-question-box"),
+        ).toBeVisible();
+      }
+      await shot(`agent-read-${section}`);
+    }
+    await page.goto("/agents");
+    await page.getByTestId(`agent-${NAME}-edit`).click();
+    for (const section of ["command", "instructions", "contract", "page"]) {
+      await page.getByTestId(`agent-section-${section}`).click();
+      if (section === "page") {
+        await expect(page.getByTestId("agent-layout-block-0")).toBeVisible();
+        await expect(
+          page.getByTestId("agent-live-view").getByTestId("agent-question-box"),
+        ).toBeVisible();
+      }
+      await shot(`form-${section}`);
+    }
+    // What was read from the server is saved back to it.
+    await page.getByTestId("agent-section-command").click();
+    await page.getByTestId("agent-purpose").fill("Answers questions about sales");
+    await page.getByTestId("agent-save").click();
+    await expect(page.getByTestId("agent-read")).toContainText("Answers questions about sales");
+    const removed = await request.delete(`${BACKEND_URL}/admin/agent-definitions/${NAME}`, {
+      headers,
+    });
+    expect(removed.ok()).toBe(true);
+  });
+}

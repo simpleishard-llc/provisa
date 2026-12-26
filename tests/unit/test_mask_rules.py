@@ -137,7 +137,7 @@ async def plane(monkeypatch, control_plane) -> Database:
     monkeypatch.setattr(actions_router, "_require_its_domain", AsyncMock())
     monkeypatch.setattr(actions_router, "_created_grant", lambda _r, grants: grants)
 
-    async def _rebuild() -> None:
+    async def _rebuild(*, if_stale: bool = False) -> None:
         return None
 
     monkeypatch.setattr(appmod, "_rebuild_schemas", _rebuild)

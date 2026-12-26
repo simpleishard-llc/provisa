@@ -16,8 +16,19 @@ import { test, expect, type Page } from "./coverage";
 
 test.describe.configure({ timeout: 300_000 });
 
-const box = async (page: Page, selector: string) =>
-  (await page.locator(selector).first().boundingBox())!;
+// The bar takes a second row when what it holds arrives after the page (the Env picker, the Domains
+// picker), and the list moves down with it. So the bar, the list and the page are measured in one
+// read of one layout: a read for each compares the list before the second row with the bar after it.
+const layout = async (page: Page) => {
+  await expect(page.locator("main").first()).toBeVisible({ timeout: 90_000 });
+  return page.evaluate(() => {
+    const box = (selector: string) => {
+      const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    return { at: box(".section-nav"), bar: box(".navbar"), main: box("main") };
+  });
+};
 
 for (const width of [768, 1280, 1900]) {
   test(`every section lists its pages at the left at ${width}px`, async ({ page }, info) => {
@@ -33,17 +44,13 @@ for (const width of [768, 1280, 1900]) {
       await page.goto(route);
       const list = page.getByTestId("section-nav");
       await expect(list, route).toHaveAttribute("data-section", section, { timeout: 90_000 });
-      // The bar takes a second row when its Domains picker arrives after the page (the Context
-      // pages' picker waits for the server's technical domains), and the list moves down with it.
-      // So a page the picker narrows is read once the picker is in the bar.
+      // A page the Domains picker narrows is read once the picker is in the bar.
       if (picker) {
         await expect(page.getByTestId("navbar-domain-trigger"), route).toBeVisible({
           timeout: 90_000,
         });
       }
-      const at = await box(page, ".section-nav");
-      const bar = await box(page, ".navbar");
-      const main = await box(page, "main");
+      const { at, bar, main } = await layout(page);
       expect(Math.round(at.width), route).toBe(listWidth);
       expect(Math.round(at.x), route).toBe(0);
       expect(Math.round(at.y), `${route}: under the top bar`).toBe(Math.round(bar.y + bar.height));

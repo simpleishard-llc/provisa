@@ -35,9 +35,12 @@ from provisa.agents.contract import (
     AgentContract,
     AgentSetting,
     LayoutBlock,
+    View,
     layout_refusal,
     settings_refusal,
+    views_refusal,
 )
+from provisa.agents.plan import PlanStep, plan_refusal, reasoning
 from provisa.agents.skills import Skill
 from provisa.core.auth_models import ApiAuth
 from provisa.core.paging import PaginationConfig
@@ -2335,6 +2338,8 @@ class Agent(BaseModel):  # REQ-2465
     # there is no agent open to every role.
     domain_id: str = Field(min_length=1)
     roles: list[str] = Field(min_length=1)
+    # What it is for, in a sentence: read by whoever picks an agent, and by the agent itself.
+    purpose: str | None = None
     # Contract: what it asks and the results it returns; none is a question answered in text.
     contract: AgentContract | None = None
     # Behaviour.
@@ -2344,9 +2349,15 @@ class Agent(BaseModel):  # REQ-2465
     # Folders in the Agent Skills format, each kept whole.
     skills: list[Skill] = Field(default_factory=list)
     settings: list[AgentSetting] = Field(default_factory=list)
+    # The words or requests that should update its results, in plain words, judged by meaning.
+    update_when: str | None = None
+    # The steps it is (REQ-2479); an agent that reasons is one step done by the model.
+    plan: list[PlanStep] = Field(default_factory=reasoning)
     # Presentation: whether it has a page, how that is laid out, and what it opens with.
     chat_page: bool = False
     layout: list[LayoutBlock] = Field(default_factory=list)
+    # The views its page offers, the one it opens in first; none leaves it to what it returns.
+    views: list[View] = Field(default_factory=list)
     opening_message: str | None = None
     suggested_questions: list[str] = Field(default_factory=list)
 
@@ -2376,8 +2387,11 @@ class Agent(BaseModel):  # REQ-2465
     @model_validator(mode="after")
     def _parts_hold_together(self) -> "Agent":
         contract = self.contract or AgentContract()
-        refusal = settings_refusal(self.settings, contract) or layout_refusal(
-            self.layout, contract, self.settings
+        refusal = (
+            settings_refusal(self.settings, contract)
+            or layout_refusal(self.layout, contract, self.settings)
+            or views_refusal(self.views)
+            or plan_refusal(self.plan)
         )
         if refusal is not None:
             raise ValueError(f"agent {self.name!r}: {refusal}")

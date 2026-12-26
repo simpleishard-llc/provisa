@@ -604,6 +604,16 @@ agents = Table(
     Column("contract", JSON(none_as_null=True)),
     Column("settings", JSON, nullable=False, default=list, server_default="[]"),
     Column("layout", JSON, nullable=False, default=list, server_default="[]"),
+    Column("purpose", Text),
+    Column("update_when", Text),  # what should update its results, in plain words
+    # The steps it is (agents.plan): one done by the model, for an agent that reasons.
+    Column(
+        "plan",
+        JSON,
+        nullable=False,
+        server_default='[{"name": "answer", "does": "model"}]',
+    ),
+    Column("views", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 # REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in

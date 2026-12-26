@@ -112,6 +112,7 @@
     "shortContainerRegistries": "קונטיינרים",
     "shortObservability": "טלמטריה",
     "shortPlatformObservability": "טלמטריית פלטפורמה",
-    "shortRequests": "בקשות"
+    "shortRequests": "בקשות",
+    "itemAgents": "סוכנים"
   }
 }
