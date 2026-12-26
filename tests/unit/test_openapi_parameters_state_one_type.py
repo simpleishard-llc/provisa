@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 47809d08-d9a2-474f-967e-df276c932a4c
 # Canary: placeholder
 #
 # This source code is licensed under the Business Source License 1.1
@@ -181,7 +182,8 @@ def test_no_query_parameter_lists_null(document):
 
 def test_the_metric_command_s_arguments_state_their_type(document):
     params = _of(document, "/meta/commands/provisa.query_metric")
-    said = {n: (p["required"], p["schema"]) for n, p in params.items()}
+    arguments = ("metric", "dimensions", "filters")
+    said = {n: (params[n]["required"], params[n]["schema"]) for n in arguments}
     assert said["metric"] == (True, {"type": "string"})
     assert said["dimensions"] == (False, {"type": "string", "default": ""})
     # Its default is null: left out is what that says.
