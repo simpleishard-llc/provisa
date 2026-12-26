@@ -100,14 +100,14 @@ beforeEach(() => {
 
 describe("AdminDashboard", () => {
   it("is titled with a one-line description of what it shows", () => {
-    render(<AdminDashboard title="Admin — Dashboard" counts={counts} />);
+    render(<AdminDashboard counts={counts} />);
     expect(screen.getByTestId("dashboard-description")).toHaveTextContent(
       t("adminDashboard.description"),
     );
   });
 
   it("shows one System health tile per component, each with its status", () => {
-    render(<AdminDashboard title="Admin — Dashboard" counts={counts} />);
+    render(<AdminDashboard counts={counts} />);
     for (const key of ["engine", "metadata", "cache", "mv", "protocols"]) {
       expect(screen.getByTestId(`health-tile-${key}`)).toBeInTheDocument();
     }
@@ -124,7 +124,7 @@ describe("AdminDashboard", () => {
   });
 
   it("names the stopped protocols on one tile, and a disabled one is not stopped", () => {
-    render(<AdminDashboard title="Admin — Dashboard" counts={counts} />);
+    render(<AdminDashboard counts={counts} />);
     const tile = within(screen.getByTestId("health-tile-protocols"));
     expect(tile.getByText(t("adminDashboard.protocolsStopped", { count: 1 }))).toBeInTheDocument();
     expect(tile.getByText("Bolt")).toBeInTheDocument();
@@ -132,7 +132,7 @@ describe("AdminDashboard", () => {
   });
 
   it("gives each status dot a lightness of its own, not only a colour", () => {
-    render(<AdminDashboard title="Admin — Dashboard" counts={counts} />);
+    render(<AdminDashboard counts={counts} />);
     const ok = screen
       .getByTestId("health-tile-engine-status")
       .querySelector("[data-status]") as HTMLElement;
@@ -146,7 +146,7 @@ describe("AdminDashboard", () => {
   });
 
   it("keeps the full System health table reachable from the tiles", async () => {
-    render(<AdminDashboard title="Admin — Dashboard" counts={counts} />);
+    render(<AdminDashboard counts={counts} />);
     fireEvent.click(screen.getByTestId("health-tile-protocols-link"));
     expect(
       await screen.findByRole("columnheader", { name: t("systemHealth.colComponent") }),
@@ -154,7 +154,7 @@ describe("AdminDashboard", () => {
   });
 
   it("shows each model count as a card leading to its page", () => {
-    render(<AdminDashboard title="Admin — Dashboard" counts={counts} />);
+    render(<AdminDashboard counts={counts} />);
     expect(screen.getByTestId("stat-card-Sources")).toHaveAttribute("href", "/sources");
     expect(screen.getByTestId("stat-card-Sources-figure")).toHaveTextContent("4");
     expect(screen.getByTestId("stat-card-Views-materialized")).toHaveTextContent(
@@ -164,7 +164,7 @@ describe("AdminDashboard", () => {
   });
 
   it("shows the Use cards for 24 h, and choosing 7 d updates them to the last 7 days", async () => {
-    render(<AdminDashboard title="Admin — Dashboard" counts={counts} />);
+    render(<AdminDashboard counts={counts} />);
     expect(await screen.findByTestId("use-queries-figure")).toHaveTextContent("10");
     expect(screen.getByTestId("use-queries-change")).toHaveTextContent(
       t("adminDashboard.changePct", { change: "+100", period: t("adminDashboard.period.24h") }),
@@ -181,7 +181,7 @@ describe("AdminDashboard", () => {
   });
 
   it("colours a slower p95 as bad and a higher hit rate as good", async () => {
-    render(<AdminDashboard title="Admin — Dashboard" counts={counts} />);
+    render(<AdminDashboard counts={counts} />);
     const p95 = await screen.findByTestId("use-p95-change");
     expect(p95).toHaveTextContent(
       t("adminDashboard.changePct", { change: "+100", period: t("adminDashboard.period.24h") }),
@@ -195,7 +195,7 @@ describe("AdminDashboard", () => {
 
   it("says there is no data while the query audit log is off, never 0", async () => {
     fetchDashboardUsage.mockResolvedValue("audit_log_off");
-    render(<AdminDashboard title="Admin — Dashboard" counts={counts} />);
+    render(<AdminDashboard counts={counts} />);
     expect(await screen.findByTestId("use-audit-log-off")).toHaveTextContent(
       t("adminDashboard.auditLogOff"),
     );
@@ -203,7 +203,7 @@ describe("AdminDashboard", () => {
   });
 
   it("keeps the MCP server panel below, collapsed", () => {
-    render(<AdminDashboard title="Admin — Dashboard" counts={counts} />);
+    render(<AdminDashboard counts={counts} />);
     expect(screen.getByTestId("mcp-server-panel")).toBeInTheDocument();
   });
 });

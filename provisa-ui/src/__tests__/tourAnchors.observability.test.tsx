@@ -72,7 +72,7 @@ vi.mock("../api/admin", async (orig) => ({
 }));
 
 import { AdminPage } from "../pages/AdminPage";
-import type { McpServerStatus } from "../api/admin";
+import type { DashboardUsage, McpServerStatus } from "../api/admin";
 
 // GET /admin/mcp-server as it answers a caller holding observability: the full status, tool list
 // included (provisa/api/mcp/status.py). step23's Dashboard lists those tools.
@@ -89,9 +89,21 @@ const MCP_SERVER: McpServerStatus = {
   principal_env_var: "PROVISA_MCP_PRINCIPAL",
 };
 
+// GET /admin/dashboard/usage as it answers a caller holding observability over a period with no
+// queries (provisa/audit/usage_summary.py): step23's Dashboard draws its Use cards from it.
+const USAGE: DashboardUsage = {
+  period: "24h",
+  window_start: "2026-12-20T12:00:00+00:00",
+  window_end: "2026-12-21T12:00:00+00:00",
+  queries: { count: 0, prior_count: 0, per_hour: [] },
+  cache: { hit_rate: null, prior_hit_rate: null, most_missed: null },
+  latency: { p95_ms: null, prior_p95_ms: null, slowest_source: null },
+};
+
 function answer(url: string): object {
   if (url.includes("/traces/")) return { traces: [] };
   if (url.endsWith("/admin/mcp-server")) return MCP_SERVER;
+  if (url.includes("/admin/dashboard/usage")) return USAGE;
   return {};
 }
 

@@ -101,7 +101,6 @@ const SECURITY_SUBTAB: Record<string, "encryption" | "authentication"> = {
 
 // REQ-2277: the tabs that are list pages draw their own header (title, filter, add).
 const OWN_HEADER: ReadonlySet<string> = new Set([
-  "Dashboard", // REQ-2428: its header holds the period switch
   "Tags",
   "Classification",
   "Org Secrets",
@@ -210,9 +209,7 @@ export function AdminPage() {
       {/* Anchor the tour waits on: step23 highlights the navbar link, which exists before this
           page has painted, so it gates on the admin content itself. */}
       <Stack gap="lg" data-tour="admin-content">
-        {activeTab === "Dashboard" && counts !== null && (
-          <AdminDashboard title={adminTitle} counts={counts} />
-        )}
+        {activeTab === "Dashboard" && counts !== null && <AdminDashboard counts={counts} />}
 
         {activeTab === "Environments" && <EnvironmentsTab title={adminTitle} />}
 

@@ -8,16 +8,14 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2428: the Admin Dashboard at a glance. Titled with a one-line description of what it shows,
-// with a 24 h | 7 d | 30 d period switch that sets the period of every card that reports change
-// or use. Top to bottom: Needs attention (absent when nothing does), System health, Model, Use,
-// then the MCP server panel, collapsed.
+// REQ-2428: the Admin Dashboard at a glance, under the Admin page's title: a one-line description
+// of what it shows, beside a 24 h | 7 d | 30 d period switch that sets the period of every card
+// that reports change or use. Top to bottom: Needs attention (absent when nothing does), System
+// health, Model, Use, then the MCP server panel, collapsed.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Settings } from "lucide-react";
 import { Group, SegmentedControl, Stack, Text } from "@mantine/core";
-import { PageTitle } from "../../PageTitle";
 import { CollapsibleItem, Collapsibles } from "../../collapsible/Collapsible";
 import { McpServerTab } from "../McpServerTab";
 import { DASHBOARD_PERIODS, type DashboardPeriod } from "../../../api/admin";
@@ -26,47 +24,36 @@ import { HealthTiles } from "./HealthTiles";
 import { ModelCards, type ModelCounts } from "./ModelCards";
 import { UseCards } from "./UseCards";
 
-export function AdminDashboard({ title, counts }: { title: string; counts: ModelCounts }) {
+export function AdminDashboard({ counts }: { counts: ModelCounts }) {
   const { t } = useTranslation();
   const [period, setPeriod] = useState<DashboardPeriod>("24h");
   return (
-    <>
-      <div className="page-header">
-        <PageTitle icon={Settings}>{title}</PageTitle>
-        <Group
-          className="page-actions"
-          gap="xs"
-          wrap="nowrap"
-          justify="flex-end"
-          style={{ gridColumn: 3 }}
-        >
-          <SegmentedControl
-            size="xs"
-            value={period}
-            onChange={(value) => setPeriod(value as DashboardPeriod)}
-            data={DASHBOARD_PERIODS.map((p) => ({
-              value: p,
-              label: t(`adminDashboard.period.${p}`),
-            }))}
-            aria-label={t("adminDashboard.periodLabel")}
-            data-testid="dashboard-period"
-          />
-        </Group>
-      </div>
-      <Stack gap="lg" data-testid="admin-dashboard">
+    <Stack gap="lg" data-testid="admin-dashboard">
+      <Group justify="space-between" wrap="nowrap" gap="md">
         <Text c="dimmed" data-testid="dashboard-description">
           {t("adminDashboard.description")}
         </Text>
-        <NeedsAttention />
-        <HealthTiles />
-        <ModelCards counts={counts} />
-        <UseCards period={period} />
-        <Collapsibles id="admin.dashboard.mcp-server" testId="mcp-server-panel">
-          <CollapsibleItem value="mcp" defaultOpen={false} title={t("navBar.itemMcpServer")}>
-            <McpServerTab />
-          </CollapsibleItem>
-        </Collapsibles>
-      </Stack>
-    </>
+        <SegmentedControl
+          size="xs"
+          value={period}
+          onChange={(value) => setPeriod(value as DashboardPeriod)}
+          data={DASHBOARD_PERIODS.map((p) => ({
+            value: p,
+            label: t(`adminDashboard.period.${p}`),
+          }))}
+          aria-label={t("adminDashboard.periodLabel")}
+          data-testid="dashboard-period"
+        />
+      </Group>
+      <NeedsAttention />
+      <HealthTiles />
+      <ModelCards counts={counts} />
+      <UseCards period={period} />
+      <Collapsibles id="admin.dashboard.mcp-server" testId="mcp-server-panel">
+        <CollapsibleItem value="mcp" defaultOpen={false} title={t("navBar.itemMcpServer")}>
+          <McpServerTab />
+        </CollapsibleItem>
+      </Collapsibles>
+    </Stack>
   );
 }
