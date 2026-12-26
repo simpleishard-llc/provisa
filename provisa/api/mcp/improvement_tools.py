@@ -185,8 +185,11 @@ def _about(conversation: list[Any], question: str | None) -> dict[str, Any]:
     return (ran or answered or asked)[-1]
 
 
-def drafted(given: Mapping[str, Any], conversation: list[Any]) -> improvements.Improvement:
-    """The request a model's call drafts, with what the answer it is about came from."""
+def drafted(
+    given: Mapping[str, Any], conversation: list[Any], agent: str | None = None
+) -> improvements.Improvement:
+    """The request a model's call drafts, with what the answer it is about came from. ``agent``: the
+    agent whose chat it is made in."""
     about = _about(conversation, given.get("question"))
     named = given.get("object")
     return improvements.Improvement(
@@ -197,6 +200,7 @@ def drafted(given: Mapping[str, Any], conversation: list[Any]) -> improvements.I
         answer=improvements.without_rows("\n\n".join(about["answer"])) or None,
         statements=tuple(about["statements"]),
         commands=tuple(about["commands"]),
+        agent=agent,
     )
 
 
@@ -205,6 +209,8 @@ def as_admin_request(asked: improvements.Improvement, domains: list[str]) -> dic
     body: dict[str, Any] = {"text": asked.text, "kind": asked.kind}
     if asked.object is not None:
         body["object"] = {"type": asked.object.type, "name": asked.object.name}
+    if asked.agent is not None:
+        body["agent"] = asked.agent
     body |= {
         "question": asked.question,
         "answer": asked.answer,
@@ -220,10 +226,16 @@ def as_admin_request(asked: improvements.Improvement, domains: list[str]) -> dic
 
 
 async def proposed(
-    state: Any, role: str, calls: list[dict], conversation: list[Any], request: Any
+    state: Any,
+    role: str,
+    calls: list[dict],
+    conversation: list[Any],
+    request: Any,
+    agent: str | None = None,
 ) -> tuple[dict[str, dict], dict[str, str]]:
     """Each request_improvement call, by call id: the admin_request the person confirms, or why it
-    cannot be put to them, so the model corrects it before they are asked."""
+    cannot be put to them, so the model corrects it before they are asked. ``agent``: the agent
+    whose chat it is made in, which the request names (REQ-2465)."""
     from provisa.api.admin._guards import require_active_org_id
     from provisa.api.admin.capabilities import allowed_domains_request
     from provisa.api.engine_error_names import client_text
@@ -234,7 +246,7 @@ async def proposed(
         if call["name"] != REQUEST_IMPROVEMENT:
             continue
         try:
-            asked = drafted(call["input"], conversation)
+            asked = drafted(call["input"], conversation, agent)
             viewer = Viewer(role, allowed_domains_request(request))
             async with state.model_db.acquire() as conn:
                 kept = await improvements.prepare(

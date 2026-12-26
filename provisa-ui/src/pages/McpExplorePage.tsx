@@ -19,7 +19,9 @@ import {
 } from "../hooks/useMcpChat";
 import { ChatArtifact } from "../components/ChatArtifact";
 import { useTranslation } from "react-i18next";
-import { Alert, Badge, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
+import { Link } from "react-router-dom";
+import { RoutePageHelp } from "../components/RoutePageHelp";
+import { Alert, Anchor, Badge, Button, Code, Group, Loader, Text, TextInput } from "@mantine/core";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
 import {
@@ -454,6 +456,12 @@ export function McpExplorePage() {
   return (
     <ExploreShell testId="mcp-explore" answered={answered}>
       <ExploreMain>
+        <Group justify="space-between" mb="xs">
+          <Anchor component={Link} to="/agents" size="sm" data-testid="back-to-agents">
+            {t("agents.all")}
+          </Anchor>
+          <RoutePageHelp placement="own" />
+        </Group>
         <HelpBubble
           title={t("mcpExplore.roleNoteHelpTitle")}
           paragraphs={[t("mcpExplore.roleNoteTooltip")]}

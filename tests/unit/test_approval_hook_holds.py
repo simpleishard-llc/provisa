@@ -344,6 +344,7 @@ def viewed(two, monkeypatch):
             semantic_sql=body,
             status=MVStatus.FRESH,
             last_refresh_at=time.time(),
+            region="us" if kind == "bitemporal in its region" else None,
         )
         mv.built = mv.definition
         stored = mv.stored_table()
@@ -356,8 +357,10 @@ def viewed(two, monkeypatch):
         monkeypatch.setattr("provisa.mv.view_read._home_copy", lambda *_a: home)
         state.view_sql_map = {"sales.v": body}
         state.role_build_inputs = {"withdrawn_tables": []}
-        if kind == "bitemporal":
-            state.bitemporal_view_reads = {"sales.v": (stored, None)}
+        if kind.startswith("bitemporal"):
+            from provisa.mv.bitemporal import BitemporalSpec
+
+            state.bitemporal_view_reads = {"sales.v": (stored, BitemporalSpec(key=("id",)))}
         state.view_context = context
         state.org_id = "root"
         return two
@@ -374,7 +377,7 @@ _VIEW_READS = [
 
 @pytest.mark.asyncio
 @_every_path
-@pytest.mark.parametrize("kind", ["bitemporal", "home copy"])
+@pytest.mark.parametrize("kind", ["bitemporal", "bitemporal in its region", "home copy"])
 @pytest.mark.parametrize("sql", _VIEW_READS)
 async def test_a_view_answered_from_its_own_rows_cannot_hold_the_filter(viewed, path, kind, sql):
     p = viewed(kind)

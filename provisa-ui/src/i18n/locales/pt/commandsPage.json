@@ -73,6 +73,7 @@
     "editGrantAria": "Editar as funções às quais {{name}} é concedido",
     "grantDefault": "Funções padrão: {{roles}}",
     "useDefaultGrant": "Usar funções padrão",
-    "grantResetMessage": "\"{{name}}\" é concedido às suas funções padrão"
+    "grantResetMessage": "\"{{name}}\" é concedido às suas funções padrão",
+    "typeAgent": "Agente"
   }
 }

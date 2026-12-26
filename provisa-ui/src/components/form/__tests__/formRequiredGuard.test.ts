@@ -24,8 +24,8 @@ const SRC = resolve(__dirname, "../../..");
  * file passes, its entry goes, so the list only shrinks.
  */
 const NOT_YET_CONVERTED: Readonly<Record<string, string>> = {
-  "components/ChatPanel.tsx":
-    "the primary <Button> disabled by draft; the primary <Button> disabled by otherText",
+  "components/ChatConversation.tsx": "the primary <Button> disabled by draft",
+  "components/ChatRequests.tsx": "the primary <Button> disabled by otherText",
   "components/TagAssignmentForm.tsx": "<FormFooter>'s Save disabled by incomplete",
   "components/admin/AuthTab.tsx": "<FormFooter>'s Save disabled by incomplete",
   "components/admin/EncryptionTab.tsx": "<FormFooter>'s Save disabled by incomplete",

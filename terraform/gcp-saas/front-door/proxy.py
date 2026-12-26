@@ -49,6 +49,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("front-door")
 
 CONFIG_PATH = "/etc/provisa-front-door/config.json"
+#: The cost guard's limits and the hours it has counted (cost_guard.py, on this same machine).
+GUARD_CONFIG_PATH = Path("/etc/provisa-front-door/cost-guard.json")
+GUARD_STATE_PATH = Path("/var/lib/provisa-cost-guard/state.json")
 with open(CONFIG_PATH, encoding="utf-8") as fh:
     CFG = json.load(fh)
 
@@ -101,6 +104,17 @@ ASLEEP_PGWIRE_MESSAGE = (
     "Provisa is asleep, and a protocol connection does not wake it. Open the web UI in a browser "
     "to wake it (about five minutes), then connect again."
 )
+#: Hours that must be left of the day's limit for a visitor to wake the coordinator: with less, the
+#: cost guard would suspend it again while it was still coming up or just after.
+WAKE_MIN_HOURS = 0.5
+#: An address is a visitor, whose traffic keeps the coordinator awake, once its browser has run the
+#: waking page or it has exchanged this much in VISITOR_WINDOW_SECONDS. A scanner's probe is a few
+#: hundred bytes: on 2026-12-25, 148 addresses probed the ports, and any one of them kept it awake.
+VISITOR_BYTES = 64 * 1024
+VISITOR_WINDOW_SECONDS = 3600.0
+#: How long a suspend may take before the coordinator is stopped instead (a good one took 1 to 3 minutes).
+SUSPEND_WAIT_SECONDS = 300.0
+SUSPEND_POLL_SECONDS = 10.0
 SPLICE_BUF = 65536
 #: How long a spliced connection may carry no byte either way before the proxy drops it. It must
 #: outlast the slowest request the app answers in one go: the UI server's own proxy timeout
@@ -124,6 +138,9 @@ _status_cache = ("", 0.0)
 _health_cache: dict[int, tuple[bool, float]] = {}
 #: What each port's last /health probe got, and how long it took: the reason a 503 is logged with.
 _health_why: dict[int, tuple[str, float]] = {}
+
+#: Per address: when its window began, the bytes it has exchanged since, whether its browser ran the page.
+_peers: dict[str, tuple[float, int, bool]] = {}
 
 _metadata_token = ("", 0.0)
 
@@ -266,6 +283,46 @@ def _touch() -> None:
     _last_activity = time.monotonic()
 
 
+def note_traffic(peer: str, size: int, ran_page: bool = False) -> bool:
+    """Count ``size`` bytes for this address and say whether it is a visitor (VISITOR_BYTES)."""
+    now = time.monotonic()
+    with _state_lock:
+        for old in [a for a, (at, _, _) in _peers.items() if now - at > VISITOR_WINDOW_SECONDS]:
+            del _peers[old]
+        # An address not seen in this window starts one.
+        at, seen, page = _peers.get(peer, (now, 0, False))
+        page = page or ran_page
+        _peers[peer] = (at, seen + size, page)
+    return page or seen + size >= VISITOR_BYTES
+
+
+def opens_again_at(demo: bool = False) -> datetime.datetime | None:
+    """When the coordinator, and for a demo's page the sandbox VM too, may next be woken; None: now.
+
+    The cost guard suspends it past its daily hours, so a wake then was undone within minutes while
+    the page still promised it in five (2026-12-25). Its own limits and counted hours are read here.
+    """
+    limits = json.loads(GUARD_CONFIG_PATH.read_text())["daily_max_hours"]
+    # The guard writes the state at its first run: before it, no hours have been counted.
+    if not GUARD_STATE_PATH.exists():
+        return None
+    state = json.loads(GUARD_STATE_PATH.read_text())
+    needed = [INSTANCE, SANDBOX_INSTANCE] if demo and SANDBOX_INSTANCE else [INSTANCE]
+    now = time.time()
+    for minutes in range(0, 24 * 60 + 1, 5):
+        at = now + minutes * 60
+        # A machine the guard has not counted yet has no entry: it has run no hours.
+        if all(
+            sum(max(0.0, end - max(start, at - 24 * 3600)) for start, end in state.get(name, []))
+            <= (limits[name] - WAKE_MIN_HOURS) * 3600
+            for name in needed
+        ):
+            break
+    if minutes == 0:
+        return None
+    return datetime.datetime.fromtimestamp(at, datetime.timezone.utc)
+
+
 def counts_as_activity(peer: str) -> bool:
     """Whether a connection from this address is evidence the coordinator is in use."""
     addr = ipaddress.ip_address(peer)
@@ -349,17 +406,24 @@ def _https_ready(port: int) -> bool:
     return _backend_ready(port, fresh=True)
 
 
-def _splice(client: socket.socket, backend: socket.socket, activity: bool) -> None:
+def _splice(
+    client: socket.socket, backend: socket.socket, activity: bool, peer: str | None = None
+) -> None:
     """Pump bytes between the two sockets.
 
     ``activity`` says whether this connection may reset the idle clock -- see counts_as_activity.
     An unrecognised client is still served; it simply does not vote on the coordinator's lifetime.
+    With ``peer``, neither does an address until it is a visitor (note_traffic).
     """
+
+    def used(size: int) -> None:
+        if activity and (peer is None or note_traffic(peer, size)):
+            _touch()
+
     global _active_conns
     with _state_lock:
         _active_conns += 1
-    if activity:
-        _touch()
+    used(0)
     try:
         # Both sockets stay BLOCKING. select() only decides what is readable; the
         # write is a blocking sendall, which is the only way it can deliver a body
@@ -382,8 +446,7 @@ def _splice(client: socket.socket, backend: socket.socket, activity: bool) -> No
                     return
                 if not data:
                     return
-                if activity:
-                    _touch()
+                used(len(data))
                 try:
                     pairs[sock].sendall(data)
                 except OSError:
@@ -391,8 +454,7 @@ def _splice(client: socket.socket, backend: socket.socket, activity: bool) -> No
     finally:
         with _state_lock:
             _active_conns -= 1
-        if activity:
-            _touch()
+        used(0)
         for sock in (client, backend):
             try:
                 sock.close()
@@ -497,6 +559,25 @@ def waking_page(text: tuple[str, str]) -> str:
     )
 
 
+def out_of_hours_text(at: datetime.datetime) -> tuple[str, str]:
+    return (
+        "Out of running time for today",
+        "This environment runs a limited number of hours a day, and today's are used up. "
+        f"It opens again at about {at:%H:%M} UTC.",
+    )
+
+
+def out_of_hours_json(at: datetime.datetime) -> dict:
+    """The answer to a fetch while the day's hours are used up, in waking_json's shape."""
+    wait = max(60, int(at.timestamp() - time.time()))
+    return {
+        "detail": " ".join(out_of_hours_text(at)[1:]),
+        "code": "front_door.coordinator_out_of_hours",
+        "params": {"opens_at": at.isoformat(timespec="minutes"), "retry_after_seconds": wait},
+        "retry_after_seconds": wait,
+    }
+
+
 def waking_json(waking: bool) -> dict:
     """The answer to a fetch. REQ-1350 error shape: `code` is what the UI's catalog translates,
     `detail` is the English sentence it falls back to when the key is absent."""
@@ -564,7 +645,7 @@ def _from_own_origin(headers: dict[str, str]) -> bool:
     return bool(host) and headers.get("origin") == f"https://{host}" and site == "same-origin"
 
 
-def _wake_request(port: int, request: bytes) -> tuple[str, dict] | None:
+def _wake_request(port: int, request: bytes, peer: str) -> tuple[str, dict] | None:
     """The answer to the waking page's wake POST, waking what it asks for; None for any other
     request. Only the browser port serves the page, so only it takes the POST."""
     method, target, headers = _parse_head(request)
@@ -574,8 +655,13 @@ def _wake_request(port: int, request: bytes) -> tuple[str, dict] | None:
     if PORTS[port]["wake_style"] != "html" or not _from_own_origin(headers):
         log.info("refused a wake POST on :%s: not from the waking page's own origin", port)
         return "403 Forbidden", {"error": "not_same_origin"}
-    trigger_wake()
     page = urllib.parse.parse_qs(query).get("for", ["/"])[0]
+    opens = opens_again_at(_is_demo_path(page))
+    if opens is not None:
+        log.info("refused a wake from %s: the day's hours are used up until %s", peer, opens)
+        return "503 Service Unavailable", out_of_hours_json(opens)
+    note_traffic(peer, 0, ran_page=True)
+    trigger_wake()
     if _is_demo_path(page):
         wake_sandbox()
     return "202 Accepted", {"status": "waking"}
@@ -599,7 +685,7 @@ def _drain(tls: socket.socket) -> None:
         pass
 
 
-def _serve_wake_response(client: socket.socket, port: int) -> None:
+def _serve_wake_response(client: socket.socket, port: int, peer: str) -> None:
     if not (TLS_CERT and TLS_KEY):
         # No TLS material in this deploy: a plaintext answer on an HTTPS port is
         # useless to the browser, so just close (the wake was already triggered).
@@ -611,7 +697,7 @@ def _serve_wake_response(client: socket.socket, port: int) -> None:
         tls = ctx.wrap_socket(client, server_side=True)
         tls.settimeout(10)
         request = tls.recv(SPLICE_BUF)
-        woke = _wake_request(port, request)
+        woke = _wake_request(port, request, peer)
         if woke is not None:
             code, answer = woke
             payload = json.dumps(answer).encode()
@@ -625,11 +711,17 @@ def _serve_wake_response(client: socket.socket, port: int) -> None:
             tls.close()
             return
         waking = wake_text_applies()
+        opens = opens_again_at(_names_a_demo(request)) if asleep() else None
+        text = WAKING_TEXT if waking else UPDATING_TEXT
+        if opens is not None:
+            text = out_of_hours_text(opens)
         if PORTS[port]["wake_style"] == "html" and _wants_html(request):
-            body = waking_page(WAKING_TEXT if waking else UPDATING_TEXT).encode()
+            body = waking_page(text).encode()
             ctype = "text/html; charset=utf-8"
         else:
-            body = json.dumps(waking_json(waking)).encode()
+            body = json.dumps(
+                waking_json(waking) if opens is None else out_of_hours_json(opens)
+            ).encode()
             ctype = "application/json"
         tls.sendall(
             b"HTTP/1.1 503 Service Unavailable\r\n"
@@ -791,7 +883,7 @@ def _handle(client: socket.socket, port: int, peer: str) -> None:
         if _https_ready(port):
             backend = _backend_connect(port)
             if backend:
-                _splice(client, backend, activity)
+                _splice(client, backend, activity, peer)
                 return
         if not activity:
             client.close()
@@ -810,11 +902,11 @@ def _handle(client: socket.socket, port: int, peer: str) -> None:
             _status_cache[0] or "unknown",
             "waking from idle" if waking_from_idle() else "not woken by this proxy",
         )
-        _serve_wake_response(client, port)
+        _serve_wake_response(client, port, peer)
         return
     backend = _backend_connect(port)
     if backend:
-        _splice(client, backend, activity)
+        _splice(client, backend, activity, peer)
         return
     if not activity:
         client.close()
@@ -830,7 +922,7 @@ def _handle(client: socket.socket, port: int, peer: str) -> None:
         time.sleep(3)
         backend = _backend_connect(port)
         if backend:
-            _splice(client, backend, activity)
+            _splice(client, backend, activity, peer)
             return
     client.close()
 
@@ -883,16 +975,38 @@ def reap_idle() -> None:
     """Suspend the coordinator if it is idle (idle_stop_due), as the sandbox VM suspends itself
     (provisa.scheduler.jobs.stop_idle_sandbox_vm), never stop it: a stopped coordinator booted the
     VM, its containers and the API's lifespan again on the next hit (minutes), where a suspended
-    one resumes them as they were (REQ-2006). trigger_wake resumes it (wake_verb). A failed call
-    is the log's; the next tick asks again."""
+    one resumes them as they were (REQ-2006). trigger_wake resumes it (wake_verb).
+
+    Google can accept a suspend and then not do it (UNSUPPORTED_OPERATION, 2026-12-13 to 12-24), so
+    the instance itself is watched until it is down; one still up is stopped, which ends the bill. A
+    failed call is the log's; the next tick asks again."""
     try:
         idle_for = idle_stop_due()
         if idle_for is None:
             return
         log.info("idle %.0fs >= %ss; suspending %s", idle_for, IDLE_STOP_SECONDS, INSTANCE)
         _compute_api("POST", f"instances/{INSTANCE}/suspend")
+        if went_down():
+            return
+        # Someone may have come back to it meanwhile: then it is in use, not refusing.
+        if idle_stop_due() is None:
+            return
+        log.error("%s did not suspend in %.0fs; stopping it", INSTANCE, SUSPEND_WAIT_SECONDS)
+        _compute_api("POST", f"instances/{INSTANCE}/stop")
+        if not went_down():
+            log.error("%s is still up after a suspend and a stop", INSTANCE)
     except urllib.error.URLError as exc:
         log.error("idle suspend failed: %s", exc)
+
+
+def went_down() -> bool:
+    """Watch the coordinator until it is down (True), or SUSPEND_WAIT_SECONDS pass (False)."""
+    deadline = time.monotonic() + SUSPEND_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        if coordinator_status(fresh=True) in ("SUSPENDED", "STOPPED", "TERMINATED"):
+            return True
+        time.sleep(SUSPEND_POLL_SECONDS)
+    return False
 
 
 def _idle_reaper() -> None:

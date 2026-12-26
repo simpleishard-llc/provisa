@@ -15,7 +15,8 @@
 // REQ-2277.
 
 export const WORK_SURFACES: Readonly<Record<string, readonly string[]>> = {
-  Explore: ["pages/McpExplorePage.tsx"],
+  // The general chat, and the page of an agent, which is a chat too (REQ-2465).
+  Explore: ["pages/McpExplorePage.tsx", "pages/AgentPage.tsx"],
   // The Ontology page (its term list, Ontology View and imports), the lineage graph and the schema
   // explorer's graph of the query schema.
   "the ontology and graph views": [

@@ -34,6 +34,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from itertools import groupby
 from typing import Any, NamedTuple
 
+from provisa.agents import chat_page
 from provisa.core import request_deadline
 from provisa.core.connection_loop import run_on_own_thread
 from provisa.core.limits import request_timeout_for, request_timeout_setting
@@ -83,6 +84,8 @@ ONLY_READS: dict[str, bool] = {
     "refresh_mv": False,
     "upload_code": False,
     "request_improvement": False,
+    # An agent's own (agents.chat_page).
+    **chat_page.ONLY_READS,
     # The person's screen, and what is put to them.
     "read_screen": True,
     "navigate": False,
@@ -170,7 +173,8 @@ ONLY_READS: dict[str, bool] = {
 
 
 def check(tools: set[str]) -> None:
-    """Refuse a build in which Polly's tools and ``ONLY_READS`` differ."""
+    """Refuse a build in which Polly's tools, with an agent's own, and ``ONLY_READS`` differ."""
+    tools = tools | chat_page.ONLY_READS.keys()
     missing = sorted(tools - ONLY_READS.keys())
     if missing:
         raise RuntimeError(

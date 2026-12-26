@@ -186,6 +186,14 @@ PAGES: dict[str, PollyPage] = {
         "review=constraints or review=classifications, suggestions=<table id>",
     ),
     "/metrics": PollyPage("governed metrics", tags=True),
+    "/agents": PollyPage(
+        "the agents the person may use, each with its purpose, its domain, its chat and its "
+        "address for MCP clients; the first is the general chat, /explore. An agent is defined on "
+        "/commands"
+    ),
+    "/agents/:name": PollyPage(
+        "an agent's own page: one conversation with it, not yours, seen as Results or as Chat"
+    ),
     "/data-products": PollyPage(
         "data products",
         "query parameters: product=<id>, contract=<id>, search=<text>; with product: "

@@ -73,6 +73,7 @@
     "editGrantAria": "עריכת התפקידים שמקבלים את {{name}}",
     "grantDefault": "תפקידי ברירת מחדל: {{roles}}",
     "useDefaultGrant": "שימוש בתפקידי ברירת המחדל",
-    "grantResetMessage": "\"{{name}}\" מוענקת לתפקידי ברירת המחדל שלה"
+    "grantResetMessage": "\"{{name}}\" מוענקת לתפקידי ברירת המחדל שלה",
+    "typeAgent": "סוכן"
   }
 }

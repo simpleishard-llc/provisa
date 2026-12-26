@@ -135,17 +135,19 @@ export type DetailPage = keyof typeof DETAIL_VIEWS;
 // A function and a webhook may hold the same name (each table keeps its own names unique; the
 // admin API checks only its own), so a webhook's id names its kind. A function's is its bare name,
 // as links built before REQ-2241 name it.
-export type CommandKind = "function" | "webhook";
-const WEBHOOK = "webhook:";
+// An agent is the third kind (REQ-2478).
+export type CommandKind = "function" | "webhook" | "agent";
+const PREFIXES = { webhook: "webhook:", agent: "agent:" } as const;
 /** The `commands` id of a command of `kind` named `name`. */
 export function commandId(kind: CommandKind, name: string): string {
-  return kind === "webhook" ? `${WEBHOOK}${name}` : name;
+  return kind === "function" ? name : `${PREFIXES[kind]}${name}`;
 }
 /** The command a `commands` id names. */
 export function readCommandId(id: string): { kind: CommandKind; name: string } {
-  return id.startsWith(WEBHOOK)
-    ? { kind: "webhook", name: id.slice(WEBHOOK.length) }
-    : { kind: "function", name: id };
+  for (const kind of ["webhook", "agent"] as const) {
+    if (id.startsWith(PREFIXES[kind])) return { kind, name: id.slice(PREFIXES[kind].length) };
+  }
+  return { kind: "function", name: id };
 }
 
 /**

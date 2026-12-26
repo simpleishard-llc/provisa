@@ -494,6 +494,10 @@ class _OpenStream:
         self.end()
 
 
+#: What DuckDB raises when it will answer nothing more on the instance.
+INSTANCE_ENDED = (duckdb.FatalException, duckdb.InternalException)
+
+
 class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def __init__(
         self, *, materialize_dsn: str | None = None, store_engine: Any | None = None

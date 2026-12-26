@@ -124,8 +124,7 @@ def test_a_roles_repeated_graphql_rows_build_its_governance_once(monkeypatch):
         return real(role_id, *args, **kwargs)
 
     monkeypatch.setattr(stage2, "build_governance_context", counted)
-    monkeypatch.setattr(provenance, "_kept", {})
-    monkeypatch.setattr(provenance, "_kept_model", ())
+    provenance._kept.clear()
     _schema, ctx = _build()
     tables = [
         {
@@ -153,14 +152,53 @@ def test_a_roles_repeated_graphql_rows_build_its_governance_once(monkeypatch):
     assert builds == ["admin", "admin"]
     assert rebuilt["row_filters"] == {"1": {"filter": "region = 'eu'", "session_variables": []}}
     # Only the current inputs are kept: the replaced row filters' summaries are gone ...
-    ((own, kept),) = provenance._kept.values()
+    ((_model, roles),) = provenance._kept.values()
+    ((own, kept),) = roles.values()
     assert own[0] is state.rls_contexts["admin"] and list(kept) == [(1,)]
 
     # ... and a rebuilt model drops every role's kept summaries.
     state.tables = [dict(t) for t in tables]
     enforced_for_request(state, "admin", state.surfaces["admin"])((1,))
     assert builds == ["admin"] * 3
-    assert provenance._kept_model[1] is state.tables and len(provenance._kept) == 1
+    ((model, roles),) = provenance._kept.values()
+    assert model[1] is state.tables and list(roles) == ["admin"]
+
+
+def test_a_replaced_models_context_is_let_go_with_it():
+    """REQ-2149: a rebuild forgets the replaced model's table list (``OrgRuntime.publish_model``),
+    and what the audit writer kept of that model goes with it, not at the next GraphQL request:
+    until then it held the replaced model's compilation context, a second whole names table."""
+    import gc
+    import weakref
+
+    from provisa.audit import provenance
+    from provisa.core import identity_caches
+    from tests.unit.test_mutation_sql import _build
+
+    def replaced_model():
+        _schema, ctx = _build()
+        column = {"column_name": "id", "visible_to": ["admin"]}
+        table = {"id": 1, "domain_id": "sales", "schema_name": "public", "table_name": "orders"}
+        state = RoleState(
+            contexts={"admin": ctx},
+            rls_contexts={"admin": RLSContext(rules={})},
+            masking_rules={},
+            tables=[{**table, "columns": [column]}],
+            relationships=[],
+            roles={"admin": {"id": "admin", "capabilities": [], "domain_access": ["*"]}},
+        )
+        summary = enforced_for_request(state, "admin", state.surfaces["admin"])
+        summary((1,))
+        assert provenance._kept
+        identity_caches.forget(state.tables)
+        after_the_forget = weakref.ref(ctx)
+        summary((1,))  # a row of the replaced model, named on the writer's thread once it ends
+        return after_the_forget
+
+    context = replaced_model()
+    gc.collect()
+    assert not provenance._kept
+    assert context() is None
 
 
 #: What an entry keeps of a statement read live in eu, and what a hit on it says.

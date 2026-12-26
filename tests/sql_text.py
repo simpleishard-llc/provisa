@@ -366,14 +366,15 @@ def expand_view_refs(sql: str, view_sql_map: Any, *, mark: bool = False, **kwarg
     return sql if expanded is None else _written(expanded)
 
 
-def read_stored_views(sql: str, state: Any, gov: Any) -> Any:
+def read_stored_views(sql: str, state: Any, gov: Any, travel: Any = None) -> Any:
     """``view_read.read_stored_view_tree`` of a governed statement read once: awaitable, the
     statement as it was written when no stored view is read."""
     from provisa.mv import view_read
 
     async def _read_stored() -> str:
         tree = _read(sql)
-        return _written(tree) if await view_read.read_stored_view_tree(tree, state, gov) else sql
+        changed = await view_read.read_stored_view_tree(tree, state, gov, travel)
+        return _written(tree) if changed else sql
 
     return _read_stored()
 

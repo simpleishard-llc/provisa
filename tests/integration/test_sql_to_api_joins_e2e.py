@@ -279,3 +279,31 @@ def test_a_left_joins_rest_and_jsonapi_equivalents_read_the_related_row(instance
     assert {r["attributes"]["species"] for r in body["included"]} == {
         r["species"] for r in stated if r["species"] is not None
     }
+
+
+#: The SQL explorer's join of the junction between pets and playgroups, which is no node of the
+#: graph, and each other way its tables are joined and named.
+_JUNCTION_JOINS = [
+    'SELECT playgroup_members."id" playgroup_members_id, playgroup_members."pet_id", '
+    'playgroup_members."playgroup_id", playgroup_members."joined_on", playgroup_members."note", '
+    'pets."available", pets."breed_name", pets."id" pets_id, pets."name", pets."price", '
+    'pets."species" FROM "pet_store"."playgroup_members" playgroup_members '
+    'JOIN "pet_store"."pets" pets ON playgroup_members."pet_id" = pets."id"',
+    "SELECT p.name AS pet, g.name AS playgroup, m.note FROM pet_store.pets p "
+    "JOIN pet_store.playgroup_members m ON m.pet_id = p.id "
+    "JOIN pet_store.playgroups g ON m.playgroup_id = g.id",
+]
+
+
+@pytest.mark.parametrize("sql", _JUNCTION_JOINS)
+def test_a_junctions_join_converts_on_every_surface_and_its_cypher_answers_its_rows(instance, sql):
+    converted = _post(instance, "/data/sql/convert", {"sql": sql})
+    assert set(converted) == {"graphql", "rest", "jsonapi", "grpc", "mcp", "cypher", "sparql"}
+    for surface, answer in converted.items():
+        assert answer["query"] or (answer["clause"] and answer["reason"]), (surface, answer)
+    cypher = converted["cypher"]["query"]
+    assert cypher is not None, converted["cypher"]
+    stated = _values(_post(instance, "/data/sql", {"sql": sql})["data"]["sql"])
+    assert stated
+    answered = _values(_post(instance, "/data/cypher", {"query": cypher, "params": {}})["rows"])
+    assert sorted(answered) == sorted(stated), cypher

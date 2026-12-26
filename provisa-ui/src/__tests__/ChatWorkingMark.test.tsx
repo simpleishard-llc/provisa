@@ -29,7 +29,9 @@ const CSS = readFileSync(resolve(__dirname, "../components/ChatWorkingMark.css")
 const ME: ChatAuthor = { kind: "person", name: "Ada Lovelace", picture: null };
 
 function list(messages: ChatMsg[], busy: boolean) {
-  return render(<ChatMessageList messages={messages} busy={busy} me={ME} />);
+  return render(
+    <ChatMessageList answeredBy={{ kind: "polly" }} messages={messages} busy={busy} me={ME} />,
+  );
 }
 
 /** The declarations of the first rule whose selector is exactly `selector`, inside `css`. */

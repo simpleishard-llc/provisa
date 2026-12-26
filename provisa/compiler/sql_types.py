@@ -474,7 +474,10 @@ class CompilationContext:
 
     def written_side(self, table_id: int, side: exp.Expr) -> exp.Expr:  # REQ-1586
         """``side``, a relationship's registered expression over table ``table_id``, with each
-        column it names as :meth:`written`."""
+        column it names as :meth:`written`: ``side`` itself when each is so already, so a side
+        many relationships share stays one tree (:func:`fill_alias` copies it at each use)."""
+        if all(self.written(table_id, c.name) == c.name for c in side.find_all(exp.Column)):
+            return side
 
         def put(node: exp.Expr) -> exp.Expr:
             if isinstance(node, exp.Column) and self.written(table_id, node.name) != node.name:
@@ -482,7 +485,7 @@ class CompilationContext:
                 return exp.Column(this=named, table=node.args.get("table"))
             return node
 
-        return side.copy().transform(put)
+        return side.transform(put)
 
 
 # --- Compiled query result ---
