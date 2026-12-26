@@ -514,9 +514,11 @@ async def _answered_query(  # REQ-2135
     query: str, request: Request, surface: Any, role_id: str, state: Any
 ) -> Response:
     """Answer the SPARQL query ``query`` in the graph session bound now."""
+    from provisa.api.data.endpoint_helpers import _check_role_capability
     from provisa.api.rest.cypher_router import statement_stats
     from provisa.cache.middleware import build_cache_headers
     from provisa.executor import stats as query_stats
+    from provisa.security.rights import Capability
     from provisa.sparql_query.results import (
         NotAcceptable,
         negotiate,
@@ -538,6 +540,8 @@ async def _answered_query(  # REQ-2135
     # REQ-1911: X-Provisa-Stats: true answers the statement's time split with it.
     stats_enabled = request.headers.get("x-provisa-stats", "").lower() == "true"
     if stats_enabled:
+        # REQ-2155: reading needs no query_development; the physical SQL the stats show does.
+        _check_role_capability(state.roles.get(role_id), Capability.QUERY_DEVELOPMENT)
         query_stats.begin()
     t0 = time.perf_counter()
     answered = await _solutions(query, compiled, read, request.headers, surface, role_id, state)

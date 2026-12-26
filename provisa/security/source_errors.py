@@ -682,18 +682,26 @@ def told(
     ``of_a_role``: the statement is a role's, and what the role is served is not known here, so no
     name of the source's is told."""
     names = _Names(statement, of_a_role or (statement is not None and statement.of_a_role))
-    return _told(exc, names, {})
+    return _told(exc, names, _Seen())
 
 
-#: Each error already told in one call of :func:`told`, by its id, and what it is told as (an error
-#: can be its own cause, through others, and a group the cause of its own member).
-_Seen = dict[int, BaseException]
+class _Seen(dict[int, BaseException]):
+    """Each error already told in one call of :func:`told`, by its id, and what it is told as (an
+    error can be its own cause, through others, and a group the cause of its own member).
+    ``leading_to``: by a group's id, each (error, link) that leads to the group while its members
+    are told, pointed at the group told once it is."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.leading_to: dict[int, list[tuple[BaseException, str]]] = {}
 
 
 def _told(exc: Exception, names: _Names, seen: _Seen) -> Exception:
     """:func:`told` of ``exc``, of a group each of its members."""
     if isinstance(exc, ExceptionGroup):
-        return _told_group(exc, names, seen)
+        said = _told_group(exc, names, seen)
+        assert isinstance(said, ExceptionGroup), "an ExceptionGroup of errors is told as one"
+        return said
     under = _wrapped(exc)
     if _own_values(names.statement, _raises_with(exc)) and not _out_of_memory(
         exc if under is None else under
@@ -708,14 +716,16 @@ def _told(exc: Exception, names: _Names, seen: _Seen) -> Exception:
     return _without_notes(_unmarked(said))
 
 
-def _told_group(group: ExceptionGroup, names: _Names, seen: _Seen) -> Exception:
+def _told_group(group: BaseExceptionGroup, names: _Names, seen: _Seen) -> BaseExceptionGroup:
     """``group`` with each of its members told by the rule every error is: itself where none
     changes, else the same group of the members told, raised from what it was raised from."""
     earlier = seen.get(id(group))
-    if isinstance(earlier, ExceptionGroup):  # a group's id is only ever the group's, or its told
+    # A group's id is only ever the group's, or its told.
+    if isinstance(earlier, BaseExceptionGroup):
         return earlier
-    seen[id(group)] = group  # what a member that leads back to it meets
-    members = [_told(member, names, seen) for member in group.exceptions]
+    seen[id(group)] = group  # what a member that leads back to it meets, until it is told
+    seen.leading_to[id(group)] = []
+    members = [_told_member(member, names, seen) for member in group.exceptions]
     said = group
     if any(told_as is not member for told_as, member in zip(members, group.exceptions)):
         said = group.derive(members)
@@ -723,8 +733,21 @@ def _told_group(group: ExceptionGroup, names: _Names, seen: _Seen) -> Exception:
         said.__suppress_context__ = group.__suppress_context__
         said.__traceback__ = group.__traceback__
         seen[id(group)] = said
+    for at, link in seen.leading_to.pop(id(group)):
+        setattr(at, link, said)
     _tell_what_led_to(said, names, seen, again=True)
     return _without_notes(said)
+
+
+def _told_member(member: BaseException, names: _Names, seen: _Seen) -> BaseException:
+    """A member of a group, told: an error by :func:`_told`, a group of a ``BaseExceptionGroup``
+    by :func:`_told_group`, and any other (``KeyboardInterrupt``) itself, what led to it told."""
+    if isinstance(member, Exception):
+        return _told(member, names, seen)
+    if isinstance(member, BaseExceptionGroup):
+        return _told_group(member, names, seen)
+    _tell_what_led_to(member, names, seen)
+    return _without_notes(member)
 
 
 def _without_notes[E: BaseException](exc: E) -> E:
@@ -1065,7 +1088,10 @@ def _tell_what_led_to(
             led = getattr(at, link)
             if led is None:
                 continue
-            if isinstance(led, ExceptionGroup):
+            if isinstance(led, BaseExceptionGroup):
+                if id(led) in seen.leading_to:  # its members are being told: the group told later
+                    seen.leading_to[id(led)].append((at, link))
+                    continue
                 setattr(at, link, _told_group(led, names, seen))
                 continue
             if isinstance(led, Exception) and _of_a_database(led):
