@@ -227,7 +227,11 @@ export function ResultsGrid({
     // minHeight 0: in a box only capped in height (a list that grows to its rows), the grid shrinks
     // to the cap and its rows scroll.
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+      {/* REQ-2430: the grid's controls change only what it shows (an export writes a file for
+          the reader), so Polly's presses on them ask no one to confirm (data-changes here, on
+          the filter chips and on the header row). */}
       <div
+        data-changes="false"
         style={{
           display: "flex",
           alignItems: "center",
@@ -379,6 +383,7 @@ export function ResultsGrid({
             fontSize: "0.72rem",
           }}
           data-testid="filter-chips"
+          data-changes="false"
         >
           {activeFilters.map((f) => (
             <Badge
@@ -423,7 +428,7 @@ export function ResultsGrid({
               minWidth: "100%",
             }}
           >
-            <thead>
+            <thead data-changes="false">
               <tr>
                 {displayColumns.map((c) => {
                   const sortIdx = sorts.findIndex((s) => s.col === c);

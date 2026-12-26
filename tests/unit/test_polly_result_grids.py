@@ -80,3 +80,9 @@ def test_all_the_data_is_written_into_the_statement_unrun_for_explore_only():
     assert all_data not in without_explore
     # The grid's own controls are hers on every page that shows a result.
     assert "RESHAPING A RESULT ON SCREEN" in without_explore
+
+
+def test_a_sampled_reshape_is_the_one_simple_request_that_gets_a_plan():
+    from provisa.api.mcp import polly_plan
+
+    assert "except a result reshaped on screen from a sample" in polly_plan.SYSTEM_SECTION

@@ -109,6 +109,17 @@ describe("Polly on the results grid", () => {
     expect(pets()).toEqual(["Rex", "Kit"]);
   });
 
+  it("asks no one to confirm a grid press on a page that declares every press a change", async () => {
+    // /odata's presses are all declared changes (chat.py _left_to_run); the grid's mark decides.
+    render(<Harness />);
+    await run([
+      { do: "press", target: { testId: "results-sort-price" }, changes: true },
+      { do: "press", target: { testId: "results-group-pet" }, changes: true },
+      { do: "press", target: { testId: "clear-filters-btn" }, changes: true },
+    ]);
+    expect((await grid()).sort).toEqual([{ column: "price", dir: "asc" }]);
+  });
+
   it("groups by a column and reports the grouping", async () => {
     render(<Harness />);
     await run([{ do: "press", target: { testId: "results-group-pet" } }]);
