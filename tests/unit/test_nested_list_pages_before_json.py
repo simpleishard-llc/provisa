@@ -164,7 +164,7 @@ def _pages(sql: str) -> list[exp.CTE]:
     return list(sqlglot.parse_one(sql, read="duckdb").find_all(exp.CTE))
 
 
-_BY_ID = "order_by: [{id: asc}, {kind: asc}]"
+_BY_ID = "order_by: [{id: asc}, {kind: asc}, {area: asc}]"
 _TRIPS = "trips(order_by: [{id: asc}]) { id fare }"
 #: Reads whose every order is whole, so each has one answer.
 PAGED = {
@@ -294,10 +294,10 @@ def _operators(operators: list[dict]) -> list[dict]:
 
 
 def _rows_made_json(con, sql: str, params: list) -> int:
-    """The rows whose JSON the plan built, numbered in their list, as it ran."""
+    """The most rows a projection of the plan wrote as it ran: the children's, where their JSON is."""
     ((_, plan),) = con.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params).fetchall()
-    (numbered,) = (o for o in _operators(json.loads(plan)["operator"]) if o["type"] == "WINDOW")
-    return numbered["intermediate_rows"]
+    operators = _operators(json.loads(plan)["operator"])
+    return max(o["intermediate_rows"] for o in operators if o["type"] == "PROJECTION")
 
 
 def test_json_is_built_for_the_children_of_the_page_alone(duck, whole_table):
