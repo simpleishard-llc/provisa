@@ -68,6 +68,30 @@ _REFUSED = {
     f"UPDATE ONLY {_T} SET region = 'new'": "ONLY",
     f"UPDATE {_T} TABLESAMPLE (10) SET region = 'new'": "TABLESAMPLE",
     f"UPDATE {_T} PARTITION (p0) SET region = 'new'": "PARTITION",
+    # On a table it reads: without the part that table matches more rows, which are written.
+    f"DELETE FROM {_T} AS a USING ONLY {_T} AS b WHERE a.id = b.id": "ONLY on 'people'",
+    f"DELETE FROM {_T} WHERE id IN (SELECT id FROM ONLY {_T})": "ONLY on 'people'",
+    f"WITH k AS (SELECT id FROM ONLY {_T}) DELETE FROM {_T} AS a USING k WHERE a.id = k.id": (
+        "ONLY on 'people'"
+    ),
+    f"WITH k AS (SELECT id FROM ONLY {_T}), w AS (DELETE FROM {_T} AS a USING k "
+    "WHERE a.id = k.id RETURNING a.id) SELECT id FROM w": "ONLY on 'people'",
+    f"DELETE FROM {_T} WHERE id IN (SELECT id FROM {_T} FOR SYSTEM_TIME AS OF '2020-01-01')": (
+        "AS OF on 'people'"
+    ),
+    f"DELETE FROM {_T} WHERE id IN (SELECT id FROM {_T} TABLESAMPLE SYSTEM (10))": (
+        "TABLESAMPLE on 'people'"
+    ),
+    f"DELETE FROM {_T} WHERE id IN (SELECT id FROM {_T} PARTITION (p0))": "PARTITION",
+    f"UPDATE {_T} AS a SET region = 'new' FROM ONLY {_T} AS b WHERE a.id = b.id": (
+        "ONLY on 'people'"
+    ),
+    f"MERGE INTO ONLY {_T} AS a USING {_ONE} AS b ON a.id = b.id WHEN MATCHED THEN DELETE": (
+        "ONLY on 'people'"
+    ),
+    f"MERGE INTO {_T} AS a USING ONLY {_T} AS b ON a.id = b.id WHEN MATCHED THEN DELETE": (
+        "ONLY on 'people'"
+    ),
 }
 
 #: Statements that read beyond the table they write, served: each writes the row of id 1 alone.

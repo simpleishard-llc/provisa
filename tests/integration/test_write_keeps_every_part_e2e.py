@@ -144,6 +144,8 @@ _REFUSED = [
     "DELETE FROM {p} ORDER BY id LIMIT 1",
     "UPDATE {p} AS a JOIN {l} AS b ON a.id = b.id SET region = 'gone'",
     "UPDATE {p} SET region = 'gone' ORDER BY id LIMIT 1",
+    "DELETE FROM {p} WHERE id IN (SELECT id FROM ONLY {l})",
+    "UPDATE {p} AS a SET region = 'gone' FROM ONLY {l} AS b WHERE a.id = b.id",
 ]
 _WITHOUT_2 = [(1, "east"), (3, "east")]
 _SET_2 = [(1, "east"), (2, "gone"), (3, "east")]
