@@ -1635,3 +1635,41 @@ async def test_endpoint_unknown_metric_is_named(convert):
     body = await _convert(convert, "SELECT value FROM metrics.nope")
     assert body["graphql"]["clause"] == "FROM metrics"
     assert "nope" in body["graphql"]["reason"]
+
+
+# --- Provisa's own GraphQL-shape SQL ------------------------------------------------------------
+
+
+def _shown(model, text: str, *, flat: bool) -> str:
+    """The statement the GraphQL page opens ``text`` in SQL as (api/admin/dev_queries.py): the
+    compiled statement before governance, its tables semantic, its values the provisa-params
+    directive; shaped, or plain where ``flat``."""
+    from provisa.compiler.params import render_with_params, with_params
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.core.domain_policy import without_key_marks
+
+    document = parse_query(model.schema, text, None, ctx=model.ctx)
+    (compiled,) = compile_query(document, model.ctx, None, flat=flat, row_ids=False)
+    tree = make_semantic_sql(with_params(compiled.statement_copy(), compiled.params), model.ctx)
+    return without_key_marks(render_with_params(tree))
+
+
+def _converted(model, sql: str) -> dict:
+    tree = parse_statement(sql)
+    qualify_tables(tree, model.ctx, model.path_map)
+    return graphql_equivalents(tree, sql, model.schema, model.ctx, model.path_map)
+
+
+#: The maintainer's query (2026-12-26 screenshot), on the demo's assignments and their breed.
+_ASSIGNMENTS_WITH_BREED = (
+    "{ assignments(limit: 25) { id employee_id breed_name status breed { species name } } }"
+)
+
+
+def test_the_graphql_pages_shaped_sql_converts_back(joined):
+    sql = _shown(joined, _ASSIGNMENTS_WITH_BREED, flat=False)
+    assert "ROW_NUMBER() OVER" in sql  # the head-of-key read a to-one field compiles to
+    out = _converted(joined, sql)
+    assert out["graphql"].query == _ASSIGNMENTS_WITH_BREED
+    assert out["rest"].query is not None
+    assert out["mcp"].query == {"tool": "run_sql", "arguments": {"sql": sql}}

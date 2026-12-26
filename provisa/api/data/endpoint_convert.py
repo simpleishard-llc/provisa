@@ -13,8 +13,10 @@
 One converter for every caller -- the SQL explorer's Convert to API button and a metric's GraphQL
 Query it (REQ-1319) alike. The statement's syntax tree is read as a root-field read and written as
 GraphQL, and from it as REST, JSON:API, gRPC and MCP (``compiler/sql_to_api.py``); Cypher is the
-statement through the SQL-to-Cypher translator (``cypher/sql_to_cypher.py``), and SPARQL that
-Cypher through the Cypher-to-SPARQL export (``sparql_query/export.py ir_to_sparql``). A read of
+statement through the SQL-to-Cypher translator (``cypher/sql_to_cypher.py``) -- or, for a
+statement Provisa wrote from a GraphQL query that the translator has no form for, that query lowered
+to Cypher as the GraphQL page lowers it (``graphql_front/lower.py``) -- and SPARQL that Cypher
+through the Cypher-to-SPARQL export (``sparql_query/export.py ir_to_sparql``). A read of
 the reserved ``metrics`` schema is the metric expanded to its SQL first (REQ-1317). Each surface
 answers its query, or the clause with no equivalent there and why.
 """
@@ -35,6 +37,7 @@ from provisa.compiler.sql_to_api import (
     Equivalent,
     NoEquivalent,
     graphql_equivalents,
+    is_graphql_shape,
     parse_statement,
     qualify_tables,
 )
@@ -70,11 +73,31 @@ def _expanded(tree: exp.Expr, state: Any) -> exp.Expr:  # object-ok: AppState
     return expanded
 
 
+def _lowered(
+    graphql: str,
+    schema: Any,  # object-ok: GraphQLSchema
+    label_map: Any,  # object-ok: CypherLabelMap
+    ctx: Any,  # object-ok: CompilationContext
+) -> Equivalent:
+    """``graphql`` lowered to Cypher in its answer's shape, or the reason it has no form."""
+    from provisa.compiler.parser import parse_query
+    from provisa.cypher.printer import CypherPrintRefused, print_cypher
+    from provisa.graphql_front.lower import GRAPHQL, GraphQLLoweringRefused, lower_root
+
+    document = parse_query(schema, graphql, None, ctx=ctx)
+    try:
+        root = lower_root(document, 0, ctx, label_map, None, GRAPHQL)
+        return Equivalent(print_cypher(root.statement))
+    except (GraphQLLoweringRefused, CypherPrintRefused) as exc:
+        return Equivalent(None, "the statement", f"has no Cypher form: {exc}")
+
+
 def _cypher(
     tree: exp.Expr,
     label_map: Any,  # object-ok: CypherLabelMap
     ctx: Any,  # object-ok: CompilationContext
     graphql: Equivalent,
+    schema: Any,  # object-ok: GraphQLSchema
 ) -> Equivalent:
     """The statement through the SQL-to-Cypher translator. The translator answers no form
     without saying why (its documented None), so the clause named is the one with no root-field
@@ -90,6 +113,10 @@ def _cypher(
         return Equivalent(None, "JOIN", str(exc))
     if cypher is not None:
         return Equivalent(cypher)
+    if graphql.query is not None and is_graphql_shape(tree):
+        # REQ-2377 (amended 2026-12-26): Provisa's own GraphQL-shape SQL has the Cypher of the
+        # GraphQL query it was written from, answered in that query's shape.
+        return _lowered(graphql.query, schema, label_map, ctx)
     if graphql.clause is not None:
         return Equivalent(None, graphql.clause, graphql.reason)
     having = tree.args.get("having")
@@ -163,7 +190,7 @@ async def sql_convert_endpoint(  # REQ-2377
         )
     equivalents = graphql_equivalents(tree, request.sql, surface.schema, ctx, path_map)
     label_map = _build_label_map(ctx, role_id, state, request.sql)
-    cypher = _cypher(tree, label_map, ctx, equivalents["graphql"])
+    cypher = _cypher(tree, label_map, ctx, equivalents["graphql"], surface.schema)
     equivalents["cypher"] = cypher
     equivalents["sparql"] = await _sparql(cypher, label_map, ctx, state, role_id)
     return _answer(equivalents)
