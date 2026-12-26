@@ -252,6 +252,9 @@ def test_an_output_name_and_an_ordinal_name_the_column_they_stand_for():
         # an output name is the output it names before any column of the table
         "SELECT name AS employees FROM s.co ORDER BY employees LIMIT 3",
         "SELECT name, employees FROM s.co ORDER BY 1 LIMIT 3",
+        "SELECT name AS Employees FROM s.co ORDER BY employees LIMIT 3",
+        # the ordinal counts the columns a star stands for
+        "SELECT *, listed FROM s.co ORDER BY 2 LIMIT 3",
         "SELECT DISTINCT employees FROM s.co ORDER BY employees LIMIT 3",
         "SELECT employees, count(*) FROM s.co GROUP BY employees ORDER BY employees LIMIT 3",
     ],

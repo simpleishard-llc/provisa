@@ -139,11 +139,14 @@ def _key(
     outputs = select.expressions
     if isinstance(term, exp.Literal) and not term.is_string and str(term.this).isdigit():
         index = int(term.this) - 1
-        term = outputs[index].unalias() if 0 <= index < len(outputs) else None
+        if not 0 <= index < len(outputs) or any(o.is_star for o in outputs[: index + 1]):
+            return None  # a star before it: the ordinal counts the columns the star stands for
+        term = outputs[index].unalias()
     elif isinstance(term, exp.Column) and not term.table:
-        # A bare name in a SELECT's ORDER BY is the output it names first (PostgreSQL's rule).
-        named = [o for o in outputs if o.alias_or_name == term.name]
-        if len(named) > 1:
+        # A bare name in a SELECT's ORDER BY is the output it names first (PostgreSQL's rule),
+        # an unquoted name in whatever case.
+        named = [o for o in outputs if o.alias_or_name.lower() == term.name.lower()]
+        if len(named) > 1 or any(o.alias_or_name != term.name for o in named):
             return None
         if named:
             term = named[0].unalias()
