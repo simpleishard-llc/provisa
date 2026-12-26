@@ -31,7 +31,7 @@
     "cacheHitRate": "Tasa de aciertos de caché",
     "p95": "Tiempo de consulta (percentil 95)",
     "noData": "Sin consultas",
-    "noPrior": "Sin consultas en las {{period}} anteriores",
+    "noPrior": "No hay cifra de las {{period}} anteriores para comparar",
     "changePct": "{{change}} % frente a las {{period}} anteriores",
     "changePoints": "{{change}} puntos frente a las {{period}} anteriores",
     "perHourLabel": "Consultas por hora",

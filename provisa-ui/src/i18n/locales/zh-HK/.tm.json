@@ -13334,7 +13334,7 @@
   "zh-HK/adminDashboard.json::adminDashboard.cacheHitRate": "Cache hit rate",
   "zh-HK/adminDashboard.json::adminDashboard.p95": "95th-percentile query time",
   "zh-HK/adminDashboard.json::adminDashboard.noData": "No queries",
-  "zh-HK/adminDashboard.json::adminDashboard.noPrior": "No queries in the prior {{period}}",
+  "zh-HK/adminDashboard.json::adminDashboard.noPrior": "No figure for the prior {{period}} to compare with",
   "zh-HK/adminDashboard.json::adminDashboard.changePct": "{{change}}% vs the prior {{period}}",
   "zh-HK/adminDashboard.json::adminDashboard.changePoints": "{{change}} points vs the prior {{period}}",
   "zh-HK/adminDashboard.json::adminDashboard.perHourLabel": "Queries per hour",

@@ -31,7 +31,7 @@
     "cacheHitRate": "快取命中率",
     "p95": "查詢時間（第 95 百分位）",
     "noData": "沒有查詢",
-    "noPrior": "前 {{period}} 內沒有查詢",
+    "noPrior": "前 {{period}} 沒有可比較的數值",
     "changePct": "較前 {{period}} {{change}}%",
     "changePoints": "較前 {{period}} {{change}} 個百分點",
     "perHourLabel": "每小時查詢數",

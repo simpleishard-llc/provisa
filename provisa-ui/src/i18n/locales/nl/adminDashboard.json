@@ -31,7 +31,7 @@
     "cacheHitRate": "Cachetrefferpercentage",
     "p95": "Querytijd (95e percentiel)",
     "noData": "Geen query’s",
-    "noPrior": "Geen query’s in de vorige {{period}}",
+    "noPrior": "Geen cijfer van de vorige {{period}} om mee te vergelijken",
     "changePct": "{{change}}% ten opzichte van de vorige {{period}}",
     "changePoints": "{{change}} punten ten opzichte van de vorige {{period}}",
     "perHourLabel": "Query’s per uur",

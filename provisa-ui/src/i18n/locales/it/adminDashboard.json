@@ -31,7 +31,7 @@
     "cacheHitRate": "Percentuale di hit della cache",
     "p95": "Tempo di query (95° percentile)",
     "noData": "Nessuna query",
-    "noPrior": "Nessuna query nei {{period}} precedenti",
+    "noPrior": "Nessun dato dei {{period}} precedenti da confrontare",
     "changePct": "{{change}}% rispetto ai {{period}} precedenti",
     "changePoints": "{{change}} punti rispetto ai {{period}} precedenti",
     "perHourLabel": "Query per ora",

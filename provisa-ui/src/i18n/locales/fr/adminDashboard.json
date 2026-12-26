@@ -31,7 +31,7 @@
     "cacheHitRate": "Taux de succès du cache",
     "p95": "Temps de requête (95e centile)",
     "noData": "Aucune requête",
-    "noPrior": "Aucune requête sur les {{period}} précédentes",
+    "noPrior": "Aucun chiffre des {{period}} précédentes à comparer",
     "changePct": "{{change}} % par rapport aux {{period}} précédentes",
     "changePoints": "{{change}} points par rapport aux {{period}} précédentes",
     "perHourLabel": "Requêtes par heure",

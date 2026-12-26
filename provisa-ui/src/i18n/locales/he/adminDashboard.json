@@ -31,7 +31,7 @@
     "cacheHitRate": "שיעור פגיעות במטמון",
     "p95": "זמן שאילתה (אחוזון 95)",
     "noData": "אין שאילתות",
-    "noPrior": "אין שאילתות ב-{{period}} הקודמות",
+    "noPrior": "אין נתון מ-{{period}} הקודמות להשוואה",
     "changePct": "{{change}}% לעומת {{period}} הקודמות",
     "changePoints": "{{change}} נקודות לעומת {{period}} הקודמות",
     "perHourLabel": "שאילתות לשעה",

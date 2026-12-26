@@ -13334,7 +13334,7 @@
   "ru/adminDashboard.json::adminDashboard.cacheHitRate": "Cache hit rate",
   "ru/adminDashboard.json::adminDashboard.p95": "95th-percentile query time",
   "ru/adminDashboard.json::adminDashboard.noData": "No queries",
-  "ru/adminDashboard.json::adminDashboard.noPrior": "No queries in the prior {{period}}",
+  "ru/adminDashboard.json::adminDashboard.noPrior": "No figure for the prior {{period}} to compare with",
   "ru/adminDashboard.json::adminDashboard.changePct": "{{change}}% vs the prior {{period}}",
   "ru/adminDashboard.json::adminDashboard.changePoints": "{{change}} points vs the prior {{period}}",
   "ru/adminDashboard.json::adminDashboard.perHourLabel": "Queries per hour",

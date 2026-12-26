@@ -22,9 +22,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from sqlalchemy import insert
+
 from provisa.api.admin import dashboard_router as router
 from provisa.api.errors import ApiError
-from provisa.audit.usage_summary import PERIOD_HOURS, UsageRow, summarize_usage
+from provisa.audit.usage_summary import PERIOD_HOURS, read_usage
+from provisa.core.schema_org import query_audit_log
 
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc)
 
@@ -35,31 +38,52 @@ def _row(
     *,
     route: str | None = "engine",
     query_hash: str = "h1",
-    audit_id: int = 1,
     sources: list[str] | None = None,
-) -> UsageRow:
-    return UsageRow(
-        id=audit_id,
-        logged_at=NOW - timedelta(hours=hours_ago),
-        duration_ms=duration_ms,
-        route=route,
-        query_hash=query_hash,
-        sources=sources if sources is not None else ["pg"],
-    )
+    status_code: int = 200,
+    tenant_id: str = "acme",
+) -> dict:
+    return {
+        "tenant_id": tenant_id,
+        "user_id": "alice",
+        "role_id": "analyst",
+        "query_hash": query_hash,
+        "table_names": [],
+        "source": "pgwire",
+        "status_code": status_code,
+        "duration_ms": duration_ms,
+        "region": "default",
+        "route": route,
+        "sources": sources if sources is not None else ["pg"],
+        "logged_at": NOW - timedelta(hours=hours_ago),
+    }
+
+
+async def _usage(control_plane, rows: list[dict], period: str = "24h") -> dict:
+    db = control_plane.org()
+    async with db.acquire() as conn:
+        for row in rows:
+            await conn.execute_core(insert(query_audit_log).values(**row))
+        return await read_usage(conn, "acme", period, NOW)
 
 
 def test_the_periods_are_24_hours_7_days_and_30_days():
     assert PERIOD_HOURS == {"24h": 24, "7d": 168, "30d": 720}
 
 
-def test_queries_are_counted_per_hour_over_the_period_with_the_prior_periods_count():
-    rows = [
-        _row(0.5, 10),
-        _row(0.6, 10),
-        _row(23.5, 10),
-        _row(30, 10),  # prior period
-    ]
-    usage = summarize_usage(rows, "24h", NOW)
+@pytest.mark.asyncio
+async def test_queries_are_counted_per_hour_over_the_period_with_the_prior_periods_count(
+    control_plane,
+):
+    usage = await _usage(
+        control_plane,
+        [
+            _row(0.5, 10),
+            _row(0.6, 10),
+            _row(23.5, 10),
+            _row(30, 10),  # prior period
+            _row(1, 10, tenant_id="other"),  # another org's
+        ],
+    )
     assert usage["queries"]["count"] == 3
     assert usage["queries"]["prior_count"] == 1
     hours = usage["queries"]["per_hour"]
@@ -69,61 +93,87 @@ def test_queries_are_counted_per_hour_over_the_period_with_the_prior_periods_cou
     assert sum(h["count"] for h in hours) == 3
 
 
-def test_the_seven_day_period_reads_seven_days_and_the_seven_before():
-    rows = [_row(24 * 3, 10), _row(24 * 10, 10), _row(24 * 20, 10)]
-    usage = summarize_usage(rows, "7d", NOW)
+@pytest.mark.asyncio
+async def test_the_seven_day_period_reads_seven_days_and_the_seven_before(control_plane):
+    usage = await _usage(
+        control_plane, [_row(24 * 3, 10), _row(24 * 10, 10), _row(24 * 20, 10)], "7d"
+    )
     assert usage["queries"]["count"] == 1
     assert usage["queries"]["prior_count"] == 1
     assert len(usage["queries"]["per_hour"]) == 168
 
 
-def test_cache_hit_rate_and_the_most_missed_query():
-    rows = [
-        _row(1, 5, route="cache", query_hash="a", audit_id=1),
-        _row(1, 50, route="engine", query_hash="b", audit_id=2),
-        _row(2, 50, route="direct", query_hash="b", audit_id=3),
-        _row(3, 50, route="engine", query_hash="c", audit_id=4),
-        _row(30, 5, route="cache", query_hash="a", audit_id=5),
-        _row(31, 50, route="engine", query_hash="a", audit_id=6),
-    ]
-    usage = summarize_usage(rows, "24h", NOW)
+@pytest.mark.asyncio
+async def test_cache_hit_rate_and_the_most_missed_query(control_plane):
+    usage = await _usage(
+        control_plane,
+        [
+            _row(1, 5, route="cache", query_hash="a"),
+            _row(3, 50, route="engine", query_hash="b"),
+            _row(1, 50, route="direct", query_hash="b"),
+            _row(3, 50, route="engine", query_hash="c"),
+            # not reads the cache could have answered: a command, a refusal, a failure
+            _row(1, 50, route="command", query_hash="d"),
+            _row(1, 50, route=None, query_hash="d", status_code=403),
+            _row(1, 50, route="engine", query_hash="d", status_code=500),
+            _row(30, 5, route="cache", query_hash="a"),
+            _row(31, 50, route="engine", query_hash="a"),
+        ],
+    )
     assert usage["cache"]["hit_rate"] == pytest.approx(0.25)
     assert usage["cache"]["prior_hit_rate"] == pytest.approx(0.5)
-    # the latest row of the hash missed most often, so its text can be read by its id
-    assert usage["cache"]["most_missed"] == {"query_hash": "b", "misses": 2, "audit_id": 2}
+    missed = usage["cache"]["most_missed"]
+    assert (missed["query_hash"], missed["misses"]) == ("b", 2)
+    # the latest of its rows, whose text the audit log's gated read tells
+    async with control_plane.org().acquire() as conn:
+        latest = (
+            await conn.execute_core(
+                query_audit_log.select()
+                .with_only_columns(query_audit_log.c.id)
+                .where(query_audit_log.c.query_hash == "b")
+                .order_by(query_audit_log.c.logged_at.desc())
+            )
+        ).first()
+    assert missed["audit_id"] == latest[0]
 
 
-def test_p95_and_the_slowest_source():
+@pytest.mark.asyncio
+async def test_p95_and_the_slowest_source(control_plane):
     rows = [_row(1, d, sources=["fast"]) for d in range(1, 21)] + [
         _row(2, 900, sources=["slow"]),
         _row(2, 1000, sources=["slow", "fast"]),
+        _row(30, 10, sources=["fast"]),
     ]
-    rows += [_row(30, 10, sources=["fast"])]
-    usage = summarize_usage(rows, "24h", NOW)
+    usage = await _usage(control_plane, rows)
     # 22 times, 1..20, 900 and 1000: rank 0.95 * 21 = 19.95, between 20 and 900
     assert usage["latency"]["p95_ms"] == pytest.approx(20 + 0.95 * 880)
     assert usage["latency"]["prior_p95_ms"] == pytest.approx(10.0)
     assert usage["latency"]["slowest_source"]["source"] == "slow"
+    assert usage["latency"]["slowest_source"]["p95_ms"] == pytest.approx(900 + 0.95 * 100)
 
 
-def test_a_cache_hit_reads_no_source_so_names_no_slowest_source():
-    usage = summarize_usage([_row(1, 9000, route="cache", sources=[])], "24h", NOW)
+@pytest.mark.asyncio
+async def test_a_cache_hit_read_no_source_so_names_no_slowest_source(control_plane):
+    usage = await _usage(control_plane, [_row(1, 9000, route="cache", sources=["pg"])])
     assert usage["latency"]["slowest_source"] is None
 
 
-def test_an_empty_period_has_no_rate_and_no_percentile_never_zero():
-    usage = summarize_usage([], "24h", NOW)
+@pytest.mark.asyncio
+async def test_an_empty_period_has_no_rate_and_no_percentile_never_zero(control_plane):
+    usage = await _usage(control_plane, [])
     assert usage["queries"]["count"] == 0
     assert usage["queries"]["prior_count"] == 0
     assert usage["cache"] == {"hit_rate": None, "prior_hit_rate": None, "most_missed": None}
     assert usage["latency"] == {"p95_ms": None, "prior_p95_ms": None, "slowest_source": None}
 
 
-def test_the_window_is_reported():
-    usage = summarize_usage([], "30d", NOW)
+@pytest.mark.asyncio
+async def test_the_window_is_reported(control_plane):
+    usage = await _usage(control_plane, [], "30d")
     assert usage["period"] == "30d"
     assert usage["window_end"] == NOW.isoformat()
     assert usage["window_start"] == (NOW - timedelta(hours=720)).isoformat()
+    assert len(usage["queries"]["per_hour"]) == 720
 
 
 def _request():

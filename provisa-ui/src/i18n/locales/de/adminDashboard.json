@@ -31,7 +31,7 @@
     "cacheHitRate": "Cache-Trefferquote",
     "p95": "Abfragezeit (95. Perzentil)",
     "noData": "Keine Abfragen",
-    "noPrior": "Keine Abfragen in den vorherigen {{period}}",
+    "noPrior": "Keine Vergleichszahl für die vorherigen {{period}}",
     "changePct": "{{change}} % gegenüber den vorherigen {{period}}",
     "changePoints": "{{change}} Punkte gegenüber den vorherigen {{period}}",
     "perHourLabel": "Abfragen pro Stunde",

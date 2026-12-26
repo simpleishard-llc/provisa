@@ -31,7 +31,7 @@
     "cacheHitRate": "缓存命中率",
     "p95": "查询时间（第 95 百分位）",
     "noData": "无查询",
-    "noPrior": "前 {{period}} 内无查询",
+    "noPrior": "前 {{period}} 没有可比较的数值",
     "changePct": "较前 {{period}} {{change}}%",
     "changePoints": "较前 {{period}} {{change}} 个百分点",
     "perHourLabel": "每小时查询数",

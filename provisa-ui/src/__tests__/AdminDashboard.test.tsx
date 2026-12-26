@@ -77,7 +77,10 @@ vi.mock("../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/admin")>()),
   fetchDashboardUsage: (p: DashboardPeriod) => fetchDashboardUsage(p),
   fetchMcpServer: () => new Promise(() => {}),
+  fetchAuditedStatement: (id: number) => fetchAuditedStatement(id),
 }));
+
+const fetchAuditedStatement = vi.fn<(id: number) => Promise<string>>();
 
 const counts = {
   sources: 4,
@@ -93,6 +96,7 @@ const counts = {
 beforeEach(() => {
   auth.capabilities = [];
   fetchDashboardUsage.mockReset();
+  fetchAuditedStatement.mockReset();
   fetchDashboardUsage.mockImplementation(async (p) =>
     p === "24h" ? usage("24h", 10, 5) : usage(p, 70, 0),
   );
@@ -200,6 +204,44 @@ describe("AdminDashboard", () => {
       t("adminDashboard.auditLogOff"),
     );
     expect(screen.queryByTestId("use-queries-figure")).toBeNull();
+  });
+
+  it("draws no change line for a measure the period has no figure for", async () => {
+    fetchDashboardUsage.mockResolvedValue({
+      ...usage("24h", 0, 5),
+      cache: { hit_rate: null, prior_hit_rate: 0.4, most_missed: null },
+      latency: { p95_ms: null, prior_p95_ms: 100, slowest_source: null },
+    });
+    render(<AdminDashboard counts={counts} />);
+    expect(await screen.findByTestId("use-p95-figure")).toHaveTextContent(
+      t("adminDashboard.noData"),
+    );
+    expect(screen.queryByTestId("use-p95-change")).toBeNull();
+    expect(screen.queryByTestId("use-cache-change")).toBeNull();
+  });
+
+  it("names the most-missed query by its text to a viewer the audit log tells it to", async () => {
+    auth.capabilities = ["view_governance"];
+    fetchAuditedStatement.mockResolvedValue("SELECT * FROM pets");
+    render(<AdminDashboard counts={counts} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("use-cache-most-missed")).toHaveTextContent("SELECT * FROM pets"),
+    );
+    expect(fetchAuditedStatement).toHaveBeenCalledWith(9);
+  });
+
+  it("names it by its hash to a viewer the audit log does not tell the text to", async () => {
+    auth.capabilities = ["view_governance"];
+    fetchAuditedStatement.mockRejectedValue(Object.assign(new Error("nope"), { status: 404 }));
+    render(<AdminDashboard counts={counts} />);
+    await waitFor(() => expect(fetchAuditedStatement).toHaveBeenCalled());
+    expect(await screen.findByTestId("use-cache-most-missed")).toHaveTextContent("abcdef012345");
+  });
+
+  it("does not read the text without view_governance", async () => {
+    render(<AdminDashboard counts={counts} />);
+    expect(await screen.findByTestId("use-cache-most-missed")).toHaveTextContent("abcdef012345");
+    expect(fetchAuditedStatement).not.toHaveBeenCalled();
   });
 
   it("keeps the MCP server panel below, collapsed", () => {

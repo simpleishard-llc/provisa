@@ -16,21 +16,29 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Box, SimpleGrid, Stack, Text, Title } from "@mantine/core";
-import { fetchDashboardUsage, type DashboardPeriod, type DashboardUsage } from "../../../api/admin";
+import {
+  fetchAuditedStatement,
+  fetchDashboardUsage,
+  type DashboardPeriod,
+  type DashboardUsage,
+} from "../../../api/admin";
+import { useAuth } from "../../../context/AuthContext";
 import { StatCard } from "./StatCard";
 import { judge, type Change, type GoodWhen } from "./change";
 
 type T = (key: string, opts?: Record<string, unknown>) => string;
 
-/** A count's or a time's change from the prior period, as a percentage of the prior figure. */
+/** A count's or a time's change from the prior period, as a percentage of the prior figure. None
+ *  when the period itself has no figure: there is nothing to compare. */
 function relativeChange(
   current: number | null,
   prior: number | null,
   goodWhen: GoodWhen,
   t: T,
   period: DashboardPeriod,
-): Change {
-  if (current === null || prior === null || prior === 0) {
+): Change | undefined {
+  if (current === null) return undefined;
+  if (prior === null || prior === 0) {
     return {
       text: t("adminDashboard.noPrior", { period: t(`adminDashboard.period.${period}`) }),
       good: null,
@@ -46,14 +54,16 @@ function relativeChange(
   };
 }
 
-/** A rate's change from the prior period, in percentage points. */
+/** A rate's change from the prior period, in percentage points. None when the period itself has
+ *  no rate. */
 function pointsChange(
   current: number | null,
   prior: number | null,
   t: T,
   period: DashboardPeriod,
-): Change {
-  if (current === null || prior === null) {
+): Change | undefined {
+  if (current === null) return undefined;
+  if (prior === null) {
     return {
       text: t("adminDashboard.noPrior", { period: t(`adminDashboard.period.${period}`) }),
       good: null,
@@ -101,6 +111,47 @@ function HourBars({ hours }: { hours: DashboardUsage["queries"]["per_hour"] }) {
         />
       ))}
     </Box>
+  );
+}
+
+/** The statement that missed the cache most often: its text, to a viewer the audit log tells it
+ *  to (view_governance, served every column it read: REQ-1910, REQ-2152), else its hash. */
+function MostMissed({ missed }: { missed: NonNullable<DashboardUsage["cache"]["most_missed"]> }) {
+  const { t } = useTranslation();
+  const { capabilities } = useAuth();
+  const readsText = capabilities.includes("view_governance");
+  const [read, setRead] = useState<{ id: number; text: string | null } | null>(null);
+  const [failure, setFailure] = useState<{ error: unknown } | null>(null);
+
+  useEffect(() => {
+    if (!readsText) return;
+    let current = true;
+    fetchAuditedStatement(missed.audit_id).then(
+      (text) => {
+        if (current) setRead({ id: missed.audit_id, text });
+      },
+      (error: unknown) => {
+        if (!current) return;
+        // 404 is the audit log's answer to a viewer it does not tell the text to (REQ-2152).
+        if ((error as { status?: number }).status === 404)
+          setRead({ id: missed.audit_id, text: null });
+        else setFailure({ error });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [readsText, missed.audit_id]);
+
+  if (failure !== null) throw failure.error;
+  const text = read !== null && read.id === missed.audit_id ? read.text : null;
+  return (
+    <Text fz="sm" c="dimmed" lineClamp={2} data-testid="use-cache-most-missed">
+      {t("adminDashboard.mostMissed", {
+        hash: text ?? missed.query_hash.slice(0, 12),
+        count: missed.misses,
+      })}
+    </Text>
   );
 }
 
@@ -166,14 +217,7 @@ export function UseCards({ period }: { period: DashboardPeriod }) {
             testId="use-cache"
             change={pointsChange(usage.cache.hit_rate, usage.cache.prior_hit_rate, t, period)}
           >
-            {usage.cache.most_missed && (
-              <Text fz="sm" c="dimmed" data-testid="use-cache-most-missed">
-                {t("adminDashboard.mostMissed", {
-                  hash: usage.cache.most_missed.query_hash.slice(0, 12),
-                  count: usage.cache.most_missed.misses,
-                })}
-              </Text>
-            )}
+            {usage.cache.most_missed && <MostMissed missed={usage.cache.most_missed} />}
           </StatCard>
           <StatCard
             label={t("adminDashboard.p95")}

@@ -31,7 +31,7 @@
     "cacheHitRate": "Cache hit rate",
     "p95": "95th-percentile query time",
     "noData": "No queries",
-    "noPrior": "No queries in the prior {{period}}",
+    "noPrior": "No figure for the prior {{period}} to compare with",
     "changePct": "{{change}}% vs the prior {{period}}",
     "changePoints": "{{change}} points vs the prior {{period}}",
     "perHourLabel": "Queries per hour",

@@ -12,29 +12,36 @@
 
 Read from the org's query audit rows (``query_audit_log``), the record the service-level monitor
 reads (:mod:`provisa.audit.sla_monitor`), so the dashboard and the service level cannot disagree.
-Each measure is given for the period and for the period of the same length before it.
+Each measure is given for the period and for the period of the same length before it, and each is
+aggregated in the audit store: a 30-day period is never read into the server row by row. The audit
+table is PostgreSQL's alone (its DDL, ``query_log.AUDIT_SCHEMA_SQL``, and the writer's
+``json_to_recordset`` batches), so the aggregates use PostgreSQL's ``percentile_cont`` and
+``jsonb_array_elements_text``.
 
-A row answered from the response cache has the route ``cache``; any other route is a miss. The
-source a row read is each id in its ``sources``. An empty period has no rate and no percentile:
-each is None, never 0.
+- Queries: every statement the log holds.
+- Cache hit rate: of the reads that could have been answered from the cache (a statement that
+  succeeded, ran a route, and was not a command), those answered from it (route ``cache``). The
+  most-missed query is the statement that missed it most often, with its latest row's id.
+- 95th-percentile time: of every statement, as the service level reads it; the slowest source is
+  the one whose statements that read it (not from the cache) have the highest.
+
+An empty period has no rate and no percentile: each is None, never 0.
 """
 
 # Requirements: REQ-2428
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import Float, and_, cast, desc, func, literal, select, true
+from sqlalchemy.dialects.postgresql import JSONB
 
-from provisa.audit.sla_monitor import _percentile_cont
 from provisa.core.schema_org import query_audit_log
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from sqlalchemy import ColumnElement
 
     from provisa.core.database import Connection
 
@@ -42,125 +49,134 @@ if TYPE_CHECKING:
 PERIOD_HOURS: dict[str, int] = {"24h": 24, "7d": 168, "30d": 720}
 
 CACHE_ROUTE = "cache"
+COMMAND_ROUTE = "command"
 _HOUR = timedelta(hours=1)
 _P95 = 0.95
+_HTTP_CLIENT_ERROR = 400
+
+_log = query_audit_log.c
 
 
-@dataclass(frozen=True)
-class UsageRow:
-    """The columns of one audit row the measures read."""
-
-    id: int
-    logged_at: datetime
-    duration_ms: int
-    route: str | None
-    query_hash: str
-    sources: list[str]
+def _cacheable() -> "ColumnElement[bool]":
+    """A read the cache could have answered: it succeeded, ran a route, and was not a command."""
+    return and_(
+        _log.status_code < _HTTP_CLIENT_ERROR,
+        _log.route.is_not(None),
+        _log.route != COMMAND_ROUTE,
+    )
 
 
-def _p95(rows: "Sequence[UsageRow]") -> float | None:
-    if not rows:
-        return None
-    return _percentile_cont(sorted(float(r.duration_ms) for r in rows), _P95)
+def _within(tenant_id: str, lo: datetime, hi: datetime, *, upper_inclusive: bool) -> Any:
+    upper = _log.logged_at <= hi if upper_inclusive else _log.logged_at < hi
+    return and_(_log.tenant_id == tenant_id, _log.logged_at >= lo, upper)
 
 
-def _hit_rate(rows: "Sequence[UsageRow]") -> float | None:
-    if not rows:
-        return None
-    return sum(1 for r in rows if r.route == CACHE_ROUTE) / len(rows)
+async def _window(conn: "Connection", where: Any) -> dict[str, Any]:
+    """The count, the cache hit rate and the 95th-percentile time of the rows ``where`` selects."""
+    cacheable, hit = _cacheable(), _log.route == CACHE_ROUTE
+    row = (
+        await conn.execute_core(
+            select(
+                func.count().label("n"),
+                func.count().filter(cacheable).label("reads"),
+                func.count().filter(and_(cacheable, hit)).label("hits"),
+                cast(func.percentile_cont(_P95).within_group(_log.duration_ms), Float).label("p95"),
+            ).where(where)
+        )
+    ).one()
+    return {
+        "count": int(row.n),
+        "hit_rate": row.hits / row.reads if row.reads else None,
+        "p95_ms": row.p95,
+    }
 
 
-def _most_missed(rows: "Sequence[UsageRow]") -> dict[str, Any] | None:
+async def _per_hour(conn: "Connection", where: Any, start: datetime, hours: int) -> list[int]:
+    bucket = func.floor(func.extract("epoch", _log.logged_at - literal(start)) / 3600).label("b")
+    counts = [0] * hours
+    for row in (
+        await conn.execute_core(
+            select(bucket, func.count().label("n")).where(where).group_by(bucket)
+        )
+    ).fetchall():
+        # A row logged at the window's very end falls in its last hour.
+        counts[min(int(row.b), hours - 1)] += int(row.n)
+    return counts
+
+
+async def _most_missed(conn: "Connection", where: Any) -> dict[str, Any] | None:
     """The statement that missed the cache most often, with its latest row's id (whose text the
     audit log's own gated read tells: ``/admin/audit/queries/{id}/text``)."""
-    misses = [r for r in rows if r.route != CACHE_ROUTE]
-    if not misses:
+    n = func.count().label("n")
+    row = (
+        await conn.execute_core(
+            select(_log.query_hash, n, func.max(_log.id).label("latest"))
+            .where(where, _cacheable(), _log.route != CACHE_ROUTE)
+            .group_by(_log.query_hash)
+            .order_by(desc(n), desc(_log.query_hash))
+            .limit(1)
+        )
+    ).first()
+    if row is None:
         return None
-    counts = Counter(r.query_hash for r in misses)
-    query_hash, count = max(counts.items(), key=lambda kv: (kv[1], kv[0]))
-    latest = max((r for r in misses if r.query_hash == query_hash), key=lambda r: r.logged_at)
-    return {"query_hash": query_hash, "misses": count, "audit_id": latest.id}
+    return {"query_hash": row.query_hash, "misses": int(row.n), "audit_id": int(row.latest)}
 
 
-def _slowest_source(rows: "Sequence[UsageRow]") -> dict[str, Any] | None:
-    """The source whose statements have the highest 95th-percentile time."""
-    by_source: dict[str, list[UsageRow]] = defaultdict(list)
-    for r in rows:
-        for source in r.sources:
-            by_source[source].append(r)
-    if not by_source:
+async def _slowest_source(conn: "Connection", where: Any) -> dict[str, Any] | None:
+    """The source whose statements that read it have the highest 95th-percentile time."""
+    source = (
+        func.jsonb_array_elements_text(cast(_log.sources, JSONB))
+        .table_valued("value")
+        .alias("read_source")
+    )
+    p95 = cast(func.percentile_cont(_P95).within_group(_log.duration_ms), Float).label("p95")
+    row = (
+        await conn.execute_core(
+            select(source.c.value, p95)
+            .select_from(query_audit_log.join(source, true()))
+            .where(where, _log.route.is_distinct_from(CACHE_ROUTE))
+            .group_by(source.c.value)
+            .order_by(desc(p95), desc(source.c.value))
+            .limit(1)
+        )
+    ).first()
+    if row is None:
         return None
-    timed = {source: _p95(source_rows) for source, source_rows in by_source.items()}
-    source = max(timed, key=lambda s: (timed[s], s))
-    return {"source": source, "p95_ms": timed[source]}
+    return {"source": row.value, "p95_ms": row.p95}
 
 
-def summarize_usage(
-    rows: "Sequence[UsageRow]", period: str, now: datetime
+async def read_usage(
+    conn: "Connection", tenant_id: str, period: str, now: datetime
 ) -> dict[str, Any]:  # REQ-2428
-    """The Use measures of ``period`` ending at ``now`` and of the period before it, from
-    ``rows`` (any rows outside both are ignored)."""
+    """The Use measures of ``tenant_id`` over ``period`` ending at ``now`` and over the period
+    before it. Each read is bounded by the audit table's ``(tenant_id, logged_at)`` index."""
     hours = PERIOD_HOURS[period]
     start = now - timedelta(hours=hours)
     prior_start = start - timedelta(hours=hours)
-    current = [r for r in rows if start <= r.logged_at <= now]
-    prior = [r for r in rows if prior_start <= r.logged_at < start]
-
-    per_hour = [0] * hours
-    for r in current:
-        per_hour[min(int((r.logged_at - start) / _HOUR), hours - 1)] += 1
-
+    current = _within(tenant_id, start, now, upper_inclusive=True)
+    prior = _within(tenant_id, prior_start, start, upper_inclusive=False)
+    this, before = await _window(conn, current), await _window(conn, prior)
+    per_hour = await _per_hour(conn, current, start, hours)
     return {
         "period": period,
         "window_start": start.isoformat(),
         "window_end": now.isoformat(),
         "queries": {
-            "count": len(current),
-            "prior_count": len(prior),
+            "count": this["count"],
+            "prior_count": before["count"],
             "per_hour": [
                 {"hour": (start + i * _HOUR).isoformat(), "count": n}
                 for i, n in enumerate(per_hour)
             ],
         },
         "cache": {
-            "hit_rate": _hit_rate(current),
-            "prior_hit_rate": _hit_rate(prior),
-            "most_missed": _most_missed(current),
+            "hit_rate": this["hit_rate"],
+            "prior_hit_rate": before["hit_rate"],
+            "most_missed": await _most_missed(conn, current),
         },
         "latency": {
-            "p95_ms": _p95(current),
-            "prior_p95_ms": _p95(prior),
-            "slowest_source": _slowest_source(current),
+            "p95_ms": this["p95_ms"],
+            "prior_p95_ms": before["p95_ms"],
+            "slowest_source": await _slowest_source(conn, current),
         },
     }
-
-
-async def read_usage(
-    conn: "Connection", tenant_id: str, period: str, now: datetime
-) -> dict[str, Any]:  # REQ-2428
-    """:func:`summarize_usage` over ``tenant_id``'s audit rows of the period and the one before.
-    The read is bounded by the audit table's ``(tenant_id, logged_at)`` index."""
-    log = query_audit_log.c
-    prior_start = now - timedelta(hours=2 * PERIOD_HOURS[period])
-    result = await conn.execute_core(
-        select(
-            log.id, log.logged_at, log.duration_ms, log.route, log.query_hash, log.sources
-        ).where(
-            log.tenant_id == tenant_id,
-            log.logged_at >= prior_start,
-            log.logged_at <= now,
-        )
-    )
-    rows = [
-        UsageRow(
-            id=r.id,
-            logged_at=r.logged_at,
-            duration_ms=r.duration_ms,
-            route=r.route,
-            query_hash=r.query_hash,
-            # A row written before the statement's sources were recorded read none we know of.
-            sources=list(r.sources or ()),
-        )
-        for r in result.fetchall()
-    ]
-    return summarize_usage(rows, period, now)
