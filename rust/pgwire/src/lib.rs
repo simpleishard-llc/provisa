@@ -3,9 +3,10 @@
 // result has: the engine's Arrow batches, or a row result's rows (read as they are, pyrows.rs). tests/unit/pgwire_encoder/test_differential.py holds it to PostgreSQL
 // 17's answers, byte for byte (floats within one part in 10^14).
 
-// Without the module (the `python` feature) the crate is read through `kept` and `tz` alone
-// (REQ-2404): the Arrow and row writers' only callers are the module's functions, and they are
-// still compiled so that the crate's own tests hold `kept` to their bytes.
+// Without the module (the `python` feature) the crate is read through `kept` (REQ-2404) and the
+// modules the JSON encoders share (`tz`, `duckdb`): the Arrow and row writers' only callers are
+// the module's functions, and they are still compiled so that the crate's own tests hold `kept`
+// to their bytes.
 #![cfg_attr(not(feature = "python"), allow(dead_code))]
 
 mod coerce;

@@ -205,8 +205,18 @@ impl KeptRead {
         KeptWriter { read: self, rows: 0 }
     }
 
-    /// The DataRow messages of `rows`, appended to `out`; how many.
+    /// The DataRow messages of `rows`, appended to `out`; how many. Nothing of them is left in
+    /// `out` when one is not written, as the Arrow writers leave nothing of a batch that fails.
     fn write(&self, rows: &impl Rows, out: &mut Vec<u8>) -> Result<u64, Unwritten> {
+        let start = out.len();
+        let written = self.write_rows(rows, out);
+        if written.is_err() {
+            out.truncate(start);
+        }
+        written
+    }
+
+    fn write_rows(&self, rows: &impl Rows, out: &mut Vec<u8>) -> Result<u64, Unwritten> {
         let same = rows.width() == self.oids.len()
             && (0..self.oids.len()).all(|j| rows.oid(j) == self.oids[j] && rows.format(j) == self.result.code());
         if !same {

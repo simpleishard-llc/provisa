@@ -359,8 +359,8 @@ impl Run {
                     (sent, "sending prepared query")
                 }
                 // With no values, the simple protocol, as psycopg: it alone takes a text of
-                // several statements.
-                Sending::Whole if n == 0 => {
+                // several statements. Its result is always text.
+                Sending::Whole if n == 0 && want.result == Format::Text => {
                     self.now = Some(InFlight::Running(want.part));
                     ((pq.send_query)(conn, text), "sending query")
                 }
@@ -699,7 +699,16 @@ mod tests {
         assert!(session.discarded());
     }
 
+    /// What the format test's libpq was last asked: 0 simple, 1 with values, 2 prepared; and the
+    /// result format, where one was asked.
+    static ASKED: AtomicUsize = AtomicUsize::new(usize::MAX);
     static RESULT_FORMAT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+    unsafe extern "C" fn simple(_conn: Opaque, _text: *const c_char) -> c_int {
+        ASKED.store(0, Ordering::SeqCst);
+        RESULT_FORMAT.store(usize::MAX, Ordering::SeqCst);
+        1
+    }
 
     unsafe extern "C" fn send_query_params(
         _conn: Opaque,
@@ -711,33 +720,83 @@ mod tests {
         _formats: *const c_int,
         result: c_int,
     ) -> c_int {
+        ASKED.store(1, Ordering::SeqCst);
+        RESULT_FORMAT.store(result as usize, Ordering::SeqCst);
+        1
+    }
+
+    unsafe extern "C" fn send_prepare(
+        _conn: Opaque,
+        _name: *const c_char,
+        _text: *const c_char,
+        _n: c_int,
+        _types: *const u32,
+    ) -> c_int {
+        1
+    }
+
+    unsafe extern "C" fn send_query_prepared(
+        _conn: Opaque,
+        _name: *const c_char,
+        _n: c_int,
+        _cells: *const *const c_char,
+        _lengths: *const c_int,
+        _formats: *const c_int,
+        result: c_int,
+    ) -> c_int {
+        ASKED.store(2, Ordering::SeqCst);
         RESULT_FORMAT.store(result as usize, Ordering::SeqCst);
         1
     }
 
     /// REQ-2404: a statement's result is asked for in its `Format` (pgwire-adapter-design.md,
-    /// section 5, "Formats"); BEGIN and the zone stay text.
+    /// section 5, "Formats"), sent whole or prepared, with values or none: the simple protocol,
+    /// whose result is always text, sends only a statement asked for in text.
     #[test]
     fn the_statement_asks_for_its_result_in_its_format() {
         let pq: &'static Libpq = Box::leak(Box::new(Libpq {
-            send_query,
+            send_query: simple,
             send_query_params,
+            send_prepare,
+            send_query_prepared,
             flush: nothing_left,
             is_busy: nothing_left,
             get_cancel: no_key,
             free_cancel,
             ..unloaded()
         }));
-        let facts = Facts { pool: "p".into(), raw_readable: true, zone: None, prepares: false };
-        for (format, code) in [(Format::Binary, 1), (Format::Text, 0)] {
-            let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts.clone()), 1));
+        let cases = [
+            // (prepares, values, format, what is sent, its result format)
+            (false, 1, Format::Binary, 1, 1),
+            (false, 1, Format::Text, 1, 0),
+            (false, 0, Format::Binary, 1, 1),
+            (false, 0, Format::Text, 0, usize::MAX),
+            (true, 1, Format::Binary, 2, 1),
+            (true, 1, Format::Text, 2, 0),
+            (true, 0, Format::Binary, 2, 1),
+        ];
+        for (prepares, n, format, asked, code) in cases {
+            let facts = Facts { pool: "p".into(), raw_readable: true, zone: None, prepares };
+            let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts), 1));
             assert!(session.begin());
-            let mut values = Values::with_capacity(1);
-            values.push(Some(b"7"), false);
-            let (text, types) = (c"SELECT $1::int".to_owned(), Arc::new([23]));
+            let mut values = Values::with_capacity(n);
+            let types: Arc<[u32]> = if n == 1 {
+                values.push(Some(b"7"), false);
+                Arc::new([23])
+            } else {
+                Arc::new([])
+            };
+            let text = c"SELECT 7".to_owned();
             let mut run = Run::new(session.clone(), Stop::new(), text, types, values, None, format);
             assert_eq!(run.advance(), Turn::Answer);
-            assert_eq!(RESULT_FORMAT.load(Ordering::SeqCst), code);
+            if prepares {
+                // The preparation's end: the statement is sent next, by its name.
+                // SAFETY: no result is passed.
+                unsafe { run.took(None) };
+                assert_eq!(run.advance(), Turn::Answer);
+            }
+            let said = (ASKED.load(Ordering::SeqCst), RESULT_FORMAT.load(Ordering::SeqCst));
+            assert_eq!(said, (asked, code), "prepares {prepares}, {n} values, {format:?}");
             // SAFETY: no result is passed.
             unsafe { run.took(None) };
             assert_eq!(run.advance(), Turn::Ended);

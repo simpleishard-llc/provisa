@@ -184,10 +184,15 @@ fn a_result_not_as_the_reads_own_is_pythons() {
 #[test]
 fn a_cell_that_cannot_be_read_is_refused() {
     let read = KeptRead::new(vec![17, 23], &[Format::Binary, Format::Text]).unwrap();
-    // bytea_output escape: not hex.
-    let rows = vec![vec![Some(b"abc".to_vec()), Some(b"1".to_vec())]];
-    let mut out = Vec::new();
-    assert!(matches!(read.write(&Fake { oids: vec![17, 23], format: 0, rows }, &mut out), Err(Unwritten::Refused(_))));
+    // bytea_output escape, not hex, in the second row: nothing of these rows is left in `out`.
+    let rows = vec![
+        vec![Some(b"\\x00".to_vec()), Some(b"1".to_vec())],
+        vec![Some(b"abc".to_vec()), Some(b"2".to_vec())],
+    ];
+    let mut out = b"written before".to_vec();
+    let fake = Fake { oids: vec![17, 23], format: 0, rows };
+    assert!(matches!(read.write(&fake, &mut out), Err(Unwritten::Refused(_))));
+    assert_eq!(out, b"written before");
 }
 
 #[test]
