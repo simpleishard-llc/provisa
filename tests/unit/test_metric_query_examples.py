@@ -384,3 +384,14 @@ def test_sql_reads_the_grouped_metric_as_the_server_builds_it():
 async def test_each_grouped_example_compiles_to_the_metric_grouped(model, surface):
     sql = await _SURFACES[surface](EXAMPLES["grouped"]["links"][surface], model)
     assert _expanded(sql) == EXAMPLES["grouped"]["expanded"]
+
+
+async def test_an_optional_argument_left_out_of_the_rest_read_takes_its_default(model):
+    """REQ-2168: dimensions and filters are optional; the read naming the metric alone, as the
+    OpenAPI page sends it with nothing else typed in, is the metric's grand total."""
+    url = f"/data/rest/meta/commands/{EXAMPLES['served']['command']}"
+    resp = await model.client.get(
+        url, params={"metric": METRIC.name}, headers={"X-Provisa-Role": ROLE}
+    )
+    assert resp.status_code == 200, resp.text
+    assert _expanded(model.handed[-1]) == EXAMPLES["expanded"]
