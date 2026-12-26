@@ -218,7 +218,8 @@
     },
     "environments": {
       "in_use": "{{env}} is still referred to by {{count}} item(s). Remove or change each one, then delete it again.",
-      "owner_not_member": "{{user}} created environment {{env}} but is not a member of {{org}}; acting in it as its owner requires membership."
+      "owner_not_member": "{{user}} created environment {{env}} but is not a member of {{org}}; acting in it as its owner requires membership.",
+      "token_addresses_another": "This token was issued for environment {{token_env}} and cannot act on {{env}}."
     },
     "front_door": {
       "coordinator_waking": "The environment is starting. It will be ready in about five minutes.",

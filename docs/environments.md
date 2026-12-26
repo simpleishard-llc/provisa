@@ -192,6 +192,10 @@ Four rights govern the environments themselves.
 
 A change to an environment asks the roles assigned to you in the environment it changes, whichever environment serves your request. Deploying to `prod`, undoing a change there or approving a merge into it takes `environment_management` in `prod`, even when you work from `dev`. A merge that applies at once needs that right in its target, or ownership of the target. A merge that waits for approval needs no right in its target. Creating an environment, and the repository integration, ask your roles in `prod`.
 
+A personal access token acts only in the environment it was issued in, whatever you hold elsewhere. Deploying to `prod` takes a token issued in `prod`, and so do creating an environment, fetching from the remote and the rest of the repository integration. A token proposes a merge from its own environment or into it, and lands a merge only into its own. Only a token of the source can ask to retire that source. A demo sandbox's token acts in every environment of its sandbox.
+
+A deploy whose `ref` names another environment's branch also needs the right to browse that branch: `environment_management` there, or ownership of that environment.
+
 `prod` needs no right. It serves every request that names no environment, and refusing it would refuse every request.
 
 The check happens where the environment is selected, before any route is reached. Because the environment is bound in the middleware, one check covers HTTP, GraphQL, SQL and the wire protocols at once. A sign-in that holds no role in the environment it names is refused there, so the environments you can switch into are the ones you are assigned in.

@@ -218,7 +218,8 @@
     },
     "environments": {
       "in_use": "仍有 {{count}} 项引用 {{env}}。请移除或更改每一项，然后再次删除。",
-      "owner_not_member": "{{user}} 创建了环境 {{env}}，但不是 {{org}} 的成员；以所有者身份在其中操作需要成员资格。"
+      "owner_not_member": "{{user}} 创建了环境 {{env}}，但不是 {{org}} 的成员；以所有者身份在其中操作需要成员资格。",
+      "token_addresses_another": "此令牌是为环境 {{token_env}} 颁发的，不能对 {{env}} 执行操作。"
     },
     "front_door": {
       "coordinator_waking": "环境正在启动，大约五分钟后就绪。",

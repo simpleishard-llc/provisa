@@ -218,7 +218,8 @@
     },
     "environments": {
       "in_use": "{{env}} ainda é referenciado por {{count}} item(ns). Remova ou altere cada um e exclua novamente.",
-      "owner_not_member": "{{user}} criou o ambiente {{env}}, mas não é membro de {{org}}; atuar nele como proprietário exige ser membro."
+      "owner_not_member": "{{user}} criou o ambiente {{env}}, mas não é membro de {{org}}; atuar nele como proprietário exige ser membro.",
+      "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}} e não pode agir sobre {{env}}."
     },
     "front_door": {
       "coordinator_waking": "O ambiente está iniciando. Ficará pronto em cerca de cinco minutos.",

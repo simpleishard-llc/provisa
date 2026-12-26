@@ -19,14 +19,15 @@ the answer for the one it changes. :func:`rights_in` is.
 Rights still follow the roles a request acts as (REQ-2060), chosen among those assigned in the
 environment changed as the sign-in chooses among those it reads (:func:`_acting`). Owning the
 environment confers what it does inside it (REQ-1528), and owning the serving one confers nothing
-elsewhere.
+elsewhere. A token's owner may hold a right in many environments; the token exercises it in the
+one it was issued for (REQ-1503, :func:`token_elsewhere`).
 
 The definitions and the assignments are read from the environment's schema in the org's model
 store, not from its runtime: changing an environment builds no runtime for it, and one whose model
 does not build can still be deployed to.
 """
 
-# Requirements: REQ-1263, REQ-1528, REQ-1530, REQ-1539, REQ-2060, REQ-2155
+# Requirements: REQ-1263, REQ-1503, REQ-1528, REQ-1530, REQ-1539, REQ-2060, REQ-2155
 
 from __future__ import annotations
 
@@ -73,6 +74,14 @@ def served_by_prod(env: str) -> bool:
     ones the request was signed in with. A request another environment serves may have been signed
     in with that one's definitions, or with prod's assignments, so no other case is the same."""
     return env == PROD and active_env() == PROD
+
+
+def token_elsewhere(request: "Request", *envs: str) -> str | None:  # REQ-1503
+    """The environment the request's credential was issued for, when that is none of ``envs``: a
+    token acts only in its own environment, whatever its owner holds in another. None for one that
+    may act there -- a session, and a demo sandbox's token, which addresses its whole sandbox."""
+    issued_for = getattr(getattr(request.state, "identity", None), "credential_env", None)
+    return None if issued_for is None or issued_for in envs else issued_for
 
 
 def bound_rights(request: "Request") -> EnvRights:

@@ -218,7 +218,8 @@
     },
     "environments": {
       "in_use": "Auf {{env}} verweisen noch {{count}} Element(e). Entfernen oder ändern Sie jedes davon und löschen Sie dann erneut.",
-      "owner_not_member": "{{user}} hat die Umgebung {{env}} erstellt, ist aber kein Mitglied von {{org}}; um darin als Eigentümer zu handeln, ist eine Mitgliedschaft erforderlich."
+      "owner_not_member": "{{user}} hat die Umgebung {{env}} erstellt, ist aber kein Mitglied von {{org}}; um darin als Eigentümer zu handeln, ist eine Mitgliedschaft erforderlich.",
+      "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt und kann nicht auf {{env}} wirken."
     },
     "front_door": {
       "coordinator_waking": "Die Umgebung startet. Sie ist in etwa fünf Minuten bereit.",

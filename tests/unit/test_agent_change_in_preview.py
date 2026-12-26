@@ -102,6 +102,7 @@ def preview(envs, monkeypatch) -> _Preview:  # noqa: F811
     row = {"deployed_sha": "b" * 40, "redo_sha": "c" * 40, "origin_sha": None}
     for name, value in (
         ("_guard_within", "u1"),
+        ("get_env", None),
         ("_confined", None),
         ("_known", row),
         ("_member_count", 2),

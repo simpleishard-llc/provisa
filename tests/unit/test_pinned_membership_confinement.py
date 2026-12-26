@@ -80,7 +80,7 @@ def pinned(monkeypatch):
     return wire
 
 
-async def _allowed(request, org_id, *rights):
+async def _allowed(request, org_id, *rights, **_asked):
     return "visitor"
 
 

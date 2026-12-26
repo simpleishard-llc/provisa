@@ -360,7 +360,7 @@ class TestMergePreview:
         async def is_protected(admin_db, org_id, name, members):
             return True
 
-        async def _guard_within(request, org_id, name):
+        async def _guard_within(request, org_id, name, *, token_of=None):
             wired["guard"].append(org_id)
             return "uid-dev"
 
@@ -486,7 +486,7 @@ class TestRetiringTheSourceOfAMerge:
         async def is_protected(admin_db, org_id, name, members):
             return False
 
-        async def _guard_within(request, org_id, name):
+        async def _guard_within(request, org_id, name, *, token_of=None):
             return "uid-dev"
 
         async def _member_count(org_id):

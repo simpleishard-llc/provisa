@@ -218,7 +218,8 @@
     },
     "environments": {
       "in_use": "{{env}} est encore référencé par {{count}} élément(s). Retirez ou modifiez chacun, puis supprimez de nouveau.",
-      "owner_not_member": "{{user}} a créé l'environnement {{env}} mais n'est pas membre de {{org}} ; agir dans celui-ci en tant que propriétaire exige d'en être membre."
+      "owner_not_member": "{{user}} a créé l'environnement {{env}} mais n'est pas membre de {{org}} ; agir dans celui-ci en tant que propriétaire exige d'en être membre.",
+      "token_addresses_another": "Ce jeton a été émis pour l'environnement {{token_env}} et ne peut pas agir sur {{env}}."
     },
     "front_door": {
       "coordinator_waking": "L'environnement démarre. Il sera prêt dans environ cinq minutes.",

@@ -107,7 +107,9 @@ async def caller_request(state: Any, role: str) -> Any:
     the call. Its rights are the caller's, as over HTTP: those of the role it acts as, and what
     owning the environment the call is bound to confers (REQ-1528, env_routing) -- narrowed, for a
     personal access token, to what its scopes reach (REQ-1263, amended 2026-12-15): the identity
-    carries the credential the surface authenticated, its kind and its scopes."""
+    carries the credential the surface authenticated: its kind, its scopes, the environment it was
+    issued for (REQ-1503) and the roles its owner holds by their sign-in. Several roles acting
+    together are carried as the roles they are (REQ-2060): a claim is one role."""
     from provisa.api.env_routing import bind_owner_capabilities
     from provisa.auth.models import AuthIdentity
     from provisa.core.request_context import active_env, require_current_org
@@ -116,23 +118,26 @@ async def caller_request(state: Any, role: str) -> Any:
     user_id, role = _caller(state, role)
     org_id = require_current_org()
     signed_in = _signed_in(user_id)
+    acting = members_of(role)
     identity = AuthIdentity(
         user_id=user_id,
         email=None,
         display_name=None,
-        roles=[role],
+        roles=list(acting),
         active_org_id=org_id,
-        acting_roles=[role],
+        acting_roles=list(acting),
         raw_claims={} if signed_in is None else dict(signed_in.raw_claims),
         credential=None if signed_in is None else signed_in.credential,
         credential_id=None if signed_in is None else signed_in.credential_id,
+        credential_env=None if signed_in is None else signed_in.credential_env,
+        owner_roles=None if signed_in is None else signed_in.owner_roles,
     )
     await bind_owner_capabilities(state.admin_db, org_id, active_env(), identity)
     # The one header names the role, as a page's does: a change to another environment than the
     # one serving the call asks what that role holds there (admin/env_rights). A command call
     # carries no Idempotency-Key, so a decision applies as it always did (REQ-2216).
     return SimpleNamespace(
-        headers={"x-provisa-role": ",".join(members_of(role))},
+        headers={"x-provisa-role": ",".join(acting)},
         state=SimpleNamespace(identity=identity, active_org_id=org_id, role=role),
     )
 

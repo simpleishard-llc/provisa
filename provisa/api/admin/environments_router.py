@@ -77,7 +77,12 @@ from provisa.core.environments import PROD, EnvironmentNameError, EnvironmentNam
 from provisa.core.schema_admin import user_org_memberships, user_profiles
 from provisa.api.admin._platform_guard import require_deployment_settings
 from provisa.api.admin.agents_admin import AGENT_RW, agent_change_right
-from provisa.api.admin.env_rights import EnvRights, rights_in, served_by_prod
+from provisa.api.admin.env_rights import (
+    EnvRights,
+    rights_in,
+    served_by_prod,
+    token_elsewhere,
+)
 
 log = logging.getLogger(__name__)
 
@@ -127,15 +132,18 @@ def _caller_user_id(request: Request) -> str | None:
     return None if user_id in (None, "anonymous") else user_id
 
 
-async def _guard(request: Request, org_id: str, env: str) -> str | None:
+async def _guard(
+    request: Request, org_id: str, env: str, *, token_of: str | None = None
+) -> str | None:
     """An act on the ORGANIZATION's environments — protecting one, deleting one, deciding a merge
     into a protected one, the repository integration (REQ-1488, REQ-1504, REQ-1528). ``env`` is the
     environment the act changes, whose roles and assignments are asked (REQ-1539); an act on the
     organization itself, such as its repository integration, names prod. REQ-1327:
     these are environment management, so they need ``environment_management`` held as a member of
     the org being acted in — not user_management, and never cross_org: a platform admin does not
-    act on an org's model branches. Returns the acting user for the audit entry."""
-    user_id = await _member_rights(request, org_id, MANAGE_CAPABILITY, env=env)
+    act on an org's model branches. ``token_of`` as in :func:`_guard_within`. Returns the acting
+    user for the audit entry."""
+    user_id = await _member_rights(request, org_id, MANAGE_CAPABILITY, env=env, token_of=token_of)
     await _org_ready_on_this_node(org_id)
     return user_id
 
@@ -184,13 +192,18 @@ async def _member(
 
 
 async def _member_rights(
-    request: Request, org_id: str, *rights: str, env: str | None = None
+    request: Request,
+    org_id: str,
+    *rights: str,
+    env: str | None = None,
+    token_of: str | None = None,
 ) -> str | None:
     """A member of the org holding at least one of ``rights`` (REQ-1528, REQ-1573).
 
     ``env`` is the environment the act changes: its own roles and assignments answer (REQ-1539),
     whichever environment serves the request. None is for a read of the org's environments, which
-    the environment serving the request answers.
+    the environment serving the request answers. A token must have been issued for ``env``
+    (REQ-1503), or for ``token_of`` where one is given (:func:`_guard_within`).
 
     CREATING an environment is REQ-1528's whole privilege-expansion path: a member holding no
     model-editing rights acquires them by creating an environment and owning it, and there is no
@@ -215,12 +228,29 @@ async def _member_rights(
         # The rights are the request's own, so they are judged before the membership lookup.
         _require_one_of(rights, _caller_capabilities(request), org_id)
         await _standing(request, org_id, user_id, rights)
+        if env is not None:
+            _issued_for(request, org_id, env, token_of)
         return user_id
     # Another environment's roles are read from the org's store, which a caller who is no member of
     # the org, or is bound to another, never has the node open.
     await _standing(request, org_id, user_id, rights)
     _require_one_of(rights, await _capabilities_in(request, org_id, env), org_id, env)
+    _issued_for(request, org_id, env, token_of)
     return user_id
+
+
+def _issued_for(request: Request, org_id: str, env: str, token_of: str | None = None) -> None:
+    """Refuse a token issued for another environment than ``env`` or ``token_of`` (REQ-1503)."""
+    addressed = token_elsewhere(request, env, *(() if token_of is None else (token_of,)))
+    if addressed is not None:
+        raise ApiError(
+            403,
+            "environments.token_addresses_another",
+            f"This token was issued for environment {addressed!r} and cannot act on {env!r}.",
+            org=org_id,
+            env=env,
+            token_env=addressed,
+        )
 
 
 def _require_one_of(
@@ -338,7 +368,9 @@ async def _confined(request: Request, org_id: str, *names: str) -> None:
             )
 
 
-async def _guard_within(request: Request, org_id: str, name: str) -> str | None:
+async def _guard_within(
+    request: Request, org_id: str, name: str, *, token_of: str | None = None
+) -> str | None:
     """An act INSIDE one environment. Held either by a holder of environment_management in that
     environment (:func:`_guard`), or by whoever created the environment — who holds org_admin's
     model-editing rights within it and nowhere else (REQ-1528).
@@ -349,14 +381,19 @@ async def _guard_within(request: Request, org_id: str, name: str) -> str | None:
     The pin is asked FIRST (REQ-1624), because ownership is exactly what carried a confined member
     out of their environment: a sandbox visitor owns the ephemeral environment minted for them, and
     a merge is guarded on its SOURCE, so owning it authorized merging it into anybody else's.
+
+    A token must have been issued for ``name`` (REQ-1503). Where the act only READS ``name`` to
+    change another environment, ``token_of`` names that one, and its token serves too: the rights
+    asked are still the caller's in ``name``.
     """
     await _confined(request, org_id, name)
     user_id = _caller_user_id(request)
     if user_id is not None and await owns_environment(_admin_pool(), org_id, name, user_id):
         await _owner_standing(request, org_id, name, user_id)
+        _issued_for(request, org_id, name, token_of)
         await _org_ready_on_this_node(org_id)
         return user_id
-    return await _guard(request, org_id, name)
+    return await _guard(request, org_id, name, token_of=token_of)
 
 
 async def _is_member(user_id: str, org_id: str) -> bool:
@@ -420,6 +457,7 @@ async def _guard_owned(request: Request, org_id: str, name: str) -> str | None: 
         # REQ-1327: a current member, on a request bound to the path's org, where the right is read.
         await _owner_standing(request, org_id, name, user_id)
         if OWNED_CAPABILITY in await _assigned_in(request, org_id, name):
+            _issued_for(request, org_id, name)
             await _org_ready_on_this_node(org_id)
             return user_id
     return await _guard(request, org_id, name)
@@ -928,12 +966,16 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
     it writes nothing, so there is nothing for an approver to hold.
 
     Proposing asks the SOURCE alone (REQ-1504). A merge that lands at once is a change of the
-    target, so the target is asked too, as a deploy into it is.
+    target, so the target is asked too, as a deploy into it is. A token proposes from the
+    environment it was issued for or into it, lands a merge only into it, and retires no other
+    (REQ-1503).
     """
     from provisa.api.admin.orgs_router import _org_model_db
 
     await _confined(request, org_id, name, body.from_env)
-    actor = await _guard_within(request, org_id, body.from_env)
+    actor = await _guard_within(request, org_id, body.from_env, token_of=name)
+    if body.retire_source and not body.dry_run:
+        _issued_for(request, org_id, body.from_env)
     await _known(org_id, name)
     await _known(org_id, body.from_env)
     if body.from_env == name:
@@ -1319,6 +1361,9 @@ async def deploy_into_environment(
     The ref is resolved to a SHA before anything is planned, and the sha is what is loaded: a
     branch that moves between the plan and the apply would otherwise make the report describe a
     commit that was never applied.
+
+    A ref naming another environment's branch reads that environment's model, so its browse right
+    is asked too (:func:`_browse`).
     """
     from provisa.api.admin.orgs_router import _org_model_db
     from provisa.core.env_files import load as load_files
@@ -1336,6 +1381,8 @@ async def deploy_into_environment(
             org=org_id,
             env=name,
         )
+    if body.ref != name and await get_env(_admin_pool(), org_id, body.ref) is not None:
+        await _guard_within(request, org_id, body.ref, token_of=name)
     sha = _readable(org_id, body.ref, lambda: resolve_sha(org_id, body.ref))
     tree = load_files(_readable(org_id, body.ref, lambda: files_at(org_id, sha)))
     db = await _org_model_db(org_id)
@@ -1753,7 +1800,7 @@ async def preview_merge(
     from provisa.api.admin.orgs_router import _org_model_db
 
     await _confined(request, org_id, name, from_env)
-    await _guard_within(request, org_id, from_env)
+    await _guard_within(request, org_id, from_env, token_of=name)
     await _known(org_id, name)
     await _known(org_id, from_env)
     if from_env == name:

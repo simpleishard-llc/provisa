@@ -60,7 +60,7 @@ def wired(monkeypatch):
         )
     }
 
-    async def _guard_within(request, org_id, name):
+    async def _guard_within(request, org_id, name, *, token_of=None):
         calls["guard_within"].append((org_id, name))
         return "uid-deployer"
 
@@ -105,6 +105,11 @@ def wired(monkeypatch):
     monkeypatch.setattr(er, "_audit", _audit)
     monkeypatch.setattr(er, "_member_count", _member_count)
     monkeypatch.setattr(er, "_admin_pool", lambda: "admin-db")
+
+    async def get_env(admin_db, org_id, name):
+        return {"name": name} if name in ("prod", "dev") else None
+
+    monkeypatch.setattr(er, "get_env", get_env)
 
     monkeypatch.setattr(er, "plan_deploy", plan_deploy)
     monkeypatch.setattr(er, "deploy_tree", deploy_tree)
