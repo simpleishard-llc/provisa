@@ -66,7 +66,11 @@ equal one double, and the parent would be answered twice.
 A name PostgreSQL's columns cannot carry (longer than 63 bytes, given twice, ``_r`` itself) keeps the
 JSON object the compiler wrote, and so do the federation engine (``rows_as_objects``), whose
 statements pg_duckdb may run, and a database that speaks PostgreSQL's protocol without being
-PostgreSQL (``typed_transpile.direct_engine_kind``). A join of any other shape is left as it is."""
+PostgreSQL (``typed_transpile.direct_engine_kind``). A join of any other shape is left as it is.
+
+DuckDB and SQLite read every nested field grouped, over the keys of the parents alone where those are
+filtered or limited (:func:`of_kept_parents`): the parents are paged first, and JSON is built for
+their children only."""
 
 # Requirements: REQ-2404, REQ-2399, REQ-913
 
@@ -122,6 +126,12 @@ _NO_ROW = "-"
 #: (verified live, tests/integration/test_nested_values_on_pg_wire_databases.py): there each read
 #: stays the grouped one.
 GROUPED_ONLY = frozenset({"greenplum"})
+#: The dialects, PostgreSQL's aside, whose engine computes a ``MATERIALIZED`` CTE once however often
+#: it is read. Parents chosen by a limit are read twice, for the answer and for the keys of the
+#: children: an engine that computed them each time (Trino, ClickHouse, BigQuery, MariaDB, which
+#: ``mysql`` names too) could choose others where the order ties or a row was written between, and
+#: answer a parent without its children. There the read stays grouped over the whole target.
+COMPUTES_ONCE = frozenset({"duckdb", "sqlite"})
 #: The engines of PostgreSQL's dialect whose nested reads are written with json_build_object, its
 #: JSON verified live: none parses PostgreSQL 16's JSON_OBJECT('k': v).
 BUILDS_WITH_CALLS = frozenset({"cockroachdb", "greenplum", "opengauss", "yugabytedb"})
@@ -1248,3 +1258,25 @@ def _told_of(read: _Read) -> bool:
     """Whether the indexes of the table ``read`` is keyed by were told, none being told too."""
     found = _key_table(read)
     return found is not None and _INDEXES in found[0].meta
+
+
+def of_kept_parents(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with each grouped read joined in it narrowed to the keys of the parents it has, in
+    place, where a filter or a limit narrows those: for a dialect of ``COMPUTES_ONCE``. The parents
+    are the statement's own rows under their rules, chosen once; a read of any other key's rows
+    joined none of them."""
+    for select in list(tree.find_all(exp.Select)):  # a parent before the reads nested in it
+        joins = select.args.get("joins") or []
+        reads = {j.this.alias: read for j in joins if (read := _read_of(j)) is not None}
+        if not reads:
+            continue
+        alias = _source(select).alias
+        parents = _parents_first(select, {*reads}, keyed=True)
+        if parents is None:
+            continue
+        for cte in select.args["with_"].expressions:
+            if cte.alias == parents:
+                cte.set("materialized", True)
+        for read in reads.values():
+            _of_parents(read, parents, alias)
+    return tree
