@@ -103026,3 +103026,25 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2227
   - REQ-2267
   - REQ-250
+
+- id: REQ-2488
+  status: proposed
+  target: "2027-Q1"
+  group: 4. Source Connectors
+  category: Source Connectors
+  feature: connector-catalog-streams-logs-and-public-data
+  priority: SHOULD
+  type: behavioral
+  value: 'YugabyteDB and Greenplum sources are read live, in place, instead of through a refreshed copy.'
+  description: 'Maintainer 2026-12-26. (Lead, the detail:) YUGABYTEDB AND GREENPLUM ARE READ LIVE THROUGH THE POSTGRESQL CONNECTORS. (1) The DuckDB engine reads a YugabyteDB or Greenplum source with its PostgreSQL scanner, and the PostgreSQL engine with postgres_fdw, as it reads a PostgreSQL source, so both types are Live (read in place) on both engines and are no longer landed as a replica (REQ-951, REQ-950). (2) Each is proven against its own real database in CI: reads, pushed filters, a join with another source, and writes where the PostgreSQL connector writes. (3) A part of the PostgreSQL connector a type does not support (for example a ctid-split scan or a binary COPY) is turned off for that type, not worked around; a type that cannot be read live this way stays a refreshed copy and the source types list says why. CockroachDB is not part of this requirement.'
+  scenario: 'Given a YugabyteDB source and a PostgreSQL source on the DuckDB engine
+
+    When a role joins a YugabyteDB table with a PostgreSQL table
+
+    Then the YugabyteDB rows are read live, with no copy made
+
+    And the same holds for a Greenplum source and on the PostgreSQL engine'
+  related_reqs:
+  - REQ-950
+  - REQ-951
+  - REQ-947

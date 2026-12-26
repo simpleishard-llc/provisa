@@ -29759,3 +29759,13 @@ Maintainer 2026-12-26: do for Elasticsearch what [REQ-2486](#REQ-2486) does for 
 **Code:** —
 
 **Tests:** —
+
+### REQ-2488 · Source Connectors {#REQ-2488}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26. (Lead, the detail:) YUGABYTEDB AND GREENPLUM ARE READ LIVE THROUGH THE POSTGRESQL CONNECTORS. (1) The DuckDB engine reads a YugabyteDB or Greenplum source with its PostgreSQL scanner, and the PostgreSQL engine with postgres_fdw, as it reads a PostgreSQL source, so both types are Live (read in place) on both engines and are no longer landed as a replica ([REQ-951](#REQ-951), [REQ-950](#REQ-950)). (2) Each is proven against its own real database in CI: reads, pushed filters, a join with another source, and writes where the PostgreSQL connector writes. (3) A part of the PostgreSQL connector a type does not support (for example a ctid-split scan or a binary COPY) is turned off for that type, not worked around; a type that cannot be read live this way stays a refreshed copy and the source types list says why. CockroachDB is not part of this requirement.
+
+**Code:** —
+
+**Tests:** —
