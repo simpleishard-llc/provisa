@@ -136,7 +136,8 @@ jobs:
           name: plugins-tarball
           path: "${{ needs.metadata.outputs.plugins_name }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the plugins tarball to the draft release
@@ -151,15 +152,16 @@ jobs:
   # REQ-294: the app image stages provisa-duckdb-ext's wheels at build time. The Pages index holds
   # them only after publish, and the images are built before it: a dry run publishes nothing (run
   # 45030695628: pip found none) and a release has not published yet. So both image builds take the
-  # wheels this job builds in the same run, its provisa-duckdb-ext-wheels artifact. It never
-  # attaches anything: "Release: cut" dispatches the attaching run on the tag.
+  # wheels this job builds in the same run, its provisa-duckdb-ext-wheels artifact. A dry run
+  # attaches nothing, and a release publishing it attaches its files (build-dmg.yml, attach-from-run
+  # and attach-extensions); a release that builds on its tag attaches its own here (publish).
   duckdb-extensions:
     name: DuckDB extension wheels
     permissions:
-      contents: write   # the called workflow's declared default; nothing is attached (publish: false)
+      contents: write   # the called workflow's declared default: attaches only under publish
     uses: ./.github/workflows/build-duckdb-extensions.yml
     with:
-      publish: false
+      publish: ${{ inputs.publish }}
 
   # ── Image pull jobs (one per layer) ─────────────────────────────────────────
 
@@ -314,7 +316,8 @@ jobs:
           name: docker-images-trino
           path: trino-image/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the trino image tarball to the draft release
@@ -450,7 +453,8 @@ jobs:
           name: docker-images-trino-amd64
           path: trino-image/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the amd64 trino image tarball to the draft release
@@ -548,7 +552,8 @@ jobs:
           name: demo-image-amd64
           path: demo-image-amd64/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Keep the preparing and opening tiers' logs
@@ -712,7 +717,8 @@ jobs:
           name: obs-images-tarball
           path: "${{ needs.metadata.outputs.obs_images_name }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the obs images tarball to the draft release
@@ -763,7 +769,8 @@ jobs:
           name: demo-images-tarball
           path: "${{ needs.metadata.outputs.demo_images_name }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the demo images tarball to the draft release
@@ -815,7 +822,8 @@ jobs:
           name: core-images-tarball
           path: core-assets-arm64/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the core image assets to the draft release
@@ -868,7 +876,8 @@ jobs:
           name: core-images-amd64-tarball
           path: core-assets-amd64/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the amd64 core image assets to the draft release
