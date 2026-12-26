@@ -144,10 +144,14 @@ class PhraseMatcher:
 
     def match(self, text: str) -> list[Mention]:
         """Every phrase mention in ``text``, one per key at its best score."""
+        return dedupe(self.found(text))
+
+    def found(self, text: str) -> list[Mention]:
+        """Every phrase mention in ``text``, at each place it stands."""
         if not self._groups:
             return []
         doc = self._nlp(text)
-        best: dict[PatternKey, Mention] = {}
+        out: list[Mention] = []
         for span in doc.ents:
             sentence = [t.lower_ for t in span.sent]
             for p in self._groups[span.ent_id_]:
@@ -157,12 +161,10 @@ class PhraseMatcher:
                     if not any(_contains(sentence, t) for t in self._table_phrases(p.key.table_id)):
                         continue
                     score = min(score, CO_OCCURRENCE_SCORE)
-                held = best.get(p.key)
-                if held is None or score > held.score:
-                    best[p.key] = Mention(
-                        p.key, span.text, score, (span.start_char, span.end_char), PATTERN
-                    )
-        return list(best.values())
+                out.append(
+                    Mention(p.key, span.text, score, (span.start_char, span.end_char), PATTERN)
+                )
+        return out
 
 
 class SpacyDetector:

@@ -176,7 +176,10 @@ class _CompanyDetector:
     fingerprint = "test model 1"
 
     def detect(self, text: str) -> list[Detected]:
-        return [Detected("Acme Corp", "ORG", 0.9, (0, 9)), Detected("Globex", "ORG", 0.81, (0, 6))]
+        return [
+            Detected("Acme Corp", "ORG", 0.9, (0, 9)),
+            Detected("Globex", "ORG", 0.81, (14, 20)),
+        ]
 
 
 def test_resolve_against_links_a_matching_mention_to_the_table_entitys_row():

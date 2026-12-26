@@ -42,7 +42,7 @@ from typing import Any
 from sqlglot import expressions as exp
 
 from provisa.compiler.cte_utils import relation_named
-from provisa.core.numeric_type import numeric_size
+from provisa.core.numeric_type import numeric_size, size_not_held
 from provisa.core.pg_error import END, MARK
 from provisa.core.repositories.table import qualified_name
 
@@ -177,11 +177,7 @@ def _kept(held: WideTable, name: str) -> exp.Expr:
     column = exp.column(name, quoted=True)
     if name not in held.wide:
         return column
-    refusal = (
-        f"{MARK} {_OUT_OF_RANGE}: column {name!r} of {held.name} holds a value its registered "
-        f"type {held.wide[name]} does not hold: register the column as numeric(p,s), s the most "
-        f"decimals and p - s the most digits before the point a value of it can have{END}"
-    )
+    refusal = f"{MARK} {_OUT_OF_RANGE}: {size_not_held(name, held.name, held.wide[name])}{END}"
     refused = exp.Anonymous(this="error", expressions=[exp.Literal.string(refusal)])
     value = exp.case().when(exp.column(_rounds(held, name), quoted=True), refused).else_(column)
     return exp.alias_(value, exp.to_identifier(name, quoted=True))
