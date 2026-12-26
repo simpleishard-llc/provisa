@@ -22,7 +22,7 @@ they arrived, the version reported at a close kept beside them, no posting in th
 store, the drill-down under the ledger's row rules and masks, the same figure over GraphQL, SQL
 and a pgwire session that sets provisa.as_recorded."""
 
-# Requirements: REQ-2107, REQ-2108, REQ-2109, REQ-2110, REQ-2111, REQ-2120
+# Requirements: REQ-2107, REQ-2108, REQ-2109, REQ-2110, REQ-2111, REQ-2120, REQ-2131
 
 from __future__ import annotations
 
@@ -284,6 +284,65 @@ def test_the_drill_down_reads_under_the_ledgers_rules(answers, nodes):
         _ADMIN,
     )
     assert seen_by_admin[0]["n"] > 0
+
+
+def test_operations_reads_the_totals_of_the_postings_it_may_read(nodes):
+    """REQ-2131 (amended 2026-12-24): the ledger's row rule filters the totals, whose group keys
+    hold the product it reads."""
+    # One business day: the postings of every day run past the server's default row limit.
+    day = "business_date = DATE '2026-10-05'"
+    totals = (
+        "SELECT e.branch, e.product, e.currency, e.posting_count, e.net_movement "
+        f'FROM "banking"."view_eod_totals" AS e WHERE e.{day}'
+    )
+    postings = (
+        "SELECT p.branch, p.product, p.currency, COUNT(*) AS posting_count, "
+        f'SUM(p.amount) AS net_movement FROM "banking"."view_ledger_postings" AS p WHERE p.{day} '
+        "GROUP BY p.branch, p.product, p.currency"
+    )
+
+    def figures(sql: str, role: str) -> dict[tuple, tuple]:
+        return {
+            (r["branch"], r["product"], r["currency"]): (
+                int(r["posting_count"]),
+                Decimal(str(r["net_movement"])),
+            )
+            for r in _sql(nodes["warehouse"], sql, role)
+        }
+
+    read = figures(totals, "ops_analyst")
+    assert read and read == figures(postings, "ops_analyst")
+    every = figures(totals, _ADMIN)
+    assert any(product == "staff" for _, product, _ in every), every
+    assert read == {key: value for key, value in every.items() if key[1] != "staff"}
+
+
+def test_operations_reads_the_totals_as_reported_at_an_earlier_close(nodes):
+    """REQ-2131: every close was built under the one definition the totals have had, so a role
+    whose row rule filters them reads them as recorded at any of them."""
+
+    def figures(role: str, as_recorded: str) -> dict[tuple, tuple]:
+        rows = _sql(
+            nodes["warehouse"],
+            "SELECT e.branch, e.product, e.currency, e.posting_count, e.net_movement "
+            f'FROM "banking"."view_eod_totals"(as_recorded => \'{as_recorded}\') AS e '
+            "WHERE e.business_date = DATE '2026-10-01'",
+            role,
+        )
+        return {
+            (r["branch"], r["product"], r["currency"]): (
+                int(r["posting_count"]),
+                Decimal(str(r["net_movement"])),
+            )
+            for r in rows
+        }
+
+    then, now = figures("ops_analyst", _OCT_1_CLOSE), figures("ops_analyst", _LAST_CLOSE)
+    assert then and then != now  # the payment reversed on 6 October
+    for read, at in ((then, _OCT_1_CLOSE), (now, _LAST_CLOSE)):
+        every = figures(_ADMIN, at)
+        assert any(product == "staff" for _, product, _ in every), every
+        assert read == {key: value for key, value in every.items() if key[1] != "staff"}
 
 
 def test_the_analyst_reads_the_totals_and_no_posting(nodes):

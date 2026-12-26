@@ -176,7 +176,8 @@
       "parameter_required": "Die Tabelle '{{table}}' erfordert den Parameter bzw. die Parameter {{parameters}}: Geben Sie jedem einen Wert (in SQL eine WHERE-Bedingung auf seiner Spalte, in GraphQL ein Argument).",
       "parameter_wrong_type": "Der Parameter {{parameter}} nimmt einen Wert vom Typ {{type}}; '{{value}}' ist keiner.",
       "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}",
-      "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist."
+      "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist.",
+      "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter für '{{source_type}}' implementiert discover_schema nicht",

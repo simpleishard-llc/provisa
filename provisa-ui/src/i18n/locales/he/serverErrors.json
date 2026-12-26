@@ -176,7 +176,8 @@
       "parameter_required": "הטבלה '{{table}}' דורשת את הפרמטר או הפרמטרים {{parameters}}: תנו לכל אחד ערך (תנאי WHERE על העמודה שלו ב-SQL, ארגומנט ב-GraphQL).",
       "parameter_wrong_type": "הפרמטר {{parameter}} מקבל ערך מסוג {{type}}; '{{value}}' אינו כזה.",
       "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}",
-      "view_being_rebuilt": "התצוגה {{view}} נבנית מחדש: היא, או תצוגה שהיא קוראת, הוגדרה מחדש מאז שנבנו השורות שלה. ניתן יהיה לקרוא אותה לאחר שהבנייה תסתיים."
+      "view_being_rebuilt": "התצוגה {{view}} נבנית מחדש: היא, או תצוגה שהיא קוראת, הוגדרה מחדש מאז שנבנו השורות שלה. ניתן יהיה לקרוא אותה לאחר שהבנייה תסתיים.",
+      "statement_not_served": "הצהרה זו אינה נתמכת: נתמכות רק שאילתה, כתיבת נתונים (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) והטבלאות הזמניות של ההפעלה עצמה."
     },
     "discovery": {
       "adapter_missing_discover_schema": "המתאם עבור '{{source_type}}' אינו מממש discover_schema",

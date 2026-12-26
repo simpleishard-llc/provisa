@@ -6217,6 +6217,17 @@ def create_app() -> FastAPI:
             },
         )
 
+    from provisa.compiler.served_statements import StatementNotServed as _StatementNotServed
+
+    @app.exception_handler(_StatementNotServed)
+    async def _statement_not_served_handler(_req: _Request, exc: _StatementNotServed):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        # Neither a query nor a data write (provisa/compiler/served_statements.py): a client error,
+        # in the one message every surface gives.
+        return _JSONResponse(
+            status_code=400,
+            content={"detail": str(exc), "code": "data.statement_not_served", "params": {}},
+        )
+
     from provisa.vector.registry import VectorModelError as _VectorModelError
 
     @app.exception_handler(_VectorModelError)

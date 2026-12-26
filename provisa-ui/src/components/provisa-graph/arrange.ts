@@ -218,7 +218,7 @@ export function placeIsolatedGrid(
     const totalW = colX[cols - 1] + colWidths[cols - 1];
 
     // Use the pre-captured connected-only bbox. If the domain had no connected
-    // nodes, fall back to the domain node's own position.
+    // nodes, the grid is centred where the domain stands: placed again, it stays there.
     const dbb = domainBboxes.get(domainId);
     let gridOriginX: number, gridOriginY: number;
     if (dbb) {
@@ -227,7 +227,7 @@ export function placeIsolatedGrid(
     } else {
       const dpos = (domain as unknown as { position(): Pt }).position();
       gridOriginX = dpos.x - totalW / 2;
-      gridOriginY = dpos.y;
+      gridOriginY = dpos.y - (rowY[rows - 1] + rowHeights[rows - 1]) / 2;
     }
 
     cy.batch(() => {
@@ -351,75 +351,105 @@ export function separateTables(cy: CyInstance, skip: Set<string>, gridSnap: numb
   });
 }
 
+type Box = { x1: number; x2: number; y1: number; y2: number };
+
+/** The clear space kept round every top-level box. */
+const BOX_GAP = 60;
+
 /**
- * REQ-2459: where nodes stand in no group (an entity's box), the groups keep the places ELK gave them
- * among those nodes, and are not packed as if they alone were drawn. What grew since (a group's grid
- * of nodes with no lines) is cleared of the rest: top to bottom, each thing that meets one already
- * taken moves right or down past it, whichever is less, so the pass ends. The nodes with no line are
- * set in rows under it all.
+ * How far each of `boxes` moves so that no two stand nearer than `gap`, each kept on the side of the
+ * other that it is on. First across: two boxes level with each other stand side by side, but for a
+ * pair that takes less moving to stand one over the other. Then down: any two still over each other.
  */
-export function arrangeLoose(cy: CyInstance, loose: string[], isolated: Set<string>): void {
-  type BB = { x1: number; x2: number; y1: number; y2: number };
-  type Placed = { position(): Pt; position(p: Pt): void; boundingBox(o: object): BB };
-  const GAP = 40;
+export function separateBoxes(boxes: Box[], gap: number): Pt[] {
+  type Axis = { lo: "x1" | "y1"; hi: "x2" | "y2" };
+  const X: Axis = { lo: "x1", hi: "x2" };
+  const Y: Axis = { lo: "y1", hi: "y2" };
+  const at = boxes.map((b) => ({ ...b }));
+  // How much nearer than the gap two boxes are along an axis; boxes at the gap itself are not
+  // nearer for a rounding error.
+  const short = (a: Box, b: Box, { lo, hi }: Axis) => {
+    const by = Math.min(a[hi], b[hi]) - Math.max(a[lo], b[lo]) + gap;
+    return by > 1e-6 ? by : 0;
+  };
+  const spread = ({ lo, hi }: Axis, together: (a: Box, b: Box) => boolean) => {
+    const order = at
+      .map((_, i) => i)
+      .sort((i, j) => at[i][lo] + at[i][hi] - (at[j][lo] + at[j][hi]) || i - j);
+    // Where each box starts when only what comes after gives way, and when only what comes before
+    // does. Halfway between the two keeps every gap that both keep.
+    const after = at.map((b) => b[lo]);
+    const before = at.map((b) => b[lo]);
+    const size = at.map((b) => b[hi] - b[lo]);
+    order.forEach((j, n) => {
+      for (const i of order.slice(0, n))
+        if (together(at[i], at[j])) after[j] = Math.max(after[j], after[i] + size[i] + gap);
+    });
+    [...order].reverse().forEach((i, n) => {
+      for (const j of order.slice(order.length - n))
+        if (together(at[i], at[j])) before[i] = Math.min(before[i], before[j] - gap - size[i]);
+    });
+    at.forEach((b, i) => {
+      b[lo] = (after[i] + before[i]) / 2;
+      b[hi] = b[lo] + size[i];
+    });
+  };
+  spread(X, (a, b) => short(a, b, Y) > 0 && short(a, b, X) <= short(a, b, Y));
+  spread(Y, (a, b) => short(a, b, X) > 0);
+  return at.map((b, i) => ({ x: b.x1 - boxes[i].x1, y: b.y1 - boxes[i].y1 }));
+}
+
+/**
+ * REQ-2459: the Entities view's top level -- the domains and the entities, peers, each collapsed or
+ * expanded. Every box keeps the place ELK gave it from its connections, but for those nearer each
+ * other than `BOX_GAP`, which are moved apart (separateBoxes). The nodes in no group and with no
+ * line, which ELK has no place for, are set in rows under it all.
+ */
+export function clearTopLevel(cy: CyInstance, isolated: Set<string>): void {
+  type Placed = { position(): Pt; position(p: Pt): void; boundingBox(o: object): Box };
   const boxOf = (id: string) =>
     (cy.getElementById(id) as unknown as Placed).boundingBox({ includeLabels: true });
   const move = (id: string, dx: number, dy: number) => {
     const el = cy.getElementById(id);
     const held = el.children();
-    const at = (n: unknown) => {
-      const node = n as Placed;
-      const p = node.position();
-      node.position({ x: p.x + dx, y: p.y + dy });
+    const shift = (n: unknown) => {
+      const p = (n as Placed).position();
+      (n as Placed).position({ x: p.x + dx, y: p.y + dy });
     };
-    if (held.empty()) at(el);
-    else held.forEach(at);
+    if (held.empty()) shift(el);
+    else held.forEach(shift);
   };
-  const groups: string[] = [];
-  cy.nodes(".pg-group").forEach((g) => {
-    groups.push(g.id());
+  const placed: { id: string; bb: Box }[] = [];
+  const unplaced: string[] = [];
+  cy.nodes(":orphan").forEach((n) => {
+    if (isolated.has(n.id())) unplaced.push(n.id());
+    else placed.push({ id: n.id(), bb: boxOf(n.id()) });
   });
-  const things = [...groups, ...loose.filter((id) => !isolated.has(id))]
-    .map((id) => ({ id, bb: boxOf(id) }))
-    .sort((a, b) => a.bb.y1 - b.bb.y1 || a.bb.x1 - b.bb.x1);
-  const taken: BB[] = [];
-  for (const { id, bb } of things) {
-    const at = { ...bb };
-    for (;;) {
-      const hit = taken.find(
-        (t) => at.x1 < t.x2 + GAP && t.x1 < at.x2 + GAP && at.y1 < t.y2 + GAP && t.y1 < at.y2 + GAP,
-      );
-      if (hit === undefined) break;
-      const right = hit.x2 + GAP - at.x1;
-      const down = hit.y2 + GAP - at.y1;
-      if (right <= down) {
-        at.x1 += right;
-        at.x2 += right;
-      } else {
-        at.y1 += down;
-        at.y2 += down;
-      }
-    }
-    if (at.x1 !== bb.x1 || at.y1 !== bb.y1) move(id, at.x1 - bb.x1, at.y1 - bb.y1);
-    taken.push(at);
-  }
+  const moves = separateBoxes(
+    placed.map((p) => p.bb),
+    BOX_GAP,
+  );
+  const taken = placed.map(({ id }, i) => {
+    move(id, moves[i].x, moves[i].y);
+    // Read where it now stands, not reckoned: reading a group's box is what sets the group's own
+    // position, which its orphans are placed against once shown, and hidden ones no longer set it.
+    return boxOf(id);
+  });
   const x1 = Math.min(0, ...taken.map((t) => t.x1));
   const x2 = Math.max(x1 + 800, ...taken.map((t) => t.x2));
   let x = x1;
-  let y = Math.max(0, ...taken.map((t) => t.y2 + GAP));
+  let y = Math.max(0, ...taken.map((t) => t.y2 + BOX_GAP));
   let row = 0;
-  for (const id of loose.filter((l) => isolated.has(l))) {
-    const el = cy.getElementById(id) as unknown as Placed;
-    el.position({ x: 0, y: 0 });
+  for (const id of unplaced) {
     const bb = boxOf(id);
     const w = bb.x2 - bb.x1;
     if (x > x1 && x + w > x2) {
       x = x1;
-      y += row + GAP;
+      y += row + BOX_GAP;
       row = 0;
     }
-    el.position({ x: x - bb.x1, y: y - bb.y1 });
-    x += w + GAP;
+    move(id, x - bb.x1, y - bb.y1);
+    x += w + BOX_GAP;
     row = Math.max(row, bb.y2 - bb.y1);
   }
 }
@@ -428,7 +458,8 @@ export function arrangeLoose(cy: CyInstance, loose: string[], isolated: Set<stri
  * The automatic layout after ELK: snaps to the grid, places each domain's orphans in a grid below
  * its connected tables, keeps related tables apart, separates the tables of a domain, shows or
  * hides the orphans, and packs the domains to a pane of `aspectRatio` (width / height; none
- * leaves them where they are). Returns the orphans and each domain's connected extent, which the
+ * leaves them where they are); with entities drawn, the boxes keep ELK's places (clearTopLevel).
+ * Returns the orphans and each domain's connected extent, which the
  * orphan toggle places against later.
  */
 export function arrangeLayered(
@@ -568,14 +599,13 @@ export function arrangeLayered(
     if (hasConnected) freshBboxes.set((domain as { id(): string }).id(), { x1, x2, y2 });
   });
   placeIsolatedGrid(cy, isolatedIds, freshBboxes);
-  const loose: string[] = [];
-  cy.nodes(".pg-node").forEach((n) => {
-    if (n.data("parent") === undefined) loose.push(n.id());
-  });
-  // Placed while shown: a node not displayed measures as nothing.
-  if (loose.length > 0) {
+  // REQ-2459: the Entities view, told by a box in no group or a group that is an entity.
+  const entities = !cy.nodes(".pg-node:orphan, .pg-group[entity]").empty();
+  // Placed while shown, so that the orphans shown later stand over nothing: a node not displayed
+  // measures as nothing.
+  if (entities) {
     cy.nodes(".pg-node").style("display", "element");
-    arrangeLoose(cy, loose, isolatedIds);
+    clearTopLevel(cy, isolatedIds);
   }
 
   // Apply final orphan visibility without triggering re-layout.
@@ -594,7 +624,7 @@ export function arrangeLayered(
   // now that each domain's full extent — connected nodes + orphan grid — is
   // known. resolveCompoundOverlaps below is a safety net; packing already
   // separates boxes.
-  if (loose.length === 0) {
+  if (!entities) {
     if (aspectRatio !== null) packDomains(cy, aspectRatio);
 
     // Resolve compound overlaps AFTER orphans are shown so compound bboxes

@@ -8699,6 +8699,7 @@
   "nl/serverErrors.json::serverErrors.data.sql_generation_failed": "Could not generate valid SQL after 3 attempts: {{error}}",
   "nl/serverErrors.json::serverErrors.data.sql_parameters_do_not_fit": "The parameter values do not fit the statement: {{reason}}",
   "nl/serverErrors.json::serverErrors.data.statement_failed": "The statement failed inside the server ({{kind}}): {{error}}",
+  "nl/serverErrors.json::serverErrors.data.statement_not_served": "This statement is not served: only a query, a data write (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) and a session's own temporary tables are.",
   "nl/serverErrors.json::serverErrors.data.system_catalog_unavailable": "The engine's '{{catalog}}' catalog is being registered. Try again shortly.",
   "nl/serverErrors.json::serverErrors.data.table_is_withdrawn": "{{table}} is withdrawn: out of production until it is put back",
   "nl/serverErrors.json::serverErrors.data.table_not_found": "Table '{{table}}' not found",
