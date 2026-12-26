@@ -223,6 +223,7 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
     # API
     ("openapi", "REST API (OpenAPI)", "API", 443, None),
     ("odata", "OData", "API", 443, None),
+    ("powerbi", "Power BI", "API", 443, None),  # REQ-2495
     ("dbt", "dbt", "API", 0, None),
     ("graphql", "GraphQL", "API", 443, None),
     ("grpc", "gRPC", "API", 50051, None),
@@ -530,6 +531,32 @@ _OWN: dict[str, tuple[Field, ...]] = {
             "max_pages",
             note="the most pages one read follows (a whole number); a read with more to read "
             "is refused by name, never cut; 100 when the source is first saved",
+        ),
+    ),
+    # REQ-2495: Power BI's metadata, saved as a built-in code source, read as a service principal.
+    "powerbi": (
+        _in(
+            "path",
+            required=True,
+            note="the Power BI REST API root, https://api.powerbi.com/v1.0/myorg",
+        ),
+        _map(
+            "fabric_url",
+            required=True,
+            note="the Fabric REST API root, https://api.fabric.microsoft.com/v1",
+        ),
+        _map(
+            "auth",
+            required=True,
+            note="{type: oauth2_client_credentials, token_url: https://login.microsoftonline.com/"
+            "<tenant>/oauth2/v2.0/token, client_id, client_secret}: the service principal, its "
+            "client secret a ${secret:NAME} reference",
+        ),
+        _map("workspaces", required=True, note="the ids of the workspaces read"),
+        _map(
+            "activity_days",
+            required=True,
+            note="the days of the activity log read, 1 to 28 (what Power BI keeps)",
         ),
     ),
     "govdata": (

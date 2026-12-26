@@ -34,12 +34,15 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
+import sqlglot
 from sqlglot import expressions as exp
 
 #: How many rows of one table meet one row of the other.
 BICardinality = Literal["many-to-one", "one-to-many", "one-to-one", "many-to-many"]
 #: The language a measure is written in.
-MeasureLanguage = Literal["dax", "lookml"]
+#: "sql": an aggregate over the model table's backing table, its columns named unqualified (a
+#: LookML measure its source translated exactly).
+MeasureLanguage = Literal["dax", "lookml", "sql"]
 
 
 @dataclass(frozen=True)
@@ -385,6 +388,27 @@ def _dax_sql(
     return held.id, node.sql(), None
 
 
+def _sql_sql(
+    m: BIMeasure, model: BIModel, registered: Mapping[str, RegisteredTable]
+) -> tuple[int | None, str | None, str | None]:
+    """The registered table and the SQL aggregate ``m`` states over its model table's backing
+    columns, each named unqualified and then qualified by the registered table's name; or two
+    Nones and why not."""
+    if model.table(m.table) is None:
+        return None, None, f"the model has no table {m.table}"
+    held = registered.get(m.table)
+    if held is None:
+        return None, None, f"{m.table} is backed by no registered table"
+    tree = sqlglot.parse_one(m.expression)
+    for col in tree.find_all(exp.Column):
+        if col.table:
+            return None, None, f"{col.sql()} names a table; a sql measure names columns only"
+        if col.name not in held.columns:
+            return None, None, f"{held.schema_name}.{held.table_name} has no column {col.name}"
+        col.set("table", exp.to_identifier(held.name))
+    return held.id, tree.sql(), None
+
+
 def _metric(
     model: BIModel, m: BIMeasure, registered: Mapping[str, RegisteredTable]
 ) -> MetricProposal:
@@ -392,6 +416,8 @@ def _metric(
         table_id, sql, reason = None, None, m.unresolved
     elif m.language == "dax":
         table_id, sql, reason = _dax_sql(m, model, registered)
+    elif m.language == "sql":
+        table_id, sql, reason = _sql_sql(m, model, registered)
     else:
         table_id, sql, reason = None, None, f"a {m.language} measure is read by its own source"
     return MetricProposal(

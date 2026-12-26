@@ -215,7 +215,8 @@
       "defined_table_value_type_unreadable": "Этот движок не может читать значения Redis типа {{value_type}}; hash и string может.",
       "defined_table_range_invalid": "Диапазон времени {{range}} не является числом, за которым следует s, m, h или d, например 1h.",
       "defined_table_engine_reads_live": "Этот движок читает {{source_type}} через собственный коннектор, в котором нет заданных таблиц. Выберите таблицу из списка.",
-      "defined_table_registered": "Таблица {{table}} этого источника уже зарегистрирована."
+      "defined_table_registered": "Таблица {{table}} этого источника уже зарегистрирована.",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Запрос к модели завершился ошибкой: {{reason}}",

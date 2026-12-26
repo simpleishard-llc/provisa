@@ -2166,6 +2166,25 @@ CREATE TABLE IF NOT EXISTS relationship_candidates (
 );
 ALTER TABLE relationship_candidates ADD COLUMN IF NOT EXISTS suggested_name TEXT;
 
+-- REQ-2495: what a BI source's model proposes beside its relationships and glossary terms: a
+-- backing table to register, or a metric; suggested until a person accepts or rejects it.
+CREATE TABLE IF NOT EXISTS bi_proposals (
+    id          SERIAL PRIMARY KEY,
+    source_id   TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    model       TEXT NOT NULL,
+    kind        TEXT NOT NULL CONSTRAINT bi_proposals_kind_check CHECK (kind IN ('table', 'metric')),
+    name        TEXT NOT NULL,
+    payload     JSONB NOT NULL,
+    unresolved  TEXT,
+    status      TEXT NOT NULL DEFAULT 'suggested'
+                CONSTRAINT bi_proposals_status_check
+                CHECK (status IN ('suggested', 'accepted', 'rejected')),
+    decided_by  TEXT,
+    decided_at  TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (source_id, model, kind, name)
+);
+
 -- REQ-2221: the connectors this organization offers: the model's `connectors:` block, promoted
 -- with the model. path and build_command are the CLI's build settings; the server keeps them so the
 -- block reads back whole, and acts on neither.

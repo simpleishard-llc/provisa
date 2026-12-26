@@ -215,7 +215,8 @@
       "defined_table_value_type_unreadable": "Ce moteur ne peut pas lire les valeurs Redis de type {{value_type}} ; il peut lire hash et string.",
       "defined_table_range_invalid": "La plage de temps {{range}} n'est pas un nombre suivi de s, m, h ou d, par exemple 1h.",
       "defined_table_engine_reads_live": "Ce moteur lit {{source_type}} avec son propre connecteur, qui n'a pas de tables définies. Choisissez la table dans la liste.",
-      "defined_table_registered": "La table {{table}} de cette source est déjà enregistrée."
+      "defined_table_registered": "La table {{table}} de cette source est déjà enregistrée.",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "La requête au modèle a échoué : {{reason}}",

@@ -56,6 +56,7 @@ APPLICATION_TYPES: frozenset[str] = frozenset(
         "odata",
         "openapi",
         "orb",
+        "powerbi",
         "paddle",
         "quickbooks",
         "salesforce",

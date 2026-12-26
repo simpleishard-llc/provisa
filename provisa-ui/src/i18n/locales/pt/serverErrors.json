@@ -215,7 +215,8 @@
       "defined_table_value_type_unreadable": "Este mecanismo não consegue ler valores Redis do tipo {{value_type}}; consegue ler hash e string.",
       "defined_table_range_invalid": "O intervalo de tempo {{range}} não é um número seguido de s, m, h ou d, como 1h.",
       "defined_table_engine_reads_live": "Este mecanismo lê {{source_type}} pelo próprio conector, que não tem tabelas definidas. Escolha a tabela na lista.",
-      "defined_table_registered": "A tabela {{table}} desta fonte já está registrada."
+      "defined_table_registered": "A tabela {{table}} desta fonte já está registrada.",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "A solicitação ao modelo falhou: {{reason}}",

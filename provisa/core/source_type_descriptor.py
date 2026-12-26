@@ -178,6 +178,10 @@ class SourceDescriptor:
     #: ``federation_hints``, which say its brand), no tags for a source of no brand. None: the
     #: type carries no brand that supplies any.
     brand_tags: Callable[[Any, Any], Any] | None = None
+    #: REQ-2495: the models of a BI tool it reads, for discovery to propose from:
+    #: ``module:callable``, the callable ``async (state, source_id) -> tuple[BIModel, ...]``
+    #: (provisa/discovery/bi_model.py). None: it reads no BI model.
+    bi_models: str | None = None
 
 
 def _declaring_modules() -> list[str]:

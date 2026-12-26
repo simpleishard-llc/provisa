@@ -178,6 +178,9 @@ class SourceType(str, Enum):
     # REQ-2192: a generic OData service (V4), reached from its URI as a built-in code source
     # (provisa/odata_source); its tables are read with filters and paging.
     odata = "odata"
+    # REQ-2495: Power BI's metadata (workspaces, semantic models, reports, dashboards, activity),
+    # read through its REST, admin scanner and Fabric APIs as a built-in code source.
+    powerbi = "powerbi"
     # REQ-2228: a dbt project: its manifest offers its models as tables and everything dbt can run
     # as commands; the rows are read through the warehouse source the manifest names.
     dbt = "dbt"

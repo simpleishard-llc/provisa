@@ -166,6 +166,15 @@ TABLES: Mapping[str, tuple[tuple[tuple[str, str], ...], tuple[str, ...]]] = {
     ),
 }
 
+#: The served tables' columns that are prose (REQ-2282): the descriptions people wrote.
+PROSE: Mapping[str, tuple[str, ...]] = {
+    "workspaces": ("description",),
+    "semantic_models": ("description",),
+    "model_tables": ("description",),
+    "model_columns": ("description",),
+    "measures": ("description",),
+}
+
 #: The relationships between the served tables: (name, from table, column, to table, column).
 RELATIONSHIPS: tuple[tuple[str, str, str, str, str], ...] = (
     ("semantic_model_workspace", "semantic_models", "workspace_id", "workspaces", "id"),

@@ -25,6 +25,14 @@ def _serves_as_table(state: Any, source_id: str, table_name: str) -> bool:
     return builtin_serves_as_table(state, source_id, table_name)
 
 
+def _supplied_tags(table: Any, manifest: Any) -> Any:  # a Table; a SuppliedTags
+    """REQ-2282: the prose columns of the Power BI table being registered: its descriptions."""
+    from provisa.core.registration_tags import PROSE_TAG, on_columns
+    from provisa.powerbi.scan import PROSE
+
+    return on_columns(table, PROSE_TAG, PROSE.get(table.table_name, ()))
+
+
 def _read_once(table: dict, state: Any) -> bool:
     from provisa.codesource.table import read_in_worker
 
@@ -40,5 +48,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         materialize_only=True,
         path_columns="resolved",
         serves_as_table=_serves_as_table,
+        supplied_tags=_supplied_tags,
+        bi_models="provisa.powerbi.discovery:models",
     ),
 )

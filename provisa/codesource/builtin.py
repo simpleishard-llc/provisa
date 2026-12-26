@@ -8,8 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL or OData
-(REQ-2192, amended 2026-11-29) source whose code is Provisa's own.
+"""A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL, OData
+(REQ-2192, amended 2026-11-29) or Power BI (REQ-2495) source whose code is Provisa's own.
 
 Saving one writes the built-in's code into a server-owned code directory for the source -- under
 its org's folder, ``code/builtin/<source id>`` -- records the code as the ``builtin`` kind
@@ -388,6 +388,14 @@ async def _generate(
             mapping["capabilities"] = config["capabilities"]
             mapping["max_pages"] = config["max_pages"]  # REQ-2192: the page bound, likewise
             mapping["writes"] = config["writes"]  # REQ-2192: the write settings, likewise
+        elif source_type == "powerbi":
+            # REQ-2495: the Power BI source's configuration is the source as saved.
+            from provisa.powerbi.code_source import configuration
+            from provisa.powerbi.code_source import write_code as write_powerbi
+
+            config = configuration(source_id, path, mapping)
+            secrets = module_of(source_type).declared_secrets(source_id, mapping["auth"])
+            write_powerbi(directory, source_id, config)
         else:
             config = await _graphql_config(source_id, path, mapping, limits)
             secrets = module_of(source_type).declared_secrets(config)
@@ -423,7 +431,9 @@ async def write(
         raise BundleRefused(
             "builtin_path_missing",
             f"source {source_id}: a {source_type} source names where its "
-            + {"openapi": "spec is", "odata": "service is"}.get(source_type, "endpoint is"),
+            + {"openapi": "spec is", "odata": "service is", "powerbi": "REST API is"}.get(
+                source_type, "endpoint is"
+            ),
             source=source_id,
         )
     directory = code_directory(ctx.org_id, source_id)

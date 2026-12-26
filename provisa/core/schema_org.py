@@ -1838,6 +1838,31 @@ relationship_candidates = Table(
     ),
 )
 
+# REQ-2495: what a BI source's model proposes beside its relationships (relationship_candidates)
+# and its glossary terms (glossary_term_drafts): a backing table to register, or a metric. The
+# proposal as read is ``payload``; ``unresolved`` says why it cannot be accepted as it stands.
+# ``status``: suggested until a person accepts or rejects it (provisa/discovery/bi_proposals.py).
+bi_proposals = Table(
+    "bi_proposals",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("source_id", Text, ForeignKey("sources.id", ondelete="CASCADE"), nullable=False),
+    Column("model", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("payload", JSON, nullable=False),
+    Column("unresolved", Text),
+    Column("status", Text, nullable=False, server_default="suggested"),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    UniqueConstraint("source_id", "model", "kind", "name"),
+    CheckConstraint("kind IN ('table', 'metric')", name="bi_proposals_kind_check"),
+    CheckConstraint(
+        "status IN ('suggested', 'accepted', 'rejected')", name="bi_proposals_status_check"
+    ),
+)
+
 # REQ-2221: the connectors this organization offers: the model's ``connectors:`` block, promoted
 # with the model. path and build_command are the CLI's; the server keeps them and acts on neither.
 connectors = Table(

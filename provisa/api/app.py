@@ -6661,6 +6661,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.discovery_schema import router as schema_discovery_router
 
     app.include_router(schema_discovery_router)
+    from provisa.api.admin.bi_discovery import router as bi_discovery_router  # REQ-2495
+
+    app.include_router(bi_discovery_router)
     from provisa.api.admin.neo4j_router import router as neo4j_router
 
     app.include_router(neo4j_router)

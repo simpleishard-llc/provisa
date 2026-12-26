@@ -172,6 +172,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "mv_refresh_log",
         "mv_delta_ledger",
         "relationship_candidates",
+        # REQ-2495: what this environment's BI sources proposed, until a person decides on each.
+        "bi_proposals",
         # REQ-413: this environment's discovery runs and their progress.
         "discovery_runs",
         # REQ-413: what each of those runs read, shown and left out.
