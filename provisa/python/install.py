@@ -287,6 +287,58 @@ def _unhashed(requirements: Path) -> list[str]:
     return [ln for ln in lines if ln and not ln.startswith("-") and "--hash=" not in ln]
 
 
+#: The requirements.txt options whose value is another file read with it, or a local project.
+_FILE_OPTIONS = ("-r", "--requirement", "-c", "--constraint", "-e", "--editable")
+
+
+def _requirement_paths(requirements: Path) -> list[tuple[str, str]]:
+    """Each file or project a requirements.txt names by an option (``-r``, ``-c``, ``-e``), with
+    the option, the value as written."""
+    joined = re.sub(r"\\\n", " ", requirements.read_text())
+    found = []
+    for line in joined.splitlines():
+        words = line.split("#", 1)[0].split()
+        for i, word in enumerate(words):
+            option, sep, value = word.partition("=")
+            if option not in _FILE_OPTIONS:
+                continue
+            value = value if sep else (words[i + 1] if i + 1 < len(words) else "")
+            if value and "://" not in value and not value.startswith("git+"):
+                found.append((option, value.removeprefix("file:")))
+    return found
+
+
+def check_local_sources(root: Path, lock: Path) -> None:
+    """Refuse a lockfile that installs from a local path outside the code with no hash pinning
+    it (:func:`provisa.codesource.install.refuse_outside`): a ``uv.lock`` package whose source is a
+    path, a directory or an editable project; a ``pylock.toml`` directory or repository, or an
+    archive, sdist or wheel without hashes; a ``requirements.txt`` ``-r``, ``-c`` or ``-e`` file
+    or project. Paths inside the code are hashed with it."""
+    name = lock.name
+    if name == "requirements.txt":
+        for option, value in _requirement_paths(lock):
+            shared.refuse_outside(root, value, f"requirements.txt {option}", lock.parent)
+        return
+    data = tomllib.loads(lock.read_text())
+    for package in data.get("package" if name == "uv.lock" else "packages") or []:
+        label = f"{name} package {package.get('name')}"
+        if name == "uv.lock":
+            source = package.get("source") or {}
+            for key in ("path", "directory", "editable"):
+                if isinstance(source.get(key), str):
+                    shared.refuse_outside(root, source[key], f"{label} source {key}", lock.parent)
+            continue
+        for key in ("directory", "vcs"):
+            given = (package.get(key) or {}).get("path")
+            if isinstance(given, str):
+                shared.refuse_outside(root, given, f"{label} {key}", lock.parent)
+        files = [package.get("archive"), package.get("sdist"), *(package.get("wheels") or [])]
+        for entry in files:
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                if not entry.get("hashes"):
+                    shared.refuse_outside(root, entry["path"], label, lock.parent)
+
+
 def lockfile(root: Path) -> Path | None:
     """The lockfile the code's dependencies are installed from; None when it declares none.
     Code that declares dependencies with no lockfile, or a requirements.txt with a requirement
@@ -305,6 +357,7 @@ def lockfile(root: Path) -> Path | None:
         raise BundleRefused(
             "no_project", "uv.lock is installed with its pyproject.toml, and there is none"
         )
+    check_local_sources(root, found)
     if found.name == "requirements.txt":
         unhashed = _unhashed(found)
         if unhashed:

@@ -94,6 +94,21 @@ class Lockfile:
     data: bytes
 
 
+def refuse_outside(root: Path, given: str, what: str, base: Path | None = None) -> None:
+    """Refuse a local path a lockfile names (``given``, relative to ``base``, the code's root
+    ``root`` when None) that leads outside the code: the code's hash does not cover it, so what is
+    installed from it could change while the hash stays the same. ``what`` names where it is
+    written, for the refusal."""
+    top = root.resolve()
+    if Path(given).is_absolute() or not ((base or top) / given).resolve().is_relative_to(top):
+        raise BundleRefused(
+            "path_outside",
+            f"{what} names {given}, a path outside the code, and no hash pins what is there: a "
+            "local package is a file or directory of the code",
+            path=given,
+        )
+
+
 @dataclass(frozen=True)
 class Installed:
     #: The installed bundle: its files and, where it has dependencies, what its language installed.

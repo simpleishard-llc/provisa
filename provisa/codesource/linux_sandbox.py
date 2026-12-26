@@ -76,6 +76,21 @@ _SCOPE_ABSTRACT_UNIX_SOCKET = 1 << 0  # ABI 6
 _SCOPE_SIGNAL = 1 << 1  # ABI 6
 
 _READ = _FS_EXECUTE | _FS_READ_FILE | _FS_READ_DIR
+#: A build's own directory (a code source's compile, provisa/codesource/sandbox.py): everything but
+#: device ioctls, so the compiler writes, links, hard-links and runs its build scripts there.
+_WRITE = (
+    _READ
+    | _FS_WRITE_FILE
+    | _FS_REMOVE_DIR
+    | _FS_REMOVE_FILE
+    | _FS_MAKE_DIR
+    | _FS_MAKE_REG
+    | _FS_MAKE_SOCK
+    | _FS_MAKE_FIFO
+    | _FS_MAKE_SYM
+    | _FS_REFER
+    | _FS_TRUNCATE
+)
 
 _PR_SET_NO_NEW_PRIVS = 38
 _SECCOMP_SET_MODE_FILTER = 1
@@ -189,9 +204,12 @@ def _no_new_privs() -> None:
         raise SandboxUnavailable(f"prctl(PR_SET_NO_NEW_PRIVS) failed: {os.strerror(err)}")
 
 
-def apply_landlock(read: Sequence[str], connect_ports: Sequence[int]) -> int:
+def apply_landlock(
+    read: Sequence[str], connect_ports: Sequence[int], write: Sequence[str] = ()
+) -> int:
     """Restrict this process (and what it ``exec``s) to reading under ``read``, writing only
-    ``/dev/null``, and connecting over TCP only to ``connect_ports``. Returns the ABI used."""
+    ``/dev/null`` and under ``write`` (a build's own directory), and connecting over TCP only to
+    ``connect_ports`` (none: no network at all). Returns the ABI used."""
     abi = landlock_abi()
     if abi < NET_ABI:
         raise SandboxUnavailable(
@@ -233,6 +251,7 @@ def apply_landlock(read: Sequence[str], connect_ports: Sequence[int]) -> int:
     try:
         for path, access in [
             *((p, _READ) for p in read),
+            *((p, _WRITE) for p in write),
             ("/dev/null", _FS_READ_FILE | _FS_WRITE_FILE),
             ("/dev/urandom", _FS_READ_FILE),
             ("/dev/random", _FS_READ_FILE),
@@ -448,9 +467,16 @@ def apply_socket_filter() -> None:
         raise SandboxUnavailable(f"the seccomp filter could not be installed: {exc}") from exc
 
 
-def confine(read: Sequence[str], proxy_port: int, connect_ports: Sequence[int] = ()) -> int:
-    """Both restrictions on this process; the Landlock ABI used."""
-    abi = apply_landlock([*read, *SYSTEM_READ], [proxy_port, *connect_ports])
+def confine(
+    read: Sequence[str],
+    proxy_port: int | None,
+    connect_ports: Sequence[int] = (),
+    write: Sequence[str] = (),
+) -> int:
+    """Both restrictions on this process; the Landlock ABI used. With no ``proxy_port`` and no
+    ``connect_ports`` it connects nowhere (a code source's build: its modules are fetched first)."""
+    ports = [*([] if proxy_port is None else [proxy_port]), *connect_ports]
+    abi = apply_landlock([*read, *SYSTEM_READ], ports, write)
     apply_socket_filter()
     return abi
 
@@ -462,19 +488,24 @@ def launcher_argv(
     python: str,
     *,
     read: Sequence[str],
-    proxy_port: int,
+    proxy_port: int | None,
     argv: Sequence[str],
     connect_ports: Sequence[int] = (),
+    write: Sequence[str] = (),
 ) -> list[str]:
     """How a worker is started inside the sandbox: Provisa's Python runs this module, which
     confines itself and ``exec``s ``argv``. Run by its file's path, not ``-m``: isolated (``-I``),
     the working directory is not on the path, and an image that runs Provisa from its source
     directory has no package to find (it imports only the standard library)."""
-    out = [python, "-I", os.path.abspath(__file__), "--proxy-port", str(proxy_port)]
+    out = [python, "-I", os.path.abspath(__file__)]
+    if proxy_port is not None:
+        out += ["--proxy-port", str(proxy_port)]
     for port in connect_ports:
         out += ["--connect-port", str(port)]
     for path in read:
         out += ["--read", path]
+    for path in write:
+        out += ["--write", path]
     return [*out, "--", *argv]
 
 
@@ -544,6 +575,7 @@ def main(args: Sequence[str]) -> int:
     if list(args) == ["--probe"]:
         return _probe()
     read: list[str] = []
+    write: list[str] = []
     connect_ports: list[int] = []
     proxy_port = None
     rest = list(args)
@@ -551,16 +583,20 @@ def main(args: Sequence[str]) -> int:
         flag, value, rest = rest[0], rest[1], rest[2:]
         if flag == "--read":
             read.append(value)
+        elif flag == "--write":
+            write.append(value)
         elif flag == "--proxy-port":
             proxy_port = int(value)
         elif flag == "--connect-port":
             connect_ports.append(int(value))
         else:
             raise SystemExit(f"unknown option {flag}")
-    if proxy_port is None or not rest:
-        raise SystemExit("usage: --proxy-port N [--read DIR]... -- ARGV")
+    if not rest:
+        raise SystemExit(
+            "usage: [--proxy-port N] [--connect-port N]... [--read DIR]... [--write DIR]... -- ARGV"
+        )
     try:
-        confine(read, proxy_port, connect_ports)
+        confine(read, proxy_port, connect_ports, write)
     except SandboxUnavailable as exc:
         sys.stderr.write(f"code-source sandbox unavailable: {exc}\n")
         return 3

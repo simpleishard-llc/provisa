@@ -247,7 +247,68 @@ def needs_install(root: Path, runtime: str) -> bool:
             f"for {runtime}; add one beside the code on the source's form",
             runtime=runtime,
         )
+    check_local_packages(root, runtime)
     return True
+
+
+#: A ``file:`` or ``link:`` specifier in a text lockfile: a package installed from a local path.
+_LOCAL_SPEC = re.compile(r'(?<=[@"\s])(?:file|link):([^"\s,\]]+)')
+
+
+def _npm_local_packages(lock: dict) -> list[tuple[str, str, bool]]:
+    """Each local path an npm lockfile installs from, with what names it and whether an integrity
+    pins it: a ``packages`` entry kept outside ``node_modules`` (a linked directory or a
+    workspace), a link's target, a ``file:`` tarball; and lockfile version 1's ``file:``
+    dependencies."""
+    found: list[tuple[str, str, bool]] = []
+    for key, entry in (lock.get("packages") or {}).items():
+        if key and "node_modules" not in key.split("/"):
+            found.append((f"packages[{key!r}]", key, False))
+        resolved = entry.get("resolved")
+        if not isinstance(resolved, str):
+            continue
+        if entry.get("link"):
+            found.append((f"packages[{key!r}].resolved", resolved, False))
+        elif resolved.startswith("file:"):
+            pinned = bool(entry.get("integrity"))
+            found.append((f"packages[{key!r}].resolved", resolved[len("file:") :], pinned))
+
+    def walk(dependencies: dict, where: str) -> None:
+        for name, entry in dependencies.items():
+            version = entry.get("version")
+            if isinstance(version, str) and version.startswith("file:"):
+                pinned = bool(entry.get("integrity"))
+                found.append((f"{where}{name}", version[len("file:") :], pinned))
+            walk(entry.get("dependencies") or {}, f"{where}{name} > ")
+
+    walk(lock.get("dependencies") or {}, "dependencies ")
+    return found
+
+
+def check_local_packages(root: Path, runtime: str) -> None:
+    """Refuse a lockfile that installs a package from a local path outside the code that no
+    integrity pins (:func:`provisa.codesource.install.refuse_outside`): what is installed from it
+    could change while the code's hash stays the same. npm's lockfiles are read for their linked
+    directories, workspaces and ``file:`` tarballs; Bun's text lockfile for every ``file:`` and
+    ``link:`` specifier. Bun's binary lockfile cannot be read here, so it is refused: Bun writes
+    the text one (``bun install --save-text-lockfile``)."""
+    for name in LOCKFILES[runtime]:
+        lock = root / name
+        if not lock.is_file():
+            continue
+        if name == "bun.lockb":
+            raise BundleRefused(
+                "binary_lockfile",
+                "bun.lockb is Bun's binary lockfile, whose local packages cannot be checked: give "
+                "its text lockfile, bun.lock, instead (bun install --save-text-lockfile)",
+            )
+        if name == "bun.lock":
+            for match in _LOCAL_SPEC.finditer(lock.read_text()):
+                shared.refuse_outside(root, match.group(1), f"bun.lock {match.group(0)}")
+            continue
+        for where, given, pinned in _npm_local_packages(json.loads(lock.read_text())):
+            if not pinned:
+                shared.refuse_outside(root, given, f"{name} {where}")
 
 
 def install_command(runtime: str, executable: Path) -> list[str]:
