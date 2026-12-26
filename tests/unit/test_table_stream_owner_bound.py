@@ -223,9 +223,12 @@ async def test_a_change_after_the_role_is_lost_is_never_read(monkeypatch):
     feed.changes.put_nowait(SimpleNamespace(operation="insert", row={"id": 2}))
     async with asyncio.timeout(5):
         last = await frames.__anext__()
+        with pytest.raises(StopAsyncIteration):
+            await frames.__anext__()
     assert _stream_error(last)["code"] == "subscribe.owner_role_lost"
     assert [params for _sql, _key, params in reads] == [None]  # id 2 was never read back
-    # Nothing is left open: the check may end the stream before the feed is first asked.
+    # Nothing is left open once the stream has ended: the check may end it before the feed is
+    # first asked.
     assert feed.closed or not feed.opened
 
 
