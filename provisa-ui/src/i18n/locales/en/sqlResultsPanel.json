@@ -23,6 +23,7 @@
     "pageIndicator": "Page {{page}} / {{total}}",
     "filterPlaceholder": "Filter rows…",
     "groupByCol": "Group by {{label}}",
+    "sortByCol": "Sort by {{label}}",
     "ungroupLevel": "Ungroup level {{level}}",
     "resizeColumn": "Resize column",
     "nullValue": "null",

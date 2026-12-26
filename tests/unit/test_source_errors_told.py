@@ -86,7 +86,7 @@ _SAID = [
     (_Integrity(3819, "Check constraint 'ck_age' is violated."), "ck_age"),
     (
         _Data("Conversion failed when converting the varchar value 'hidden' to data type int."),
-        "INT",
+        "a value could not be converted",
     ),
     (
         _Integrity(
@@ -110,26 +110,26 @@ _SAID = [
         "ORA-00001: ",
     ),
     (_database("ProgrammingError")("Numeric value 'hidden' is not recognized"), None),
-    (_database("BadRequest")("400 Bad int64 value: hidden"), "INT64"),
+    (_database("BadRequest")("400 Bad int64 value: hidden"), "a value could not be converted"),
     (
         _database("DatabaseError")(
             "Code: 6. DB::Exception: Cannot parse string 'hidden' as Int32: syntax error at begin"
             " of string. (CANNOT_PARSE_TEXT)"
         ),
-        "INT32",
+        "a value could not be converted",
     ),
     (
         _database("ServerOperationError")(
             "[CAST_INVALID_INPUT] The value 'hidden' of the type \"STRING\" cannot be cast to"
             ' "INT" because it is malformed. SQLSTATE: 22018'
         ),
-        "INT",
+        "a value could not be converted",
     ),
     (
         FederationError(
             "USER_ERROR", "INVALID_CAST_ARGUMENT", "Cannot cast 'hidden' to INT", "20261224_1"
         ),
-        "INT",
+        "a value could not be converted",
     ),
     (
         _database("ConstraintError")(
@@ -323,13 +323,19 @@ def test_postgresqls_error_is_told_in_its_words_without_the_value(raised, said):
             "TransactionContext Error: Failed to commit: write-write conflict",
         ),
         # A PostgreSQL that DuckDB reads in place.
+        (
+            duckdb.IOException(
+                "IO Error: Failed to fetch header for COPY: ERROR:  invalid input syntax for type"
+                ' integer: "hidden"\n'
+            ),
+            "IO Error: Failed to fetch header for COPY: a value could not be converted",
+        ),
         *(
             (
                 duckdb.IOException(f"IO Error: Failed to fetch header for COPY: ERROR:  {why}\n"),
                 "IO Error: Failed to fetch header for COPY: the source refused the statement",
             )
             for why in (
-                'invalid input syntax for type integer: "hidden"',
                 'syntax error in tsquery: "hidden x"',
                 'relation "hidden" does not exist',
             )
@@ -1679,7 +1685,7 @@ def test_an_embedded_clickhouses_error_holds_no_value():
     finally:
         backend.close()
     assert "hidden" not in "".join(traceback.format_exception(raised.value))
-    assert "INT32" in str(raised.value)
+    assert str(raised.value) == "a value could not be converted"
 
 
 @pytest.mark.parametrize(
