@@ -366,7 +366,7 @@ def _redactor_forgets_what_a_test_resolved():
 
 
 @pytest.fixture(autouse=True)
-def _a_worker_forgets_the_source_versions_of_a_tests_control_plane():
+def _a_worker_forgets_what_a_test_gave_its_runtimes():
     """REQ-1914: a source's version on this worker only rises, as its control plane's does. Each
     test has a control plane of its own and they share the process's runtimes, so a source saved
     in one test would stay ahead of the model of every later one. A test's are forgotten when it
