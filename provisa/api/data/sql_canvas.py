@@ -32,6 +32,7 @@ from sqlglot import exp
 from sqlglot.errors import ParseError, TokenError
 from sqlglot.tokens import Token, TokenType
 
+from provisa.api.engine_error_names import client_text
 from provisa.compiler.naming import table_id_of
 from provisa.compiler.sql_types import CompilationContext
 from provisa.compiler.sql_validator import READ, relationship_keys
@@ -252,20 +253,20 @@ def parse_error(sql: str) -> dict | None:
         start, end, _ = _first_statement(sql)
     except TokenError as exc:
         # The tokenizer's error names no structured position: its message is shown as it is.
-        return {"message": str(exc), "line": None, "col": None}
+        return {"message": client_text(str(exc)), "line": None, "col": None}
     if start == end:
         return None
     try:
         _parse(sql[start:end])
     except ParseError as exc:
         if not exc.errors:
-            return {"message": str(exc), "line": None, "col": None}
+            return {"message": client_text(str(exc)), "line": None, "col": None}
         first = exc.errors[0]
         line, col = first["line"], first["col"]
         if line == 1:
             col += start - (sql.rfind("\n", 0, start) + 1)
         return {
-            "message": first["description"],
+            "message": client_text(first["description"]),
             "line": line + sql.count("\n", 0, start),
             "col": col,
         }
@@ -428,7 +429,8 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
     out = _empty_canvas()
     error = parse_error(sql)
     if error is not None:
-        return {**out, "error": error}
+        out["error"] = error  # its message told by parse_error
+        return out
     start, end, _tokens = _first_statement(sql)
     if start == end:
         return out
