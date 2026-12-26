@@ -375,8 +375,9 @@ def test_a_kept_read_of_an_indexed_replica_comes_back_after_each_refresh(keyed_s
     assert [where for where in _moves(server, since) if "in read_copies" not in where] == []
 
 
+@pytest.mark.parametrize("probe", range(5))  # PROBE: remove
 @pytest.mark.parametrize("role", ["analyst", "masked"])
-def test_an_old_copy_answers_while_its_refresh_runs(server, records, postgres, role):
+def test_an_old_copy_answers_while_its_refresh_runs(server, records, postgres, role, probe):
     """REQ-860: past its freshness, and its refresh asked for and held up: the adapter answers
     from the copy there is, as Python does, and says nothing of it."""
     query, variables = _read("held_trips")
@@ -393,11 +394,17 @@ def test_an_old_copy_answers_while_its_refresh_runs(server, records, postgres, r
         # Under load it is the adapter's as a fresh copy's read is, however long the refresh is held
         # up. Of 2000 reads by 8 clients a few of either are Python's (measured 2026-12-24: fresh
         # 1977 to 1998 the adapter's, old 1990 to 2000), for no reason of freshness.
-        since, served = time.time(), _state(server)["served"]
+        since, before = time.time(), _state(server)
         with ThreadPoolExecutor(8) as many:
             burst = list(many.map(lambda _: _ask(server, query, variables, role=role), range(2000)))
         assert set(map(lambda a: a.body, burst)) == {answer.body}
-        assert _state(server)["served"] - served >= 1900, _moves(server, since)
+        after = _state(server)
+        passes = {
+            why: times - before["passed"].get(why, 0)
+            for why, times in after["passed"].items()
+            if times != before["passed"].get(why, 0)
+        }
+        assert after["served"] - before["served"] >= 2000, (passes, _moves(server, since))
     _until(lambda: _served_after(server, query, variables, role=role) == 1, server)
 
 
