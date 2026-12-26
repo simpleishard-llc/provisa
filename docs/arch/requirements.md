@@ -29829,3 +29829,13 @@ Maintainer 2026-12-26: a trace collector would be a good companion to the log co
 **Code:** —
 
 **Tests:** —
+
+### REQ-2495 · Source Connectors {#REQ-2495}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-26: Looker and Power BI can be sources as well, for reading their metadata. (Lead, the detail:) (1) A Looker source reads, through Looker's API, its LookML models, explores and views (fields, dimensions, measures, joins), its looks and dashboards, and its query history; a Power BI source reads, through the Power BI REST and admin scanner APIs, its workspaces, semantic models (tables, columns, measures with their DAX, relationships), reports and dashboards, and its activity log. (2) Each is served as governed tables like any source, built as an OpenAPI brand ([REQ-2192](#REQ-2192) family) where its API fits, else its own built-in code source; PULL, refreshed by its freshness signals. (3) Their metadata feeds discovery: a model's views and tables propose tables and the sources behind them, its joins and relationships propose relationships, its measures propose metrics, and its field descriptions propose glossary terms, each as a proposal a person accepts (as [REQ-2451](#REQ-2451), [REQ-2452](#REQ-2452)). (4) Their query history becomes external statements for the outside-activity checks ([REQ-2456](#REQ-2456)), the Looker or Power BI user kept as who ran each. (5) Credentials are the source's own (a Looker API key pair; a Power BI service principal), held as any source's secrets.
+
+**Code:** —
+
+**Tests:** —

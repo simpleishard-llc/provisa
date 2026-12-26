@@ -102623,3 +102623,27 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1425
   - REQ-1996
   - REQ-2492
+
+- id: REQ-2495
+  status: proposed
+  target: "2027-Q1"
+  group: 4. Source Connectors
+  category: Source Connectors
+  feature: connector-catalog-streams-logs-and-public-data
+  priority: SHOULD
+  type: behavioral
+  value: 'Looker and Power BI are sources for reading their metadata: their models, measures, relationships, reports and query history.'
+  description: 'Maintainer 2026-12-26: Looker and Power BI can be sources as well, for reading their metadata. (Lead, the detail:) (1) A Looker source reads, through Looker''s API, its LookML models, explores and views (fields, dimensions, measures, joins), its looks and dashboards, and its query history; a Power BI source reads, through the Power BI REST and admin scanner APIs, its workspaces, semantic models (tables, columns, measures with their DAX, relationships), reports and dashboards, and its activity log. (2) Each is served as governed tables like any source, built as an OpenAPI brand (REQ-2192 family) where its API fits, else its own built-in code source; PULL, refreshed by its freshness signals. (3) Their metadata feeds discovery: a model''s views and tables propose tables and the sources behind them, its joins and relationships propose relationships, its measures propose metrics, and its field descriptions propose glossary terms, each as a proposal a person accepts (as REQ-2451, REQ-2452). (4) Their query history becomes external statements for the outside-activity checks (REQ-2456), the Looker or Power BI user kept as who ran each. (5) Credentials are the source''s own (a Looker API key pair; a Power BI service principal), held as any source''s secrets.'
+  scenario: 'Given a Power BI source over a workspace with a semantic model holding a relationship between Sales and Customers and a measure Total Revenue
+
+    When discovery runs on it
+
+    Then a relationship Sales to Customers and a metric Total Revenue are proposed
+
+    And its activity log''s queries appear in the outside-activity checks'
+  related_reqs:
+  - REQ-2451
+  - REQ-2452
+  - REQ-2456
+  - REQ-2192
+  - REQ-2494
