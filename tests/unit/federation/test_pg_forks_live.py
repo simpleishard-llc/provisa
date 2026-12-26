@@ -70,7 +70,9 @@ def test_postgres_fdw_attaches_a_fork_as_it_attaches_postgresql(stype):
     # The attach view of a source, as pg_backend hands it over: it carries the catalog.
     src = SimpleNamespace(**vars(_src(stype)), catalog=f"s-{stype}")
     fork = PostgresFdwConnector(stype).details(src)
-    assert fork == PostgresFdwConnector().details(src)
+    # The one difference: how ANALYZE samples a YugabyteDB table (below).
+    attach = {k: v for k, v in fork.items() if k != "analyze_sampling"}
+    assert attach == PostgresFdwConnector().details(src)
     assert any("postgres_fdw" in ddl for ddl in fork["attach_ddl"])
 
 
@@ -119,3 +121,67 @@ def test_a_fork_cap_below_the_worker_count_is_refused_at_save_on_duckdb(stype, m
     )
     assert result is not None and result.success is False
     assert result.code == "schema.max_live_concurrency_below_workers"
+
+
+def _fdw_details(stype: str) -> dict:
+    return PostgresFdwConnector(stype).details(
+        SimpleNamespace(**vars(_src(stype)), catalog=f"s-{stype}")
+    )
+
+
+def test_yugabytedb_is_analyzed_by_random_sampling_on_postgres_fdw():
+    """YugabyteDB refuses TABLESAMPLE ("'TABLESAMPLE' clause is not yet supported by YugaByte",
+    the integration run), which postgres_fdw 16 samples with when the engine ANALYZEs a foreign
+    table at attach: that sampling is turned off for the type, random() sampling in its place."""
+    assert _fdw_details("yugabytedb")["analyze_sampling"] == "random"
+    assert "analyze_sampling" not in _fdw_details("greenplum")
+    assert "analyze_sampling" not in _fdw_details("postgresql")
+
+
+class _Cursor:
+    """A cursor that answers the engine's version and a server's options, and keeps the rest."""
+
+    def __init__(self, version: int, options: list[str] | None) -> None:
+        self.version, self.options, self.executed = version, options, []
+        self._last: tuple | None = None
+
+    def execute(self, sql: str, args: tuple = ()) -> None:
+        if "server_version_num" in sql:
+            self._last = (self.version,)
+        elif "pg_foreign_server" in sql:
+            self._last = ("postgres_fdw", self.options)
+        else:
+            self.executed.append(sql)
+
+    def fetchone(self) -> tuple | None:
+        return self._last
+
+
+@pytest.mark.parametrize(
+    ("options", "verb"),
+    [(None, "ADD"), (["fetch_size=1000"], "ADD"), (["analyze_sampling=auto"], "SET")],
+)
+def test_the_engine_sets_the_sampling_a_connector_asks_for(options, verb):
+    from provisa.federation.pg_runtime import PgFederationRuntime
+
+    cur = _Cursor(160011, options)
+    PgFederationRuntime._hold_analyze_sampling(cur, "fdw_s", "random")
+    assert cur.executed == [f"ALTER SERVER \"fdw_s\" OPTIONS ({verb} analyze_sampling 'random')"]
+
+
+def test_the_engine_leaves_a_sampling_already_held():
+    from provisa.federation.pg_runtime import PgFederationRuntime
+
+    cur = _Cursor(160011, ["analyze_sampling=random"])
+    PgFederationRuntime._hold_analyze_sampling(cur, "fdw_s", "random")
+    assert cur.executed == []
+
+
+def test_before_postgresql_16_there_is_no_sampling_to_set():
+    """postgres_fdw before 16 has no analyze_sampling option and reads a foreign table whole to
+    ANALYZE it, never with TABLESAMPLE: nothing to turn off."""
+    from provisa.federation.pg_runtime import PgFederationRuntime
+
+    cur = _Cursor(150008, None)
+    PgFederationRuntime._hold_analyze_sampling(cur, "fdw_s", "random")
+    assert cur.executed == []

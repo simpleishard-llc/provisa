@@ -1104,7 +1104,7 @@ class PostgresFdwConnector(Connector):  # REQ-893
         # Remote schema override rides on federation_hints (Source has no `schema` field — and
         # ``source.schema`` would resolve to pydantic's BaseModel.schema method, never the default).
         remote_schema = source.federation_hints.get("schema") or "public"
-        return {
+        details: dict[str, Any] = {
             "attach_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
                 fdw_server_ddl(
@@ -1137,6 +1137,14 @@ class PostgresFdwConnector(Connector):  # REQ-893
             "server": server,
             "remote_schema": remote_schema,
         }
+        if self.source_type == "yugabytedb":
+            # REQ-2488: YugabyteDB refuses TABLESAMPLE ("'TABLESAMPLE' clause is not yet supported
+            # by YugaByte", the integration run), which postgres_fdw 16 samples a remote table
+            # with when the engine ANALYZEs the foreign table at attach. That sampling is turned
+            # off for the type: random() sampling, which YugabyteDB answers, in its place
+            # (PgFederationRuntime._hold_analyze_sampling).
+            details["analyze_sampling"] = "random"
+        return details
 
 
 class PgClickHouseFdwConnector(Connector):  # REQ-1870
