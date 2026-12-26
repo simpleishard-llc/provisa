@@ -1017,8 +1017,8 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             rows["tag_assignments"].extend(_tags(nested["tags"], path, problems, agent_name=name))
 
         else:
-            # metrics, roles, materialized_views, stores, regions -- a flat kind keyed by its
-            # path.
+            # metrics, roles, materialized_views, stores, regions, triggers -- a flat kind keyed
+            # by its path.
             key = "name" if table == "metrics" else "id"
             own, nested = (body, {"tags": []})
             if table in ("metrics", "roles"):  # REQ-2208: a metric's and a role's tags
