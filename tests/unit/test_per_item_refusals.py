@@ -104,7 +104,7 @@ async def test_graph_counts_says_a_label_any_refusal_refuses_and_counts_the_othe
             raise OperatorFloorError(floor)
         return stand_in_plan(sql=sql)
 
-    async def _run(plan, st):
+    async def _run(plan, st, *, sql_shown):
         return QueryResult(rows=[(4,)], column_names=["cnt"])
 
     monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", _govern)

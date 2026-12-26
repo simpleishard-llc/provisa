@@ -198,6 +198,27 @@ class Runtime(RendersTrees):
     async def execute_engine(self, statement: Any, *, authorization: Any = None) -> Any:
         return SimpleNamespace(rows=await asyncio.to_thread(self.e.run, self.ran(statement)))
 
+    async def write_store(self, statements: Any, placed: Any, *, reason: str) -> None:
+        """As the engine's own backend writes its store (``EngineBackend.write_store``): Trino's
+        (``TrinoBackend``) makes its tables itself, then runs the rest with ``placed`` in one
+        transaction on a connection to the store; every other engine runs each statement itself.
+        The text readers put no rows in place (``MaterializationStore.run``)."""
+        assert not placed, "the text readers put no rows in place"
+        if self.e.kind == "trino":
+            from provisa.federation.placed_rows import commit_in_store
+
+            made: list[Any] = []
+            rest: list[Any] = []
+            for statement in statements:
+                plain = isinstance(statement, sqlglot.exp.Create) and statement.expression is None
+                (made if plain else rest).append(statement)
+            for statement in made:
+                await run_as_system(self, self.engine_physical(statement), reason)
+            await asyncio.to_thread(commit_in_store, _pg_dsn(), (), rest)
+            return
+        for statement in statements:
+            await run_as_system(self, self.engine_physical(statement), reason)
+
 
 class _Pool:
     def acquire(self):

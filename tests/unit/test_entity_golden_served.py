@@ -312,6 +312,16 @@ def test_each_source_table_and_the_hub_reach_the_golden_record_and_back():
     assert rels[(103, 101)]["cypher_type"] == "PARTY_GOLDEN_OF"
 
 
+def test_the_golden_record_reaches_its_hub_under_a_field_no_identifier_column_takes():
+    """An identifier kind named as its entity (an LEI entity's ``lei``) is a golden record column
+    of that name, so the relationship from the golden record to the hub is named for its own type,
+    never for the hub: the schema build refuses a relationship that would hide a column."""
+    rels = _related(103)
+    assert rels[(103, 101)]["graphql_field"] == "partyGoldenOf"
+    adopted = _related(500, [GoldenView("party", 500, "sales", "gold", "gold")])
+    assert adopted[(500, 101)]["graphql_field"] == "goldOf"
+
+
 @pytest.mark.parametrize(
     ("name", "typed"),
     [
