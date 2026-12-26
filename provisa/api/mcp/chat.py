@@ -1140,7 +1140,7 @@ _CLIENT_TOOLS: list[Any] = [
                     "description": (
                         "Optional: steps on the screen the route opens, taken in order and shown "
                         "to the user as each happens -- only when the user asked to be shown, "
-                        "demoed or taught. Each names its element by `target`: "
+                        "demoed or taught, or to reshape a result on screen. Each names its element by `target`: "
                         '{"testId": "<data-testid>"} (with "within": "<data-testid>" of the '
                         "element it is in, when the screen has several, as each object's tag "
                         'chips are in its own tag control) or {"role": "button"|"textbox"|"combobox"|'
@@ -1334,8 +1334,10 @@ _CLIENT_TOOLS: list[Any] = [
             "dropdown by its label: multiple (holds several), options (the labels it offers, "
             "the first 100, with moreOptions counting the rest), disabled (offered labels that "
             "cannot be chosen) and selected (the labels it holds) -- set one with the navigate "
-            "tool's choose step, never fill; and each result grid's columns and row "
-            "count, never its rows; under `tags`, each object on screen with tag chips: its kind, key, "
+            "tool's choose step, never fill; each result grid's columns with their types "
+            "(types, in the same order), its row count (rows), partial (cut at a row limit), "
+            "sample (the run's sample, {mode, rows}, or null) and the sort and groupBy in force, "
+            "never its rows; under `tags`, each object on screen with tag chips: its kind, key, "
             "the test id of its tag control (control), readOnly, and each tag's id, via (assigned, "
             "inherited or derived), citationGap, needsReview and expired; and, under `dataNode`, "
             "the data node a coordinator-served UI "
@@ -1889,6 +1891,8 @@ _GUIDANCE = (
     + polly_pages.SYSTEM_SECTION
     + "\n\n"
     + polly_pages.TAG_CONTROLS
+    + "\n\n"
+    + polly_pages.RESULT_GRIDS
     + " "
     + CUT
     + model_tool_specs.TAG_SYSTEM_SECTION

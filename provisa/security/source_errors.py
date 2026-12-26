@@ -291,7 +291,7 @@ _SAID_FIRST = tuple(
 _ATTACHED = re.compile(
     r"(?P<doing>Failed to (?:execute|prepare|run|fetch|commit)"
     r"(?: (?:query|statement|COPY|header|data|rows|result|for|from|Postgres|MySQL))*)"
-    r"(?: \"(?P<ran>.*)\")?: (?:(?:ERROR|FATAL|PANIC):\s+)?(?P<why>.*)",
+    r"(?: \"(?P<ran>.*?)\")?: (?:(?:ERROR|FATAL|PANIC):\s+)?(?P<why>.*)",
     re.DOTALL,
 )
 _ABSENT = re.compile(
@@ -312,7 +312,6 @@ class _Failed(NamedTuple):
     table: str | None = None
     column: str | None = None
     constraint: str | None = None
-    type: str | None = None
     #: The columns the constraint is over, when the database says them (PostgreSQL's DETAIL).
     covers: tuple[str, ...] | None = None
     #: The other table of a foreign key, when the database says it.
@@ -330,8 +329,8 @@ _KIND_OF_STATE = {
 _NAME = r"[^'\"`\n]+"
 #: A type as a database writes it: its words, its size, its array brackets.
 _TYPE = (
-    r"(?P<type>(?:[A-Za-z][A-Za-z0-9_]*)(?: (?:precision|varying|with(?:out)? time zone))?"
-    r"(?:\(\d+(?:, ?\d+)?\))?(?:\[\d*\])*)"
+    r"(?:[A-Za-z][A-Za-z0-9_]*)(?: (?:precision|varying|with(?:out)? time zone))?"
+    r"(?:\(\d+(?:, ?\d+)?\))?(?:\[\d*\])*"
 )
 #: How each database words what failed, PostgreSQL's first (as another engine's connector repeats
 #: it). A value the message holds is never captured.
@@ -444,9 +443,9 @@ _WORDED: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             "convert",
             rf"cast(?:ed)? .*(?:destination type|to type) {_TYPE}(?=$|[.:;,)\n]| when | failed)",
         ),
-        ("convert", r"invalid (?P<type>date|time|timestamp|interval|uuid|json)\b"),
-        ("convert", r"Malformed (?P<type>JSON)\b"),
-        ("convert", r"Bad (?P<type>\w+) value\b"),
+        ("convert", r"invalid (?:date|time|timestamp|interval|uuid|json)\b"),
+        ("convert", r"Malformed JSON\b"),
+        ("convert", r"Bad \w+ value\b"),
         ("zero", r"division by zero|divide by zero|divisor is equal to zero"),
         ("rows", r"more than one row|multiple rows|cardinality violation"),
         ("range", r"out of range|overflow"),
@@ -460,23 +459,40 @@ _READ_OF_A_MESSAGE = 1500
 #: DuckDB's own errors alone), and Oracle's number.
 _KIND_OF_DUCKDB = re.compile(r"[A-Z][A-Za-z]*(?: [A-Za-z]+){0,3} Error: ")
 _NUMBER_OF_ORACLE = re.compile(r"ORA-[0-9]{5}: ")
+#: What a value that could not be converted is told as, on every engine. The message that says so
+#: quotes the value whole, and the value can name any type and end the message where it chooses:
+#: neither the type nor anything else is read from it. Which engine's error it is, is read from what
+#: the engine gives apart from its text (DuckDB's class, Trino's name, ClickHouse's code), or from
+#: PostgreSQL's words before the value it quotes.
+_CONVERTED = "a value could not be converted"
+#: Trino's names of a cast that failed over a value.
+_TRINO_CASTS = frozenset({"INVALID_CAST_ARGUMENT"})
+#: ClickHouse's codes of a value it could not parse as a type: CANNOT_PARSE_TEXT,
+#: CANNOT_PARSE_INPUT_ASSERTION_FAILED, CANNOT_PARSE_DATE, CANNOT_PARSE_DATETIME,
+#: CANNOT_PARSE_NUMBER, CANNOT_PARSE_UUID, CANNOT_PARSE_BOOL, CANNOT_PARSE_IPV4, CANNOT_PARSE_IPV6
+#: and UNKNOWN_ELEMENT_OF_ENUM.
+_CLICKHOUSE_CASTS = frozenset({6, 27, 38, 41, 72, 376, 467, 675, 676, 691})
+#: The same, where ClickHouse's message starts: a later one can be a value's.
+_CLICKHOUSE_CAST = re.compile(
+    r"(?:Received ClickHouse exception, code: \d+, server response: )?Code: (?P<code>\d+)\."
+)
+#: PostgreSQL's words before the value it quotes, as DuckDB repeats a database it attaches, and what
+#: each is told as. The value starts at the quote: the words before it are PostgreSQL's alone.
+_POSTGRES_QUOTING = (
+    (
+        re.compile(
+            r'(?:invalid input syntax for type|invalid input value for enum) (?:"[^"\n]*"|[^:"\n])+?: "'
+        ),
+        _CONVERTED,
+    ),
+    (re.compile(r'value "|date/time field value out of range: "'), "value out of range"),
+)
 #: DuckDB's errors of a value, by class.
 _DUCKDB_SAYS = {
-    "ConversionException": "a value could not be converted",
+    "ConversionException": _CONVERTED,
     "OutOfMemoryException": "out of memory",
     "OutOfRangeException": "value out of range",
 }
-#: The types a cast's error may name: a database's own, without the size, whose digits a client's
-#: own words could take from a value. It is told in capitals, whatever the message has it in.
-_KNOWN_TYPE = re.compile(
-    r"(?P<known>(?:u?(?:tiny|small|medium|big|huge)?int(?:eger)?(?:2|4|8|16|32|64|128|256)?"
-    r"|bool(?:ean)?|bit|n?(?:var)?char2?|string|n?text|character|numeric|number"
-    r"|decimal(?:32|64|128|256)?|money|double|float(?:4|8|32|64)?|real|date(?:32)?"
-    r"|(?:small)?datetime(?:2|64|offset)?|time|timetz|timestamp(?:tz|_?[nl]tz|_tz|_s|_ms|_ns)?"
-    r"|interval|uuid|uniqueidentifier|jsonb?|xml|(?:var)?binary|bytea|blob|bytes)"
-    r"(?: precision| varying| with(?:out)? time zone)?)(?:\([\d, ]+\))?(?:\[\d*\])*",
-    re.IGNORECASE,
-)
 #: PostgreSQL's words of a value a type refuses, its quoted value out: the type is the statement's.
 _OF_A_TYPE = re.compile(
     r"(?:invalid input syntax for type|value is out of range for type|value too long for type"
@@ -717,6 +733,8 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
         return _made(exc, said, sqlstate)
     if _is_duckdb(exc):
         return _told_duckdb(exc, text, names)
+    if _cast_failed(exc, text):
+        return _made(exc, _CONVERTED, driver_sqlstate(exc))
     if _before_a_row(exc, text):
         return exc
     connection = _of_the_connection(exc, text)
@@ -750,7 +768,7 @@ def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
         # The value DuckDB could not convert is quoted whole, and can end the message where it
         # chooses: nothing is read from it, not even the type, which can be the value's words.
         # (No form of Provisa's raises through a cast on DuckDB: they call error().)
-        return _made(exc, kind + _DUCKDB_SAYS["ConversionException"], None)
+        return _made(exc, kind + _CONVERTED, None)
     attached = None if _of_the_client(exc, text) else _ATTACHED.match(text, len(kind))
     if attached is None:
         said = text[len(kind) :]
@@ -759,12 +777,30 @@ def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
             return exc
         words = _of_the_connection(exc, said) or _of_a_file(exc, said)
         return _made(exc, kind + (words or _what_failed(exc, said, names)), None)
-    doing, why = attached["doing"], _ADDED.sub("", attached["why"]).strip()
+    doing = attached["doing"]
+    quoting = next((said for head, said in _POSTGRES_QUOTING if head.match(attached["why"])), None)
+    if quoting is not None:
+        return _made(exc, f"{kind}{doing}: {quoting}", None)
+    why = _ADDED.sub("", attached["why"]).strip()
     if _absent(doing, attached["ran"], why):
         said = why
     else:
         said = _sentence(why) or _what_failed(exc, attached["why"], names)
     return _made(exc, f"{kind}{doing}: {said}", None)
+
+
+def _cast_failed(exc: Exception, text: str) -> bool:
+    """Whether ``exc`` is Trino's or ClickHouse's of a value it could not convert, read from its
+    name or its code, never from its text past ClickHouse's code."""
+    if _is_federation(exc):
+        return getattr(exc, "error_name") in _TRINO_CASTS
+    if not _of_clickhouse(exc):
+        return False
+    code = getattr(exc, "code", None)
+    if not isinstance(code, int):
+        started = _CLICKHOUSE_CAST.match(text)
+        code = None if started is None else int(started["code"])
+    return code in _CLICKHOUSE_CASTS
 
 
 def _of_a_file(exc: Exception, said: str) -> str | None:
@@ -1320,10 +1356,6 @@ def _failed(text: str, sqlstate: str | None) -> _Failed | None:
         found = worded.search(text)
         if found is not None:
             named = {k: v for k, v in found.groupdict().items() if v is not None}
-            if "type" in named:
-                known = _KNOWN_TYPE.fullmatch(named.pop("type"))
-                if known is not None:
-                    named["type"] = known["known"].upper()
             return _Failed(kind)._replace(**named)
     kind = _KIND_OF_STATE.get(sqlstate) if sqlstate is not None else None
     return None if kind is None else _Failed(kind)
@@ -1338,7 +1370,7 @@ def _served(failed: _Failed, names: _Names) -> _Failed:
     statement = names.statement
     ctx = None if statement is None else statement.served
     if ctx is None:
-        return _Failed(failed.kind, type=failed.type) if names.of_a_role else failed
+        return _Failed(failed.kind) if names.of_a_role else failed
     target = _written_table(statement)
     if failed.table is None:
         # DuckDB's duplicate key and Oracle's constraint name no table: the one written.
@@ -1363,8 +1395,8 @@ def _in_names(failed: _Failed, ctx: CompilationContext) -> _Failed:
 
     meta = _table_served(failed, ctx)
     if meta is None:
-        # The type is the statement's cast; the rest names a table the role has not.
-        return _Failed(failed.kind, type=failed.type)
+        # It names a table the role has not.
+        return _Failed(failed.kind)
     published = {
         phys.lower(): named
         for (table_id, phys), named in ctx.physical_to_sql.items()
@@ -1437,7 +1469,7 @@ def _said(failed: _Failed) -> str:
         column = f'column "{failed.column}"' if failed.column else "a column"
         return f"a value does not fit {column}{table}"
     if failed.kind == "convert":
-        return "a value could not be converted" + (f" to {failed.type}" if failed.type else "")
+        return _CONVERTED
     if failed.kind == "zero":
         return "division by zero"
     if failed.kind == "rows":

@@ -23,6 +23,7 @@
     "pageIndicator": "第 {{page}} / {{total}} 頁",
     "filterPlaceholder": "篩選行…",
     "groupByCol": "依 {{label}} 分組",
+    "sortByCol": "依 {{label}} 排序",
     "ungroupLevel": "取消第 {{level}} 層分組",
     "resizeColumn": "調整欄寬",
     "nullValue": "null",
