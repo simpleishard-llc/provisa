@@ -15,7 +15,7 @@
 // their read and their canvases are stood in for.
 
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "../../../test-utils/render";
 import * as favoritesApi from "../../../api/favorites";
@@ -76,6 +76,7 @@ import { OntologySnippet, OntologyView, ProductMapButton } from "../OntologyGrap
 import { expandedGraph, graphDiagramId } from "../expandedGraph";
 import { productPreset, termPreset } from "../ontologyPresets";
 import {
+  ONTOLOGY_SETTINGS,
   PRODUCT_MAP_SETTINGS,
   savedGraphSettings,
   writeGraphSettings,
@@ -139,7 +140,7 @@ function Where() {
 const open = (search: string, pressed: number | null) =>
   render(
     <>
-      <GraphFavorite page="products" />
+      <GraphFavorite />
       <Where />
     </>,
     {
@@ -226,6 +227,30 @@ describe("a graph's favorite opened", () => {
     // What it opened as is what a press of its star would keep again.
     await press("graph3d-favorite");
     expect(kept().target).toMatchObject({ objectId, state: { settings: SETTINGS } });
+  });
+
+  it("ontology: restates the graph already open on the page, and drops the link", async () => {
+    writeGraphSettings(ONTOLOGY_SETTINGS, { flat: true, layout: "layered" });
+    fetchFavorite.mockResolvedValue(opened("ontology", { search: "customer" }));
+    const search = vi.fn();
+    render(
+      <>
+        <GraphFavorite onOntology={search} />
+        <OntologyView search="customer" />
+        <Link to="?favorite=9" state={{ favoriteOpened: 1 }}>
+          press
+        </Link>
+        <Where />
+      </>,
+    );
+    await screen.findByTestId("ontology-dimension");
+    expect(screen.getByRole("radio", { name: "2D" })).toBeChecked();
+    fireEvent.click(screen.getByText("press"));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "3D" })).toBeChecked());
+    expect(search).toHaveBeenCalledWith("customer");
+    await waitFor(() => expect(screen.getByTestId("where")).not.toHaveTextContent("favorite=9"));
+    await press("ontology-favorite");
+    expect(kept().target.state.settings).toEqual(SETTINGS);
   });
 
   it("opens on every term and product it was focused on", async () => {

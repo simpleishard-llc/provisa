@@ -732,7 +732,7 @@ export function DataProductsPage() {
         </PageActions>
       </div>
 
-      <GraphFavorite page="products" />
+      <GraphFavorite />
       {error && (
         <Alert color="red" mb="sm">
           {error}

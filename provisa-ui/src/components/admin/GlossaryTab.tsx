@@ -775,7 +775,6 @@ export function GlossaryTab() {
       </div>
 
       <GraphFavorite
-        page="ontology"
         onOntology={(search) => {
           setImports(false);
           setOntology(true);

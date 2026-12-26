@@ -14,7 +14,7 @@
 // its focus, with the settings as the reader left them since. The Ontology page's graph is drawn in
 // the page; any other opens expanded, whatever the page's list shows, and closing it drops the link.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Alert } from "@mantine/core";
@@ -23,29 +23,24 @@ import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useFavoriteOpening, useOpenedFavorite } from "../../hooks/useOpenedFavorite";
 import { useViewDomains } from "../../lib/viewDomains";
 import { ONTOLOGY_SETTINGS, writeGraphSettings } from "../../pages/tables/profile3d/graphSettings";
-import { useDetailParam } from "../list/useDetailParam";
 import { OntologyModal } from "./OntologyGraph";
 import { favoriteGraph } from "./expandedGraph";
 
 /** Mounted once by the page of a graph; draws nothing until a link names a favorite. */
 export function GraphFavorite({
-  page,
   onOntology,
 }: {
-  page: "ontology" | "products";
   /** Shows the page's own graph, on ``search``: the Ontology page's. */
   onOntology?: (search: string) => void;
 }) {
   const opening = useFavoriteOpening();
-  return opening === null ? null : <Opened page={page} opening={opening} onOntology={onOntology} />;
+  return opening === null ? null : <Opened opening={opening} onOntology={onOntology} />;
 }
 
 function Opened({
-  page,
   opening,
   onOntology,
 }: {
-  page: "ontology" | "products";
   opening: NonNullable<ReturnType<typeof useFavoriteOpening>>;
   onOntology?: (search: string) => void;
 }) {
@@ -53,8 +48,19 @@ function Opened({
   const { favorite, error } = useOpenedFavorite(opening);
   const { selectDomains, domainsPending } = useDomainFilter();
   const within = useViewDomains();
-  const { setParam } = useDetailParam(page);
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const close = useCallback(
+    () =>
+      setParams(
+        (was) => {
+          const next = new URLSearchParams(was);
+          next.delete("favorite");
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
   const navigate = useNavigate();
   const held = favorite?.state ?? null;
   const state = held !== null && isGraphState(held) ? held : null;
@@ -74,7 +80,7 @@ function Opened({
     setStanding(favorite);
     if (graph === null) {
       onOntology?.(state.search);
-      setParam("favorite", null, { replace: true });
+      close();
     } else if (opening.pressed !== null) {
       // The page's own link: reloaded, it is no press.
       navigate({ search: params.toString() }, { replace: true });
@@ -88,7 +94,7 @@ function Opened({
     selectDomains,
     graph,
     onOntology,
-    setParam,
+    close,
     navigate,
     params,
   ]);
@@ -106,7 +112,7 @@ function Opened({
     <OntologyModal
       key={`${opening.id}-${opening.pressed}`}
       opened
-      onClose={() => setParam("favorite", null, { replace: true })}
+      onClose={close}
       title={favorite.label}
       selected={graph.home?.focus ?? null}
       foci={state.focus}
