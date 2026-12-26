@@ -110,6 +110,11 @@ fn once<'a>(sent: &[(&str, &'a str)], name: &str) -> Option<Option<&'a str>> {
 /// where Python reads the header otherwise than this does.
 fn negotiate(accept: Option<&str>, formats: &[Format]) -> Result<Option<Format>, ()> {
     let Some(accept) = accept.filter(|accept| !accept.is_empty()) else { return Ok(Some(formats[0])) };
+    // Python's str.strip and str.lower read more than ASCII spaces and letters: such a header is
+    // Python's.
+    if !accept.bytes().all(|b| b == b'\t' || (b' '..=b'~').contains(&b)) {
+        return Err(());
+    }
     let mut ranked = Vec::new();
     for (at, part) in accept.split(',').enumerate() {
         let mut pieces = part.split(';').map(|piece| piece.trim_matches([' ', '\t']));
@@ -206,6 +211,14 @@ mod tests {
         for odd in ["text/csv;q=1e0", "text/csv;q=", "text/csv;q=.", "text/csv;q= 1"] {
             assert_eq!(negotiate(Some(odd), &Format::SELECT), Err(()), "{odd}");
         }
+    }
+
+    #[test]
+    fn an_accept_python_reads_otherwise_is_python_s() {
+        for accept in ["text/csv\u{b}", "text/csv;q=1e0", "text/csv;q=-1", "TEXT/CSV\u{e9}", "text/csv;q= 1"] {
+            assert_eq!(negotiate(Some(accept), &Format::SELECT), Err(()), "{accept:?}");
+        }
+        assert_eq!(negotiate(Some("text/csv;level=1"), &Format::SELECT), Ok(Some(Format::Csv)));
     }
 
     #[test]

@@ -178,6 +178,8 @@ ACCEPTS: dict[str, str | None] = {
     "any": "*/*",
     "json by alias": "application/json",
     "ranked": "text/csv;q=0.4, application/sparql-results+xml;q=0.9",
+    # A parameter other than the quality is read past, as Python reads it.
+    "with parameters": "text/csv;q=0.5;level=1, application/sparql-results+xml;q=0.4",
 }
 
 
@@ -289,7 +291,7 @@ _ONE = READS["rows"]
         (_ONE, {"X-Provisa-Stats": "true"}),
         ("\n# @provisa cache=true\n" + _ONE, {}),
         (_ONE, {"accept": "text/turtle"}),
-        (_ONE, {"accept": "text/csv;q=0.5;level=1"}),
+        (_ONE, {"accept": "text/csv;q=1e0"}),
         (_ONE, {"method": "post", "Content-Type": "application/json"}),
         ("CONSTRUCT { ?o o:region ?r } WHERE { ?o o:region ?r }", {}),
         (f"DESCRIBE ?o WHERE {{ ?o a {_ORDERS} }}", {}),

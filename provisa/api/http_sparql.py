@@ -78,10 +78,12 @@ class ObservedSparql(ObservedStatement):
     ) -> None:
         """The query was answered by ``plan``'s ``result``, written as ``written_as``."""
         self.compiled, self.read_over, self.graph_vars = compiled, read, graph_vars
+        self.answered(plan, result)
+        if compiled.form not in _WRITTEN:
+            return  # a graph, in a form of its own (``keep`` says so)
         at = [str(name) for name in _FORMATS].index(written_as)  # one negotiate names
         self.written_as = _FORMATS[at]
         self.media = SPARQL_MEDIA[at]
-        self.answered(plan, result)
 
     def counted_as(self, plan: Any) -> str:
         """As ``request_facts`` names the transport of a SPARQL request's statement."""
