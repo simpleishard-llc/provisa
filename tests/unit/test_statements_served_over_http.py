@@ -411,6 +411,29 @@ async def test_an_unreadable_statement_is_refused_with_the_same_words(fronts):
     assert fronts.routed == []
 
 
+#: An expression where a statement stands, which PostgreSQL's grammar does not read, and the word
+#: PostgreSQL's syntax error names.
+_NO_STATEMENT = {"wat": "wat", "WAT": "WAT", "wat foo": "wat", "(1)": "1"}
+
+
+async def test_an_expression_where_a_statement_stands_is_a_syntax_error(fronts):
+    asked = list(_NO_STATEMENT)
+    words = [f'syntax error at or near "{word}"' for word in _NO_STATEMENT.values()]
+    for prepare in (False, True):
+        said = await fronts.pgwire("hidden", asked, prepare=prepare)
+        for sql, word, answer in zip(asked, words, said, strict=True):
+            assert isinstance(answer, psycopg.ProgrammingError), (sql, prepare, answer)
+            assert answer.sqlstate == "42601" and word in str(answer), (sql, prepare, answer)
+    for sql, word in zip(asked, words, strict=True):
+        status, body = await fronts.http("hidden", sql)
+        assert (status, body["detail"]) == (400, f"SQL parse error: {word}"), (sql, body)
+    for how in ("ticket", "statement"):
+        said = await fronts.flight(how, "hidden", asked)
+        for sql, word, answer in zip(asked, words, said, strict=True):
+            assert isinstance(answer, Exception) and word in str(answer), (sql, how, answer)
+    assert fronts.routed == []
+
+
 async def test_nothing_is_written_to_a_file(fronts, tmp_path):
     before = sorted(p.name for p in tmp_path.iterdir())
     for sql in (
