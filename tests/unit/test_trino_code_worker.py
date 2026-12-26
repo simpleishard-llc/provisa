@@ -166,11 +166,15 @@ class Read:
 
 @pytest.fixture
 def read(tmp_path, monkeypatch):
-    monkeypatch.setenv("PROVISA_TEST_TRINO_PASSWORD", "s3cret")
+    from provisa.core import secrets_store
+
+    async def decrypted(admin_db, org_id, owner_id):
+        return {"trino": "s3cret"} if org_id == "acme" else {}
 
     async def audit(grant, name, outcome):
         return None
 
+    monkeypatch.setattr(secrets_store, "_decrypted", decrypted)
     monkeypatch.setattr(services, "_audit", audit)
     started: list[Read] = []
 
@@ -205,7 +209,7 @@ def test_each_page_is_read_in_turn_its_values_typed(read):
     assert rows[0]["day"] == date(2024, 1, 2)
     assert rows[0]["at"] == datetime(2024, 1, 2, 3, 4, 5, 678000, tzinfo=timezone.utc)
     assert rows[0]["score"] != rows[0]["score"]  # NaN
-    assert rows[0]["ok"] is True and json.loads(rows[0]["tags"]) == ["x"]
+    assert rows[0]["ok"] is True and rows[0]["tags"] == ["x"]
     assert rows[1] == {
         "id": 2,
         "name": None,
@@ -244,7 +248,7 @@ def test_the_statement_sent_is_the_compiled_read(read):
 def test_the_password_is_read_from_its_declared_secret(read):
     with coordinator() as served:
         served.pages = [(200, _page(served, 1, [], ["id"], last=True))]
-        list(read(served, "${env:PROVISA_TEST_TRINO_PASSWORD}").rows(columns=["id"]))
+        list(read(served, "${secret:trino}").rows(columns=["id"]))
     sent = served.requests[0][2]["authorization"]
     assert sent == "Basic " + base64.b64encode(b"reader:s3cret").decode()
 

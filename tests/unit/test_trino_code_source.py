@@ -88,7 +88,7 @@ def test_a_password_is_held_as_its_reference_and_a_value_refused():
     literal = tc.coordinator("h", 8080, "lake", "reader", "hunter2")
     with pytest.raises(BundleRefused) as refused:
         tc.declared_secrets(literal)
-    assert refused.value.code == "credential_not_reference"
+    assert refused.value.code == "codesource.credential_not_reference"
     assert "hunter2" not in str(refused.value)
 
 
@@ -143,9 +143,14 @@ def test_a_read_carries_its_columns_filters_order_and_limit():
     )
     assert statement == (
         'SELECT "id", "region" FROM "lake"."sales"."orders" '
-        "WHERE \"region\" = 'east' AND \"id\" IN (1, 2) AND \"region\" LIKE 'e%' ESCAPE '\\' "
-        'ORDER BY "id" DESC NULLS LAST LIMIT 10'
+        "WHERE (\"region\" = 'east' AND \"id\" IN (1, 2)) AND \"region\" LIKE 'e%' ESCAPE '\\' "
+        'ORDER BY "id" DESC LIMIT 10'  # Trino orders nulls last unless told otherwise
     )
+
+
+def test_nulls_first_is_said_where_trino_would_not_order_them_so():
+    statement = _read(order_by=[{"column": "id", "descending": False, "nulls_first": True}])
+    assert statement.endswith('ORDER BY "id" ASC NULLS FIRST')
 
 
 @pytest.mark.parametrize(
@@ -180,7 +185,7 @@ def test_each_literal_is_typed_as_its_column(column, value, literal):
 def test_a_zoned_timestamp_is_read_as_its_utc_wall_time():
     statement = _read(columns=["stamped"])
     assert statement.startswith(
-        """SELECT CAST("stamped" AT TIME ZONE 'UTC' AS TIMESTAMP(6)) AS "stamped" FROM"""
+        """SELECT CAST(AT_TIMEZONE("stamped", 'UTC') AS TIMESTAMP(6)) AS "stamped" FROM"""
     )
 
 
