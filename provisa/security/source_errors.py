@@ -31,7 +31,8 @@ function's form raises (REQ-2167, REQ-2171).
 
 A statement can raise an error in words of its client's own (DuckDB's ``error``, Trino's ``fail``),
 and make a database quote any text: the words of a message are told only where every one of them is
-written here, and Provisa's own raise is known by the secret in its mark alone (``pg_error.MARK``).
+written here or, of what is raised under Provisa's own mark over a row, in ``raised_sentences``. The
+mark is no proof of who raised it: a client can know it.
 So is an error of the connection: what a client library or a database says of one is read only to
 find which of the sentences written here (:data:`_CONNECTION_SAID`) it is told as, beside a code of
 its own (an HTTP status, a SQLSTATE, Oracle's number). The text itself is never told, and what a
@@ -51,7 +52,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlglot import exp
 
-from provisa.core.cypher_refusal import is_refusal
 from provisa.core.json_refusal import NON_FINITE, NonFiniteNumber
 from provisa.core.pg_error import (
     MARK,
@@ -61,6 +61,7 @@ from provisa.core.pg_error import (
     raised_in,
     without_marks,
 )
+from provisa.security.raised_sentences import STATES, raised_whole
 
 if TYPE_CHECKING:
     from provisa.compiler.sql_types import CompilationContext, TableMeta
@@ -68,6 +69,8 @@ if TYPE_CHECKING:
 
 #: The SQLSTATE classes whose messages PostgreSQL itself writes, a value of a row always quoted.
 _POSTGRES_WORDS = frozenset({"21", "22", "44"})
+#: PostgreSQL's SQLSTATE of an error of no other kind.
+_INTERNAL = "XX000"
 #: PostgreSQL's SQLSTATE of a statement past the server's memory.
 _OUT_OF_MEMORY = "53200"
 #: Where PostgreSQL's rewriter and planner refuse a statement without placing the error in it: a
@@ -492,13 +495,9 @@ _OF_A_VALUE = re.compile(
     r"|new row violates check option for view"
     r"|cannot take (?:logarithm of (?:zero|a negative number)|square root of a negative number)"
 )
-#: Provisa's refusal of a call by name (REQ-2236), which its forms and functions raise with 0A000: it
-#: names the function and the engine, and no value.
-_REFUSED_BY_NAME = re.compile(
-    r"\w+(?:\(\)(?: of [\w ]+)? has no form on [\w ()]+| does not read this value)"
-)
-#: Words: what a message Provisa's own macros raise holds beside its quoted value and a type's size.
-_WORDS = re.compile(r"(?:[A-Za-z_][\w'-]*(?:\[\]|\(\))?(?:, | |/|\.|; |$))+")
+#: The function each engine's own error is raised with, by which a form of Provisa's calls it; a
+#: PostgreSQL that runs forms has ``provisa_raise`` (``metadata_server_forms.RAISE_FUNCTIONS_SQL``).
+_RAISED_WITH = {"duckdb": "error", "trino": "fail", "clickhouse": "throwif"}
 
 
 class _Told:
@@ -636,7 +635,9 @@ def told(
     ``of_a_role``: the statement is a role's, and what the role is served is not known here, so no
     name of the source's is told."""
     under = _wrapped(exc)
-    if _own_values(statement) and not _out_of_memory(exc if under is None else under):
+    if _own_values(statement, _raises_with(exc)) and not _out_of_memory(
+        exc if under is None else under
+    ):
         raised = from_engine(exc)
         if raised is not None:
             return _told_as(exc, raised, str(raised))
@@ -693,12 +694,13 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
     under = _wrapped(exc)
     if under is not None:
         return _made_around(exc, _told_alone(under, names))
-    marked = from_engine(exc)
+    marked = _of_a_form(from_engine(exc))
     if marked is not None:
         # An error a catalog macro raised (pg_error.raising).
         return _told_as(exc, marked, _macro_said(marked))
     if isinstance(exc, DatabasePostgresError):  # the same, its mark read already
-        return _made(exc, _macro_said(exc), exc.sqlstate)
+        sqlstate = exc.sqlstate if _of_a_form(exc) is not None else _INTERNAL
+        return _made(exc, _macro_said(PostgresError(sqlstate, str(exc))), sqlstate)
     diag = getattr(exc, "diag", None)
     if diag is not None and getattr(diag, "sqlstate", None):
         fields = {name: getattr(diag, name, None) for name in _FIELDS.values()}
@@ -721,14 +723,19 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
     return _made(exc, (opening.group(0) if opening else "") + said, driver_sqlstate(exc))
 
 
+def _of_a_form(raised: PostgresError | None) -> PostgresError | None:
+    """``raised``, read under Provisa's mark, where its SQLSTATE is one Provisa raises with."""
+    return raised if raised is not None and raised.sqlstate in STATES else None
+
+
 def _macro_said(raised: PostgresError) -> str:
-    """What is said of the error a macro or a function of Provisa's ``raised`` over a row."""
+    """What is said of the error a macro or a function of Provisa's ``raised`` over a row: its
+    message without the value, where that is a sentence Provisa raises, else its condition."""
     message = str(raised)
-    if raised.sqlstate == "0A000" and _REFUSED_BY_NAME.fullmatch(message):
+    if raised_whole(raised.sqlstate, message):
         return message
-    if is_refusal(message):  # a Cypher statement's, whose every word is Provisa's
-        return message
-    return _postgres_words(raised.sqlstate, message, (_WORDS,))
+    message = _unvalued(message)
+    return message if raised_whole(raised.sqlstate, message) else _words_of(raised.sqlstate)
 
 
 def _told_duckdb(exc: Exception, text: str, names: _Names) -> Exception:
@@ -965,7 +972,7 @@ def postgres_said(fields: Mapping[bytes, str], statement: BoundStatement) -> str
     """The message of a PostgreSQL ErrorResponse read off the wire (its fields by their codes),
     as :func:`told` tells the error psycopg raises for it, the role's ``statement`` having met
     it."""
-    raised = raised_in(fields.get(b"M", ""))
+    raised = _of_a_form(raised_in(fields.get(b"M", "")))
     if raised is not None:
         return _macro_said(raised)
     named = {name: fields.get(code) for code, name in _FIELDS.items()}
@@ -974,7 +981,7 @@ def postgres_said(fields: Mapping[bytes, str], statement: BoundStatement) -> str
 
 def postgres_code(fields: Mapping[bytes, str]) -> str | None:
     """The SQLSTATE of the same: Provisa's own where a form of its raised the error by a cast."""
-    raised = raised_in(fields.get(b"M", ""))
+    raised = _of_a_form(raised_in(fields.get(b"M", "")))
     return fields.get(b"C") if raised is None else raised.sqlstate
 
 
@@ -1077,16 +1084,22 @@ def _key_of(detail: str) -> tuple[tuple[str, ...] | None, str | None]:
     return covers, None if other is None else other["table"]
 
 
+def _unvalued(message: str) -> str:
+    """``message`` without the value it quotes and the size of a type it names. PostgreSQL writes a
+    value of a row between quotes, the value's own quotes as they are: everything from the first to
+    the last goes."""
+    opened, closed = message.find('"'), message.rfind('"')
+    if opened != -1:
+        head, tail = message[:opened].rstrip(" :"), message[closed + 1 :].strip()
+        message = f"{head} {tail}".strip()
+    return _SIZE.sub("", message)
+
+
 def _postgres_words(sqlstate: str, message: str, told_as: tuple[re.Pattern[str], ...]) -> str:
-    """PostgreSQL's ``message`` without the value it quotes and the size of a type it names. It
-    writes a value of a row between quotes, the value's own quotes as they are: everything from the
-    first to the last goes, and what is left must be one of ``told_as``."""
+    """PostgreSQL's ``message`` without the value it quotes and the size of a type it names,
+    where what is left is one of ``told_as``."""
     if sqlstate[:2] in _POSTGRES_WORDS:
-        opened, closed = message.find('"'), message.rfind('"')
-        if opened != -1:
-            head, tail = message[:opened].rstrip(" :"), message[closed + 1 :].strip()
-            message = f"{head} {tail}".strip()
-        message = _SIZE.sub("", message)
+        message = _unvalued(message)
         if any(sentence.fullmatch(message) for sentence in told_as):
             return message
     failed = _failed(message, sqlstate) if sqlstate[:2] == "23" else None
@@ -1248,20 +1261,42 @@ def _of_a_database(exc: Exception) -> bool:
     return _root(exc) not in (*own, "socket", "ssl")
 
 
-def _own_values(statement: BoundStatement | None) -> bool:
+def _own_values(statement: BoundStatement | None, raises_with: str) -> bool:
     """Whether every value ``statement`` can meet is its own: it reads no relation, and calls no
-    function that could read one."""
+    function that could read one. ``raises_with``: the function its engine raises an error with."""
     tree = None if statement is None else statement.lowered
     if tree is None or tree.find(exp.Table, exp.Command) is not None:
         return False
-    return all(_raises(call) for call in tree.find_all(exp.Anonymous))
+    return all(_raises(call, raises_with) for call in tree.find_all(exp.Anonymous))
 
 
-def _raises(call: exp.Anonymous) -> bool:
+def _raises_with(exc: Exception) -> str:
+    """The function a form raises with on the engine that raised ``exc``, by the class of it."""
+    under = getattr(exc, "orig", None)
+    if isinstance(under, Exception):
+        return _raises_with(under)
+    if _is_federation(exc):
+        return _RAISED_WITH["trino"]
+    if _of_clickhouse(exc):
+        return _RAISED_WITH["clickhouse"]
+    # A later batch of DuckDB's is Arrow's OSError, or what was read of it (duckdb_arrow).
+    if _is_duckdb(exc) or isinstance(exc, (OSError, DatabasePostgresError)):
+        return _RAISED_WITH["duckdb"]
+    from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
+
+    return SERVER_FORM_RAISE
+
+
+def _raises(call: exp.Anonymous, raises_with: str) -> bool:
     """Whether ``call`` is how a form raises PostgreSQL's error, which reads nothing but its
-    arguments: known by the mark one of them starts with (the message, or the SQLSTATE of
-    ``provisa_raise``), and never by its name, which a source can give a function of its own."""
-    return any(_starts_marked(argument) for argument in call.expressions)
+    arguments: the engine's own function for it, named with no schema, since a source can give a
+    function of its own that name in one, with the mark at the start of an argument (the message, or
+    the SQLSTATE of ``provisa_raise``)."""
+    return (
+        call.name.lower() == raises_with
+        and not isinstance(call.parent, exp.Dot)
+        and any(_starts_marked(argument) for argument in call.expressions)
+    )
 
 
 def _starts_marked(text: exp.Expr) -> bool:
