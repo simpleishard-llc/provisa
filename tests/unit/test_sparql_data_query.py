@@ -155,7 +155,7 @@ def _served(monkeypatch, form: str = "SELECT"):
 
     async def _solutions(query, compiled_, read_, request, surface, role_id, state):
         assert (compiled_, read_) == (compiled, read)
-        return list(_SOLUTIONS), "SELECT 1", None
+        return sparql_router.Solutions(list(_SOLUTIONS), None)
 
     monkeypatch.setattr(sparql_router, "compiled_query", _compiled)
     monkeypatch.setattr(sparql_router, "_solutions", _solutions)

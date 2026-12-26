@@ -1,0 +1,513 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 2b7e4c19-8f3a-4d62-b05e-9a1c6d3f7e84
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2404: a ``GET`` or ``POST /data/sparql`` read kept for the compiled HTTP adapter is answered
+as Python answers it, in every form the endpoint writes a SELECT and an ASK in.
+
+Each answer is compared with that of a pipeline that keeps nothing (tests/kept_reads_main.py): a
+server of its own (``plain``), or, where the test changes the server or its data, a request to the
+same one that carries a ``baggage`` header."""
+
+# Requirements: REQ-2404, REQ-2135, REQ-2176
+
+from __future__ import annotations
+
+import functools
+import json
+import time
+import urllib.parse
+from typing import Any
+
+import psutil
+import pytest
+import sqlalchemy as sa
+
+from tests.integration.worker_boot_harness import WorkerBoot
+from tests.unit import test_http_sql_adapter as sql_adapter
+from tests.unit.test_http_cypher_adapter import _MODEL
+from tests.unit.test_http_graphql_adapter import (
+    _AUTH,
+    _PYTHONS,
+    Answer,
+    Records,
+    _connect,
+    _launched,
+    _locked,
+    _query_log,
+    _send,
+    _set,
+    _signed_in,
+    _state,
+    _until,
+    _write,
+    postgres,  # noqa: F401 -- the fixture the servers stand on
+)
+from tests.unit.test_http_sql_adapter import _LIMIT, _role, _rule
+
+#: server.public_url, which every subject IRI and the vocabulary start with.
+_BASE = "https://data.example"
+_V = f"{_BASE}/vocab/sales"
+_PREFIXES = (
+    f"PREFIX o: <{_V}/orders#> PREFIX t: <{_V}/trips#> PREFIX k: <{_V}/kinds#> "
+    f"PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> "
+)
+_ORDERS, _TRIPS, _KINDS = f"<{_V}/orders>", f"<{_V}/trips>", f"<{_V}/kinds>"
+
+
+def _public(boot: WorkerBoot) -> None:
+    _set(boot, server__public_url=_BASE)
+
+
+@pytest.fixture(scope="module")
+def server(postgres):  # noqa: F811
+    with _launched(postgres, "provisa_kept_sparql", **_MODEL) as boot:
+        _public(boot)
+        yield boot
+
+
+@pytest.fixture(scope="module")
+def plain(postgres):  # noqa: F811
+    """The same model and rows, where no SPARQL read is kept."""
+    with _launched(
+        postgres, "provisa_kept_sparql_plain", **_MODEL, env={"KEPT_READS_NO_SPARQL": "1"}
+    ) as boot:
+        _public(boot)
+        yield boot
+        assert _state(boot)["served"] == 0
+
+
+@pytest.fixture(scope="module")
+def records(server):
+    return Records(server)
+
+
+@pytest.fixture(scope="module")
+def secured(postgres):  # noqa: F811
+    """Callers sign in, and a role's rows are the caller's own."""
+    with _launched(
+        postgres,
+        "provisa_kept_sparql_secured",
+        **_MODEL,
+        auth=_AUTH,
+        env={"PROVISA_CONFIG_RELOAD_INTERVAL": "600"},
+        roles=[
+            _role("masked"),
+            _role("owner"),
+            _role("limited", rate_limit={"requests_per_second": _LIMIT}),
+            _role("brief", rate_limit={"max_query_time_ms": 1500}),
+        ],
+        rls_rules=[_rule("owner", "owner = current_setting('provisa.user_id')")],
+    ) as boot:
+        _public(boot)
+        yield boot
+
+
+#: How a query is sent (SPARQL 1.1 Protocol, section 2.1).
+METHODS = ("get", "post", "form")
+
+
+def _ask(
+    boot: WorkerBoot,
+    query: str,
+    *,
+    method: str = "get",
+    role: str = "analyst",
+    accept: str | None = None,
+    path: str = "/data/sparql",
+    **headers: str,
+) -> Answer:
+    sent: dict[str, str] = {"X-Provisa-Role": role, **headers}
+    if accept is not None:
+        sent["Accept"] = accept
+    text = _PREFIXES + query
+    if method == "get":
+        asked = urllib.parse.urlencode({"query": text})
+        target, body = f"{path}{'&' if '?' in path else '?'}{asked}", b""
+    elif method == "post":
+        target, body = path, text.encode()
+        sent.setdefault("Content-Type", "application/sparql-query")
+    else:
+        target, body = path, urllib.parse.urlencode({"query": text}).encode()
+        sent.setdefault("Content-Type", "application/x-www-form-urlencoded")
+    with _connect(boot) as sock:
+        return _send(sock, method.upper() if method == "get" else "POST", target, body, sent)
+
+
+_kept = functools.partial(sql_adapter._kept, ask=_ask)
+_stays_kept = functools.partial(sql_adapter._stays_kept, ask=_ask)
+_never_kept = functools.partial(sql_adapter._never_kept, ask=_ask)
+
+
+def _bindings(answer: Answer) -> list[dict[str, Any]]:
+    assert answer.status == 200, answer
+    return json.loads(answer.body)["results"]["bindings"]
+
+
+READS: dict[str, str] = {
+    "rows": f"SELECT ?o ?region WHERE {{ ?o a {_ORDERS} ; o:region ?region }} ORDER BY ?o",
+    "every kind of value": (
+        "SELECT ?t ?meter ?picked ?dropped ?day ?fare ?distance ?shared ?zone WHERE { "
+        f"?t a {_TRIPS} . OPTIONAL {{ ?t t:meter ?meter }} OPTIONAL {{ ?t t:picked_up ?picked }} "
+        "OPTIONAL { ?t t:dropped_off ?dropped } OPTIONAL { ?t t:day ?day } "
+        "OPTIONAL { ?t t:fare ?fare } OPTIONAL { ?t t:distance ?distance } "
+        "OPTIONAL { ?t t:shared ?shared } OPTIONAL { ?t t:zone ?zone } } ORDER BY ?t"
+    ),
+    "nothing bound": f"SELECT ?t ?zone WHERE {{ ?t a {_TRIPS} OPTIONAL {{ ?t t:zone ?zone }} }}",
+    "a value written in it": "SELECT ?o WHERE { ?o o:region 'east' }",
+    "a filter": ("SELECT ?t ?fare WHERE { ?t t:fare ?fare FILTER(?fare < 18.5) } ORDER BY ?fare"),
+    "no row": "SELECT ?o WHERE { ?o o:region 'nowhere' }",
+    "a limit": f"SELECT ?o WHERE {{ ?o a {_ORDERS} }} ORDER BY ?o LIMIT 1",
+    "an aggregate": f"SELECT (COUNT(?t) AS ?n) WHERE {{ ?t a {_TRIPS} }}",
+    "distinct": "SELECT DISTINCT ?region WHERE { ?o o:region ?region } ORDER BY ?region",
+    "a class": "SELECT ?o ?c WHERE { ?o a ?c . ?o o:region 'east' }",
+}
+ASKS: dict[str, str] = {
+    "true": f"ASK {{ ?o a {_ORDERS} }}",
+    "false": "ASK { ?o o:region 'nowhere' }",
+}
+#: An Accept header, and the form it asks a SELECT's answer in.
+ACCEPTS: dict[str, str | None] = {
+    "json": "application/sparql-results+json",
+    "xml": "application/sparql-results+xml",
+    "csv": "text/csv",
+    "tsv": "text/tab-separated-values",
+    "none": None,
+    "any": "*/*",
+    "json by alias": "application/json",
+    "ranked": "text/csv;q=0.4, application/sparql-results+xml;q=0.9",
+}
+
+
+@pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
+@pytest.mark.parametrize("name", READS)
+@pytest.mark.parametrize("role", ["analyst", "masked"])
+def test_a_kept_read_is_answered_and_recorded_as_python_does(
+    server, plain, records, name, logged, role
+):
+    query = READS[name]
+    _query_log(server, logged)
+    pythons = _ask(plain, query, role=role)
+    assert pythons.status == 200, pythons
+    _kept(server, query, role=role)
+    records.settled()
+
+    served = _state(server)["served"]
+    assert _ask(server, query, role=role) == pythons
+    assert _state(server)["served"] == served + 1
+    if logged:
+        kept = records.take(1)
+        _ask(server, query, role=role, **_PYTHONS)  # a record names this server's tables
+        assert kept == records.take(1)
+    else:
+        assert records.rest() == []
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("accept", ACCEPTS)
+@pytest.mark.parametrize("name", ["rows", "every kind of value", "nothing bound"])
+def test_each_form_of_answer_is_pythons_however_the_query_is_sent(
+    server, plain, name, accept, method
+):
+    query, sent = READS[name], ACCEPTS[accept]
+    pythons = _ask(plain, query, method=method, accept=sent)
+    assert pythons.status == 200, pythons
+    assert _kept(server, query, method=method, accept=sent) == pythons
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("accept", ["json", "xml", "none", "any"])
+@pytest.mark.parametrize("name", ASKS)
+def test_an_ask_is_answered_as_python_answers_it(server, plain, name, accept, method):
+    query, sent = ASKS[name], ACCEPTS[accept]
+    pythons = _ask(plain, query, method=method, accept=sent)
+    assert pythons.status == 200, pythons
+    assert _kept(server, query, method=method, accept=sent) == pythons
+
+
+def test_ways_of_sending_one_query_are_each_kept_apart(server, plain):
+    """The answer is the same; the read is named by how it was sent, each kept once."""
+    query = READS["rows"]
+    for method in METHODS:
+        _kept(server, query, method=method)
+    kept = _state(server)["kept"]
+    for method in METHODS:
+        served = _state(server)["served"]
+        assert _ask(server, query, method=method) == _ask(plain, query, method=method)
+        assert _state(server)["served"] == served + 1
+    assert _state(server)["kept"] == kept
+
+
+def test_a_masked_role_and_a_ruled_one_read_their_own(server):
+    query = READS["rows"]
+    whole = _bindings(_kept(server, query))
+    assert len(whole) == 2 and {b["region"]["value"] for b in whole} == {"east", "west"}
+    part = _bindings(_kept(server, query, role="masked"))
+    assert [b["region"]["value"] for b in part] == ["***"]
+
+
+def test_a_kept_reads_bytes_are_metered_as_pythons_are(server):
+    query = READS["every kind of value"]
+    size = len(_kept(server, query).body)
+
+    def metered() -> int:
+        time.sleep(1.5)  # the adapter's are given by the thread that tends it
+        with _connect(server) as sock:
+            return json.loads(_send(sock, "GET", "/test/egress", b"", {}).body)["default"]
+
+    def of(headers: dict[str, str]) -> int:
+        before = metered()
+        for _ in range(7):
+            _ask(server, query, **headers)
+        return metered() - before
+
+    served = _state(server)["served"]
+    kept = of({})
+    assert _state(server)["served"] == served + 7
+    assert kept == of(_PYTHONS) == 7 * size
+
+
+# -- what stays Python's --------------------------------------------------------------------------
+
+_ONE = READS["rows"]
+
+
+@pytest.mark.parametrize(
+    ("query", "how"),
+    [
+        (_ONE, {"path": "/data/sparql?domains=sales"}),
+        (_ONE, {"path": "/data/sparql?default-graph-uri=x"}),
+        (_ONE, {"X-Provisa-Stats": "true"}),
+        ("\n# @provisa cache=true\n" + _ONE, {}),
+        (_ONE, {"accept": "text/turtle"}),
+        (_ONE, {"accept": "text/csv;q=0.5;level=1"}),
+        (_ONE, {"method": "post", "Content-Type": "application/json"}),
+        ("CONSTRUCT { ?o o:region ?r } WHERE { ?o o:region ?r }", {}),
+        (f"DESCRIBE ?o WHERE {{ ?o a {_ORDERS} }}", {}),
+        (f"ASK {{ ?o a {_ORDERS} }}", {"accept": "text/csv, application/sparql-results+xml"}),
+        ("SELECT ?x WHERE { ?x <http://nowhere.example/p> ?y }", {}),
+        ("SELECT", {}),
+    ],
+)
+def test_what_only_python_answers_is_never_kept(server, plain, query, how):
+    pythons = _ask(plain, query, **how)
+    answer = _never_kept(server, query, **how)
+    # The time split and the cache's age are each answer's own.
+    if "X-Provisa-Stats" not in how and "cache=true" not in query:
+        assert answer == pythons
+
+
+def test_an_update_is_never_kept(server):
+    _never_kept(
+        server,
+        "INSERT DATA { <https://data.example/x> <https://data.example/p> 'a' }",
+        method="post",
+        **{"Content-Type": "application/sparql-update"},
+    )
+
+
+def _write_source(boot: WorkerBoot, statement: str) -> None:
+    engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        conn.execute(sa.text(statement))
+    engine.dispose()
+
+
+def test_a_write_is_read_by_the_next_request(server):
+    query = READS["rows"]
+    before = _kept(server, query)
+    _write_source(server, "UPDATE public.orders SET region = region || '!' WHERE id = 1")
+    try:
+        assert _bindings(_ask(server, query)) != _bindings(before)
+        assert _ask(server, query) == _ask(server, query, **_PYTHONS)
+    finally:
+        _write_source(server, "UPDATE public.orders SET region = rtrim(region, '!') WHERE id = 1")
+
+
+def test_a_change_to_the_glossary_ends_the_kept_reads(server):
+    """The vocabulary a read was planned over is built from the glossary, to which no write moves
+    the model's epoch (REQ-2403): the adapter reads its version as Python does, and a read it kept
+    before the change is Python's until it is kept again."""
+    query = READS["rows"]
+    _stays_kept(server, query)
+    _write(server, "INSERT INTO glossary_terms (name) VALUES ('Kept read probe')")
+    try:
+        _until(lambda: _never_moved(server, query))
+        assert _kept(server, query) == _ask(server, query, **_PYTHONS)
+    finally:
+        _write(server, "DELETE FROM glossary_terms WHERE name = 'Kept read probe'")
+
+
+def _never_moved(boot: WorkerBoot, query: str) -> bool:
+    """The next request of ``query`` is Python's."""
+    served = _state(boot)["served"]
+    _ask(boot, query)
+    return _state(boot)["served"] == served
+
+
+# -- limits, failures and the deadline ------------------------------------------------------------
+
+
+def test_an_answer_over_the_role_s_row_limit_is_pythons(server):
+    query = f"SELECT ?t WHERE {{ ?t a {_TRIPS} }} ORDER BY ?t"
+    _set(server, limits__default_row_limit=2)
+    try:
+        served = _state(server)["served"]
+        for _ in range(4):
+            cut = _ask(server, query)
+        assert _state(server)["served"] == served
+        assert cut == _ask(server, query, **_PYTHONS)
+        assert "x-provisa-warnings" in dict(cut.headers)
+    finally:
+        _set(server, limits__default_row_limit=None)
+
+
+def test_the_sources_failure_is_answered_as_python_answers_it(server):
+    query = READS["rows"]
+    _kept(server, query)
+    _write_source(server, "ALTER TABLE public.orders RENAME TO orders_away")
+    try:
+        failed = _ask(server, query)
+        pythons = _ask(server, query, **_PYTHONS)
+    finally:
+        _write_source(server, "ALTER TABLE public.orders_away RENAME TO orders")
+    assert failed.status == 500
+    assert failed == pythons
+    assert _ask(server, query).status == 200
+
+
+def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, records):
+    query = READS["rows"]
+    _query_log(server, True)
+    _set(server, limits__request_timeout=2)
+    try:
+        _kept(server, query)
+        records.settled()
+        with _locked(server, "orders") as waiting:
+            start = time.monotonic()
+            late = _ask(server, query)
+            assert 1.5 < time.monotonic() - start < 10
+            kept = records.take(1)
+            pythons = _ask(server, query, **_PYTHONS)
+            _until(lambda: waiting() == 0)
+        assert late.status == 504
+        assert late == pythons
+        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.take(1)]
+        assert _ask(server, query).status == 200
+    finally:
+        _set(server, limits__request_timeout=None)
+
+
+# -- callers who sign in --------------------------------------------------------------------------
+
+
+def test_one_callers_rows_are_never_anothers(secured):
+    """Two callers of one role, whose rule reads who they are: each reads their own rows."""
+    query = f"SELECT ?k WHERE {{ ?k a {_KINDS} }} ORDER BY ?k"
+    callers = {name: _signed_in(secured, name, "owner") for name in ("alice", "bob")}
+    seen = {}
+    for name in ("alice", "bob", "alice"):
+        who = callers[name]
+        pythons = _ask(secured, query, role="owner", **who, **_PYTHONS)
+        seen.setdefault(name, _bindings(pythons))
+        assert _bindings(pythons) == seen[name]
+        _stays_kept(secured, query, role="owner", **who)
+        assert _ask(secured, query, role="owner", **who) == pythons
+    assert seen["alice"] != seen["bob"]
+
+
+def test_a_caller_without_the_role_or_the_token_is_refused_as_python_refuses(secured):
+    query = READS["rows"]
+    _stays_kept(secured, query, **_signed_in(secured, "holds", "analyst"))
+    lacks = _signed_in(secured, "lacks", "masked")
+    refused = _ask(secured, query, **lacks)
+    assert refused.status == 403
+    assert refused == _ask(secured, query, **lacks, **_PYTHONS)
+    nobody = _ask(secured, query)
+    assert nobody.status == 401
+    assert nobody == _ask(secured, query, **_PYTHONS)
+
+
+def test_a_revocation_holds_within_five_seconds(secured):
+    query = READS["rows"]
+    who = _signed_in(secured, "sparql-revoked", "analyst")
+    _stays_kept(secured, query, **who)
+    _write(secured, "DELETE FROM user_role_assignments WHERE user_id = 'sparql-revoked'")
+    saved = time.monotonic()
+    while (refused := _ask(secured, query, **who)).status not in (401, 403):
+        assert time.monotonic() - saved < 6
+    assert refused == _ask(secured, query, **who, **_PYTHONS)
+
+
+def test_a_roles_rate_limit_counts_both_paths_requests(secured):
+    query = f"SELECT ?k WHERE {{ ?k a {_KINDS} }} ORDER BY ?k"
+    who = _signed_in(secured, "sparql-counted", "limited")
+    _stays_kept(secured, query, role="limited", pause_s=1.0 / _LIMIT + 0.05, **who)
+    time.sleep(1.2)  # out of the role's window
+    served = _state(secured)["served"]
+    for _ in range(_LIMIT):
+        assert _ask(secured, query, role="limited", **who).status == 200
+    assert _state(secured)["served"] == served + _LIMIT
+    refused = _ask(secured, query, role="limited", **who)
+    assert refused.status == 429
+    assert refused == _ask(secured, query, role="limited", **who, **_PYTHONS)
+
+
+def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
+    query = f"SELECT ?k WHERE {{ ?k a {_KINDS} }} ORDER BY ?k"
+    who = _signed_in(secured, "sparql-hurried", "brief")
+    _stays_kept(secured, query, role="brief", **who)
+    with _locked(secured, "kinds") as waiting:
+        start = time.monotonic()
+        late = _ask(secured, query, role="brief", **who)
+        assert 1.0 < time.monotonic() - start < 8
+        pythons = _ask(secured, query, role="brief", **who, **_PYTHONS)
+        _until(lambda: waiting() == 0)
+    assert late.status == 504
+    assert late == pythons
+
+
+# -- the processor's time -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("accept", ["json", "xml", "csv", "tsv"])
+def test_the_processors_time_a_kept_read_takes(server, accept, capsys):
+    """Requests a second and CPU a request, on one connection, by each path."""
+    query, sent = READS["rows"], ACCEPTS[accept]
+    _query_log(server, False)
+    _stays_kept(server, query, accept=sent)
+    target = "/data/sparql?" + urllib.parse.urlencode({"query": _PREFIXES + query})
+    worker = psutil.Process(server.worker_pids()[0])
+
+    def spent() -> float:
+        times = worker.cpu_times()
+        return times.user + times.system
+
+    def measured(sock: Any, count: int, headers: dict[str, str]) -> tuple[float, float]:
+        asked = {"X-Provisa-Role": "analyst", "Accept": str(sent), **headers}
+        _send(sock, "GET", target, b"", asked)
+        before, start = spent(), time.monotonic()
+        for _ in range(count):
+            _send(sock, "GET", target, b"", asked)
+        took = time.monotonic() - start
+        time.sleep(1.0)  # what is left to settle is the requests' too
+        return (spent() - before) / count * 1000, count / took
+
+    with _connect(server) as sock:
+        before = measured(sock, 500, _PYTHONS)
+        served = _state(server)["served"]
+        after = measured(sock, 4000, {})
+    assert _state(server)["served"] == served + 4001
+    with capsys.disabled():
+        for path, (cpu, rate) in (("Python", before), ("kept", after)):
+            print(
+                f"\n/data/sparql SELECT as {accept}, {path}: "
+                f"{cpu:.3f} ms of CPU a request, {rate:.0f} requests a second"
+            )
+    assert after[0] < before[0] / 5

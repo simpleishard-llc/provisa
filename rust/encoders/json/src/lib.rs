@@ -22,6 +22,7 @@ mod pyrows;
 mod pywrite;
 mod pyval;
 mod rows;
+pub mod sparql;
 mod surfaces;
 mod text;
 
@@ -509,6 +510,24 @@ fn holds_list_of(text: &str, n: usize) -> bool {
     json::holds_list_of(text.as_bytes(), n)
 }
 
+/// `sparql.written(form, format, base, variables, columns, rows) -> bytes | None`: the answer of a
+/// SELECT or an ASK to `variables` of `rows` (each a list of cells by column, the JSON text of an RDF
+/// term or None) as the compiled adapter writes it (`sparql::written`); None where Python writes it.
+#[pyfunction]
+fn sparql_written<'py>(
+    py: Python<'py>,
+    form: &str,
+    format: &str,
+    base: String,
+    variables: Vec<String>,
+    columns: Vec<String>,
+    rows: Vec<Vec<Option<String>>>,
+) -> PyResult<Option<Bound<'py, PyBytes>>> {
+    let form = sparql::Form::named(form).ok_or_else(|| PyValueError::new_err(format!("no form {form:?}")))?;
+    let format = sparql::Format::named(format).ok_or_else(|| PyValueError::new_err(format!("no format {format:?}")))?;
+    Ok(sparql::written(form, format, base, variables, columns, rows).map(|out| PyBytes::new(py, &out)))
+}
+
 /// A submodule of `parent` named `name`, registered in sys.modules under its qualified name: the
 /// only place the import system finds an extension's submodules.
 fn submodule<'py>(parent: &Bound<'py, PyModule>, name: &str) -> PyResult<Bound<'py, PyModule>> {
@@ -555,5 +574,7 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     let odata = submodule(&m, "odata")?;
     add_as(&odata, wrap_pyfunction!(encode_odata, &odata)?, "encode")?;
     add_as(&odata, wrap_pyfunction!(encode_odata_navigation, &odata)?, "encode_navigation")?;
+    let sparql = submodule(&m, "sparql")?;
+    add_as(&sparql, wrap_pyfunction!(sparql_written, &sparql)?, "written")?;
     Ok(m)
 }

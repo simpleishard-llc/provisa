@@ -85,7 +85,7 @@ impl Adapter {
                 sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
             }
         }
-        sending.text.push(b'}');
+        sending.text.extend_from_slice(&statement.close);
         // The statement's record is the request's: one, from its governance to its last row.
         let read_from = Pending { replicas: judged.read, ..pending(values.caller, started, 200, Some(said.rows)) };
         let took = read_from.duration;

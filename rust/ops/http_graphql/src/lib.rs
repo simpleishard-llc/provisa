@@ -28,6 +28,8 @@ mod json;
 #[cfg(unix)]
 mod sending;
 #[cfg(unix)]
+mod sparql;
+#[cfg(unix)]
 mod sql;
 #[cfg(unix)]
 mod stats;

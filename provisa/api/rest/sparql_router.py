@@ -39,7 +39,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response
@@ -49,6 +49,9 @@ from provisa.api.rest.cypher_exec import _build_label_map, _resolve_role_id
 from provisa.api.rest.cypher_router import cypher_error
 from provisa.compiler.complexity import ComplexityLimitExceeded
 from provisa.core.parameter_binding import ParameterBindingRefused
+
+if TYPE_CHECKING:
+    from provisa.api.http_sparql import ObservedSparql
 
 log = logging.getLogger(__name__)
 
@@ -355,14 +358,19 @@ async def sparql_query(  # REQ-2135, REQ-2376
     query's wildcards -- a triple pattern with an unbound predicate or class, a negated property
     path -- reach only those domains and the system domains (REQ-2376); a class or predicate it
     names is governed by the role alone. A request sending none is narrowed by nothing."""
+    from provisa.api import http_sparql
     from provisa.security.selected_domains import wildcards_within
 
+    observed = await http_sparql.observe(request)  # REQ-2404
     with wildcards_within(None if domains is None else frozenset(domains)):
-        return await _sparql_answer(request)
+        return await _sparql_answer(request, observed)
 
 
-async def _sparql_answer(request: Request) -> Response:  # REQ-2135
-    """The answer to the SPARQL request ``request``, in the wildcard selection bound now."""
+async def _sparql_answer(  # REQ-2135
+    request: Request, observed: ObservedSparql | None
+) -> Response:
+    """The answer to the SPARQL request ``request``, in the wildcard selection bound now;
+    ``observed``: the request, when the compiled adapter may be given its next like (REQ-2404)."""
     from provisa.api.app import state
 
     query = await _query_text(request)
@@ -380,7 +388,10 @@ async def _sparql_answer(request: Request) -> Response:  # REQ-2135
     # REQ-2135 (amended 2026-11-23), REQ-2176: a query reads the principal's graph session too.
     user_id, claims = graph_session.principal(state, request.state.identity)
     async with graph_session.session_for(state, user_id, claims, writes=False):
-        return await _answered_query(query, request, surface, role_id, state)
+        response = await _answered_query(query, request, surface, role_id, state, observed)
+    if observed is not None:
+        await observed.keep(request, state, query, response)
+    return response
 
 
 def _surface_of(state: Any, role_id: str) -> Any:
@@ -446,7 +457,7 @@ async def select_table(  # REQ-2070
         answered = await _solutions(query, compiled, read, headers, surface, role_id, state)
     if isinstance(answered, Response):
         return answered
-    rows = answered[0]
+    rows = answered.rows
     base = read.vocab.base
     return compiled.variables, [
         [plain_value(rdf_term(row.get(v), base, read.terms)) for v in compiled.variables]
@@ -469,6 +480,27 @@ def plain_value(term: Any) -> Any:  # REQ-2070
     return str(term)
 
 
+@dataclass(frozen=True)
+class Solutions:
+    """A compiled SELECT's or ASK's solutions, and what read them: none for a query whose answer
+    no statement gives."""
+
+    rows: list[dict]
+    #: The plan, its result and its graph variables.
+    ran: tuple[Any, Any, Any] | None
+
+    @property
+    def physical_sql(self) -> str:
+        if self.ran is None:
+            return ""
+        plan = self.ran[0]
+        return plan.physical_sql or plan.exec_sql or ""
+
+    @property
+    def cache_entry(self) -> Any:
+        return None if self.ran is None else self.ran[1].cache_entry
+
+
 async def _solutions(  # REQ-2135, REQ-2070
     query: str,
     compiled: Any,
@@ -477,10 +509,9 @@ async def _solutions(  # REQ-2135, REQ-2070
     surface: Any,
     role_id: str,
     state: Any,
-) -> tuple[list[dict], str, Any] | Response:
-    """A compiled SELECT's or ASK's solutions, its physical SQL and its response-cache entry,
-    read through the one pipeline under the query's cache opt-in (REQ-544) and the request's
-    ``headers``, or the refusal."""
+) -> Solutions | Response:
+    """A compiled SELECT's or ASK's solutions, read through the one pipeline under the query's
+    cache opt-in (REQ-544) and the request's ``headers``, or the refusal."""
     from provisa.compiler.directives import cache_hint_for, request_cache_hint
 
     # REQ-544: the query's `# @provisa cache` opt-in, its x-provisa-cache headers and its
@@ -491,7 +522,7 @@ async def _solutions(  # REQ-2135, REQ-2070
         return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
     rows: list[dict] = [compiled.empty_row] if compiled.empty_row is not None else []
     if compiled.empty:
-        return rows, "", None
+        return Solutions(rows, None)
     lowered = await answerable_statement(query, compiled, read, surface, role_id, state)
     if isinstance(lowered, Response):
         return lowered
@@ -507,13 +538,19 @@ async def _solutions(  # REQ-2135, REQ-2070
     if isinstance(answered, Response):
         return answered
     rows, plan, executed = answered
-    return rows, plan.physical_sql or plan.exec_sql or "", executed.cache_entry
+    return Solutions(rows, (plan, executed, lowered[1]))
 
 
 async def _answered_query(  # REQ-2135
-    query: str, request: Request, surface: Any, role_id: str, state: Any
+    query: str,
+    request: Request,
+    surface: Any,
+    role_id: str,
+    state: Any,
+    observed: ObservedSparql | None,
 ) -> Response:
-    """Answer the SPARQL query ``query`` in the graph session bound now."""
+    """Answer the SPARQL query ``query`` in the graph session bound now; ``observed``: as
+    :func:`_sparql_answer`'s."""
     from provisa.api.rest.cypher_router import statement_stats
     from provisa.cache.middleware import build_cache_headers
     from provisa.executor import stats as query_stats
@@ -543,7 +580,10 @@ async def _answered_query(  # REQ-2135
     answered = await _solutions(query, compiled, read, request.headers, surface, role_id, state)
     if isinstance(answered, Response):
         return answered
-    rows, physical_sql, cache_entry = answered
+    rows, physical_sql, cache_entry = answered.rows, answered.physical_sql, answered.cache_entry
+    if observed is not None and answered.ran is not None:
+        plan, executed, graph_vars = answered.ran
+        observed.read(compiled, read, graph_vars, plan, executed, fmt)  # REQ-2404
 
     if compiled.form == "ASK":
         body = write_ask(bool(rows), fmt)

@@ -82,8 +82,17 @@ _BYTES = 64 * 1024 * 1024
 _FAILURE_HEADER = "x-provisa-kept-failure"
 
 _PATH = "/data/graphql"
+_SPARQL_PATH = "/data/sparql"
 #: The paths whose reads the adapter answers.
-_PATHS = (_PATH, "/data/sql", "/data/cypher")
+_PATHS = (_PATH, "/data/sql", "/data/cypher", _SPARQL_PATH)
+#: The media type of each form a SPARQL answer is written in, in the adapter's order
+#: (sparql_query.results.RESULT_FORMATS), as the route's Response names it.
+SPARQL_MEDIA = (
+    b"application/sparql-results+json",
+    b"application/sparql-results+xml",
+    b"text/csv; charset=utf-8",
+    b"text/tab-separated-values; charset=utf-8",
+)
 
 #: Two values of each kind a kept read binds. A text's second is an ISO timestamp (REQ-1877,
 #: amended 2026-12-14): a place where the compiler reads a date apart from other text, a column
@@ -262,7 +271,8 @@ class _Serving:
         from provisa.auth.wiring import resolve_default_org_id
 
         front = _Front(observed.generation, resolve_default_org_id(state.config), role is not None)
-        answers = [self._answers_at(state, path) for path in _PATHS]
+        graphql, sql, cypher = (self._answers_at(state, path) for path in _PATHS[:-1])
+        sparql = [self._answers_at(state, _SPARQL_PATH, media) for media in SPARQL_MEDIA]
         with self._lock:
             if not self._open or model_epochs.current() != observed.generation:
                 return False
@@ -273,7 +283,7 @@ class _Serving:
                 org = self._orgs[org_id] = http_graphql.Org(org_id, _ENTRIES, _BYTES)
                 self._front = None
             if self._front != front:
-                published = self._built(state, front, *answers)
+                published = self._built(state, front, graphql, sql, cypher, sparql)
                 if published is None:
                     return False
                 self.adapter.publish(published)
@@ -317,18 +327,22 @@ class _Serving:
         with self._lock:
             return self._answers.setdefault(url, answers)
 
-    def _answers_at(self, state: Any, path: str) -> http_graphql.Answers:
-        """How the requests to ``path`` are answered."""
+    def _answers_at(
+        self, state: Any, path: str, media: bytes = b"application/json"
+    ) -> http_graphql.Answers:
+        """How the requests to ``path`` are answered, in ``media``."""
         from provisa.core.limits import http_transport_for_path, request_timeout_for
 
         transport = http_transport_for_path(path)
         assert transport is not None  # each of _PATHS is a transport's (core/limits.py)
         graphql = path == _PATH
-        answer = ANSWER_HEADERS if graphql else SQL_ANSWER_HEADERS
+        answer = ANSWER_HEADERS if graphql else answer_headers(media)
         return http_graphql.Answers(
             timeout_s=request_timeout_for(transport),
             headers=self._headers_of(state, path, answer),
-            hit=self._headers_of(state, path, hit_headers(_AGE, None if graphql else LENGTH)),
+            hit=self._headers_of(
+                state, path, hit_headers(_AGE, None if graphql else LENGTH, media)
+            ),
             warned=self._headers_of(state, path, answer, warned=_WARNED),
         )
 
@@ -357,6 +371,7 @@ class _Serving:
         graphql: http_graphql.Answers,
         sql: http_graphql.Answers,
         cypher: http_graphql.Answers,
+        sparql: list[http_graphql.Answers],
     ) -> http_graphql.Front | None:
         from provisa.audit.context import ANONYMOUS_USER
         from provisa.auth import kept_principals
@@ -387,6 +402,7 @@ class _Serving:
             graphql=graphql,
             sql=sql,
             cypher=cypher,
+            sparql=sparql,
             batch_rows=_STREAM_BATCH_ROWS,
             dated=self.facts.dated,
             access_log=self.facts.access_log,
@@ -458,8 +474,8 @@ class _Serving:
             egress.report(org_id, sent)
         for org_id, source_id in self.adapter.take_answered():
             source_indexes.answered_in(state, org_id, source_id)
-        for ip, port, path, status in self.adapter.take_log():
-            _access.info('%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", "POST", path, "1.1", status)
+        for ip, port, method, target, status in self.adapter.take_log():
+            _access.info('%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", method, target, "1.1", status)
         for name, why in self.adapter.take_cut():
             log.warning("GraphQL root %r failed part way: %s", name, why)
         for traced in self.adapter.take_traces():
@@ -483,11 +499,33 @@ class _Serving:
                 # and Python's own read of the windows decides each request.
                 log.exception("the debug-trace windows were not read; no kept read is served")
                 windows = "unread"
-        seen = ([request_headers(state, path) for path in _PATHS], windows)
+        seen = (
+            [request_headers(state, path) for path in _PATHS],
+            windows,
+            await _glossary_version(state),
+        )
         if seen != self._unannounced:
             self._unannounced = seen
             if not first:
                 model_epochs.moved()
+
+
+async def _glossary_version(state: Any) -> Any:
+    """The glossary's version, as a SPARQL read finds it (``sparql_router.vocabulary_for``): a kept
+    SPARQL read was planned over the vocabulary built from the terms of one, and no write to them
+    moves the model's epoch (REQ-2403)."""
+    from provisa.core.repositories.glossary_version import glossary_version
+
+    if state.model_db is None:
+        return None
+    try:
+        async with state.model_db.acquire() as conn:
+            return await glossary_version(conn)
+    except Exception:
+        # Unknown is not unchanged: nothing is served until the control plane answers, and
+        # Python's own read of the version decides each SPARQL request.
+        log.exception("the glossary's version was not read; no kept read is served")
+        return "unread"
 
 
 def _parts(headers: list[tuple[bytes, bytes]]) -> _Parts:
@@ -846,22 +884,27 @@ def _rate_of(raw_request: Request, state: Any) -> tuple[str, int] | None:
 
 #: An answer's headers as the route gives them, on a kept read: JSON, and no cached answer.
 ANSWER_HEADERS = [(b"x-provisa-cache", b"MISS"), (b"content-type", b"application/json")]
-#: The same of ``/data/sql`` and ``/data/cypher``, whose document goes whole behind its length.
-SQL_ANSWER_HEADERS = [
-    (b"x-provisa-cache", b"MISS"),
-    (b"content-length", LENGTH),
-    (b"content-type", b"application/json"),
-]
 
 
-def hit_headers(age: bytes, length: bytes | None = None) -> list[tuple[bytes, bytes]]:
+def answer_headers(media: bytes = b"application/json") -> list[tuple[bytes, bytes]]:
+    """Those of ``/data/sql``, ``/data/cypher`` and ``/data/sparql``, whose document goes whole
+    behind its length, in ``media``."""
+    return [(b"x-provisa-cache", b"MISS"), (b"content-length", LENGTH), (b"content-type", media)]
+
+
+SQL_ANSWER_HEADERS = answer_headers()
+
+
+def hit_headers(
+    age: bytes, length: bytes | None = None, media: bytes = b"application/json"
+) -> list[tuple[bytes, bytes]]:
     """Those of an answer the response cache gave, ``age`` seconds old; ``length``: a document's
     that goes whole behind it."""
     return [
         (b"x-provisa-cache", b"HIT"),
         (b"x-provisa-cache-age", age),
         *([] if length is None else [(b"content-length", length)]),
-        (b"content-type", b"application/json"),
+        (b"content-type", media),
     ]
 
 
@@ -884,7 +927,11 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
     from provisa.audit.writer import request_records
 
     scope = raw_request.scope
-    if scope["method"] != "POST" or scope["path"] != path or scope["query_string"]:
+    # A SPARQL query alone may be asked with GET, in its query string (SPARQL 1.1 Protocol).
+    asked_by_get = path == _SPARQL_PATH and scope["method"] == "GET" and scope["query_string"]
+    if scope["path"] != path or not (
+        asked_by_get or (scope["method"] == "POST" and not scope["query_string"])
+    ):
         return None
     named = raw_request.headers.get(_FAILURE_HEADER)
     if named is not None:
@@ -897,12 +944,18 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
     observed = kind(
         generation=generation,
         sources=model_epochs.sources_current(),
-        asked=_Asked(path, headers, await raw_request.body()),
+        asked=_Asked(_target(scope), headers, await raw_request.body()),
         secured=scope["state"]["secured"],
         records=[],
     )
     request_records.set(observed.records)
     return observed
+
+
+def _target(scope: Any) -> str:
+    """The request's target as it was sent: its path, and a GET's query string."""
+    query = scope["query_string"]
+    return scope["path"] + ("?" + query.decode("latin-1") if query else "")
 
 
 def observed_request() -> Observed | None:

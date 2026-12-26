@@ -98,6 +98,7 @@ mod here {
 
     use json_encoder::graph::{Holds, Numbers};
     use json_encoder::kept::{KeptField, KeptWriter, Kind, Plain};
+    use json_encoder::sparql::{Form, Format, Results};
     use ops_audit::python::{haste, PyQueue};
     use ops_audit::{Bounded, Event, Haste, Queue};
     use ops_bind::python::{given_back, PyTemplate};
@@ -123,7 +124,7 @@ mod here {
     use crate::{
         json, Adapter, Answers, Ask, Cached, Cancel, CellEncoder, CellWriting, Connection, Connections, Encoded, Encoder, Fault, Field,
         FieldStats, FileRead, Front, Judges, Org, Piece, Part, Pending, Rate, Reads, Recorder, Replica, Run, Said, Secured, Seen, Served,
-        Started, Statement, Statements, StatsPiece, Surface, Teller, Thrown, Tracer, Untold, Unwritten, Why, Writing,
+        Started, Statement, Statements, StatsPiece, Teller, Thrown, Tracer, Untold, Unwritten, Why, Writing,
     };
 
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
@@ -986,6 +987,36 @@ mod here {
             Ok(Some(Self { open, template, runs: Runner::Pg { lender, encoder }, cut_at, replicas, record, stats: None }))
         }
 
+        /// The answer of a SPARQL `form` (`"SELECT"` or `"ASK"`) written as `format` (rdflib's name
+        /// of it): `variables`, each from the column of its name, with `base` the start of a
+        /// subject's IRI (`json_encoder::sparql`). None when a column of a term is of a type JSON
+        /// does not come in.
+        #[staticmethod]
+        #[pyo3(signature = (template, lender, form, format, base, variables, columns, read, *, cut_at, replicas, record))]
+        #[allow(clippy::too_many_arguments)]
+        fn of_sparql(
+            template: Py<PyTemplate>,
+            lender: Py<PyLender>,
+            form: &str,
+            format: &str,
+            base: String,
+            variables: Vec<String>,
+            columns: Vec<String>,
+            read: Vec<(u32, Kind)>,
+            cut_at: Option<u64>,
+            replicas: Vec<ReplicaParts>,
+            record: Option<Py<PyAny>>,
+        ) -> PyResult<Option<Self>> {
+            let form = Form::named(form).ok_or_else(|| PyValueError::new_err(format!("no SPARQL form {form:?}")))?;
+            let format = Format::named(format).ok_or_else(|| PyValueError::new_err(format!("no format {format:?}")))?;
+            let Some(results) = Results::new(form, format, base, variables, &columns) else { return Ok(None) };
+            let Some(field) = KeptField::of_sparql(results, read) else { return Ok(None) };
+            let encoder = Arc::new(Written { field: Arc::new(field), to_one: Arc::default() });
+            let replicas = self::replicas(replicas);
+            let runs = Runner::Pg { lender, encoder };
+            Ok(Some(Self { open: Vec::new(), template, runs, cut_at, replicas, record, stats: None }))
+        }
+
         /// A root field read from a SQLite `file` (REQ-2444) with `sql`, whose values are `$1`,
         /// `$2` ... as `template` holds them; the rest as the constructor's.
         #[staticmethod]
@@ -1092,8 +1123,7 @@ mod here {
         #[pyo3(signature = (path, headers, body, role))]
         fn holds(&self, path: &str, headers: Vec<(String, String)>, body: &[u8], role: Option<&str>) -> bool {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-            Surface::at(path)
-                .and_then(|surface| Ask::of(surface, &headers, body))
+            Ask::of(path, &headers, body)
                 .is_some_and(|ask| self.0.holds(&ask, role.or(ask.headers.roles).unwrap_or_default()))
         }
 
@@ -1124,7 +1154,7 @@ mod here {
             trace: Option<Py<PyAny>>,
         ) -> PyResult<bool> {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-            let Some(ask) = Surface::at(path).and_then(|surface| Ask::of(surface, &headers, body)) else {
+            let Some(ask) = Ask::of(path, &headers, body) else {
                 return Ok(false);
             };
             let bytes = PLAN_BYTES * fields.len() + body.len();
@@ -1160,12 +1190,13 @@ mod here {
                 .collect::<PyResult<Vec<_>>>()?;
             let reads = match statement {
                 None => Reads::Fields(fields),
-                Some((tail, constants, says_warnings)) => {
+                Some((tail, constants, says_warnings, close)) => {
                     let (Some(read), true) = (fields.pop(), fields.is_empty()) else {
-                        return Err(PyValueError::new_err("a SQL or Cypher read is one statement's"));
+                        return Err(PyValueError::new_err("a SQL, Cypher or SPARQL read is one statement's"));
                     };
                     let constants = constants.into_iter().map(|(name, text)| (name.into(), text.into())).collect();
-                    Reads::Statement(Box::new(Statement { read, tail: tail.into(), says_warnings, constants }))
+                    let (tail, close) = (tail.into(), close.into());
+                    Reads::Statement(Box::new(Statement { read, tail, says_warnings, constants, close }))
                 }
             };
             let valid_until = valid_until
@@ -1284,7 +1315,7 @@ mod here {
             served: Served,
         ) -> bool {
             let headers: Vec<_> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-            let Some(ask) = Surface::at(path).and_then(|surface| Ask::of(surface, &headers, body)) else {
+            let Some(ask) = Ask::of(path, &headers, body) else {
                 return false;
             };
             let plan = Kept {
@@ -1301,9 +1332,9 @@ mod here {
         }
     }
 
-    /// What follows a SQL or Cypher read's rows, the role's own values of the session variables it
-    /// reads, and whether its document says its warnings.
-    type StatementParts = (Vec<u8>, Vec<(String, String)>, bool);
+    /// What follows a SQL, Cypher or SPARQL read's rows, the role's own values of the session
+    /// variables it reads, whether its document says its warnings, and its end.
+    type StatementParts = (Vec<u8>, Vec<(String, String)>, bool, Vec<u8>);
 
     /// An answer's headers after its Date, each stretch of them as it is sent, or the name of the
     /// value that stands there.
@@ -1355,7 +1386,7 @@ mod here {
         home: Arc<str>,
         secured: Option<(Py<PyPrincipals>, Py<PyWatch>, u64)>,
         anonymous: Arc<str>,
-        answers: [Answers; 3],
+        answers: [Answers; 7],
         batch_rows: u64,
         dated: bool,
         access_log: bool,
@@ -1365,7 +1396,7 @@ mod here {
     #[pymethods]
     impl PyFront {
         #[new]
-        #[pyo3(signature = (orgs, *, home, secured, anonymous, graphql, sql, cypher, batch_rows, dated, access_log, rates))]
+        #[pyo3(signature = (orgs, *, home, secured, anonymous, graphql, sql, cypher, sparql, batch_rows, dated, access_log, rates))]
         #[allow(clippy::too_many_arguments)]
         fn new(
             orgs: Vec<(Py<PyOrg>, u64)>,
@@ -1375,18 +1406,29 @@ mod here {
             graphql: &PyAnswers,
             sql: &PyAnswers,
             cypher: &PyAnswers,
+            sparql: [PyRef<'_, PyAnswers>; 4],
             batch_rows: u64,
             dated: bool,
             access_log: bool,
             rates: &PyRates,
         ) -> Self {
             let (home, anonymous) = (home.into(), anonymous.into());
+            let [json, xml, csv, tsv] = sparql;
             Self {
                 orgs,
                 home,
                 secured,
                 anonymous,
-                answers: [graphql.0.clone(), sql.0.clone(), cypher.0.clone()],
+                // SPARQL's, in the order of `sparql::Format`.
+                answers: [
+                    graphql.0.clone(),
+                    sql.0.clone(),
+                    cypher.0.clone(),
+                    json.0.clone(),
+                    xml.0.clone(),
+                    csv.0.clone(),
+                    tsv.0.clone(),
+                ],
                 batch_rows,
                 dated,
                 access_log,
@@ -1539,9 +1581,12 @@ mod here {
             Ok(py.allow_threads(|| self.1.take(timeout)))
         }
 
-        fn take_log(&self) -> Vec<(String, u16, &'static str, u16)> {
+        fn take_log(&self) -> Vec<(String, u16, &'static str, String, u16)> {
             let lines = self.0.take_log().into_iter();
-            lines.map(|line| (line.client.ip().to_string(), line.client.port(), line.path, line.status)).collect()
+            let line = |line: crate::LogLine| {
+                (line.client.ip().to_string(), line.client.port(), line.method, line.target.into(), line.status)
+            };
+            lines.map(line).collect()
         }
 
         /// How many requests were Python's since the last call, by why.

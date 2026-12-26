@@ -1,6 +1,7 @@
 // A request's head: how long the request is, and whether the adapter may look at it.
 
 use crate::json;
+use crate::sparql;
 
 /// The most a request's body may hold for the adapter to read it.
 const MAX_BODY: u64 = 1024 * 1024;
@@ -15,16 +16,19 @@ pub enum Surface {
     Sql,
     /// Cypher over HTTP: one statement and its parameters.
     Cypher,
+    /// SPARQL over HTTP: one query, `GET` or `POST` as the SPARQL 1.1 Protocol sends it.
+    Sparql,
 }
 
 impl Surface {
-    pub const ALL: [Self; 3] = [Self::GraphQl, Self::Sql, Self::Cypher];
+    pub const ALL: [Self; 4] = [Self::GraphQl, Self::Sql, Self::Cypher, Self::Sparql];
 
     pub fn path(self) -> &'static str {
         match self {
             Self::GraphQl => "/data/graphql",
             Self::Sql => "/data/sql",
             Self::Cypher => "/data/cypher",
+            Self::Sparql => "/data/sparql",
         }
     }
 
@@ -154,11 +158,16 @@ pub fn next(read: &[u8]) -> Next {
     let Some(length) = (head.length as u64).checked_add(body.unwrap_or(0)) else {
         return Next::Forever;
     };
+    // A SPARQL query may be asked with GET, its query in the target (sparql.rs).
+    let asked_by_get = head.method == "GET"
+        && body.unwrap_or(0) == 0
+        && head.target.split_once('?').is_some_and(|(path, _)| path == Surface::Sparql.path());
     Next::Request {
         length,
         head_only: head.method == "HEAD",
         close,
-        ask: head.method == "POST" && Surface::at(head.target).is_some() && body.is_some_and(|b| b <= MAX_BODY),
+        ask: asked_by_get
+            || head.method == "POST" && Surface::at(head.target).is_some() && body.is_some_and(|b| b <= MAX_BODY),
     }
 }
 
@@ -227,13 +236,38 @@ impl<'a> Ask<'a> {
     /// None when the request, head and body, is Python's.
     pub fn read(request: &'a [u8]) -> Option<Self> {
         let Parsed::Head(head) = parse(request) else { return None };
-        Self::of(Surface::at(head.target)?, &head.headers, &request[head.length..])
+        let body = &request[head.length..];
+        // A query string is a SPARQL GET's alone, and that has no body.
+        match (head.method, head.target.contains('?')) {
+            ("GET", true) if body.is_empty() => {}
+            ("POST", false) => {}
+            _ => return None,
+        }
+        Self::of(head.target, &head.headers, body)
     }
 
-    /// As `read`, from a request's headers (names in any case) and body apart.
-    pub fn of(surface: Surface, sent: &[(&'a str, &'a str)], body: &'a [u8]) -> Option<Self> {
+    /// As `read`, from a request's target, its headers (names in any case) and its body apart: a
+    /// target with a query string is a `GET`'s, any other a `POST`'s.
+    pub fn of(target: &'a str, sent: &[(&'a str, &'a str)], body: &'a [u8]) -> Option<Self> {
+        let (path, query) = match target.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (target, None),
+        };
+        let surface = Surface::at(path)?;
+        if surface == Surface::Sparql {
+            let headers = Headers::of(sent, |_| true)?;
+            if headers.stats.is_some() {
+                return None; // its stats are Python's to collect
+            }
+            let body = sparql::body(query, sent, body)?;
+            return Some(Self { surface, headers, body });
+        }
+        if query.is_some() {
+            return None;
+        }
         let headers = Headers::of(sent, plain_json)?;
         let body = match surface {
+            Surface::Sparql => unreachable!("read above"),
             Surface::GraphQl => json::body(body)?,
             // The stats of these are Python's to collect.
             Surface::Sql | Surface::Cypher if !says_json(sent) || headers.stats.is_some() => return None,
@@ -357,6 +391,27 @@ mod tests {
             let given = request(&format!("{ASK}\r\nX-Provisa-Stats: {said}"), body);
             assert_eq!(Ask::read(&given).unwrap().headers.stats(), asked, "{said:?}");
         }
+    }
+
+    #[test]
+    fn a_sparql_query_is_asked_by_get_or_by_post() {
+        let get = b"GET /data/sparql?query=ASK+%7B%7D HTTP/1.1\r\nHost: a.example\r\n\r\n";
+        assert!(matches!(next(get), Next::Request { ask: true, .. }));
+        let ask = Ask::read(get).unwrap();
+        assert_eq!((ask.surface, &*ask.body.query), (Surface::Sparql, "ASK {}"));
+        for python in [
+            &b"GET /data/sparql?query=ASK+%7B%7D&domains=x HTTP/1.1\r\n\r\n"[..],
+            b"GET /data/sparql?query=ASK+%7B%7D HTTP/1.1\r\nX-Provisa-Stats: true\r\n\r\n",
+            b"GET /data/sparql?query=ASK+%7B%7D HTTP/1.1\r\nAccept: text/turtle\r\n\r\n",
+            b"POST /data/sparql?query=ASK+%7B%7D HTTP/1.1\r\ncontent-length: 0\r\n\r\n",
+            b"GET /data/cypher?query=x HTTP/1.1\r\n\r\n",
+        ] {
+            assert!(Ask::read(python).is_none(), "{}", String::from_utf8_lossy(python));
+        }
+        assert!(matches!(next(b"GET /data/graphql?query=x HTTP/1.1\r\n\r\n"), Next::Request { ask: false, .. }));
+        let post = request("POST /data/sparql HTTP/1.1\r\nContent-Type: application/sparql-query", "ASK {}");
+        assert!(matches!(next(&post), Next::Request { ask: true, .. }));
+        assert_eq!(&*Ask::read(&post).unwrap().body.query, "ASK {}");
     }
 
     #[test]

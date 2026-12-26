@@ -24,6 +24,8 @@ pub struct Body<'a> {
     /// Of a SQL request: whether it is one page its caller bounds, and whether it came with a
     /// list of values, which one with none is not. None for any other request.
     pub sql: Option<(bool, bool)>,
+    /// Of a SPARQL request: how it was asked, and the form of answer it accepts (sparql.rs).
+    pub sparql: Option<crate::sparql::Asked<'a>>,
 }
 
 impl Body<'_> {
@@ -65,7 +67,7 @@ pub fn body(text: &[u8]) -> Option<Body<'_>> {
         return None;
     }
     let written = written(&query);
-    Some(Body { query, operation, variables, written, sql: None })
+    Some(Body { query, operation, variables, written, sql: None, sparql: None })
 }
 
 /// The name a SQL request's value is read as: its placeholder's.
@@ -95,7 +97,7 @@ pub fn sql(text: &[u8]) -> Option<(Body<'_>, Option<Cow<'_, str>>)> {
     let named = params.unwrap_or_default().into_iter().enumerate();
     let mut variables: Vec<(Cow<'_, str>, &str)> = named.map(|(n, value)| (Cow::Owned(placeholder(n + 1)), value)).collect();
     variables.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    let body = Body { query, operation: None, variables, written: Vec::new(), sql: Some((paged, given)) };
+    let body = Body { query, operation: None, variables, written: Vec::new(), sql: Some((paged, given)), sparql: None };
     Some((body, role))
 }
 
@@ -119,7 +121,7 @@ pub fn cypher(text: &[u8]) -> Option<Body<'_>> {
         return None;
     }
     let query = query.filter(|q| !q.is_empty())?;
-    Some(Body { query, operation: None, variables, written: Vec::new(), sql: None })
+    Some(Body { query, operation: None, variables, written: Vec::new(), sql: None, sparql: None })
 }
 
 /// The value of a variable that may be bound, not compiled into the statement: a GraphQL Int, or

@@ -46,8 +46,8 @@ from provisa._encoders import bind, http_graphql
 from provisa.api import kept_reads
 from provisa.api.http_graphql import (
     LENGTH,
-    SQL_ANSWER_HEADERS,
     Begun,
+    answer_headers,
     begun,
     held_at,
     hit_headers,
@@ -79,9 +79,15 @@ class ObservedStatement(Begun):
 
     #: Each statement's plan and result, as they ran.
     ran: list[tuple[Any, Any]] = field(default_factory=list)
+    #: The media type of its answer, as its Content-Type names it.
+    media: bytes = b"application/json"
 
     def answered(self, plan: Any, result: Any) -> None:
         self.ran.append((plan, result))
+
+    def counted_as(self, plan: Any) -> str:
+        """The transport the metrics of a request of the read name (``request_facts``)."""
+        return self.transport
 
     def hit_keeper(self, org: http_graphql.Org) -> Callable[..., bool]:
         return org.keep_encoded
@@ -135,17 +141,20 @@ class ObservedStatement(Begun):
         length = str(len(response.body)).encode()
         given = [(k.lower(), v) for k, v in response.raw_headers]
         if self.hit is None:
-            headers = [(k, length if v == LENGTH else v) for k, v in SQL_ANSWER_HEADERS]
+            headers = [(k, length if v == LENGTH else v) for k, v in answer_headers(self.media)]
         else:
             # How old the answer is, it said as it was found.
-            headers = hit_headers(dict(given).get(b"x-provisa-cache-age", b""), length)
+            age = dict(given).get(b"x-provisa-cache-age", b"")
+            headers = hit_headers(age, length, self.media)
         if given != headers:
             raise kept_reads.Pythons(f"its answer's headers are {response.raw_headers}")
         principal = role_id if self.secured else None
         if serving.settled(org_id, self.asked, principal):
             return
         cached = self.hit is not None
-        more["trace"] = kept_reads.template(org_id, [plan], cached=cached, transport=self.transport)
+        more["trace"] = kept_reads.template(
+            org_id, [plan], cached=cached, transport=self.counted_as(plan)
+        )
         more["limit_s"] = _role_limit_s(role, f"{self.transport}_http")
         if cached:
             assert encoded_as is not None  # each front encodes the answer a hit gave
@@ -172,7 +181,7 @@ class ObservedStatement(Begun):
                 principal,
                 (kept.bound, [kept.field]),
                 record=None,  # the statement's is the request's
-                statement=(kept.tail, kept.constants, kept.says_warnings),
+                statement=(kept.tail, kept.constants, kept.says_warnings, kept.close),
                 source_id=plan.source_id,
                 pool=plan.handles(state).get(plan.source_id).pool_name,
                 valid_until=None,
@@ -213,6 +222,8 @@ class Read:
     #: The role's own value of each session variable it reads.
     constants: list[tuple[str, str]]
     says_warnings: bool
+    #: The document's end: its last brace, or nothing where the field's encoder writes it all.
+    close: bytes = b"}"
 
 
 @dataclass

@@ -87,7 +87,7 @@ impl Adapter {
         let (started, at) = (Instant::now(), SystemTime::now());
         let Some(front) = self.front() else { return self.pass(Why::Unpublished) };
         let Some(ask) = Ask::read(request) else { return self.pass(Why::Unread) };
-        let answers = front.answers(ask.surface);
+        let answers = front.answers(&ask);
         let stopping = pin!(self.stopping.notified());
         let mut limits = Limits { until: started + answers.timeout, client, stopping, over: false };
         let mut sending = Sending::new(Http::new(&front, answers, ask.headers.origin, close));
@@ -97,9 +97,13 @@ impl Adapter {
                 bytes: if whole { sending.rest() } else { Vec::new() },
                 whole,
                 org,
-                line: front.access_log.then_some(LogLine {
+                line: front.access_log.then(|| LogLine {
                     client: from,
-                    path: ask.surface.path(),
+                    method: if ask.body.sparql.is_some_and(|asked| asked.target.is_some()) { "GET" } else { "POST" },
+                    target: match ask.body.sparql.and_then(|asked| asked.target) {
+                        Some(query) => format!("{}?{query}", ask.surface.path()).into(),
+                        None => ask.surface.path().into(),
+                    },
                     status: 200,
                 }),
                 trace: tracer.map(|tracer| {

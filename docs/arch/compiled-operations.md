@@ -559,12 +559,12 @@ Checked on main at `7b6009921a` `[code]`:
 |---|---|---|---|
 | Its request | JSON: `sql`, `params`, `paged`, `role`, `results` (`endpoint_dev.SQLRequest`) | JSON: `query`, `params`, `results` (`cypher_router.CypherRequest`); the query string's `domains` | the query string's `query` on GET; on POST an `application/sparql-query` body or the `query` field of a form; the query string's `domains` |
 | How it names its kept read | `Stage::Sql` and the statement's text | `Stage::Cypher` and the statement's text, with `domains` | `Stage::Sparql` and the query's text, with `domains` |
-| Its values | `params`, by position, `$1` first (REQ-1937). The binder's `bind_values` takes them in that order | `params`, by name, as the binder's variables are | none in the protocol. A value is written in the text, so the front needs a reader of SPARQL's literals, as `written.rs` reads GraphQL's |
+| Its values | `params`, by position, `$1` first (REQ-1937). The binder's `bind_values` takes them in that order | `params`, by name, as the binder's variables are | none in the protocol. A value is written in the text and stays in the read's name: each text is its own read |
 | Its answer form | `{"data":{"sql":[{column: value}]},"columns":[...],"column_types":[...]}`, warnings in `extensions`. A registered integer column's type is `integer` (REQ-1961) | `{"columns":[...],"rows":[{column: value}],"type":"cypher","graph_columns":{column: kind}}`. A node, a relationship or a path is one column of JSON the statement builds, which Python reads and numbers (`gql.assembler.assemble_rows`) | SELECT as `application/sparql-results+json`: `head.vars` and `results.bindings`, each value an RDF term (IRI, literal with its datatype, blank node) minted by `sparql_query.results.rdf_term`. ASK is one boolean. rdflib writes both |
-| The JSON crate today | writes rows as objects (`surfaces::rest`). The envelope, `columns` and `column_types` are the front's | writes the rows and their nodes, relationships and paths (`json_encoder::graph`) | writes no SPARQL result: missing |
-| What stays Python's | an `Accept` other than JSON, `X-Provisa-Stats`, `results: "each"`, a redirect, a batch of several statements, a write | a write, a read that writes into the principal's graph session (REQ-2176), a session that holds anything, `results: "each"`, `query_id` | an update, an `Accept` other than SPARQL JSON, CONSTRUCT and DESCRIBE, a session that holds anything |
+| The JSON crate today | writes rows as objects (`surfaces::rest`). The envelope, `columns` and `column_types` are the front's | writes the rows and their nodes, relationships and paths (`json_encoder::graph`) | writes a SELECT's and an ASK's answer in JSON, XML, CSV and TSV (`json_encoder::sparql`) |
+| What stays Python's | an `Accept` other than JSON, `X-Provisa-Stats`, `results: "each"`, a redirect, a batch of several statements, a write | a write, a read that writes into the principal's graph session (REQ-2176), a session that holds anything, `results: "each"`, `query_id` | an update, export, CONSTRUCT and DESCRIBE, a session that holds anything (the SPARQL front, below) |
 
-SPARQL reads the principal's graph session as Cypher does (REQ-2176), and may use the same stamp of the sessions that hold nothing (`sessions.rs`, below). The JSON crate still needs a writer for its results, which is that front's job.
+SPARQL reads the principal's graph session as Cypher does (REQ-2176), and uses the same stamp of the sessions that hold nothing (`sessions.rs`, below).
 
 ### The SQL front
 
@@ -634,6 +634,27 @@ What a 1-row read with one parameter costs, server process only, on the Linux de
 | a node | off | 11.04 ms | 0.37 ms | 86 | 4015 |
 
 One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
+
+### The SPARQL front
+
+`GET` and `POST /data/sparql` are read by `rust/ops/http_graphql/src/sparql.rs` and served by the statement path SQL's and Cypher's use (`sql.rs`). `provisa/api/http_sparql.py` keeps a read, through the `ObservedStatement` SQL's and Cypher's share `[code]`. `tests/unit/test_http_sparql_adapter.py` sends each request to both paths and compares the answers and the audit records; `tests/unit/test_sparql_written.py` compares the writer with rdflib's, term by term and on random answers.
+
+**What is kept.** A SELECT or an ASK that is one read of the model on one PostgreSQL source by the DIRECT route, under the rules of the SQL front for its role, its session values and its row bound, and of the Cypher front for its caller's graph session.
+
+- **Its name** is the query's text, how it was sent (a `GET`'s query string as it was sent; a `POST`'s body, as a query or as a form) and the form of answer the `Accept` header asks for a SELECT and for an ASK, as `sparql_query.results.negotiate` ranks it.
+- **Its vocabulary.** The classes and predicates a query is planned over are built from the glossary (REQ-2403), whose version Python reads at each request. No write to the glossary moves the model's epoch, so the thread that tends the adapter reads the same version every half second while any read is kept, and a change ends them all.
+- **Its answer** is written whole, with its length, by `rust/encoders/json/src/sparql.rs`, as rdflib writes it: the JSON keys in orjson's order, the XML of `XMLGenerator` (no element closed on itself, a literal whose value Python holds false written empty), CSV with `\r\n`, TSV in N3. A subject's IRI and a glossary term's are built from the row as `gql.iri` builds them. A literal is written by the rules rdflib applies to its value and datatype; for a value it would rewrite (`"007"` as an `xsd:integer`) the writer hands the request back, and nothing has been sent by then.
+
+**What stays Python's**, beyond the lists of section 7 and of the SQL and Cypher fronts:
+
+| Request or read | Why |
+|---|---|
+| An update, export, CONSTRUCT and DESCRIBE | Not one read, or rdflib writes the graph, each triple once, in an order of its own |
+| A query string with anything but `query` (`domains`, `default-graph-uri`), a `POST` with a query string, `X-Provisa-Stats`, an `Accept` sent twice or one with parameters other than `q` | Another answer form, or a step Python owns |
+| An `Accept` that names a form the endpoint does not write, or an ASK whose form differs from a SELECT's under the same `Accept` | Python refuses it, or writes the other form |
+| A query whose answer is in part no statement's (`compiled.empty`, an aggregate over no row), a `SERVICE` call, a session term | Not one statement's rows |
+| A literal rdflib rewrites, a date or time it cannot read, a language tag past 8 letters, an IRI N3 cannot hold in TSV | The writer is not certain to write it as rdflib does |
+| A list of rows cut at the role's limit | Python warns of it |
 
 ## 9. What each job can rely on
 

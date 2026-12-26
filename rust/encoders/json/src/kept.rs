@@ -18,7 +18,7 @@ use crate::pgraw::PgRead;
 use crate::pyval::Error;
 pub use crate::pyval::P as Plain;
 pub use crate::rows::Kind;
-use crate::{spec_of, surfaces, ColumnTuple, Source};
+use crate::{sparql, spec_of, surfaces, ColumnTuple, Source};
 
 /// The rows taken from the source at a time. A row with a list PostgreSQL wrote as JSON has no
 /// bound of its own, so few of those are.
@@ -27,6 +27,8 @@ const ROWS_WITH_JSON: c_int = 32;
 /// Rows of more cells than this, or more bytes of JSON, are written off the event loop.
 const LONG_CELLS: usize = 20_000;
 const LONG_JSON: usize = 128 * 1024;
+/// The types the JSON of a SPARQL read's terms comes in: text, json, jsonb.
+const SPARQL_JSON: [i64; 3] = [25, 114, 3802];
 
 /// What the field answers.
 enum Shape {
@@ -38,6 +40,8 @@ enum Shape {
     Aggregate(String),
     /// A Cypher read's rows (graph.rs), with the numbers its nodes and relationships have.
     Graph(graph::Rows, Arc<graph::Numbers>),
+    /// A SPARQL SELECT's or ASK's answer, the whole document (sparql.rs).
+    Sparql(sparql::Results),
 }
 
 /// A root field as its plan was compiled.
@@ -108,6 +112,17 @@ impl KeptField {
         Some(Self { spec: Vec::new(), shape: Shape::Graph(rows, numbers), columns: read, json })
     }
 
+    /// A SPARQL SELECT's or ASK's answer; None when a column of a term is not of a type JSON comes
+    /// in, or the one that says a walk was cut is not a boolean.
+    pub fn of_sparql(results: sparql::Results, read: Vec<(u32, Kind)>) -> Option<Self> {
+        let json: Vec<c_int> = results.json_columns().map(|j| j as c_int).collect();
+        let of = |j: usize, oids: &[i64]| matches!(read.get(j), Some((_, Kind::Type(kind))) if oids.contains(&kind.abs()));
+        if !json.iter().all(|j| of(*j as usize, &SPARQL_JSON)) || results.cut_column().is_some_and(|j| !of(j, &[16])) {
+            return None;
+        }
+        Some(Self { spec: Vec::new(), shape: Shape::Sparql(results), columns: read, json })
+    }
+
     /// `columns` as `graphql.encode_field` takes them, `kind` `"rows"`, `"one"` or `"aggregate"`.
     pub fn new(
         columns: &Bound<'_, PyAny>,
@@ -134,7 +149,7 @@ impl KeptField {
 
     /// Whether the answer is a list of rows.
     pub fn is_list(&self) -> bool {
-        matches!(self.shape, Shape::Rows(_) | Shape::Graph(..))
+        matches!(self.shape, Shape::Rows(_) | Shape::Graph(..) | Shape::Sparql(_))
     }
 
     /// Its next answer, begun. A timestamptz is read in `zone` (`Facts::zone`).
@@ -144,6 +159,7 @@ impl KeptField {
             Shape::One => State::One(Box::new(FieldWriter::open(self.spec.clone(), None)), Vec::new()),
             Shape::Aggregate(_) => State::Aggregate(Vec::new()),
             Shape::Graph(..) => State::Graph(0),
+            Shape::Sparql(_) => State::Sparql(None),
         };
         KeptWriter { field: self, zone: zone.map(Into::into), state, values: Vec::new() }
     }
@@ -157,6 +173,8 @@ enum State {
     Aggregate(Vec<Arc<RawResult>>),
     /// How many rows are written.
     Graph(u64),
+    /// How many rows are written, once the document is begun.
+    Sparql(Option<u64>),
 }
 
 /// One answer being written.
@@ -216,6 +234,18 @@ impl KeptWriter {
                 }
                 *written += count as u64;
             }
+            State::Sparql(written) => {
+                let Shape::Sparql(results) = &self.field.shape else { unreachable!("a SPARQL answer's state") };
+                let done = written.get_or_insert_with(|| {
+                    results.open(out);
+                    0
+                });
+                let read = self.field.raw(std::slice::from_ref(rows), self.zone.as_deref())?;
+                for (cells, _borrowed) in &read.columns().map_err(|_| Unwritten::Python)? {
+                    results.rows(out, cells, count, *done)?;
+                }
+                *done += count as u64;
+            }
         }
         Ok(())
     }
@@ -228,7 +258,7 @@ impl KeptWriter {
             State::Rows(writer) => out.append(&mut writer.push(&batches(columns)?)?),
             State::One(writer, held) => held.append(&mut writer.push(&batches(columns)?)?),
             State::Aggregate(_) => self.values.push(columns),
-            State::Graph(..) => unreachable!("a graph is read from libpq alone"),
+            State::Graph(..) | State::Sparql(_) => unreachable!("a graph is read from libpq alone"),
         }
         Ok(())
     }
@@ -264,6 +294,15 @@ impl KeptWriter {
             State::Graph(written) => {
                 out.extend_from_slice(if *written == 0 { b"[]" } else { b"]" });
                 Ok(KeptRows { rows: Some(*written), ..KeptRows::default() })
+            }
+            State::Sparql(written) => {
+                let Shape::Sparql(results) = &self.field.shape else { unreachable!("a SPARQL answer's state") };
+                let written = *written.get_or_insert_with(|| {
+                    results.open(out);
+                    0
+                });
+                results.close(out, written);
+                Ok(KeptRows { rows: Some(written), ..KeptRows::default() })
             }
         }
     }

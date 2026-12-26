@@ -105,6 +105,25 @@ class Field:
         may have been cut (REQ-005)."""
 
     @staticmethod
+    def of_sparql(
+        template: Template,
+        lender: Lender[Any],
+        form: Literal["SELECT", "ASK"],
+        format: Literal["json", "xml", "csv", "tsv"],
+        base: str,
+        variables: list[str],
+        columns: list[str],
+        read: list[tuple[int, int]],
+        *,
+        cut_at: int | None,
+        replicas: list[_Replica],
+        record: object | None,
+    ) -> Field | None:
+        """The rows of a SPARQL SELECT or ASK, written in ``format`` as the endpoint writes them
+        with rdflib, the whole document; or None when a column is of a type only Python reads.
+        ``columns``: each one's name, a variable's or the column that says a row was cut."""
+
+    @staticmethod
     def by_python(
         open: bytes,
         template: Template,
@@ -264,7 +283,7 @@ class Org:
         bound: list[str],
         fields: list[Field],
         *,
-        statement: tuple[bytes, list[tuple[str, str]], bool] | None = None,
+        statement: tuple[bytes, list[tuple[str, str]], bool, bytes] | None = None,
         session: tuple[Sessions, str] | None = None,
         epochs: Epochs,
         source_id: str,
@@ -280,8 +299,9 @@ class Org:
         SQL request's: its placeholders', ``$1`` on). ``statement``: of a SQL or Cypher read, whose
         one field is its statement and whose ``open`` is all of the document before the rows: what
         follows them but its last brace; the role's own value of each session variable the
-        statement reads, for a caller whose session holds none; and whether the document says its
-        warnings. ``session``: of a Cypher read, served only to a caller whose graph session, kept
+        statement reads, for a caller whose session holds none; whether the document says its
+        warnings; and its end, written after the rows and the tail (a SPARQL answer's is its
+        field's own). ``path``: the request's target, a ``GET``'s query string with it. ``session``: of a Cypher read, served only to a caller whose graph session, kept
         in that org schema, is known to hold nothing.
         ``valid_until``: seconds since the epoch at which it is served no more (None: never).
         ``record``: the AuditRecord of the whole request; ``trace``: what its server span is
@@ -380,7 +400,8 @@ class Front:
     ``anonymous`` in ``home``. ``batch_rows``: the rows Python reads of a statement before it
     answers; nothing of an answer is sent before they are read. ``graphql``, ``sql`` and
     ``cypher``: how the requests to ``/data/graphql``, ``/data/sql`` and ``/data/cypher`` are
-    answered."""
+    answered; ``sparql``: those to ``/data/sparql``, in each form of answer (JSON, XML, CSV,
+    TSV)."""
 
     def __new__(
         cls,
@@ -392,6 +413,7 @@ class Front:
         graphql: Answers,
         sql: Answers,
         cypher: Answers,
+        sparql: list[Answers],
         batch_rows: int,
         dated: bool,
         access_log: bool,
@@ -456,9 +478,9 @@ class Adapter:
         """The connections to give back to psycopg's pool, waiting at most ``timeout_s`` for
         one."""
 
-    def take_log(self) -> list[tuple[str, int, str, int]]:
-        """Each request answered since the last call: the client's address and port, the path, the
-        status."""
+    def take_log(self) -> list[tuple[str, int, str, str, int]]:
+        """Each request answered since the last call: the client's address and port, the method,
+        the target, the status."""
 
     def take_traces(
         self,
