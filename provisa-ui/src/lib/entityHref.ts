@@ -14,6 +14,7 @@
 
 import { detailHref } from "../components/list/useDetailParam";
 import { NAV_BAR, NAV_GROUPS } from "../components/navGroups";
+import type { ErdPage, GraphDiagramId } from "../api/favorites";
 import { meetsRequirement, type CapabilityRequirement } from "./capabilities";
 
 /** Each thing a graph draws or joins, by the page it lives on. */
@@ -178,11 +179,21 @@ const ERD_PAGES = {
   entities: "/context/entities",
 } as const;
 
-/** REQ-2425: a link that opens a diagram favorite on the ERD of the page it was kept on. */
-export function diagramHref(page: keyof typeof ERD_PAGES | "views" | "schema", id: number) {
+/** A diagram that is one term's or product's graph: its node id's kind and the id in it. */
+const SUBJECT = /^(term|p):(.*)$/s;
+
+/** REQ-2425: a link that opens a diagram favorite: on the ERD of the page it was kept on, or on the
+ * page of its graph -- a term's and a product's with their panel open. */
+export function diagramHref(page: ErdPage | GraphDiagramId, id: number): string {
+  if (page === "ontology") return `/context/ontology?favorite=${id}`;
+  if (page === "product-map") return `/data-products?favorite=${id}`;
+  const subject = SUBJECT.exec(page);
+  if (subject !== null)
+    return `${entityHref(subject[1] === "term" ? "term" : "product", subject[2])}&favorite=${id}`;
   // Schema's ERD is its own tab, not the page's `view`.
   if (page === "schema") return `/schema?favorite=${id}`;
-  return `${page === "views" ? "/views" : ERD_PAGES[page]}?view=erd&favorite=${id}`;
+  const route = page === "views" ? "/views" : ERD_PAGES[page as keyof typeof ERD_PAGES];
+  return `${route}?view=erd&favorite=${id}`;
 }
 
 /** A link to the ERD view of a page (REQ-2187): the focus, and the panel to open. */

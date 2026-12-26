@@ -21,6 +21,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
 import { ArrowLeft, BadgeCheck, Sparkles } from "lucide-react";
 import { useScreenInputs } from "../../mcp/screenState";
+import { GraphFavorite } from "../graph3d/GraphFavorite";
 import { OntologyToggle, OntologyView } from "../graph3d/OntologyGraph";
 import { FilterInput } from "./FilterInput";
 import { TermEditForm } from "./TermEditForm";
@@ -773,6 +774,14 @@ export function GlossaryTab() {
         </PageActions>
       </div>
 
+      <GraphFavorite
+        page="ontology"
+        onOntology={(search) => {
+          setImports(false);
+          setOntology(true);
+          setQuery(search);
+        }}
+      />
       {/* REQ-2130: the Ontology View in place of the list, read and drawn once it is opened. */}
       {imports && canEdit ? (
         <OntologyImportsView

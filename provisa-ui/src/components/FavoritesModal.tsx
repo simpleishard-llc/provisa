@@ -20,7 +20,13 @@ import { useNavigate } from "react-router-dom";
 import { ActionIcon, Badge, Button, Group, Stack, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Pencil, Trash2 } from "lucide-react";
-import type { ErdPage, Favorite, FavoriteKind, FavoriteLanguage } from "../api/favorites";
+import type {
+  ErdPage,
+  Favorite,
+  FavoriteKind,
+  FavoriteLanguage,
+  GraphDiagramId,
+} from "../api/favorites";
 import { relabelFavorite, removeFavorite, useFavorites } from "../hooks/useFavorites";
 import { explorerHandoff } from "../lib/explorerHandoff";
 import { diagramHref } from "../lib/entityHref";
@@ -116,7 +122,9 @@ export function FavoritesModal({ onClose }: { onClose: () => void }) {
     } else if (favorite.kind === "view") {
       navigate(detailHref("views", favorite.objectId as string));
     } else if (favorite.kind === "diagram") {
-      navigate(diagramHref(favorite.objectId as ErdPage, favorite.id), { state: openedNow() });
+      navigate(diagramHref(favorite.objectId as ErdPage | GraphDiagramId, favorite.id), {
+        state: openedNow(),
+      });
     } else if (favorite.kind === "metric") {
       navigate(detailHref("metrics", favorite.objectId as string));
     } else {
