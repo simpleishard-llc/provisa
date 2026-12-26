@@ -42,7 +42,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlglot import exp
 
@@ -117,14 +117,24 @@ def _reshaped(select: exp.Select) -> bool:
     return any(e.find(exp.AggFunc, exp.Window) for e in select.expressions)
 
 
+class _Key(NamedTuple):
+    """One pushed ORDER BY term: its variable, whether it is ordered by its text, its direction,
+    and whether its nulls (unbound) come first."""
+
+    var: str
+    by_text: bool
+    desc: bool
+    nulls_first: bool
+
+
 def _key(
     ordered: exp.Ordered,
     select: exp.Select,
     names: set[str],
     columns: Mapping[str, tuple[str, ApiColumnType]],
-) -> str | None:
-    """The SPARQL keys of one ORDER BY term -- its nulls' place, then its value -- or None when
-    the endpoint would not order it as the engine does."""
+) -> _Key | None:
+    """One ORDER BY term as the endpoint orders it, or None when the endpoint would not order it
+    as the engine does."""
     term = ordered.this
     outputs = select.expressions
     if isinstance(term, exp.Literal) and not term.is_string and str(term.this).isdigit():
@@ -143,24 +153,19 @@ def _key(
     if found is None:
         return None
     var, kind = found
-    if kind in _NUMBERS or kind == ApiColumnType.boolean:
-        value = f"?{var}"
-    elif kind == ApiColumnType.date:
-        # A date lands only from its ISO 8601 text (api_source.flattener), whose order is its
-        # text's: unlike an xsd:dateTime, SPARQL 1.1 defines no order for an xsd:date.
-        value = f"STR(?{var})"
-    else:
+    if kind not in _NUMBERS and kind not in (ApiColumnType.boolean, ApiColumnType.date):
         return None
     desc = bool(ordered.args.get("desc"))
     nulls_first = ordered.args.get("nulls_first")
-    first = desc if nulls_first is None else bool(nulls_first)
-    direction = "DESC" if desc else "ASC"
-    return f"{'DESC' if first else 'ASC'}(!BOUND(?{var})) {direction}({value})"
+    # A date lands only from its ISO 8601 text (api_source.flattener), whose order is its text's:
+    # unlike an xsd:dateTime, SPARQL 1.1 defines no order for an xsd:date.
+    by_text = kind == ApiColumnType.date
+    return _Key(var, by_text, desc, desc if nulls_first is None else bool(nulls_first))
 
 
 def _order(
     select: exp.Select, names: set[str], columns: Mapping[str, tuple[str, ApiColumnType]]
-) -> list[str] | None:
+) -> list[_Key] | None:
     """The pushed keys of ``select``'s whole ORDER BY, or None when any one is not pushed."""
     order = select.args.get("order")
     if order is None or _reshaped(select):
@@ -236,7 +241,13 @@ def narrowed_query(
     narrowed += "".join(f"  FILTER({f})\n" for f in filters)
     narrowed += "}"
     if order is not None:
-        narrowed += f"\nORDER BY {' '.join(order)}"
+        # SPARQL puts an unbound value first ascending: each term's nulls take a key of their own.
+        keys = " ".join(
+            f"{'DESC' if k.nulls_first else 'ASC'}(!BOUND(?{k.var})) "
+            f"{'DESC' if k.desc else 'ASC'}({f'STR(?{k.var})' if k.by_text else f'?{k.var}'})"
+            for k in order
+        )
+        narrowed += f"\nORDER BY {keys}"
     if limit is not None:
         narrowed += f"\nLIMIT {limit}"
     return narrowed
