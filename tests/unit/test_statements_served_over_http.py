@@ -594,6 +594,22 @@ async def test_a_temporary_table_refuses_a_write_it_would_not_do_as_written(fron
         assert getattr(answer, "sqlstate", None) == "0A000", (sql, answer)
 
 
+async def test_a_temporary_table_takes_the_writes_it_does_as_written(fronts):
+    asked = [
+        "CREATE TEMP TABLE t AS SELECT id, region FROM public.people",
+        "INSERT INTO t AS x (id, region) VALUES (4, 'a')",
+        "INSERT OR IGNORE INTO t (id, region) VALUES (5, 'b')",
+        "INSERT INTO t (id, region) VALUES (6, 'c') ON CONFLICT DO NOTHING",
+        "UPDATE t AS x SET region = 'd' WHERE x.id IN (SELECT id FROM public.people WHERE id < 3)",
+        "DELETE t FROM t WHERE id = 3",
+        "SELECT id, region FROM t ORDER BY id",
+    ]
+    status, body = await fronts.http("whole", "; ".join(asked), results="each")
+    assert status == 200, body
+    assert [r.get("error") for r in body["results"]] == [None] * len(asked), body
+    assert body["results"][-1]["data"] == [[1, "d"], [2, "d"], [4, "a"], [5, "b"], [6, "c"]]
+
+
 async def test_a_temporary_table_refusal_answers_400_in_its_own_words(fronts):
     sql, words = "CREATE TEMP TABLE t (a)", "give each column a name and a type"
     status, body = await fronts.http("hidden", sql)

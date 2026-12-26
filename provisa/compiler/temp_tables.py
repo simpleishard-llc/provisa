@@ -242,8 +242,10 @@ def _refuse_unread(tree: exp.Insert | exp.Update | exp.Delete, target: exp.Table
             )
         # The other words (ABORT, FAIL, ROLLBACK) say what a conflict undoes, and there is none.
         read = read and str(tree.args.get("alternative") or "").upper() != "REPLACE"
-        served = "INSERT INTO ... VALUES or INSERT INTO ... SELECT"
-        instead = f"it takes {served}, which adds rows; to replace rows, DELETE them first"
+        instead = (
+            "it takes INSERT INTO ... VALUES or INSERT INTO ... SELECT, which adds rows; to "
+            "replace rows, DELETE them first"
+        )
     elif isinstance(tree, exp.Update):
         instead = "it takes UPDATE ... SET ... WHERE; a subquery in the WHERE reads other tables"
     else:
