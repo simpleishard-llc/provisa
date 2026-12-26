@@ -396,38 +396,38 @@ async def _execute_action_field(  # REQ-205, REQ-208, REQ-209, REQ-360, REQ-869
     args = raw_args
     # REQ-005: the role's row cap bounds the field's answer, after its where, order_by and limit
     # choose from the command's rows, as it bounds a table read. A field that skips rows
-    # (offset) is answered from the command's capped rows, as before.
+    # (offset) is answered from the command's capped rows, as before. A command that declares no
+    # column contract is not governed, so no cap applies to its rows (action_governance).
     capped = bool(filter_args.get("offset"))
 
-    def answered(rows: list[dict]) -> list[dict]:
-        rows = _apply_action_filters(rows, filter_args, field_name)
-        if capped:
-            return rows
-        from provisa.api.data.action_governance import answer_cap
+    def answered(rows: list[dict], command: dict) -> list[dict]:
+        from provisa.api.data.action_governance import answer_cap, contract_columns
 
+        rows = _apply_action_filters(rows, filter_args, field_name)
+        if capped or contract_columns(command) is None:
+            return rows
         assert role_id is not None  # the command admitted it (action_exec.admit_command)
         cap = answer_cap(state, role_id)
         return rows if cap is None else rows[:cap]
 
+    # The related rows are read for the rows the field answers, once they are chosen and capped.
     fn = state.tracked_functions.get(field_name)
     if fn:
         bound = bind_named_args(field_name, args, state, role_id)
         with _qs_mod.phase("query"):  # REQ-2441
             rows = await invoke_tracked_function(field_name, bound, state, role_id, capped=capped)
-        rows = await _maybe_resolve_relationships(
-            rows, field_node, fn.get("returns", ""), ctx, state, role_id, variables
+        return await _maybe_resolve_relationships(
+            answered(rows, fn), field_node, fn.get("returns", ""), ctx, state, role_id, variables
         )
-        return answered(rows)
 
     wh = state.tracked_webhooks.get(field_name)
     if wh:
         bound = bind_named_args(field_name, args, state, role_id)
         with _qs_mod.phase("query"):  # REQ-2441
             rows = await invoke_tracked_webhook(field_name, bound, state, role_id, capped=capped)
-        rows = await _maybe_resolve_relationships(
-            rows, field_node, wh.get("returns", ""), ctx, state, role_id, variables
+        return await _maybe_resolve_relationships(
+            answered(rows, wh), field_node, wh.get("returns", ""), ctx, state, role_id, variables
         )
-        return answered(rows)
 
     raise ApiError(
         400,

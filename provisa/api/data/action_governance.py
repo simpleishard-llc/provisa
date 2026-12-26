@@ -55,6 +55,13 @@ _JSON_TO_IR = {
 }
 
 
+#: The functions Provisa puts in a Cypher statement for a node a command's row names, by their
+#: lower-cased names (gql/translator_types); each is replaced by the node before the statement runs.
+_MARKERS = frozenset(
+    n.lower() for n in ("gds.util.asNode", "gds.util.asNodes", "provisa.asNodeItems")
+)
+
+
 @dataclass
 class ActionEnforcement:
     """What governance did to the response — surfaced by the admin test-invoke and the audit."""
@@ -232,8 +239,10 @@ def capped_by_its_statement(tree: Any) -> bool:
     that filters, projects, orders or limits the rows, and nothing else. Its rows are then read
     whole by the command (:func:`govern_action_rows` ``capped=False``) and the statement's own
     governance caps its answer. A statement that writes, aggregates (a count, a collected list),
-    groups, deduplicates, numbers rows in a window or skips rows is answered over the command's
-    capped rows, as before: none learns of the rows past the cap through such a form."""
+    groups, deduplicates, numbers rows in a window, skips rows, or computes a value over a
+    subquery is answered over the command's capped rows, as before: none learns of the rows past
+    the cap through such a form. A function the statement calls that is not known to compute one
+    value of one row counts as aggregating: the cap is lifted only where it is known to hold."""
     import sqlglot.expressions as exp
 
     if not isinstance(tree, (exp.Select, exp.SetOperation)):
@@ -250,13 +259,35 @@ def capped_by_its_statement(tree: Any) -> bool:
         exp.Merge,
     ):
         return False
-    for node in tree.find_all(exp.SetOperation, exp.Anonymous):
+    for node in tree.find_all(exp.SetOperation, exp.Func):
         if isinstance(node, exp.SetOperation):
             if node.args.get("distinct"):
                 return False
-        elif _aggregate_named(node.name):
-            return False  # an aggregate a translator wrote by its name (Cypher's count, collect)
+            continue
+        if isinstance(node.parent, exp.Table) and node.parent.this is node:
+            continue  # a relation: a command's call, whose rows the statement reads
+        if node.find(exp.Select) is not None:
+            return False  # a value computed over a subquery's rows: ARRAY(SELECT …), EXISTS
+        if isinstance(node, exp.List):
+            return False  # DuckDB's list(): an aggregate sqlglot does not class as one
+        if isinstance(node, exp.Anonymous) and not _one_rows_value(node.name):
+            return False
     return True
+
+
+def _one_rows_value(name: str) -> bool:
+    """Whether a function a statement calls by ``name`` computes one value of one row: one SQL
+    knows that is no aggregate, a marker Provisa puts in a statement for a command's call or a
+    node, or a per-row function the Cypher translator writes."""
+    import sqlglot.expressions as exp
+
+    from provisa.transpiler.engine_functions import _NAMED  # pyright: ignore[reportPrivateUsage]
+
+    low = name.lower()
+    if low.startswith("__provisa") or low in _MARKERS or low in _NAMED:
+        return True
+    known = exp.FUNCTION_BY_NAME.get(name.upper())
+    return known is not None and not issubclass(known, exp.AggFunc)
 
 
 def answer_cap(state: Any, role_id: str) -> int | None:
@@ -265,17 +296,6 @@ def answer_cap(state: Any, role_id: str) -> int | None:
 
     role = model_in_force(state).roles.get(role_id) or {}
     return resolve_row_cap(role, role.get("max_rows"))
-
-
-def _aggregate_named(name: str) -> bool:
-    """Whether a function called by ``name`` aggregates rows: one SQL knows as an aggregate,
-    an ``…_agg`` one, or Cypher's ``collect``."""
-    import sqlglot.expressions as exp
-
-    known = exp.FUNCTION_BY_NAME.get(name.upper())
-    if known is not None and issubclass(known, exp.AggFunc):
-        return True
-    return name.lower().endswith("_agg") or name.lower() == "collect"
 
 
 async def govern_action_rows(

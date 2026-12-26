@@ -100,17 +100,17 @@ async def read(state: Any, role: str, cypher: str, params: dict) -> list[dict[st
     one that fills it where whether it was cut could not be checked (REQ-1949), is refused by
     name, as a command's relation argument is (REQ-1159), never projected from its first rows."""
     from provisa.bolt import session
-    from provisa.core.statement_warnings import collecting
+    from provisa.core.statement_warnings import collecting_apart, tell
 
-    with collecting() as found:
-        before = len(found)
+    # The read's own warnings, apart from the request's, so a cut is seen even where the request
+    # already holds the same warning; each is then the request's too.
+    with collecting_apart() as found:
         columns, rows, _redirect = await session._execute_cypher(  # pyright: ignore[reportPrivateUsage]
             cypher, params, role, roles=[role]
         )
-        cut = next(
-            (w for w in found[before:] if w.code in _CUT),
-            None,
-        )
+    for warning in found:
+        tell(warning, [])
+    cut = next((w for w in found if w.code in _CUT), None)
     if cut is not None:
         raise ApiError(
             400,

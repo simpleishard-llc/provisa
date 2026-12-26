@@ -76,6 +76,8 @@ class TestWhichStatementCapsItsAnswer:
             "SELECT id FROM r ORDER BY id DESC LIMIT 3",
             "SELECT id FROM r WHERE id > 2",
             "SELECT * FROM (SELECT id FROM r ORDER BY id DESC) AS t LIMIT 2",
+            "SELECT id FROM ranked() AS r ORDER BY id DESC LIMIT 2",
+            "SELECT round(score, 2) AS s FROM r ORDER BY s DESC LIMIT 2",
             "WITH t AS (SELECT id FROM r) SELECT id FROM t ORDER BY id DESC",
             "SELECT id FROM r UNION ALL SELECT id FROM s",
         ],
@@ -99,6 +101,13 @@ class TestWhichStatementCapsItsAnswer:
             "SELECT id FROM r WHERE id IN (SELECT max(id) FROM r)",
             "INSERT INTO t SELECT id FROM r",
             "UPDATE t SET x = 1",
+            "SELECT list(id) FROM r",
+            "SELECT every(id > 1) FROM r",
+            "SELECT xmlagg(id) FROM r",
+            "SELECT json_arrayagg(id) FROM r",
+            "SELECT cardinality(ARRAY(SELECT id FROM r))",
+            "SELECT id FROM r WHERE EXISTS (SELECT 1 FROM s)",
+            "SELECT some_function_of_no_known_kind(id) FROM r",
         ],
     )
     def test_a_form_that_counts_skips_or_writes(self, text):
@@ -158,6 +167,34 @@ class TestSqlStandaloneCall:
     def test_ordered_or_cut_is_composed(self, text, monkeypatch):
         assert self._detect(text, monkeypatch) is None
 
+    def test_a_scalar_call_a_webhook_and_a_write_stay_standalone(self, monkeypatch):
+        """Localization composes none of them: each is answered as the call's own rows."""
+        from provisa.api.data import action_exec
+        from provisa.pgwire.client_statement import ClientStatement
+        from provisa.pgwire.function_call import detect_sql_function_call
+
+        hook = {**_FN, "name": "hook"}
+        write = {
+            **_FN,
+            "name": "write",
+            "impl_kind": "source_operation",
+            "kind": "mutation",
+        }
+        monkeypatch.setattr(
+            action_exec,
+            "usable_commands",
+            lambda state, role_id, **_: {"ranked": _FN, "hook": hook, "write": write},
+        )
+        state = SimpleNamespace(tracked_webhooks={"hook": hook})
+        for text, name in (
+            ("SELECT ranked() LIMIT 1", "ranked"),
+            ("SELECT * FROM hook() ORDER BY id DESC LIMIT 10", "hook"),
+            ("SELECT * FROM write() LIMIT 100", "write"),
+            ("SELECT * FROM (SELECT * FROM ranked()) AS _sample LIMIT 100", "ranked"),
+        ):
+            hit = detect_sql_function_call(ClientStatement(text), state, "capped")
+            assert hit is not None and hit[0] == name, text
+
     def test_the_bare_call_is_standalone(self, monkeypatch):
         hit = self._detect("SELECT * FROM ranked()", monkeypatch)
         assert hit is not None and hit[0] == "ranked"
@@ -167,7 +204,7 @@ class TestGraphqlField:
     """A command field's where, order_by and limit choose from every row the role may read; the
     role's cap bounds what the field answers."""
 
-    async def _field(self, monkeypatch, args: str) -> tuple[list[dict], list[bool]]:
+    async def _field(self, monkeypatch, args: str, related=None) -> tuple[list[dict], list[bool]]:
         from graphql import parse
 
         from provisa.api.data import mutations
@@ -179,11 +216,11 @@ class TestGraphqlField:
             rows, _ = await govern_action_rows(_ROWS, _FN, role_id, state, capped=capped)
             return rows
 
-        async def related(rows, *_a, **_k):
+        async def as_they_are(rows, *_a, **_k):
             return rows
 
         monkeypatch.setattr(mutations, "invoke_tracked_function", invoke)
-        monkeypatch.setattr(mutations, "_maybe_resolve_relationships", related)
+        monkeypatch.setattr(mutations, "_maybe_resolve_relationships", related or as_they_are)
         monkeypatch.setattr(mutations, "bind_named_args", lambda name, args, s, r: args)
         state = _state()
         state.tracked_functions = {"ranked": _FN}
@@ -204,6 +241,41 @@ class TestGraphqlField:
         assert [r["id"] for r in rows] == [10, 9, 8]
         rows, _ = await self._field(monkeypatch, "")
         assert len(rows) == 3
+
+    async def test_a_command_of_no_contract_is_not_cut(self, monkeypatch):
+        from provisa.api.data import mutations
+
+        bare = {"name": "ranked", "returns": "Int"}
+
+        async def invoke(name, bound, state, role_id, *, capped=True):
+            return [dict(r) for r in _ROWS]
+
+        async def related(rows, *_a, **_k):
+            return rows
+
+        monkeypatch.setattr(mutations, "invoke_tracked_function", invoke)
+        monkeypatch.setattr(mutations, "_maybe_resolve_relationships", related)
+        monkeypatch.setattr(mutations, "bind_named_args", lambda name, args, s, r: args)
+        state = _state()
+        state.tracked_functions = {"ranked": bare}
+        state.tracked_webhooks = {}
+        from graphql import parse
+
+        field = parse("{ ranked { id } }").definitions[0].selection_set.selections[0]
+        rows = await mutations._execute_action_field(  # pyright: ignore[reportPrivateUsage]
+            "ranked", field, state, None, role_id="capped"
+        )
+        assert len(rows) == 10
+
+    async def test_related_rows_are_read_for_the_rows_answered(self, monkeypatch):
+        seen: list[list[int]] = []
+
+        async def related(rows, *_a, **_k):
+            seen.append([r["id"] for r in rows])
+            return rows
+
+        rows, _ = await self._field(monkeypatch, '(order_by: "id desc", limit: 2)', related)
+        assert seen == [[10, 9]] and [r["id"] for r in rows] == [10, 9]
 
     async def test_offset_reads_the_capped_rows(self, monkeypatch):
         rows, asked = await self._field(monkeypatch, "(offset: 3)")
@@ -226,6 +298,23 @@ class TestProjectionRead:
             await projection.read(SimpleNamespace(), "capped", "MATCH (n:Pet) RETURN id(n)", {})
         assert caught.value.code == "gds.projection_over_row_cap"
         assert caught.value.status_code == 400
+
+    async def test_a_cut_is_seen_where_the_request_already_holds_its_warning(self, monkeypatch):
+        from provisa.bolt import session
+        from provisa.compiler.row_limit import ROLE, RowLimit, cut_warning
+        from provisa.core.statement_warnings import collecting, warn
+        from provisa.graph_analytics import projection
+
+        async def execute(cypher, params, role, roles=None):
+            warn(cut_warning(RowLimit(2, ROLE)))
+            return ["id"], [[1], [2]], None
+
+        monkeypatch.setattr(session, "_execute_cypher", execute)
+        with collecting():
+            warn(cut_warning(RowLimit(2, ROLE)))
+            with pytest.raises(ApiError) as caught:
+                await projection.read(SimpleNamespace(), "capped", "MATCH (n) RETURN id(n)", {})
+        assert caught.value.code == "gds.projection_over_row_cap"
 
     async def test_a_read_within_the_cap_is_whole(self, monkeypatch):
         from provisa.bolt import session

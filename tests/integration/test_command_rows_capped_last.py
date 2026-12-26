@@ -31,6 +31,7 @@ import urllib.request
 import pytest
 import sqlalchemy as sa
 
+from tests.helpers import config_write_grants
 from tests.integration.worker_boot_harness import WorkerBoot
 
 pytestmark = [pytest.mark.integration]
@@ -65,6 +66,10 @@ def server():
                 _table("people", ("id", "integer"), ("name", "varchar"), ("team_id", "integer")),
                 _table("teams", ("id", "integer"), ("name", "varchar")),
                 _table("events", ("id", "integer"), ("name", "varchar")),
+                {
+                    **_table("copies", ("id", "integer"), ("name", "varchar")),
+                    "write_grants": config_write_grants([_ROLE], ["id", "name"]),
+                },
             ],
             "relationships": [
                 {
@@ -102,7 +107,12 @@ def server():
                 {
                     "description": "Reads under a row cap of its own.",
                     "id": _ROLE,
-                    "capabilities": ["query_development", "catalog_read", "command_execution"],
+                    "capabilities": [
+                        "query_development",
+                        "catalog_read",
+                        "command_execution",
+                        "write",
+                    ],
                     # The gds procedures are meta commands granted to viewer, developer's parent.
                     "parents": ["developer"],
                     "domain_access": ["*"],
@@ -124,6 +134,7 @@ def server():
                 "(4, 'p4', 4)",
                 "CREATE TABLE public.events (id integer PRIMARY KEY, name text)",
                 "INSERT INTO public.events SELECT i, 'e' || i FROM generate_series(1, 8) i",
+                "CREATE TABLE public.copies (id integer PRIMARY KEY, name text)",
             ):
                 conn.execute(sa.text(statement))
         engine.dispose()
@@ -309,3 +320,13 @@ def test_a_projection_past_the_cap_is_refused_by_name(server):
     )
     assert status == 400, answer
     assert "gds.projection_over_row_cap" in json.dumps(answer), answer
+
+
+def test_a_write_of_a_commands_rows_writes_no_more_than_the_cap(server):
+    """A write that wraps the command reads its rows capped, as before: the table it writes
+    holds no row past the cap, however the role counts them after."""
+    status, answer = _call(
+        server, "/data/sql", {"sql": "INSERT INTO copies (id, name) SELECT id, name FROM ranked()"}
+    )
+    assert status == 200, answer
+    assert _sql(server, "SELECT count(*) AS n FROM copies") == [{"n": _CAP}]
