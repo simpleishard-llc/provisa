@@ -217,13 +217,14 @@ def service_of(source_type: str, hints: Any) -> str:
 
 class CodeOf(str):
     """Where a code source's secrets go: to its code itself, named by the source and a digest of
-    what defines the code (REQ-2457). No setting says where code sends a value, so its addresses are
-    not read; a yes is for this source with this code, and other code or another source asks again.
-    Only :func:`code_of` makes one, so no brand or hint can spell it."""
+    what defines the code, its content hash included (REQ-2457). No setting says where code sends a
+    value, so its addresses are not read; a yes is for this source with this code, and other code,
+    a changed code directory, a moved Git ref or another source asks again. Only :func:`code_of`
+    makes one, so no brand or hint can spell it."""
 
 
 #: What a code source's mapping holds besides its code: what it is given, not what runs.
-_NOT_THE_CODE = frozenset({"secrets", "settings", "content_hash", "llm", "workers"})
+_NOT_THE_CODE = frozenset({"secrets", "settings", "llm", "workers"})
 _CODE_TEXT = re.compile(r"code:(.+)@[0-9a-f]{16}")
 
 
@@ -242,6 +243,24 @@ def code_of(source_type: str, source_id: str, mapping: Any) -> CodeOf | None:
     defining = {str(k): v for k, v in held.items() if k not in _NOT_THE_CODE}
     written = json.dumps([source_type, defining], sort_keys=True, default=str)
     return CodeOf(f"code:{source_id}@{hashlib.sha256(written.encode()).hexdigest()[:16]}")
+
+
+def with_code_hash(source_type: str, mapping: Any) -> Any:
+    """``mapping`` as :func:`code_of` reads it: a code directory's code is never pinned
+    (REQ-2121), so its content hash is the directory's as it is now, whatever the mapping says.
+    Every other mapping as given: its content hash is the one its save pinned. Reads the directory."""
+    from pathlib import Path
+
+    from provisa.codesource.bundle import content_hash
+    from provisa.codesource.install import DIRECTORY_SKIPPED
+    from provisa.codesource.languages import LANGUAGES
+
+    if source_type not in LANGUAGES or not isinstance(mapping, Mapping):
+        return mapping
+    code = mapping.get("code")
+    if not isinstance(code, Mapping) or code.get("kind") != "directory":
+        return mapping
+    return {**mapping, "content_hash": content_hash(Path(str(code["path"])), DIRECTORY_SKIPPED)}
 
 
 def code_source_of(destination: str) -> str | None:
@@ -431,11 +450,12 @@ def of_row(row: Mapping[str, Any]) -> dict[str, Any]:
 def _item_service(section: str, item: Mapping[str, Any]) -> str:
     """What an item of a configuration's section is one of, as the call it is used in says it."""
     if section == "sources":
+        kind = str(item.get("type"))
         return source_service(
-            str(item.get("type")),
+            kind,
             item.get("federation_hints"),
             str(item.get("id")),
-            item.get("mapping"),
+            with_code_hash(kind, item.get("mapping")),
         )
     if section == "vector_models":
         return str(item.get("provider"))
@@ -544,8 +564,12 @@ def placed_uses(stored: Iterable[Any], extra: Iterable[Placed] = ()) -> list[Pla
         row = use.row
         if use.table == "sources":
             # As a reader of the row marks it (of_row): every address of the row counts.
+            kind = str(row.get("type"))
             service = source_service(
-                str(row.get("type")), row.get("federation_hints"), str(use.id), row.get("mapping")
+                kind,
+                row.get("federation_hints"),
+                str(use.id),
+                with_code_hash(kind, row.get("mapping")),
             )
             found.append((use.place, service, row))
         else:

@@ -382,6 +382,7 @@ async def prepare(source_id: str, source_type: str, mapping: dict, ctx: Context)
 async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context) -> Prepared:
     config = config_of(source_type, mapping)
     reads_with = services.reads_with(config.secrets, config.settings)
+    found: str | None = None  # a code directory's content hash as it is now
     if config.code["kind"] == DIRECTORY:
         # REQ-2121: what is in the directory now; prepared afresh once it has changed.
         found = await asyncio.to_thread(hash_of, Path(config.code["path"]), DIRECTORY_SKIPPED)
@@ -433,9 +434,29 @@ async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context
     from provisa.codesource.lifecycle import refuse_in_dev
 
     refuse_in_dev(source_id, ready.manifest)  # REQ-2221: only a connector's host runs them
+    # REQ-2457: its secrets go to this code, its content hash included -- the directory's as it is
+    # now, else the hash this prepare reports, which a save pins.
+    held_to = ready.content_hash if found is None else found
+    ready = _sent_to_its_code(ready, source_id, source_type, mapping, held_to)
     with _lock:
         _prepared[(ctx.org_id, source_id, ready.content_hash, reads_with)] = ready
     return ready
+
+
+def _sent_to_its_code(
+    ready: Prepared, source_id: str, source_type: str, mapping: dict, content_hash: str
+) -> Prepared:
+    """``ready`` with its worker's declared secrets sent to the code it runs: the source with
+    ``content_hash`` (REQ-2457, ``secret_hosts.code_of``). What marked them before (the source as
+    saved) may not know that hash yet."""
+    from provisa.core.secret_hosts import code_of, sent_with
+
+    grant = ready.command.services
+    destination = code_of(source_type, source_id, {**mapping, "content_hash": content_hash})
+    if grant is None or destination is None:
+        return ready
+    secrets = sent_with(destination, {"secrets": dict(grant.secrets)})["secrets"]
+    return replace(ready, command=replace(ready.command, services=replace(grant, secrets=secrets)))
 
 
 def forget(source_id: str) -> None:

@@ -3886,10 +3886,15 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     params={"source": input.id},
                 )
 
-        from provisa.api.admin._secret_hosts import input_carries_credential, source_refusal
+        from provisa.api.admin._secret_hosts import (
+            asks_once_pinned,
+            input_carries_credential,
+            source_refusal,
+        )
 
-        # REQ-2457: before anything is connected to with a secret saved for another host.
-        _host_refusal = await source_refusal(info, input)
+        # REQ-2457: before anything is connected to with a secret saved for another host. A code
+        # source is asked once its code is pinned (below).
+        _host_refusal = None if asks_once_pinned(input.type) else await source_refusal(info, input)
         if _host_refusal is not None:
             return _host_refusal
 
@@ -4008,6 +4013,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         )
         if _code_refusal is not None:
             return _code_refusal
+        if asks_once_pinned(input.type):
+            # REQ-2457: its secrets go to its code as just pinned; nothing has been given them.
+            _host_refusal = await source_refusal(info, input, pinned=_mapping)
+            if _host_refusal is not None:
+                return _host_refusal
         if not _mapping:
             from provisa.dq.registration import is_checker_source_type
 
@@ -4351,10 +4361,15 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     code="schema.source_not_found",
                     params={"source": input.id},
                 )
-            from provisa.api.admin._secret_hosts import source_refusal
+            from provisa.api.admin._secret_hosts import asks_once_pinned, source_refusal
 
-            # REQ-2457: before anything is connected to with a secret saved for another host.
-            _host_refusal = await source_refusal(info, input, stored=existing, conn=_conn)
+            # REQ-2457: before anything is connected to with a secret saved for another host. A
+            # code source is asked once its code is pinned (below).
+            _host_refusal = (
+                None
+                if asks_once_pinned(input.type)
+                else await source_refusal(info, input, stored=existing, conn=_conn)
+            )
             if _host_refusal is not None:
                 return _host_refusal
             _ttl_refusal = await landing_ttl_refusal(  # REQ-1907
@@ -4446,6 +4461,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
             if _code_refusal is not None:
                 return _code_refusal
+            if asks_once_pinned(input.type):
+                # REQ-2457: its secrets go to its code as just pinned; nothing has been given them.
+                _host_refusal = await source_refusal(
+                    info, input, stored=existing, conn=_conn, pinned=_stored_mapping
+                )
+                if _host_refusal is not None:
+                    return _host_refusal
             model = SourceModel(
                 id=input.id,
                 type=SourceTypeEnum(input.type),

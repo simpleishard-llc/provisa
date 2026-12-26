@@ -40,6 +40,7 @@ from provisa.core.secret_hosts import (
     names_in,
     source_service,
     used_elsewhere,
+    with_code_hash,
 )
 
 if TYPE_CHECKING:
@@ -143,25 +144,27 @@ async def source_refusal(
     *,
     stored: Mapping[str, Any] | None = None,
     conn: "Connection | None" = None,
+    pinned: Mapping[str, Any] | None = None,
 ) -> MutationResult | None:
     """The refusal of a createSource or updateSource whose secrets were saved for other hosts, or
     None. Asked before anything connects with them. ``stored``: the row an update replaces, read
-    on ``conn``."""
+    on ``conn``. ``pinned``: a code source's mapping as its save pinned it (``record_code``): its
+    code's content hash is part of where its secrets go (``secret_hosts.code_of``), so a code
+    source is asked with it (:func:`asks_once_pinned`)."""
+    import asyncio
+
     settings = _input_settings(input)
+    if pinned is not None:
+        settings["mapping"] = dict(pinned)
     if stored is not None and conn is not None:
         # REQ-1919: the save keeps the row's base URL, which the form does not send.
         settings |= {"base_url": stored["base_url"], **await api_settings(conn, input.id)}
+    # A code directory is hashed as it is now: reading it blocks, off the event loop.
+    held = await asyncio.to_thread(with_code_hash, input.type, settings["mapping"])
     try:
         uses = await _unconfirmed(
             info.context["request"],
-            [
-                (
-                    source_service(
-                        input.type, settings["federation_hints"], input.id, settings["mapping"]
-                    ),
-                    settings,
-                )
-            ],
+            [(source_service(input.type, settings["federation_hints"], input.id, held), settings)],
         )
     except UnreadableAddress as unread:
         return MutationResult(
@@ -178,6 +181,14 @@ async def source_refusal(
         code=CODE,
         params={"source": input.id, "uses": [u.as_dict() for u in uses]},
     )
+
+
+def asks_once_pinned(source_type: str) -> bool:
+    """Whether a save of a source of ``source_type`` asks about its secrets only once its code is
+    pinned (:func:`source_refusal`'s ``pinned``): a source whose code a user wrote."""
+    from provisa.codesource.languages import LANGUAGES
+
+    return source_type in LANGUAGES
 
 
 def brand_addresses(brand_id: str | None, setup: Mapping[str, str]) -> dict[str, str]:
