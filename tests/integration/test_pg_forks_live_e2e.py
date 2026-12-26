@@ -244,6 +244,14 @@ async def _write_through_native_driver(stype: str, sql: str) -> None:
         await pool.close_all()
 
 
+async def _engine_plan(server: LocalPostgres, sql: str) -> str:
+    conn = await asyncpg.connect(dsn=server.dsn())
+    try:
+        return "\n".join(r[0] for r in await conn.fetch(sql))
+    finally:
+        await conn.close()
+
+
 def _plan(rows: list) -> str:
     return "\n".join(str(r[-1]) for r in rows)
 
@@ -317,9 +325,10 @@ async def _on_postgres(stype: str, server: LocalPostgres) -> None:
         read = rt.run_sync(pg(f"SELECT id, customer_id, name FROM {fork_rel} ORDER BY id"))
         assert [tuple(r) for r in read.rows] == _WIDGETS
 
-        # A filter reaches the fork: postgres_fdw sends it in the remote statement.
-        explained = _plan(
-            rt.run_sync(pg(f"EXPLAIN VERBOSE SELECT id, name FROM {fork_rel} WHERE id = 2")).rows
+        # A filter reaches the fork: postgres_fdw sends it in the remote statement. Asked of the
+        # engine database itself: the runtime reads a statement through a cursor of its own.
+        explained = await _engine_plan(
+            server, f"EXPLAIN VERBOSE SELECT id, name FROM {fork_rel} WHERE id = 2"
         )
         assert "Remote SQL:" in explained, explained
         assert "WHERE ((id = 2))" in explained, explained
@@ -364,7 +373,7 @@ def _registered(stype: str) -> Source:
         port=f["port"],
         database=f["database"],
         username=f["username"],
-        password=f["password"] or None,
+        password=f["password"],
     )
 
 
