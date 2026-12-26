@@ -616,7 +616,9 @@ async def test_sql_reads_the_hints_and_what_its_calls_took(desk, model, data, mo
     from provisa.api.mcp import polly_usage
 
     price = polly_usage.Price(input=3.0, output=15.0, cache_read=0.3, cache_write=3.75)
-    monkeypatch.setattr(polly_usage, "prices", lambda: SimpleNamespace(get=lambda _model: price))
+    # The models the two vendors' fakes answer as (chat._resolve_model, the model fixture).
+    priced = {"claude-opus-4-8": price, "gpt-x": price}
+    monkeypatch.setattr(polly_usage, "prices", lambda: priced)
     desk.state.tracked_functions["reprice"] = _function(hints={"idempotent": True})
     with _As():
         before = await _listed()
