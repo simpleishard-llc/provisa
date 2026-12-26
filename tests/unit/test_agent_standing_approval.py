@@ -123,7 +123,9 @@ async def desk(org, monkeypatch):  # noqa: F811
 
     async def run_sql(_state, role, sql, **_):
         _note(role, sql=sql)
-        return {"columns": ["id", "status"], "rows": ROWS, "total_rows": 1, "truncated": False}
+        # The read of a write's rows also counts what it matched (standing_approval.MATCHED).
+        rows = [{**r, "provisa_rows_matched": len(ROWS)} for r in ROWS] if "OVER" in sql else ROWS
+        return {"columns": ["id", "status"], "rows": rows, "total_rows": 1, "truncated": False}
 
     monkeypatch.setattr(action_exec, "invoke_tracked_function", invoked)
     monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
@@ -453,7 +455,9 @@ async def test_the_rows_an_update_touches_are_read_first_and_kept(desk, model): 
     model.script([_close()], "Closed 1.")
     await desk.say()
     first, second = desk.ran
-    assert first.sql == 'SELECT * FROM "sales"."orders" WHERE "id" = 7'
+    assert first.sql == (
+        'SELECT *, COUNT(*) OVER () AS "provisa_rows_matched" FROM "sales"."orders" WHERE "id" = 7'
+    )
     assert second.sql.startswith("UPDATE")
     [did] = await desk.kept()
     assert (did["outcome"], did["earlier"]) == ("succeeded", {"rows": ROWS, "total_rows": 1})

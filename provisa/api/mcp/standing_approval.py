@@ -185,6 +185,23 @@ def _checked(state: Any, role: str, action: Action) -> Action:
     return replace(action, sql=sql, reads=reads)
 
 
+#: The column the read of a write's rows counts every row its WHERE matched in, before a row cap
+#: of the role's cuts what the read answers: a cut read is told from a whole one by it.
+MATCHED = "provisa_rows_matched"
+
+
+def counted(reads: str) -> str:
+    """``reads`` with every row also counting the rows it matched (:data:`MATCHED`)."""
+    import sqlglot
+    from sqlglot import exp
+
+    read = sqlglot.parse_one(reads, read="postgres")
+    assert isinstance(read, exp.Select)  # touched_read builds one
+    every = exp.Window(this=exp.Count(this=exp.Star()))
+    read.select(exp.alias_(every, MATCHED, quoted=True), copy=False)
+    return read.sql(dialect="postgres", identify=True, normalize_functions=False)
+
+
 async def _earlier(state: Any, role: str, action: Action) -> dict | None:
     """The rows that exist which ``action`` touches, as they are before it, as far as ``role`` may
     see them: every one of them, or :class:`RowsNotKept` and nothing runs."""
@@ -193,17 +210,16 @@ async def _earlier(state: Any, role: str, action: Action) -> dict | None:
 
     if action.reads is None:
         return None
-    read = await mcp_tools.run_sql(state, role, action.reads)
-    if (
-        read.get("redirect") is not None
-        or read["truncated"]
-        or len(read["rows"]) != read["total_rows"]
-    ):
+    read = await mcp_tools.run_sql(state, role, counted(action.reads))
+    rows = [dict(r) for r in read["rows"]]
+    matched = {r.pop(MATCHED) for r in rows}
+    touched = int(matched.pop()) if rows else 0
+    if read.get("redirect") is not None or read["truncated"] or matched or touched != len(rows):
         raise RowsNotKept(
-            f"the write touches {read['total_rows']} rows, more than one read of them keeps: it "
-            "does not run. Make the change in parts that each touch fewer rows"
+            f"the write touches {max(touched, read['total_rows'])} rows, more than one read of "
+            "them keeps: it does not run. Make the change in parts that each touch fewer rows"
         )
-    return json.loads(dumps_plain({"rows": read["rows"], "total_rows": read["total_rows"]}))
+    return json.loads(dumps_plain({"rows": rows, "total_rows": touched}))
 
 
 async def _run(state: Any, role: str, action: Action, request: Any) -> dict:
@@ -331,16 +347,19 @@ async def answer(
 ) -> dict:
     """Make the change a waiting question (its row, taken as running) is about, as the person who
     answers it."""
+    from provisa.api.mcp.chat import tool_error
     from provisa.security.selected_domains import within
 
-    # The read of the rows it touches is derived again from the statement, never the kept one.
-    action = _checked(
-        state,
-        role,
-        Action(
-            command=question["command"], arguments=question["arguments"], sql=question["statement"]
-        ),
+    asked = Action(
+        command=question["command"], arguments=question["arguments"], sql=question["statement"]
     )
+    try:
+        # The read of the rows it touches is derived again from the statement, never the kept one.
+        action = _checked(state, role, asked)
+    except ValueError as exc:
+        async with state.model_db.acquire() as conn:
+            await approvals.ended(conn, question["id"], approvals.FAILED, error=tool_error(exc))
+        raise
     with within(scope):
         return await _made(
             state,

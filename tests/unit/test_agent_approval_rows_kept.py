@@ -39,6 +39,8 @@ from tests.unit.test_entitlements_api import api  # noqa: F401
 from tests.unit.test_mcp_chat import _a_configured_vendor_key  # noqa: F401  (autouse)
 
 COVERS = "Close orders in sales.orders that shipped."
+MATCHED = standing_approval.MATCHED
+COUNTED = f'SELECT *, COUNT(*) OVER () AS "{MATCHED}" FROM'
 
 
 def _write(sql: str, **over: Any) -> tuple[str, dict]:
@@ -115,7 +117,7 @@ async def test_the_read_given_by_the_agent_is_never_the_one_run(desk, model):  #
     )
     await desk.say()
     first, second = desk.ran
-    assert first.sql == 'SELECT * FROM "sales"."orders"'
+    assert first.sql == f'{COUNTED} "sales"."orders"'
     assert second.sql == 'UPDATE "sales"."orders" SET "status" = \'closed\''
     [did] = await desk.kept()
     assert (did["outcome"], did["earlier"]) == ("succeeded", {"rows": ROWS, "total_rows": 1})
@@ -127,7 +129,7 @@ async def test_the_read_has_the_writes_where(desk, model):  # noqa: F811
     model.script([_write("DELETE FROM sales.orders WHERE status = 'shipped'")], "Removed.")
     await desk.say()
     first, second = desk.ran
-    assert first.sql == 'SELECT * FROM "sales"."orders" WHERE "status" = \'shipped\''
+    assert first.sql == f'{COUNTED} "sales"."orders" WHERE "status" = \'shipped\''
     assert second.sql.startswith('DELETE FROM "sales"."orders"')
 
 
@@ -146,7 +148,19 @@ async def test_a_merge_does_not_run(desk, model):  # noqa: F811
 @pytest.mark.parametrize(
     "read",
     [
-        {"columns": ["id"], "rows": [{"id": 1}], "total_rows": 5000, "truncated": True},
+        {
+            "columns": ["id"],
+            "rows": [{"id": 1, MATCHED: 5000}],
+            "total_rows": 5000,
+            "truncated": True,
+        },
+        # A row cap of the role's cut the read: the page is whole, the rows matched are not.
+        {
+            "columns": ["id"],
+            "rows": [{"id": 1, MATCHED: 5000}],
+            "total_rows": 1,
+            "truncated": False,
+        },
         {
             "columns": [],
             "rows": [],
@@ -156,7 +170,7 @@ async def test_a_merge_does_not_run(desk, model):  # noqa: F811
             "redirect": {"row_count": 5000},
         },
     ],
-    ids=["one capped page", "delivered to the results store"],
+    ids=["one capped page", "cut by the role's row cap", "delivered to the results store"],
 )
 async def test_a_write_whose_rows_are_not_all_read_does_not_run(desk, model, monkeypatch, read):  # noqa: F811
     """Review F3: only the first page was kept, and the write ran."""
@@ -172,7 +186,7 @@ async def test_a_write_whose_rows_are_not_all_read_does_not_run(desk, model, mon
         [_write("UPDATE sales.orders SET status = 'closed' WHERE shipped")], "I could not."
     )
     await desk.say()
-    assert calls == ['SELECT * FROM "sales"."orders" WHERE "shipped"']
+    assert calls == [f'{COUNTED} "sales"."orders" WHERE "shipped"']
     [did] = await desk.kept()
     assert did["outcome"] == "failed" and "touches 5000 rows" in did["error"]
     assert did["earlier"] is None
@@ -182,7 +196,8 @@ async def test_the_rows_read_are_kept_when_the_write_then_fails(desk, model, mon
     async def run_sql(_state, role, sql, **_):
         if sql.startswith("UPDATE"):
             raise RuntimeError("the source dropped the connection")
-        return {"columns": ["id"], "rows": ROWS, "total_rows": 1, "truncated": False}
+        rows = [{**r, MATCHED: 1} for r in ROWS]
+        return {"columns": ["id"], "rows": rows, "total_rows": 1, "truncated": False}
 
     monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
     await desk.approve(COVERS)
@@ -213,7 +228,7 @@ async def test_a_question_answered_reads_from_its_statement_not_its_kept_read(de
     )
     assert answered.status_code == 200, answered.text
     first, second = desk.ran
-    assert first.sql == 'SELECT * FROM "sales"."orders" WHERE "id" = 7'
+    assert first.sql == f'{COUNTED} "sales"."orders" WHERE "id" = 7'
     assert second.sql.startswith('UPDATE "sales"."orders"')
 
 
@@ -249,3 +264,88 @@ def test_the_agent_is_offered_no_read_of_its_own():
         sql="DELETE FROM t"
     )
     assert standing_approval.RowsNotKept.__mro__[1] is ValueError
+
+
+# -- a trigger acts for the person who saved it ---------------------------------------------------
+
+
+def _trigger(person: str, **over: Any) -> Any:
+    from provisa.core.models import ScheduledTrigger
+
+    return ScheduledTrigger(
+        **{"id": "stock", "cron": "0 6 * * *", "agent": "sales_desk", "person": person, **over}
+    )
+
+
+async def _load(desk, saver: str | None, *triggers: Any) -> list[dict]:  # noqa: F811
+    from contextlib import nullcontext
+
+    from provisa.audit.context import audit_identity_scope
+    from provisa.core.repositories import scheduled_trigger as repo
+
+    async with desk.db.acquire() as conn:
+        with nullcontext() if saver is None else audit_identity_scope(saver, "http"):
+            await repo.load_from_config(conn, list(triggers))
+        return await repo.list_all(conn)
+
+
+async def test_a_config_trigger_bob_saves_does_not_act_for_alice(desk):  # noqa: F811
+    """Review F1: config apply and import stored the person as written."""
+    with pytest.raises(ValueError, match="acts for 'alice'.*saved by 'bob'"):
+        await _load(desk, "bob", _trigger("alice"))
+    assert await _load(desk, "bob", _trigger("bob")) != []
+
+
+async def test_with_nobody_signed_in_no_agent_trigger_is_saved(desk):  # noqa: F811
+    with pytest.raises(ValueError, match="saved by nobody signed in"):
+        await _load(desk, None, _trigger("alice"))
+    assert await _load(desk, None) == []
+
+
+async def test_alices_trigger_as_she_saved_it_passes_through_bobs_config(desk):  # noqa: F811
+    [held] = await _load(desk, "alice", _trigger("alice"))
+    after = await _load(desk, "bob", _trigger("alice"), _trigger("bob", id="bobs"))
+    assert [t for t in after if t["id"] == "stock"] == [held]
+    with pytest.raises(ValueError, match="acts for 'alice'"):
+        await _load(desk, "bob", _trigger("alice", cron="* * * * *"))
+    with pytest.raises(ValueError, match="acts for 'alice'"):
+        await _load(desk, "bob", _trigger("alice", args={"note": "bob's words"}))
+    # A webhook trigger in its place acts for nobody.
+    after = await _load(desk, "bob", _trigger(None, agent=None, url="https://example.com/h"))
+    [hook] = [t for t in after if t["id"] == "stock"]
+    assert (hook["kind"], hook["person"]) == ("webhook", None)
+
+
+async def test_only_its_person_enables_an_agent_trigger(desk):  # noqa: F811
+    from provisa.audit.context import audit_identity_scope
+    from provisa.core.repositories import scheduled_trigger as repo
+
+    await _load(desk, "alice", _trigger("alice"))
+    async with desk.db.acquire() as conn:
+        with audit_identity_scope("bob", "http"):
+            assert await repo.set_enabled(conn, "stock", False)  # disabling acts for nobody
+            with pytest.raises(ValueError, match="acts for 'alice'"):
+                await repo.set_enabled(conn, "stock", True)
+        with audit_identity_scope("alice", "http"):
+            assert await repo.set_enabled(conn, "stock", True)
+
+
+async def test_a_question_whose_rows_cannot_be_told_ends_failed_when_answered(desk, model):  # noqa: F811
+    await desk.approve(COVERS)
+    model.script(
+        [(approvals.ASK, {"question": "Close order 7?", "sql": "DELETE FROM sales.x"})], "Asked."
+    )
+    await desk.fire()
+    [question] = [a for a in await desk.kept() if a["outcome"] == "waiting"]
+    async with desk.db.acquire() as conn:
+        await conn.execute_core(
+            update(agent_own_actions)
+            .where(agent_own_actions.c.id == question["id"])
+            .values(statement="MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN DELETE")
+        )
+    await desk.client.post(
+        f"/admin/agents/sales_desk/questions/{question['id']}", json={"run": True}
+    )
+    [ended] = [a for a in await desk.kept() if a["id"] == question["id"]]
+    assert ended["outcome"] == "failed" and "is a MERGE" in ended["error"]
+    assert desk.ran == []

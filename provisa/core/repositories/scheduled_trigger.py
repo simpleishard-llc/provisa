@@ -134,7 +134,12 @@ async def delete_one(conn: "Connection", trigger_id: str) -> bool:
 
 
 async def set_enabled(conn: "Connection", trigger_id: str, enabled: bool) -> bool:
-    """Enable or disable a trigger. False when the org holds no such trigger."""
+    """Enable or disable a trigger. False when the org holds no such trigger. Enabling an agent
+    trigger sets it acting for its person, the same act as saving it: only they do
+    (:func:`refuse_acting_for_another`, REQ-2471). Disabling one acts for nobody."""
+    held = await get(conn, trigger_id)
+    if enabled and held is not None and not held["enabled"]:
+        refuse_acting_for_another({**held, "enabled": True}, None)
     model_change.name(
         "enable" if enabled else "disable", model_change.uri(model_uri.trigger_uri, trigger_id)
     )
@@ -146,12 +151,44 @@ async def set_enabled(conn: "Connection", trigger_id: str, enabled: bool) -> boo
     return bool(result.rowcount)
 
 
+def saver() -> str | None:
+    """Who is saving a trigger now: the person the request was made by (an unsecured deployment's
+    one caller is ``anonymous``), None where nobody signed in is (a boot's seed, a demo's
+    rebuild)."""
+    from provisa.audit.context import current_audit_identity
+
+    who = current_audit_identity()
+    return None if who is None else who.user_id
+
+
+def refuse_acting_for_another(values: dict[str, Any], stored: dict[str, Any] | None) -> None:
+    """REQ-2471: an agent trigger acts for the person who saved it, whoever saves it and however.
+    ValueError, naming the trigger and the person, when ``values`` (a trigger as it is written,
+    :func:`_values`) adds or changes an agent trigger that acts for anyone but :func:`saver`. One
+    written exactly as the org holds it (``stored``) changes nothing, and is not refused."""
+    if values["kind"] != "agent":
+        return
+    if stored is not None and all(stored.get(k) == v for k, v in values.items()):
+        return
+    person, by = values["person"], saver()
+    if person != by:
+        raise ValueError(
+            f"trigger {values['id']!r} acts for {person!r}, and only {person!r} saves a trigger "
+            f"that acts for them; it is saved by "
+            + ("nobody signed in" if by is None else repr(by))
+        )
+
+
 async def load_from_config(conn: "Connection", triggers: list[ScheduledTrigger]) -> None:
     """A config's triggers, as the org seeding from it declares them: each is added, or its
-    definition replaced. A trigger the config does not declare is left as it is (REQ-1919)."""
-    for trigger in triggers:
+    definition replaced. A trigger the config does not declare is left as it is (REQ-1919). An
+    agent trigger it adds or changes acts for the person saving it, or none is written
+    (:func:`refuse_acting_for_another`)."""
+    written = [_values(trigger) for trigger in triggers]
+    for values in written:
+        refuse_acting_for_another(values, await get(conn, values["id"]))
+    for trigger, values in zip(triggers, written, strict=True):
         model_change.name("upsert", model_change.uri(model_uri.trigger_uri, trigger.id))  # REQ-1524
-        values = _values(trigger)
         await conn.upsert(
             scheduled_triggers,
             values,
