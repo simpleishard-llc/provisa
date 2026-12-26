@@ -1,8 +1,8 @@
 {
   "nlPage": {
     "guideTitle": "Como escrever uma boa pergunta",
-    "guideDesc": "Esta ferramenta gera consultas a partir do seu esquema. Ela não raciocina sobre texto livre nem conhecimento geral, então formule sua pergunta em termos das tabelas, campos e relacionamentos dos seus dados.",
-    "guideRuleNames": "Use os nomes das entidades, não sinônimos ({{entity}}, não {{synonym}})",
+    "guideDesc": "Pergunte com suas próprias palavras. Sua pergunta é associada às tabelas, aos campos, aos relacionamentos e aos termos de negócios do seu modelo. As respostas vêm apenas dos seus dados, não de conhecimento geral.",
+    "guideRuleNames": "Sinônimos geralmente funcionam, mas os nomes do seu modelo são os mais precisos ({{entity}} em vez de {{synonym}})",
     "guideRuleFilters": "Especifique filtros, agrupamentos e agregações como faria em uma consulta",
     "guideRuleSchema": "Se um campo ou relacionamento não está no esquema, ele não pode ser consultado",
     "questionPlaceholder": "Faça uma pergunta em linguagem natural…",

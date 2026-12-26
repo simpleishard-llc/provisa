@@ -1,8 +1,8 @@
 {
   "nlPage": {
     "guideTitle": "Zo schrijf je een goede vraag",
-    "guideDesc": "Deze tool genereert query's op basis van het schema. Hij redeneert niet over vrije tekst of algemene kennis, dus formuleer de vraag in termen van de tabellen, velden en relaties in de data.",
-    "guideRuleNames": "Gebruik de namen van entiteiten, geen synoniemen ({{entity}}, niet {{synonym}})",
+    "guideDesc": "Stel de vraag in eigen woorden. De vraag wordt gekoppeld aan de tabellen, velden, relaties en bedrijfstermen in het model. Antwoorden komen alleen uit de eigen data, niet uit algemene kennis.",
+    "guideRuleNames": "Synoniemen werken vaak, maar de namen in het model zijn het nauwkeurigst ({{entity}} in plaats van {{synonym}})",
     "guideRuleFilters": "Geef filters, groeperingen en aggregaties op zoals in een query",
     "guideRuleSchema": "Als een veld of relatie niet in het schema staat, kan er geen query op worden uitgevoerd",
     "questionPlaceholder": "Stel een vraag in gewone taal…",
