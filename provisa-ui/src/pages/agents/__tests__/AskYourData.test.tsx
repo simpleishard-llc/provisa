@@ -517,8 +517,10 @@ describe("the answer", () => {
       { type: "tool_use", id, name, input: {} },
       { type: "tool_result", id, name, is_error },
     ];
+    open();
     const first = await askFor("pets");
     await first.answer(...step("c1", "generate_explore_queries"), ...answer(PETS));
+    await screen.findByTestId("agent-answer-heading");
     const next = await askFor("only the dogs");
     expect(next.body.messages.map((m) => m.content)).toEqual(["pets", "only the dogs"]);
     expect(next.body.showing).toEqual({ shows: "All rows" });
