@@ -62,9 +62,15 @@ async def _command(monkeypatch, query: str, variables: dict | None = None) -> li
     monkeypatch.setattr(mutations, "invoke_tracked_function", rows)
     monkeypatch.setattr(mutations, "bind_named_args", lambda *_args: {})
     monkeypatch.setattr(mutations, "_maybe_resolve_relationships", as_they_are)
-    state = SimpleNamespace(tracked_functions={"refunds": {"returns": ""}}, tracked_webhooks={})
+    state = SimpleNamespace(
+        tracked_functions={"refunds": {"returns": ""}},
+        tracked_webhooks={},
+        roles={"reader": {"id": "reader", "capabilities": ["full_results"]}},
+    )
     (field,) = parse(query).definitions[0].selection_set.selections  # pyright: ignore[reportAttributeAccessIssue]
-    got = await mutations._execute_action_field("refunds", field, state, variables)
+    got = await mutations._execute_action_field(
+        "refunds", field, state, variables, role_id="reader"
+    )
     return [r["id"] for r in got]
 
 
