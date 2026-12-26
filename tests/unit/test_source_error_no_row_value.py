@@ -536,7 +536,7 @@ def clients(monkeypatch):
     ("type_", "words"),
     [
         ("money", "invalid text representation (SQLSTATE 22P02)"),
-        ("double precision", "a value could not be converted to DOUBLE"),
+        ("double precision", "a value could not be converted"),
     ],
 )
 async def test_a_client_told_of_an_error_past_the_first_batch_reads_no_value(
@@ -549,6 +549,7 @@ async def test_a_client_told_of_an_error_past_the_first_batch_reads_no_value(
     sql = f"SELECT id FROM public.people WHERE CAST(note AS {type_}) IS NOT NULL"
     _, text, _ = await _same_for_both(long, clients[protocol], sql, "hidden", kept)
     assert words in text
+    assert "converted to" not in text
 
 
 @pytest.mark.parametrize(

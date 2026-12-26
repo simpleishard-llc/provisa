@@ -705,6 +705,10 @@ def _told_alone(exc: Exception, names: _Names) -> Exception:
     if diag is not None and getattr(diag, "sqlstate", None):
         fields = {name: getattr(diag, name, None) for name in _FIELDS.values()}
         return _told_postgres(exc, fields, names)
+    if from_engine(exc) is not None:
+        # Under the mark with an SQLSTATE no form of Provisa's raises: a statement wrote it, and
+        # what it wrote after it is not read.
+        return _told_as(exc, PostgresError(_INTERNAL, ""), _words_of(_INTERNAL))
     text = _text(exc)
     if _out_of_memory(exc):
         opening = _KIND_OF_DUCKDB.match(text) if _is_duckdb(exc) else None
@@ -793,9 +797,11 @@ def _what_failed(exc: Exception, text: str, names: _Names) -> str:
     sqlstate = driver_sqlstate(exc)
     if _of_the_client(exc, text):
         return _condition(exc, sqlstate)
-    # A value DuckDB could not convert is quoted whole: no other failure is read there.
-    of_a_value = _is_duckdb(exc) and type(exc).__name__ == "ConversionException"
-    failed = _failed(text, sqlstate, "convert" if of_a_value else None)
+    if _is_duckdb(exc) and type(exc).__name__ == "ConversionException":
+        # The value DuckDB could not convert is quoted whole, and can end the message where it
+        # chooses: nothing is read from it, not even the type, which can be the value's words.
+        return _DUCKDB_SAYS["ConversionException"]
+    failed = _failed(text, sqlstate)
     if failed is not None:
         return _said(_served(failed, names))
     first = None
@@ -1306,12 +1312,11 @@ def _starts_marked(text: exp.Expr) -> bool:
     return isinstance(text, exp.Literal) and text.name.startswith(MARK)
 
 
-def _failed(text: str, sqlstate: str | None, only: str | None = None) -> _Failed | None:
-    """What failed, read from a database's own words for it, of the kind ``only`` when it is given;
-    None when none is known."""
+def _failed(text: str, sqlstate: str | None) -> _Failed | None:
+    """What failed, read from a database's own words for it; None when none is known."""
     text = _ADDED.sub("", text)
     for kind, worded in _WORDED:
-        found = worded.search(text) if only in (None, kind) else None
+        found = worded.search(text)
         if found is not None:
             named = {k: v for k, v in found.groupdict().items() if v is not None}
             if "type" in named:
