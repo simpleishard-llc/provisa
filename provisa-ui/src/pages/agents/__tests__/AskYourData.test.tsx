@@ -508,7 +508,8 @@ describe("the answer", () => {
     expect(screen.queryByTestId("agent-result-summary")).not.toBeInTheDocument();
     await (await askFor("pets")).answer(...answer(PETS));
     expect(card().getByRole("cell", { name: "Siamese" })).toBeInTheDocument();
-    expect(screen.queryByTestId("agent-showing")).not.toBeInTheDocument();
+    // What the results now show is still said in words, apart from the question.
+    expect(screen.getByTestId("agent-showing")).toHaveTextContent("All rows");
     expect(screen.getByTestId("agent-answer-title")).toHaveTextContent("Pets");
   });
 
