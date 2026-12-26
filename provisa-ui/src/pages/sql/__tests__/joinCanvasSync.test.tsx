@@ -160,11 +160,10 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
     const type = await screen.findByTestId("canvas-join-type-p__id__i__pet_id");
     expect(type).toHaveTextContent("INNER");
     await user.click(type);
-    expect(await screen.findByRole("menuitemradio", { name: /INNER JOIN/ })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    await user.click(screen.getByRole("menuitemradio", { name: /LEFT JOIN/ }));
+    expect(
+      await screen.findByRole("menuitem", { name: /INNER JOIN/, hidden: true }),
+    ).toHaveAttribute("aria-current", "true");
+    await user.click(screen.getByRole("menuitem", { name: /LEFT JOIN/, hidden: true }));
     expect(canvasApi.edit).toHaveBeenCalledWith(SCENARIO, {
       op: "setJoinType",
       alias: "p",

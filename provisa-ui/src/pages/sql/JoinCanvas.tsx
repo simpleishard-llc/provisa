@@ -183,8 +183,7 @@ function JoinTypeMenu({
         {JOIN_TYPES.map((offered) => (
           <Menu.Item
             key={offered}
-            role="menuitemradio"
-            aria-checked={offered === type}
+            aria-current={offered === type}
             leftSection={
               <Check size={12} style={{ visibility: offered === type ? "visible" : "hidden" }} />
             }
