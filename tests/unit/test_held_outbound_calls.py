@@ -113,7 +113,7 @@ def admitted(monkeypatch):
     """A webhook call admitted and recorded, its rows returned as given."""
     from provisa.api.data import action_exec
 
-    async def _rows(rows, _wh, _role, _state):
+    async def _rows(rows, _wh, _role, _state, *, capped=True):
         return rows, None
 
     monkeypatch.setattr(action_exec, "admit_command", lambda *a: {})

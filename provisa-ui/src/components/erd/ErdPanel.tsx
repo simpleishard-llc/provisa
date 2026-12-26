@@ -217,6 +217,13 @@ export function ErdPanel({
       <ErdLineCard relationships={of} />
     );
   };
+  /** Whether a click on a box opens its panel for this reader (useErdOpens): an entity's, a
+   * table's; a domain's toggles it and opens nothing. */
+  const nodeOpens = (data: (key: string) => unknown) => {
+    if (typeof data("entity") === "string") return opens.entities;
+    const table = tables.find((tb) => tb.id === data("tableId"));
+    return table !== undefined && opens.table(table);
+  };
   // REQ-2459: a line drawing several relationships asks which of them to open.
   const [choosing, setChoosing] = useState<string | null>(null);
   const choices = choosing === null ? [] : relationshipsOf(choosing);
@@ -332,6 +339,9 @@ export function ErdPanel({
           if (table && opens.table(table)) clicks.current.onTableClick(table.id, table.tableName);
         }}
         onEdgeClick={opens.relationships ? openLine : undefined}
+        opens={(kind, id, data) =>
+          kind === "edge" ? opens.relationships && relationshipsOf(id).length > 0 : nodeOpens(data)
+        }
         hoverCard={hoverCard}
         focused={focused}
         onFocused={onFocused}

@@ -1635,3 +1635,159 @@ async def test_endpoint_unknown_metric_is_named(convert):
     body = await _convert(convert, "SELECT value FROM metrics.nope")
     assert body["graphql"]["clause"] == "FROM metrics"
     assert "nope" in body["graphql"]["reason"]
+
+
+# --- Provisa's own GraphQL-shape SQL ------------------------------------------------------------
+
+
+def _shown(model, text: str, *, flat: bool) -> str:
+    """The statement the GraphQL page opens ``text`` in SQL as (api/admin/dev_queries.py): the
+    compiled statement before governance, its tables semantic, its values the provisa-params
+    directive; shaped, or plain where ``flat``."""
+    from provisa.compiler.params import render_with_params, with_params
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.core.domain_policy import without_key_marks
+
+    document = parse_query(model.schema, text, None, ctx=model.ctx)
+    (compiled,) = compile_query(document, model.ctx, None, flat=flat, row_ids=False)
+    tree = make_semantic_sql(with_params(compiled.statement_copy(), compiled.params), model.ctx)
+    return without_key_marks(render_with_params(tree))
+
+
+def _converted(model, sql: str) -> dict:
+    tree = parse_statement(sql)
+    qualify_tables(tree, model.ctx, model.path_map)
+    return graphql_equivalents(tree, sql, model.schema, model.ctx, model.path_map)
+
+
+@pytest.fixture
+def shelter():
+    """The default demo's shape (2026-12-26 screenshot): its tables named with their domain's
+    prefix (``s__assignments``), its fields camelCase, an assignment's to-one ``breed``."""
+    _naming.configure(gql="apollo_graphql")
+    tables = [
+        {
+            **_table(1, "assignments", [], True),
+            "domain_id": "s",
+            "schema_name": "shelter",
+            "columns": [
+                {"column_name": c, "visible_to": ["admin"]}
+                for c in ("id", "employee_id", "breed_name", "role", "start_date", "end_date")
+            ],
+        },
+        {
+            **_table(2, "breeds", [], True),
+            "domain_id": "s",
+            "schema_name": "shelter",
+            "columns": [
+                {"column_name": c, "visible_to": ["admin"]}
+                for c in ("name", "care_level", "description")
+            ],
+        },
+    ]
+    si = SchemaInput(
+        tables=tables,
+        relationships=[
+            {
+                "id": "breed",
+                "source_table_id": 1,
+                "source_column": "breed_name",
+                "target_table_id": 2,
+                "target_column": "name",
+                "cardinality": "many-to-one",
+                "graphql_alias": "breed",
+            }
+        ],
+        column_types={
+            1: [
+                _col("id", "integer"),
+                _col("employee_id", "integer", nullable=True),
+                _col("breed_name", "varchar(40)", nullable=True),
+                _col("role", "varchar(40)", nullable=True),
+                _col("start_date", "date", nullable=True),
+                _col("end_date", "date", nullable=True),
+            ],
+            2: [
+                _col("name", "varchar(40)"),
+                _col("care_level", "varchar(20)", nullable=True),
+                _col("description", "varchar(200)", nullable=True),
+            ],
+        },
+        naming_rules=[],
+        role={"id": "admin", "capabilities": [], "domain_access": ["*"]},
+        domains=[{"id": "s", "description": "Shelter"}],
+        domain_prefix=True,
+    )
+    ctx = build_context(si)
+    return SimpleNamespace(
+        schema=generate_schema(si),
+        ctx=ctx,
+        path_map=build_table_path_map(si),
+        lm=CypherLabelMap.from_schema(ctx, domain_access=["*"]),
+    )
+
+
+#: The maintainer's query (2026-12-26 screenshot): the demo's assignments and their breed.
+_ASSIGNMENTS_WITH_BREED = (
+    "{ s__assignments(limit: 25) { id employeeId breedName role startDate endDate "
+    "breed { careLevel description name } } }"
+)
+
+
+@pytest.mark.parametrize("flat", [False, True], ids=["shaped", "plain"])
+def test_the_graphql_pages_sql_converts_back(shelter, flat):
+    sql = _shown(shelter, _ASSIGNMENTS_WITH_BREED, flat=flat)
+    if not flat:
+        assert "ROW_NUMBER() OVER" in sql  # the head-of-key read a to-one field compiles to
+    out = _converted(shelter, sql)
+    assert out["graphql"].query == _ASSIGNMENTS_WITH_BREED
+    assert out["rest"].query is not None
+    assert out["mcp"].query == {"tool": "run_sql", "arguments": {"sql": sql}}
+
+
+@pytest.mark.parametrize("flat", [False, True], ids=["shaped", "plain"])
+async def test_endpoint_answers_every_surface_for_the_graphql_pages_sql(monkeypatch, shelter, flat):
+    sql = _shown(shelter, _ASSIGNMENTS_WITH_BREED, flat=flat)
+    types = {
+        ("S__Assignments", c): "VARCHAR"
+        for c in ("id", "employee_id", "breed_name", "role", "start_date", "end_date")
+    } | {("S__Breeds", c): "VARCHAR" for c in ("name", "care_level", "description")}
+    async with serving(monkeypatch, shelter, types) as client:
+        body = await _convert(client, sql)
+    assert body["graphql"]["query"] == _ASSIGNMENTS_WITH_BREED
+    for surface in ("rest", "jsonapi", "grpc", "mcp", "cypher"):
+        assert body[surface]["query"] is not None, (surface, body[surface])
+    assert "-[:IS_BREED]->" in body["cypher"]["query"]
+    if not flat:
+        # The shaped answer nests the breed as an object, which a SPARQL row cannot hold.
+        assert body["sparql"]["clause"] == "A nested object (a map) has no SPARQL form here"
+
+
+def test_an_edited_statement_is_read_as_written(shelter):
+    """A statement edited away from the shape Provisa writes is read clause by clause, and
+    refused by the clause with no form (here the head-of-key read's window)."""
+    sql = _shown(shelter, _ASSIGNMENTS_WITH_BREED, flat=False).replace(
+        'PARTITION BY "t1"."name"', 'PARTITION BY "t1"."care_level"'
+    )
+    out = _converted(shelter, sql)
+    assert out["graphql"].query is None
+    assert out["graphql"].reason == "a window function has no form"
+
+
+def test_a_typed_value_written_by_hand_is_refused(model):
+    """A CAST converts only where the statement is Provisa's own: written by hand, a type can say
+    other rows than GraphQL's text of the value."""
+    out = _converted(
+        model, "select id from sales.orders where created_at > cast('2026-01-01 23:00' as date)"
+    )
+    assert out["graphql"].query is None
+    assert out["graphql"].clause == "CAST('2026-01-01 23:00' AS DATE)"
+
+
+def test_plain_sql_drops_what_its_compile_restates(joined):
+    """The plain statement orders a root's rows by its own columns and caps a LATERAL list's
+    rows by the relationship's default: an order_by that is that order, and a limit that is
+    that default, compile to the same statement, so the query read back leaves them out."""
+    asked = "{ assignments(order_by: [{id: asc}]) { id breed { name } } }"
+    sql = _shown(joined, asked, flat=True)
+    assert _converted(joined, sql)["graphql"].query == "{ assignments { id breed { name } } }"

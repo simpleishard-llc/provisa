@@ -34,6 +34,7 @@ from provisa.compiler.cte_utils import (
     one_with,
     physical_tables,
     reads_of,
+    relations_given,
     shown_to,
 )
 from provisa.compiler.governed_relation import (
@@ -5175,15 +5176,6 @@ def _refuse_unnamed_reads(write: exp.Expr, part: exp.Expr) -> None:  # pyright: 
             )
 
 
-def _items_given(item: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
-    """The relations the FROM item ``item`` shows: itself, or those of the join in its parentheses,
-    which an alias hides; and those of the joins written on it, whatever it may read of them
-    (``cte_utils.shown_to``)."""
-    group = isinstance(item, exp.Subquery) and not isinstance(item.this, exp.Query)
-    items = _items_given(item.this) if group and not item.args.get("alias") else [item]
-    return items + [i for j in item.args.get("joins") or [] for i in _items_given(j.this)]
-
-
 def _shown(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]
     """The relations ``select`` shows ``node``, which stands in it: those in its reach
     (:func:`_in_reach`) but for one a SEMI or ANTI join past which ``node`` stands joined."""
@@ -5199,12 +5191,12 @@ def _in_reach(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright:
         assert child.parent is not None
         child = child.parent
     from_ = select.args.get("from_")
-    first = _items_given(from_.this) if from_ is not None else []
+    first = relations_given(from_.this) if from_ is not None else []
     joins = select.args.get("joins") or []
     if child.arg_key in ("with_", "from_"):
         return []
     if child.arg_key != "joins":
-        return first + [i for j in joins for i in _items_given(j.this)]
+        return first + [i for j in joins for i in relations_given(j.this)]
     at = next(i for i, j in enumerate(joins) if j is child)
     within = node
     while within.parent is not child:
@@ -5217,11 +5209,11 @@ def _in_reach(select: exp.Select, node: exp.Expr) -> list[exp.Expr]:  # pyright:
         )
         if not lateral or item.args.get("joins"):
             return []
-        return first + [i for j in joins[:at] for i in _items_given(j.this)]
+        return first + [i for j in joins[:at] for i in relations_given(j.this)]
     side = first
     for join in joins[: at + 1]:
         comma = not any(join.args.get(k) for k in ("on", "using", "kind", "side", "method"))
-        side = _items_given(join.this) if comma else side + _items_given(join.this)
+        side = relations_given(join.this) if comma else side + relations_given(join.this)
     return side
 
 
@@ -5300,7 +5292,7 @@ class _WriteReads:  # REQ-039
             from_ = self.write.args.get("from_")
             held = [from_.this] if from_ is not None else []
             held += self.write.args.get("using") or []
-        return [i for item in held for i in _items_given(item) if shown_to(i, self.write)]
+        return [i for item in held for i in relations_given(item) if shown_to(i, self.write)]
 
     @cached_property
     def outer(self) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
