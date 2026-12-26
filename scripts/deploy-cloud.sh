@@ -235,7 +235,7 @@ push_api() {
     && sudo rm -rf $OVERLAY_NEXT/buenavista \
     && sudo tar xzf /tmp/provisa-api-deploy.tgz -C $OVERLAY_NEXT \
     && sudo mv $OVERLAY_NEXT/provisa/provisa-connectors.\$(uname -m) $OVERLAY_NEXT/provisa/provisa-connectors \
-    && sudo rm $OVERLAY_NEXT/provisa/provisa-connectors.* \
+    && sudo find $OVERLAY_NEXT/provisa -maxdepth 1 -name 'provisa-connectors.*' -delete \
     && echo \"host provisa=\$(sudo ls $OVERLAY_NEXT/provisa | wc -l)\""
 }
 
