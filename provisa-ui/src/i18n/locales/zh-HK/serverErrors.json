@@ -617,7 +617,8 @@
       "log_not_attached": "日誌未附加到資料來源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日誌現在歸資料來源 {{source}} 所有",
       "table_is_a_sources_log": "資料表 '{{name}}' 是資料來源 {{source}} 的日誌：請在該資料來源中關閉日誌",
-      "trigger_agent_required": "觸發器 {{trigger}}：代理觸發器須指明它啟動的代理"
+      "trigger_agent_required": "觸發器 {{trigger}}：代理觸發器須指明它啟動的代理",
+      "trigger_table_unread": "觸發器 {{trigger}}：它設於 {{table}}，而你的角色 {{role}} 不會讀取該表。代理觸發器以你的身分行事，因此須設於你會讀取的表"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",

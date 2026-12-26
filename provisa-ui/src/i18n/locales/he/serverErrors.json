@@ -617,7 +617,8 @@
       "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
       "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
       "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור",
-      "trigger_agent_required": "טריגר {{trigger}}: טריגר של סוכן מציין את הסוכן שהוא מפעיל"
+      "trigger_agent_required": "טריגר {{trigger}}: טריגר של סוכן מציין את הסוכן שהוא מפעיל",
+      "trigger_table_unread": "טריגר {{trigger}}: הוא מוגדר על {{table}}, שהתפקיד שלך {{role}} אינו קורא. טריגר של סוכן פועל בשמך, ולכן הוא מוגדר על טבלה שאתה קורא"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",

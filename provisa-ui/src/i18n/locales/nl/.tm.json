@@ -13374,5 +13374,6 @@
   "nl/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "nl/yourData.json::yourData.rest": "REST",
   "nl/yourData.json::yourData.sql": "SQL",
-  "nl/yourData.json::yourData.title": "Your data"
+  "nl/yourData.json::yourData.title": "Your data",
+  "nl/serverErrors.json::serverErrors.schema.trigger_table_unread": "Trigger {{trigger}}: it is on {{table}}, which your role {{role}} does not read. An agent trigger acts as you, so it is on a table you read"
 }

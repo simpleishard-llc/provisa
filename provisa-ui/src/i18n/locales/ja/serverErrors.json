@@ -617,7 +617,8 @@
       "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
       "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
       "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください",
-      "trigger_agent_required": "トリガー {{trigger}}: エージェントのトリガーには開始するエージェントを指定します"
+      "trigger_agent_required": "トリガー {{trigger}}: エージェントのトリガーには開始するエージェントを指定します",
+      "trigger_table_unread": "トリガー {{trigger}}: {{table}} に設定されていますが、あなたのロール {{role}} はこのテーブルを読み取りません。エージェントのトリガーはあなたとして動作するため、あなたが読み取るテーブルに設定します"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",

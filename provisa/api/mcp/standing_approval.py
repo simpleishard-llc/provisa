@@ -705,7 +705,14 @@ async def still_acts(state: Any, role: str, agent: "AgentTurn", request: Any) ->
     assert standing is not None and standing.approval is not None and not standing.attended
     approval = standing.approval
     await _unchanged(state, agent.name, approval)
-    _, held = await _identity_of(state, request.state.active_org_id, approval)
+    from provisa.api.org_resolve import OrgResolutionError
+
+    try:
+        _, held = await _identity_of(state, request.state.active_org_id, approval)
+    except OrgResolutionError as gone:
+        raise NoApproval(
+            f"{approval.person!r} is no longer of this org: {agent.name} does no more for them"
+        ) from gone
     if held != role:
         raise NoApproval(
             f"{approval.person!r} no longer acts as {role!r}: {agent.name} does no more for them"
@@ -765,7 +772,11 @@ async def answer(
             request=request,
             # The person answering is the yes: no approval is looked at.
             allowed=None,
-            read_as=question["read_as"],
+            # The question may have waited days, and a table registered since changes nothing
+            # (read_the_same): the role's read now, while it still reads what the question did.
+            read_as=reads_as_every(state, role)
+            if still_read_as(state, role, question["read_as"])
+            else None,
         )
 
 

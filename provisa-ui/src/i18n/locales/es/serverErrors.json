@@ -617,7 +617,8 @@
       "log_not_attached": "El registro no se adjuntó a la fuente {{source}}: {{reason}}",
       "log_attached": "El registro de {{logs_source}} pertenece ahora a la fuente {{source}}",
       "table_is_a_sources_log": "La tabla '{{name}}' es el registro de la fuente {{source}}: desactive el registro en esa fuente",
-      "trigger_agent_required": "Disparador {{trigger}}: un disparador de agente nombra el agente que inicia"
+      "trigger_agent_required": "Disparador {{trigger}}: un disparador de agente nombra el agente que inicia",
+      "trigger_table_unread": "Disparador {{trigger}}: está en {{table}}, que su rol {{role}} no lee. Un disparador de agente actúa como usted, así que debe estar en una tabla que usted lee"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

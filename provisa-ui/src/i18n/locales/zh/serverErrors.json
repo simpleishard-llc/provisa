@@ -617,7 +617,8 @@
       "log_not_attached": "日志未附加到数据源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日志现在归数据源 {{source}} 所有",
       "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志",
-      "trigger_agent_required": "触发器 {{trigger}}：代理触发器须指明它启动的代理"
+      "trigger_agent_required": "触发器 {{trigger}}：代理触发器须指明它启动的代理",
+      "trigger_table_unread": "触发器 {{trigger}}：它设在 {{table}} 上，而你的角色 {{role}} 不读取该表。代理触发器以你的身份运行，因此须设在你读取的表上"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

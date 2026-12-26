@@ -1039,3 +1039,18 @@ def test_a_table_governance_knows_no_columns_of_is_read_the_same_both_ways():
         kept = standing_approval.reads_as_every(state, "viewer")
         assert set(json.loads(kept)["tables"]) == {"sales.orders", "orders", "sales.empty"}
         assert standing_approval.still_read_as(state, "viewer", kept)
+
+
+async def test_a_question_answered_after_a_table_is_registered_is_still_shown(desk, model):  # noqa: F811
+    """Review 5: the row of a question answered days later took no read_as when any table had been
+    registered since, which withheld it from the person for good."""
+    question = await _a_question_waits(desk, model)
+    desk.governance.table_map["sales.new"] = 5
+    desk.governance.all_columns[5] = [("id", "integer")]
+    answered = await desk.client.post(
+        f"/admin/agents/sales_desk/questions/{question['id']}", json={"run": True}
+    )
+    assert answered.status_code == 200, answered.text
+    [now] = [a for a in await desk.kept() if a["id"] == question["id"]]
+    assert (now["outcome"], now["withheld"]) == ("succeeded", False)
+    assert now["earlier"] is not None and now["statement"] is not None
