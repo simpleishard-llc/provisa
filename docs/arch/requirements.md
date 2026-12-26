@@ -29851,3 +29851,15 @@ Maintainer 2026-12-26 (screenshot: an agent's reply on the Agents page said 'the
 **Code:** —
 
 **Tests:** —
+
+## 5. Query Languages, Compilation & Operations
+
+### REQ-2497 · Mutation Execution {#REQ-2497}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Lead under the maintainer's standing order, 2026-12-26, on merge-target-columns-leftovers' finding: every generated mutation carries RETURNING, which MySQL, TiDB, SingleStore, Oracle and Snowflake reject (a 500), MariaDB rejects on UPDATE, and raw SQL with RETURNING there gets the engine's error. (1) These types declare write_returns_no_rows (provisa/core/source_type_descriptor.py). (2) Such a table offers count-only mutation fields (affected_rows only: no returning, _one or _by_pk), built with no RETURNING, instead of no mutations (provisa/compiler/schema_gen.py's rule that a table that cannot return rows offers no mutation is amended by this). (3) Raw SQL with RETURNING on such a source is refused by name at write admission. (4) The count is the rows the write matched, as PostgreSQL counts them: the Oracle and Snowflake drivers report a write's rowcount, and the MySQL driver connects with CLIENT_FOUND_ROWS. (5) Proven by targeted integration runs on MySQL and Oracle.
+
+**Code:** —
+
+**Tests:** —
