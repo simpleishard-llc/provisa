@@ -318,6 +318,8 @@ jobs:
           path: |
             dist/provisa-pg-ext-${{ matrix.bundle }}.tar.gz
             dist/provisa-pg-ext-${{ matrix.bundle }}.tar.gz.sha256
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Ensure release exists
         if: inputs.publish
@@ -382,6 +384,8 @@ jobs:
           path: |
             dist/provisa-pg-ext-windows-x64.tar.gz
             dist/provisa-pg-ext-windows-x64.tar.gz.sha256
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
       - name: Attach to draft release
         if: inputs.publish
         shell: bash
@@ -485,6 +489,8 @@ jobs:
           path: |
             sbom/provisa-pg-ext-sbom.cdx.json
             sbom/provisa-pg-ext-cve-report.json
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the wheels' SHA-256, kept beside
       # them as provisa-pg-ext-wheels-sha256. verify-published checks the wheel it installs against
@@ -500,6 +506,8 @@ jobs:
           name: provisa-pg-ext-wheels-sha256
           path: sha256/SHA256SUMS
           if-no-files-found: error
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       # Kept in the run for the dry run's inspection, and what publish-pypi uploads: the same
       # per-major distributions the draft gets, nothing else from dist-pg-ext.
@@ -511,6 +519,8 @@ jobs:
           path: |
             dist-pg-ext/provisa_pg_ext-*.whl
             dist-pg-ext/provisa_pg_ext_pg*-*.whl
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
   # The wheels just attached to the draft, downloaded from it and installed into a clean virtualenv
   # on each platform with a pgserver wheel, and proven there (scripts/ci/pg_ext_clean_staging.py): the
@@ -652,6 +662,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      actions: read # the dry run's artifacts (publish_from_run)
     steps:
       # The digest check (scripts/ci) only: this job holds the OIDC token, and runs nothing else.
       - name: Checkout

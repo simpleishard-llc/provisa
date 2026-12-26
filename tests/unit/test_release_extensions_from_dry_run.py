@@ -445,9 +445,24 @@ def test_a_dry_run_keeps_the_files_a_publish_takes_five_days_and_nothing_else():
                 fnmatch.fnmatchcase(artifact, t) or fnmatch.fnmatchcase(t, artifact) for t in taken
             )
             where = f"{name}:{job}:{artifact}"
-            if needed:
-                assert kept is None or kept >= 5, where
-            if kept == 5:
-                assert needed, where
-            if kept is not None and needed:
-                assert kept == 5, where
+            assert (kept == 5) is needed, (where, kept)
+
+
+def test_every_job_that_downloads_another_runs_artifacts_may_read_actions():
+    """A job's own permissions replace the workflow's: one downloading another run's artifacts
+    (run-id) must hold actions: read itself, or inherit it from a workflow that grants it."""
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        workflow = yaml.safe_load(path.read_text())
+        granted = workflow.get("permissions")
+        for job, body in (workflow.get("jobs") or {}).items():
+            if not any(
+                s.get("uses") == _DOWNLOAD and "run-id" in (s.get("with") or {})
+                for s in _steps(body)
+            ):
+                continue
+            held = body.get("permissions", granted)
+            if held is None and "workflow_call" in _on(workflow):
+                continue  # a called workflow's job holds what its caller grants
+            assert isinstance(held, dict) and held.get("actions") in ("read", "write"), (
+                f"{path.name}:{job}"
+            )

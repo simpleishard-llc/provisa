@@ -762,7 +762,9 @@ def test_pypi_is_published_from_the_orchestrator_never_a_reusable_workflow():
                 # The OIDC token, and the checkout of the digest check (REQ-1989); the release's
                 # also a read of the earlier run whose builds it publishes (publish_from_run).
                 held = {"contents": "read", "id-token": "write"}
-                if path.name == "build-dmg.yml":
+                # Each downloads the files of the run it publishes, another run's on a release
+                # publishing its dry run (REQ-1989).
+                if path.name in ("build-dmg.yml", "build-pg-extensions.yml"):
                     held["actions"] = "read"
                 assert body["permissions"] == held, f"{path.name}:{job}"
                 uploads = [s for s in steps if "pypi-publish" in str(s.get("uses", ""))]

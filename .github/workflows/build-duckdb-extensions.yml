@@ -405,6 +405,8 @@ jobs:
           path: |
             dist/provisa-duckdb-ext-${{ matrix.label }}.tar.gz
             dist/provisa-duckdb-ext-${{ matrix.label }}.tar.gz.sha256
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Ensure release exists
         if: inputs.publish
@@ -544,3 +546,5 @@ jobs:
         with:
           name: provisa-duckdb-ext-wheels
           path: dist-ext/
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
