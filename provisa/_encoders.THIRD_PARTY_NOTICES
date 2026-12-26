@@ -1,4 +1,4 @@
-rust/encoders/Cargo.lock sha256: 152bcdfdcf5100767079697d0e55f1d4462ff2fa48ca33ec0fcdaeac4c878d5f
+rust/encoders/Cargo.lock sha256: f0c64fded6e26bdfc79bc17773465288a61983f1aadb9cab1f0cc33ed511469f
 
 Third-party notices: provisa._encoders
 ======================================
