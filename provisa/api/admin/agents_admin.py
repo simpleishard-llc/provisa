@@ -31,6 +31,9 @@ What a person sees and sets of an agent they may use:
   goes back to its default. Answered with the page.
 * ``GET /admin/agent-widgets`` -- the widgets a layout block may be, each with its parameters.
 
+A browser page of another site is answered of an agent only where the agent lists that site
+(REQ-2468); its MCP address is no page and asks for no listing.
+
 What their owners define, for a holder of ``agent_rw`` in the agent's domain:
 
 * ``GET    /admin/agent-definitions`` -- the definitions in the caller's domains, in full.
@@ -46,7 +49,7 @@ An environment deploy, merge or undo that changes an agent asks for ``agent_rw``
 (:func:`agent_change_right`).
 """
 
-# Requirements: REQ-2465, REQ-2219, REQ-2469
+# Requirements: REQ-2465, REQ-2219, REQ-2468, REQ-2469
 
 from __future__ import annotations
 
@@ -71,6 +74,7 @@ from provisa.agents.contract import (
     settings_of,
     values_in_force,
 )
+from provisa.agents.embedding import elsewhere
 from provisa.agents.mcp_address import ServedAgent
 from provisa.agents.offer import Reach, offered
 from provisa.agents.plan import reasoning
@@ -120,6 +124,7 @@ class AgentBody(BaseModel):
     layout: list[Any] = Field(default_factory=list)
     update_when: str | None = None
     views: list[Any] = Field(default_factory=list)
+    sites: list[str] = Field(default_factory=list)  # REQ-2468
     # Its steps (agents.plan); left out, those of an agent that reasons.
     plan: list[Any] = Field(default_factory=lambda: [step.model_dump() for step in reasoning()])
 
@@ -194,6 +199,34 @@ async def agent_to_use(role_id: str, name: str) -> dict[str, Any]:
     return held
 
 
+def _require_site(request: Request, agent: Mapping[str, Any]) -> None:  # REQ-2468
+    """Refuse a page of a site ``agent`` does not list, naming both. Asked once the caller is found
+    entitled to the agent, so that it tells no one else that there is one."""
+    from provisa.api.app import state
+    from provisa.core.mail import public_org_origin
+
+    # A caller who is no browser names no site, and the configured addresses are not read for it.
+    if "origin" not in request.headers:
+        return
+    own: set[str] = set()
+    if state.config is not None:
+        configured = state.config.mail.base_url
+        own = {
+            configured.strip().rstrip("/"),
+            public_org_origin(configured, require_active_org_id(request)),
+        }
+    site = elsewhere(request.headers, own)
+    if site is not None and site not in agent["sites"]:
+        raise ApiError(
+            403,
+            "agents.site_not_listed",
+            f"The agent {agent['name']!r} may not be embedded in {site}: its owners list the sites "
+            "it may be embedded in",
+            name=agent["name"],
+            site=site,
+        )
+
+
 async def agent_at_mcp_address(request: Request, name: str) -> ServedAgent:
     """The agent ``name`` as its MCP address serves it to the caller: the entitlement alone is
     asked, and what it names is offered as far as the caller's own rights reach."""
@@ -230,6 +263,7 @@ async def agent_to_chat_with(request: Request, name: str) -> ServedAgent:
     _require_user(request)
     require_capability_request(request, Capability.CHAT.value)
     held = await agent_to_use(acting_role_of_request(request), name)
+    _require_site(request, held)
     if not held["chat_page"]:
         raise ApiError(
             404,
@@ -255,6 +289,7 @@ async def list_agents(request: Request) -> dict:
 async def get_agent(request: Request, name: str) -> dict:
     _require_user(request)
     held = await agent_to_use(acting_role_of_request(request), name)
+    _require_site(request, held)
     offer = offered(held, _reach(request))
     assert offer is not None  # agent_to_use refused whoever is not entitled to it
     return _answer(request, offer)
@@ -439,6 +474,7 @@ async def _offered_parts(conn: "Connection", request: Request, name: str) -> _Of
     offer = None if held is None else offered(held, _reach(request))
     if held is None or offer is None:
         raise _not_found(name)
+    _require_site(request, held)
     layout = [LayoutBlock.model_validate(b) for b in held["layout"]]
     return _Offered(contract_of(held), settings_of(held), layout, held["views"], offer["domains"])
 
