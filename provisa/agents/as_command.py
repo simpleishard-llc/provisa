@@ -265,7 +265,9 @@ async def run(fn: Mapping[str, Any], args: Mapping[str, Any], state: Any, role_i
         state,
         role_id,
         [{"role": "user", "content": _message(question, asked)}],
-        request=request,
+        # Called as a command, no HTTP request is behind the turn and no person is there: no
+        # admin route is open to it (polly_person.person_of), as for any caller with none.
+        request=None,
         domains=sorted(scope),
         agent=CalledTurn(served),
         budget=shared_budget(),
