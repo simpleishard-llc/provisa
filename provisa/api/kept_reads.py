@@ -424,11 +424,14 @@ def untaken(job: Any, wait_s: float) -> None:  # noqa: ANN401 -- http_graphql.Jo
 
 def open_for(opening: Any) -> None:  # noqa: ANN401 -- http_graphql.Opening
     """Open the connection a read of the adapter waits for, on a thread of its own. Where none can
-    be, the read raises what its source's pool raised, as Python's own does (REQ-2404)."""
+    be, the read raises what its source's pool raised, as Python's own does (REQ-2404), told as an
+    error of a source is (REQ-2087)."""
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
+    from provisa.security.source_errors import source_errors
 
     try:
-        PostgreSQLDriver.open_for(opening.lender)
+        with source_errors(of_a_role=True):
+            PostgreSQLDriver.open_for(opening.lender)
     except Exception as exc:  # noqa: BLE001 -- the read's to raise
         if not opening.failed(str(exc), exc):
             log.warning(

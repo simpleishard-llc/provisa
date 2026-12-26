@@ -25,11 +25,14 @@ from provisa.compiler.sql_types import fill_alias, key_list
 from provisa.gql.label_map import GRAPH_ID, LABELS_COLUMN, NODE_ID, PART_KEY, is_session_node
 from provisa.gql.path_walk import graph_identity
 from provisa.gql.select_builder import (
+    ELEMENTS_BUILT,
     NODE_KEY_PROPERTY,
+    TOLD_APART_AS,
     node_identity,
     node_key,
     node_key_text,
     path_edge_json,
+    value_identity,
 )
 from provisa.gql.translator_helpers import (
     _const_literal,
@@ -120,6 +123,77 @@ def held_by_any(prop: str, labels: "list[str]", lm: "CypherLabelMap") -> bool:
     return any(
         nm is not None and nm.physical_properties.get(prop)
         for nm in (lm.nodes.get(label) for label in labels)
+    )
+
+
+def holds_session_nodes(lm: "CypherLabelMap") -> bool:
+    """Whether ``lm`` reads any node of a graph session's own (provisa.ephemeral.read.overlay)."""
+    return any(is_session_node(nm) for nm in lm.nodes.values())
+
+
+#: The columns a UNION's rows carry beside what they answer (each_value_once): the part a row is
+#: of, and what tells its n-th value apart.
+_PART, _TOLD = "__part", "__told"
+_TEXTS = exp.DataType.build("VARCHAR[]", dialect="postgres")
+
+
+def each_value_once(
+    parts: "list[tuple[exp.Select | exp.Union, list[tuple[exp.Identifier, exp.Expr]]]]",
+) -> "exp.Select | exp.Union":
+    """The rows of a graph session's UNION ``parts``, each part with the name and projection of its
+    every column in order, and each node, edge and path in them read one way: as the first part that
+    answers it reads it. Two labels of one node read it as two values -- the label named, and the
+    columns of that label -- which are told apart as one (value_identity)."""
+    told = [
+        n for n in range(len(parts[0][1])) if any(TOLD_APART_AS in c[n][1].meta for _, c in parts)
+    ]
+    if not told:
+        rows = parts[0][0]
+        for query, _ in parts[1:]:
+            rows = exp.Union(this=rows, expression=query, distinct=False)
+        return rows
+    union: exp.Select | exp.Union | None = None
+    for at, (query, columns) in enumerate(parts):
+        alias = f"_part{at}"
+        selected: list[exp.Expr] = []
+        identities: list[exp.Expr] = []
+        for n, (name, projection) in enumerate(columns):
+            value: exp.Expression = exp.column(name.copy(), table=alias)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            of = projection.meta.get(TOLD_APART_AS)
+            if isinstance(projection.unalias(), exp.Null):
+                # Written again: a null read from a subquery has a type (PostgreSQL's text).
+                value, of = exp.null(), None
+            elif of is not None and of[1]:
+                # A walk's list is one of JSON values, a pattern's one JSON value: JSON, both.
+                value = exp.cast(exp.Anonymous(this="to_json", expressions=[value]), "JSON")
+            if n in told:
+                identity = exp.null() if of is None else value_identity(value, *of)
+                identities.append(
+                    exp.alias_(exp.Cast(this=identity, to=_TEXTS.copy()), f"{_TOLD}{n}")
+                )
+            value.meta[ELEMENTS_BUILT] = True
+            selected.append(exp.alias_(value, name.copy()))
+        selected += [exp.alias_(exp.Literal.number(at), _PART), *identities]
+        arm = exp.select(*selected).from_(
+            exp.alias_(exp.Subquery(this=query), alias=alias, table=True)
+        )
+        union = arm if union is None else exp.Union(this=union, expression=arm, distinct=False)
+    answered: list[exp.Expr] = []
+    for n, (name, _) in enumerate(parts[0][1]):
+        value: exp.Expression = exp.column(name.copy(), table="_read")  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        if n in told:
+            identity = exp.column(f"{_TOLD}{n}", table="_read")
+            first = exp.Window(
+                this=exp.FirstValue(this=value.copy()),
+                partition_by=[identity],
+                order=exp.Order(expressions=[exp.Ordered(this=exp.column(_PART, table="_read"))]),
+            )
+            untold = exp.Is(this=identity.copy(), expression=exp.null())
+            value = exp.Case(ifs=[exp.If(this=untold, true=value)], default=first)
+        value.meta[ELEMENTS_BUILT] = True
+        answered.append(exp.alias_(value, name.copy()))
+    return exp.select(*answered).from_(
+        exp.alias_(exp.Subquery(this=union), alias="_read", table=True)
     )
 
 

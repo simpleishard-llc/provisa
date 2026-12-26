@@ -417,6 +417,32 @@ def test_a_read_that_fails_at_a_row_ends_as_pythons_does(server, records, at):
     assert [r["status_code"] for r in kept] == [500, 200, 200]
 
 
+def test_a_read_that_fails_part_way_is_told_as_pythons_is(server, records):
+    """The answer names what failed, in the words Python's own path has for it."""
+    query = "{ brittle(order_by: {id: asc}) { id part } zones(order_by: {id: asc}) { id } }"
+    at = _STREAM_BATCH_ROWS + 30_000
+    _kept(server, query, role="reader")
+    with psycopg.connect(_dsn(server), autocommit=True) as conn:
+        conn.execute("ALTER TABLE public.brittle RENAME TO brittle_kept")
+        # The same columns, one of them now a text that is no number at row `at`.
+        conn.execute(
+            "CREATE VIEW public.brittle AS SELECT id, "
+            f"(CASE WHEN id = {at} THEN 'row-' || id ELSE '1' END)::integer AS part, whole "
+            "FROM public.brittle_kept ORDER BY id"
+        )
+        try:
+            served = _state(server)["served"]
+            failed = _ask(server, query, role="reader")
+            assert _state(server)["served"] == served + 1
+            pythons = _ask(server, query, role="reader", **_PYTHONS)
+            records.settled()
+        finally:
+            conn.execute("DROP VIEW public.brittle")
+            conn.execute("ALTER TABLE public.brittle_kept RENAME TO brittle")
+    assert json.loads(failed.body)["errors"] == json.loads(pythons.body)["errors"]
+    assert b"row-" not in failed.body
+
+
 def test_a_value_root_after_a_list_already_sent_fails_the_request_as_pythons_does(server, records):
     """Python's own path reads every value root (an aggregate's map, a ``_by_pk`` row) before it
     writes anything of the answer, and only then each list (``endpoint._answer_of_parts``): a value
