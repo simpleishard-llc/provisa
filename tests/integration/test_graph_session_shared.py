@@ -748,6 +748,27 @@ def _script(boot) -> str:
 
 
 @pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
+def test_a_projection_reads_the_nodes_of_any_of_its_labels(server, rows):
+    """REQ-347: a model label beside a session's own names the nodes of both, however written."""
+    relationships = (
+        "MATCH (a:People)-[:IS_BOSS]->(b:People) RETURN id(a) AS source, id(b) AS target"
+    )
+    try:
+        rows(server, "CREATE (:Scratch {n: 7})")
+        for i, nodes in enumerate(
+            ("(n) WHERE n:People OR n:Scratch", "(n:People|Scratch)", "(n:Scratch|People)")
+        ):
+            (made,) = rows(
+                server,
+                f"CALL gds.graph.project.cypher('either{i}', 'MATCH {nodes} RETURN id(n) AS id', "
+                f"'{relationships}') YIELD nodeCount",
+            )
+            assert made == {"nodeCount": 3}, nodes
+    finally:
+        assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
+
+
+@pytest.mark.parametrize("rows", [_rows, _bolt_rows], ids=["http", "bolt"])
 def test_a_score_is_written_on_the_nodes_of_the_session(server, rows):
     """REQ-2448: gds.pageRank.write sets a property on model nodes and the session's own, each held
     in the session: read back on every worker, in its script, replayed by it, gone at a clear."""
