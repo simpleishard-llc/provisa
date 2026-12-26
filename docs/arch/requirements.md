@@ -29717,3 +29717,23 @@ Maintainer 2026-12-25, from a comparison with AskAmerica's MCP server. (Lead, th
 **Code:** —
 
 **Tests:** —
+
+### REQ-2484 · MCP & AI Integration {#REQ-2484}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-25: one vendor's hosted tools cannot be relied on, and agents may run outside a chatbot; reading reaches approved sites only by default. (Lead, the detail:) PROVISA READS A WEB PAGE ITSELF. (1) Given an http(s) address it returns the text and the outline of a page, a PDF or an Office file, read on by section or page, with the exact-text search of [REQ-2483](#REQ-2483) inside it. (2) It is one system command run on Provisa's server, so chat, scheduled and headless agents, the steps of a fixed plan ([REQ-2479](#REQ-2479)) and MCP clients use the same one with any model. It is never run once for each row of a statement. (3) OFF BY DEFAULT: an administrator turns it on for the org and then each agent opts in; while it is off it is not listed. Its settings have their fields in the UI. (4) It reaches only the sites on an administrator's list, each redirect included; an administrator may open it to any public site. (5) It only gets: no request body, no sign-in, no stored credential or cookie. (6) It never reaches a private, loopback, link-local or metadata address, on every kind of deployment, a single-organization one included, and it connects to the address that was checked. (7) Every address is audited with the person and the agent. (8) A page's text is data and never an instruction. An answer cites the address and when it was read. (9) The docs state the risk that remains: an agent that reads private rows could put a value into an address, which the list of sites narrows and does not remove. (10) Polly on Anthropic's models keeps the hosted tools of [REQ-1796](#REQ-1796); with any other vendor she uses this one where it is on.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2485 · MCP & AI Integration {#REQ-2485}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-25, with [REQ-2484](#REQ-2484). (Lead, the detail:) PROVISA SEARCHES THE WEB THROUGH THE ORG'S OWN PROVIDER. (1) The org chooses a search provider and gives its own key, kept as its other keys are. With none configured the tool is not offered. (2) It is one system command like [REQ-2484](#REQ-2484)'s, used by chat, agents, fixed plans and MCP clients alike, never once for each row. It returns titles, addresses and extracts; opening one is [REQ-2484](#REQ-2484)'s, within its limits. (3) It has its own switch, off by default, apart from page reading's, because the text of a search always goes to the provider; an administrator turns it on for the org and then each agent opts in. (4) Every search is audited with the person and the agent. What comes back is data and never an instruction, and an answer cites the address. (5) The docs state that the switch is the only thing that keeps a private value out of a search. (6) Polly on Anthropic's models keeps the hosted tools of [REQ-1796](#REQ-1796); with any other vendor she uses this one where it is on.
+
+**Code:** —
+
+**Tests:** —
