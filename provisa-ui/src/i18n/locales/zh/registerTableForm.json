@@ -131,6 +131,8 @@
     "errorSparqlQuery": "请输入产生表中各行的 SPARQL 查询。",
     "errorQueryPreviewFirst": "请先预览查询，以便了解列及其类型。",
     "previewFailed": "预览失败：{{error}}",
-    "previewNoRows": "预览未返回任何行。"
+    "previewNoRows": "预览未返回任何行。",
+    "modeListed": "从列表选择",
+    "modeDefined": "在此定义"
   }
 }

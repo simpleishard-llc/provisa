@@ -113,6 +113,7 @@ _READERS: dict[str, tuple[str, str]] = {
     "oracle": ("provisa.executor.drivers.oracle_arrow", "oracle_rows"),
     "clickhouse": ("provisa.executor.drivers.clickhouse", "typed_rows"),
     "postgres": ("provisa.federation.pg_runtime", "postgres_rows"),
+    "code": ("provisa.codesource.direct", "code_rows"),
 }
 _READER_OF = {function: name for name, function in _READERS.items()}
 # The readers whose batches are not what an Arrow encoder writes the miss's rows as: the PostgreSQL

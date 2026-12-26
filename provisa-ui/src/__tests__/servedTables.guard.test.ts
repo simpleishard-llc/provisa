@@ -254,6 +254,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "saveDiscoveryScoreFilter",
     "saveDiscoveryThreshold",
     "clearRejectedCandidates",
+    // A table defined in its source's mapping (REQ-2234), refused once registered: registering it
+    // afterwards is what changes a table.
+    "defineSourceTable",
     // The deployment's settings.
     "setFederationEngine",
     "setOrgEngine",

@@ -209,7 +209,13 @@
       "vendor_unknown": "{{vendor}} toont hier geen modellen; voer de modelnaam in.",
       "answer_unreadable": "Het antwoord van het model bevatte geen leesbare lijst.",
       "source_tables_outside_domains": "De gekozen brontabellen vallen buiten de domeinen die in het domeinfilter zijn geselecteerd: {{names}}.",
-      "target_tables_outside_domains": "De gekozen doeltabellen vallen buiten de domeinen die in het domeinfilter zijn geselecteerd: {{names}}."
+      "target_tables_outside_domains": "De gekozen doeltabellen vallen buiten de domeinen die in het domeinfilter zijn geselecteerd: {{names}}.",
+      "defined_table_field_required": "{{field}} is verplicht.",
+      "defined_table_key_pattern_unreadable": "Deze engine leest de Redis-tabel {{table}} alleen uit de sleutels {{expected}}, niet uit {{pattern}}. Noem de tabel naar het sleutelvoorvoegsel.",
+      "defined_table_value_type_unreadable": "Deze engine kan geen Redis-waarden van het type {{value_type}} lezen; hash en string wel.",
+      "defined_table_range_invalid": "Het tijdsbereik {{range}} is geen getal gevolgd door s, m, h of d, zoals 1h.",
+      "defined_table_engine_reads_live": "Deze engine leest {{source_type}} via een eigen connector, die geen gedefinieerde tabellen kent. Kies de tabel uit de lijst.",
+      "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd."
     },
     "llm": {
       "request_failed": "Het verzoek aan het model is mislukt: {{reason}}",

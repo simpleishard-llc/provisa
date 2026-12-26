@@ -6253,6 +6253,14 @@ def create_app() -> FastAPI:
             content={"detail": str(exc), "code": "data.statement_not_served", "params": {}},
         )
 
+    from provisa.compiler.definitions import NotAvailableHere as _NotAvailableHere
+
+    @app.exception_handler(_NotAvailableHere)
+    async def _not_available_here_handler(_req: _Request, exc: _NotAvailableHere):  # noqa: F841  # pyright: ignore[reportUnusedFunction, reportUnusedVariable]
+        # A statement this surface does not carry (one on a session's temporary table, say), told in
+        # its own words: a client error. A refusal with its own handler above keeps its own answer.
+        return _JSONResponse(status_code=400, content={"detail": str(exc)})
+
     from provisa.vector.registry import VectorModelError as _VectorModelError
 
     @app.exception_handler(_VectorModelError)

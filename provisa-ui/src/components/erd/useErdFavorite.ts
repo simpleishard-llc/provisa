@@ -16,36 +16,11 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "react-router-dom";
-import { fetchFavorite } from "../../api/favorites";
+import { isGraphState } from "../../api/favorites";
 import type { ErdDiagramState } from "../../api/erdLayouts";
 import { useDomainFilter } from "../../context/DomainFilterContext";
+import { useFavoriteOpening, useOpenedFavorite } from "../../hooks/useOpenedFavorite";
 import { useErdParameterized, type ErdPlace } from "./useErdOptions";
-import { useErdView } from "./useErdView";
-
-/** One opening of a favorite: the same one opened again from Favorites is another. */
-interface Opening {
-  id: number;
-  /** When it was pressed in Favorites; null from a link, and once the page writes its own link. */
-  pressed: number | null;
-}
-
-/** The opening the link asks for; null with none. */
-export function useFavoriteOpening(): Opening | null {
-  const { favorite } = useErdView();
-  const press = (useLocation().state as { favoriteOpened?: number } | null)?.favoriteOpened ?? null;
-  const [opening, setOpening] = useState<Opening | null>(null);
-  if (favorite === null) {
-    if (opening !== null) setOpening(null);
-  } else if (
-    opening === null ||
-    opening.id !== favorite ||
-    (press !== null && press !== opening.pressed)
-  ) {
-    setOpening({ id: favorite, pressed: press });
-  }
-  return opening;
-}
 
 export function useErdFavorite(
   place: ErdPlace,
@@ -63,33 +38,10 @@ export function useErdFavorite(
   const { selectDomains, domainsPending } = useDomainFilter();
   const [, includeParameterized] = useErdParameterized(place);
 
-  const [read, setRead] = useState<{
-    opening: Opening;
-    state: ErdDiagramState | null;
-    error: string | null;
-  } | null>(null);
-  useEffect(() => {
-    if (opening === null) return;
-    let live = true;
-    fetchFavorite(opening.id).then(
-      ({ state }) => {
-        if (!live) return;
-        setRead({
-          opening,
-          state,
-          error: state === null ? t("favorites.unavailableHint") : null,
-        });
-      },
-      (e: Error) => {
-        if (live) setRead({ opening, state: null, error: e.message });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [opening, t]);
-  const answer = read !== null && read.opening === opening ? read : null;
-  const state = answer?.state ?? null;
+  const { favorite, error } = useOpenedFavorite(opening);
+  const held = favorite?.state ?? null;
+  // A graph's favorite is of no ERD: its link names another page.
+  const state = held === null || isGraphState(held) ? null : held;
 
   const pressed = opening !== null && opening.pressed !== null;
   const [applied, setApplied] = useState<ErdDiagramState | null>(null);
@@ -106,6 +58,6 @@ export function useErdFavorite(
   return {
     opened: !pressed || state === applied ? state : null,
     pressed,
-    error: answer?.error ?? null,
+    error: held !== null && state === null ? t("favorites.unavailableHint") : error,
   };
 }

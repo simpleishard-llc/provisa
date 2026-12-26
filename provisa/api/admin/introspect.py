@@ -1026,10 +1026,17 @@ async def _es_source_row(source_id: str, config_conn: "Connection") -> dict | No
     return dict(row._mapping) if row is not None else None
 
 
+def _declared_and_live(mapping: dict, live: list[str]) -> list[str]:  # REQ-2234
+    """The tables a source's mapping declares, then those its server lists under other names: a
+    table defined in Register tables joins the list, and hides none of it."""
+    declared = [t["name"] for t in mapping.get("tables", []) if t.get("name")]
+    return declared + [name for name in live if name not in declared]
+
+
 async def _native_tables_elasticsearch(  # REQ-1672
     source_id: str, schema_name: str, config_conn: "Connection", state
 ) -> "list[AvailableTableType] | None":
-    """The mapping DSL's tables when the source declares any, else the live indices."""
+    """The mapping DSL's tables the source declares, then the live indices."""
     import asyncio as _asyncio
 
     from provisa.api.admin.types import AvailableTableType
@@ -1043,12 +1050,8 @@ async def _native_tables_elasticsearch(  # REQ-1672
     mapping = row.get("mapping") or {}
     if isinstance(mapping, str):
         mapping = json.loads(mapping)
-    declared = [t["name"] for t in mapping.get("tables", []) if t.get("name")]
-    if declared:
-        return [AvailableTableType(name=n, comment=None) for n in declared]
-    conn = _es_connection_for(row, state)
-    names = await _asyncio.to_thread(list_indices, conn)
-    return [AvailableTableType(name=n, comment=None) for n in names]
+    live = await _asyncio.to_thread(list_indices, _es_connection_for(row, state))
+    return [AvailableTableType(name=n, comment=None) for n in _declared_and_live(mapping, live)]
 
 
 async def _native_tables_pinot(  # REQ-1730
@@ -1138,7 +1141,7 @@ def _redis_connection_for(row: dict, state) -> "RedisConnection":  # REQ-1675
 async def _native_tables_redis(  # REQ-1675
     source_id: str, schema_name: str, config_conn: "Connection", state
 ) -> "list[AvailableTableType] | None":
-    """The mapping DSL's tables when the source declares any, else the key prefixes present."""
+    """The mapping DSL's tables the source declares, then the key prefixes present."""
     import asyncio as _asyncio
 
     from provisa.api.admin.types import AvailableTableType
@@ -1152,11 +1155,8 @@ async def _native_tables_redis(  # REQ-1675
     mapping = row.get("mapping") or {}
     if isinstance(mapping, str):
         mapping = json.loads(mapping)
-    declared = [t["name"] for t in mapping.get("tables", []) if t.get("name")]
-    if declared:
-        return [AvailableTableType(name=n, comment=None) for n in declared]
-    names = await _asyncio.to_thread(list_prefixes, _redis_connection_for(row, state))
-    return [AvailableTableType(name=n, comment=None) for n in names]
+    live = await _asyncio.to_thread(list_prefixes, _redis_connection_for(row, state))
+    return [AvailableTableType(name=n, comment=None) for n in _declared_and_live(mapping, live)]
 
 
 def _cassandra_connection_for(row: dict, state) -> "CassandraConnection":  # REQ-1676
@@ -1243,7 +1243,7 @@ def _prometheus_connection_for(row: dict, state) -> "PrometheusConnection":  # R
 async def _native_tables_prometheus(  # REQ-1689
     source_id: str, schema_name: str, config_conn: "Connection", state
 ) -> "list[AvailableTableType] | None":
-    """The mapping DSL's tables when the source declares any, else the metric names."""
+    """The mapping DSL's tables the source declares, then the metric names."""
     import asyncio as _asyncio
 
     from provisa.api.admin.types import AvailableTableType
@@ -1257,11 +1257,8 @@ async def _native_tables_prometheus(  # REQ-1689
     mapping = row.get("mapping") or {}
     if isinstance(mapping, str):
         mapping = json.loads(mapping)
-    declared = [t["name"] for t in mapping.get("tables", []) if t.get("name")]
-    if declared:
-        return [AvailableTableType(name=n, comment=None) for n in declared]
-    names = await _asyncio.to_thread(list_metrics, _prometheus_connection_for(row, state))
-    return [AvailableTableType(name=n, comment=None) for n in names]
+    live = await _asyncio.to_thread(list_metrics, _prometheus_connection_for(row, state))
+    return [AvailableTableType(name=n, comment=None) for n in _declared_and_live(mapping, live)]
 
 
 async def _native_tables_rdbms(  # REQ-012, REQ-252

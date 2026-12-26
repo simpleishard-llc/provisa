@@ -1242,6 +1242,32 @@ export async function discoverSourceSchema(
   return resp.json();
 }
 
+/** REQ-2234: a table defined on a Redis, Elasticsearch or Prometheus source, each type's fields. */
+export interface DefinedTableInput {
+  name: string;
+  columns: { name: string; data_type: string; path?: string }[];
+  key_pattern?: string;
+  key_column?: string;
+  value_type?: string;
+  index?: string;
+  metric?: string;
+  value_column?: string;
+  default_range?: string;
+}
+
+// REQ-2234: write a defined table to its source's mapping, so that it can be registered and read.
+export async function defineSourceTable(sourceId: string, table: DefinedTableInput): Promise<void> {
+  const resp = await fetch(`${API_BASE_RAW}/admin/schema-discovery/tables/${sourceId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(table),
+  });
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => ({ detail: resp.statusText }));
+    throw new Error(serverMessage(body, requestFailed("defineSourceTable", resp.status)));
+  }
+}
+
 // REQ-1093: introspect declared UNIQUE constraints for one (schema, table) to seed the
 // register/edit "Uniques" panel. Empty list when the source declares none.
 export async function fetchTableUniqueConstraints(
