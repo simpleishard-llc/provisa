@@ -141,12 +141,6 @@ _FORM_ERRORS = [
         "42P01",
         _MISSING,
     ),
-    (
-        "SELECT pg_catalog.\"pg_sequence_parameters\"('conformance.probe_sequence'::regclass::oid)"
-        " AS v",
-        "42P01",
-        _MISSING,
-    ),
     ('SELECT pg_catalog."lo_get"(424243::oid) AS v', "42704", "large object 424243 does not exist"),
     (
         'SELECT pg_catalog."lo_get"(424243::oid, 0::bigint, 2::integer) AS v',
@@ -206,6 +200,37 @@ def test_a_forms_marked_error_on_an_engine_is_told_in_its_words(dialect, sql, sq
     )
     said = told(raised, _addressed(sql, dialect))
     assert (str(said), getattr(said, "sqlstate")) == (message, sqlstate)
+
+
+#: pg_sequence_parameters raises 42P01 in constants where the relation is missing, and 42P01 in the
+#: words of the OID it read where it is no sequence: which of the two it raised is not told.
+_SEQUENCE_PARAMETERS = (
+    "SELECT pg_catalog.\"pg_sequence_parameters\"('conformance.probe_sequence'::regclass::oid) AS v"
+)
+
+
+def _raised_on(dialect: str, message: str) -> Exception:
+    """42P01 ``message`` as ``dialect`` raises it for a form: the control plane's provisa_raise, or
+    an engine's marked error."""
+    if dialect == "postgres":
+        return _postgres("42P01", message, **_RAISED_BY_PLPGSQL)
+    marked = f"{MARK} 42P01: {message}{END}"
+    if dialect == "clickhouse":
+        return _clickhouse(marked)
+    return duckdb.InvalidInputException(f"Invalid Input Error: {marked}")
+
+
+@pytest.mark.parametrize("dialect", ["postgres", "clickhouse", "duckdb"])
+def test_a_form_with_a_constant_raise_and_a_rows_raise_under_42p01_says_which_by_neither(dialect):
+    statement = _addressed(_SEQUENCE_PARAMETERS, dialect)
+    constant = told(_raised_on(dialect, _MISSING), statement)
+    of_a_row = told(_raised_on(dialect, "relation with OID 5 does not exist"), statement)
+    assert (str(constant), getattr(constant, "sqlstate")) == (
+        str(of_a_row),
+        getattr(of_a_row, "sqlstate"),
+    )
+    assert "probe_sequence" not in str(constant)
+    assert getattr(constant, "sqlstate") == "42P01"
 
 
 #: ClickHouse's refusals by name of run 51885732922, each a constant of its form.
