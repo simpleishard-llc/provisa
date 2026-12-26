@@ -102,7 +102,10 @@ describe("a hover bar", () => {
       /\.hover-bar-host:focus-within > \.hover-bar--row[,\s][^{]*\{\s*opacity: 1;/,
     );
     expect(sheet).toMatch(
-      /@media \(hover: none\) \{\s*\.hover-bar--row \{\s*opacity: 1;\s*\}\s*\}/,
+      /@media \(hover: none\) \{\s*\.hover-bar--row:not\(\.hover-bar--centred\) \{\s*opacity: 1;\s*\}\s*\}/,
+    );
+    expect(css("components/provisa-graph/canvas-controls.css")).toMatch(
+      /@media \(hover: none\) \{\s*\.pg-controls \{\s*opacity: 1;\s*\}\s*\}/,
     );
   });
 

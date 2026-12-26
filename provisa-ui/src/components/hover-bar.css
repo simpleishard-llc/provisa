@@ -41,12 +41,13 @@
   opacity: 1;
 }
 /* REQ-2431: and while its host holds the focus (the reader tabbed into the panel), and always on a
- * touch screen, where nothing is hovered. */
+ * touch screen, where nothing is hovered: a panel's bar, not the one centred on each row or cell of
+ * a list, which would stand over every value. */
 .hover-bar-host:focus-within > .hover-bar--row {
   opacity: 1;
 }
 @media (hover: none) {
-  .hover-bar--row {
+  .hover-bar--row:not(.hover-bar--centred) {
     opacity: 1;
   }
 }

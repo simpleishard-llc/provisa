@@ -15,6 +15,12 @@
 .pg-controls:has(.pg-beside) {
   opacity: 1;
 }
+/* REQ-2431: on a touch screen, where nothing is hovered, the stack stays shown. */
+@media (hover: none) {
+  .pg-controls {
+    opacity: 1;
+  }
+}
 /* What a control says beside the bar (a copy done, a recording's progress). */
 .pg-copied,
 .pg-beside {

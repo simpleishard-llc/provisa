@@ -54,14 +54,13 @@ describe("the result grid's commands", () => {
     for (const [testId] of COMMANDS) expect(within(row).queryByTestId(testId)).toBeNull();
   });
 
-  it("stand under the column headers, clear of the last column's controls", () => {
+  it("keep the last column's title clear of them", () => {
     render(<Grid />);
     const bar = screen.getByRole("toolbar", { name: "Results commands" });
-    expect(bar).toHaveClass("results-grid-commands");
-    expect(bar.parentElement!.style.getPropertyValue("--results-grid-head")).toMatch(/^\d+px$/);
+    expect(bar.parentElement).toHaveClass("results-grid-host");
     const app = readFileSync(resolve(__dirname, "../../../App.css"), "utf8");
     expect(app).toMatch(
-      /\.hover-bar--row\.results-grid-commands \{\s*inset-block-start: calc\(var\(--results-grid-head\) \+ var\(--hover-bar-inset\)\);/,
+      /\.results-grid-host \.sql-results-table thead th:last-child \.th-label \{\s*padding-inline-end: calc\(3 \* var\(--hover-bar-button\)/,
     );
   });
 

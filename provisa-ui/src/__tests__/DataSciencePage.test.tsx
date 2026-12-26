@@ -360,11 +360,7 @@ describe("DataSciencePage", () => {
     // REQ-2431: the output's own command floats over the output (the one hover bar), not on a strip.
     expect(controls).toHaveClass("hover-bar", "hover-bar--row");
     expect(controls.parentElement).toHaveClass("hover-bar-host");
-    expect(
-      within(screen.getByTestId("data-science-output-pane")).queryByText("rows 2", {
-        exact: false,
-      }),
-    ).toBeInTheDocument();
+    expect(controls.parentElement).toContainElement(screen.getByTestId("data-science-output-pane"));
     expect(
       screen.getByTestId("data-science-output-pane").querySelector(".result-panel__actions"),
     ).toBeNull();

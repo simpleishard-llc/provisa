@@ -1209,10 +1209,10 @@ main {
   border-bottom: none;
   box-shadow: inset 0 -1px 0 var(--border);
 }
-/* REQ-2431: the grid's commands stand just under its column headers (ResultsGrid sets the height),
- * so they never cover the last column's sort, group and filter controls. */
-.hover-bar--row.results-grid-commands {
-  inset-block-start: calc(var(--results-grid-head) + var(--hover-bar-inset));
+/* REQ-2431: the grid's three commands float over its top-right corner (ResultsGrid); the last
+ * column's title keeps their width free, so its sort and group controls stay clear of them. */
+.results-grid-host .sql-results-table thead th:last-child .th-label {
+  padding-inline-end: calc(3 * var(--hover-bar-button) + 4 * var(--hover-bar-inset) + 8px);
 }
 .sql-results-table th:last-child,
 .sql-results-table td:last-child {

@@ -13,7 +13,7 @@
 // viewer, and the table preview modal.
 
 import { columnLabel } from "../../lib/columnKeys";
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Anchor, Badge, Button, Text, TextInput } from "@mantine/core";
@@ -108,22 +108,6 @@ export function ResultsGrid({
   // REQ-2277 rule 4: a trace's or span's details open by the URL; the shell draws the dialog.
   const telemetry = useDialogParam(TELEMETRY_PARAM);
   const [exporting, setExporting] = useState(false);
-  // REQ-2431: the grid's commands stand just under its column headers, so they never cover the last
-  // column's sort, group and filter controls. The headers' height follows the table.
-  const headRef = useRef<HTMLTableSectionElement>(null);
-  const [headHeight, setHeadHeight] = useState(0);
-  useLayoutEffect(() => {
-    const head = headRef.current;
-    if (!head) {
-      setHeadHeight(0);
-      return;
-    }
-    const follow = () => setHeadHeight(head.offsetHeight);
-    follow();
-    const observer = new ResizeObserver(follow);
-    observer.observe(head);
-    return () => observer.disconnect();
-  }, [notice]);
   const {
     sorts,
     filters,
@@ -392,24 +376,13 @@ export function ResultsGrid({
         </div>
       )}
       {/* REQ-2431: the grid's own commands float over its top-right corner (the one HoverBar), in a
-          host that does not scroll, so they stay put while the rows scroll under them. */}
+          host that does not scroll, so they stay put while the rows scroll under them. The last
+          column's title keeps their width free (App.css), so its own controls stay clear. */}
       <div
-        className={HOVER_BAR_HOST}
-        style={
-          {
-            flex: 1,
-            minHeight: 0,
-            display: "flex",
-            flexDirection: "column",
-            "--results-grid-head": `${headHeight}px`,
-          } as CSSProperties
-        }
+        className={`${HOVER_BAR_HOST} results-grid-host`}
+        style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
       >
-        <HoverBar
-          testId="results-grid-commands"
-          label={t("sqlResultsPanel.commands")}
-          className="results-grid-commands"
-        >
+        <HoverBar testId="results-grid-commands" label={t("sqlResultsPanel.commands")}>
           <HoverBarButton
             label={copiedResults ? t("sqlResultsPanel.copied") : t("sqlResultsPanel.copy")}
             icon={
@@ -448,7 +421,7 @@ export function ResultsGrid({
                 minWidth: "100%",
               }}
             >
-              <thead ref={headRef}>
+              <thead>
                 <tr>
                   {displayColumns.map((c) => {
                     const sortIdx = sorts.findIndex((s) => s.col === c);
