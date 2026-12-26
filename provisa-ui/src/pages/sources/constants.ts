@@ -20,10 +20,9 @@ export const CHANGE_SIGNAL_LABELS: Record<string, string> = {
   kafka: "kafka",
 };
 
-/** Source types that support schema discovery via adapter. */
+/** Source types whose columns are read from what a table defined in Register tables names. */
 // REQ-1767: kafka discovers a topic's columns from Confluent Schema Registry
-// (provisa.kafka.schema_registry.discover_topic_columns) — same discover/edit/register flow as
-// the other types here.
+// (provisa.kafka.schema_registry.discover_topic_columns).
 export const DISCOVERABLE_TYPES = new Set([
   "mongodb",
   "elasticsearch",
@@ -32,14 +31,13 @@ export const DISCOVERABLE_TYPES = new Set([
   "kafka",
 ]);
 
-/** Source types that need a table mapping builder (NoSQL / non-relational). */
-export const MAPPING_TYPES = new Set([
-  "redis",
-  "mongodb",
-  "elasticsearch",
-  "cassandra",
-  "prometheus",
-]);
+/** Source types whose defined table is an entry of the source's mapping (REQ-250), the types whose
+ * readers take one (provisa/api/admin/defined_tables.py). */
+export const MAPPING_TYPES = new Set(["redis", "elasticsearch", "prometheus"]);
+
+/** REQ-2234: source types a table can be defined on in Register tables, beside those listed. */
+export const definesTables = (sourceType: string) =>
+  DISCOVERABLE_TYPES.has(sourceType) || MAPPING_TYPES.has(sourceType);
 
 /** One entry of the Sources type picker. */
 export interface SourceTypeOffer {

@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "Mapping tabella: {{sourceType}}",
-    "close": "Chiudi",
-    "tableName": "Nome tabella",
-    "tableNamePlaceholder": "es. user_sessions",
     "keyPattern": "Pattern chiave",
     "keyPatternPlaceholder": "es. user:*",
     "keyColumn": "Nome colonna chiave",
@@ -13,31 +9,12 @@
     "valueTypeString": "Stringa",
     "valueTypeZset": "Set ordinato",
     "valueTypeList": "Elenco",
-    "collection": "Raccolta",
-    "collectionPlaceholder": "es. users",
-    "autoDiscoverSchema": "Individua automaticamente lo schema",
     "indexPattern": "Pattern indice",
     "indexPatternPlaceholder": "es. nginx-access-*",
     "metricName": "Nome metrica",
     "metricNamePlaceholder": "es. http_request_duration_seconds",
     "valueColumnName": "Nome colonna valore",
     "defaultTimeRange": "Intervallo di tempo predefinito",
-    "defaultTimeRangePlaceholder": "es. 1h, 24h, 7d",
-    "labelsAsColumns": "Etichette come colonne",
-    "labelPlaceholder": "es. method",
-    "removeLabel": "Rimuovi etichetta {{label}}",
-    "addLabel": "Aggiungi etichetta",
-    "columns": "Colonne",
-    "addColumn": "Colonna",
-    "columnName": "Nome",
-    "columnType": "Tipo",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "Rimuovi colonna {{index}}",
-    "fieldRedis": "Campo Redis",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "Percorso con punti",
-    "fieldDefault": "Campo"
+    "defaultTimeRangePlaceholder": "es. 1h, 24h, 7d"
   }
 }

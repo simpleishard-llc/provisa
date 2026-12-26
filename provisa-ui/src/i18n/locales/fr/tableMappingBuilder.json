@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "Mappage de table : {{sourceType}}",
-    "close": "Fermer",
-    "tableName": "Nom de la table",
-    "tableNamePlaceholder": "p. ex. user_sessions",
     "keyPattern": "Motif de clé",
     "keyPatternPlaceholder": "p. ex. user:*",
     "keyColumn": "Nom de la colonne clé",
@@ -13,31 +9,12 @@
     "valueTypeString": "String",
     "valueTypeZset": "Sorted Set",
     "valueTypeList": "List",
-    "collection": "Collection",
-    "collectionPlaceholder": "p. ex. users",
-    "autoDiscoverSchema": "Découvrir le schéma automatiquement",
     "indexPattern": "Motif d'index",
     "indexPatternPlaceholder": "p. ex. nginx-access-*",
     "metricName": "Nom de la métrique",
     "metricNamePlaceholder": "p. ex. http_request_duration_seconds",
     "valueColumnName": "Nom de la colonne de valeur",
     "defaultTimeRange": "Plage de temps par défaut",
-    "defaultTimeRangePlaceholder": "p. ex. 1h, 24h, 7d",
-    "labelsAsColumns": "Labels en colonnes",
-    "labelPlaceholder": "p. ex. method",
-    "removeLabel": "Supprimer le label {{label}}",
-    "addLabel": "Ajouter un label",
-    "columns": "Colonnes",
-    "addColumn": "Colonne",
-    "columnName": "Nom",
-    "columnType": "Type",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "Supprimer la colonne {{index}}",
-    "fieldRedis": "Champ Redis",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "Chemin pointé",
-    "fieldDefault": "Champ"
+    "defaultTimeRangePlaceholder": "p. ex. 1h, 24h, 7d"
   }
 }

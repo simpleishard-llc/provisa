@@ -110,12 +110,6 @@ vi.mock("../../hooks/useAvailableColumnsMetadataLazy", async (importOriginal) =>
   useReadColumns: () => readColumns,
 }));
 
-vi.mock("../../components/SchemaDiscovery", () => ({
-  SchemaDiscovery: (props: { sourceId: string }) => (
-    <div data-testid="discovery-stub">discovering {props.sourceId}</div>
-  ),
-}));
-
 import { SourcesPage } from "../SourcesPage";
 import { forgetSourceKinds } from "../sources/sourceKind";
 
@@ -250,22 +244,21 @@ describe("a source's detail is a panel at the right of the list", () => {
     render(<SourcesPage />);
     // Not on the row: the list is what gives way when the panel opens.
     await screen.findByTestId("sources-row-events");
-    expect(screen.queryByTestId("sources-discover-events")).toBeNull();
+    expect(screen.queryByTestId("source-detail-edit")).toBeNull();
     await userEvent.click(screen.getByTestId("sources-row-events"));
     const head = within(panel()!);
-    expect(head.getByTestId("sources-discover-events")).toBeInTheDocument();
     expect(head.getByTestId("source-detail-edit")).toBeInTheDocument();
     expect(head.getByTestId("source-detail-delete")).toBeInTheDocument();
   });
 
-  it("opens schema discovery inside the panel, with a way back to the source", async () => {
+  // REQ-2234: a table is made in one place, the setup's Register tables step.
+  it("offers no second way to make a table beside the setup", async () => {
     render(<SourcesPage />);
     await userEvent.click(await screen.findByTestId("sources-row-events"));
-    await userEvent.click(screen.getByTestId("sources-discover-events"));
-    expect(within(panel()!).getByTestId("discovery-stub")).toHaveTextContent("events");
-    await userEvent.click(screen.getByTestId("sources-working-back"));
-    expect(screen.queryByTestId("discovery-stub")).toBeNull();
-    expect(screen.getByTestId("source-detail-edit")).toBeInTheDocument(); // the source again
+    const head = within(panel()!);
+    expect(head.getByTestId("source-detail-edit")).toBeInTheDocument();
+    expect(head.queryByRole("button", { name: "Discover" })).toBeNull();
+    expect(head.queryByRole("button", { name: "Map table" })).toBeNull();
   });
 
   it("does not close on Escape while a source is being edited", async () => {
