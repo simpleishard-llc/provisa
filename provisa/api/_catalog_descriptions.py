@@ -277,6 +277,16 @@ _TAG_INSTANCE_COLUMNS: dict[str, str] = {
     "read_roles": "The roles a metric or an agent is granted to, whose tags they read",
 }
 
+#: What a view of tag assignments says of each one's object, as tag_instances does.
+_TAGGED_OBJECT_COLUMNS: dict[str, str] = {
+    "object_id": _TAG_INSTANCE_COLUMNS["object_id"],
+    "object_domain_id": _TAG_INSTANCE_COLUMNS["domain_id"],
+    "read_all_domains": _TAG_INSTANCE_COLUMNS["read_all_domains"],
+    "read_any_domains": _TAG_INSTANCE_COLUMNS["read_any_domains"],
+    "read_term_domains": _TAG_INSTANCE_COLUMNS["read_term_domains"],
+    "read_roles": _TAG_INSTANCE_COLUMNS["read_roles"],
+}
+
 # REQ-2208 (decision 2026-11-13): the library views. What each says of the object it names is
 # tag_instances's; of the place cited or tagged, the library's.
 _LIBRARY_OBJECT_COLUMNS: dict[str, str] = {
@@ -767,6 +777,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "product_id": "Tagged data product, when the object is a data product",  # REQ-2125
         "term_id": "Tagged glossary term, when the object is a term",  # REQ-2145
         "domain_id": "Tagged domain, when the object is a domain",  # REQ-1375
+        **_TAGGED_OBJECT_COLUMNS,
     },
     # REQ-2208
     "tag_instances": _TAG_INSTANCE_COLUMNS,
@@ -830,6 +841,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "column_key": "Synthesized column identity (table_id:column_name) of the tagged "
         "column",  # REQ-1585
         "tenant_id": _TENANT,
+        **_TAGGED_OBJECT_COLUMNS,
     },
     # REQ-2091
     "sensitive_coverage": {

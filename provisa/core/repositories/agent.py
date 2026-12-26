@@ -136,8 +136,12 @@ async def list_all(conn: "Connection") -> list[dict]:
 
 
 async def delete(conn: "Connection", name: str) -> bool:
-    """Delete one agent with its tags and the values people keep for it; False when there is none. It passes the consequences gate
-    (REQ-1969); no kind of object refers to an agent. The caller holds the transaction."""
+    """Delete one agent with its tags, the values people keep for it and the entries that name it in
+    people's lists and roles' defaults (REQ-2219); False when there is none. It passes the
+    consequences gate (REQ-1969); no kind of object refers to an agent. The caller holds the
+    transaction."""
+    from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
+
     held = await get(conn, name)
     if held is None:
         return False
@@ -147,6 +151,8 @@ async def delete(conn: "Connection", name: str) -> bool:
     ref = ObjectRef("agent", name)
     await admit_delete(conn, ref, lambda blocking: AgentDeleteRefused(name, blocking))
     await remove_parts(conn, ref)
+    await drop_agent(conn, name, set_by=model_change.actor())
+    await drop_agent_from_role_defaults(conn, name)
     await conn.execute_core(_delete(agents).where(agents.c.name == name))
     return True
 

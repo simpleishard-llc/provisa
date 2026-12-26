@@ -16,6 +16,7 @@ Each capability gates a specific operation. Missing capability → rejection.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any, cast
 
@@ -904,6 +905,30 @@ def has_capability(
     return capability.value in capabilities
 
 
+#: REQ-1634, REQ-2145, REQ-2208: the right that edits each object curated outside the table
+#: registry, so the one who may change it tags it: a data product, a glossary term, a library
+#: document and its sections, a row rule and a role. The tag forms and a configuration ask it.
+TAG_CURATING_RIGHTS: dict[str, str] = {
+    "product": Capability.DATA_PRODUCT_RW.value,
+    "term": Capability.GLOSSARY_RW.value,
+    "document": Capability.GLOSSARY_RW.value,
+    "section": Capability.GLOSSARY_RW.value,
+    "rls_rule": Capability.MASKING_CONFIG.value,
+    "role": Capability.USER_MANAGEMENT.value,
+    "agent": Capability.AGENT_RW.value,  # REQ-2465
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain's editor tags it.
+    "domain": Capability.ORG_SETTINGS.value,
+}
+
+
+def tag_right(object_type: object) -> str:
+    """The right a tag on an object of ``object_type`` asks: the object's own, and for whatever the
+    table registry holds a table editor's."""
+    if isinstance(object_type, str) and object_type in TAG_CURATING_RIGHTS:
+        return TAG_CURATING_RIGHTS[object_type]
+    return Capability.TABLE_REGISTRATION.value
+
+
 # The meta views whose ROWS describe registered tables/columns and are therefore subject to the
 # REQ-1132 row-level neighbourhood scoping. Each maps to the meta-view columns that carry the
 # DESCRIBED tables' ids, so the row filter is "<column> IN (<reachable table ids>)" for each.
@@ -925,13 +950,28 @@ META_ROW_SCOPED_VIEWS: dict[str, tuple[str, ...]] = {
     # REQ-194: a name is read where the table it names (or the table holding it) is.
     "model_names_meta": ("table_id",),
 }
+
+
+@dataclass(frozen=True)
+class TagRowColumns:
+    """The names a relation of tags gives its columns of the object's kind and domain."""
+
+    kind: str = "object_kind"
+    domain: str = "domain_id"
+
+
 #: REQ-2208 (THE TAGS REPORT): the relations of tags on objects, each (domain, relation). A row is
 #: read exactly when the tag admin reads that assignment (api.admin.schema_query.
 #: _readable_assignments): by the domains of its object and the right to read a row rule, a role's
-#: definition or a metric (compiler.stage2.tag_row_predicate), never by the table scope above.
-TAG_ROW_VIEWS: frozenset[tuple[str, str]] = frozenset(
-    {(META_DOMAIN_ID, "tag_instances"), (OPS_DOMAIN_ID, "tags_report")}
-)
+#: definition or a metric (compiler.stage2.tag_row_predicate), never by the table scope above. Each
+#: is mapped to the names its columns of the object's kind and domain have.
+TAG_ROW_VIEWS: dict[tuple[str, str], TagRowColumns] = {
+    (META_DOMAIN_ID, "tag_instances"): TagRowColumns(),
+    (OPS_DOMAIN_ID, "tags_report"): TagRowColumns(),
+    # Their domain_id is the domain the tag is on, when its object is one.
+    (META_DOMAIN_ID, "tag_assignments_meta"): TagRowColumns("object_type", "object_domain_id"),
+    (META_DOMAIN_ID, "tag_expiry"): TagRowColumns("object_type", "object_domain_id"),
+}
 #: REQ-2208 (decision 2026-11-13): the relations connecting tags, library documents and sections,
 #: and objects, each (domain, relation) to whether its rows may name an object. A row is read where
 #: its document is, as a library document is (its ``read_document_domains``); a row naming an object

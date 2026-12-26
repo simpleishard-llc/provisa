@@ -222,7 +222,14 @@ async def report(control_plane):
     handbook's and the policy's object keys."""
     db = control_plane.org()
     async with db.acquire() as conn:
-        for name in ("derived_tags", "effective_column_tags", "tag_instances"):
+        for name in (
+            "derived_tags",
+            "effective_column_tags",
+            "tag_instances",
+            "tag_objects",
+            "tag_assignments",
+            "tag_expiry",
+        ):
             await conn.execute_core(text(_META_TABLE_VIEWS[name]))
         await conn.execute_core(text(_OPS_REPORT_VIEWS["tags_report"]))
         handbook, policy = await _model(conn)
@@ -240,7 +247,8 @@ async def report(control_plane):
         )
         await tag_repo.assign(conn, _on_column("checked", "email"))
         for assignment in REVIEWED_ON:
-            await tag_repo.assign(conn, assignment)
+            planned = assignment.model_copy(update={"expires_on": "2999-01-01"})
+            await tag_repo.assign(conn, planned)
         for document_id in (handbook, policy):
             await tag_repo.assign(
                 conn,
@@ -275,7 +283,12 @@ def test_the_tags_report_is_a_meta_table_and_a_standard_report():
     assert "tag_instances" in _META_TABLES
     # A standard report is an ops-domain relation; the Reports list is the ops domain's tables.
     assert "tags_report" in _OPS_REPORT_VIEWS
-    assert TAG_ROW_VIEWS == {(META_DOMAIN_ID, "tag_instances"), (OPS_DOMAIN_ID, "tags_report")}
+    assert TAG_ROW_VIEWS.keys() == {
+        (META_DOMAIN_ID, "tag_instances"),
+        (OPS_DOMAIN_ID, "tags_report"),
+        (META_DOMAIN_ID, "tag_assignments_meta"),
+        (META_DOMAIN_ID, "tag_expiry"),
+    }
     # Read as the tag admin reads assignments, not by the catalog's table scope.
     assert "tag_instances" not in META_ROW_SCOPED_VIEWS
 
@@ -373,17 +386,22 @@ async def test_each_row_rolls_up_to_a_status_with_its_reason(report):
 
 
 async def _read(db, role: dict, readable_in: frozenset[str] | None) -> set[str]:
-    """The object keys of the reviewed tag's rows ``role`` reads."""
-    predicate = tag_row_predicate(role, readable_in).sql(dialect="postgres")
+    """The object keys of the reviewed tag's rows ``role`` reads, in the report; the relations of
+    assignments read the same ones, but for the library's, which they do not hold."""
+    read: dict[str, set[str]] = {}
     async with db.acquire() as conn:
-        read = (
-            await conn.execute_core(
-                text(
-                    f"SELECT object_key FROM tags_report WHERE tag_id = 'reviewed' AND {predicate}"
-                )
+        for (_domain, relation), columns in TAG_ROW_VIEWS.items():
+            predicate = tag_row_predicate(role, readable_in, columns).sql(dialect="postgres")
+            rows = await conn.execute_core(
+                text(f"SELECT object_key FROM {relation} WHERE tag_id = 'reviewed' AND {predicate}")
             )
-        ).fetchall()
-    return {r[0] for r in read}
+            keys = [r[0] for r in rows.fetchall()]
+            assert len(keys) == len(set(keys)), relation
+            read[relation] = set(keys)
+    assert read["tag_instances"] == read["tags_report"]
+    held = {k for k in read["tags_report"] if not k.startswith("document:")}
+    assert read["tag_assignments_meta"] == read["tag_expiry"] == held
+    return read["tags_report"]
 
 
 def _role(role_id: str, *capabilities: str) -> dict:
@@ -477,7 +495,10 @@ async def test_a_whole_catalog_reader_without_the_rights_reads_no_rule_role_or_m
 @pytest.mark.asyncio
 async def test_a_table_or_column_tag_is_read_in_the_tables_domain(report):
     db = report[0]
-    predicate = tag_row_predicate(_role("clerk"), frozenset({"sales"})).sql(dialect="postgres")
+    columns = TAG_ROW_VIEWS[(OPS_DOMAIN_ID, "tags_report")]
+    predicate = tag_row_predicate(_role("clerk"), frozenset({"sales"}), columns).sql(
+        dialect="postgres"
+    )
     async with db.acquire() as conn:
         read = (
             await conn.execute_core(
@@ -496,12 +517,14 @@ async def test_a_table_or_column_tag_is_read_in_the_tables_domain(report):
     assert ("owner_reviewed", "table:2") not in {tuple(r) for r in read}
 
 
-def test_the_compiler_applies_the_predicate_to_both_relations():
+def test_the_compiler_applies_the_predicate_to_every_relation():
     ctx = CompilationContext()
     for tid, name, domain, field in (
         (100, "tag_instances", META_DOMAIN_ID, "tag_instances"),
         # An ops table's field carries its schema's prefix (naming.SYSTEM_SCHEMA_GQL_PREFIX).
         (101, "tags_report", OPS_DOMAIN_ID, "op_tags_report"),
+        (102, "tag_assignments_meta", META_DOMAIN_ID, "tag_assignments"),
+        (103, "tag_expiry", META_DOMAIN_ID, "tag_expiry"),
     ):
         ctx.tables[name] = TableMeta(
             table_id=tid,
@@ -526,6 +549,6 @@ def test_the_compiler_applies_the_predicate_to_both_relations():
         write_rules: dict = {}
 
     gov = build_governance_context("sales", _NoRules(), {}, ctx, [], role)
-    expected = tag_row_predicate(role, frozenset({"sales"}))
-    assert gov.rls_rules[100] == expected
-    assert gov.rls_rules[101] == expected
+    for tid, tm in ((tm.table_id, tm) for tm in ctx.tables.values()):
+        columns = TAG_ROW_VIEWS[(tm.domain_id, tm.table_name)]
+        assert gov.rls_rules[tid] == tag_row_predicate(role, frozenset({"sales"}), columns)

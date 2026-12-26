@@ -232,13 +232,12 @@ class Catalog:
         return _object("command", found["name"], uri, [found["domain_id"]])
 
     async def agent(self, name: str) -> dict[str, Any] | None:
-        """An agent granted to the viewer."""
-        from provisa.agents.offer import granted
+        """An agent the viewer is entitled to."""
         from provisa.core.repositories import agent as agent_repo
-        from provisa.security.meta_role import reader_chain
+        from provisa.entitlements.runtime import reaches_agent
 
         found = await agent_repo.get(self._conn, name)
-        if found is None or not granted(found, reader_chain(self._state, self._viewer.role)):
+        if found is None or not reaches_agent(self._state, self._viewer.role, found):
             return None
         uri = model_uri.agent_uri(self._org, found["domain_id"], found["name"])
         return _object("agent", found["name"], uri, [found["domain_id"]])

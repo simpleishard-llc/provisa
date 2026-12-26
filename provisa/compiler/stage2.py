@@ -79,6 +79,7 @@ from provisa.security.masking import mask_expression
 from provisa.transpiler.node_names import pg_call_name
 
 if TYPE_CHECKING:
+    from provisa.security.rights import TagRowColumns
     from provisa.compiler.row_limit import RowLimit
 
 
@@ -202,9 +203,10 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # REQ-2219: the person's mask over this role's schema, when it narrows anything
     # (compiler/entitlement_rule.py); None when nothing is narrowed.
     entitlement_mask: Any = None
-    # REQ-2465: per relation whose rows may name an agent (the tags relations), the domains the role
-    # defines agents in, whose agents it reads though the person's mask leaves them out.
-    agent_rows: dict[int, frozenset[str]] = field(default_factory=dict)
+    # REQ-2465: per relation whose rows may name an agent (the tags relations), the names of its
+    # columns of the object, and the domains the role defines agents in, whose agents it reads though
+    # the person's mask leaves them out.
+    agent_rows: dict[int, tuple[TagRowColumns, frozenset[str]]] = field(default_factory=dict)
     # Per table, its registered primary key's columns (CompilationContext.pk_columns): the key a
     # write that reads beyond its target matches its rows by (REQ-039).
     pk_columns: dict[int, list[str]] = field(default_factory=dict)
@@ -527,10 +529,12 @@ def _holds(column: str, value: str) -> exp.Expr:  # pyright: ignore[reportPrivat
     return exp.GT(this=found, expression=exp.Literal.number(0))
 
 
-def tag_row_predicate(role: dict, readable_in: frozenset[str] | None) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-2208
+def tag_row_predicate(  # REQ-2208
+    role: dict, readable_in: frozenset[str] | None, columns: TagRowColumns
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """Which rows of a tags relation (security.rights.TAG_ROW_VIEWS) ``role`` reads, as the tag
     admin reads assignments (api.admin.schema_query._readable_assignments), from the relation's
-    read columns (api._meta_views._tag_instances_sql).
+    read columns (api._meta_views._tag_instances_sql) and those ``columns`` names.
 
     Within ``readable_in`` (None: domains gate nothing): every domain of ``read_all_domains`` (a
     table's, a relationship's two tables', a command's, a product's, the domains a row rule decides
@@ -542,7 +546,7 @@ def tag_row_predicate(role: dict, readable_in: frozenset[str] | None) -> exp.Exp
     reads no role's or metric's tag but by those rights: its members are not in its role."""
     from provisa.security.rights import Capability, has_capability, is_meta_role_id
 
-    kind = exp.column("object_kind")
+    kind = exp.column(columns.kind)
     terms: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     if readable_in is not None:
         stripped: exp.Expr = exp.column("read_all_domains")  # pyright: ignore[reportPrivateImportUsage]
@@ -587,7 +591,9 @@ def tag_row_predicate(role: dict, readable_in: frozenset[str] | None) -> exp.Exp
             not_agent = exp.Or(this=not_agent, expression=_holds("read_roles", r))
         if defines_agents and readable_in:
             within = [exp.Literal.string(d) for d in sorted(readable_in)]
-            not_agent = exp.Or(this=not_agent, expression=_in_list(exp.column("domain_id"), within))
+            not_agent = exp.Or(
+                this=not_agent, expression=_in_list(exp.column(columns.domain), within)
+            )
         terms.append(exp.paren(not_agent))
     return exp.and_(*terms, copy=False)
 
@@ -599,18 +605,15 @@ def library_row_predicate(  # REQ-2208
     whose document it reads, as a library document is read (``read_document_domains``, the
     glossary's rule), and of a relation whose rows may name an object, a row naming one
     (``object_key`` set) only where it reads the tag on that object (:func:`tag_row_predicate`)."""
-    from provisa.security.rights import LIBRARY_ROW_VIEWS, META_DOMAIN_ID
+    from provisa.security.rights import LIBRARY_ROW_VIEWS, META_DOMAIN_ID, TagRowColumns
 
     terms: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     if readable_in is not None:
         terms.append(_readable_term_predicate("read_document_domains", frozenset(readable_in)))
     if LIBRARY_ROW_VIEWS[(META_DOMAIN_ID, relation)]:
         no_object = exp.Is(this=exp.column("object_key"), expression=exp.Null())
-        terms.append(
-            exp.paren(
-                exp.Or(this=no_object, expression=exp.paren(tag_row_predicate(role, readable_in)))
-            )
-        )
+        object_rows = tag_row_predicate(role, readable_in, TagRowColumns())
+        terms.append(exp.paren(exp.Or(this=no_object, expression=exp.paren(object_rows))))
     if not terms:
         return exp.true()
     return exp.and_(*terms, copy=False)
@@ -1488,17 +1491,12 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             )
 
     # REQ-2208 (THE TAGS REPORT): a tag on an object is read where the tag admin reads it.
-    from provisa.security.rights import TAG_ROW_VIEWS
+    from provisa.security.rights import TAG_ROW_VIEWS, TagRowColumns
 
-    tag_relations = {
-        tm.table_id: tm
-        for tm in ctx.tables.values()
-        if (getattr(tm, "domain_id", None), getattr(tm, "table_name", "")) in TAG_ROW_VIEWS
-    }
-    if tag_relations:
-        tag_rows = tag_row_predicate(role, readable_in)
-        for tid in tag_relations:
-            _and_rule(gov, tid, tag_rows.copy())
+    for tm in ctx.tables.values():
+        key = (getattr(tm, "domain_id", ""), getattr(tm, "table_name", ""))
+        if key in TAG_ROW_VIEWS:
+            _and_rule(gov, tm.table_id, tag_row_predicate(role, readable_in, TAG_ROW_VIEWS[key]))
 
     # REQ-2465: what is left of the agents' rows is narrowed to the person's own agents where their
     # mask is (compiler.entitlement_rule), except the rows of agents the role may define.
@@ -1509,13 +1507,16 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     # where the tag on the object it names is.
     from provisa.security.rights import LIBRARY_ROW_VIEWS
 
-    names_objects = {*TAG_ROW_VIEWS, *(k for k, named in LIBRARY_ROW_VIEWS.items() if named)}
+    names_objects = {
+        **TAG_ROW_VIEWS,
+        **{k: TagRowColumns() for k, named in LIBRARY_ROW_VIEWS.items() if named},
+    }
     for tm in ctx.tables.values():
-        key = (getattr(tm, "domain_id", None), getattr(tm, "table_name", ""))
+        key = (getattr(tm, "domain_id", ""), getattr(tm, "table_name", ""))
         if key in LIBRARY_ROW_VIEWS:
             _and_rule(gov, tm.table_id, library_row_predicate(role, readable_in, key[1]))
         if agents_defined_in is not None and key in names_objects:
-            gov.agent_rows[tm.table_id] = agents_defined_in
+            gov.agent_rows[tm.table_id] = (names_objects[key], agents_defined_in)
 
     # REQ-2153: a listed name is the reader's only for a domain it does not reach -- what it reaches
     # is in registered_tables_meta / table_columns_meta -- by the same WHERE-injection.

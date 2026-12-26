@@ -27,7 +27,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import insert, text
+from sqlalchemy import insert, select, text
 
 from provisa.api import app as appmod
 from provisa.api._meta_views import _META_TABLE_VIEWS, _OPS_REPORT_VIEWS
@@ -41,8 +41,8 @@ from provisa.core import config_stamp
 from provisa.core.models import Tag, TagAssignment
 from provisa.core.repositories import agent as agent_repo
 from provisa.core.repositories import tag as tag_repo
-from provisa.core.schema_org import agents, domains, user_role_assignments
-from provisa.entitlements import access_review, runtime, store
+from provisa.core.schema_org import agents, domains, roles, user_role_assignments
+from provisa.entitlements import access_review, pending, runtime, store
 from provisa.entitlements.effective import capability_views, preview_expiry
 from provisa.entitlements.index import KIND_ORDER, SEMANTIC_LISTS, names_tree
 from provisa.security.meta_role import meta_role_id
@@ -229,6 +229,96 @@ async def test_a_passed_expiry_ends_what_it_names(org, capability):
     assert await _offered() == ["refund_desk", "tax_desk"]
 
 
+# --- when it is deleted ---------------------------------------------------------------------------
+
+
+async def _delete_and_make_again(org_, name: str = "sales_desk") -> None:
+    async with org_.db.acquire() as conn:
+        made = await agent_repo.get(conn, name)
+        async with conn.transaction():
+            assert await agent_repo.delete(conn, name)
+        await conn.execute_core(insert(agents).values(**made))
+        org_.state.held_entitlements = await store.load_held(conn)
+
+
+@pytest.mark.parametrize(
+    ("ids", "kept", "reached"),
+    [
+        (["sales.sales_desk"], (), []),
+        (["Sales.Sales_Desk", "sales.refund_desk"], ("sales.refund_desk",), ["refund_desk"]),
+        # Written before it moved here.
+        (["finance.sales_desk", "finance.tax_desk"], ("finance.tax_desk",), ["tax_desk"]),
+        (["*.sales_desk"], (), []),
+        # What names more than the one agent stays.
+        (["sales.*"], ("sales.*",), ["refund_desk", "sales_desk"]),
+        (["*"], ("*",), VIEWERS),
+    ],
+)
+async def test_an_agent_made_under_a_deleted_ones_name_is_in_nobodys_list(org, ids, kept, reached):
+    await _hold(org, ids)
+    await _delete_and_make_again(org)
+    assert await _offered() == reached
+    async with org.db.acquire() as conn:
+        assert await store.held_list(conn, "alice", "viewer", "agents") == kept
+    # Whoever held no list still holds what the role is granted.
+    assert await _offered("bob") == VIEWERS
+
+
+async def test_a_deleted_agent_leaves_the_expiry_set_with_its_list(org):
+    ends_at = datetime.now(UTC) + timedelta(days=3)
+    both = ["sales.sales_desk", "sales.refund_desk"]
+    await _hold(org, both, expires_at=ends_at.isoformat())
+    await _hold(org, ["sales.sales_desk"], user="bob", expires_at=ends_at.isoformat())
+    await _delete_and_make_again(org)
+    held = org.state.held_entitlements
+    [rule] = held["alice"].expiries
+    assert (rule.ends_at, rule.ends) == (ends_at, {"*": ("sales.refund_desk",)})
+    assert held["bob"].expiries == ()
+
+
+async def test_a_deleted_agent_leaves_the_grants_that_wait_for_a_sign_in(org):
+    ends_at = datetime.now(UTC) + timedelta(days=3)
+    waiting = {
+        "one@example.com": ["sales.sales_desk"],
+        "two@example.com": ["sales.sales_desk", "sales.refund_desk"],
+    }
+    async with org.db.acquire() as conn:
+        for email, ids in waiting.items():
+            await pending.set_pending(
+                conn, email, "viewer", "agents", ids, expires_at=ends_at, set_by="ops", reason="r"
+            )
+    await _delete_and_make_again(org)
+    async with org.db.acquire() as conn:
+        for user, email in (("una", "one@example.com"), ("dos", "two@example.com")):
+            async with conn.transaction():
+                await pending.attach(conn, user, email, {})
+        org.state.held_entitlements = await store.load_held(conn)
+    assert await _offered("una") == []
+    assert await _offered("dos") == ["refund_desk"]
+    [rule] = org.state.held_entitlements["dos"].expiries
+    assert rule.ends == {"*": ("sales.refund_desk",)}
+
+
+async def test_a_deleted_agent_leaves_a_roles_default_list(org):
+    async def _default() -> Any:
+        async with org.db.acquire() as conn:
+            stated = await conn.execute_core(
+                select(roles.c.default_entitlements).where(roles.c.id == "viewers")
+            )
+            return stated.scalar_one()
+
+    given = {"agents": ["sales.sales_desk"], "domains": ["sales"]}
+    async with org.db.acquire() as conn:
+        await conn.execute_core(
+            insert(roles).values(id="viewers", description="v", default_entitlements=given)
+        )
+    await _delete_and_make_again(org)
+    assert await _default() == {"agents": [], "domains": ["sales"]}
+
+
+# --- set with an expiry ---------------------------------------------------------------------------
+
+
 async def test_a_list_is_set_with_an_expiry_and_the_preview_says_what_it_ends(org):
     ends_at = datetime.now(UTC) + timedelta(days=3)
     await _hold(org, ["sales.sales_desk"], expires_at=ends_at.isoformat())
@@ -356,16 +446,28 @@ async def tagged(org):
         for name in ("derived_tags", "effective_column_tags", "tag_instances"):
             await conn.execute_core(text(_META_TABLE_VIEWS[name]))
         await conn.execute_core(text(_OPS_REPORT_VIEWS["tags_report"]))
-        for name in ("tag_citations", "policy_coverage"):
+        for name in (
+            "tag_citations",
+            "policy_coverage",
+            "tag_objects",
+            "tag_assignments",
+            "tag_expiry",
+        ):
             await conn.execute_core(text(_META_TABLE_VIEWS[name]))
         on = ["agent", "domain"]
         await tag_repo.upsert(conn, Tag(id="reviewed", description="Reviewed.", applies_to=on))
         for name in AGENTS:
             await tag_repo.assign(
-                conn, TagAssignment(tag_id="reviewed", object_type="agent", agent_name=name)
+                conn,
+                TagAssignment(
+                    tag_id="reviewed", expires_on="2999-01-01", object_type="agent", agent_name=name
+                ),
             )
         await tag_repo.assign(
-            conn, TagAssignment(tag_id="reviewed", object_type="domain", domain_id="sales")
+            conn,
+            TagAssignment(
+                tag_id="reviewed", expires_on="2999-01-01", object_type="domain", domain_id="sales"
+            ),
         )
     return org
 
@@ -379,7 +481,13 @@ async def _keys(db, relation: str, rule: Any) -> set[str]:
 
 
 @pytest.mark.parametrize(
-    ("relation", "domain"), [("tag_instances", META_DOMAIN_ID), ("tags_report", OPS_DOMAIN_ID)]
+    ("relation", "domain"),
+    [
+        ("tag_instances", META_DOMAIN_ID),
+        ("tags_report", OPS_DOMAIN_ID),
+        ("tag_assignments_meta", META_DOMAIN_ID),
+        ("tag_expiry", META_DOMAIN_ID),
+    ],
 )
 @pytest.mark.parametrize(
     ("ids", "capabilities", "domain_access", "named"),

@@ -23,8 +23,8 @@ Append-only, keyed by (email, role_id, kind): the last row is the grant's state.
 from __future__ import annotations
 
 import zlib
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from sqlalchemy import insert, select
@@ -130,6 +130,18 @@ async def load_pending(conn: "Connection", email: str | None = None) -> list[Pen
             )
         )
     return [grant for grant in last.values() if grant is not None]
+
+
+async def drop_entries(conn: "Connection", kind: str, named: Callable[[str], bool]) -> None:
+    """Take what ``named`` says out of every waiting grant of a ``kind`` list. Each stays its
+    granter's, and one left with no entry still waits: the list it attaches is empty, which is
+    none, and with nothing in it to end it has no expiry."""
+    for grant in await load_pending(conn):
+        kept = tuple(i for i in grant.identifiers if not named(i))
+        if grant.kind != kind or kept == grant.identifiers:
+            continue
+        expires_at = grant.expires_at if kept else None
+        await _append(conn, replace(grant, identifiers=kept, expires_at=expires_at))
 
 
 async def end_pending(

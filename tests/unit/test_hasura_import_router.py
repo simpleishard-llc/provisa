@@ -138,6 +138,46 @@ async def test_preview_requires_an_import_right(monkeypatch):
     assert resp.summary.source_ids == ["pg1"]
 
 
+@pytest.mark.parametrize(
+    ("object_type", "right"),
+    [
+        ("product", "data_product_rw"),
+        ("term", "glossary_rw"),
+        ("document", "glossary_rw"),
+        ("section", "glossary_rw"),
+        ("rls_rule", "masking_config"),
+        ("role", "user_management"),
+        ("agent", "agent_rw"),
+        ("domain", "org_settings"),
+        ("table", "table_registration"),
+        ("column", "table_registration"),
+        ("metric", "table_registration"),
+        ("relationship", "table_registration"),
+        ("source", "table_registration"),
+        ("command", "table_registration"),
+    ],
+)
+def test_a_tag_asks_the_right_of_the_object_it_is_on(monkeypatch, object_type, right):
+    """As the tag form asks it, of the document as written and of it as parsed."""
+    from provisa.core.config_loader import parse_config_dict
+
+    written = {"tag_assignments": [{"tag_id": "reviewed", "object_type": object_type}]}
+    parsed = parse_config_dict({"sources": [], "tables": [], "domains": [], "roles": [], **written})
+    every = set(ir.IMPORT_RIGHTS)
+    for held, admitted in (({right}, True), (every, True), (every - {right}, False)):
+        _grant(monkeypatch, held)
+        for ask in (
+            lambda: ir._require_section_rights_as_written(_request(), written),
+            lambda: ir._require_section_rights(_request(), parsed),
+        ):
+            if admitted:
+                ask()
+                continue
+            with pytest.raises(ApiError) as refused:
+                ask()
+            assert refused.value.params == {"sections": "tag_assignments", "rights": right}
+
+
 def test_the_import_page_opens_on_the_orgs_object_rights_never_the_platforms():
     """The platform holds no data capability, so its pair opens no import."""
     assert set(ir.IMPORT_RIGHTS) == {

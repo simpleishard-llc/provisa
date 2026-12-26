@@ -37,6 +37,8 @@ from typing import Any
 
 from provisa.agents.contract import settings_of
 from provisa.agents.skills import SKILL_FILE, Skill
+from provisa.core.environments import PROD
+from provisa.core.request_context import active_env
 
 SEGMENT = "/agents/"
 
@@ -106,7 +108,7 @@ def serving(agent: ServedAgent) -> Iterator[None]:
 
 def instructions(rules: str, served: ServedAgent) -> str:
     """What a client at the agent's address is told: ``rules``, the server's own, whole and first,
-    then the agent's. The owners' text is introduced as theirs, so that nothing in it reads as one
+    then the agent's, naming its environment when that is not prod. The owners' text is introduced as theirs, so that nothing in it reads as one
     of the rules or as leave to break one."""
     agent = served.agent
     domains = ", ".join(sorted(served.scope()))
@@ -118,6 +120,12 @@ def instructions(rules: str, served: ServedAgent) -> str:
         if domains
         else "You may read none of the domains it works within.",
     ]
+    env = active_env()
+    if env != PROD:
+        said.append(
+            f"It is served from the environment {env}, not from {PROD}: the agent and what it "
+            f"reads are that environment's, and may differ from {PROD}'s."
+        )
     if served.settings:
         values = "; ".join(
             f"{name}: {', '.join(value) if isinstance(value, list) else value}"

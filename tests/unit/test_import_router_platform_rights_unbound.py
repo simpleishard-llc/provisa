@@ -69,13 +69,15 @@ def test_an_unbound_caller_without_platform_rights_gets_403_not_500():
     via ``platform_rights()``, which never consults the bound org.
     """
     with pytest.raises(ApiError) as err:
-        ir._require_rights_of(_request("carol", ORG_ADMIN_ROLE), ["stores"])
+        ir._require_rights_of(
+            _request("carol", ORG_ADMIN_ROLE), {"stores": ir.SECTION_RIGHTS["stores"]}
+        )
     assert err.value.status_code == 403
 
 
 def test_an_unbound_platform_admin_passes_the_stores_check():
     """A platform_admin with no org bound is allowed to import ``stores``."""
-    ir._require_rights_of(_request("p", "platform_admin"), ["stores"])
+    ir._require_rights_of(_request("p", "platform_admin"), {"stores": ir.SECTION_RIGHTS["stores"]})
 
 
 def test_anonymous_passes_the_stores_check():
@@ -85,5 +87,5 @@ def test_anonymous_passes_the_stores_check():
             Request,
             types.SimpleNamespace(state=types.SimpleNamespace(identity=None, active_org_id=None)),
         ),
-        ["stores"],
+        {"stores": ir.SECTION_RIGHTS["stores"]},
     )

@@ -353,7 +353,7 @@ async def change_expiry(
     ends_at: "datetime",
     ends: Mapping[str, Iterable[str]],
     *,
-    set_by: str,
+    set_by: str | None,
     reason: str,
 ) -> None:
     """Change ``rule`` on ``principal``'s grant: a row with its key, which is the rule from now on.
@@ -375,7 +375,7 @@ async def change_expiry(
 
 
 async def withdraw_expiry(
-    conn: "Connection", rule: ExpiryRule, principal: str, *, set_by: str, reason: str
+    conn: "Connection", rule: ExpiryRule, principal: str, *, set_by: str | None, reason: str
 ) -> None:
     """Withdraw ``rule`` from ``principal``'s grant."""
     assert rule.rule_key is not None

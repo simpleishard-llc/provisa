@@ -53,7 +53,8 @@ async def _where_applied(monkeypatch, domains: list[str]) -> dict:
 
 async def _meta_rows(db) -> list[tuple]:
     async with db.acquire() as conn:
-        await conn.execute_core(text(_META_TABLE_VIEWS["tag_assignments"]))
+        for name in ("tag_objects", "tag_assignments"):
+            await conn.execute_core(text(_META_TABLE_VIEWS[name]))
         rows = await conn.execute_core(
             text("SELECT tag_id, object_type, object_key, domain_id FROM tag_assignments_meta")
         )

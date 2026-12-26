@@ -39,6 +39,7 @@ SCHEMA_SQL = (Path(__file__).parent.parent.parent / "provisa" / "core" / "schema
 # The views under test plus the two they join to.
 _VIEWS = (
     "table_columns",
+    "tag_objects",
     "tag_assignments",
     # First of the glossary views: the others read each term's domains from it (REQ-1593).
     "_domains",

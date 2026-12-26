@@ -70,7 +70,7 @@ from provisa.entities.model import EntityRefused
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
-from provisa.security.rights import ALL_DOMAINS
+from provisa.security.rights import ALL_DOMAINS, TAG_CURATING_RIGHTS, tag_right
 from provisa.api.admin._logs_source import logs_notes
 from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
 from provisa.api.admin._retired_objects import restore as restore_retired
@@ -2076,22 +2076,6 @@ def _assignment_target_problem(model) -> "MutationResult | None":  # REQ-1377
     return None
 
 
-#: REQ-1634, REQ-2145, REQ-2208: the right that edits each object curated outside the table
-#: registry, so the one who may change it tags it: a data product, a glossary term, a library
-#: document and its sections, a row rule and a role.
-_CURATING_RIGHT = {
-    "product": "data_product_rw",
-    "term": "glossary_rw",
-    "document": "glossary_rw",
-    "section": "glossary_rw",
-    "rls_rule": "masking_config",
-    "role": "user_management",
-    "agent": "agent_rw",  # REQ-2465
-    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain's editor tags it.
-    "domain": "org_settings",
-}
-
-
 def _require_tag_editor(info: StrawberryInfo, object_type: str | None = None) -> None:  # REQ-1944
     """The surface gate for tag definitions and assignments: a table editor, or a holder of
     sensitive_data (whose reach the per-tag checks then narrow); for an assignment on a data
@@ -2099,8 +2083,8 @@ def _require_tag_editor(info: StrawberryInfo, object_type: str | None = None) ->
     it. Admits the caller to ask; what the edit then needs is decided once the tag is known."""
     from provisa.api.admin.capabilities import has_capability
 
-    if object_type in _CURATING_RIGHT:
-        require_capability(info, _CURATING_RIGHT[object_type])
+    if object_type in TAG_CURATING_RIGHTS:
+        require_capability(info, TAG_CURATING_RIGHTS[object_type])
         return
     if not has_capability(info, SENSITIVE_DATA):
         require_capability(info, "table_registration")
@@ -5323,9 +5307,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 assert model.term_id is not None
                 await _require_term_tagger(info, cast("Connection", conn), model.term_id)
             if tag_row is None:
-                require_capability(
-                    info, _CURATING_RIGHT.get(model.object_type, "table_registration")
-                )
+                require_capability(info, tag_right(model.object_type))
             else:
                 # REQ-1943: removing a sensitive tag from a column stops it being sensitive.
                 await _require_tag_assignment_right(

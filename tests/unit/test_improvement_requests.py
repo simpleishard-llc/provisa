@@ -37,6 +37,7 @@ from provisa.core.schema_org import (
     glossary_terms,
     metrics,
 )
+from provisa.entitlements import store
 from provisa.entitlements.runtime import entitlements_scope
 from tests.unit.test_access_requests import (  # noqa: F401 -- the fixtures
     BEA,
@@ -226,6 +227,29 @@ async def test_what_it_refuses(org, form, code):
         await _ask(**form)
     assert refused.value.code == code
     assert await _listed(BEA) == {}
+
+
+async def test_it_names_an_agent_its_person_is_entitled_to(org, monkeypatch):
+    """The role is granted helper: a list of hers that leaves it out refuses it as one that does
+    not exist, and one that names it takes it."""
+
+    async def _hold(*names: str) -> None:
+        async with org.acquire() as conn:
+            await store.set_list(conn, BEA, "data_buyer", "agents", names, set_by="ops", reason="r")
+            monkeypatch.setattr(
+                appmod.state, "held_entitlements", await store.load_held(conn), raising=False
+            )
+
+    await _hold("retail.other")
+    refusals = []
+    for name in ("helper", "nobody"):
+        with pytest.raises(ApiError) as refused:
+            await _ask(kind="agent_instructions", object=None, agent=name)
+        refusals.append((refused.value.code, str(refused.value.detail).replace(name, "")))
+    assert refusals[0] == refusals[1]
+    assert await _listed(BEA) == {}
+    await _hold("retail.helper")
+    assert (await _ask())["payload"]["context"]["agent"] == "helper"
 
 
 # -- who it goes to --------------------------------------------------------------------------------

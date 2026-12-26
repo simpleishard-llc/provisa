@@ -53,6 +53,7 @@ from provisa.core.repositories import tag as tag_repo
 from provisa.core.repositories.integrity import ObjectRef
 from provisa.core.schema_org import agents, domains, roles, tag_assignments, tags, tracked_webhooks
 from provisa.entitlements import runtime as runtime_of_entitlements
+from provisa.entitlements import store as entitlement_store
 from provisa.security.rights import PUBLIC_ROLE
 from tests.unit import test_apply_writes_org_naming as apply_tests
 from tests.unit.test_admin_deletes_need_the_domain import plane  # noqa: F401
@@ -280,11 +281,18 @@ async def test_moving_one_asks_the_right_in_both_domains(org):
     assert held is not None and held["domain_id"] == "finance"
 
 
+def _as_absent(refused: Any, name: str) -> None:
+    """Refused as an agent that does not exist is: by its name alone."""
+    assert (refused.value.status_code, refused.value.code) == (404, "agents.not_found")
+    assert refused.value.params == {"name": name}
+    assert refused.value.detail == f"No agent named {name!r}"
+
+
 async def test_deleting_one_asks_the_right_in_its_domain(org):
     await _save("sales_steward")
     with pytest.raises(ApiError) as refused:
         await agents_admin.delete_definition(_request("finance_steward"), "sales_desk")
-    assert refused.value.status_code == 403
+    _as_absent(refused, "sales_desk")
     assert await _held(org) is not None
     await agents_admin.delete_definition(_request("sales_steward"), "sales_desk")
     assert await _held(org) is None
@@ -295,10 +303,13 @@ async def test_definitions_are_read_by_the_stewards_of_their_domain(org):
     for role_id, names in (("sales_steward", ["sales_desk"]), ("finance_steward", [])):
         listed = await agents_admin.list_definitions(_request(role_id))
         assert [a["name"] for a in listed["agents"]] == names
-    for role_id in ("finance_steward", "seller"):
-        with pytest.raises(ApiError) as refused:
-            await agents_admin.get_definition(_request(role_id), "sales_desk")
-        assert refused.value.status_code == 403
+    with pytest.raises(ApiError) as refused:
+        await agents_admin.get_definition(_request("seller"), "sales_desk")
+    assert refused.value.status_code == 403
+    for name in ("sales_desk", "no_such"):
+        with pytest.raises(ApiError) as absent:
+            await agents_admin.get_definition(_request("finance_steward"), name)
+        _as_absent(absent, name)
 
 
 # --- who is offered it, and what ------------------------------------------------------------------
@@ -553,6 +564,25 @@ async def test_a_promoted_agent_is_the_same_in_the_target_and_undone_with_it(
             assert [k for (k,) in keys.fetchall()] == tagged
 
 
+async def test_a_deploy_that_removes_one_takes_it_out_of_peoples_lists(control_plane, monkeypatch):
+    _serve_roles(monkeypatch)
+    target = control_plane.org()
+    absent = await _load_model(target, monkeypatch, agents=[])
+    held = await _load_model(target, monkeypatch)
+    listed = ["sales.sales_desk", "sales.other"]
+    async with target.acquire() as conn:
+        await entitlement_store.set_list(
+            conn, "ada", "seller", "agents", listed, set_by="ops", reason="r"
+        )
+    right = agents_admin.agent_change_right(_request("sales_steward"))
+    for tree, kept in ((held, tuple(listed)), (absent, ("sales.other",)), (held, ("sales.other",))):
+        await deploy_tree(
+            target, "default", None, copy.deepcopy(tree), ref="test", agent_right=right
+        )
+        async with target.acquire() as conn:
+            assert await entitlement_store.held_list(conn, "ada", "seller", "agents") == kept
+
+
 async def _load_model(store, monkeypatch, **changed: Any) -> dict[str, dict[str, Any]]:
     """``store`` holds the configuration, its agent and tags as ``changed`` says; its tree."""
     from provisa.core.config_loader import apply_config, parse_config_dict
@@ -797,8 +827,18 @@ async def test_a_configuration_that_changes_one_asks_agent_rw_in_its_domain(org)
         await agents_admin.require_agents_importable(conn, _request("sales_steward"), config)
     await _save("sales_steward", commands=[])
     async with org.acquire() as conn:
-        # Stated as it stands, it changes nothing.
+        # The agent stands as it is stated, and its tag does not.
+        for role_id in ("table_editor", "finance_steward"):
+            with pytest.raises(ApiError) as refused:
+                await agents_admin.require_agents_importable(conn, _request(role_id), config)
+            assert refused.value.status_code == 403
+        await conn.execute_core(insert(tags).values(id="reviewed", applies_to=["agent"]))
+        await tag_repo.assign(conn, config.tag_assignments[0])
+        # Stated as they stand, they change nothing.
         await agents_admin.require_agents_importable(conn, _request("table_editor"), config)
+        config.tag_assignments[0].reason = "Read by its owners."
+        with pytest.raises(ApiError):
+            await agents_admin.require_agents_importable(conn, _request("table_editor"), config)
 
 
 def _acts_as(serving, monkeypatch, role_id: str) -> None:
@@ -834,6 +874,32 @@ async def test_applying_one_without_the_right_is_refused_and_saves_nothing(
     await door(yaml.dump(_config()), monkeypatch, tmp_path)
     async with db.acquire() as conn:
         assert [a["name"] for a in await agent_repo.list_all(conn)] == ["sales_desk"]
+
+
+@pytest.mark.parametrize("door", [apply_tests._put, apply_tests._import], ids=["put", "import"])
+async def test_a_file_of_its_tags_alone_asks_the_right_in_its_domain(
+    runtime,  # noqa: F811
+    db,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    door,
+):
+    async def _tagged() -> list[str]:
+        async with db.acquire() as conn:
+            keys = await conn.execute_core(select(tag_assignments.c.object_key))
+            return [k for (k,) in keys.fetchall()]
+
+    _acts_as(runtime, monkeypatch, "steward")
+    await door(yaml.dump({**_config(), "tag_assignments": []}), monkeypatch, tmp_path)
+    tagging = yaml.dump({**_config(), "agents": []})
+    _acts_as(runtime, monkeypatch, "finance_steward")
+    with pytest.raises(ApiError) as refused:
+        await door(tagging, monkeypatch, tmp_path)
+    assert refused.value.status_code == 403
+    assert await _tagged() == []
+    _acts_as(runtime, monkeypatch, "sales_steward")
+    await door(tagging, monkeypatch, tmp_path)
+    assert await _tagged() == ["agent:sales_desk"]
 
 
 async def test_an_upload_whose_agent_is_not_one_is_answered_and_writes_nothing(

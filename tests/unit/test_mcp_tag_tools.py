@@ -320,7 +320,11 @@ def test_the_tag_tools_rights_are_the_mutations_tag_editor_rights():
     """The tools' role gate admits exactly who schema_mutation._require_tag_editor admits."""
     from provisa.api.mcp import tool_groups
 
-    admitted = {"table_registration", "sensitive_data", *schema_mutation._CURATING_RIGHT.values()}
+    admitted = {
+        "table_registration",
+        "sensitive_data",
+        *schema_mutation.TAG_CURATING_RIGHTS.values(),
+    }
     assert tool_groups._TAG_EDITOR == admitted
     for name in model_tool_specs.TAG_NAMES:
         assert tool_groups.RIGHTS_OF[name] == admitted

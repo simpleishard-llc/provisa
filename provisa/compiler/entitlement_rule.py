@@ -31,6 +31,7 @@ from provisa.compiler.sql_validator import ValidationViolation
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
+    from provisa.security.rights import TagRowColumns
 
 
 def narrow_governance(gov: GovernanceContext, mask: Any) -> GovernanceContext:
@@ -49,17 +50,20 @@ def narrow_governance(gov: GovernanceContext, mask: Any) -> GovernanceContext:
     if gov.agent_rows:
         covered = mask.agents_covered()
         rules = dict(gov.rls_rules)  # shared with the role's own context
-        for table_id, defined_in in gov.agent_rows.items():
+        for table_id, (named, defined_in) in gov.agent_rows.items():
             rules[table_id] = exp.and_(
-                rules[table_id], _agent_rows_kept(covered, defined_in), copy=True
+                rules[table_id], _agent_rows_kept(covered, named, defined_in), copy=True
             )
         gov.rls_rules = rules
     return gov
 
 
-def _agent_rows_kept(covered: tuple[str, ...], defined_in: frozenset[str]) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+def _agent_rows_kept(
+    covered: tuple[str, ...], columns: TagRowColumns, defined_in: frozenset[str]
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
     """The rows of a tags relation a person reads who is entitled to the agents ``covered``
-    (REQ-2465): of the rows naming an agent, those of these and of the domains they define agents
+    (REQ-2465), ``columns`` naming its columns of the object: of the rows naming an agent, those of
+    these and of the domains they define agents
     in. One the mask does not know is left out."""
 
     def among(column: str, values: Iterable[str]) -> exp.In:
@@ -69,12 +73,12 @@ def _agent_rows_kept(covered: tuple[str, ...], defined_in: frozenset[str]) -> ex
 
     kept: list[exp.Expr] = [  # pyright: ignore[reportPrivateImportUsage]
         exp.Is(this=exp.column("object_key"), expression=exp.Null()),  # it names no object
-        exp.NEQ(this=exp.column("object_kind"), expression=exp.Literal.string("agent")),
+        exp.NEQ(this=exp.column(columns.kind), expression=exp.Literal.string("agent")),
     ]
     if covered:
         kept.append(among("object_id", covered))
     if defined_in:
-        kept.append(among("domain_id", defined_in))
+        kept.append(among(columns.domain, defined_in))
     return exp.paren(exp.or_(*kept, copy=False), copy=False)
 
 

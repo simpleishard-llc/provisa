@@ -189,6 +189,20 @@ async def test_the_servers_own_rules_come_whole_and_first_then_the_agents(desk, 
     assert "sales_desk" in added and "finance, sales" in added
 
 
+async def test_an_address_in_an_environment_that_is_not_prod_names_it(desk, monkeypatch):
+    from provisa.api import env_routing
+
+    async def _env(_state: Any, _org: str, identity: AuthIdentity) -> str:
+        return "dev" if identity.user_id == "devon" else "prod"
+
+    monkeypatch.setattr(env_routing, "serve_session_env", _env)
+    async with _serving(desk.state, require_token=True) as mcp:
+        async with mcp.connect(DESK, "devon") as draft, mcp.connect(DESK, "alice") as approved:
+            pass
+    assert "served from the environment dev, not from prod" in draft.told
+    assert "served from the environment" not in approved.told
+
+
 async def test_only_the_commands_the_person_may_use_are_named(desk):
     async with _serving(desk.state) as mcp:
         async with mcp.connect(DESK) as client:

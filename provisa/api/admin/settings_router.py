@@ -186,13 +186,13 @@ async def _refuse_sensitive_changes(request: Request, uploaded: dict) -> None:
 
 
 async def _refuse_agent_changes(request: Request, uploaded: dict) -> None:
-    """REQ-2465: a configuration that creates or changes an agent asks the right to define one,
-    whoever may apply a configuration."""
+    """REQ-2465: a configuration that creates or changes an agent, or a tag on one, asks the right
+    to define one, whoever may apply a configuration."""
     from provisa.api.admin.agents_admin import require_agents_importable
     from provisa.api.app import state
     from provisa.core.config_loader import parse_config_dict
 
-    if not uploaded.get("agents"):
+    if not uploaded.get("agents") and not uploaded.get("tag_assignments"):
         return
     config = parse_config_dict(uploaded)
     assert state.model_db is not None, "a configuration is applied to the acting org's store"

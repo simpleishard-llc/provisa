@@ -43,7 +43,7 @@ from provisa.api.admin.capabilities import has_capability_request
 from provisa.api.admin.roles_router import require_roles_definable
 from provisa.api.errors import ApiError
 from provisa.core.models import ProvisaConfig, Table
-from provisa.security.rights import PLATFORM_RIGHTS, Capability
+from provisa.security.rights import PLATFORM_RIGHTS, Capability, tag_right
 from provisa.import_shared.document import config_document
 from provisa.import_shared.refused import ImportRefused
 from provisa.import_shared.upload import DDN, HASURA_V2, UploadError, staged_upload
@@ -74,6 +74,8 @@ SECTION_RIGHTS: dict[str, tuple[str, ...]] = {
     "metrics": (_C.TABLE_REGISTRATION.value,),
     "agents": (_C.AGENT_RW.value,),  # REQ-2465
     "tags": (_C.TABLE_REGISTRATION.value,),
+    # What a tag on an object of the table registry asks; each tag asks its own object's right
+    # (_section_rights).
     "tag_assignments": (_C.TABLE_REGISTRATION.value,),
     "rls_rules": (_C.MASKING_CONFIG.value,),
     # REQ-2278: a hide rule exercises column_grant and a mask rule masking_config.
@@ -106,6 +108,15 @@ def _declared_sections(config: ProvisaConfig) -> list[str]:
     return [s for s in SECTION_RIGHTS if (held[s] if s in held else getattr(config, s))]
 
 
+def _section_rights(declared: list[str], tagged: list[Any]) -> dict[str, tuple[str, ...]]:
+    """The rights each section of ``declared`` asks. Its tags ask the right of each object they
+    are on, as the tag forms do: ``tagged`` is the object type each names."""
+    rights = {section: SECTION_RIGHTS[section] for section in declared}
+    if "tag_assignments" in rights:
+        rights["tag_assignments"] = tuple(sorted({tag_right(kind) for kind in tagged}))
+    return rights
+
+
 def _require_an_import_right(request: Request) -> None:
     if any(has_capability_request(request, right) for right in IMPORT_RIGHTS):
         return
@@ -119,7 +130,8 @@ def _require_an_import_right(request: Request) -> None:
 
 def _require_section_rights(request: Request, config: ProvisaConfig) -> None:
     """Refuse an apply declaring an object whose own right the caller lacks, naming each."""
-    _require_rights_of(request, _declared_sections(config))
+    tagged = [a.object_type for a in config.tag_assignments]
+    _require_rights_of(request, _section_rights(_declared_sections(config), tagged))
 
 
 def _require_section_rights_as_written(request: Request, raw: dict) -> None:
@@ -129,7 +141,12 @@ def _require_section_rights_as_written(request: Request, raw: dict) -> None:
 
     written = sections_as_written(raw)
     written["naming.rules"] = (written.get("naming") or {}).get("rules")
-    _require_rights_of(request, [section for section in SECTION_RIGHTS if written.get(section)])
+    assigned = written.get("tag_assignments")
+    # What is no list of assignments is refused when the document is parsed.
+    entries = assigned if isinstance(assigned, list) else [assigned]
+    tagged = [a.get("object_type") if isinstance(a, dict) else None for a in entries]
+    declared = [section for section in SECTION_RIGHTS if written.get(section)]
+    _require_rights_of(request, _section_rights(declared, tagged))
 
 
 def _has_import_right(
@@ -150,19 +167,20 @@ def _has_import_right(
     return has_capability_request(request, right)
 
 
-def _require_rights_of(request: Request, declared: list[str]) -> None:
+def _require_rights_of(request: Request, declared: dict[str, tuple[str, ...]]) -> None:
+    """Refuse the caller who lacks a right of ``declared``, section -> the rights it asks."""
     held_platform = platform_rights(request.state.identity) if not is_anonymous(request) else set()
     missing = sorted(
         {
             r
-            for s in declared
-            for r in SECTION_RIGHTS[s]
+            for rights in declared.values()
+            for r in rights
             if not _has_import_right(request, r, held_platform)
         }
     )
     if not missing:
         return
-    lacking = [s for s in declared if any(r in missing for r in SECTION_RIGHTS[s])]
+    lacking = [s for s, rights in declared.items() if any(r in missing for r in rights)]
     raise ApiError(
         403,
         "import.rights_required",

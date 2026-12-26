@@ -405,6 +405,7 @@ async def land(
     # own rows once written; one the load brings or breaks refuses it whole.
     from provisa.api.admin._metric_compile import MetricCheck
     from provisa.compiler.metric_expand import MetricNotCompiled
+    from provisa.entitlements.dropped import drop_agent
 
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
     try:
@@ -416,6 +417,9 @@ async def land(
             await _apply(conn, ordered, schema, rows, delta)
             await _resync_sequences(conn, ordered, schema)
             async with conn.in_schema(schema):
+                # REQ-2219: a role's own lists are the tree's, written with the role.
+                for path in (p for p in delta.removed if table_of(p) == "agents"):
+                    await drop_agent(conn, _name_of(path)[0], set_by=model_change.actor())
                 await compiled.require(conn, saved=brought)
     except MetricNotCompiled as refused:
         raise DeployError(
