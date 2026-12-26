@@ -1815,6 +1815,9 @@ CREATE TABLE IF NOT EXISTS mv_build_state (
     writer          TEXT,
     lease_until     TIMESTAMPTZ,
     materialized_definition_version TEXT,
+    -- REQ-2131: of a view that keeps its history, the time of the first version recorded by a build
+    -- of that definition (ISO 8601), or 'whole' when every version is of it; NULL = not known.
+    log_since       TEXT,
     materialized_input_version      TEXT,
     snapshot_id     TEXT,
     index_state     JSONB,  -- REQ-2015: the indexes its standing landing asked for, as a replica's
@@ -1828,6 +1831,7 @@ ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS index_state JSONB;
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS change_cursor TEXT;
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS change_rebuilt_at TIMESTAMPTZ;
 ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS built_at TIMESTAMPTZ;
+ALTER TABLE mv_build_state ADD COLUMN IF NOT EXISTS log_since TEXT;
 
 -- REQ-1317: governed metric definitions — named aggregates with query-time grain.
 -- from_fact marks a metric auto-registered from a fact spec's measure (REQ-1320).
@@ -1885,9 +1889,22 @@ CREATE TABLE IF NOT EXISTS agents (
     opening_message     TEXT,
     suggested_questions JSONB NOT NULL DEFAULT '[]',
     chat_page           BOOLEAN NOT NULL DEFAULT FALSE,
-    contract            JSONB               -- its settings, ask, answer and layout (agents/contract.py)
+    contract            JSONB,              -- what it asks and returns (agents/contract.py)
+    settings            JSONB NOT NULL DEFAULT '[]',
+    layout              JSONB NOT NULL DEFAULT '[]',
+    purpose             TEXT,
+    update_when         TEXT,               -- what should update its results, in plain words
+    plan                JSONB NOT NULL DEFAULT '[{"name": "answer", "does": "model"}]',
+    views               JSONB NOT NULL DEFAULT '[]'
 );
 ALTER TABLE agents ADD COLUMN IF NOT EXISTS contract JSONB;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS layout JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS purpose TEXT;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS update_when TEXT;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS plan JSONB NOT NULL
+    DEFAULT '[{"name": "answer", "does": "model"}]';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS views JSONB NOT NULL DEFAULT '[]';
 -- REQ-2465: a person's own values for the settings an agent lets them set, read and written only by
 -- their own user_id. agent_name is no foreign key: a deploy clears the agents and writes them again
 -- (core/env_deploy.py), and a person's values outlast it. Deleting the agent takes them (the
@@ -2328,6 +2345,13 @@ ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS unresolved_roles JSONB NO
 -- and whose rejection ends it.
 ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS request_id TEXT UNIQUE;
 ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS waits_on INTEGER REFERENCES creation_requests(id) ON DELETE CASCADE;
+-- REQ-2467: an improvement request's thread, oldest first (who wrote each note, when, and the
+-- domain it referred the request to, when it did: REQ-1995); the commits of the model's history the
+-- person who accepted it made for it; and when its requester was told, in a conversation, what
+-- became of it (null: something is still to be told).
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS notes JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS changes JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE creation_requests ADD COLUMN IF NOT EXISTS told_at TIMESTAMPTZ;
 DO $$ BEGIN
     ALTER TABLE creation_requests DROP CONSTRAINT IF EXISTS creation_requests_status_check;
     ALTER TABLE creation_requests ADD CONSTRAINT creation_requests_status_check
@@ -4107,9 +4131,10 @@ CREATE TABLE IF NOT EXISTS channel_posts (
     posted_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- REQ-2425: favorites, each person's own. A favorite is a query (its language and text) or a
+-- REQ-2425: favorites, each person's own. A favorite is a query (its language and text), a
 -- reference to a view, metric or report (object_id: a view's or report's registered table id, a
--- metric's name). object_id is no foreign key: a target withdrawn or deleted leaves its favorite,
+-- metric's name), or a diagram (object_id: the page or graph it is on; state: that page as it was
+-- left, one document). object_id is no foreign key: a target withdrawn or deleted leaves its favorite,
 -- shown as unavailable. A favorite grants nothing; it is read, renamed and removed only by its own
 -- user_id. Kind and target are checked by repositories/favorite.py, not here: the kinds grow with
 -- REQ-2425's later pieces, and a table created before them keeps its constraints. copied_from is
@@ -4118,15 +4143,17 @@ CREATE TABLE IF NOT EXISTS channel_posts (
 CREATE TABLE IF NOT EXISTS favorites (
     id          BIGSERIAL PRIMARY KEY,
     user_id     TEXT NOT NULL,
-    kind        TEXT NOT NULL,          -- query, view, metric, report (repositories/favorite.py)
+    kind        TEXT NOT NULL,          -- query, view, metric, report, diagram (repositories/favorite.py)
     label       TEXT NOT NULL,
     language    TEXT,                   -- a query's
     text        TEXT,                   -- a query's
-    object_id   TEXT,                   -- a view's, metric's or report's
+    object_id   TEXT,                   -- a view's, metric's or report's; a diagram's page
+    state       JSONB,                  -- a diagram's
     copied_from TEXT,                   -- a browser's id for it
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (user_id, copied_from)
 );
+ALTER TABLE favorites ADD COLUMN IF NOT EXISTS state JSONB;
 CREATE INDEX IF NOT EXISTS favorites_user ON favorites (user_id);
 
 -- REQ-2281: entity_exclusions.entity FK must be DEFERRABLE so a deploy can clear then re-insert

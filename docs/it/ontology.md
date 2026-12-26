@@ -113,9 +113,13 @@ Per quante relazioni di tabella esprimano la stessa coppia, i due termini condiv
 
 #### Mappa delle entità {: #entity-map }
 
-La pagina Entità si apre con una mappa dei termini marcati come entità, uniti dagli archi `PART_OF` e `RELATED_TO` tra di essi. Ogni arco mostra il suo alias quando è impostato. Espandendo un'entità si scende nei suoi termini ancorati, poi nelle loro colonne e tabelle.
+La mappa delle entità è l'ERD nella vista **Entità**. **Visualizza ERD**, nella pagina Entità, la apre, limitata all'entità aperta se ce n'è una. L'ERD delle pagine Tabelle, Relazioni e Schema ha lo stesso selettore **Tabelle** ed **Entità**, e ogni pagina ricorda la propria scelta.
 
-La mappa è lo schema delle entità. I record di entità si aprono dal pannello di una riga dell'hub o da una query Cypher sotto l'etichetta `Entity`.
+Ogni entità è un riquadro che rappresenta tutte le tabelle le cui righe sono quell'entità, da qualunque origine o dominio provengano. Il pulsante sul riquadro lo espande nelle sue tabelle e lo comprime di nuovo. Una tabella che fa solo riferimento a un'entità, come un ordine con la chiave di un cliente, resta una tabella, disegnata con il solo contorno e unita al riquadro da una linea tratteggiata. Una tabella che non appartiene a nessuna entità è disegnata come sempre.
+
+Le linee sono le relazioni tra tabelle, disegnate dal riquadro e con il nome della relazione. Più relazioni con lo stesso nome tra gli stessi due riquadri sono una sola linea con il loro numero. Una tabella di giunzione è ripiegata nella sua linea, e scegliendo la linea si vedono la tabella di giunzione e le sue colonne. Un arco tra termini, da solo, non disegna alcuna linea. Si vedono solo le tabelle che si possono leggere.
+
+La mappa è lo schema delle entità. Per vedere un singolo record, scegliere un'entità e usare **Cerca un record** nel suo pannello.
 
 ## Come si ricavano i termini {: #how-terms-are-derived }
 

@@ -461,3 +461,44 @@ async def test_a_keeper_waiting_for_its_next_pass_holds_no_runtime(monkeypatch, 
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+async def test_what_the_pools_keep_idle_is_let_go_and_what_works_goes_on():
+    """REQ-2149: more jobs due at one time than ever before leave their workers and loops behind,
+    idle. Let go before the process is measured, they do not read as a leak."""
+    together = threading.Barrier(4)
+    hold = threading.Event()
+
+    async def _job() -> None:
+        together.wait(10)
+
+    async def _under_way() -> None:
+        assert hold.wait(30)
+
+    def _workers() -> int:
+        return sum(t.name.startswith("provisa-bg_") for t in threading.enumerate())
+
+    jobs = [spawn_background(_job(), name="due-together") for _ in range(4)]
+    for job in jobs:
+        await asyncio.wrap_future(job)
+    assert _workers() == 4
+    assert cl_mod.LOOP_POOL.idle_count() >= 4
+    await asyncio.to_thread(cl_mod.release_idle, 5.0)
+    assert _workers() == 0
+    assert cl_mod.LOOP_POOL.idle_count() == 0
+
+    running = spawn_background(_under_way(), name="under-way")
+    try:
+        await asyncio.to_thread(cl_mod.release_idle, 0.2)
+        assert _workers() == 1  # it is not idle
+    finally:
+        hold.set()
+    await asyncio.wrap_future(running)
+    # The next work starts a worker again.
+    again: list[str] = []
+
+    async def _named() -> None:
+        again.append(threading.current_thread().name)
+
+    await asyncio.wrap_future(spawn_background(_named(), name="again"))
+    assert again and again[0].startswith("provisa-bg_")

@@ -1146,6 +1146,7 @@ def _until(holds: Callable[[], bool]) -> None:
 
 def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, records):
     query, *_ = READS["rows"]
+    _query_log(server, True)
     _set(server, limits__request_timeout=2)
     try:
         _kept(server, query)

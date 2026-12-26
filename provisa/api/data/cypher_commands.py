@@ -296,7 +296,11 @@ async def put_command_rows(
         command_named,
         invoke_tracked_function,
     )
+    from provisa.api.data.action_governance import capped_by_its_statement
 
+    # REQ-005: the role's row cap bounds the statement's answer, after it orders and limits the
+    # command's rows, where the statement is one that cap bounds as it does a table read.
+    capped = not capped_by_its_statement(tree)
     for table in _command_calls(tree):
         marker = table.this
         called, yields_json, values_json, *nodes_json = (a.this for a in marker.expressions)
@@ -309,7 +313,7 @@ async def put_command_rows(
 
         async def call(bound: list[Any], name: str = name) -> list[dict]:
             return await invoke_tracked_function(
-                name, bind_command_args(name, bound, state, role_id), state, role_id
+                name, bind_command_args(name, bound, state, role_id), state, role_id, capped=capped
             )
 
         if nodes_json:
@@ -317,7 +321,7 @@ async def put_command_rows(
             rows = await _rows_for_nodes(table, at, call, values, role_id, state, given)
             yields += [f"{CALL_NODE}{n}" for n in range(len(at))]
         else:
-            rows = await invoke_tracked_function(name, args, state, role_id)
+            rows = await invoke_tracked_function(name, args, state, role_id, capped=capped)
         if not yields:
             # REQ-2001: a VOID command's call yields nothing and keeps every row: one row of
             # no column the statement reads.

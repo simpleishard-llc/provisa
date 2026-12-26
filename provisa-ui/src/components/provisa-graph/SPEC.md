@@ -15,6 +15,8 @@ diagrams (mermaid in Analyze) are not graph views.
   ("+N columns"); clicking it is the view's `onMore`.
 - `edges`: `{ id, source, target, label?, arrow?, dashed?, tone?, data? }`.
 - `groups`: `{ id, label, description?, collapsed? }`.
+- `boxes`, `onToggleBox`: the nodes that stand for others (REQ-2459, the ERD's entities), each
+  `{ id, name, expanded }`: a node while collapsed, a group round its members while expanded.
 - `preset`: `"layered"` (ELK layered, groups packed), `"lanes"` (fixed lanes left to right,
   sorted and placed by the component, no layout library), `"flow"` (ELK layered left to right,
   lineage's and a role's inheritance graph's; its lines are bezier unless the view's `options`
@@ -113,6 +115,11 @@ hue, the label uppercase on the top border, on a canvas-coloured backing. The hu
 the group's id (one hue per domain, everywhere). A collapsed group keeps its box, empty, at its
 least size; lines to its members end on it, dashed. Under the lanes preset each lane is boxed and
 titled the same way.
+
+A box that stands for other nodes (`boxes`, REQ-2459) has a control of its own on its right edge
+(`BoxToggles.tsx`): a 16px round button, `+` to expand it and `−` to collapse it, named for what it
+does and reached by the keyboard. A click on the box itself opens its detail and never expands it.
+Expanded, it is drawn as a group is, in its type's colour.
 
 A group's box is at least as wide as its title, with 8px clear of the rounded corners each side
 (`groupMinWidth`; REQ-2239, amended 2026-11-28). ELK is given that width as the group's least

@@ -60,6 +60,7 @@ from provisa.core.environments import org_schema
 from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import org_settings
 from provisa.core.org_forget import on_forget, schema_of_org
+from provisa.core.statement_cache import addressed
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -90,7 +91,7 @@ def _scoped(table: Table, schema: str) -> Table:
     existing = md.tables.get(f"{schema}.{table.name}")
     if existing is not None:
         return existing
-    return table.to_metadata(md, schema=schema)
+    return addressed(table, schema, md)
 
 
 def _key(table: Table, row: dict) -> tuple:

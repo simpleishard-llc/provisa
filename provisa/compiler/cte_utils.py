@@ -20,7 +20,8 @@ from provisa.core.domain_policy import trusted_mark
 #: The mark on each column of a row rule's subquery as the rule's guard judged it
 #: (``rls.qualified_filter``): the published-name lowering leaves it as written
 #: (``sql_rewrite._lower_column_aliases``), so the engine reads the name the guard admitted
-#: (REQ-263, REQ-039).
+#: (REQ-263, REQ-039). Each column governance reads of a table by the name the table holds it
+#: under carries it too (``stage2._source_column``).
 RULE_NAME_AS_JUDGED = trusted_mark("provisa_rule_name_as_judged")  # REQ-039: keyed
 
 #: The mark on each bare column of a row rule's subquery its guard judged the row's: no relation
@@ -224,8 +225,9 @@ def physical_tables(tree: exp.Expr) -> list[exp.Table]:
 
 def relations_of(statement: exp.Expr) -> list[exp.Expr]:
     """The relations ``statement`` itself reads or writes: its FROM and JOIN items, those inside a
-    parenthesised group among them (:func:`_members`), and a write's target. None of those a query
-    nested in it reads. The UPDATE or INSERT of a MERGE's WHEN names no relation: the MERGE does."""
+    parenthesised group among them (:func:`relations_given`), and a write's target. None of those
+    a query nested in it reads. The UPDATE or INSERT of a MERGE's WHEN names no relation: the
+    MERGE does."""
     items: list[exp.Expr] = []
     if isinstance(statement.parent, exp.When):
         return items
@@ -236,10 +238,13 @@ def relations_of(statement: exp.Expr) -> list[exp.Expr]:
         return items
     from_ = statement.args.get("from_")
     if from_ is not None:
-        items += _members(from_.this)
+        items += relations_given(from_.this)
+    # A DELETE's USING is a list; a MERGE's, its one source; sqlglot sets a DELETE with none False.
     using = statement.args.get("using")
-    for item in using if isinstance(using, list) else [using] if using is not None else []:
-        items += _members(item)
+    for item in (
+        using if isinstance(using, list) else [using] if isinstance(using, exp.Expr) else []
+    ):
+        items += relations_given(item)
     return items + _joined(statement.args.get("joins"))
 
 
@@ -275,12 +280,14 @@ def relations_starred(select: exp.Select) -> list[exp.Expr]:
 
 
 def _joined(joins: list[exp.Join] | None) -> list[exp.Expr]:
-    return [member for join in joins or [] for member in _members(join.this)]
+    return [member for join in joins or [] for member in relations_given(join.this)]
 
 
-def _members(item: exp.Expr) -> list[exp.Expr]:
+def relations_given(item: exp.Expr) -> list[exp.Expr]:
     """The relations the FROM item ``item`` gives its statement: its own, and those of the JOINs
-    written on it (``a JOIN b JOIN c ON .. ON ..`` joins ``c`` to ``b``)."""
+    written on it (``a JOIN b JOIN c ON .. ON ..`` joins ``c`` to ``b``). A group in parentheses
+    led by a derived table, ``((SELECT ..) AS x JOIN b ON ..)``, gives ``x`` and ``b`` as the same
+    join written bare does. Whether a name may read each is :func:`shown_to`'s to say."""
     return _own(item) + _joined(item.args.get("joins"))
 
 
@@ -290,7 +297,7 @@ def _own(item: exp.Expr) -> list[exp.Expr]:
     group with one is the relation itself."""
     if isinstance(item, exp.Subquery) and not item.args.get("alias"):
         if isinstance(item.this, exp.Subquery) or not isinstance(item.this, exp.Query):
-            return _members(item.this)
+            return relations_given(item.this)
     return [item]
 
 
@@ -307,7 +314,7 @@ def _in_scope(node: exp.Expr, below: exp.Expr, within: exp.Expr) -> list[exp.Exp
     if isinstance(below, exp.Join) and below.parent is node:
         at = next(i for i, join in enumerate(joins) if join is below)
         from_ = node.args.get("from_") if isinstance(node, exp.Select) else None
-        before = _own(node) if from_ is None else _members(from_.this)
+        before = _own(node) if from_ is None else relations_given(from_.this)
         return before + _joined(joins[: at if within is below.this else at + 1])
     return [] if isinstance(below, exp.From) else relations_of(node)
 
@@ -423,9 +430,9 @@ def _gives(
         return None if registered is None else name in registered
     body = relation.this
     if isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)):
-        if isinstance(relation, exp.Subquery) and _is_a_group(body):
-            members = [member for member in _members(body) if shown_to(member, relation)]
-            return _any_gives(members, name, columns_of, read, any_case)
+        if isinstance(relation, exp.Subquery) and is_a_group(body):
+            shown = [member for member in relations_given(body) if shown_to(member, relation)]
+            return _any_gives(shown, name, columns_of, read, any_case)
         if isinstance(body, exp.Query):
             return _query_gives(body, name, columns_of, read, any_case)
     return None
@@ -437,7 +444,7 @@ def _gives_past(relation: exp.Expr, renamed: int, name: str, any_case: bool = Fa
         relation.this, (exp.Unnest, exp.GenerateSeries, exp.ExplodingGenerateSeries)
     ):
         return False
-    if not isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)) or _is_a_group(relation.this):
+    if not isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)) or is_a_group(relation.this):
         return None
     select = _first_select(relation.this)
     if select is None or select.is_star:
@@ -445,11 +452,12 @@ def _gives_past(relation: exp.Expr, renamed: int, name: str, any_case: bool = Fa
     return _names_one(select.expressions[renamed:], name, any_case)
 
 
-def _is_a_group(body: exp.Expr) -> bool:
+def is_a_group(body: exp.Expr) -> bool:
     """Whether the parentheses around ``body`` hold relations -- a table, a named derived table, a
     join -- and not a query."""
     if isinstance(body, exp.Subquery):
-        return bool(body.args.get("alias") or body.args.get("joins")) or _is_a_group(body.this)
+        named_or_more = any(body.args.get(k) for k in ("alias", "joins", "pivots"))
+        return named_or_more or is_a_group(body.this)
     return not isinstance(body, exp.Query)
 
 

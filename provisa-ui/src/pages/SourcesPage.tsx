@@ -24,7 +24,7 @@ import {
 import React, { useCallback, useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Alert, Badge, Button, Group, Table, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Group, Table, TextInput } from "@mantine/core";
 import { Select } from "../components/Select";
 import { FilterInput } from "../components/admin/FilterInput";
 import { TipSurface } from "../components/Tip";
@@ -47,12 +47,9 @@ import {
 import { useGovdataSubjects } from "../hooks/useGovdataSubjects";
 import { schemasForSubjects } from "./sources/govdataSubjects";
 import { useAuth } from "../context/AuthContext";
-import { SchemaDiscovery } from "../components/SchemaDiscovery";
 import { TagControl } from "../components/TagControl";
 import { refusalError, requestFailed, serverMessage } from "../i18n/serverMessage";
 import { showLogNotes } from "./sources/logNotes";
-import { TableMappingBuilder } from "../components/TableMappingBuilder";
-import type { TableMapping } from "../components/TableMappingBuilder";
 import type { Source } from "../types/admin";
 import { DERIVED_SOURCE_ID } from "../types/admin";
 import { cdcTransportApplicable, sourceChangeSignals } from "../liveCapability";
@@ -61,9 +58,7 @@ import {
   brandSetupDefaults,
   CATEGORIES,
   DB_DESCRIPTION_TYPES,
-  DISCOVERABLE_TYPES,
   FILE_SOURCES,
-  MAPPING_TYPES,
   SOURCE_TYPES,
 } from "./sources/constants";
 import {
@@ -83,6 +78,7 @@ import { hasSetupFlow } from "./sources/descriptor";
 import { salesforceMappingJson } from "./sources/salesforce";
 import { quickbooksMappingJson } from "./sources/quickbooks";
 import { useDbtSourceForm, warehousesToCreate } from "./sources/dbt";
+import { DbtWarehousesNotice, type DbtWarehousesCreated } from "./sources/DbtWarehousesNotice";
 import { cloudopsMappingJson } from "./sources/cloudops";
 import { sparqlCredentials, sparqlMappingJson } from "./sources/sparqlReasoner";
 import { GOOGLE_WORKSPACE, gwMapping } from "./sources/googleWorkspace";
@@ -153,10 +149,10 @@ import {
   type SourceSeed,
 } from "./sources/sourceSeed";
 import { duplicateRemote, duplicateSeed } from "./sources/sourceDuplicate";
-import { PanelWorking } from "./sources/PanelWorking";
 import { SourceSetupStepper } from "./sources/SourceSetupStepper";
 import { PanelBody, PanelStrip } from "../components/list/PanelBody";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
+import { usePanelLeave } from "../components/list/panelLeave";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
 import { CountStrip } from "../components/list/CountStrip";
@@ -397,10 +393,6 @@ export function SourcesPage() {
   const heldForm = heldBy ? { ...form, ...fixedFormValues(heldBy) } : form;
   const [sourceReach, setSourceReach] = useState<SourceReach | null>(null);
   const domainsEnabled = settings?.naming.use_domains !== false;
-  const [discoverSourceId, setDiscoverSourceId] = useState<string | null>(null);
-  const [discoverSourceType, setDiscoverSourceType] = useState<string | null>(null);
-  const [mappingSourceId, setMappingSourceId] = useState<string | null>(null);
-  const [mappingSourceType, setMappingSourceType] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [spAuthType, setSpAuthType] = useState("CLIENT_CREDENTIALS");
   const [spCertPath, setSpCertPath] = useState("");
@@ -437,6 +429,7 @@ export function SourcesPage() {
       { replace: true },
     );
   };
+  const leave = usePanelLeave();
   const updateExpanded = (v: string | null) => (v === null ? detail.close() : detail.open(v));
 
   // A new source's description is filled from what it is until one is typed; a registered source
@@ -526,8 +519,8 @@ export function SourcesPage() {
   }, [activeOrgId]);
 
   // The page loader is for the first load only. A refetch (after a save, a registration, a
-  // delete) keeps the page mounted, so an open Schema Discovery panel keeps what is typed and
-  // discovered in it (REQ-150); the refetched rows replace the old ones in place.
+  // delete) keeps the page mounted, so an open setup keeps what is typed and discovered in it
+  // (REQ-150); the refetched rows replace the old ones in place.
   const loading = sourcesLoading || (settingsLoading && settings === null);
 
   // Type dropdown annotated + gated by the current engine's reach (REQ-947): each option shows
@@ -805,10 +798,6 @@ export function SourcesPage() {
       );
     }
     setSetup(null);
-    setDiscoverSourceId(null);
-    setDiscoverSourceType(null);
-    setMappingSourceId(null);
-    setMappingSourceType(null);
     setEditingSourceId(null);
     setShowForm(true);
   };
@@ -1131,6 +1120,8 @@ export function SourcesPage() {
   const [refreshingSourceId, setRefreshingSourceId] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [keptTables, setKeptTables] = useState<KeptTable[]>([]);
+  // REQ-2234: the warehouse sources the last dbt source created beside itself, each set up in turn.
+  const [dbtWarehouses, setDbtWarehouses] = useState<DbtWarehousesCreated | null>(null);
 
   // OpenAPI-specific state
   const [openapiSpecPath, setOpenapiSpecPath] = useState("");
@@ -1240,7 +1231,8 @@ export function SourcesPage() {
     e.preventDefault();
     setError(null);
     try {
-      for (const warehouse of warehousesToCreate(dbt.preview, dbt.fills)) {
+      const warehouses = warehousesToCreate(dbt.preview, dbt.fills);
+      for (const warehouse of warehouses) {
         const created = await createSource(warehouse);
         if (!created.success) throw refusalError(created);
       }
@@ -1264,6 +1256,9 @@ export function SourcesPage() {
       const created = editingSourceId ? null : form.id.trim();
       handleCancelForm();
       load();
+      if (warehouses.length > 0) {
+        setDbtWarehouses({ dbtSource: form.id.trim(), warehouses: warehouses.map((w) => w.id) });
+      }
       if (created) await openCreated(created);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1450,6 +1445,7 @@ export function SourcesPage() {
       handleCancelForm();
       detail.open(id, { tab: "settings" });
     },
+    onNewSource: openEmptyForm,
     cdc,
     setCdc,
     domainsEnabled,
@@ -1528,12 +1524,17 @@ export function SourcesPage() {
     rssUseSsl,
     setRssUseSsl,
     // REQ-1780/1783: kaggle has no createSource of its own to run on the outer form's submit (it
-    // is not a real SourceType) — KaggleFormSection stages+registers its own csv/parquet
-    // Sources/Tables and calls this when done, same close+refresh handleOpenapiRegister/
-    // handleGrpcRegister already do for their own server-side-registration types.
-    onKaggleSourcesRegistered: () => {
+    // is not a real SourceType) — KaggleFormSection stages the dataset, creates its one `files`
+    // source and calls this when done: the form closes and that source's setup opens (REQ-2234),
+    // as for every other type.
+    onKaggleSourceCreated: async (sourceId) => {
       handleCancelForm();
       load();
+      try {
+        await openCreated(sourceId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     },
   };
 
@@ -1578,30 +1579,6 @@ export function SourcesPage() {
   const sourceActions = (s: Source) => (
     <PanelActions>
       <Group gap="xs" wrap="nowrap">
-        {DISCOVERABLE_TYPES.has(s.type) && (
-          <Button
-            data-testid={`sources-discover-${s.id}`}
-            onClick={() => {
-              setDiscoverSourceId(s.id);
-              setDiscoverSourceType(s.type);
-              setMappingSourceId(null);
-            }}
-          >
-            {t("sourcesPage.discover")}
-          </Button>
-        )}
-        {MAPPING_TYPES.has(s.type) && (
-          <Button
-            data-testid={`sources-map-table-${s.id}`}
-            onClick={() => {
-              setMappingSourceId(s.id);
-              setMappingSourceType(s.type);
-              setDiscoverSourceId(null);
-            }}
-          >
-            {t("sourcesPage.mapTable")}
-          </Button>
-        )}
         {(s.type === "graphql" ||
           s.type === "openapi" ||
           s.type === "grpc" ||
@@ -1692,6 +1669,8 @@ export function SourcesPage() {
       // REQ-2234: no way back of its own: Finish later is in the setup's command bar (the head).
       <div className="split-pane__working">
         <SourceSetupStepper
+          // One source's setup opened from another's starts afresh.
+          key={selectedSource.id}
           sourceId={selectedSource.id}
           outcomes={selectedSource.setupOutcomes}
           open
@@ -1708,47 +1687,6 @@ export function SourcesPage() {
           }}
         />
       </div>
-    ) : discoverSourceId && discoverSourceType ? (
-      <PanelWorking
-        back={t("sourcesPage.backToSource")}
-        onBack={() => {
-          setDiscoverSourceId(null);
-          setDiscoverSourceType(null);
-        }}
-        testId="sources-working-back"
-      >
-        <SchemaDiscovery
-          sourceId={discoverSourceId}
-          sourceType={discoverSourceType}
-          onClose={() => {
-            setDiscoverSourceId(null);
-            setDiscoverSourceType(null);
-          }}
-          onRegistered={load}
-        />
-      </PanelWorking>
-    ) : mappingSourceId && mappingSourceType ? (
-      <PanelWorking
-        back={t("sourcesPage.backToSource")}
-        onBack={() => {
-          setMappingSourceId(null);
-          setMappingSourceType(null);
-        }}
-        testId="sources-working-back"
-      >
-        <TableMappingBuilder
-          sourceType={mappingSourceType}
-          onCancel={() => {
-            setMappingSourceId(null);
-            setMappingSourceType(null);
-          }}
-          onSave={(_mapping: TableMapping) => {
-            setMappingSourceId(null);
-            setMappingSourceType(null);
-            load();
-          }}
-        />
-      </PanelWorking>
     ) : null;
   const panelBody: React.ReactNode =
     working ??
@@ -1955,18 +1893,24 @@ export function SourcesPage() {
     ) : null);
   const panelIsReadOnly = working === null && !showForm && editingSourceId === null;
   const panelTitle =
-    showForm && !editingSourceId
-      ? t("sourcesPage.panelNewSource")
-      : (selectedSource?.id ?? discoverSourceId ?? mappingSourceId ?? "");
-  const closePanel = () => {
+    showForm && !editingSourceId ? t("sourcesPage.panelNewSource") : (selectedSource?.id ?? "");
+  // What the panel is working on, dropped: its source's read is what is left.
+  const endPanelWork = () => {
     setSetup(null);
-    setDiscoverSourceId(null);
-    setDiscoverSourceType(null);
-    setMappingSourceId(null);
-    setMappingSourceType(null);
     if (showForm || editingSourceId) handleCancelForm();
+  };
+  const closePanel = () => {
+    endPanelWork();
     updateExpanded(null);
   };
+  /** Another source's setup, opened from a link outside the panel: as a row, it asks first when
+   *  what the panel holds would be lost. */
+  const openSetupOf = (id: string) =>
+    leave.guard(() => {
+      endPanelWork();
+      updateExpanded(id);
+      setSetup({ sourceId: id, step: null });
+    });
 
   return (
     <div className="page page-sticky-head">
@@ -2041,9 +1985,15 @@ export function SourcesPage() {
         </Alert>
       )}
       <KeptTablesNotice kept={keptTables} onClose={() => setKeptTables([])} />
+      <DbtWarehousesNotice
+        created={dbtWarehouses}
+        onOpen={openSetupOf}
+        onClose={() => setDbtWarehouses(null)}
+      />
 
       <SplitPane
         outOfList={detail.outOfList}
+        leave={leave}
         testId="sources-split"
         storageKey="provisa.sources.detailWidth"
         title={panelTitle}

@@ -279,15 +279,22 @@ def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_buil
         for s in extensions["jobs"]["wheel"]["steps"]
         if s.get("uses", "").startswith("actions/upload-artifact")
     ]
-    # REQ-1989 (amended 2026-12-08): the wheels, and their recorded SHA-256 beside them.
-    assert uploads == ["provisa-duckdb-ext-wheels-sha256", "provisa-duckdb-ext-wheels"]
+    # REQ-1989 (amended 2026-12-08): the wheels, and their recorded SHA-256 beside them; and the
+    # reports, which a release publishing its dry run attaches from it.
+    assert uploads == [
+        "provisa-duckdb-ext-sbom",
+        "provisa-duckdb-ext-wheels-sha256",
+        "provisa-duckdb-ext-wheels",
+    ]
 
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "release-prebuilt.yml").read_text())[
         "jobs"
     ]
     leg = jobs["duckdb-extensions"]
     assert leg["uses"] == "./.github/workflows/build-duckdb-extensions.yml"
-    assert leg["with"] == {"publish": False}  # "Release: cut" dispatches the attaching run
+    # Attaches only on a release that builds on its tag; one publishing its dry run attaches that
+    # run's files (attach-from-run, attach-extensions), and no extension build runs on the tag.
+    assert leg["with"] == {"publish": "${{ inputs.publish }}"}
     for job in ("pull-images-core", "pull-images-core-amd64"):
         body = jobs[job]
         assert "duckdb-extensions" in body["needs"], job
@@ -1084,6 +1091,10 @@ _RELEASE_ATTACH = "attach-from-run"
 #: What the packages leg does only on a release, for a dry run's packages: the reports and source
 #: distributions on the draft and the JDBC driver's attestation (test_release_integrity.py).
 _RELEASE_RECORDS = "attach-records"
+#: REQ-1989: the extension packages' files the dry runs built (the prebuilt leg's DuckDB extensions,
+#: build-pg-extensions.yml's dry run), on the draft before attach-from-run checks it
+#: (test_release_extensions_from_dry_run.py).
+_RELEASE_EXTENSIONS = "attach-extensions"
 #: Every orchestrator job that is not a leg.
 _RELEASE_OWN = (
     *_RELEASE_PYPI,
@@ -1094,6 +1105,7 @@ _RELEASE_OWN = (
     _RELEASE_LEG_INPUTS,
     _RELEASE_ATTACH,
     _RELEASE_RECORDS,
+    _RELEASE_EXTENSIONS,
 )
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
@@ -1340,6 +1352,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     jobs.pop(_RELEASE_LEG_INPUTS)
     jobs.pop(_RELEASE_ATTACH)
     jobs.pop(_RELEASE_RECORDS)
+    jobs.pop(_RELEASE_EXTENSIONS)
     assert full_set["if"] == (
         _RELEASE_PUBLISH.removesuffix(" }}")
         + f" && needs.{_RELEASE_VERSION_CHECK}.outputs.partial != 'true' }}}}"
@@ -1421,7 +1434,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
         | gates
         | set(pypi)
         | set(_RELEASE_IMAGE_PUSHES)
-        | {_RELEASE_SOURCE, _RELEASE_ATTACH, _RELEASE_RECORDS}
+        | {_RELEASE_SOURCE, _RELEASE_EXTENSIONS, _RELEASE_ATTACH, _RELEASE_RECORDS}
     )
     # The undraft and the leg's image pushes: never on a release whose full set is not green.
     assert jobs["publish"]["if"] == (
@@ -1470,6 +1483,8 @@ def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
         **{leg: f"${{{{ steps.source.outputs.{leg} }}}}" for leg in _RELEASE_ATTACHED_LEGS},
         # Whether those packages come from a dry run, which attached and signed nothing.
         "packages_dry_run": "${{ steps.source.outputs.packages_dry_run }}",
+        # build-pg-extensions.yml's run, whose files attach-extensions puts on the draft.
+        "pg_ext": "${{ steps.source.outputs.pg_ext }}",
     }
     assert "packaging/spacy-model/repack.py" in runs
     assert "stage_local_registries.py record" in runs
@@ -1810,14 +1825,17 @@ def test_a_publish_from_run_release_attaches_the_earlier_runs_assets_before_anyt
     workflow = yaml.safe_load(_RELEASE.read_text())
     jobs = workflow["jobs"]
     caller = jobs[_RELEASE_ATTACH]
+    # After the extension packages' files are on the draft (attach-extensions), which its check
+    # counts (REQ-1989: a bumped pg-ext version never goes out with the previous release's wheels).
     assert caller["if"] == (
         _RELEASE_PUBLISH_JOB
         + " && inputs.publish_from_run != ''"
         + _RELEASE_GATE_GREEN
         + _RELEASE_SOURCE_GREEN
+        + f" && needs.{_RELEASE_EXTENSIONS}.result == 'success'"
         + " }}"
     )
-    assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE}
+    assert set(caller["needs"]) == {_RELEASE_FULL_SET, _RELEASE_SOURCE, _RELEASE_EXTENSIONS}
     assert caller["permissions"] == {"contents": "write", "actions": "read", "packages": "write"}
     assert caller["secrets"] == {"GHCR": "${{ secrets.GHCR }}"}
     assert caller["uses"] == "./.github/workflows/release-attach-from-run.yml"
@@ -1941,7 +1959,13 @@ def _fake_gh(tmp: Path) -> Path:
     return bin_dir
 
 
-def _run_attach(tmp: Path, required: list[str], runs: dict[str, str] | str, artifacts: str):
+def _run_attach(
+    tmp: Path,
+    required: list[str],
+    runs: dict[str, str] | str,
+    artifacts: str,
+    pg_ext_version: str = "0.3.0",
+):
     step = _attach_step()
     if isinstance(runs, dict):
         runs = "\n".join(f"{leg}={run}" for leg, run in runs.items())
@@ -1957,6 +1981,7 @@ def _run_attach(tmp: Path, required: list[str], runs: dict[str, str] | str, arti
             "RUNS": runs,
             "ARTIFACTS": artifacts,
             "REQUIRED": "\n".join(required),
+            "PG_EXT_VERSION": pg_ext_version,
         },
         capture_output=True,
         text=True,
@@ -2131,7 +2156,8 @@ def test_the_attach_step_fails_when_no_published_release_holds_the_missing_file(
         "linux linux-dist\n",
     )
     assert result.returncode != 0
-    assert "lacks provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl" in result.stdout
+    # Named at the tag's pg-ext version, the only one it takes (REQ-1989).
+    assert "lacks provisa_pg_ext-0.3.0-py3-none-macosx_15_0_arm64.whl" in result.stdout
     assert "release download" not in (tmp_path / "log").read_text()
 
 
@@ -3518,7 +3544,11 @@ def test_every_plugin_restore_waits_for_a_job_that_primed_the_cache():
             if path.name == "pgwire-bundle-cache.yml":
                 assert set(phases) <= {"keep"}, f"{path.name}:{job}: {phases}"
                 continue
-            assert set(phases) <= {"prime", "restore"}, f"{path.name}:{job}: {phases}"
+            # A matrix job that uses the jars itself keeps them: its legs' primes would replace
+            # one another's artifact.
+            matrix = "matrix" in (body.get("strategy") or {})
+            allowed = {"keep", "restore"} if matrix else {"prime", "restore"}
+            assert set(phases) <= allowed, f"{path.name}:{job}: {phases}"
             if "restore" in phases and "prime" not in phases:
                 restoring.append(f"{path.name}:{job}")
                 assert _needed(jobs, job) & primers, (
@@ -5605,17 +5635,41 @@ def test_every_lane_that_starts_the_trino_stack_loads_the_primed_zaychik_image()
     assert seen >= 4
 
 
-def test_a_job_that_runs_the_trino_stack_script_restores_the_zaychik_image_first():
-    def order(steps):
-        return [
-            ("restore" if _action_phase(s) == "restore" else "run")
-            for s in steps
-            if _action_phase(s) == "restore" or "trino-stack-prepare.sh" in (s.get("run") or "")
-        ]
+def test_a_job_that_runs_the_trino_stack_script_has_the_zaychik_image_first():
+    """Conformance (functions) run 51707165734: the trino.shard-3-of-3 leg uploaded the image it had
+    just pulled as the run's artifact and downloaded it 0.6 s later, which GitHub answered with "No
+    artifacts found for ID"; the leg measured nothing. `keep` leaves the image on the runner that
+    uses it, with no artifact between."""
+    steps = _workflow("conformance-functions.yml")["jobs"]["probe"]["steps"]
+    order = [
+        _action_phase(s) or "run"
+        for s in steps
+        if _action_phase(s) or "trino-stack-prepare.sh" in (s.get("run") or "")
+    ]
+    assert order == ["keep", "run"]
 
-    jobs = _workflow("conformance-functions.yml")["jobs"]["probe"]["steps"]
-    assert order(jobs) == ["restore", "run"]
-    assert [_action_phase(s) for s in jobs if _action_phase(s)] == ["prime", "restore"]
+
+def test_no_job_reads_back_the_run_artifact_it_primed_and_no_matrix_job_primes_one():
+    """A prime uploads one artifact for the other jobs of the run. A job that restores what it
+    primed waits on GitHub listing its own upload (run 51707165734), and each leg of a matrix that
+    primes deletes the artifact another leg uploaded (the same run's three trino shards). Both
+    want `keep`. ci-leaf-check.yml proves the round trip itself, so it alone does it in one job."""
+    primed = 0
+    for path in WORKFLOWS:
+        for job, body in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+            phases: dict[str, set[str]] = {}
+            for step in body.get("steps") or []:
+                if step.get("uses") in _PRIMED_ARTIFACT:
+                    phases.setdefault(step["uses"], set()).add((step.get("with") or {})["phase"])
+            for action, ran in phases.items():
+                if "prime" not in ran:
+                    continue
+                primed += 1
+                where = f"{path.name}:{job} {action}"
+                assert "matrix" not in (body.get("strategy") or {}), f"{where}: a matrix job primes"
+                if path.name != "ci-leaf-check.yml":
+                    assert "restore" not in ran, f"{where}: restores what it primed"
+    assert primed, "no job primes an artifact"
 
 
 def test_the_nixos_lane_loads_the_primed_zaychik_image_into_the_guest():

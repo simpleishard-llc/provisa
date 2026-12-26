@@ -49,6 +49,9 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -256,6 +259,28 @@ class LocalPostgres:
             )
 
 
+def fresh_name(label: str) -> str:
+    """A database name no other call gives. A file's module fixture is set up again on the same
+    worker, and so on the same server, when the worker ran another file's tests in between (xdist's
+    worksteal), while sessions of the first set-up may still be open."""
+    return f"{label}_{uuid.uuid4().hex[:8]}"
+
+
+@contextmanager
+def own_database(pg: LocalPostgres, label: str, options: str = "") -> Iterator[str]:
+    """The name of a new database on ``pg``, made with ``options`` and dropped at the end."""
+    import psycopg
+
+    name = fresh_name(label)
+    with psycopg.connect(pg.dsn(), autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{name}" {options}'.encode())
+    try:
+        yield name
+    finally:
+        with psycopg.connect(pg.dsn(), autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)'.encode())
+
+
 def _running(pid: int, since: float) -> bool:
     """Whether the process that recorded itself at ``since`` (the record's mtime) still runs. A
     directory now outlives a restart of the machine, and a pid recorded before it may name another
@@ -308,11 +333,14 @@ _REAP_LOCK = "pv-pg.reap.lock"
 
 
 def _postmaster(data: Path) -> tuple[int, float] | None:
-    """The pid ``data``'s postmaster recorded, and when it recorded it."""
+    """The pid ``data``'s postmaster recorded, and when it recorded it; None when it recorded
+    none: no file, or one a machine that went down had not written out (empty), whose postmaster
+    went with it."""
     pid_file = data / "postmaster.pid"
     if not pid_file.exists():
         return None
-    return int(pid_file.read_text().splitlines()[0]), pid_file.stat().st_mtime
+    recorded = pid_file.read_text().splitlines()
+    return (int(recorded[0]), pid_file.stat().st_mtime) if recorded else None
 
 
 def _stop_orphans() -> None:

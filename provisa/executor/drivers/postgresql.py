@@ -587,18 +587,19 @@ def failed_statement(
     ``message`` is libpq's, which psycopg gives without its severity."""
     from psycopg.pq.misc import strip_severity
 
-    if sqlstate is None:
-        step, failed, said = message.partition(" failed: ")
-        return psycopg.OperationalError(f"{step}{failed}{strip_severity(said)}")
     from provisa.security.source_errors import told
 
-    info: dict[int, bytes | None] = {
-        ord("C"): sqlstate.encode(),
-        **dict(fields),
-    }  # the adapter gives it on its own
-    kind = psycopg.errors._class_for_state(sqlstate)
-    # REQ-2087: told as the driver's own error is.
-    raised = told(kind(strip_severity(message), info=info, encoding="utf-8"), of_a_role=True)
+    if sqlstate is None:
+        step, failed, said = message.partition(" failed: ")
+        error = psycopg.OperationalError(f"{step}{failed}{strip_severity(said)}")
+    else:
+        info: dict[int, bytes | None] = {
+            ord("C"): sqlstate.encode(),
+            **dict(fields),
+        }  # the adapter gives it on its own
+        kind = psycopg.errors._class_for_state(sqlstate)
+        error = kind(strip_severity(message), info=info, encoding="utf-8")
+    raised = told(error, of_a_role=True)  # REQ-2087: told as the driver's own error is
     assert isinstance(raised, psycopg.Error)  # an error is told as one of its own class
     return raised
 
@@ -1078,6 +1079,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     #: What :meth:`borrow_session` raises when no session can be had, or the one it lent is lost or
     #: its statement cancelled: for a caller that has another way to its answer.
     session_failed = psycopg.OperationalError
+    unanswered = (PoolTimeout, psycopg.errors.QueryCanceled)  # REQ-2404: psycopg_pool's own
     # Rows pulled when a stream opens (so its column metadata is known up front); later batches use
     # the caller's fetch size.
     _FIRST_BATCH_ROWS = 1000

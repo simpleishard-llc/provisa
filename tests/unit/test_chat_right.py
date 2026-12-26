@@ -33,6 +33,7 @@ from provisa.core.env_authority import ENVIRONMENT_OWNER_CAPABILITIES
 from provisa.security.inheritance import OWN_DOMAIN_ACCESS
 from provisa.security.meta_role import _role as fold_members
 from provisa.security.rights import PUBLIC_READ_RIGHTS, Capability, holds_only_unreading, reads_data
+from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
 from tests.role_state import RoleState
 from tests.unit.test_mcp_chat import _block, _install_fake_anthropic
 

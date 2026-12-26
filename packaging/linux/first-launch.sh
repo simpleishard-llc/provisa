@@ -1767,8 +1767,9 @@ setup_native_venv() {
   }
   # REQ-2194: provisa's encoders are compiled into it; an install without them is a broken install.
   # -I: isolate from cwd (vm-run cds to ~/provisa; the checkout's provisa/ has no compiled .so).
-  "${venv}/bin/python3" -I -c "import provisa._encoders.pgwire" || {
-    err "Provisa's compiled encoders (provisa._encoders) did not install — reinstall Provisa."
+  "${venv}/bin/python3" -I -c "import os, provisa._encoders.pgwire; \
+from provisa.codesource.connectors import PROGRAM; assert os.access(PROGRAM, os.X_OK), PROGRAM" || {
+    err "Provisa's compiled encoders (provisa._encoders) or connectors (provisa-connectors) did not install — reinstall Provisa."
     exit 1
   }
   # The default config's embedding model runs on sentence-transformers over CPU-only torch.

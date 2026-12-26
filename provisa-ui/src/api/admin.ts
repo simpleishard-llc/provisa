@@ -1242,6 +1242,32 @@ export async function discoverSourceSchema(
   return resp.json();
 }
 
+/** REQ-2234: a table defined on a Redis, Elasticsearch or Prometheus source, each type's fields. */
+export interface DefinedTableInput {
+  name: string;
+  columns: { name: string; data_type: string; path?: string }[];
+  key_pattern?: string;
+  key_column?: string;
+  value_type?: string;
+  index?: string;
+  metric?: string;
+  value_column?: string;
+  default_range?: string;
+}
+
+// REQ-2234: write a defined table to its source's mapping, so that it can be registered and read.
+export async function defineSourceTable(sourceId: string, table: DefinedTableInput): Promise<void> {
+  const resp = await fetch(`${API_BASE_RAW}/admin/schema-discovery/tables/${sourceId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(table),
+  });
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => ({ detail: resp.statusText }));
+    throw new Error(serverMessage(body, requestFailed("defineSourceTable", resp.status)));
+  }
+}
+
 // REQ-1093: introspect declared UNIQUE constraints for one (schema, table) to seed the
 // register/edit "Uniques" panel. Empty list when the source declares none.
 export async function fetchTableUniqueConstraints(
@@ -2293,6 +2319,70 @@ export async function fetchApprovedJoins(): Promise<ApprovedJoin[]> {
   return ((await resp.json()) as { joins: ApprovedJoin[] }).joins;
 }
 
+/** REQ-2429: what the SQL page's Canvas draws of a statement, as the server parses it. */
+export interface SqlCanvasModel {
+  tables: { alias: string; tableId: number }[];
+  joins: {
+    fromAlias: string;
+    fromColumn: string;
+    toAlias: string;
+    toColumn: string;
+    approved: boolean;
+  }[];
+  columns: { alias: string; column: string }[];
+  /** The aliases the select list reads with a star: no column of theirs is ticked. */
+  star: string[];
+  metric: { name: string; dimensions: string[] } | null;
+  /** What the Canvas cannot draw, read only: its kind (where, cte, select ...) and its SQL. */
+  also: { kind: string; sql: string }[];
+  editable: boolean;
+  /** The statement does not parse: the parser's message and position. */
+  error: { message: string; line: number | null; col: number | null } | null;
+}
+
+/** REQ-2429: one Canvas edit of the statement. */
+export type SqlCanvasEdit =
+  | { op: "addTable"; tableId: number }
+  | { op: "removeTable"; alias: string }
+  | { op: "toggleColumn"; alias: string; column: string }
+  | {
+      op: "addJoin" | "removeJoin";
+      fromAlias: string;
+      fromColumn: string;
+      toAlias: string;
+      toColumn: string;
+    }
+  // REQ-1322: a metric query's dimension chosen or not; the drawn statement removed.
+  | { op: "toggleDimension"; dimension: string }
+  | { op: "removeStatement" };
+
+/** REQ-2429: what the Canvas draws of ``sql`` (POST /data/sql/canvas). The UI parses no SQL. */
+export async function fetchSqlCanvas(sql: string, signal?: AbortSignal): Promise<SqlCanvasModel> {
+  const resp = await fetch(`${API_BASE_RAW}/data/sql/canvas`, {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ sql }),
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "fetchSqlCanvas"));
+  return (await resp.json()) as SqlCanvasModel;
+}
+
+/** REQ-2429: ``sql`` with one Canvas edit applied by the server to its FROM/JOIN clauses and
+ * select list, everything else as written (POST /data/sql/canvas/edit). */
+export async function editSqlCanvas(
+  sql: string,
+  edit: SqlCanvasEdit,
+): Promise<{ sql: string; canvas: SqlCanvasModel }> {
+  const resp = await fetch(`${API_BASE_RAW}/data/sql/canvas/edit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ sql, edit }),
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "editSqlCanvas"));
+  return (await resp.json()) as { sql: string; canvas: SqlCanvasModel };
+}
+
 /** The statements of a batch, as /data/sql splits it (a `;` in a string, a comment or a
  * dollar-quoted block does not split). Nothing is run. */
 export async function splitSql(sql: string, signal?: AbortSignal): Promise<string[]> {
@@ -3254,6 +3344,25 @@ export async function fetchNlMode(role: string): Promise<{ non_strict: boolean }
     throw new Error(serverMessage(data, data.error || requestFailed("NL mode", res.status)));
   }
   return res.json();
+}
+
+/** REQ-2427 (3): the example questions the language model wrote for what `role` reaches in
+ * `domains` (null: every domain), in `language`. None when no language model is set up. */
+export async function fetchNlExamples(
+  role: string,
+  domains: ReadonlySet<string> | null,
+  language: string,
+): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/query/nl/examples`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Provisa-Role": role },
+    body: JSON.stringify({ language, ...selectedDomainsBody(domains) }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(serverMessage(data, data.error || requestFailed("NL examples", res.status)));
+  }
+  return (await res.json()).examples;
 }
 
 /** REQ-2427 (5): how an NL answer was reached, as its job recorded it. */

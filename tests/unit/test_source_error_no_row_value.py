@@ -44,7 +44,6 @@ from tests.governed_pg import governed_database
 from tests.unit import test_mutation_answers_by_role as served_by_role
 from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server
 
-_DB = "test_source_error_no_row_value"
 _TYPES = {"id": "integer", "name": "varchar", "note": "varchar", "region": "varchar"}
 _CREATE = (
     "CREATE TABLE public.people (id integer PRIMARY KEY, name varchar, note varchar,"
@@ -71,11 +70,11 @@ _ROLES: dict[str, tuple[set[str], dict]] = {
 
 @pytest.fixture(scope="module")
 def database(embedded_postgres):
-    return governed_database(embedded_postgres, _DB).dsn
+    return governed_database(embedded_postgres, "test_source_error_no_row_value")
 
 
 @pytest.fixture(params=["postgresql", "duckdb"])
-def shop(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch):
+def shop(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch, source_pools):
     """A function that serves the table, holding ``hidden`` where the role may not read."""
     import provisa.api.app as app_mod
     from provisa.pgwire import governed_plan
@@ -90,7 +89,7 @@ def shop(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch):
         # ``before``: how many rows every role reads stand ahead of the others.
         path = str(tmp_path / f"{hidden}.duckdb")
         if on_pg:
-            with psycopg.connect(database, autocommit=True) as conn:
+            with psycopg.connect(database.dsn, autocommit=True) as conn:
                 conn.execute("DROP TABLE IF EXISTS public.people")
                 conn.execute(_CREATE)
                 conn.execute(_insert(hidden).encode())
@@ -104,8 +103,9 @@ def shop(request, database, embedded_postgres, tmp_path, bind_org, monkeypatch):
                 )
                 conn.execute(_insert(hidden))
         pool = SourcePool()
+        source_pools.append(pool)
         host, port = ("127.0.0.1", embedded_postgres.port) if on_pg else ("", 0)
-        name = _DB if on_pg else path
+        name = database.database if on_pg else path
         await pool.add("shop", request.param, host, port, name, ROLE, PASSWORD, made_at=0)
         served = served_by_role._Served(request.param, pool, "public", preset, None)
         # A rule the engines join by: the statement's own condition is met on every row first.
@@ -291,14 +291,16 @@ _READ_MEETS_HIDDEN_ROW = "SELECT id FROM public.people WHERE CAST(note AS int) =
 @pytest.mark.parametrize("sql", _MEETS_HIDDEN_ROW)
 async def test_an_error_met_on_a_filtered_row_tells_nothing_of_it(shop, sql, kept):
     _, text, _ = await _same_for_both(shop, _executed, sql, "ruled", kept)
-    assert "INT32" in text or "integer" in text
+    assert "a value could not be converted" in text or "integer" in text
+    assert "converted to" not in text
 
 
 @pytest.mark.parametrize("shop", ["postgresql"], indirect=True)
 @pytest.mark.parametrize("run", [_executed, _streamed])
 async def test_an_error_a_read_meets_on_a_filtered_row_tells_nothing_of_it(shop, run, kept):
     _, text, sqlstate = await _same_for_both(shop, run, _READ_MEETS_HIDDEN_ROW, "ruled", kept)
-    assert (text, sqlstate) == ("invalid input syntax for type integer", "22P02")
+    # A role is told no type: it could choose its cast by a row's value.
+    assert (text, sqlstate) == ("a value could not be converted", "22P02")
 
 
 #: Expressions that fail on the filtered row's value alone, with a message that quotes it.
@@ -370,7 +372,7 @@ def _altered(shop: Any, dsn: str, *ddl: str) -> Any:
 async def test_a_triggers_own_statement_tells_no_value(shop, database, body, expected, kept):
     altered = _altered(
         shop,
-        database,
+        database.dsn,
         "CREATE OR REPLACE FUNCTION public.reads_name() RETURNS trigger LANGUAGE plpgsql AS"
         f" $$ BEGIN {body} RETURN NEW; END $$",
         "CREATE TRIGGER reads_name BEFORE UPDATE ON public.people FOR EACH ROW"
@@ -413,7 +415,7 @@ async def test_a_constraint_is_named_to_a_role_served_all_it_covers(
 ):
     altered = _altered(
         shop,
-        database,
+        database.dsn,
         "CREATE TABLE IF NOT EXISTS public.paid (note varchar PRIMARY KEY)",
         "UPDATE public.people SET note = 'x' WHERE id = 2" if "UNIQUE" in ddl else "SELECT 1",
         f"ALTER TABLE public.people {ddl}",
@@ -464,7 +466,8 @@ async def _passed_through(served: Any, sql: str, role: str) -> None:
 async def test_a_forwarded_read_that_fails_names_no_row(shop, kept):
     sql = "SELECT CAST(name AS int) AS n FROM public.people"
     _, text, sqlstate = await _same_for_both(shop, _passed_through, sql, "hidden", kept)
-    assert (text, sqlstate) == ("invalid input syntax for type integer", "22P02")
+    # A role is told no type: it could choose its cast by a row's value.
+    assert (text, sqlstate) == ("a value could not be converted", "22P02")
 
 
 #: Enough rows that DuckDB, whose threads run ahead of the reader, meets the last one's error after
@@ -535,8 +538,8 @@ def clients(monkeypatch):
 @pytest.mark.parametrize(
     ("type_", "words"),
     [
-        ("money", "invalid input syntax for type money"),
-        ("double precision", "a value could not be converted to DOUBLE"),
+        ("money", "invalid text representation (SQLSTATE 22P02)"),
+        ("double precision", "a value could not be converted"),
     ],
 )
 async def test_a_client_told_of_an_error_past_the_first_batch_reads_no_value(
@@ -549,6 +552,7 @@ async def test_a_client_told_of_an_error_past_the_first_batch_reads_no_value(
     sql = f"SELECT id FROM public.people WHERE CAST(note AS {type_}) IS NOT NULL"
     _, text, _ = await _same_for_both(long, clients[protocol], sql, "hidden", kept)
     assert words in text
+    assert "converted to" not in text
 
 
 @pytest.mark.parametrize(
@@ -568,7 +572,7 @@ def test_the_encoders_own_refusal_of_a_cell_holds_no_value(database, oid, value,
     """The reader of PostgreSQL's cells raises in Provisa's own words, which are told as they are:
     they name what the cell is not, never what it holds."""
     _prepare_raw_reader()
-    with psycopg.connect(database) as conn:
+    with psycopg.connect(database.dsn) as conn:
         result = conn.execute("SELECT %s::text AS v", (value,)).pgresult
     cells = encoders.PgBatches([result], None, [oid])
     column = ColumnRef(alias=None, column="v", field_name="v", nested_in=None)

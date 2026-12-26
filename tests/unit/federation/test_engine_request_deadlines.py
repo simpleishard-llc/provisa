@@ -17,9 +17,11 @@ the request deadline (provisa.core.request_deadline) stops it mid-call (REQ-1882
 from __future__ import annotations
 
 from tests.bound_statements import duck
+import contextlib
 import math
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -77,6 +79,40 @@ def _expect_deadline_cancel(fn, blocker: _Blocker) -> None:
 # -- DuckDB ------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("read", ["run_sync", "run_arrow", "run_arrow_stream"])
+def test_a_duckdb_statement_its_interrupt_came_before_ends_all_the_same(monkeypatch, read) -> None:
+    """DuckDB clears an interrupt as it begins a statement: one that arrives while the statement is
+    being prepared, as a client leaving a loaded machine sends it, ends nothing."""
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+
+    rt = DuckDBFederationRuntime()
+    try:
+        with request_deadline.within(60) as deadline:
+            registered = deadline._registered
+
+            @contextlib.contextmanager
+            def _left_as_it_begins(cancel: Any) -> Iterator[None]:
+                with registered(cancel):
+                    deadline.expire(request_deadline.CLIENT_DISCONNECTED)
+                    yield
+
+            monkeypatch.setattr(deadline, "_registered", _left_as_it_begins)
+            long = authored(
+                "SELECT count(*) FROM range(100000000000) t(a) WHERE a % 7 = 3", "duckdb"
+            )
+            too_long = threading.Event()
+            ends = threading.Timer(20, lambda: (too_long.set(), rt._interrupt_statements()))
+            ends.start()
+            try:
+                with pytest.raises(TimeoutError, match="disconnected"):
+                    getattr(rt, read)(long)
+            finally:
+                ends.cancel()
+            assert not too_long.is_set(), "the statement ran on"
+    finally:
+        rt.close()
+
+
 def test_duckdb_run_arrow_interrupts_its_cursor(monkeypatch) -> None:
     from provisa.federation import duckdb_runtime as mod
 
@@ -127,7 +163,7 @@ def test_duckdb_statement_path_imports_nothing_under_its_deadline(monkeypatch) -
     monkeypatch.delitem(sys.modules, name)
 
     class _Cur:
-        def execute(self, *_: Any) -> Any:
+        def sql(self, *_: Any, **__: Any) -> Any:
             raise RuntimeError("stop at the driver call")
 
         def interrupt(self) -> None:

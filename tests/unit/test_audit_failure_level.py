@@ -304,7 +304,19 @@ def _lane_of(starts: _Starts, monkeypatch: Any, commit_s: float) -> Any:
 
 
 @pytest.fixture
-def lane(starts, monkeypatch):
+def warm(state):
+    """One statement served whole, as a worker's warm-up leaves it: the first in a process loads
+    modules and reads the ops reports' SQL, about a second that no test here means to time."""
+    with pytest.MonkeyPatch.context() as patched:
+        _guarantee(patched)
+        with _lane_of(_Starts(), patched, 60.0):
+            served = _begin(state)
+            commit_start(served)
+            assert build_audit_record(served, 200, state) is not None
+
+
+@pytest.fixture
+def lane(warm, starts, monkeypatch):
     with _lane_of(starts, monkeypatch, 0.3) as lane:
         yield lane
 
@@ -317,12 +329,16 @@ def held_lane(starts, monkeypatch):
         yield lane
 
 
-@pytest.fixture
-def guaranteed(monkeypatch):
+def _guarantee(monkeypatch: Any) -> None:
     from provisa.encryption import NullEncryption
 
     monkeypatch.setenv("PROVISA_AUDIT_FAILURE_LEVEL", "guaranteed")
     monkeypatch.setattr("provisa.encryption.runtime.encryption_service", NullEncryption)
+
+
+@pytest.fixture
+def guaranteed(monkeypatch):
+    _guarantee(monkeypatch)
 
 
 @pytest.fixture

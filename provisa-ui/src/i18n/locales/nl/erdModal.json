@@ -1,6 +1,9 @@
 {
   "erdModal": {
     "title": "Entiteit-relatiediagram",
+    "viewLabel": "Wat het diagram tekent",
+    "viewTables": "Tabellen",
+    "viewEntities": "Entiteiten",
     "domains": "Domeinen",
     "domainsTooltip": "Domeinen tonen / verbergen",
     "columnDetailLabel": "Kolomdetail",
@@ -28,20 +31,26 @@
     "downloadJpeg": "JPEG downloaden",
     "downloadJson": "Diagram downloaden als JSON (tabellen, kolommen, relaties)",
     "hint": "Klik op een domeingroep om samen of uit te vouwen · stippellijnen verbinden samengevouwen domeinen",
+    "hintEntities": "Elke entiteit is één vak voor de tabellen die haar bevatten, en de knop op het vak vouwt haar uit · een tabel met alleen een omtrek aan een stippellijn verwijst alleen naar een entiteit · klik op een domeingroep om samen of uit te vouwen",
     "resizeHandle": "Domeinvak vergroten/verkleinen ({{corner}})",
     "focus": "Focussen",
     "addToFocus": "Aan focus toevoegen",
     "focusDomains": "Domeinen: {{names}}",
     "focusTables": "Tabellen: {{names}}",
+    "focusEntities": "Entiteiten: {{names}}",
     "focusMissing": "Niet gevonden: {{names}}",
     "showAll": "Alles tonen",
     "showWithdrawn": "Teruggetrokken tonen",
     "filterPlaceholder": "Tabellen filteren op naam, domein, bron of tag",
     "overCap": "De selectie bevat {{tables}} tabellen, meer dan de {{cap}} die het diagram tekent. Selecteer minder domeinen of filter de tabellen.",
+    "overCapEntities": "De selectie bevat {{boxes}} entiteiten en tabellen, meer dan de {{cap}} die het diagram tekent. Selecteer minder domeinen of filter.",
     "overCapDomains": "Domeinen selecteren",
     "overCapFilter": "Tabellen filteren",
     "cardJoin": "Join",
     "cardState": "Status",
-    "cardNeedsReview": "Te beoordelen"
+    "cardNeedsReview": "Te beoordelen",
+    "lineChoice_one": "{{count}} relatie",
+    "lineChoice_other": "{{count}} relaties",
+    "lineChoiceClose": "Lijst met relaties sluiten"
   }
 }

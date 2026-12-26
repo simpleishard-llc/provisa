@@ -68,6 +68,27 @@
   "sqlJoinCanvas": {
     "removeMetric": "मेट्रिक {{metricName}} हटाएँ",
     "dimensionsHeading": "डाइमेंशन",
-    "noDimensions": "कोई संबंधित डाइमेंशन कॉलम नहीं मिला"
+    "noDimensions": "कोई संबंधित डाइमेंशन कॉलम नहीं मिला",
+    "count": "तालिकाएँ: {{tables}} · जॉइन: {{joins}}",
+    "dropHint": "साइडबार से तालिकाएँ इस कैनवास पर खींचें",
+    "sqlError": "SQL में पंक्ति {{line}}, स्तंभ {{col}} पर त्रुटि है: {{message}}। कैनवास क्वेरी को वैसे दिखाता है जैसे वह पिछली बार पढ़ी गई थी।",
+    "sqlErrorNoPosition": "SQL में त्रुटि है: {{message}}। कैनवास क्वेरी को वैसे दिखाता है जैसे वह पिछली बार पढ़ी गई थी।",
+    "readFailed": "कैनवास SQL नहीं पढ़ सका: {{reason}}",
+    "editRefused": "नहीं बदला: {{reason}}",
+    "readOnly": "कैनवास यह क्वेरी केवल पढ़ने के लिए दिखाता है; इसे SQL में संपादित करें।",
+    "metricNeedsEmpty": "मेट्रिक अपनी क्वेरी शुरू करता है: पहले SQL खाली करें।",
+    "notApproved": "स्वीकृत संबंध नहीं",
+    "removeJoin": "यह जॉइन हटाएँ",
+    "alsoInSql": "SQL में और भी (केवल पढ़ने के लिए)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "सबक्वेरी या अन्य स्रोत",
+      "select": "व्यंजक",
+      "on": "जॉइन शर्त",
+      "using": "USING जॉइन",
+      "union": "UNION शाखा",
+      "statement": "स्टेटमेंट",
+      "statements": "और स्टेटमेंट"
+    }
   }
 }

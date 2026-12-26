@@ -1885,10 +1885,13 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
     """
 
     kind = req["request_type"]
-    from provisa.api.admin import access_requests
+    from provisa.api.admin import access_requests, improvement_requests
 
     if access_requests.is_access_request(req):  # REQ-2340
         return await access_requests.carry_out(info, req)
+    if improvement_requests.is_improvement(req):
+        # REQ-2467: it changes nothing. Whoever accepts it made the change, with their own rights.
+        return _request_executed(req["id"])
     if kind == "document_domains":  # REQ-2282: an org admin approved a document's new domains
         from provisa.api.admin.reference_library_router import carry_out_domains_request
 
@@ -6333,7 +6336,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 return MutationResult(success=False, message=str(_det_err))
         elif not input.materialize:
             _remove_view_mv(model.schema_name, input.table_name)
-        await _rebuild_schemas()
+        # REQ-1914: a Save of the table as it is stored changed nothing the build reads. A
+        # materialized view's always builds: its build was registered again above with the SQL as
+        # written, and the refresh below runs what the model's build compiles it to.
+        await _rebuild_schemas(if_stale=not (input.view_sql and input.materialize))
         # Materialize + wire a (re)materialized view immediately — FRESH now, not STALE-until-restart.
         if input.view_sql and input.materialize and not _stored_withdrawn:
             from provisa.api.admin.schema_common import activate_view_mv
@@ -7854,8 +7860,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 },
             )
         # The operator floor routing reads (REQ-030) is keyed on the schema generation; bump it so
-        # the next read routes under the new setting instead of a cached decision.
-        await _rebuild_schemas()
+        # the next read routes under the new setting instead of a cached decision. A save of
+        # the setting the source already has changes no routing and builds nothing (REQ-1914).
+        await _rebuild_schemas(if_stale=True)
         return MutationResult(
             success=True,
             message=f"load protection set for source {source_id!r}",
@@ -8086,7 +8093,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             state.source_allowed_domains[source_id] = list(allowed_domains)
         else:
             state.source_allowed_domains.pop(source_id, None)
-        await _rebuild_schemas()
+        # REQ-1914: a register route's source form sends the domains the source was just stored
+        # and built with; a save that changed nothing the build reads builds nothing.
+        await _rebuild_schemas(if_stale=True)
         return MutationResult(
             success=True,
             message=f"Allowed domains updated for source {source_id!r}",

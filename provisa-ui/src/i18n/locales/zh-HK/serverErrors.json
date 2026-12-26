@@ -176,7 +176,8 @@
       "parameter_required": "表 '{{table}}' 需要參數 {{parameters}}：為每個參數提供一個值（在 SQL 中是對其欄的 WHERE 條件，在 GraphQL 中是一個引數）。",
       "parameter_wrong_type": "參數 {{parameter}} 接受 {{type}} 類型的值；'{{value}}' 不是該類型。",
       "statement_failed": "語句在伺服器內失敗（{{kind}}）：{{error}}",
-      "view_being_rebuilt": "檢視 {{view}} 正在重新建置：自其資料列建置以來，該檢視或其讀取的檢視已被重新定義。重新建置完成後即可讀取。"
+      "view_being_rebuilt": "檢視 {{view}} 正在重新建置：自其資料列建置以來，該檢視或其讀取的檢視已被重新定義。重新建置完成後即可讀取。",
+      "statement_not_served": "不支援此陳述式：只支援查詢、數據寫入（INSERT, UPDATE, DELETE, MERGE, TRUNCATE）以及工作階段自身的臨時表。"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」的配接器未實作 discover_schema",
@@ -208,7 +209,13 @@
       "vendor_unknown": "{{vendor}} 在此處不列出模型；請輸入模型名稱。",
       "answer_unreadable": "模型的回答中沒有可讀取的清單。",
       "source_tables_outside_domains": "所選來源表不在域篩選器中選定的域內：{{names}}。",
-      "target_tables_outside_domains": "所選目標表不在域篩選器中選定的域內：{{names}}。"
+      "target_tables_outside_domains": "所選目標表不在域篩選器中選定的域內：{{names}}。",
+      "defined_table_field_required": "{{field}} 為必填項。",
+      "defined_table_key_pattern_unreadable": "此引擎只從鍵 {{expected}} 讀取 Redis 表格 {{table}},不從 {{pattern}} 讀取。請以鍵前綴為該表格命名。",
+      "defined_table_value_type_unreadable": "此引擎無法讀取 {{value_type}} 類型的 Redis 值;可以讀取 hash 和 string。",
+      "defined_table_range_invalid": "時間範圍 {{range}} 不是數字後接 s、m、h 或 d 的形式,例如 1h。",
+      "defined_table_engine_reads_live": "此引擎透過自己的連接器讀取 {{source_type}},不支援已定義的表格。請從清單中選擇表格。",
+      "defined_table_registered": "此資料來源的表格 {{table}} 已註冊。"
     },
     "llm": {
       "request_failed": "對模型的請求失敗：{{reason}}",
@@ -221,7 +228,8 @@
     },
     "front_door": {
       "coordinator_waking": "環境正在啟動，大約五分鐘後便會準備就緒。",
-      "coordinator_updating": "環境正在更新，很快就會恢復。"
+      "coordinator_updating": "環境正在更新，很快就會恢復。",
+      "coordinator_out_of_hours": "此環境每日的運行時數有限，今日的時數已用完。預計重新開放時間：{{opens_at, localTime}}。"
     },
     "functions": {
       "approval_denied": "'{{name}}' 的審批被拒絕：{{reason}}",
@@ -1180,7 +1188,26 @@
       "invalid": "代理無效：{{reason}}",
       "unknown_reference": "代理引用了不存在的物件（{{kind}}）：{{names}}",
       "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}",
-      "setting_refused": "設定 {{setting}} 未儲存：{{reason}}"
+      "setting_refused": "設定 {{setting}} 未儲存：{{reason}}",
+      "no_chat_page": "代理 {{name}} 沒有聊天頁面"
+    },
+    "improvement_request": {
+      "sign_in_required": "請登入以請求修正。",
+      "text_required": "請說明哪裡有誤或缺漏。",
+      "kind_unknown": "請求不能將 {{kind}} 指定為需要更改的內容。",
+      "object_type_unknown": "請求不能針對 {{type}}。",
+      "object_not_found": "沒有你可以看到的 {{name}}。",
+      "agent_required": "請指明所涉及的指示、技能或範本屬於哪個代理。",
+      "object_required": "請指明所涉及的物件，或數據所屬的網域。",
+      "no_steward": "網域 {{domain}} 及其上層網域沒有可裁定該請求的數據管家。",
+      "not_found": "沒有你可以處理的請求 #{{id}}。",
+      "not_pending": "請求 #{{id}} 已發送或已裁定。",
+      "note_required": "請在備註中說明為何屬於該網域。",
+      "domain_not_found": "沒有網域 {{domain}}。",
+      "change_unknown": "{{changes}} 不是你在請求發送之後所作的更改。"
+    },
+    "nl": {
+      "examples_not_written": "語言模型未能寫出示例問題"
     }
   }
 }

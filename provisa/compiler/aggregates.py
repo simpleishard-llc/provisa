@@ -19,11 +19,14 @@ nested-JSON builders from sql_selection (_ssel); leaf deps imported directly.
 
 from __future__ import annotations
 
+from typing import Any
+
 import sqlglot.expressions as exp
 from graphql import FieldNode  # noqa: F401
 
 from provisa.compiler import names_table
 from provisa.compiler import sql_where as _sw
+from provisa.compiler.metric_where import with_metric_condition
 from provisa.compiler.params import ParamCollector, whole_number  # noqa: F401
 from provisa.compiler.sql_nodes import (
     all_of,
@@ -177,6 +180,11 @@ def _count_all() -> exp.Count:
     return exp.Count(this=exp.Star(), big_int=True)
 
 
+def _written(ctx: CompilationContext, table_id: int, exposed: str) -> str:
+    """The name a read writes the column a field ``exposed`` answers by (REQ-040)."""
+    return ctx.written(table_id, ctx.exposed_to_physical.get((table_id, exposed), exposed))
+
+
 def _build_agg_func_parts(
     func_name: str,
     cols: list[str],
@@ -193,14 +201,14 @@ def _build_agg_func_parts(
     for col_name in cols:
         phys = ctx.exposed_to_physical.get((table_id, col_name), col_name)
         field_name = col_aliases.get(func_name, {}).get(col_name, col_name)
-        item: exp.Expr = _AGG_FUNCS[func_name](this=_col(phys))
+        item: exp.Expr = _AGG_FUNCS[func_name](this=_col(ctx.written(table_id, phys)))
         if field_name != col_name:
             item = as_(item, field_name)
         select_parts.append(item)
         columns.append(
             ColumnRef(
                 alias=None,
-                column=phys,
+                column=ctx.written(table_id, phys),
                 field_name=field_name,
                 nested_in=f"{agg_key}.{fn_key}",
                 integer=_integer_result(func_name, table_id, phys, ctx),
@@ -279,7 +287,9 @@ def _nodes_column(
                 src_expr,
                 tgt_expr,
                 # REQ-1586: a junction-backed relationship reaches its rows through its junction.
-                _sw.junction_hop(join_meta, root_alias, join_alias, use_catalog, sources),
+                _sw.junction_hop(
+                    join_meta, root_alias, join_alias, use_catalog, sources, ctx, table.table_id
+                ),
                 use_catalog,
                 alias_counter,
                 sources,
@@ -293,7 +303,9 @@ def _nodes_column(
             pairs.append(key_value(key, json_expr))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-            value = json_member(ctx, table, phys, _col(phys, root_alias), built)
+            value = json_member(
+                ctx, table, phys, _col(ctx.written(table.table_id, phys), root_alias), built
+            )
             if holds_decimals(ctx, table.table_id, phys):
                 built.decimals.add(key)
             pairs.append(key_value(key, value))
@@ -325,10 +337,10 @@ _HAVING_FUNCS: dict[str, type[exp.AggFunc]] = {
 
 
 def _compile_having(
-    having_obj: dict,
+    having_obj: dict[str, dict[str, Any]],
     collector: ParamCollector,
-    table_id: int | None,
-    exposed_to_physical: dict,
+    table_id: int,
+    ctx: CompilationContext,
     column_types: dict[str, str] | None = None,
 ) -> exp.Expr | None:  # REQ-913
     """Compile a HavingExp input object to a HAVING condition, None for none. ``column_types`` is the table's
@@ -345,12 +357,8 @@ def _compile_having(
             parts.extend(_sw._compile_column_filter(_count_all(), value, collector))
         elif key in _HAVING_FUNCS and isinstance(value, dict):
             for col_name, col_filter in value.items():
-                phys = (
-                    exposed_to_physical.get((table_id, col_name), col_name)
-                    if table_id is not None
-                    else col_name
-                )
-                aggregate = _HAVING_FUNCS[key](this=_col(phys))
+                phys = ctx.exposed_to_physical.get((table_id, col_name), col_name)
+                aggregate = _HAVING_FUNCS[key](this=_col(ctx.written(table_id, phys)))
                 # MIN/MAX are the column's type, and so is the SUM of a sized numeric; any other
                 # SUM, and AVG/STDDEV/VARIANCE, compare as a Float.
                 declared = (column_types or {}).get(phys)
@@ -375,7 +383,7 @@ def _compile_group_by_order(  # REQ-2007, REQ-913
     order_by: list[dict],
     by_cols: list[str],
     table_id: int,
-    exposed_to_physical: dict,
+    ctx: CompilationContext,
 ) -> list[exp.Ordered]:
     """A group-by's ORDER BY terms, from its ``order_by`` entries in order: ``{aggregate: {count:
     dir}}`` or ``{aggregate: {func: {column: dir}}}`` orders by that aggregate, ``{groupKey: {key:
@@ -389,8 +397,8 @@ def _compile_group_by_order(  # REQ-2007, REQ-913
                         parts.append(_ordered(_count_all(), value))
                         continue
                     for col_name, direction in value.items():
-                        phys = exposed_to_physical.get((table_id, col_name), col_name)
-                        parts.append(_ordered(_AGG_FUNCS[func](this=_col(phys)), direction))
+                        name = _written(ctx, table_id, col_name)
+                        parts.append(_ordered(_AGG_FUNCS[func](this=_col(name)), direction))
             elif kind == "groupKey":
                 for col_name, direction in spec.items():
                     if col_name not in by_cols:
@@ -398,15 +406,14 @@ def _compile_group_by_order(  # REQ-2007, REQ-913
                             f"order_by groupKey {col_name!r} is not a group key of this "
                             f"statement; it groups by {', '.join(by_cols)}"
                         )
-                    phys = exposed_to_physical.get((table_id, col_name), col_name)
-                    parts.append(_ordered(_col(phys), direction))
+                    parts.append(_ordered(_col(_written(ctx, table_id, col_name)), direction))
             else:
                 raise ValueError(f"Unknown group-by order_by entry {kind!r}")
     return parts
 
 
 def _group_distinct_on(  # REQ-654, REQ-213
-    given: str | list[str] | None, by_cols: list[str], table_id: int, exposed_to_physical: dict
+    given: str | list[str] | None, by_cols: list[str], table_id: int, ctx: CompilationContext
 ) -> list[exp.Expr]:
     """The columns a group-by's ``distinct_on`` names. Its rows are its groups, so a column the
     statement does not group by is refused, naming it."""
@@ -417,7 +424,7 @@ def _group_distinct_on(  # REQ-654, REQ-213
                 f"distinct_on {name!r} is not a group key of this statement; it groups by "
                 f"{', '.join(by_cols)}"
             )
-        distinct.append(_col(exposed_to_physical.get((table_id, name), name)))
+        distinct.append(_col(_written(ctx, table_id, name)))
     return distinct
 
 
@@ -469,6 +476,7 @@ def _conditions(  # noqa: PLR0913 -- a where's arguments and the table's paramet
             array_types=ctx.array_columns,
             postgraphile_tables=ctx.postgraphile_tables,
             where_values=ctx.where_values,
+            written=ctx.written,
         )
     api_args = _sw.native_args(
         args,
@@ -501,6 +509,8 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
     if isinstance(by_cols, str):
         by_cols = [by_cols]
     phys_by_cols = [ctx.exposed_to_physical.get((table.table_id, col), col) for col in by_cols]
+
+    sql_by_cols = [ctx.written(table.table_id, phys) for phys in phys_by_cols]
 
     # Parse aggregates sub-selection for requested functions and optional FILTER WHERE
     agg_filter_where: dict | None = None
@@ -554,18 +564,19 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             array_types=ctx.array_columns,
             postgraphile_tables=ctx.postgraphile_tables,
             where_values=ctx.where_values,
+            written=ctx.written,
         )
 
     select_parts: list[exp.Expr] = []
     columns: list[ColumnRef] = []
     _, _, col_aliases = _collect_agg_aliases(field_node)
 
-    for col, phys in zip(by_cols, phys_by_cols):
-        select_parts.append(_col(phys))
+    for col, phys, name in zip(by_cols, phys_by_cols, sql_by_cols, strict=True):
+        select_parts.append(_col(name))
         columns.append(
             ColumnRef(
                 alias=None,
-                column=phys,
+                column=name,
                 field_name=col,
                 nested_in="groupKey",
                 integer=(table.table_id, phys.lower()) in ctx.integer_columns,
@@ -583,11 +594,12 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
     for func_name in ("sum", "avg", "stddev", "variance", "min", "max"):
         for col_name in cols_by_func[func_name]:
             phys = ctx.exposed_to_physical.get((table.table_id, col_name), col_name)
-            select_parts.append(_filtered(_AGG_FUNCS[func_name](this=_col(phys)), agg_filter))
+            name = ctx.written(table.table_id, phys)
+            select_parts.append(_filtered(_AGG_FUNCS[func_name](this=_col(name)), agg_filter))
             columns.append(
                 ColumnRef(
                     alias=None,
-                    column=phys,
+                    column=name,
                     # A selected column's alias names its result, as on the aggregate root.
                     field_name=col_aliases.get(func_name, {}).get(col_name, col_name),
                     nested_in=f"aggregate.{func_name}",
@@ -621,7 +633,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
         sources.merge(nodes[4])
 
     if not select_parts:
-        select_parts = [_col(phys_by_cols[0])] if phys_by_cols else [exp.Literal.number(1)]
+        select_parts = [_col(sql_by_cols[0])] if sql_by_cols else [exp.Literal.number(1)]
 
     # After the aggregate filter's and the nodes' values: its where's are bound next.
     where, api_args = _conditions(args, table, ctx, collector, _GROUP_BY_ARGS)
@@ -633,7 +645,7 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             args["having"],
             collector,
             table.table_id,
-            ctx.exposed_to_physical,
+            ctx,
             dict(ctx.aggregate_columns.get(table.table_id, [])),
         )
 
@@ -642,15 +654,11 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
         order_by_val = args["order_by"]
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
-        order = _compile_group_by_order(
-            order_by_val, by_cols, table.table_id, ctx.exposed_to_physical
-        )
+        order = _compile_group_by_order(order_by_val, by_cols, table.table_id, ctx)
 
     from provisa.compiler.sql_selection import distinct_order, numbered_distinct
 
-    distinct = _group_distinct_on(
-        args.get("distinct_on"), by_cols, table.table_id, ctx.exposed_to_physical
-    )
+    distinct = _group_distinct_on(args.get("distinct_on"), by_cols, table.table_id, ctx)
 
     limit = param(collector, whole_number(args["limit"])) if "limit" in args else None
     offset = param(collector, whole_number(args["offset"])) if "offset" in args else None
@@ -660,13 +668,13 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
         table_node(table, use_catalog, nodes[2] if nodes is not None else None),
         joins=nodes[3] if nodes is not None else None,
         where=where,
-        group=[_col(c) for c in phys_by_cols],
+        group=[_col(c) for c in sql_by_cols],
     )
     if having is not None:
         tree.set("having", exp.Having(this=having))
     if distinct:
         # Its rows are its groups, told apart by what it groups by (REQ-654, REQ-213).
-        groups: list[exp.Expr] = [_col(c) for c in phys_by_cols]
+        groups: list[exp.Expr] = [_col(c) for c in sql_by_cols]
         tree = numbered_distinct(tree, distinct, distinct_order(distinct, order, groups))
     elif order:
         tree.set("order", exp.Order(expressions=order))
@@ -773,6 +781,9 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
         joins=nodes[3] if nodes is not None else None,
         where=where,
     )
+    if metric_names:
+        # REQ-2462: a metric's condition is also the WHERE where that cannot change the result.
+        with_metric_condition(tree)
     return _compiled(
         tree,
         params=collector.params,

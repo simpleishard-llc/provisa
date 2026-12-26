@@ -600,8 +600,20 @@ agents = Table(
     Column("opening_message", Text),
     Column("suggested_questions", JSON, nullable=False, default=list, server_default="[]"),
     Column("chat_page", Boolean, nullable=False, default=False, server_default="false"),
-    # Its settings, ask, answer and layout (agents.contract); NULL for one that declares none.
+    # What it asks and the results it returns (agents.contract); NULL for one that declares none.
     Column("contract", JSON(none_as_null=True)),
+    Column("settings", JSON, nullable=False, default=list, server_default="[]"),
+    Column("layout", JSON, nullable=False, default=list, server_default="[]"),
+    Column("purpose", Text),
+    Column("update_when", Text),  # what should update its results, in plain words
+    # The steps it is (agents.plan): one done by the model, for an agent that reasons.
+    Column(
+        "plan",
+        JSON,
+        nullable=False,
+        server_default='[{"name": "answer", "does": "model"}]',
+    ),
+    Column("views", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 # REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in
@@ -1525,6 +1537,10 @@ mv_build_state = Table(
     Column("writer", Text),
     Column("lease_until", DateTime(timezone=True)),
     Column("materialized_definition_version", Text),
+    # REQ-2131: of a view that keeps its history, the time of the first version recorded by a build
+    # of that definition (its append stamp, ISO 8601), or "whole" when every version its log holds
+    # is of it; NULL = not known.
+    Column("log_since", Text),
     Column("materialized_input_version", Text),
     Column("snapshot_id", Text),
     # REQ-2015: the indexes the view's standing landing asked for and how each stands, as a
@@ -1982,6 +1998,10 @@ creation_requests = Table(
     # REQ-2340: see the matching block in schema.sql.
     Column("request_id", Text, unique=True),
     Column("waits_on", Integer, ForeignKey("creation_requests.id", ondelete="CASCADE")),
+    # REQ-2467: see the matching block in schema.sql.
+    Column("notes", JSON, nullable=False, default=list, server_default="[]"),
+    Column("changes", JSON, nullable=False, default=list, server_default="[]"),
+    Column("told_at", DateTime(timezone=True)),
     CheckConstraint(
         "status IN ('pending', 'held', 'executed', 'rejected')",
         name="creation_requests_status_check",
@@ -3959,6 +3979,7 @@ favorites = Table(
     Column("language", Text),
     Column("text", Text),
     Column("object_id", Text),
+    Column("state", JSON(none_as_null=True)),  # a diagram's, checked by favorites_router.py
     Column("copied_from", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     UniqueConstraint("user_id", "copied_from"),

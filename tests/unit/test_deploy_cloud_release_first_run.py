@@ -353,6 +353,8 @@ registry_has() {{ :; }}
 {_function("release_slot")}
 {_function("slot_coordinator")}
 {_function("slots_json")}
+{_assignment("ROLLBACK_PHASES")}
+{_function("rollback_reached")}
 {_function("tf_unset_variables")}
 {_function("tf_variable_value")}
 # The tag's own module (test_deploy_cloud_release_module.py) is stood in for by this directory.
@@ -496,6 +498,25 @@ def test_a_release_in_flight_with_its_copies_recorded_does_not_check_the_disks_f
         ctl_copy=f"{_CTL}-test-{_STAMP}",
     )
     assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("phase", ["back-closed", "back-switched", "back-live", "rolled-back"])
+def test_a_release_whose_rollback_has_begun_is_not_run_again(tmp_path, phase):
+    """A rollback part way is run again with release-rollback, never by the release going on."""
+    tf = _tf_dir(tmp_path, _TFVARS, state_list=_STATE_LIST)
+    done, calls, _ = _run_preflight(
+        tmp_path,
+        _gce(),
+        tf,
+        env={"TF_VAR_acme_email": "a@b", "TF_VAR_askamerica_api_key": "k"},
+        tag=_TAG,
+        phase=phase,
+        ctl_copy=f"{_CTL}-test-{_STAMP}",
+    )
+    assert done.returncode == 1, done.stderr
+    assert f"release: {_TAG} is in flight at phase {phase}" in done.stderr
+    assert "failed: in-flight" in done.stderr
+    assert _nothing_made(calls), calls
 
 
 def test_the_release_arm_runs_the_preflight_before_it_wakes_or_makes_anything():

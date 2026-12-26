@@ -16,6 +16,13 @@ one static binary (no cgo). A generated ``exports.go`` registers each of the cod
 functions by name. The build is a module of its own: the host's ``go.mod`` with the code's module
 required and replaced by the code's directory, and the host's ``go.sum`` with the code's; the
 go command checks every module it fetches against them and changes neither (``-mod=readonly``).
+
+Nothing outside the code's hashed copy reaches the binary: a ``replace`` of the code's to a
+directory outside it (an absolute path, or one above it) is refused by name, and the build runs in
+two steps. The modules are fetched first (``go list -deps``, which compiles and runs nothing),
+then ``go build`` runs inside the code-source sandbox (:func:`provisa.codesource.sandbox.
+sandboxed_build`): it reads only the code, the toolchain, the module cache and Provisa's services
+module, writes only its own directory and the shared build cache, and reaches no network.
 """
 
 # Requirements: REQ-2200
@@ -29,6 +36,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from provisa.codesource.bundle import BundleRefused
+from provisa.codesource.sandbox import sandboxed_build
 from provisa.golang.reader import (
     SERVICES,
     SERVICES_MODULE,
@@ -36,6 +44,7 @@ from provisa.golang.reader import (
     GoRunner,
     check_go_line,
     go_environment,
+    goroot,
     run_go,
 )
 
@@ -134,12 +143,31 @@ def requirements(*go_mods: str) -> dict[str, str]:
 
 
 def _replacement(words: list[str], code: Path) -> str:
-    """A replace directive of the code's, its local path (``./x``, ``../x``) made the code's."""
+    """A replace directive of the code's, its local path (``./x``) made the code's. A directory
+    outside the code (an absolute path, or one above it) is refused by name: the code's hash does
+    not cover it."""
     arrow = words.index("=>")
     target = words[arrow + 1 :]
     if len(target) == 1 and target[0].startswith((".", "/")):
-        target = [str((code / target[0]).resolve())]
+        inside = code.resolve()
+        local = (inside / target[0]).resolve()
+        if Path(target[0]).is_absolute() or not local.is_relative_to(inside):
+            raise BundleRefused(
+                "replace_outside",
+                f"the code's go.mod replaces {words[0]} with {target[0]}, a directory outside the "
+                "code: a replacement is a directory of the code",
+                module=words[0],
+            )
+        target = [str(local)]
     return " ".join([*words[:arrow], "=>", *target])
+
+
+def check_replacements(code: Path) -> None:
+    """Refuse code whose go.mod replaces a module with a directory outside it, before the go
+    command reads that directory (:func:`_replacement`)."""
+    for words in directives((code / "go.mod").read_text(), "replace"):
+        if words[0] != SERVICES_MODULE:
+            _replacement(words, code)
 
 
 def build_module(code: Path, package: str, exports: Sequence[str], into: Path) -> None:
@@ -192,6 +220,10 @@ def build_module(code: Path, package: str, exports: Sequence[str], into: Path) -
     (into / "go.sum").write_text("".join(f"{line}\n" for line in kept))
 
 
+#: What only the fetch is given: the proxy's credentials and certificate authorities.
+_FETCH_ONLY = ("NETRC", "SSL_CERT_FILE")
+
+
 def build_host(
     *,
     go: Path,
@@ -206,9 +238,10 @@ def build_host(
 ) -> Path:
     """The host compiled with the code's package linked in, at ``dest``. The modules it needs are
     fetched through ``proxy`` (a GOPROXY) into ``gomodcache`` and checked against the host's and
-    the code's go.sum; a failure is refused with the go command's own words. ``extra_env`` is
-    what the install adds: its proxy's credentials and certificate authorities, and the shared
-    build cache."""
+    the code's go.sum; then it is built in the sandbox, offline. A failure is refused with the go
+    command's own words. ``extra_env`` is what the install adds: its proxy's credentials and
+    certificate authorities (the fetch's alone), the shared build cache, and an image's
+    platform."""
     code = code.resolve()
     check_go_line(code)
     if dest.is_file():
@@ -227,8 +260,31 @@ def build_host(
             GOFLAGS="-mod=readonly -modcacherw",
             **(extra_env or {}),
         )
+        # Every module the build needs, fetched and checked; nothing is compiled.
+        run([str(go), "list", "-deps", "."], env, source)
         built = staging / "host"
-        run([str(go), "build", "-trimpath", "-ldflags=-s -w", "-o", str(built), "."], env, source)
+        temp = staging / "tmp"
+        temp.mkdir()
+        offline = {
+            **{k: v for k, v in env.items() if k not in _FETCH_ONLY},
+            "GOPROXY": "off",
+            "GOFLAGS": "-mod=readonly",
+            "GOTMPDIR": str(temp),
+            "TMPDIR": str(temp),
+        }
+        gocache = Path(offline["GOCACHE"])
+        gocache.mkdir(parents=True, exist_ok=True)
+        argv = [str(go), "build", "-trimpath", "-ldflags=-s -w", "-o", str(built), "."]
+        confined = sandboxed_build(
+            argv,
+            executable=go,
+            tools=[goroot(go)],
+            read=[code, gomodcache, SERVICES],
+            # The shared build cache is written by the compiler, which runs none of the code.
+            write=[staging, gocache],
+            env=offline,
+        )
+        run(confined, offline, source)
         if not dest.is_file():
             os.replace(built, dest)
     finally:

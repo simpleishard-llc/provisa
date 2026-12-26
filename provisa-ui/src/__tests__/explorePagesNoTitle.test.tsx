@@ -51,11 +51,15 @@ describe("MCP and OData explore pages have no page title", () => {
     expect(screen.queryByText(t(desc))).toBeNull();
   });
 
-  it.each([
-    ["/explore", "mcpExplore.intro"],
-    ["/odata", "odataPage.description"],
-  ])("%s keeps its help in the section's list, with the description", (route, desc) => {
-    expect(PAGE_HELP[route]).toMatchObject({ placement: "list", more: [desc] });
-    expect(PAGE_HELP[route].placement).toBe(PAGE_HELP["/grpc"].placement);
+  it("/explore keeps its help, with the description, in its own head (REQ-2465)", () => {
+    expect(PAGE_HELP["/explore"]).toMatchObject({ placement: "own", more: ["mcpExplore.intro"] });
   });
+
+  it.each([["/odata", "odataPage.description"]])(
+    "%s keeps its help in the section's list, with the description",
+    (route, desc) => {
+      expect(PAGE_HELP[route]).toMatchObject({ placement: "list", more: [desc] });
+      expect(PAGE_HELP[route].placement).toBe(PAGE_HELP["/grpc"].placement);
+    },
+  );
 });

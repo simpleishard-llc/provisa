@@ -21,7 +21,7 @@ use crate::libpq::{status, Libpq, SQLSTATE};
 use crate::session::{Sending, Session};
 use crate::socket;
 use crate::stop::{Stop, GRACE};
-use crate::{After, Cancelled, Failure, RawResult, ServerError, Statement, Step, Wait};
+use crate::{abandoned, After, Cancelled, Failure, Format, RawResult, ServerError, Statement, Step, Wait};
 
 /// The longest a blocking wait goes without a look at what else may end it (psycopg's own).
 const SLICE: Duration = Duration::from_millis(100);
@@ -84,11 +84,13 @@ struct Want {
     text: Cow<'static, CStr>,
     types: Arc<[u32]>,
     values: Values,
+    /// The form its result is asked for in.
+    result: Format,
 }
 
 impl Want {
     fn plain(part: Part, text: &'static CStr) -> Self {
-        Self { part, text: Cow::Borrowed(text), types: Arc::new([]), values: Values::default() }
+        Self { part, text: Cow::Borrowed(text), types: Arc::new([]), values: Values::default(), result: Format::Text }
     }
 }
 
@@ -103,6 +105,14 @@ enum Todo {
     Close(CString),
 }
 
+impl Todo {
+    /// Whether it begins or is the caller's statement, not what ends its transaction or keeps the
+    /// session in order.
+    fn is_the_callers(&self) -> bool {
+        matches!(self, Self::Send(Want { part: Part::Begin | Part::Zone | Part::Statement, .. }))
+    }
+}
+
 /// Where a run stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Turn {
@@ -112,7 +122,7 @@ pub enum Turn {
     Ended,
     /// The connection broke. The name of the step that found out, as psycopg words it.
     Lost(&'static str),
-    /// Told to end, and not ended within `GRACE`; or told to end before it began.
+    /// Told to end, and not ended within `GRACE`; or told to end before its statement was sent.
     Stopped,
 }
 
@@ -149,8 +159,9 @@ impl Run {
         types: Arc<[u32]>,
         values: Values,
         zone: Option<&str>,
+        result: Format,
     ) -> Self {
-        let statement = Want { part: Part::Statement, text: Cow::Owned(text), types, values };
+        let statement = Want { part: Part::Statement, text: Cow::Owned(text), types, values, result };
         let mut todo = VecDeque::with_capacity(4);
         if let Some(zone) = zone {
             let mut value = Values::with_capacity(1);
@@ -162,6 +173,7 @@ impl Run {
                 text: Cow::Borrowed(c"SELECT set_config('TimeZone', $1, true)"),
                 types: Arc::new([0]),
                 values: value,
+                result: Format::Text,
             }));
             todo.push_back(Todo::Send(statement));
             todo.push_back(Todo::Send(Want::plain(Part::Commit, c"COMMIT")));
@@ -231,6 +243,11 @@ impl Run {
             }
             if self.now.is_none() {
                 let Some(next) = self.todo.pop_front() else { return Turn::Ended };
+                // The server was asked to end what ran before: a statement sent now would run on.
+                if next.is_the_callers() && self.stop.asked().is_some() {
+                    self.todo.push_front(next);
+                    return Turn::Stopped;
+                }
                 self.send(next);
                 continue;
             }
@@ -308,6 +325,7 @@ impl Run {
     fn send_statement(&mut self, want: Want) -> (c_int, &'static str) {
         let (pq, conn) = (self.pq(), self.conn());
         let (text, n) = (want.text.as_ptr(), want.values.cells.len() as c_int);
+        let result = want.result.code();
         let upkeep = want.part == Part::Upkeep;
         let sending = if self.session.facts.prepares && !upkeep {
             self.session.prepared().sending(&want.text, &want.types)
@@ -329,13 +347,20 @@ impl Run {
                     self.now = Some(InFlight::Running(want.part));
                     let (cells, lengths) = (want.values.pointers(), want.values.lengths());
                     let formats = want.values.formats.as_ptr();
-                    let sent =
-                        (pq.send_query_prepared)(conn, name.as_ptr(), n, cells.as_ptr(), lengths.as_ptr(), formats, 0);
+                    let sent = (pq.send_query_prepared)(
+                        conn,
+                        name.as_ptr(),
+                        n,
+                        cells.as_ptr(),
+                        lengths.as_ptr(),
+                        formats,
+                        result,
+                    );
                     (sent, "sending prepared query")
                 }
                 // With no values, the simple protocol, as psycopg: it alone takes a text of
-                // several statements.
-                Sending::Whole if n == 0 => {
+                // several statements. Its result is always text.
+                Sending::Whole if n == 0 && want.result == Format::Text => {
                     self.now = Some(InFlight::Running(want.part));
                     ((pq.send_query)(conn, text), "sending query")
                 }
@@ -344,7 +369,7 @@ impl Run {
                     let (cells, lengths) = (want.values.pointers(), want.values.lengths());
                     let (types, formats) = (want.types.as_ptr(), want.values.formats.as_ptr());
                     let sent =
-                        (pq.send_query_params)(conn, text, n, types, cells.as_ptr(), lengths.as_ptr(), formats, 0);
+                        (pq.send_query_params)(conn, text, n, types, cells.as_ptr(), lengths.as_ptr(), formats, result);
                     (sent, "sending query and params")
                 }
             }
@@ -429,6 +454,12 @@ impl Run {
         let after = if keep { After::Keep } else { After::Discard };
         if after == After::Discard {
             self.session.discard();
+            // The server may still run what was sent, whatever has been asked of it so far.
+            if let (Some(_), None, Some(key)) = (&self.now, self.lost, self.session.key()) {
+                if let Err(e) = abandoned::end(key, self.socket()) {
+                    eprintln!("provisa: a statement given up on may still run on its server: {e}");
+                }
+            }
         }
         self.after = Some(after);
         self.session.end();
@@ -485,7 +516,7 @@ impl Exchange {
     /// `session` has begun this exchange (`Session::begin`).
     pub fn new(session: Arc<Session>, stop: Stop, statement: &Statement, values: Values) -> Self {
         let (text, types) = (CString::from(&*statement.text), statement.types.clone());
-        let run = Run::new(session, stop, text, types, values, statement.zone.as_deref());
+        let run = Run::new(session, stop, text, types, values, statement.zone.as_deref(), statement.result);
         Self { run, result: None, rows: None, failure: None }
     }
 
@@ -616,5 +647,160 @@ unsafe fn server_error(pq: &Libpq, result: *const c_void) -> ServerError {
             .filter(|c| c_int::from(**c) != SQLSTATE)
             .filter_map(|c| field(*c).map(|v| (*c, v)))
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::libpq::{unloaded, Opaque};
+    use crate::{Conn, Facts};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static SENT: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn send_query(_conn: Opaque, _text: *const c_char) -> c_int {
+        SENT.fetch_add(1, Ordering::SeqCst);
+        1
+    }
+    unsafe extern "C" fn nothing_left(_conn: Opaque) -> c_int {
+        0
+    }
+    unsafe extern "C" fn no_key(_conn: Opaque) -> Opaque {
+        ptr::null_mut()
+    }
+    unsafe extern "C" fn free_cancel(_key: Opaque) {}
+
+    /// The cancel found the session between BEGIN and the statement, and ended neither.
+    #[test]
+    fn nothing_of_the_callers_is_sent_once_the_run_was_told_to_end() {
+        let pq: &'static Libpq = Box::leak(Box::new(Libpq {
+            send_query,
+            flush: nothing_left,
+            is_busy: nothing_left,
+            get_cancel: no_key,
+            free_cancel,
+            ..unloaded()
+        }));
+        let facts = Facts { pool: "p".into(), raw_readable: true, zone: None, prepares: false };
+        let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts), 1));
+        assert!(session.begin());
+        let stop = Stop::new();
+        let (text, types) = (c"SELECT 1".to_owned(), Arc::new([]));
+        let (values, zone) = (Values::default(), Some("UTC"));
+        let mut run = Run::new(session.clone(), stop.clone(), text, types, values, zone, Format::Text);
+        assert_eq!(run.advance(), Turn::Answer);
+        // SAFETY: no result is passed.
+        unsafe { run.took(None) };
+        stop.cancel(Cancelled::Deadline);
+        assert_eq!(run.advance(), Turn::Stopped);
+        assert_eq!(SENT.load(Ordering::SeqCst), 1);
+        assert_eq!(run.end(), After::Discard);
+        assert!(session.discarded());
+    }
+
+    /// What the format test's libpq was last asked: 0 simple, 1 with values, 2 prepared; and the
+    /// result format, where one was asked.
+    static ASKED: AtomicUsize = AtomicUsize::new(usize::MAX);
+    static RESULT_FORMAT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+    unsafe extern "C" fn simple(_conn: Opaque, _text: *const c_char) -> c_int {
+        ASKED.store(0, Ordering::SeqCst);
+        RESULT_FORMAT.store(usize::MAX, Ordering::SeqCst);
+        1
+    }
+
+    unsafe extern "C" fn send_query_params(
+        _conn: Opaque,
+        _text: *const c_char,
+        _n: c_int,
+        _types: *const u32,
+        _cells: *const *const c_char,
+        _lengths: *const c_int,
+        _formats: *const c_int,
+        result: c_int,
+    ) -> c_int {
+        ASKED.store(1, Ordering::SeqCst);
+        RESULT_FORMAT.store(result as usize, Ordering::SeqCst);
+        1
+    }
+
+    unsafe extern "C" fn send_prepare(
+        _conn: Opaque,
+        _name: *const c_char,
+        _text: *const c_char,
+        _n: c_int,
+        _types: *const u32,
+    ) -> c_int {
+        1
+    }
+
+    unsafe extern "C" fn send_query_prepared(
+        _conn: Opaque,
+        _name: *const c_char,
+        _n: c_int,
+        _cells: *const *const c_char,
+        _lengths: *const c_int,
+        _formats: *const c_int,
+        result: c_int,
+    ) -> c_int {
+        ASKED.store(2, Ordering::SeqCst);
+        RESULT_FORMAT.store(result as usize, Ordering::SeqCst);
+        1
+    }
+
+    /// REQ-2404: a statement's result is asked for in its `Format` (pgwire-adapter-design.md,
+    /// section 5, "Formats"), sent whole or prepared, with values or none: the simple protocol,
+    /// whose result is always text, sends only a statement asked for in text.
+    #[test]
+    fn the_statement_asks_for_its_result_in_its_format() {
+        let pq: &'static Libpq = Box::leak(Box::new(Libpq {
+            send_query: simple,
+            send_query_params,
+            send_prepare,
+            send_query_prepared,
+            flush: nothing_left,
+            is_busy: nothing_left,
+            get_cancel: no_key,
+            free_cancel,
+            ..unloaded()
+        }));
+        let cases = [
+            // (prepares, values, format, what is sent, its result format)
+            (false, 1, Format::Binary, 1, 1),
+            (false, 1, Format::Text, 1, 0),
+            (false, 0, Format::Binary, 1, 1),
+            (false, 0, Format::Text, 0, usize::MAX),
+            (true, 1, Format::Binary, 2, 1),
+            (true, 1, Format::Text, 2, 0),
+            (true, 0, Format::Binary, 2, 1),
+        ];
+        for (prepares, n, format, asked, code) in cases {
+            let facts = Facts { pool: "p".into(), raw_readable: true, zone: None, prepares };
+            let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts), 1));
+            assert!(session.begin());
+            let mut values = Values::with_capacity(n);
+            let types: Arc<[u32]> = if n == 1 {
+                values.push(Some(b"7"), false);
+                Arc::new([23])
+            } else {
+                Arc::new([])
+            };
+            let text = c"SELECT 7".to_owned();
+            let mut run = Run::new(session.clone(), Stop::new(), text, types, values, None, format);
+            assert_eq!(run.advance(), Turn::Answer);
+            if prepares {
+                // The preparation's end: the statement is sent next, by its name.
+                // SAFETY: no result is passed.
+                unsafe { run.took(None) };
+                assert_eq!(run.advance(), Turn::Answer);
+            }
+            let said = (ASKED.load(Ordering::SeqCst), RESULT_FORMAT.load(Ordering::SeqCst));
+            assert_eq!(said, (asked, code), "prepares {prepares}, {n} values, {format:?}");
+            // SAFETY: no result is passed.
+            unsafe { run.took(None) };
+            assert_eq!(run.advance(), Turn::Ended);
+            assert_eq!(run.end(), After::Keep);
+        }
     }
 }

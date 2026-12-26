@@ -73,6 +73,7 @@
     "editGrantAria": "Rollen bewerken waaraan {{name}} is toegekend",
     "grantDefault": "Standaardrollen: {{roles}}",
     "useDefaultGrant": "Standaardrollen gebruiken",
-    "grantResetMessage": "\"{{name}}\" is toegekend aan de standaardrollen"
+    "grantResetMessage": "\"{{name}}\" is toegekend aan de standaardrollen",
+    "typeAgent": "Agent"
   }
 }

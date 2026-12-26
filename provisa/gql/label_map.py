@@ -43,6 +43,22 @@ if TYPE_CHECKING:
 _ROLE_LABELS = {"fact": "Fact", "dimension": "Dimension"}
 
 
+#: A table's columns published under a name that is not the stored one, as (stored, published)
+#: pairs, one the role is not served among them (CompilationContext.written).
+Published = tuple[tuple[str, str], ...]
+
+
+def _read_as(published: Published, column: str) -> str:
+    """The name a read writes the stored ``column`` by: the one it is published under. A column
+    ``published`` does not list is published under its stored name."""
+    return dict(published).get(column, column)
+
+
+def _read_side(published: Published, declared: str) -> str:
+    """A relationship's declared key columns (``key_list``) as :func:`_read_as`."""
+    return ",".join(_read_as(published, column) for column in key_list(declared))
+
+
 @dataclass
 class NodeMapping:
     label: str  # Cypher label string, e.g. "SalesAnalytics:Orders" or "Orders"
@@ -107,6 +123,11 @@ class NodeMapping:
     #: model name, which its prop name need not spell (a GraphQL convention applied to the
     #: physical name when the alias is that name's SQL spelling). A tuple, as property_types is.
     property_aliases: tuple[tuple[str, str], ...] = ()
+    published: Published = ()
+
+    def read_as(self, column: str) -> str:
+        """The name a read of this node writes its stored ``column`` by."""
+        return _read_as(self.published, column)
 
     @property
     def model_name(self) -> str:
@@ -219,6 +240,26 @@ class JunctionMapping:  # REQ-1586
     #: another relation (the ontology's _term_edges through _term_edges_ontology:
     #: TableMeta.original_table_name); "" where ``table_name`` is the registered name.
     registered_table_name: str = ""
+    published: Published = ()
+
+    def read_as(self, column: str) -> str:
+        """The name a read of the junction writes its stored ``column`` by."""
+        return _read_as(self.published, column)
+
+    @property
+    def source_reads(self) -> tuple[str, ...]:
+        """``source_columns`` as a read writes them."""
+        return tuple(self.read_as(c) for c in self.source_columns)
+
+    @property
+    def target_reads(self) -> tuple[str, ...]:
+        """``target_columns`` as a read writes them."""
+        return tuple(self.read_as(c) for c in self.target_columns)
+
+    @property
+    def type_read(self) -> str | None:
+        """``type_column`` as a read writes it."""
+        return None if self.type_column is None else self.read_as(self.type_column)
 
     @property
     def registered_name(self) -> str:
@@ -255,6 +296,20 @@ class RelationshipMapping:
     registered: bool = False
     #: REQ-2371: the declaring relationship's kind (JoinMeta.relation_kind), None when none.
     relation_kind: str | None = None
+    #: How each end's table publishes its columns: a join a read makes names its key columns so
+    #: (:attr:`source_read`), a write's ``join_source_column`` as they are stored.
+    source_published: Published = ()
+    target_published: Published = ()
+
+    @property
+    def source_read(self) -> str:
+        """``join_source_column`` as a read writes it."""
+        return _read_side(self.source_published, self.join_source_column)
+
+    @property
+    def target_read(self) -> str:
+        """``join_target_column`` as a read writes it."""
+        return _read_side(self.target_published, self.join_target_column)
 
     @property
     def properties(self) -> dict[str, str]:
@@ -1056,6 +1111,23 @@ def _build_target_pk(ctx_typed: "CompilationContext") -> dict[str, str]:
     return target_pk
 
 
+def _published_names(ctx_typed: "CompilationContext", table_id: int) -> Published:
+    """How the table publishes its columns, where not as stored."""
+    from provisa.compiler.sql_rewrite import context_derived
+
+    return context_derived(ctx_typed, "published_names", _published_by_table).get(table_id, ())
+
+
+def _published_by_table(ctx_typed: "CompilationContext") -> dict[int, Published]:
+    """:func:`_published_names` of every table."""
+    by_table: dict[int, list[tuple[str, str]]] = {}
+    for names in (ctx_typed.physical_to_sql, ctx_typed.withheld_to_sql):
+        for (table_id, column), name in names.items():
+            if name != column:
+                by_table.setdefault(table_id, []).append((column, name))
+    return {table_id: tuple(names) for table_id, names in by_table.items()}
+
+
 def _published_property(ctx_typed: "CompilationContext", table_id: int, column: str) -> str:
     """The property a column is read and written by: its alias when it has one -- the name it is
     published under in GraphQL and SQL alike -- else the convention's name for it."""
@@ -1108,7 +1180,7 @@ def _build_node_mappings(
         key_readable = _key is None or set(_key) <= set(col_names)
         if _key is not None and key_readable:
             _phys_id = _key[0]
-        id_col = ctx_typed.physical_to_sql.get((table_meta.table_id, _phys_id), _phys_id)
+        id_col = ctx_typed.written(table_meta.table_id, _phys_id)
         _gov_obj = ctx_typed.gql_governed_object_cols
         props: dict[str, str] = {
             _published_property(ctx_typed, table_meta.table_id, c): ctx_typed.physical_to_sql.get(
@@ -1171,9 +1243,7 @@ def _build_node_mappings(
                 for c, data_type in col_list
                 if (table_meta.table_id, c) not in _gov_obj
             ),
-            key_columns=tuple(
-                ctx_typed.physical_to_sql.get((table_meta.table_id, c), c) for c in user_pks
-            )
+            key_columns=tuple(ctx_typed.written(table_meta.table_id, c) for c in user_pks)
             if len(user_pks) > 1
             else (),
             key_readable=key_readable,
@@ -1185,6 +1255,7 @@ def _build_node_mappings(
                 if (table_meta.table_id, c) not in _gov_obj
                 and (alias := ctx_typed.column_aliases.get((table_meta.table_id, c)))
             ),
+            published=_published_names(ctx_typed, table_meta.table_id),
         )
 
         if domain_label:
@@ -1202,9 +1273,11 @@ def _junction_mapping(
     via: "JunctionMeta | None",
     column_types: "dict[str, str]",
     number_columns: "set[tuple[int, str]]",
+    published: Published,
 ) -> JunctionMapping | None:  # REQ-1586
     """Convert a compiler JunctionMeta into the Cypher-side JunctionMapping (``column_types``: the
-    junction table's columns' data types, by column; ``number_columns``: ``ctx.number_columns``)."""
+    junction table's columns' data types, by column; ``number_columns``: ``ctx.number_columns``;
+    ``published``: how the junction table publishes its columns)."""
     if via is None:
         return None
     return JunctionMapping(
@@ -1231,6 +1304,7 @@ def _junction_mapping(
         label_source=via.label_source,
         label_fixed=via.label_fixed,
         registered_table_name=via.table.original_table_name,
+        published=published,
     )
 
 
@@ -1241,6 +1315,17 @@ def _build_relationship_mappings(
     """Populate relationships from ctx joins; return aliases dict."""
     names = _names_table.context_names(ctx_typed)
     aliases: dict[str, list[RelationshipMapping]] = {}
+    table_ids = {meta.type_name: meta.table_id for meta in ctx_typed.tables.values()}
+    # Each side once however many relationships share it: every table's link to its registration
+    # has the one target side, which names every table of the model.
+    sides: dict[tuple[int, int], exp.Expr] = {}
+
+    def written_target(table_id: int, side: exp.Expr) -> exp.Expr:
+        key = (table_id, id(side))  # the context's joins hold ``side``
+        if key not in sides:
+            sides[key] = ctx_typed.written_side(table_id, side)
+        return sides[key]
+
     for (source_type_name, gql_field_name), join_meta in ctx_typed.joins.items():
         if getattr(join_meta, "disable_cypher", False):
             continue
@@ -1253,6 +1338,7 @@ def _build_relationship_mappings(
             if _via_meta is not None
             else {},
             ctx_typed.number_columns,
+            _published_names(ctx_typed, _via_meta.table.table_id) if _via_meta is not None else (),
         )
         # REQ-467: the edge's type is the names table's (REQ-194): a junction edge named by its
         # nomination (REQ-1586), any other by its alias or its field.
@@ -1266,6 +1352,8 @@ def _build_relationship_mappings(
             if src_json_key and _base_source_expr is None
             else _base_source_expr
         )
+        source_id = table_ids[source_type_name]
+        target_expr = getattr(join_meta, "target_expr", None)
         rm = RelationshipMapping(
             rel_type=rel_type,
             source_label=source_type_name,
@@ -1275,12 +1363,18 @@ def _build_relationship_mappings(
             field_name=gql_field_name,
             alias=cypher_alias,
             source_constant=getattr(join_meta, "source_constant", None),
-            source_expr=source_expr,
-            target_expr=getattr(join_meta, "target_expr", None),
+            source_expr=None
+            if source_expr is None
+            else ctx_typed.written_side(source_id, source_expr),
+            target_expr=None
+            if target_expr is None
+            else written_target(join_meta.target.table_id, target_expr),
             many=(cardinality == "one-to-many"),
             via=via,
             registered=join_meta.registered,
             relation_kind=join_meta.relation_kind,
+            source_published=_published_names(ctx_typed, source_id),
+            target_published=_published_names(ctx_typed, join_meta.target.table_id),
         )
         rel_key = f"{rel_type}::{source_type_name}→{join_meta.target.type_name}"
         if rel_key in relationships:

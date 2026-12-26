@@ -3,12 +3,13 @@
     "add": "Zu Favoriten hinzufügen",
     "added": "{{label}} zu Favoriten hinzugefügt",
     "title": "Favoriten",
-    "empty": "Noch keine Favoriten. Fügen Sie eine Abfrage, eine View, eine Metrik oder einen Bericht über die Stern-Schaltfläche hinzu.",
+    "empty": "Noch keine Favoriten. Fügen Sie eine Abfrage, eine View, eine Metrik, einen Bericht oder ein Diagramm über die Stern-Schaltfläche hinzu.",
     "kind": {
       "query": "Abfragen",
       "view": "Views",
       "metric": "Metriken",
-      "report": "Berichte"
+      "report": "Berichte",
+      "diagram": "Diagramme"
     },
     "unavailable": "Nicht verfügbar",
     "unavailableHint": "Sie können dies nicht mehr öffnen: Es wurde entfernt oder liegt außerhalb Ihres Zugriffs.",

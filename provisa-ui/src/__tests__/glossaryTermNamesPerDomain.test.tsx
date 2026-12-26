@@ -102,6 +102,7 @@ const detailOf = (term: ListedGlossaryTerm): GlossaryTermDetail => ({
   edges_out: [],
   edges_in: [],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   experts: [],
   tags: [],
@@ -152,6 +153,7 @@ describe("same-named terms are told apart by domain", () => {
         { term_id: 2, rel_type: "PART_OF", name: "Churn", domains: [] },
       ],
       edges_in: [{ term_id: 8, rel_type: "KIND_OF", name: "client", domains: ["pet-store"] }],
+      table_relationships: [],
       edges_rejected: [],
     });
     render(<GlossaryTab />);

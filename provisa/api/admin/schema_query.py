@@ -771,6 +771,48 @@ async def _visible_triggers(info: StrawberryInfo) -> list[dict]:
     return [row for row in rows if row["on_table"] is None or reads(row["on_table"])]
 
 
+async def erd_relationships(
+    conn: Any, info: Any, include_withdrawn: bool = False
+) -> list[RelationshipType]:
+    """Every relationship the ERD lists to the caller behind ``info``: the registered ones, those
+    the entities generate and the system's own (``all_relationships``)."""
+    from provisa.api.admin.generated_relationships import (
+        generated_relationships,
+        ops_links,
+    )
+
+    _st = registered_tables.alias("st")
+    _tt = registered_tables.alias("tt")
+    # REQ-1586: same junction resolution as `relationships` — the ERD reads these rows too.
+    _vt = registered_tables.alias("vt")
+    _res = await conn.execute_core(
+        select(
+            relationships,
+            _st.c.table_name.label("source_table_name"),
+            _st.c.domain_id.label("source_domain_id"),
+            _tt.c.table_name.label("target_table_name"),
+            _vt.c.table_name.label("via_table_name"),
+        )
+        .select_from(
+            relationships.join(_st, relationships.c.source_table_id == _st.c.id)
+            .join(_tt, relationships.c.target_table_id == _tt.c.id, isouter=True)
+            .join(_vt, relationships.c.via_table_id == _vt.c.id, isouter=True)
+        )
+        .where(
+            relationships.c.id.not_like("gql_auto__%"),
+            relationships.c.retired.is_(False),  # REQ-2248
+        )
+        .order_by(relationships.c.id)
+    )
+    scope = catalog_scope(info)
+    listed = [dict(r._mapping) for r in _res.fetchall()]
+    listed += await generated_relationships(cast("Connection", conn))  # REQ-2281
+    listed += ops_links(scope)
+    rows = await _with_withdrawn(conn, info, include_withdrawn, listed)
+    rows.extend(await _has_table_synthetic_relationships(conn))
+    return await _listed_relationships(conn, scope, rows)
+
+
 @strawberry.type
 class Query:  # REQ-021, REQ-042
     @strawberry.field
@@ -931,7 +973,7 @@ class Query:  # REQ-021, REQ-042
 
         from provisa.core.repositories import creation_request as cr_repo
 
-        from provisa.api.admin import access_requests
+        from provisa.api.admin import access_requests, improvement_requests
         from provisa.api.admin import relationship_approvals as rule
         from provisa.api.admin.capabilities import _identity_from_info, right_reach
         from provisa.api.admin.request_queue import deciding_right
@@ -948,6 +990,11 @@ class Query:  # REQ-021, REQ-042
             for r in rows:
                 if access_requests.is_access_request(r):  # REQ-2340
                     if await access_requests.may_decide(
+                        cast("Connection", conn), state, identity, r
+                    ):
+                        decidable.add(r["id"])
+                elif improvement_requests.is_improvement(r):  # REQ-2467
+                    if await improvement_requests.may_decide(
                         cast("Connection", conn), state, identity, r
                     ):
                         decidable.add(r["id"])
@@ -1663,43 +1710,9 @@ class Query:  # REQ-021, REQ-042
         a withdrawn one is left out; ``include_withdrawn`` lists it, marked withdrawn, to a caller
         who may preview its withdrawn ends (:func:`_with_withdrawn`). REQ-2281: the ones the
         entities generate are listed too, marked generated."""
-        from provisa.api.admin.generated_relationships import (
-            generated_relationships,
-            ops_links,
-        )
-
         pool = await _get_pool()
-        _st = registered_tables.alias("st")
-        _tt = registered_tables.alias("tt")
-        # REQ-1586: same junction resolution as `relationships` — the ERD reads these rows too.
-        _vt = registered_tables.alias("vt")
         async with pool.acquire() as conn:
-            _res = await conn.execute_core(
-                select(
-                    relationships,
-                    _st.c.table_name.label("source_table_name"),
-                    _st.c.domain_id.label("source_domain_id"),
-                    _tt.c.table_name.label("target_table_name"),
-                    _vt.c.table_name.label("via_table_name"),
-                )
-                .select_from(
-                    relationships.join(_st, relationships.c.source_table_id == _st.c.id)
-                    .join(_tt, relationships.c.target_table_id == _tt.c.id, isouter=True)
-                    .join(_vt, relationships.c.via_table_id == _vt.c.id, isouter=True)
-                )
-                .where(
-                    relationships.c.id.not_like("gql_auto__%"),
-                    relationships.c.retired.is_(False),  # REQ-2248
-                )
-                .order_by(relationships.c.id)
-            )
-            scope = catalog_scope(info)
-            listed = [dict(r._mapping) for r in _res.fetchall()]
-            listed += await generated_relationships(cast("Connection", conn))  # REQ-2281
-            listed += ops_links(scope)
-            rows = await _with_withdrawn(conn, info, include_withdrawn, listed)
-            rows.extend(await _has_table_synthetic_relationships(conn))
-            return await _listed_relationships(conn, scope, rows)
+            return await erd_relationships(conn, info, include_withdrawn)
 
     @strawberry.field
     async def roles(

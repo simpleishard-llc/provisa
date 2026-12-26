@@ -176,7 +176,8 @@
       "parameter_required": "La tabella '{{table}}' richiede il parametro o i parametri {{parameters}}: dai un valore a ciascuno (una condizione WHERE sulla sua colonna in SQL, un argomento in GraphQL).",
       "parameter_wrong_type": "Il parametro {{parameter}} accetta un valore di tipo {{type}}; '{{value}}' non lo è.",
       "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}",
-      "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione."
+      "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione.",
+      "statement_not_served": "Questa istruzione non è supportata: lo sono solo una query, una scrittura di dati (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e le tabelle temporanee proprie della sessione."
     },
     "discovery": {
       "adapter_missing_discover_schema": "L'adattatore per '{{source_type}}' non implementa discover_schema",
@@ -208,7 +209,13 @@
       "vendor_unknown": "{{vendor}} non elenca modelli qui; inserisci il nome del modello.",
       "answer_unreadable": "La risposta del modello non conteneva un elenco leggibile.",
       "source_tables_outside_domains": "Le tabelle di origine scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}.",
-      "target_tables_outside_domains": "Le tabelle di destinazione scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}."
+      "target_tables_outside_domains": "Le tabelle di destinazione scelte sono al di fuori dei domini selezionati nel filtro dei domini: {{names}}.",
+      "defined_table_field_required": "{{field}} è obbligatorio.",
+      "defined_table_key_pattern_unreadable": "Questo motore legge la tabella Redis {{table}} solo dalle chiavi {{expected}}, non da {{pattern}}. Assegna alla tabella il nome del suo prefisso di chiave.",
+      "defined_table_value_type_unreadable": "Questo motore non può leggere valori Redis di tipo {{value_type}}; può leggere hash e string.",
+      "defined_table_range_invalid": "L'intervallo di tempo {{range}} non è un numero seguito da s, m, h o d, ad esempio 1h.",
+      "defined_table_engine_reads_live": "Questo motore legge {{source_type}} con il proprio connettore, che non ha tabelle definite. Scegli la tabella dall'elenco.",
+      "defined_table_registered": "La tabella {{table}} di questa origine è già registrata."
     },
     "llm": {
       "request_failed": "La richiesta al modello non è riuscita: {{reason}}",
@@ -221,7 +228,8 @@
     },
     "front_door": {
       "coordinator_waking": "L'ambiente si sta avviando. Sarà pronto tra circa cinque minuti.",
-      "coordinator_updating": "L'ambiente è in fase di aggiornamento. Sarà di nuovo disponibile a breve."
+      "coordinator_updating": "L'ambiente è in fase di aggiornamento. Sarà di nuovo disponibile a breve.",
+      "coordinator_out_of_hours": "Questo ambiente funziona per un numero limitato di ore al giorno e quelle di oggi sono esaurite. Riaprirà indicativamente: {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Approvazione negata per '{{name}}': {{reason}}",
@@ -1180,7 +1188,26 @@
       "invalid": "L'agente non è valido: {{reason}}",
       "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
-      "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}"
+      "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
+      "no_chat_page": "L'agente {{name}} non ha una pagina di chat"
+    },
+    "improvement_request": {
+      "sign_in_required": "Accedi per chiedere una correzione.",
+      "text_required": "Indica cosa è sbagliato o manca.",
+      "kind_unknown": "{{kind}} non è qualcosa che una richiesta può indicare come da cambiare.",
+      "object_type_unknown": "Una richiesta non può riguardare {{type}}.",
+      "object_not_found": "Non c'è alcun {{name}} che tu possa vedere.",
+      "agent_required": "Indica l'agente di cui riguarda le istruzioni, la skill o il modello.",
+      "object_required": "Indica l'oggetto interessato, o il dominio a cui appartengono i dati.",
+      "no_steward": "Il dominio {{domain}} e i domini superiori non hanno un data steward che decida la richiesta.",
+      "not_found": "Non c'è alcuna richiesta n. {{id}} su cui tu possa agire.",
+      "not_pending": "La richiesta n. {{id}} è già inviata o decisa.",
+      "note_required": "Indica in una nota perché è di sua competenza.",
+      "domain_not_found": "Il dominio {{domain}} non esiste.",
+      "change_unknown": "{{changes}} non è una modifica che hai fatto da quando è stata inviata la richiesta."
+    },
+    "nl": {
+      "examples_not_written": "Il modello linguistico non ha scritto domande di esempio"
     }
   }
 }

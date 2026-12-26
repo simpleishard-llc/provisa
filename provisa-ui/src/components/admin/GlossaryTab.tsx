@@ -13,7 +13,7 @@
 // this tab carries the human curation — rename, definitions, ref moves,
 // experts, abstract terms and their typed edges.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Badge, Button, Group, Loader, Menu, Stack, Table } from "@mantine/core";
 import { ModalLayout } from "../modal/ModalLayout";
@@ -21,6 +21,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
 import { ArrowLeft, BadgeCheck, Sparkles } from "lucide-react";
 import { useScreenInputs } from "../../mcp/screenState";
+import { GraphFavorite } from "../graph3d/GraphFavorite";
 import { OntologyToggle, OntologyView } from "../graph3d/OntologyGraph";
 import { FilterInput } from "./FilterInput";
 import { TermEditForm } from "./TermEditForm";
@@ -461,6 +462,13 @@ export function GlossaryTab() {
     return () => window.removeEventListener("provisa:glossary-changed", handler);
   }, [refreshList, selectedId, loadDetail]);
 
+  // The term is read when it opens, not again when another part of the address changes (which
+  // gives setSelectedId a new identity): reading it again shows a loader in the panel's place, and
+  // an open dialog of the panel's (Make an entity) closes with what was typed in it (REQ-2277).
+  const dropSelected = useRef(setSelectedId);
+  useLayoutEffect(() => {
+    dropSelected.current = setSelectedId;
+  });
   useEffect(() => {
     if (selectedId === null) return;
     // Deferred for the same set-state-in-effect rule as the list refresh above.
@@ -469,12 +477,12 @@ export function GlossaryTab() {
         void loadDetail(selectedId).catch((e: unknown) => {
           // A remembered term since deleted is dropped: the panel falls back to the summary.
           if (!(e instanceof GlossaryTermGone)) throw e;
-          setSelectedId(null);
+          dropSelected.current(null);
         }),
       0,
     );
     return () => window.clearTimeout(timer);
-  }, [selectedId, loadDetail, setSelectedId]);
+  }, [selectedId, loadDetail]);
 
   // REQ-1592: the org's members are the people a term can be attributed to. Loaded once for the
   // whole surface rather than per term — the roster does not change while the page is open — and
@@ -773,6 +781,13 @@ export function GlossaryTab() {
         </PageActions>
       </div>
 
+      <GraphFavorite
+        onOntology={(search) => {
+          setImports(false);
+          setOntology(true);
+          setQuery(search);
+        }}
+      />
       {/* REQ-2130: the Ontology View in place of the list, read and drawn once it is opened. */}
       {imports && canEdit ? (
         <OntologyImportsView

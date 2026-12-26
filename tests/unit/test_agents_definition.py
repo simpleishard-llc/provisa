@@ -79,13 +79,20 @@ ROLES = {
     "outsider": {"capabilities": ["command_execution"], "domain_access": ["*"]},
     PUBLIC_ROLE: {"capabilities": ["query_development"], "domain_access": ["sales"]},
 }
+QUARTER_CLOSE = {
+    "name": "quarter-close",
+    "files": {
+        "SKILL.md": "---\nname: quarter-close\ndescription: Closing a quarter.\n---\nCheck refunds.\n",
+        "references/dates.md": "Q1 ends in March.\n",
+    },
+}
 DESK: dict[str, Any] = {
     "domain_id": "sales",
     "other_domains": ["finance"],
     "roles": ["seller"],
     "commands": ["of_sales", "of_finance"],
     "instructions": "Answer in euros.",
-    "skills": ["quarter_close"],
+    "skills": [QUARTER_CLOSE],
     "opening_message": "Ask me about sales.",
     "suggested_questions": ["What sold best?"],
     "chat_page": True,
@@ -183,12 +190,22 @@ async def test_only_its_name_domain_and_roles_are_required(org):
         "suggested_questions": [],
         "chat_page": False,
         "contract": None,
+        "settings": [],
+        "layout": [],
+        "purpose": None,
+        "update_when": None,
+        "views": [],
+        # An agent that reasons is a plan of one step done by the model (REQ-2479).
+        "plan": [{"name": "answer", "does": "model"}],
     }
 
 
 @pytest.mark.parametrize(
     "wrong",
     [
+        {"plan": []},
+        {"plan": [{"name": "sales", "does": "command"}]},
+        {"plan": [{"name": "a", "does": "model"}, {"name": "b", "does": "model"}]},
         {"roles": []},
         {"domain_id": ""},
         {"name": "Sales Desk"},
@@ -238,6 +255,18 @@ async def test_defining_one_asks_agent_rw_in_its_domain(org):
     answer = await _save("sales_steward")
     assert answer["uri"].endswith("/sales/agents/sales_desk")
     assert answer["instructions"] == "Answer in euros."
+
+
+async def test_a_definition_that_was_read_can_be_sent_back(org):
+    """The form edits what it read: all of it is accepted, saved or drawn, but the name and the
+    address, which the request's own address gives."""
+    await _save("sales_steward")
+    stored = await _held(org)
+    read = await agents_admin.get_definition(_request("sales_steward"), "sales_desk")
+    body = agents_admin.AgentBody(**{k: v for k, v in read.items() if k not in ("name", "uri")})
+    await agents_admin.preview_page(_request("sales_steward"), "sales_desk", body)
+    await agents_admin.save_definition(_request("sales_steward"), "sales_desk", body)
+    assert await _held(org) == stored
 
 
 async def test_moving_one_asks_the_right_in_both_domains(org):
@@ -836,11 +865,15 @@ async def test_an_import_shows_its_text_before_it_is_saved(
     assert shown.model_dump() == {
         "name": "sales_desk",
         "domain_id": "sales",
+        "purpose": None,
         "instructions": "Answer in euros.",
-        "skills": ["quarter_close"],
+        "update_when": None,
+        "skills": [QUARTER_CLOSE],
         "opening_message": "Ask me about sales.",
         "suggested_questions": ["What sold best?"],
         "contract": None,
+        "settings": [],
+        "layout": [],
     }
     async with db.acquire() as conn:
         assert (await conn.execute_core(select(agents.c.name))).fetchall() == []

@@ -20,16 +20,21 @@
 #      listed on its release page, but an alpha that did not package is not tagged.
 #      requirements-ci is not in an alpha's gate.
 #   3. scripts/ci/publish_from_run.py finds the dry run on this very commit (and any run that built
-#      a failed leg again alone), every leg and the install test green in them. None stops the cut
-#      before there is a tag.
+#      a failed leg again alone), every leg and the install test green in them, and the dry run of
+#      build-pg-extensions.yml there with its wheels built and installed. None stops the cut before
+#      there is a tag.
 #   4. The annotated tag is made on this commit and pushed, atomically with the branch, so a branch
 #      that has moved refuses it. Nothing is committed.
 #   5. The draft release is made, its body the tag's docs/releases/<version>.md and then an alpha's
 #      list of what is not green. The list is on the release page only, outside the build.
 #   6. A tag starts nothing and publishes nothing: it tracks the stage. Publishing is its own
 #      step: each release workflow is started here on the tag, build-dmg.yml (the release
-#      orchestrator) with publish=true, which it honours on a run started on the tag it names, and
-#      publish_from_run naming the dry run, whose packages it publishes without building again.
+#      orchestrator) with publish=true, which it honours on a run started on the tag it names,
+#      publish_from_run naming the dry run, whose packages it publishes without building again, and
+#      pg_ext_from_run naming build-pg-extensions.yml's dry run, whose files it attaches with the
+#      DuckDB extensions' before it checks the draft. build-pg-extensions.yml is started on the tag
+#      with that run too, and uploads its wheels to PyPI, building nothing. No extension is built
+#      on the tag: a bumped pg-ext version never goes out with the previous release's wheels.
 #
 # After the release is published, the lead runs scripts/release_merge.py --version <version>: it
 # merges the release to main and deletes the branch. A conflict stops it and is reported; nothing
@@ -104,8 +109,9 @@ jobs:
           set -euo pipefail
           python3 scripts/release_gate.py --version "$VERSION" --branch "$GITHUB_REF_NAME" --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/gate-failures.md"
 
-      # Before the tag: every leg and the install test green in dry runs of this very commit.
-      - name: Find the dry run whose packages are published
+      # Before the tag: every leg and the install test green in dry runs of this very commit, and
+      # the pg-ext wheels built and installed in build-pg-extensions.yml's dry run of it.
+      - name: Find the dry runs whose packages are published
         id: packaged
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,10 +144,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUNS: ${{ steps.packaged.outputs.runs }}
+          PG_EXT_RUN: ${{ steps.packaged.outputs.pg_ext_run }}
         run: |
           set -euo pipefail
-          gh workflow run build-dmg.yml --ref "$VERSION" -f version="$VERSION" -f publish=true -f publish_from_run="$RUNS"
-          for workflow in build-duckdb-extensions.yml build-pg-extensions.yml; do
-            gh workflow run "$workflow" --ref "$VERSION" -f publish=true
-          done
+          gh workflow run build-dmg.yml --ref "$VERSION" -f version="$VERSION" -f publish=true -f publish_from_run="$RUNS" -f pg_ext_from_run="$PG_EXT_RUN"
+          gh workflow run build-pg-extensions.yml --ref "$VERSION" -f publish=true -f publish_from_run="$PG_EXT_RUN"
           gh workflow run release-exports.yml --ref "$VERSION"

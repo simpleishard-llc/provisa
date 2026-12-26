@@ -21,8 +21,9 @@ Each is exact or refused by name: a clause a surface has no form for raises
 What a statement may hold, and what each clause becomes:
 
 - A registered table in FROM, by its SQL name (``domain.table``), with or without an alias, and
-  the tables joined to it along approved relationships. A subquery, a CTE, a set operation,
-  DISTINCT and a window function have no form.
+  the tables joined to it along approved relationships, however the join is spelled: ON, USING,
+  NATURAL, a comma or CROSS JOIN whose WHERE equates the columns, within parentheses or not. A
+  subquery, a CTE, a set operation, DISTINCT and a window function have no form.
 - JOIN on the columns of an approved relationship: that relationship's field, nested under the
   table it is a field of (an object for a to-one, a list for a one-to-many), holding the joined
   table's columns. The FROM table is the root field where it can be; where a relationship is a
@@ -30,9 +31,14 @@ What a statement may hold, and what each clause becomes:
   joined table is. An inner join keeps the rows with a related row (the relationship's condition
   in ``where``); a LEFT join keeps them all. A condition on a joined table is stated within its
   relationship's, and on a list's own ``where``; its ORDER BY keys are the list's ``order_by``, or
-  a to-one's within its parent's. A junction-backed relationship is written as its two joins. A
-  join no relationship approves, FULL, CROSS, NATURAL and a comma join have no form, nor has an
-  aggregate over joined rows.
+  a to-one's within its parent's. A condition of several tables is of the rows each of them is one
+  row of. A junction-backed relationship is written as its two joins, and to keep every row of
+  one end as a pair (``junction JOIN table ON ... RIGHT JOIN end ON ...``, or the pair within
+  parentheses, which ``/data/sql`` does not run), and reads no column of the junction. A
+  join no relationship approves and a FULL join have no form.
+- An aggregate or a GROUP BY over joined rows, where the joins neither drop nor repeat a row of
+  the one table it reads (LEFT joins along to-ones): that table's. An aggregate field's ``where``
+  takes no relationship, so over an inner join there is none.
 - SELECT: ``*`` or the table's columns (an alias is the GraphQL field's alias), or aggregates --
   ``count(*)``, ``sum``, ``avg``, ``stddev``, ``variance``, ``min``, ``max`` of a column -- with
   the grouped columns. ``count(column)`` counts the column's non-null values, which no aggregate
@@ -100,7 +106,18 @@ from provisa.compiler.naming import (
     root_field_variant,
     served_aggregate_field,
 )
+from provisa.compiler.params import extract_params_comment
 from provisa.compiler.sql_rewrite import semantic_table_name
+from provisa.compiler.sql_selection import (
+    EMPTY_JSON_LIST,
+    READ_FIRST,
+    READ_KEY,
+    READ_ROW,
+    READ_ROWS,
+    READ_VALUE,
+    distinct_order,
+    table_key,
+)
 from provisa.compiler.sql_types import CompilationContext, JoinMeta, TableMeta, key_list
 
 #: The JSON:API page a read may ask for at most (api/jsonapi/pagination.py MAX_PAGE_SIZE).
@@ -142,7 +159,17 @@ class Junction:
     sql: str
 
 
-Condition = Comparison | Junction
+@dataclass(frozen=True)
+class Related:
+    """``cond`` of the one row reached along ``links``, each a field of the table before it; no
+    ``cond`` where the condition is that there is such a row."""
+
+    links: tuple["JoinedRead", ...]
+    cond: "Condition | None"
+    sql: str
+
+
+Condition = Comparison | Junction | Related
 
 
 @dataclass(frozen=True)
@@ -189,22 +216,43 @@ class JoinedRead:
     #: The name the statement reads the table by, which tells two reads of one field apart.
     name: str
     to_many: bool
-    #: Whether a row with no related row is dropped: an inner join, or a LEFT join whose
-    #: unmatched rows another clause drops.
+    #: Whether the parent's row is joined only with a related row: an inner join, or a LEFT join
+    #: whose unmatched rows another clause drops. Within a table a LEFT join nests, it says which
+    #: of that table's rows are matched.
     required: bool
     #: The join as written, to name a refusal by.
     sql: str
     columns: tuple[tuple[str, str | None], ...] = ()
-    #: What a LEFT join's ON says of the related rows, beside the relationship's own columns.
+    #: What the ON says of the related rows, beside the relationship's own columns.
     on: tuple[Condition, ...] = ()
     where: tuple[Condition, ...] = ()
     order: tuple[OrderKey, ...] = ()
     joins: tuple["JoinedRead", ...] = ()
+    #: The name the field is answered under where it is not the relationship's.
+    alias: str | None = None
+    #: A list's page and its distinct_on (the target's physical columns), as its field's
+    #: arguments: read from the statement Provisa writes for the field (:class:`_ShapedReader`).
+    limit: int | None = None
+    offset: int | None = None
+    distinct_on: tuple[str, ...] = ()
+    #: The names its fields are answered under, in the order the statement selects them; empty
+    #: where its columns come before its joined tables.
+    placed: tuple[str, ...] = ()
+
+    @property
+    def conditioned(self) -> bool:
+        """Whether a WHERE says something of the related rows, or of those related to them."""
+        return bool(self.where) or any(j.conditioned for j in self.joins)
 
     @property
     def filters(self) -> bool:
         """Whether the parent's rows are kept by the related rows."""
-        return self.required or bool(self.where) or any(j.filters for j in self.joins)
+        return self.required or self.conditioned
+
+    @property
+    def matches_some(self) -> bool:
+        """Whether a related row may be one the join does not match."""
+        return bool(self.on) or any(j.required for j in self.joins)
 
 
 @dataclass(frozen=True)
@@ -230,6 +278,8 @@ class SqlRead:
     group_by_sql: str = ""
     having_sql: str = ""
     extra: dict[str, str] = field(default_factory=dict)
+    #: As :attr:`JoinedRead.placed`.
+    placed: tuple[str, ...] = ()
 
     @property
     def is_aggregate(self) -> bool:
@@ -288,6 +338,8 @@ def _refuse_shape(tree: exp.Expr) -> exp.Select:
     if window is not None:
         raise NoEquivalent(_text(window), "a window function has no form")
     for sub in tree.find_all(exp.Subquery, exp.Exists):
+        if isinstance(sub, exp.Subquery) and isinstance(sub.this, (exp.Table, exp.Subquery)):
+            continue  # a join within parentheses; a SELECT within them is found below
         raise NoEquivalent(_text(sub), "a subquery has no form")
     for nested in tree.find_all(exp.Select):
         if nested is not tree:
@@ -337,6 +389,9 @@ def _columns_by_sql_name(ctx: CompilationContext, meta: TableMeta) -> dict[str, 
 
 class _Reader:
     """Reads one SELECT's clauses against its one table."""
+
+    #: Reads a relationship's condition, where the reader reads one (:class:`_ShapedTable`).
+    related: Callable[[exp.Expr], Condition] | None = None
 
     def __init__(self, select: exp.Select, ctx: CompilationContext) -> None:
         self.select = select
@@ -397,6 +452,10 @@ def _literal(node: exp.Expr) -> Any:  # object-ok: a SQL literal's value (str, i
             return -value
     if isinstance(node, exp.Boolean):
         return bool(node.this)
+    if isinstance(node, exp.Cast) and isinstance(node.this, exp.Literal) and node.this.is_string:
+        # A typed value (the GraphQL compiler writes a timestamp's so): GraphQL states it as its
+        # text, typed by the field's own type.
+        return node.this.this
     if isinstance(node, exp.Literal):
         if node.is_string:
             return node.this
@@ -420,26 +479,29 @@ def _int_literal(node: exp.Expr | None, clause: str) -> int | None:
     return lit
 
 
-def _condition(node: exp.Expr, column) -> Condition:
-    """``node`` (a WHERE condition) as a :class:`Condition`; ``column`` names a column."""
+def _condition(node: exp.Expr, column, related=None) -> Condition:
+    """``node`` (a WHERE condition) as a :class:`Condition`; ``column`` names a column, and
+    ``related``, where given, reads a relationship's condition (:class:`_ShapedTable`)."""
     sql = _text(node)
     if isinstance(node, exp.Paren):
-        return _condition(node.this, column)
+        return _condition(node.this, column, related)
+    if related is not None and isinstance(node, exp.Coalesce):
+        return related(node)
     if isinstance(node, (exp.And, exp.Or)):
         kind = "and" if isinstance(node, exp.And) else "or"
         parts: list[Condition] = []
         for side in (node.this, node.expression):
-            part = _condition(side, column)
+            part = _condition(side, column, related)
             if isinstance(part, Junction) and part.kind == kind:
                 parts.extend(part.parts)
             else:
                 parts.append(part)
         return Junction(kind, tuple(parts), sql)
     if isinstance(node, exp.Not):
-        inner = node.this.this if isinstance(node.this, exp.Paren) else node.this
-        if isinstance(inner, exp.Is):
-            return _is_null(inner, column, negate=not inner.args.get("negate"), sql=sql)
-        return Junction("not", (_condition(node.this, column),), sql)
+        # NOT x IS NULL is x IS NOT NULL; NOT (...) is the negation written, a _not.
+        if isinstance(node.this, exp.Is):
+            return _is_null(node.this, column, negate=not node.this.args.get("negate"), sql=sql)
+        return Junction("not", (_condition(node.this, column, related),), sql)
     op = _COMPARISONS.get(type(node))
     if op is not None:
         left, right = node.this, node.expression
@@ -457,7 +519,11 @@ def _condition(node: exp.Expr, column) -> Condition:
         if node.args.get("escape") is not None:
             raise NoEquivalent(sql, "ESCAPE has no form")
         op = "like" if isinstance(node, exp.Like) else "ilike"
-        return Comparison(column(node.this), op, _literal(node.expression), sql)
+        subject, pattern = node.this, node.expression
+        if op == "like" and isinstance(subject, exp.Lower) and isinstance(pattern, exp.Lower):
+            # LOWER(column) LIKE LOWER(pattern): the case-blind match ilike is compiled to.
+            op, subject, pattern = "ilike", subject.this, pattern.this
+        return Comparison(column(subject), op, _literal(pattern), sql)
     if isinstance(node, exp.Is):
         return _is_null(node, column, negate=bool(node.args.get("negate")), sql=sql)
     if isinstance(node, exp.Between):
@@ -485,16 +551,26 @@ def _direction(ordered: exp.Ordered) -> str:
 
 
 def parse_statement(sql: str) -> exp.Expr:
-    """``sql``'s one statement, or :class:`NoEquivalent`."""
+    """``sql``'s one statement, or :class:`NoEquivalent`. The values its provisa-params directive
+    gives its placeholders (REQ-603: the directive a statement Provisa shows carries them) are
+    read in their places; a placeholder it gives none is left, and refused where it is read."""
+    text, values = extract_params_comment(sql)
     try:
         # REQ-913: client-statement the client's statement text, parsed once where it enters.
-        trees = sqlglot.parse(sql, read="postgres")
+        trees = sqlglot.parse(text, read="postgres")
     except ParseError as exc:
         raise NoEquivalent("the statement", f"does not parse: {exc}") from exc
     statements = [t for t in trees if t is not None]
     if len(statements) != 1:
         raise NoEquivalent("the statement", "one statement converts at a time")
-    return statements[0]
+    statement = statements[0]
+    for placeholder in list(statement.find_all(exp.Parameter)):
+        number = placeholder.this
+        if isinstance(number, exp.Literal) and not number.is_string:
+            index = int(number.this) - 1
+            if 0 <= index < len(values):
+                placeholder.replace(exp.convert(values[index]))
+    return statement
 
 
 def qualify_tables(
@@ -537,9 +613,19 @@ def read_tree(
 ) -> SqlRead:
     """:func:`read_sql` of a parsed statement."""
     select = _refuse_shape(tree)
-    if select.args.get("joins"):
+    table = _from_table(select)
+    if select.args.get("joins") or table.args.get("joins") or isinstance(table, exp.Subquery):
         return _JoinReader(select, ctx, path_map).read()
-    reader = _Reader(select, ctx)
+    return _read_rows(select, _Reader(select, ctx), ctx, path_map)
+
+
+def _read_rows(
+    select: exp.Select,
+    reader: _Reader,
+    ctx: CompilationContext,
+    path_map: Mapping[str, Mapping[str, Any]],
+) -> SqlRead:
+    """The read ``select`` states over ``reader``'s one table."""
     meta = reader.meta
     path = path_map.get(meta.field_name)
     if path is None:
@@ -552,9 +638,11 @@ def read_tree(
         node, alias = (item.this, item.alias) if isinstance(item, exp.Alias) else (item, None)
         if isinstance(node, exp.Star):
             columns.extend((phys, None) for phys in _table_columns(ctx, meta))
+            plain.extend(_table_columns(ctx, meta))
             continue
         if isinstance(node, exp.Column) and isinstance(node.this, exp.Star):
             columns.extend((phys, None) for phys in _table_columns(ctx, meta))
+            plain.extend(_table_columns(ctx, meta))
             continue
         agg = reader.aggregate(node)
         if agg is not None:
@@ -575,7 +663,7 @@ def read_tree(
         group_by = [reader.column(g) for g in group.expressions]
 
     where = select.args.get("where")
-    condition = _condition(where.this, reader.column) if where is not None else None
+    condition = _condition(where.this, reader.column, reader.related) if where is not None else None
 
     if aggregates or group_by:
         stray = [p for p in plain if p not in group_by]
@@ -666,8 +754,41 @@ def _table_columns(ctx: CompilationContext, meta: TableMeta) -> list[str]:
 
 # --- Joins ----------------------------------------------------------------------------------------
 
-_NO_RELATIONSHIP = "no approved relationship joins the tables on this condition"
-_SPANS_TABLES = "a condition is stated on the columns of one table"
+_NO_RELATIONSHIP = (
+    "no approved relationship joins the tables on this condition (for a NATURAL join, every column "
+    "both have); join them on the columns of one in ON or USING, or register one on these"
+)
+_UNMATCHED_ROW = (
+    "a relationship to one row takes no condition on the related row, which this join reads as "
+    "null where it does not meet one; state the condition in WHERE, or join the table alone"
+)
+
+
+@dataclass(frozen=True)
+class _Of:
+    """``cond``, a condition on the columns of the statement's table ``table`` alone."""
+
+    table: int
+    cond: Condition
+
+    @property
+    def sql(self) -> str:
+        return self.cond.sql
+
+
+@dataclass(frozen=True)
+class _Spanning:
+    """``parts``, conditions of several tables, joined by ``kind`` (and, or)."""
+
+    kind: str
+    parts: tuple["_Of | _Spanning", ...]
+    sql: str
+
+    def tables(self) -> set[int]:
+        out: set[int] = set()
+        for part in self.parts:
+            out |= {part.table} if isinstance(part, _Of) else part.tables()
+        return out
 
 
 @dataclass
@@ -682,10 +803,12 @@ class _JoinedTable:
     #: The columns a USING merges into the other table's: unqualified, they are that table's.
     merged: set[str] = field(default_factory=set)
     columns: list[tuple[str, str | None]] = field(default_factory=list)
-    #: The conditions a LEFT join's ON states of it, and those every row answered meets.
+    #: The conditions a row of it meets to be joined, and those every row answered meets.
     on: list[Condition] = field(default_factory=list)
     where: list[Condition] = field(default_factory=list)
     order: list[OrderKey] = field(default_factory=list)
+    #: The first of its columns selected or ordered by, as written; "" where none is.
+    read_sql: str = ""
 
     def is_named(self, column: exp.Column) -> bool:
         """Whether ``column``'s qualifier is this table: its alias, which hides its name."""
@@ -694,23 +817,21 @@ class _JoinedTable:
         db = column.args.get("db")
         return db is None or (not self.table.alias and _ident(db) == _ident(self.table.args["db"]))
 
-    @property
-    def unread(self) -> bool:
-        return not (self.columns or self.on or self.order)
-
 
 @dataclass(frozen=True)
 class _Join:
     """``left`` and ``right`` (tables of the statement, by position) joined on ``pairs`` of their
-    physical columns. ``keeps`` is the table a LEFT join keeps every row of, None for an inner
-    join. ``via`` is the junction the two are joined through, None where they are joined
-    directly; ``pairs`` is then empty."""
+    physical columns. ``keeps`` is the one an outer join keeps every row of, None for an inner
+    join; ``nulls`` the tables an outer join answers nulls of where nothing matches. ``via`` is
+    the junction the two are joined through, None where they are joined directly; ``pairs`` is
+    then empty."""
 
     left: int
     right: int
     pairs: frozenset[tuple[str, str]]
     keeps: int | None
     sql: str
+    nulls: frozenset[int] = frozenset()
     via: int | None = None
 
     def other(self, table: int) -> int:
@@ -721,22 +842,54 @@ class _Join:
         return self.pairs if table == self.left else frozenset((b, a) for a, b in self.pairs)
 
 
-def _of_no_row(cond: Condition) -> bool | None:
-    """What ``cond`` is of a row that is null in every column: SQL's TRUE, FALSE or NULL."""
-    if isinstance(cond, Comparison):
-        return bool(cond.value) if cond.op == "is_null" else None
-    parts = [_of_no_row(p) for p in cond.parts]
-    if cond.kind == "not":
-        return None if parts[0] is None else not parts[0]
-    decides = cond.kind == "or"  # TRUE decides an OR, FALSE an AND
+def _decided(kind: str, parts: Sequence[bool | None]) -> bool | None:
+    """SQL's AND or OR of ``parts``, each TRUE, FALSE or NULL."""
+    decides = kind == "or"  # TRUE decides an OR, FALSE an AND
     if decides in parts:
         return decides
     return None if None in parts else not decides
 
 
+def _of_no_row(cond: Condition) -> bool | None:
+    """What ``cond`` is of a row that is null in every column: SQL's TRUE, FALSE or NULL."""
+    if isinstance(cond, Comparison):
+        return bool(cond.value) if cond.op == "is_null" else None
+    assert isinstance(cond, Junction)  # a Related is written once the tables are nested
+    parts = [_of_no_row(p) for p in cond.parts]
+    if cond.kind == "not":
+        return None if parts[0] is None else not parts[0]
+    return _decided(cond.kind, parts)
+
+
+def _can_be(said: _Of | _Spanning, nulls: set[int]) -> set[bool | None]:
+    """What ``said`` can be of a row null in every column of the tables ``nulls``."""
+    if isinstance(said, _Of):
+        return {_of_no_row(said.cond)} if said.table in nulls else {True, False, None}
+    first, *others = (_can_be(part, nulls) for part in said.parts)
+    for other in others:
+        first = {_decided(said.kind, (a, b)) for a in first for b in other}
+    return first
+
+
+def _bare(table: exp.Expr) -> str:
+    """The text of a FROM or JOIN item, without the joins parsed onto it."""
+    alone = table.copy()
+    alone.set("joins", None)
+    return _text(alone)
+
+
+def _is_comma(join: exp.Join) -> bool:
+    return not any(join.args.get(k) for k in ("on", "using", "kind", "side", "method"))
+
+
 class _JoinReader:
     """Reads a SELECT whose tables are joined, as the read of one of them with the others nested
-    along the approved relationships that join them."""
+    along the approved relationships that join them.
+
+    The joins, however they are spelled, are one tree: its nodes the tables, each edge
+    (:class:`_Join`) the equalities of two tables' columns that ON, USING, NATURAL or, of an inner
+    join, WHERE states. An outer join a later condition drops the unmatched rows of is an inner
+    join (:meth:`_reject_nulls`)."""
 
     def __init__(
         self,
@@ -749,91 +902,267 @@ class _JoinReader:
         self.path_map = path_map
         self.tables: list[_JoinedTable] = []
         self.joins: list[_Join] = []
-        self._add_table(_from_table(select))
-        for join in select.args["joins"]:
-            self._add_join(join)
+        self.spanning: list[_Spanning] = []
+        #: Each inner join that names no columns the two sides are joined on: its text, its sides.
+        self.unjoined: list[tuple[str, frozenset[int], frozenset[int]]] = []
+        before: frozenset[int] = frozenset()
+        comma = ""
+        item = self._item(_from_table(select))
+        for join in select.args.get("joins") or []:
+            if not _is_comma(join):
+                item = self._join(item, join)
+                continue
+            # Each item of a comma list is joined whole: its ON names its own tables alone.
+            if before:
+                self.unjoined.append((comma, before, item))
+            before, comma, item = before | item, _text(join), self._item(join.this)
+        if before:
+            self.unjoined.append((comma, before, item))
+        self._read_where()
+        self._check_tree()
 
-    # What the clauses say of each table.
+    # The tables and the joins between them.
+
+    def _item(self, node: exp.Expr) -> frozenset[int]:
+        """Reads a FROM or JOIN item, a table or a join within parentheses; answers its tables."""
+        if isinstance(node, exp.Subquery):
+            if node.args.get("alias") is not None:
+                raise NoEquivalent(
+                    _bare(node), "a join under an alias has no form; name its tables instead"
+                )
+            tables = self._item(node.this)
+        else:
+            tables = frozenset({self._add_table(node)})
+        for join in node.args.get("joins") or []:
+            tables = self._join(tables, join)
+        return tables
 
     def _add_table(self, table: exp.Expr) -> int:
         meta = _served_table(table, self.ctx)
         assert isinstance(table, exp.Table)  # _served_table refuses any other item
-        if table.args.get("joins"):
-            raise NoEquivalent(_text(table), "a join within parentheses has no form")
         name = _ident(table.args["alias"].this) if table.alias else _ident(table.this)
         assert name is not None
         if any(t.name == name for t in self.tables):
-            raise NoEquivalent(_text(table), f"another table of the statement is named {name}")
+            raise NoEquivalent(_bare(table), f"another table of the statement is named {name}")
         self.tables.append(_JoinedTable(table, meta, name, _columns_by_sql_name(self.ctx, meta)))
         return len(self.tables) - 1
 
-    def _add_join(self, join: exp.Join) -> None:
+    def _join(self, left: frozenset[int], join: exp.Join) -> frozenset[int]:
+        """Joins the tables ``left`` with ``join``'s; answers them all."""
         sql = _text(join)
         side, kind = (join.side or "").upper(), (join.kind or "").upper()
-        if side == "FULL" or kind not in ("", "INNER", "OUTER") or join.args.get("method"):
+        method = (join.args.get("method") or "").upper()
+        if side == "FULL":
+            raise NoEquivalent(
+                sql,
+                "keeps the unmatched rows of both sides, and a root field reads one table's rows; "
+                "use a LEFT JOIN from the table whose rows are all wanted",
+            )
+        if kind not in ("", "INNER", "OUTER", "CROSS") or method not in ("", "NATURAL"):
             raise NoEquivalent(sql, "only an inner, a LEFT or a RIGHT join has a form")
-        on, using = join.args.get("on"), join.args.get("using") or []
-        if on is None and not using:
-            raise NoEquivalent(sql, "a join names the columns it joins on in its ON")
-        if side == "RIGHT" and len(self.tables) > 1:
-            raise NoEquivalent(sql, "a RIGHT join of tables already joined has no form")
-        right = self._add_table(join.this)
-        pairs: dict[int, set[tuple[str, str]]] = {}
-        said: list[tuple[int, Condition]] = []
-        for name in using:
-            left, column = self._merged_column(name, right)
-            theirs = self._column_of(right, exp.column(name.copy()))
-            pairs.setdefault(left, set()).add((column, theirs))
-            drops = self.tables[left if side == "RIGHT" else right]
-            drops.merged.add(column if side == "RIGHT" else theirs)
-        for cond in _anded(on):
-            pair = self._column_pair(cond, right)
-            if pair is not None:
-                left, column, theirs = pair
-                pairs.setdefault(left, set()).add((column, theirs))
+        right = self._item(join.this)
+        both = left | right
+        #: (left table, right table) -> the pairs of their columns the join equates.
+        pairs: dict[tuple[int, int], set[tuple[str, str]]] = {}
+        for name in self._shared(left, right) if method else join.args.get("using") or []:
+            named = exp.column(name.copy())
+            (a, a_col), (b, b_col) = self._column(named, left), self._column(named, right)
+            pairs.setdefault((a, b), set()).add((a_col, b_col))
+            dropped, column = (a, a_col) if side == "RIGHT" else (b, b_col)
+            self.tables[dropped].merged.add(column)
+        within: list[tuple[exp.Expr, int, str, int, str]] = []
+        said: list[_Of | _Spanning] = []
+        for cond in _anded(join.args.get("on")):
+            pair = self._column_pair(cond, both)
+            if pair is None:
+                said.extend(self._said(cond, both))
                 continue
-            said.append(self._condition(cond))
-        if len(pairs) != 1:
-            raise NoEquivalent(sql, _NO_RELATIONSHIP)
-        ((left, columns),) = pairs.items()
-        keeps = {"LEFT": left, "RIGHT": right}.get(side)
-        for table, cond in said:
-            if keeps is None:
-                self.tables[table].where.append(cond)
-            elif table == (left if keeps == right else right):
-                self.tables[table].on.append(cond)
+            a, a_col, b, b_col = pair
+            if a in left and b in right:
+                pairs.setdefault((a, b), set()).add((a_col, b_col))
+            elif a in right and b in left:
+                pairs.setdefault((b, a), set()).add((b_col, a_col))
             else:
+                within.append((cond, a, a_col, b, b_col))
+        if side:
+            if within:
                 raise NoEquivalent(
-                    cond.sql, f"a {side} join keeps the row it is said of, with no related row"
+                    _text(within[0][0]),
+                    f"a {side} join's ON joins its two sides; join the tables of one in its own ON",
                 )
-        self.joins.append(_Join(left, right, frozenset(columns), keeps, sql))
+            if len(pairs) != 1:
+                raise NoEquivalent(sql, _NO_RELATIONSHIP)
+            (((a, b), columns),) = pairs.items()
+            keeps, matched = (a, b) if side == "LEFT" else (b, a)
+            nulls = right if side == "LEFT" else left
+            self._match(said, matched, nulls, side)
+            self.joins.append(_Join(a, b, frozenset(columns), keeps, sql, nulls))
+            return both
+        for (a, b), columns in pairs.items():
+            self._equate(a, b, columns, sql, both)
+        for cond, a, a_col, b, b_col in within:
+            self._equate(a, b, {(a_col, b_col)}, _text(cond), both)
+        if not pairs:
+            self.unjoined.append((sql, left, right))
+        for each in said:
+            self._reject_nulls(each, both)
+            if isinstance(each, _Spanning):
+                self.spanning.append(each)
+            elif self._nullable(each.table, both):
+                self.tables[each.table].where.append(each.cond)
+            else:
+                self.tables[each.table].on.append(each.cond)
+        return both
 
-    def _merged_column(self, name: exp.Identifier, right: int) -> tuple[int, str]:
-        """The table joined to that a USING's column ``name`` is of, and the physical column."""
-        return self._column(exp.column(name.copy()), self.tables[:right])
+    def _shared(self, left: frozenset[int], right: frozenset[int]) -> list[exp.Identifier]:
+        """The column names a NATURAL join joins its sides on: each that both have."""
 
-    def _column_of(self, table: int, node: exp.Column) -> str:
-        phys = self.tables[table].by_name.get(_ident(node.this) or "")
-        if phys is None:
-            raise NoEquivalent(_text(node), "is not a column the role reads")
-        return phys
+        def names(tables: frozenset[int]) -> set[str]:
+            ids = {self.tables[i].meta.table_id for i in tables}
+            return {
+                sql_name for (tid, _), sql_name in self.ctx.physical_to_sql.items() if tid in ids
+            }
 
-    def _column(
-        self, node: exp.Expr, tables: Sequence[_JoinedTable] | None = None
-    ) -> tuple[int, str]:
-        """The table ``node`` names a column of, and the physical column; or refused."""
+        return [exp.to_identifier(n, quoted=True) for n in sorted(names(left) & names(right))]
+
+    def _match(
+        self, said: list[_Of | _Spanning], matched: int, nulls: frozenset[int], side: str
+    ) -> None:
+        """States ``said``, an outer join's ON beside the columns it joins on, of the rows of
+        ``nulls`` it matches; ``matched`` is the one of those tables it is joined to."""
+        for each in said:
+            if isinstance(each, _Spanning) or each.table not in nulls:
+                raise NoEquivalent(
+                    each.sql,
+                    f"a {side} join keeps the row it is said of, with no related row; state it "
+                    "in WHERE to keep only the rows that meet it",
+                )
+            self._reject_nulls(each, nulls)
+        self._joined_on({matched}, nulls)
+        for each in said:
+            assert isinstance(each, _Of)
+            if self._nullable(each.table, nulls):
+                raise NoEquivalent(each.sql, "is met with no related row; join its table with JOIN")
+            self.tables[each.table].on.append(each.cond)
+        filtered = [c.sql for i in sorted(nulls) for c in self.tables[i].where]
+        filtered += [s.sql for s in self.spanning if s.tables() <= nulls]
+        if filtered:
+            raise NoEquivalent(
+                filtered[0],
+                f"filters joined rows a {side} join is then made with; state it in WHERE",
+            )
+
+    def _equate(
+        self, a: int, b: int, columns: set[tuple[str, str]], sql: str, among: frozenset[int]
+    ) -> None:
+        """Joins ``a`` and ``b``, of the tables ``among`` already read together, on ``columns``."""
+        self._joined_on({a, b}, among)
+        for at, join in enumerate(self.joins):
+            if {join.left, join.right} == {a, b}:
+                more = columns if join.left == a else {(y, x) for x, y in columns}
+                if not more <= join.pairs:
+                    self.joins[at] = replace(join, pairs=join.pairs | more, sql=sql)
+                return
+        self.joins.append(_Join(a, b, frozenset(columns), None, sql))
+
+    # Which outer joins the statement's conditions leave outer.
+
+    def _outer(self, among: frozenset[int]) -> list[tuple[int, set[int]]]:
+        """Each outer join (by position) of the tables ``among``, and every table that is null
+        where it matches nothing: its own, and those joined to them by an outer join."""
+        outer = [
+            (at, join)
+            for at, join in enumerate(self.joins)
+            if join.keeps is not None and join.left in among and join.right in among
+        ]
+        out: list[tuple[int, set[int]]] = []
+        for at, join in outer:
+            nulls = set(join.nulls)
+            more = True
+            while more:
+                more = False
+                for _, other in outer:
+                    if other.keeps in nulls and not other.nulls <= nulls:
+                        nulls |= other.nulls
+                        more = True
+            out.append((at, nulls))
+        return out
+
+    def _nullable(self, table: int, among: frozenset[int]) -> bool:
+        return any(table in nulls for _, nulls in self._outer(among))
+
+    def _joined_on(self, tables: set[int], among: frozenset[int]) -> None:
+        """The rows of ``among`` are joined on columns of ``tables``: a null joins nothing, so an
+        outer join that answers one there answers no row by it, and is an inner join."""
+        for at, nulls in self._outer(among):
+            if nulls & tables:
+                self.joins[at] = replace(self.joins[at], keeps=None, nulls=frozenset())
+
+    def _reject_nulls(self, said: _Of | _Spanning, among: frozenset[int]) -> None:
+        """The rows of ``among`` are kept by ``said``: an outer join whose unmatched rows never
+        meet it is an inner join."""
+        for at, nulls in self._outer(among):
+            if True not in _can_be(said, nulls):
+                self.joins[at] = replace(self.joins[at], keeps=None, nulls=frozenset())
+
+    def _read_where(self) -> None:
+        where = self.select.args.get("where")
+        every = frozenset(range(len(self.tables)))
+        for cond in _anded(where.this) if where is not None else []:
+            pair = self._column_pair(cond, every)
+            if pair is not None:
+                a, a_col, b, b_col = pair
+                self._equate(a, b, {(a_col, b_col)}, _text(cond), every)
+                continue
+            for each in self._said(cond, every):
+                self._reject_nulls(each, every)
+                if isinstance(each, _Spanning):
+                    self.spanning.append(each)
+                else:
+                    self.tables[each.table].where.append(each.cond)
+
+    def _check_tree(self) -> None:
+        """Refuses tables no condition joins, and tables joined in a ring."""
+        group = list(range(len(self.tables)))
+        ring: _Join | None = None
+        for join in self.joins:
+            a, b = group[join.left], group[join.right]
+            if a == b:
+                ring = ring or join
+            group = [a if g == b else g for g in group]
+        for sql, left, right in self.unjoined:
+            if not {group[i] for i in left} & {group[i] for i in right}:
+                raise NoEquivalent(
+                    sql,
+                    "pairs every row of the tables, which no approved relationship does; join "
+                    "them in ON or WHERE on the columns of one",
+                )
+        if ring is not None:
+            raise NoEquivalent(
+                ring.sql,
+                "joins tables the other joins join already, and each table is nested under one "
+                "other; leave out the condition the others imply",
+            )
+
+    # The columns and the conditions of each table.
+
+    def _column(self, node: exp.Expr, among: frozenset[int] | None = None) -> tuple[int, str]:
+        """The table (one of ``among``, or any) ``node`` names a column of, and the physical
+        column; or refused."""
         if not isinstance(node, exp.Column) or not isinstance(node.this, exp.Identifier):
             raise NoEquivalent(_text(node), "only a column of a table has a field")
-        among = list(enumerate(self.tables if tables is None else tables))
-        if node.args.get("table") is not None:
-            for i, table in among:
-                if table.is_named(node):
-                    return i, self._column_of(i, node)
-            raise NoEquivalent(_text(node), "names no column of the statement's tables")
         name = _ident(node.this) or ""
+        tables = [(i, t) for i, t in enumerate(self.tables) if among is None or i in among]
+        if node.args.get("table") is not None:
+            for i, table in tables:
+                if table.is_named(node):
+                    if name not in table.by_name:
+                        raise NoEquivalent(_text(node), "is not a column the role reads")
+                    return i, table.by_name[name]
+            raise NoEquivalent(_text(node), "names no column of the statement's tables")
         found = [
             (i, t.by_name[name])
-            for i, t in among
+            for i, t in tables
             if name in t.by_name and t.by_name[name] not in t.merged
         ]
         if not found:
@@ -842,28 +1171,51 @@ class _JoinReader:
             raise NoEquivalent(_text(node), "is a column of more than one of the tables")
         return found[0]
 
-    def _column_pair(self, cond: exp.Expr, right: int) -> tuple[int, str, str] | None:
-        """``cond`` as an equality of a column of the table joined with one of a table before it,
-        in either order: (that table, its column, the joined table's). None for any other."""
+    def _column_pair(
+        self, cond: exp.Expr, among: frozenset[int]
+    ) -> tuple[int, str, int, str] | None:
+        """``cond`` as an equality of the columns of two tables: each and its column. None for any
+        other."""
         if not isinstance(cond, exp.EQ):
             return None
         sides = [_cast_column(side.unnest()) for side in (cond.this, cond.expression)]
         if not all(isinstance(side, exp.Column) for side in sides):
             return None
-        (a, a_col), (b, b_col) = (self._column(side) for side in sides)
-        if a == right and b != right:
-            return b, b_col, a_col
-        if b == right and a != right:
-            return a, a_col, b_col
-        raise NoEquivalent(_text(cond), "compares two columns no approved relationship joins")
+        (a, a_col), (b, b_col) = (self._column(side, among) for side in sides)
+        return None if a == b else (a, a_col, b, b_col)
 
-    def _condition(self, cond: exp.Expr) -> tuple[int, Condition]:
-        """``cond`` and the one table it is of; refused where it is of more."""
-        named = {self._column(c)[0] for c in cond.find_all(exp.Column)}
-        if len(named) > 1:
-            raise NoEquivalent(_text(cond), _SPANS_TABLES)
-        table = named.pop() if named else 0
-        return table, _condition(cond, lambda node: self._column(node)[1])
+    def _said(self, cond: exp.Expr, among: frozenset[int]) -> list[_Of | _Spanning]:
+        """``cond`` as conditions ANDed, each of one table where it can be."""
+        said = self._tree(cond, among, negated=False)
+        if isinstance(said, _Spanning) and said.kind == "and":
+            return list(said.parts)
+        return [said]
+
+    def _tree(self, cond: exp.Expr, among: frozenset[int], *, negated: bool) -> _Of | _Spanning:
+        """``cond``, or its negation, as its largest parts that are each of one table. A NOT is
+        said of each part, not of their AND or OR: a related row that does not meet a condition is
+        not the absence of one that does."""
+        of = {self._column(c, among)[0] for c in cond.find_all(exp.Column)}
+        whole = exp.Not(this=exp.Paren(this=cond.copy())) if negated else cond
+        if len(of) < 2:
+            table = of.pop() if of else min(among)
+            return _Of(table, _condition(whole, lambda node: self._column(node, among)[1]))
+        if isinstance(cond, exp.Paren):
+            return self._tree(cond.this, among, negated=negated)
+        if isinstance(cond, exp.Not):
+            return self._tree(cond.this, among, negated=not negated)
+        if isinstance(cond, (exp.And, exp.Or)):
+            kind = "and" if isinstance(cond, exp.And) is not negated else "or"
+            parts: list[_Of | _Spanning] = []
+            for side in (cond.this, cond.expression):
+                part = self._tree(side, among, negated=negated)
+                same = isinstance(part, _Spanning) and part.kind == kind
+                parts.extend(part.parts if isinstance(part, _Spanning) and same else (part,))
+            return _Spanning(kind, tuple(parts), _text(whole))
+        raise NoEquivalent(
+            _text(cond),
+            "compares columns of two tables; a where compares a column with a literal value",
+        )
 
     def _read_columns(self) -> dict[str, tuple[int, str]]:
         """Each column selected, added to its table; answers what each name the statement gives
@@ -873,24 +1225,26 @@ class _JoinReader:
             node, alias = (item.this, item.alias) if isinstance(item, exp.Alias) else (item, "")
             if isinstance(node, exp.Star):
                 for table in self.tables:
-                    self._add_star(table, table.merged)
+                    self._add_star(table, table.merged, node)
                 continue
             if isinstance(node, exp.Column) and isinstance(node.this, exp.Star):
                 named = [t for t in self.tables if t.is_named(node)]
                 if not named:
                     raise NoEquivalent(_text(node), "names no table of the statement")
-                self._add_star(named[0], set())
+                self._add_star(named[0], set(), node)
                 continue
             i, phys = self._column(node)
             self.tables[i].columns.append((phys, alias or None))
+            self.tables[i].read_sql = self.tables[i].read_sql or _text(node)
             name = _ident(item.args["alias"] if alias else node.this)
             given.setdefault(name or "", set()).add((i, phys))
         return {name: next(iter(of)) for name, of in given.items() if len(of) == 1}
 
-    def _add_star(self, table: _JoinedTable, without: set[str]) -> None:
+    def _add_star(self, table: _JoinedTable, without: set[str], star: exp.Expr) -> None:
         table.columns.extend(
             (phys, None) for phys in _table_columns(self.ctx, table.meta) if phys not in without
         )
+        table.read_sql = table.read_sql or _text(star)
 
     def _read_order(self, selected: dict[str, tuple[int, str]]) -> list[tuple[int, OrderKey]]:
         """The ORDER BY keys, each with the table its column is of."""
@@ -903,9 +1257,14 @@ class _JoinReader:
             bare = isinstance(key, exp.Column) and key.args.get("table") is None
             named = selected.get(_ident(key.this) or "") if bare else None
             i, phys = named if named is not None else self._column(key)
-            meta = self.tables[i].meta
-            keys.append((i, OrderKey(_direction(ordered), phys, None, _text(ordered), (), meta)))
+            table = self.tables[i]
+            table.read_sql = table.read_sql or _text(ordered)
+            keys.append(
+                (i, OrderKey(_direction(ordered), phys, None, _text(ordered), (), table.meta))
+            )
         return keys
+
+    # The read.
 
     def read(self) -> SqlRead:
         """The statement's read, rooted at its FROM table, or where that has no form at the first
@@ -914,25 +1273,53 @@ class _JoinReader:
         grouped = select.args.get("group") or select.args.get("having")
         aggregate = select.find(exp.AggFunc) or grouped
         if aggregate is not None:
-            raise NoEquivalent(_text(aggregate), "an aggregate over joined rows has no root field")
-        selected = self._read_columns()
-        where = select.args.get("where")
-        for cond in _anded(where.this) if where is not None else []:
-            i, condition = self._condition(cond)
-            self.tables[i].where.append(condition)
-        order = self._read_order(selected)
+            return self._read_aggregate(aggregate)
+        order = self._read_order(self._read_columns())
         for i, key in order:
             self.tables[i].order.append(key)
+        every = frozenset(range(len(self.tables)))
+        # An outer join answers rows with no row of these, so none is the root.
+        dropped = {table for _, nulls in self._outer(every) for table in nulls}
         refused: NoEquivalent | None = None
         for joins in self._ways():
-            joined = {i for join in joins for i in (join.left, join.right)}
-            for root in sorted(joined):
+            refused = None  # joined through its junctions, it is refused as that way is
+            for root in sorted(every - dropped - {join.via for join in joins}):
                 try:
                     return _Nesting(self, joins, order).rooted_at(root)
                 except NoEquivalent as exc:
                     refused = refused or exc
-        assert refused is not None  # a statement with a join has a way and a root
-        raise refused
+        assert refused is not None  # a statement has a way and a root
+        raise self._junction_refusal() or refused
+
+    def _read_aggregate(self, clause: exp.Expr) -> SqlRead:
+        """The read of an aggregate or a GROUP BY over joined rows: that of the one table it reads,
+        where the joins neither drop nor repeat a row of it. An aggregate root field aggregates one
+        table's rows, and its ``where`` keeps none by a related row."""
+        over = "an aggregate over joined rows has no root field"
+        for join in self.joins:
+            if join.keeps is None:
+                raise NoEquivalent(
+                    _text(clause),
+                    f"{over}: {join.sql.strip()} keeps the rows with a related row, and an "
+                    "aggregate field's where takes no relationship; aggregate a registered view "
+                    "of the join",
+                )
+        nulls = {join.other(join.keeps) for join in self.joins if join.keeps is not None}
+        (root,) = set(range(len(self.tables))) - nulls  # a tree of outer joins keeps one table
+        nesting = _Nesting(self, self.joins, [])
+        nesting.place(root)
+        counts = any(
+            not isinstance(a, (exp.Min, exp.Max)) for a in self.select.find_all(exp.AggFunc)
+        )
+        for above in nesting.above.values():
+            if counts and above.meta.cardinality == "one-to-many":
+                raise NoEquivalent(
+                    _text(clause),
+                    f"{over}: {above.join.sql.strip()} repeats a row for each related row; "
+                    "aggregate a registered view of the join",
+                )
+        reader = _KeptReader(self, root)
+        return _read_rows(self.select, reader, self.ctx, self.path_map)
 
     def _ways(self) -> Iterator[list[_Join]]:
         """The joins as written; then, where a table is only a junction between two others
@@ -940,35 +1327,96 @@ class _JoinReader:
         yield self.joins
         joins = list(self.joins)
         for i, table in enumerate(self.tables):
-            legs = [j for j in joins if i in (j.left, j.right)]
-            if len(legs) != 2 or not table.unread or any(j.keeps is not None for j in legs):
+            through = self._through(joins, i)
+            if through is None or table.read_sql:
                 continue
-            if any(j.via is not None for j in legs):
-                continue
-            a, b = (j.other(i) for j in legs)
-            through = _Join(a, b, frozenset(), None, " ".join(j.sql for j in legs), i)
-            if any(True for _ in self.relationships(a, through)) or any(
-                True for _ in self.relationships(b, through)
-            ):
-                joins = [j for j in joins if j not in legs] + [through]
+            joins = [j for j in joins if i not in (j.left, j.right)] + [through]
         if len(joins) != len(self.joins):
             yield joins
 
-    def relationships(self, table: int, join: _Join) -> Iterator[tuple[str, JoinMeta]]:
-        """The approved relationships that are ``join``, each a field of ``table``."""
+    def _through(self, joins: list[_Join], i: int, *, beside: bool = False) -> _Join | None:
+        """The join of the two tables the table ``i`` is a junction between, where an approved
+        relationship is it (``beside``: as :meth:`_joins_as`) and it answers the rows of the two
+        joins; None where it is not."""
+        legs = [j for j in joins if i in (j.left, j.right)]
+        if len(legs) != 2 or any(j.via is not None for j in legs):
+            return None
+        a, b = (j.other(i) for j in legs)
+        kept = [j.keeps for j in legs if j.keeps is not None]
+        if i in kept or len(kept) > 1 or (kept and self.tables[i].where):
+            return None
+        sql = " ".join(j.sql for j in legs)
+        through = _Join(a, b, frozenset(), kept[0] if kept else None, sql, via=i)
+        approved = any(
+            any(True for _ in self.relationships(end, through, beside=beside)) for end in (a, b)
+        )
+        return through if approved else None
+
+    def _beside_type(self, through: _Join) -> list[Condition]:
+        """The conditions on the junction beside the one that names the relationship's type."""
+        assert through.via is not None
+        junction = self.tables[through.via]
+        for end in (through.left, through.right):
+            for _, meta in self.relationships(end, through, beside=True):
+                assert meta.via is not None  # _joins_as: a join through a junction is one's
+                typed = (meta.via.type_column, "eq", meta.via.type_value)
+                return [
+                    c
+                    for c in (*junction.on, *junction.where)
+                    if not isinstance(c, Comparison) or (c.column, c.op, c.value) != typed
+                ]
+        raise AssertionError("the join is an approved relationship")
+
+    def _junction_refusal(self) -> NoEquivalent | None:
+        """Why two joins through a junction are not the relationship through it; None where the
+        statement has none."""
+        for i, table in enumerate(self.tables):
+            legs = [j for j in self.joins if i in (j.left, j.right)]
+            inner = [replace(j, keeps=None, nulls=frozenset()) for j in legs]
+            through = self._through(inner, i, beside=True)
+            if through is None or all(self._related_directly(j) for j in legs):
+                continue
+            beside = self._beside_type(through)
+            own = table.read_sql or (beside[0].sql if beside else "")
+            if own:
+                return NoEquivalent(
+                    own,
+                    f"{table.name} is the junction of a relationship, whose field reads no column "
+                    "of it; register the relationships to and from the junction table itself",
+                )
+            beyond = next((j for j in legs if j.keeps == i), None)
+            if beyond is not None:
+                return NoEquivalent(
+                    beyond.sql,
+                    f"keeps a row of {table.name} with no row beyond it, which the relationship "
+                    "through it does not read; join the junction to that table first, and RIGHT JOIN the "
+                    "table whose rows are all wanted",
+                )
+        return None
+
+    def _related_directly(self, join: _Join) -> bool:
+        return any(any(True for _ in self.relationships(t, join)) for t in (join.left, join.right))
+
+    def relationships(
+        self, table: int, join: _Join, *, beside: bool = False
+    ) -> Iterator[tuple[str, JoinMeta]]:
+        """The approved relationships that are ``join``, each a field of ``table``; ``beside`` as
+        :meth:`_joins_as`."""
         source, target = self.tables[table].meta, self.tables[join.other(table)].meta
         for (type_name, name), meta in self.ctx.joins.items():
             if (
                 type_name == source.type_name
                 and meta.registered
                 and meta.target.table_id == target.table_id
-                and self._joins_as(table, join, meta)
+                and self._joins_as(table, join, meta, beside=beside)
             ):
                 yield name, meta
 
-    def _joins_as(self, table: int, join: _Join, meta: JoinMeta) -> bool:
+    def _joins_as(self, table: int, join: _Join, meta: JoinMeta, *, beside: bool) -> bool:
         """Whether the relationship ``meta``, of ``table``, joins on what ``join`` does. One
-        computed from its columns (a key within a JSON column) is no equality of them."""
+        computed from its columns (a key within a JSON column) is no equality of them. One through
+        a junction reads the rows of its type, so the statement says that of the junction and,
+        but for ``beside`` (to name a refusal by), nothing more."""
         if meta.source_json_key or meta.source_expr is not None or meta.target_expr is not None:
             return False
         sources, targets = key_list(meta.source_column), key_list(meta.target_column)
@@ -985,14 +1433,55 @@ class _JoinReader:
             for leg in self.joins
             if join.via in (leg.left, leg.right)
         }
-        typed = [(c.column, c.op, c.value) for c in junction.where if isinstance(c, Comparison)]
+        held = [
+            (c.column, c.op, c.value) if isinstance(c, Comparison) else None
+            for c in (*junction.on, *junction.where)
+        ]
+        typed = [(via.type_column, "eq", via.type_value)] if via.type_column else []
         return (
             via.table.table_id == junction.meta.table_id
             and legs[table] == set(zip(sources, via.source_columns, strict=True))
             and legs[join.other(table)] == set(zip(targets, via.target_columns, strict=True))
-            and len(typed) == len(junction.where)
-            and typed == ([(via.type_column, "eq", via.type_value)] if via.type_column else [])
+            and (all(t in held for t in typed) if beside else held == typed)
         )
+
+
+class _KeptReader(_Reader):
+    """Reads an aggregate's clauses against the one table of joined ones it aggregates."""
+
+    def __init__(self, joined: _JoinReader, root: int) -> None:
+        self.joined = joined
+        self.root = root
+        self.table = joined.tables[root].table
+        self.meta = joined.tables[root].meta
+
+    def column(self, node: exp.Expr) -> str:
+        table, phys = self.joined._column(node)
+        if table != self.root:
+            raise NoEquivalent(
+                _text(node),
+                f"an aggregate over joined rows reads the columns of {self.joined.tables[self.root].name} "
+                "alone; aggregate a registered view of the join",
+            )
+        return phys
+
+
+@dataclass(frozen=True)
+class _Above:
+    """What a nested table is nested by: its parent, the parent's field, and the join it is."""
+
+    parent: int
+    field: str
+    meta: JoinMeta
+    join: _Join
+
+    @property
+    def to_many(self) -> bool:
+        return self.meta.cardinality == "one-to-many"
+
+    @property
+    def required(self) -> bool:
+        return self.join.keeps is None
 
 
 class _Nesting:
@@ -1005,19 +1494,23 @@ class _Nesting:
         self.joins = joins
         self.order = order
         #: Each nested table's parent and the relationship it is reached by.
-        self.above: dict[int, tuple[int, str, JoinMeta]] = {}
+        self.above: dict[int, _Above] = {}
 
     def rooted_at(self, root: int) -> SqlRead:
         select, table = self.reader.select, self.reader.tables[root]
         path = self.reader.path_map.get(table.meta.field_name)
         if path is None:
             raise NoEquivalent(_text(table.table), "no root field serves this table to the role")
-        self._place(root, None)
+        self.place(root)
         keys = self._placed_order()
+        spanning = self._placed_conditions()
         limit = _int_literal(select.args.get("limit"), "LIMIT")
         offset = _int_literal(select.args.get("offset"), "OFFSET")
-        if any(meta.cardinality == "one-to-many" for _, _, meta in self.above.values()):
-            counts = "counts the joined rows; a root field's counts the rows of its table"
+        if any(above.to_many for above in self.above.values()):
+            counts = (
+                "counts the joined rows; a root field's counts the rows of its table. Read the "
+                "many side as the root: an inner join along a relationship registered from it"
+            )
             if limit is not None:
                 raise NoEquivalent(f"LIMIT {limit}", counts)
             if offset:
@@ -1025,14 +1518,11 @@ class _Nesting:
         order_node = select.args.get("order")
         where_node = select.args.get("where")
         where: Condition | None = None
-        if table.where:
+        said = (*table.on, *table.where, *spanning.get(root, ()))
+        if said:
             # An inner join's ON states a condition of the root's with no WHERE.
-            said = _text(where_node.this) if where_node is not None else self.joins[0].sql
-            where = (
-                table.where[0]
-                if len(table.where) == 1
-                else Junction("and", tuple(table.where), said)
-            )
+            sql = _text(where_node.this) if where_node is not None else self.joins[0].sql
+            where = said[0] if len(said) == 1 else Junction("and", said, sql)
         return SqlRead(
             meta=table.meta,
             domain_id=str(path["domain_id"]),
@@ -1042,27 +1532,42 @@ class _Nesting:
             order=tuple(keys.get(root, ())),
             limit=limit,
             offset=offset,
-            joins=self._nested(root, keys),
+            joins=self._nested(root, keys, spanning),
             where_sql=_text(where_node) if where_node is not None else "",
             order_sql=_text(order_node) if order_node is not None else "",
         )
 
-    def _place(self, table: int, reached_by: _Join | None) -> None:
+    def place(self, table: int, reached_by: _Join | None = None) -> None:
         """Finds the relationship each table joined to ``table`` is nested under it by."""
         for join in self.joins:
             if join is reached_by or table not in (join.left, join.right):
                 continue
             child = join.other(table)
-            if join.keeps == child:
-                raise NoEquivalent(join.sql, "keeps rows of the joined table with no related row")
+            assert join.keeps != child  # an outer join's own rows are nested under no other's
             found = next(self.reader.relationships(table, join), None)
             if found is None:
                 if next(self.reader.relationships(child, join), None) is None:
                     raise NoEquivalent(join.sql, _NO_RELATIONSHIP)
-                of = self.reader.tables[child].name
-                raise NoEquivalent(join.sql, f"the approved relationship is a field of {of} only")
-            self.above[child] = (table, *found)
-            self._place(child, join)
+                of, here = self.reader.tables[child], self.reader.tables[table]
+                raise NoEquivalent(
+                    join.sql,
+                    f"the approved relationship is a field of {of.name} only; register the "
+                    f"inverse relationship, from {_bare(here.table)}",
+                )
+            self.above[child] = _Above(table, *found, join)
+            self.place(child, join)
+
+    def _top(self, table: int) -> tuple[int, list[int]]:
+        """The table whose rows ``table``'s is one of each: the root, or a list; and the tables
+        from it (left out) to ``table``."""
+        path: list[int] = []
+        while table in self.above and not self.above[table].to_many:
+            path.insert(0, table)
+            table = self.above[table].parent
+        return table, path
+
+    def _below(self, table: int) -> list[int]:
+        return [child for child, above in self.above.items() if above.parent == table]
 
     def _placed_order(self) -> dict[int, list[OrderKey]]:
         """Each ORDER BY key on the rows it orders: its table's, or where that is one row of
@@ -1070,57 +1575,967 @@ class _Nesting:
         parent's after one of theirs has no form."""
         placed: dict[int, list[OrderKey]] = {}
         for table, key in self.order:
-            path: list[str] = []
-            at = table
-            while at in self.above and self.above[at][2].cardinality != "one-to-many":
-                parent, name, _ = self.above[at]
-                path.insert(0, name)
-                at = parent
+            at, path = self._top(table)
+            for step in path:
+                matched = self.reader.tables[step].on or any(
+                    self.above[child].required for child in self._below(step)
+                )
+                if matched and not self.above[step].required:
+                    raise NoEquivalent(key.sql, _UNMATCHED_ROW)
             if any(at in self._ancestors(listed) for listed in placed):
                 raise NoEquivalent(
-                    key.sql, "orders the rows a list is nested in after the list's own"
+                    key.sql,
+                    "orders the rows a list is nested in after the list's own; order by the "
+                    "parent's columns first",
                 )
-            placed.setdefault(at, []).append(replace(key, path=tuple(path)))
+            fields = tuple(self.above[step].field for step in path)
+            placed.setdefault(at, []).append(replace(key, path=fields))
         return placed
 
     def _ancestors(self, table: int) -> list[int]:
         out: list[int] = []
         while table in self.above:
-            table = self.above[table][0]
+            table = self.above[table].parent
             out.append(table)
         return out
 
-    def _nested(self, table: int, keys: dict[int, list[OrderKey]]) -> tuple[JoinedRead, ...]:
-        out: list[JoinedRead] = []
-        for child, (parent, name, meta) in self.above.items():
-            if parent != table:
-                continue
-            read = self.reader.tables[child]
-            join = next(j for j in self.joins if {j.left, j.right} == {table, child})
-            nested = self._nested(child, keys)
-            # A row null in every column of the joined table is dropped by an inner join, by a
-            # condition a null does not meet, and by either on a table joined to that one.
-            required = (
-                join.keeps is None
-                or any(_of_no_row(c) is not True for c in read.where)
-                or any(j.required for j in nested)
-            )
-            out.append(
-                JoinedRead(
-                    field=name,
-                    meta=meta.target,
-                    name=read.name,
-                    to_many=meta.cardinality == "one-to-many",
-                    required=required,
-                    sql=join.sql,
-                    columns=tuple(read.columns),
-                    on=tuple(read.on),
-                    where=tuple(read.where),
-                    order=tuple(keys.get(child, ())),
-                    joins=nested,
+    def _placed_conditions(self) -> dict[int, list[Condition]]:
+        """Each condition of several tables on the rows it filters: those each of its tables is
+        one row of."""
+        placed: dict[int, list[Condition]] = {}
+        for said in self.reader.spanning:
+            tops = {self._top(table)[0] for table in said.tables()}
+            if len(tops) > 1:
+                raise NoEquivalent(
+                    said.sql,
+                    "reads the rows of a list beside those it is nested in, and a where is of one "
+                    "table's rows and the one row each is related to; state a condition for each "
+                    "table, or register the inverse relationship to read the many side as the root",
                 )
+            placed.setdefault(tops.pop(), []).append(self._related(said))
+        return placed
+
+    def _related(self, said: _Of | _Spanning) -> Condition:
+        """``said`` as a condition of the rows its tables are each one row of."""
+        if isinstance(said, _Spanning):
+            return Junction(said.kind, tuple(self._related(p) for p in said.parts), said.sql)
+        _, path = self._top(said.table)
+        if not path:
+            return said.cond
+        links = tuple(self._matched(step) for step in path)
+        met = Related(links, said.cond, said.sql)
+        outer = any(not self.above[step].required for step in path)
+        if not outer or _of_no_row(said.cond) is not True:
+            return met
+        # The row is kept with no related row too, as its columns are then null.
+        unmatched = Junction("not", (Related(links, None, said.sql),), said.sql)
+        return Junction("or", (unmatched, met), said.sql)
+
+    def _matched(self, table: int) -> JoinedRead:
+        """``table``'s rows its parent's are joined with, whatever is read or filtered of them."""
+        above = self.above[table]
+        return JoinedRead(
+            field=above.field,
+            meta=above.meta.target,
+            name=self.reader.tables[table].name,
+            to_many=above.to_many,
+            required=True,
+            sql=above.join.sql,
+            on=tuple(self.reader.tables[table].on),
+            joins=tuple(self._matched(c) for c in self._below(table) if self.above[c].required),
+        )
+
+    def _nested(
+        self, table: int, keys: dict[int, list[OrderKey]], spanning: dict[int, list[Condition]]
+    ) -> tuple[JoinedRead, ...]:
+        return tuple(
+            replace(
+                self._matched(child),
+                required=self.above[child].required,
+                columns=tuple(self.reader.tables[child].columns),
+                where=(*self.reader.tables[child].where, *spanning.get(child, ())),
+                order=tuple(keys.get(child, ())),
+                joins=self._nested(child, keys, spanning),
             )
-        return tuple(out)
+            for child in self._below(table)
+        )
+
+
+# --- Provisa's own GraphQL-shape SQL --------------------------------------------------------------
+#
+# REQ-2377 (amended 2026-12-26): every statement Provisa writes from a GraphQL query converts back
+# to that query. The GraphQL compiler reads a relationship field as one grouped read of its target,
+# joined back on its keys (compiler/sql_selection.py grouped_read): ``_key0``.. and the field's
+# JSON ``_value``; a to-one, or a list with a page, order or distinct_on, numbers each key's rows
+# (``_row``, ``_first``) in a derived table (``_rows``) and keeps the head of them; a list is its
+# rows' JSON array, ``[]`` where it has none. Those reads are read here as the nested fields they
+# were written from, their arguments as the fields' arguments. The query read is the statement's
+# only where it compiles to the statement itself; any other statement -- one edited away from the
+# shape, or one written by hand -- is read clause by clause, and refused by name as before.
+
+
+class _NotShaped(Exception):
+    """The statement is not one the GraphQL compiler writes."""
+
+
+def _shaped(held: bool) -> None:
+    if not held:
+        raise _NotShaped
+
+
+def _named_column(node: Any, name: str, table: str | None = None) -> bool:  # object-ok: a node
+    """Whether ``node`` is the column ``name`` (of ``table``, where given)."""
+    if not isinstance(node, exp.Column) or _ident(node.this) != name:
+        return False
+    return table is None or _ident(node.args.get("table")) == table
+
+
+def _read_value(value: exp.Expr) -> tuple[str, bool] | None:
+    """The grouped read ``value`` is the field of -- the read's alias -- and whether the field is a
+    list (its read is answered ``[]`` for no rows); None where ``value`` is no such field."""
+    to_many = False
+    if isinstance(value, exp.Coalesce):
+        if [e.sql(dialect="postgres") for e in value.expressions] != [EMPTY_JSON_LIST]:
+            return None
+        value, to_many = value.this, True
+    if not _named_column(value, READ_VALUE):
+        return None
+    read = _ident(value.args.get("table"))
+    return (read, to_many) if read is not None else None
+
+
+def _alias_name(node: exp.Expr) -> str:
+    alias = node.args.get("alias")
+    name = _ident(alias.this) if isinstance(alias, exp.TableAlias) else None
+    _shaped(name is not None)
+    assert name is not None
+    return name
+
+
+def _key_columns(select: exp.Select, count: int, *, written: bool) -> list[exp.Expr]:
+    """The first ``count`` items of ``select``: the read's key columns ``_key0``.., each the
+    target's column it is ``written`` as, or the key the rows beneath it answer."""
+    items = select.expressions[:count]
+    _shaped(len(items) == count)
+    held: list[exp.Expr] = []
+    for index, item in enumerate(items):
+        name = f"{READ_KEY}{index}"
+        if written:
+            _shaped(isinstance(item, exp.Alias) and item.alias == name)
+            held.append(item.this)
+        else:
+            _shaped(_named_column(item, name))
+    return held
+
+
+class _ShapedTable(_Reader):
+    """Reads one table's clauses as the GraphQL compiler writes them: a relationship's condition
+    is ``COALESCE(key IN (SELECT the target's key FROM target WHERE key IS NOT NULL AND ...),
+    FALSE)`` (compiler/sql_where.py RelationshipConditions)."""
+
+    def __init__(self, select: exp.Select, ctx: CompilationContext) -> None:
+        super().__init__(select, ctx)
+        self.related = self._related
+
+    def _related(self, node: exp.Expr) -> Condition:
+        _shaped(isinstance(node, exp.Coalesce) and len(node.expressions) == 1)
+        _shaped(isinstance(node.expressions[0], exp.Boolean) and not node.expressions[0].this)
+        test = node.this
+        _shaped(isinstance(test, exp.In) and test.args.get("query") is not None)
+        query = test.args["query"]
+        inner = query.this if isinstance(query, exp.Subquery) else query
+        _shaped(isinstance(inner, exp.Select) and len(inner.expressions) == 1)
+        key = inner.expressions[0]
+        target_table = _from_table(inner)
+        _shaped(isinstance(target_table, exp.Table) and not inner.args.get("joins"))
+        target = _served_table(target_table, self.ctx)
+        _shaped(isinstance(key, exp.Column) and isinstance(test.this, exp.Column))
+        where = inner.args.get("where")
+        tests = _anded(where.this) if where is not None else []
+        _shaped(bool(tests) and isinstance(tests[0], exp.Is))
+        _shaped(isinstance(tests[0], exp.Is) and tests[0].this == key)
+        relationship = self._relationship(target, key)
+        probe = exp.Select(expressions=[exp.Star()])
+        probe.set("from_", exp.From(this=target_table.copy()))
+        reader = _ShapedTable(probe, self.ctx)
+        # An empty condition of the related row is written TRUE.
+        rest = [t for t in tests[1:] if not (isinstance(t, exp.Boolean) and t.this)]
+        cond = None
+        if rest:
+            whole = rest[0] if len(rest) == 1 else exp.and_(*(t.copy() for t in rest))
+            cond = _condition(whole, reader.column, reader.related)
+        name = _alias_name(target_table) if target_table.alias else target.field_name
+        link = JoinedRead(
+            field=relationship[0],
+            meta=target,
+            name=name,
+            to_many=relationship[1].cardinality == "one-to-many",
+            required=True,
+            sql=_text(node),
+        )
+        return Related((link,), cond, _text(node))
+
+    def _relationship(self, target: TableMeta, key: exp.Column) -> tuple[str, JoinMeta]:
+        """The relationship of this table to ``target`` whose target column is ``key``."""
+        written = _ident(key.this)
+        for (type_name, field_name), meta in self.ctx.joins.items():
+            if type_name != self.meta.type_name or meta.target.table_id != target.table_id:
+                continue
+            column = meta.target_column
+            if meta.via is None and written in (
+                column,
+                self.ctx.physical_to_sql.get((target.table_id, column)),
+            ):
+                return field_name, meta
+        raise _NotShaped
+
+
+class _ShapedReader:
+    """Reads a statement the GraphQL compiler wrote as the query it was written from."""
+
+    def __init__(self, ctx: CompilationContext, path_map: Mapping[str, Mapping[str, Any]]) -> None:
+        self.ctx = ctx
+        self.path_map = path_map
+
+    def read(self, select: exp.Select) -> SqlRead:
+        table = _from_table(select)
+        _shaped(isinstance(table, exp.Table))
+        entries = [(item.alias_or_name, item) for item in select.expressions]
+        meta = _served_table(table, self.ctx)
+        plain = select.copy()
+        plain.set("joins", None)
+        columns, joins, placed = self._level(meta, entries, select.args.get("joins") or [])
+        plain.set("expressions", columns)
+        # What is not read below -- a window, a subquery -- the statement's compile tells.
+        root = _read_rows(plain, _ShapedTable(plain, self.ctx), self.ctx, self.path_map)
+        _shaped(not root.is_aggregate)
+        # A root's column is answered under its GraphQL name, which the statement need not
+        # select it by.
+        keys = iter(alias or _gql(self.ctx, meta, phys) for phys, alias in root.columns)
+        fields = {join.name for join in joins}
+        answered = tuple(name if name in fields else next(keys) for name in placed)
+        return replace(root, joins=joins, placed=answered)
+
+    def _level(
+        self, meta: TableMeta, entries: list[tuple[str, exp.Expr]], joins: list[exp.Join]
+    ) -> tuple[list[exp.Expr], tuple[JoinedRead, ...], tuple[str, ...]]:
+        """The fields of one table's rows (``entries``, each its answer's name and the item that
+        selects it: a JSON object's value, aliased by its key, or a root's own SELECT item): the
+        columns as items to read, and each grouped read of ``joins`` as the relationship field it
+        reads."""
+        reads: dict[str, exp.Join] = {}
+        for join in joins:
+            _shaped(isinstance(join.this, exp.Subquery))
+            reads[_alias_name(join.this)] = join
+        columns: list[exp.Expr] = []
+        nested: list[JoinedRead] = []
+        for name, item in entries:
+            found = _read_value(item.unalias())
+            if found is None:
+                columns.append(item.copy())
+                continue
+            read_alias, to_many = found
+            _shaped(read_alias in reads)
+            nested.append(self._field(meta, name, reads.pop(read_alias), to_many))
+        _shaped(not reads)
+        return columns, tuple(nested), tuple(name for name, _ in entries)
+
+    def _field(self, parent: TableMeta, name: str, join: exp.Join, to_many: bool) -> JoinedRead:
+        """The relationship field ``name`` of ``parent``'s rows that the grouped read ``join``
+        reads."""
+        _shaped(join.side == "LEFT" and not join.kind and isinstance(join.this, exp.Subquery))
+        read_alias = _alias_name(join.this)
+        grouped = join.this.this
+        _shaped(isinstance(grouped, exp.Select))
+        outer: list[exp.Expr] = []
+        for index, equal in enumerate(_anded(join.args.get("on"))):
+            _shaped(isinstance(equal, exp.EQ))
+            _shaped(_named_column(equal.this, f"{READ_KEY}{index}", read_alias))
+            outer.append(equal.expression)
+        count = len(outer)
+        _shaped(count > 0)
+        source = _from_table(grouped)
+        kept: list[exp.Expr] = []
+        if isinstance(source, exp.Subquery):
+            # The key's rows numbered, and the head of them kept.
+            _shaped(_alias_name(source) == READ_ROWS and isinstance(source.this, exp.Select))
+            rows = source.this
+            _key_columns(grouped, count, written=False)
+            value = grouped.expressions[count:]
+            _shaped(len(value) == 1 and value[0].alias_or_name == READ_VALUE)
+            if to_many:
+                listed = value[0].unalias()
+                _shaped(isinstance(listed, exp.JSONArrayAgg))
+                group = grouped.args.get("group")
+                _shaped(group is not None and len(group.expressions) == count)
+            else:
+                _shaped(_named_column(value[0].unalias(), READ_VALUE))
+                _shaped(grouped.args.get("group") is None)
+            where = grouped.args.get("where")
+            kept = _anded(where.this) if where is not None else []
+            values = rows.expressions[count:]
+            _shaped(len(values) >= 2 and values[0].alias_or_name == READ_VALUE)
+            numbers = values[1:]
+        else:
+            _shaped(to_many)
+            rows = grouped
+            values = rows.expressions[count:]
+            _shaped(len(values) == 1 and values[0].alias_or_name == READ_VALUE)
+            aggregated = values[0].unalias()
+            _shaped(isinstance(aggregated, exp.JSONArrayAgg))
+            numbers = []
+        inner = _key_columns(rows, count, written=True)
+        target_table = _from_table(rows)
+        _shaped(isinstance(target_table, exp.Table))
+        target = _served_table(target_table, self.ctx)
+        alias = _alias_name(target_table) if target_table.alias else _ident(target_table.this)
+        _shaped(alias is not None)
+        assert alias is not None
+        json_value = values[0].unalias()
+        if isinstance(json_value, exp.JSONArrayAgg):
+            json_value = json_value.this
+        _shaped(isinstance(json_value, exp.JSONObject))
+        entries: list[tuple[str, exp.Expr]] = []
+        for pair in json_value.expressions:
+            _shaped(isinstance(pair, exp.JSONKeyValue) and isinstance(pair.this, exp.Literal))
+            key = pair.this.name
+            entries.append((key, exp.alias_(pair.expression.copy(), key, quoted=True)))
+        row_joins = rows.args.get("joins") or []
+        # A junction-backed relationship reads its target beside its junction (sql_nodes.Hop
+        # from_joins): the one table joined beside the reads nested in it.
+        junction = [j for j in row_joins if isinstance(j.this, exp.Table)]
+        _shaped(len(junction) <= 1)
+        reads = [j for j in row_joins if not isinstance(j.this, exp.Table)]
+        columns, nested, placed = self._level(target, entries, reads)
+        order, distinct = self._numbers(numbers, inner, target, alias)
+        probe = exp.Select(expressions=columns or [exp.Star()])
+        probe.set("from_", exp.From(this=target_table.copy()))
+        if rows.args.get("where") is not None:
+            probe.set("where", rows.args["where"].copy())
+        if order:
+            probe.set("order", exp.Order(expressions=[o.copy() for o in order]))
+        reader = _ShapedTable(probe, self.ctx)
+        read = _read_rows(probe, reader, self.ctx, self.path_map)
+        relationship = self._relationship(parent, name, target, to_many, inner, outer, junction)
+        limit, offset = self._page(kept, to_many, bool(distinct), relationship)
+        return JoinedRead(
+            field=name if relationship[0] == name else relationship[0],
+            meta=target,
+            name=name,
+            to_many=to_many,
+            required=False,
+            sql=_text(join),
+            # Each column under its JSON key: its served name says it with no alias.
+            columns=tuple(
+                (phys, None if alias == _gql(self.ctx, target, phys) else alias)
+                for phys, alias in (read.columns if columns else ())
+            ),
+            on=(read.where,) if read.where is not None else (),
+            order=read.order,
+            joins=nested,
+            alias=None if relationship[0] == name else name,
+            limit=limit,
+            offset=offset,
+            distinct_on=tuple(reader.column(c) for c in distinct),
+            placed=placed,
+        )
+
+    def _numbers(
+        self, numbers: list[exp.Expr], inner: list[exp.Expr], target: TableMeta, alias: str
+    ) -> tuple[list[exp.Ordered], list[exp.Expr]]:
+        """The order a key's rows are numbered in, as the field's order_by asked it, and the
+        columns of its distinct_on."""
+        if not numbers:
+            return [], []
+        keys = [k.sql(dialect="postgres") for k in inner]
+
+        def window(item: exp.Expr, name: str) -> exp.Window:
+            node = item.unalias()
+            _shaped(isinstance(node, exp.Window) and item.alias_or_name == name)
+            assert isinstance(node, exp.Window)
+            return node
+
+        def partition(node: exp.Window) -> list[exp.Expr]:
+            return list(node.args.get("partition_by") or [])
+
+        def ordered(node: exp.Window) -> list[exp.Ordered]:
+            held = node.args.get("order")
+            return list(held.expressions) if held is not None else []
+
+        if len(numbers) == 1:
+            row = window(numbers[0], READ_ROW)
+            _shaped(isinstance(row.this, exp.RowNumber))
+            _shaped([p.sql(dialect="postgres") for p in partition(row)] == keys)
+            return ordered(row), []
+        _shaped(len(numbers) == 2)
+        rank, first = window(numbers[0], READ_ROW), window(numbers[1], READ_FIRST)
+        _shaped(isinstance(rank.this, exp.DenseRank) and isinstance(first.this, exp.RowNumber))
+        by = partition(first)
+        _shaped([p.sql(dialect="postgres") for p in by[: len(keys)]] == keys)
+        distinct = by[len(keys) :]
+        whole = ordered(first)
+        key = table_key(self.ctx, target.table_id, alias)
+        spelled = [t.sql(dialect="postgres") for t in whole]
+        for size in range(len(whole) + 1):
+            try:
+                again = distinct_order(distinct, whole[:size], key)
+            except ValueError:
+                continue  # the distinct columns do not lead this order: no order_by asked it
+            if [t.sql(dialect="postgres") for t in again] == spelled:
+                return whole[:size], distinct
+        raise _NotShaped
+
+    def _page(
+        self,
+        kept: list[exp.Expr],
+        to_many: bool,
+        distinct: bool,
+        relationship: tuple[str, JoinMeta],
+    ) -> tuple[int | None, int | None]:
+        """The limit and offset the read's kept rows say (``sql_selection._kept_rows``); the
+        relationship's own default limit is none asked."""
+        limit: int | None = None
+        offset: int | None = None
+        first = False
+        for test in kept:
+            place, bound = test.this, test.expression
+            _shaped(isinstance(bound, exp.Literal) and not bound.is_string)
+            number = int(bound.this)
+            if isinstance(place, exp.Paren):
+                place = place.this
+            if isinstance(place, exp.Sub):
+                _shaped(_named_column(place.this, READ_ROW))
+                _shaped(isinstance(place.expression, exp.Literal))
+                offset = int(place.expression.this)
+                place = place.this
+            if _named_column(place, READ_FIRST):
+                _shaped(isinstance(test, exp.EQ) and number == 1 and distinct)
+                first = True
+                continue
+            _shaped(_named_column(place, READ_ROW))
+            if isinstance(test, exp.EQ):
+                _shaped(not to_many and number == 1)
+            elif isinstance(test, exp.LTE):
+                _shaped(to_many and limit is None)
+                limit = number
+            else:
+                _shaped(isinstance(test, exp.GT) and to_many)
+                _shaped(offset is None or offset == number)
+                offset = number
+        _shaped(first == distinct)
+        if limit is not None and limit == relationship[1].default_limit and offset is None:
+            limit = None
+        return limit, offset
+
+    def _relationship(
+        self,
+        parent: TableMeta,
+        name: str,
+        target: TableMeta,
+        to_many: bool,
+        inner: list[exp.Expr],
+        outer: list[exp.Expr],
+        junction: list[exp.Join],
+    ) -> tuple[str, JoinMeta]:
+        """The relationship field of ``parent`` the read is: the one answered under its own name,
+        or else the one of ``parent`` to ``target`` on the read's key (or through its junction)."""
+        _shaped(len(inner) == len(outer) and all(isinstance(k, exp.Column) for k in inner))
+        # The key is named as the statement writes the column, which the role need not read.
+        written = _ident(inner[0].this)
+        through = _ident(junction[0].this.this) if junction else None
+        candidates: list[tuple[str, JoinMeta]] = []
+        for (type_name, field_name), meta in self.ctx.joins.items():
+            if type_name != parent.type_name or meta.target.table_id != target.table_id:
+                continue
+            if (meta.cardinality == "one-to-many") != to_many:
+                continue
+            if meta.via is not None:
+                if through != semantic_table_name(meta.via.table):
+                    continue
+            elif through is not None or len(inner) != 1:
+                continue
+            else:
+                column = meta.target_column
+                known = (column, self.ctx.physical_to_sql.get((target.table_id, column)))
+                if written not in known:
+                    continue
+            if field_name == name:
+                return field_name, meta
+            candidates.append((field_name, meta))
+        _shaped(bool(candidates))
+        return candidates[0]
+
+
+def _compiles_to(
+    tree: exp.Expr,
+    graphql: str,
+    schema: GraphQLSchema,
+    ctx: CompilationContext,
+    *,
+    flat: bool = False,
+) -> bool:
+    """Whether ``graphql`` compiles to ``tree``: the statement the GraphQL page shows for it
+    (api/admin/dev_queries.py) -- compiled before governance, shaped or ``flat``, semantic -- its
+    values in their places, as :func:`parse_statement` reads them."""
+    from provisa.compiler.parser import parse_query
+    from provisa.compiler.sql_gen import compile_query
+    from provisa.compiler.sql_rewrite import make_semantic_sql
+    from provisa.core.domain_policy import without_key_marks
+
+    document = parse_query(schema, graphql, None, ctx=ctx)
+    compiled = compile_query(document, ctx, None, flat=flat, row_ids=False)
+    if len(compiled) != 1:
+        return False
+    (one,) = compiled
+    shown = make_semantic_sql(one.statement_copy(), ctx)
+    for placeholder in list(shown.find_all(exp.Parameter)):
+        placeholder.replace(exp.convert(one.params[int(placeholder.this.this) - 1]))
+    again = parse_statement(without_key_marks(shown.sql(dialect="postgres")))
+    return _ungrouped(again) == _ungrouped(tree)
+
+
+def _ungrouped(tree: exp.Expr) -> exp.Expr:
+    """``tree`` without the parentheses that group its conditions, which its structure states:
+    ``a AND b`` and ``(a AND b)`` are one condition."""
+    bare = tree.copy()
+    for paren in list(bare.find_all(exp.Paren)):
+        paren.replace(paren.this)
+    return bare
+
+
+def _shaped_read(
+    tree: exp.Expr,
+    schema: GraphQLSchema,
+    ctx: CompilationContext,
+    path_map: Mapping[str, Mapping[str, Any]],
+) -> tuple[SqlRead, str] | None:
+    """The read and the GraphQL query of a statement the GraphQL compiler wrote from that query;
+    None for any other statement. REQ-2377 (amended 2026-12-26) requires the None: a statement
+    that is not Provisa's own shape is read clause by clause, and refused there by name."""
+    if not isinstance(tree, exp.Select):
+        return None
+    try:
+        read = _ShapedReader(ctx, path_map).read(tree)
+        graphql = graphql_query(read, schema, ctx)
+    except (_NotShaped, NoEquivalent):
+        return None
+    return (read, graphql) if _compiles_to(tree, graphql, schema, ctx) else None
+
+
+def _unprefixed(joins: Sequence[JoinedRead], above: str) -> tuple[JoinedRead, ...]:
+    """``joins`` as the fields the plain statement answers them under: each joined column is
+    selected as its path of answer names (``breed__name``: ``sql_selection._collect_nested_columns``),
+    and its field is answered under the path's name for it."""
+    out: list[JoinedRead] = []
+    for join in joins:
+        lead = f"{above}__" if above else ""
+        keys: set[str] = set()
+        columns: list[tuple[str, str | None]] = []
+        for phys, alias in join.columns:
+            _shaped(alias is not None and alias.startswith(lead))
+            assert alias is not None
+            key, _, column = alias[len(lead) :].partition("__")
+            _shaped(bool(key) and bool(column))
+            keys.add(key)
+            columns.append((phys, column))
+        below_keys = {
+            alias[len(lead) :].partition("__")[0]
+            for below in join.joins
+            for _, alias in below.columns
+            if alias and alias.startswith(lead)
+        }
+        found = keys or below_keys
+        _shaped(len(found) == 1)
+        (key,) = found
+        path = f"{lead}{key}"
+        out.append(
+            replace(
+                join,
+                columns=tuple(columns),
+                alias=None if key == join.field else key,
+                name=key,
+                joins=_unprefixed(join.joins, path),
+            )
+        )
+    return tuple(out)
+
+
+def _gql_columns(joins: Sequence[JoinedRead], ctx: CompilationContext) -> tuple[JoinedRead, ...]:
+    """Each joined column's answer name dropped where it is the column's own GraphQL name."""
+    return tuple(
+        replace(
+            join,
+            columns=tuple(
+                (phys, None if alias == _gql(ctx, join.meta, phys) else alias)
+                for phys, alias in join.columns
+            ),
+            joins=_gql_columns(join.joins, ctx),
+        )
+        for join in joins
+    )
+
+
+def _placed_plain(
+    names: list[str], joins: Sequence[JoinedRead], lead: str
+) -> tuple[JoinedRead, ...]:
+    """Each of ``joins`` with its fields in the order the statement selects them (``names``)."""
+    out: list[JoinedRead] = []
+    for join in joins:
+        path = f"{lead}{join.name}__"
+        placed: list[str] = []
+        for name in names:
+            if not name.startswith(path):
+                continue
+            key = name[len(path) :].partition("__")[0]
+            if key not in placed:
+                placed.append(key)
+        out.append(
+            replace(join, placed=tuple(placed), joins=_placed_plain(names, join.joins, path))
+        )
+    return tuple(out)
+
+
+@dataclass
+class _Lateral:
+    """What a plain statement's LATERAL read of a list says of its rows: the order they are read
+    in where it chooses them, its page and its distinct_on (``sql_selection._lateral_join``)."""
+
+    table: exp.Table
+    order: list[exp.Ordered]
+    limit: int | None
+    offset: int | None
+    distinct: list[exp.Expr]
+
+
+def _qualified(node: exp.Expr, alias: str) -> exp.Expr:
+    """``node`` with each column that names no table named as ``alias``'s."""
+    node = node.copy()
+    for column in node.find_all(exp.Column):
+        if column.args.get("table") is None and not column.find_ancestor(exp.Select):
+            column.set("table", exp.to_identifier(alias, quoted=True))
+    return node
+
+
+def _page(select: exp.Select) -> tuple[int | None, int | None]:
+    return _int_literal(select.args.get("limit"), "LIMIT"), _int_literal(
+        select.args.get("offset"), "OFFSET"
+    )
+
+
+def _joined_flat(tree: exp.Select) -> tuple[exp.Select, exp.Select | None, dict[str, _Lateral]]:
+    """``tree`` with its root's rows read from their table and each LATERAL list joined on its
+    relationship's condition, as the plain statement of a query with no page joins them; the
+    root's derived rows (filtered, ordered and paged before its lists are joined), and what each
+    LATERAL read said of its list's rows, by its alias."""
+    flat = tree.copy()
+    base: exp.Select | None = None
+    source = _from_table(flat)
+    if isinstance(source, exp.Subquery):
+        base = source.this
+        _shaped(isinstance(base, exp.Select) and base.is_star and not base.args.get("joins"))
+        assert isinstance(base, exp.Select)
+        table = _from_table(base)
+        _shaped(isinstance(table, exp.Table) and _alias_name(table) == _alias_name(source))
+        flat.set("from_", exp.From(this=table.copy()))
+        _shaped(flat.args.get("where") is None)
+        if base.args.get("where") is not None:
+            flat.set("where", base.args["where"].copy())
+    laterals: dict[str, _Lateral] = {}
+    for join in flat.args.get("joins") or []:
+        lateral = join.this
+        if not isinstance(lateral, exp.Lateral):
+            continue
+        alias = _alias_name(lateral)
+        rows = lateral.this.this if isinstance(lateral.this, exp.Subquery) else None
+        _shaped(isinstance(rows, exp.Select))
+        assert isinstance(rows, exp.Select)
+        table = _from_table(rows)
+        _shaped(isinstance(table, exp.Table) and _alias_name(table) == alias)
+        assert isinstance(table, exp.Table)
+        # A junction-backed list reads its target beside its junction (sql_nodes.Hop from_joins).
+        beside = rows.args.get("joins") or []
+        _shaped(
+            all(
+                isinstance(j.this, exp.Table) and _alias_name(j.this) == f"{alias}_via"
+                for j in beside
+            )
+        )
+        _shaped(len(beside) <= 1 and (rows.is_star or bool(beside)))
+        where = rows.args.get("where")
+        _shaped(where is not None)
+        assert where is not None
+        on = _qualified(where.this, alias)
+        held = rows.args.get("distinct")
+        distinct = [_qualified(c, alias) for c in held.args["on"].expressions] if held else []
+        order = rows.args.get("order")
+        limit, offset = _page(rows)
+        terms = [_qualified(o, alias) for o in order.expressions] if order is not None else []
+        _shaped(all(isinstance(t, exp.Ordered) for t in terms))
+        laterals[alias] = _Lateral(
+            table,
+            [t for t in terms if isinstance(t, exp.Ordered)],
+            limit,
+            offset,
+            distinct,
+        )
+        read: exp.Expr = table.copy()
+        if beside:
+            read.set("joins", [beside[0].copy()])
+            read = exp.Subquery(this=read)
+        join.set("this", read)
+        join.set("on", on)
+    flat.set("joins", _paired_junctions(flat.args.get("joins") or []))
+    return flat, base, laterals
+
+
+def _paired_junctions(joins: list[exp.Join]) -> list[exp.Join]:
+    """``joins`` with each junction-backed relationship's two LEFT joins (``sql_nodes.Hop
+    left_joins``: the junction, then its target under the junction's name without ``_via``) as
+    the one LEFT join of the pair within parentheses, which keeps a row with no related row and
+    no junction row of one with no target."""
+    out: list[exp.Join] = []
+    index = 0
+    while index < len(joins):
+        join = joins[index]
+        after = joins[index + 1] if index + 1 < len(joins) else None
+        via = join.this
+        if (
+            after is not None
+            and isinstance(via, exp.Table)
+            and isinstance(after.this, exp.Table)
+            and join.side == after.side == "LEFT"
+            and via.alias
+            and after.this.alias
+            and _alias_name(via) == f"{_alias_name(after.this)}_via"
+        ):
+            target = after.this.copy()
+            target.set("joins", [exp.Join(this=via.copy(), on=after.args["on"].copy())])
+            out.append(
+                exp.Join(this=exp.Subquery(this=target), side="LEFT", on=join.args["on"].copy())
+            )
+            index += 2
+            continue
+        out.append(join)
+        index += 1
+    return out
+
+
+def _order_keys(
+    ctx: CompilationContext,
+    path_map: Mapping[str, Mapping[str, Any]],
+    table: exp.Table,
+    terms: Sequence[exp.Ordered],
+) -> tuple[OrderKey, ...]:
+    """``terms`` as the order of ``table``'s rows (each term a column of it)."""
+    if not terms:
+        return ()
+    probe = exp.Select(expressions=[exp.Star()])
+    probe.set("from_", exp.From(this=table.copy()))
+    probe.set("order", exp.Order(expressions=[t.copy() for t in terms]))
+    return _read_rows(probe, _Reader(probe, ctx), ctx, path_map).order
+
+
+def _listed(
+    joins: Sequence[JoinedRead],
+    parent: TableMeta,
+    ctx: CompilationContext,
+    path_map: Mapping[str, Mapping[str, Any]],
+    laterals: Mapping[str, _Lateral],
+    ordered: Mapping[str, list[exp.Ordered]],
+    tables: Mapping[str, exp.Table],
+) -> tuple[JoinedRead, ...]:
+    """Each of ``joins`` with what its list's arguments say: its order (the statement orders the
+    list's rows by its terms, ``sql_selection.joined_order``, or its LATERAL read chooses them by
+    it), its page and its distinct_on."""
+    out: list[JoinedRead] = []
+    for join in joins:
+        lateral = laterals.get(join.name)
+        terms = ordered.get(join.name, [])
+        kept: dict[str, Any] = {}
+        if lateral is not None:
+            if lateral.order:
+                terms = lateral.order
+            reader = _Reader(_select_of(lateral.table), ctx)
+            relationship = ctx.joins[(parent.type_name, join.field)]
+            limit = lateral.limit
+            if limit is not None and limit == relationship.default_limit:
+                limit = None
+            kept = {
+                "limit": limit,
+                "offset": lateral.offset,
+                "distinct_on": tuple(reader.column(c) for c in lateral.distinct),
+            }
+        if terms:
+            kept["order"] = _order_keys(ctx, path_map, tables[join.name], terms)
+        below = _listed(join.joins, join.meta, ctx, path_map, laterals, ordered, tables)
+        out.append(replace(join, joins=below, **kept))
+    return tuple(out)
+
+
+def _select_of(table: exp.Table) -> exp.Select:
+    probe = exp.Select(expressions=[exp.Star()])
+    probe.set("from_", exp.From(this=table.copy()))
+    return probe
+
+
+#: The value a relationship's condition is marked by while the rest of a plain statement is read
+#: (:func:`_marked_relationships`); no value a statement compares holds it.
+_RELATED_MARK = "\x00related:"
+
+
+def _marked_relationships(flat: exp.Select) -> dict[str, exp.Expr]:
+    """Each relationship's condition in ``flat`` (``COALESCE(key IN (SELECT ...), FALSE)``, as
+    :class:`_ShapedTable` reads it) replaced, in place, by its key's comparison with a mark; the
+    conditions by their marks."""
+    marked: dict[str, exp.Expr] = {}
+    for node in list(flat.find_all(exp.Coalesce)):
+        test = node.this
+        if not (isinstance(test, exp.In) and test.args.get("query") is not None):
+            continue
+        _shaped(isinstance(test.this, exp.Column) and test.this.args.get("table") is not None)
+        mark = f"{_RELATED_MARK}{len(marked)}"
+        marked[mark] = node.copy()
+        node.replace(exp.EQ(this=test.this.copy(), expression=exp.Literal.string(mark)))
+    return marked
+
+
+class _RelatedConditions:
+    """The marked relationship conditions of a plain statement, each read on its table's rows."""
+
+    def __init__(
+        self,
+        marked: Mapping[str, exp.Expr],
+        tables: Mapping[str, exp.Table],
+        ctx: CompilationContext,
+    ) -> None:
+        self.marked = marked
+        self.tables = tables
+        self.ctx = ctx
+
+    def _read(self, mark: str) -> Condition:
+        node = self.marked[mark]
+        owner = _ident(node.this.this.args.get("table"))
+        _shaped(owner in self.tables)
+        assert owner is not None
+        probe = exp.Select(expressions=[exp.Star()])
+        probe.set("from_", exp.From(this=self.tables[owner].copy()))
+        return _ShapedTable(probe, self.ctx)._related(node)
+
+    def swap(self, cond: Condition | None) -> Condition | None:
+        if cond is None:
+            return None
+        if isinstance(cond, Comparison):
+            if isinstance(cond.value, str) and cond.value.startswith(_RELATED_MARK):
+                return self._read(cond.value)
+            return cond
+        if isinstance(cond, Junction):
+            parts = tuple(self.swap(p) for p in cond.parts)
+            return replace(cond, parts=tuple(p for p in parts if p is not None))
+        return replace(
+            cond, cond=self.swap(cond.cond), links=tuple(self.swapped(j) for j in cond.links)
+        )
+
+    def swapped(self, join: JoinedRead) -> JoinedRead:
+        def each(conds: tuple[Condition, ...]) -> tuple[Condition, ...]:
+            return tuple(c for c in (self.swap(c) for c in conds) if c is not None)
+
+        return replace(
+            join,
+            on=each(join.on),
+            where=each(join.where),
+            joins=tuple(self.swapped(j) for j in join.joins),
+        )
+
+
+def _plain_read(
+    tree: exp.Expr,
+    schema: GraphQLSchema,
+    ctx: CompilationContext,
+    path_map: Mapping[str, Mapping[str, Any]],
+) -> tuple[SqlRead, str] | None:
+    """The read and the GraphQL query of a plain statement the GraphQL compiler wrote (``flat``):
+    its joined tables read as written, each joined column under its answer's path; a list read
+    LATERAL as its arguments; and its order the order asked followed by the root's own columns,
+    which the compiler orders a root's rows by (``sql_gen._then_by_root_key``), then each list's.
+    None for any other statement, which is read clause by clause (REQ-2377, amended 2026-12-26,
+    as :func:`_shaped_read`)."""
+    if not isinstance(tree, exp.Select) or not tree.args.get("joins"):
+        return None
+    try:
+        flat, base, laterals = _joined_flat(tree)
+        root_table = _from_table(flat)
+        _shaped(isinstance(root_table, exp.Table))
+        assert isinstance(root_table, exp.Table)
+        root_alias = _alias_name(root_table)
+        tables = {root_alias: root_table}
+        for join in flat.args.get("joins") or []:
+            for table in join.this.find_all(exp.Table):
+                if table.alias:
+                    tables[_alias_name(table)] = table
+        ordered: dict[str, list[exp.Ordered]] = {}
+        held = flat.args.get("order")
+        for term in held.expressions if held is not None else []:
+            _shaped(isinstance(term.this, exp.Column))
+            owner = _ident(term.this.args.get("table"))
+            _shaped(owner in tables)
+            assert owner is not None
+            ordered.setdefault(owner, []).append(term)
+        flat.set("order", None)
+        # The statement's own page is the root field's, whatever rows it counts: the compiler
+        # pages a plain read's joined rows so (sql_gen: LIMIT over a flat join).
+        stated = _page(flat)
+        flat.set("limit", None)
+        flat.set("offset", None)
+        marked = _marked_relationships(flat)
+        read = read_tree(flat, ctx, path_map)
+        if marked:
+            related = _RelatedConditions(marked, tables, ctx)
+            read = replace(
+                read,
+                where=related.swap(read.where),
+                joins=tuple(related.swapped(j) for j in read.joins),
+            )
+        root_terms = ordered.pop(root_alias, [])
+        joins = _listed(read.joins, read.meta, ctx, path_map, laterals, ordered, tables)
+        joins = _gql_columns(_unprefixed(joins, ""), ctx)
+        names = [item.alias_or_name for item in tree.expressions]
+        columns = iter(alias or _gql(ctx, read.meta, phys) for phys, alias in read.columns)
+        placed: list[str] = []
+        for name in names:
+            key, joined, _ = name.partition("__")
+            if not joined:
+                column = next(columns, None)
+                _shaped(column is not None)
+                assert column is not None
+                placed.append(column)
+            elif key not in placed:
+                placed.append(key)
+        read = replace(read, joins=_placed_plain(names, joins, ""), placed=tuple(placed))
+        pages: list[tuple[int | None, int | None]] = [stated]
+        orders: list[tuple[OrderKey, ...]]
+        if base is not None:
+            limit, offset = _page(base)
+            pages = [(None, offset), (limit, offset)] if limit is not None else [(None, offset)]
+            base_order = base.args.get("order")
+            terms = list(base_order.expressions) if base_order is not None else []
+            orders = [_order_keys(ctx, path_map, root_table, terms)]
+        else:
+            orders = [
+                _order_keys(ctx, path_map, root_table, root_terms[:size])
+                for size in range(len(root_terms) + 1)
+            ]
+    except (_NotShaped, NoEquivalent):
+        return None
+    for order in orders:
+        for limit, offset in pages:
+            candidate = replace(read, order=order, limit=limit, offset=offset)
+            try:
+                graphql = graphql_query(candidate, schema, ctx)
+            except (_NotShaped, NoEquivalent):
+                continue
+            if _compiles_to(tree, graphql, schema, ctx, flat=True):
+                return candidate, graphql
+    return None
 
 
 # --- GraphQL --------------------------------------------------------------------------------------
@@ -1175,6 +2590,14 @@ def _where_object(
     cond: Condition, where_type: GraphQLInputObjectType, ctx: CompilationContext, meta: TableMeta
 ) -> dict[str, Any]:
     """``cond`` as the value of a root field's ``where`` argument."""
+    if isinstance(cond, Related):
+        link, further = cond.links[0], cond.links[1:]
+        after = (Related(further, cond.cond, cond.sql),) if further else ()
+        met = after or ((cond.cond,) if cond.cond is not None else ())
+        # The next link says itself that it is matched.
+        beside = tuple(j for j in link.joins if not further or j.name != further[0].name)
+        related_type = _related_type(link, where_type)
+        return {link.field: _rows_where((*link.on, *met), beside, related_type, ctx, link.meta)}
     if isinstance(cond, Junction):
         parts = [_where_object(p, where_type, ctx, meta) for p in cond.parts]
         name = _connective(where_type, cond.kind, cond.sql)
@@ -1185,6 +2608,15 @@ def _where_object(
         raise NoEquivalent(cond.sql, f"the table's where has no condition on {gql}")
     filter_type = _unwrap(column_field.type)
     return {gql: {_operator(filter_type, cond.op, cond.sql): cond.value}}
+
+
+def _related_type(join: JoinedRead, where_type: GraphQLInputObjectType) -> GraphQLInputObjectType:
+    """The ``where`` of the rows ``join`` relates, as a condition of its parent's."""
+    related = where_type.fields.get(join.field)
+    related_type = _unwrap(related.type) if related is not None else None
+    if not isinstance(related_type, GraphQLInputObjectType):
+        raise NoEquivalent(join.sql, "the table's where has no condition on the relationship")
+    return related_type
 
 
 def _rows_where(
@@ -1207,10 +2639,7 @@ def _rows_where(
     for join in joins:
         if not join.filters:
             continue
-        related = where_type.fields.get(join.field)
-        related_type = _unwrap(related.type) if related is not None else None
-        if not isinstance(related_type, GraphQLInputObjectType):
-            raise NoEquivalent(join.sql, "the table's where has no condition on the relationship")
+        related_type = _related_type(join, where_type)
         kept = {
             join.field: _rows_where(
                 (*join.on, *join.where), join.joins, related_type, ctx, join.meta
@@ -1218,13 +2647,22 @@ def _rows_where(
         }
         if not join.required:
             # A LEFT join's row is kept with no related row too, as its columns are then null.
-            matched = {join.field: _rows_where(join.on, (), related_type, ctx, join.meta)}
+            matched = {
+                join.field: _rows_where(
+                    join.on, _matching(join.joins), related_type, ctx, join.meta
+                )
+            }
             unmatched = {_connective(where_type, "not", join.sql): matched}
             kept = {_connective(where_type, "or", join.sql): [unmatched, kept]}
         parts.append(kept)
     if len(parts) < 2:
         return parts[0] if parts else {}
     return {_connective(where_type, "and", (conditions or joins)[0].sql): parts}
+
+
+def _matching(joins: Sequence[JoinedRead]) -> tuple[JoinedRead, ...]:
+    """What ``joins`` say of which rows they are joined to match, without what a WHERE says."""
+    return tuple(replace(j, where=(), joins=_matching(j.joins)) for j in joins if j.required)
 
 
 def _argument_type(field_def: Any, name: str, clause: str) -> GraphQLInputType:  # object-ok
@@ -1342,12 +2780,12 @@ def _row_selection(
     """The fields a row read selects of its table, then of each table joined to it. A to-one
     nothing is selected of is left out: it repeats no row, and what keeps the rows by it is in
     the ``where``. A list is not, as each of its rows is a row of the statement's."""
-    out: list[str] = []
+    out: list[tuple[str, str]] = []
     keys: set[str] = set()
     for phys, alias in read.columns:
         gql = _gql(ctx, read.meta, phys)
         keys.add(alias or gql)
-        out.append(f"{alias}: {gql}" if alias and alias != gql else gql)
+        out.append((alias or gql, f"{alias}: {gql}" if alias and alias != gql else gql))
     for join in read.joins:
         field_def = row_type.fields.get(join.field)
         if field_def is None:
@@ -1355,11 +2793,9 @@ def _row_selection(
         selection = _row_selection(join, _unwrap(field_def.type), ctx)
         if not selection and not join.to_many:
             continue
-        if join.on and not join.required and not join.to_many:
-            raise NoEquivalent(
-                join.sql, "a relationship to one row takes no condition on the related row"
-            )
-        name = join.field
+        if join.matches_some and not join.required and not join.to_many:
+            raise NoEquivalent(join.sql, _UNMATCHED_ROW)
+        name = join.alias or join.field
         if name in keys:
             # The field is read twice, or a column is selected under its name.
             name = join.name
@@ -1370,8 +2806,13 @@ def _row_selection(
         keys.add(name)
         args = _list_args(join, field_def, ctx) if join.to_many else []
         named = join.field if name == join.field else f"{name}: {join.field}"
-        out.append(f"{named}{_args(args)} {{ {' '.join(selection or ['__typename'])} }}")
-    return out
+        out.append((name, f"{named}{_args(args)} {{ {' '.join(selection or ['__typename'])} }}"))
+    if read.placed:
+        # Only a reader of Provisa's own statements places the fields (_ShapedReader,
+        # _plain_read), and it reads them all.
+        _shaped(sorted(read.placed) == sorted(key for key, _ in out))
+        out.sort(key=lambda item: read.placed.index(item[0]))
+    return [text for _, text in out]
 
 
 def _list_args(
@@ -1389,6 +2830,14 @@ def _list_args(
         args.append(("where", _value(value, where_type, join.sql)))
     if join.order:
         args.append(_order_arg(join.order, field_def, ctx, join.meta, join.sql))
+    if join.distinct_on:
+        distinct_type = _argument_type(field_def, "distinct_on", join.sql)
+        names = [_gql(ctx, join.meta, c) for c in join.distinct_on]
+        args.append(("distinct_on", _value(names, distinct_type, join.sql)))
+    if join.limit is not None:
+        args.append(("limit", str(join.limit)))
+    if join.offset is not None:
+        args.append(("offset", str(join.offset)))
     return args
 
 
@@ -1510,6 +2959,8 @@ def _conjuncts(cond: Condition | None, surface: str, ops: set[str]) -> list[Comp
     otherwise."""
     if cond is None:
         return []
+    if isinstance(cond, Related):
+        raise NoEquivalent(cond.sql, f"{surface} filters by the table's own columns only")
     if isinstance(cond, Junction):
         if cond.kind != "and":
             word = "OR" if cond.kind == "or" else "NOT"
@@ -1553,6 +3004,10 @@ def _related_reads(
             raise NoEquivalent(join.on[0].sql, f"{surface} filters no related rows")
         if join.order:
             raise NoEquivalent(join.order[0].sql, f"{surface} orders no related rows")
+        if join.limit is not None or join.offset or join.distinct_on:
+            raise NoEquivalent(join.sql, f"{surface} reads every related row")
+        if join.alias is not None:
+            raise NoEquivalent(join.sql, f"{surface} names each relationship as served")
         path = (*above, join.field)
         below = list(_related_reads(join.joins, surface, path))
         if not join.columns and not below:
@@ -1891,10 +3346,29 @@ class Equivalent:
     query: Any = None  # object-ok: text, or a gRPC/MCP call's JSON
     clause: str | None = None
     reason: str | None = None
+    #: Of the GraphQL equivalent: the form of Provisa's own statement it was read from ("shaped"
+    #: or "plain", :func:`_shaped_read`, :func:`_plain_read`); None for a statement read as written.
+    form: str | None = None
 
     @staticmethod
     def refused(exc: NoEquivalent) -> "Equivalent":
         return Equivalent(None, exc.clause, exc.reason)
+
+
+def _read_as_written(
+    tree: exp.Expr,
+    schema: GraphQLSchema,
+    ctx: CompilationContext,
+    path_map: Mapping[str, Mapping[str, Any]],
+) -> tuple[SqlRead, str]:
+    for cast in tree.find_all(exp.Cast):
+        typed = isinstance(cast.this, exp.Literal) and cast.this.is_string
+        if typed and cast.find_ancestor(exp.Where, exp.Having, exp.Join) is not None:
+            # A typed value converts only where the statement is Provisa's own (its compile
+            # checks it): written by hand, the type can say other rows than GraphQL's text.
+            raise NoEquivalent(_text(cast), "only a literal value is compared on a root field")
+    read = read_tree(tree, ctx, path_map)
+    return read, graphql_query(read, schema, ctx)
 
 
 #: The surfaces served from GraphQL, in the order they are shown.
@@ -1913,12 +3387,17 @@ def graphql_equivalents(
     runs a read with its ``run_sql`` tool, so its equivalent is the statement as written (``sql``)
     under that tool, offered where the GraphQL one is. ``tree`` is the statement read: ``sql``
     parsed, a metric's read expanded and its tables qualified (:func:`qualify_tables`)."""
+    form: str | None = None
     try:
-        read = read_tree(tree, ctx, path_map)
-        graphql = graphql_query(read, schema, ctx)
+        own = _shaped_read(tree, schema, ctx, path_map)
+        form = "shaped" if own is not None else None
+        if own is None:
+            own = _plain_read(tree, schema, ctx, path_map)
+            form = "plain" if own is not None else None
+        read, graphql = own or _read_as_written(tree, schema, ctx, path_map)
     except NoEquivalent as exc:
         return {s: Equivalent.refused(exc) for s in GRAPHQL_SURFACES}
-    out: dict[str, Equivalent] = {"graphql": Equivalent(graphql)}
+    out: dict[str, Equivalent] = {"graphql": Equivalent(graphql, form=form)}
     for surface, build in (("rest", rest_request), ("jsonapi", jsonapi_request)):
         try:
             out[surface] = Equivalent(build(read, schema, ctx))

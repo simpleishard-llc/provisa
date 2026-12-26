@@ -10,7 +10,8 @@
 
 // REQ-1921: a graph view's Show withdrawn. Only a person who may preview withdrawn objects is
 // offered it: a holder of table registration, the right the server answers includeWithdrawn by,
-// domain by domain. Off, the view reads and draws no withdrawn table.
+// domain by domain. Off, the view reads and draws no withdrawn table but the one its page's
+// panel is open on (useErdRows), and the switch stays off.
 
 import { useState } from "react";
 import { useCapability } from "../../hooks/useCapability";
@@ -21,11 +22,14 @@ export function useShowWithdrawn(): {
   include: boolean;
   /** The switch, for a person who may preview withdrawn objects; undefined for anyone else. */
   control: ShowWithdrawn | undefined;
+  /** Sets the switch (a favorite opened, REQ-2425): it includes nothing for anyone else. */
+  set: (shown: boolean) => void;
 } {
   const allowed = useCapability("table_registration");
   const [shown, setShown] = useState(false);
   return {
     include: allowed && shown,
     control: allowed ? { shown, onChange: setShown } : undefined,
+    set: setShown,
   };
 }

@@ -15,7 +15,7 @@
 // options.
 
 import { useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent } from "@testing-library/react";
 import { render, screen, waitFor } from "../test-utils/render";
 import { Select } from "../components/Select";
@@ -86,10 +86,8 @@ async function read(): Promise<Screen> {
 beforeEach(() => {
   resetDataAddresses();
   HTMLElement.prototype.checkVisibility = () => true;
-  window.history.pushState({}, "", "/context/entities");
-});
-
-afterEach(() => {
+  // The pickers are drawn without their page, so the route is one whose page publishes no inputs:
+  // on a route of INPUT_ROUTES read_screen waits for the page itself.
   window.history.pushState({}, "", "/");
 });
 

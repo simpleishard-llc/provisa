@@ -56,6 +56,8 @@ PURPOSES: dict[str, str] = {
     "graph, and ask the stewards to exclude a link or ground a column.",
     "channels": "Share questions with people of your org in channels: create, invite, post, "
     "list, and read new posts under your own access.",
+    "improvements": "Draft a request to the data stewards to fix what gave a wrong or missing "
+    "answer, for the person to send, and see what became of theirs.",
     "test_data": "Test data and environments: profiling and constraints, classification kinds, "
     "fake and synthetic data, environment data modes and bindings, and exporting the model's "
     "config.",
@@ -63,7 +65,8 @@ PURPOSES: dict[str, str] = {
 
 # The groups a sip session is always listed.
 # REQ-2411: channels too, so read_channel is listed where the server's instructions name it.
-SIP_GROUPS = frozenset({"find", "describe_tables", "query", "metrics", "channels"})
+# REQ-2467: improvements, for the same reason.
+SIP_GROUPS = frozenset({"find", "describe_tables", "query", "metrics", "channels", "improvements"})
 
 # Each tool's group, by tool name.
 GROUP_OF: dict[str, str] = {
@@ -155,6 +158,9 @@ GROUP_OF: dict[str, str] = {
     "post_to_channel": "channels",
     "read_channel": "channels",
     "list_channels": "channels",
+    # improvements (REQ-2467)
+    "draft_improvement_request": "improvements",
+    "list_improvement_requests": "improvements",
     # proposals
     "propose_source": "proposals",
     "propose_table": "proposals",
@@ -345,6 +351,7 @@ POLLY_RIGHTS_OF: dict[str, frozenset[str]] = {
     "offer_download": _NONE,
     "show_plan": _NONE,
     "run_helpers": _NONE,  # each lookup of a helper is governed as the person's own
+    "request_improvement": _NONE,  # REQ-2467: anyone may ask; the person sends it
     # The product's own documentation and source-type registry.
     "search_docs": _NONE,
     "read_doc": _NONE,
@@ -373,6 +380,43 @@ POLLY_ADMIN_TOOLS: dict[str, frozenset[str]] = {
     "admin_request": frozenset({"route"}),
     "admin_rest_routes": frozenset({"route"}),
 }
+
+
+# REQ-2465: the groups whose tools an agent's chat has too, as its MCP address lists them, with
+# those that compute from data and draw it. The rest build or administer the model, which is
+# Polly's work.
+AGENT_GROUPS = SIP_GROUPS | {"statistics", "graph", "entities"}
+
+# Each of Polly's own tools, and whether an agent's chat has it: those that answer the person or ask
+# them something, and not those that move about the product, tell of it or look outside the
+# organization's data.
+AGENT_HAS: dict[str, bool] = {
+    "present_choice": True,
+    "read_attachment": True,
+    "offer_download": True,
+    "show_plan": True,
+    "run_helpers": True,
+    "request_improvement": True,
+    "call_command": True,
+    "navigate": False,
+    "read_screen": False,
+    "search_docs": False,
+    "read_doc": False,
+    "source_types": False,
+    "search_govdata_subjects": False,
+    "search_kaggle_datasets": False,
+    "web_search": False,
+    "web_fetch": False,
+    "discover_relationships": False,
+    "refresh_mv": False,
+    "upload_code": False,
+    **dict.fromkeys(POLLY_ADMIN_TOOLS, False),
+}
+
+
+def agent_has(name: str) -> bool:
+    """Whether an agent's chat has the tool ``name`` of Polly's, for whoever may use it."""
+    return AGENT_HAS[name] if name in AGENT_HAS else GROUP_OF[name] in AGENT_GROUPS
 
 
 def offered(name: str, rights: set[str] | frozenset[str]) -> bool:
@@ -413,6 +457,11 @@ def check_polly(tools: set[str]) -> None:
     stale = sorted(set(own) - tools)
     if stale:
         raise RuntimeError(f"Polly's tool rights name tools she does not have: {stale}")
+    undecided = sorted(set(own) ^ AGENT_HAS.keys())
+    if undecided:
+        raise RuntimeError(
+            f"Polly's tools not said to be an agent's or not (tool_groups.AGENT_HAS): {undecided}"
+        )
     named = {r for need in POLLY_RIGHTS_OF.values() for r in need}
     unknown_rights = sorted(named - {c.value for c in Capability})
     if unknown_rights:
@@ -523,9 +572,12 @@ CATALOG_DESCRIPTION = (
 )
 
 
-def mode_of_address(query_string: bytes) -> str:
+def mode_of_address(query_string: bytes, *, of_agent: bool = False) -> str:
     """The mode the MCP address's query string names (``?tools=sip``), or the setting's when it
-    names none. A word that is not a mode, or two words, are refused."""
+    names none. A word that is not a mode, or two words, are refused.
+
+    ``of_agent``: the address is an agent's, which is listed the short list whatever the setting
+    says (REQ-2465); one that asks for the full list is refused."""
     from urllib.parse import parse_qs
 
     words = parse_qs(query_string.decode("latin-1"), keep_blank_values=True).get(MODE_PARAMETER)
@@ -533,4 +585,10 @@ def mode_of_address(query_string: bytes) -> str:
         raise ValueError(
             f"the MCP address names {MODE_PARAMETER} {len(words)} times: name one mode"
         )
-    return mode_named(words[0] if words else None)
+    if not of_agent:
+        return mode_named(words[0] if words else None)
+    if words is not None and mode_named(words[0]) != SIP:
+        raise ValueError(
+            f"an agent's address lists the short tool list: name {MODE_PARAMETER}={SIP} or none"
+        )
+    return SIP

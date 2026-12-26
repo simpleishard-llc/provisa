@@ -32,6 +32,7 @@ vi.mock("../../context/AuthContext", async (importOriginal) => ({
 vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),
   fetchNlMode: async () => ({ non_strict: false }),
+  fetchNlExamples: async () => [],
 }));
 
 import { NlPage } from "../NlPage";

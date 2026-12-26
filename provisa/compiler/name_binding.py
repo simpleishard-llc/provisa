@@ -279,8 +279,13 @@ class _Walk:
             given.extend(self._item(item, given, held, around))
         self._joined(node.args.get("joins"), given, [], held, around)
         self._under(node, "with_", around)
-        inside = _Around(_Scope([target, *given], held), around)
-        self._children(node, inside, but=("this", "with_", "from_", "using", "joins"))
+        inside = _Scope([target, *given], held)
+        self._under(node, "returning", _Around(replace(inside, rows=_RETURNED), around))
+        self._children(
+            node,
+            _Around(inside, around),
+            but=("this", "with_", "from_", "using", "joins", "returning"),
+        )
 
     def _merge(self, node: exp.Merge, around: _Around | None) -> None:
         held = self._statement(node)
@@ -295,7 +300,8 @@ class _Walk:
             if not when.args.get("matched"):
                 shown = [target] if when.args.get("source") else source
             self._children(when, _Around(_Scope(shown, held), around))
-        self._children(node, both, but=("this", "using", "with_", "whens"))
+        self._under(node, "returning", _Around(replace(both.scope, rows=_RETURNED), around))
+        self._children(node, both, but=("this", "using", "with_", "whens", "returning"))
 
     def _insert(self, node: exp.Insert, around: _Around | None) -> None:
         """Only ON CONFLICT and RETURNING read the target; the query inserted does not."""
@@ -305,11 +311,14 @@ class _Walk:
         inside = _Scope([target], held)
         # ON CONFLICT reads the row as it was proposed too.
         self._under(node, "conflict", _Around(replace(inside, rows=_PROPOSED), around))
-        self._under(node, "returning", _Around(inside, around))
+        self._under(node, "returning", _Around(replace(inside, rows=_RETURNED), around))
         self._children(node, around, but=("this", "conflict", "returning"))
 
 
 _PROPOSED = frozenset({"excluded"})
+#: What a write's RETURNING reads the row by, before the write and after it (PostgreSQL 18); a
+#: relation of the name it is shown is read first (:func:`_bind`).
+_RETURNED = frozenset({"old", "new"})
 
 
 def _is_group(item: exp.Subquery) -> bool:
@@ -351,6 +360,8 @@ def _bind(read: _Read) -> _Relation | None:
         if named:
             read.crossed = [] if said.quoted else passed
             return named[0]
+        if name in scope.rows:
+            return None  # a row of the write, not a relation (_named_in_a_write)
         alike = alike or here
         passed += here
     # PostgreSQL finds none. A later step quotes a table's name and its references as each is
@@ -565,6 +576,11 @@ def _columns_named(node: exp.Expr) -> bool:
     return isinstance(body, (exp.Subquery, exp.Values))
 
 
+def names_its_column(node: exp.Expr) -> bool:
+    """Whether ``node``'s alias is the name of its one column too."""
+    return not _columns_named(node) and _one_column(node)
+
+
 def _one_column(node: exp.Expr) -> bool:
     """Whether ``node`` is a function of one column, which has the alias's name."""
     body = node.this if isinstance(node, (exp.Table, exp.Lateral)) else node
@@ -573,14 +589,14 @@ def _one_column(node: exp.Expr) -> bool:
     return isinstance(body, exp.GenerateSeries) and not node.args.get("ordinality")
 
 
-def _rename(relation: _Relation, name: str) -> None:
-    """``relation`` read by ``name``; the column of a function of one keeps the name it had."""
-    node = relation.node
+def rename_item(node: exp.Expr, was: str, name: str) -> None:
+    """``node``, an item of FROM read by ``was``, read by ``name``; the column of a function of
+    one keeps the name it had."""
     ident = exp.to_identifier(name, quoted=True)
     alias = node.args.get("alias")
     columns = list(alias.args.get("columns") or []) if isinstance(alias, exp.TableAlias) else []
-    if not columns and not _columns_named(node):
-        columns = [exp.to_identifier(relation.name, quoted=True)]
+    if not columns and names_its_column(node):
+        columns = [exp.to_identifier(was, quoted=True)]
     if isinstance(alias, exp.TableAlias):
         alias.set("this", ident)
         alias.set("columns", columns)
@@ -617,6 +633,13 @@ def _spelled(read: _Read, relation: _Relation) -> None:
             read.column.set("table", ident.copy())
     elif said.name != relation.name:
         read.column.set("table", exp.to_identifier(relation.name))
+
+
+def shown_to_each(tree: exp.Expr) -> Iterator[tuple[exp.Column, list[list[exp.Expr]]]]:
+    """Each qualified column reference of ``tree``, with the FROM items, a write's target among
+    its own, that PostgreSQL shows it at each statement around it, nearest first."""
+    for read in _Walk(tree).reads:
+        yield read.column, [[r.node for r in scope.shown] for scope in read.around or ()]
 
 
 def bind_written_columns(tree: exp.Expr, registered: RegisteredColumns) -> None:  # REQ-2204
@@ -682,7 +705,7 @@ def _bind_columns(tree: exp.Expr, registered: RegisteredColumns | None) -> None:
             if relation.key in repeated and relation not in names.given:
                 _folded(relation)
     for relation, name in names.given.items():
-        _rename(relation, name)
+        rename_item(relation.node, relation.name, name)
     renamed = {relation.key for relation in names.given}
     for read in walk.bare:
         if read.relation is not None and folded(read.column.name) in renamed:

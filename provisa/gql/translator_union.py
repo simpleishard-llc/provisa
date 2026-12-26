@@ -25,11 +25,14 @@ from provisa.compiler.sql_types import fill_alias, key_list
 from provisa.gql.label_map import GRAPH_ID, LABELS_COLUMN, NODE_ID, PART_KEY, is_session_node
 from provisa.gql.path_walk import graph_identity
 from provisa.gql.select_builder import (
+    ELEMENTS_BUILT,
     NODE_KEY_PROPERTY,
+    TOLD_APART_AS,
     node_identity,
     node_key,
     node_key_text,
     path_edge_json,
+    value_identity,
 )
 from provisa.gql.translator_helpers import (
     _const_literal,
@@ -123,6 +126,77 @@ def held_by_any(prop: str, labels: "list[str]", lm: "CypherLabelMap") -> bool:
     )
 
 
+def holds_session_nodes(lm: "CypherLabelMap") -> bool:
+    """Whether ``lm`` reads any node of a graph session's own (provisa.ephemeral.read.overlay)."""
+    return any(is_session_node(nm) for nm in lm.nodes.values())
+
+
+#: The columns a UNION's rows carry beside what they answer (each_value_once): the part a row is
+#: of, and what tells its n-th value apart.
+_PART, _TOLD = "__part", "__told"
+_TEXTS = exp.DataType.build("VARCHAR[]", dialect="postgres")
+
+
+def each_value_once(
+    parts: "list[tuple[exp.Select | exp.Union, list[tuple[exp.Identifier, exp.Expr]]]]",
+) -> "exp.Select | exp.Union":
+    """The rows of a graph session's UNION ``parts``, each part with the name and projection of its
+    every column in order, and each node, edge and path in them read one way: as the first part that
+    answers it reads it. Two labels of one node read it as two values -- the label named, and the
+    columns of that label -- which are told apart as one (value_identity)."""
+    told = [
+        n for n in range(len(parts[0][1])) if any(TOLD_APART_AS in c[n][1].meta for _, c in parts)
+    ]
+    if not told:
+        rows = parts[0][0]
+        for query, _ in parts[1:]:
+            rows = exp.Union(this=rows, expression=query, distinct=False)
+        return rows
+    union: exp.Select | exp.Union | None = None
+    for at, (query, columns) in enumerate(parts):
+        alias = f"_part{at}"
+        selected: list[exp.Expr] = []
+        identities: list[exp.Expr] = []
+        for n, (name, projection) in enumerate(columns):
+            value: exp.Expression = exp.column(name.copy(), table=alias)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            of = projection.meta.get(TOLD_APART_AS)
+            if isinstance(projection.unalias(), exp.Null):
+                # Written again: a null read from a subquery has a type (PostgreSQL's text).
+                value, of = exp.null(), None
+            elif of is not None and of[1]:
+                # A walk's list is one of JSON values, a pattern's one JSON value: JSON, both.
+                value = exp.cast(exp.Anonymous(this="to_json", expressions=[value]), "JSON")
+            if n in told:
+                identity = exp.null() if of is None else value_identity(value, *of)
+                identities.append(
+                    exp.alias_(exp.Cast(this=identity, to=_TEXTS.copy()), f"{_TOLD}{n}")
+                )
+            value.meta[ELEMENTS_BUILT] = True
+            selected.append(exp.alias_(value, name.copy()))
+        selected += [exp.alias_(exp.Literal.number(at), _PART), *identities]
+        arm = exp.select(*selected).from_(
+            exp.alias_(exp.Subquery(this=query), alias=alias, table=True)
+        )
+        union = arm if union is None else exp.Union(this=union, expression=arm, distinct=False)
+    answered: list[exp.Expr] = []
+    for n, (name, _) in enumerate(parts[0][1]):
+        value: exp.Expression = exp.column(name.copy(), table="_read")  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        if n in told:
+            identity = exp.column(f"{_TOLD}{n}", table="_read")
+            first = exp.Window(
+                this=exp.FirstValue(this=value.copy()),
+                partition_by=[identity],
+                order=exp.Order(expressions=[exp.Ordered(this=exp.column(_PART, table="_read"))]),
+            )
+            untold = exp.Is(this=identity.copy(), expression=exp.null())
+            value = exp.Case(ifs=[exp.If(this=untold, true=value)], default=first)
+        value.meta[ELEMENTS_BUILT] = True
+        answered.append(exp.alias_(value, name.copy()))
+    return exp.select(*answered).from_(
+        exp.alias_(exp.Subquery(this=union), alias="_read", table=True)
+    )
+
+
 def _typed(value: exp.Expression, kind: exp.DataType | None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """``value`` cast to ``kind``; as it is where the property has no type (no table holds it)."""
     return value if kind is None else exp.Cast(this=value, to=kind)
@@ -158,12 +232,12 @@ def _one_row_edge(
     ``ends``: the mappings ``sa`` and ``ta`` are read by (a part of a session's label, or
     ``nm``)."""
     keys = tuple(key_names(nm))
-    src_cols, tgt_cols = key_list(rm.join_source_column), key_list(rm.join_target_column)
+    src_cols, tgt_cols = key_list(rm.source_read), key_list(rm.target_read)
     computed = rm.source_expr is not None or rm.target_expr is not None
     pairs: list[tuple[exp.Expression, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if rm.via is not None and via_alias is not None and src_cols == tgt_cols == keys:
         pairs = [
-            (via_column(via_alias, s), via_column(via_alias, t))
+            (via_column(via_alias, rm.via.read_as(s)), via_column(via_alias, rm.via.read_as(t)))
             for s, t in zip(rm.via.source_columns, rm.via.target_columns, strict=True)
         ]
     elif rm.via is None and not computed and rm.source_constant is None and tgt_cols == keys:
@@ -224,11 +298,12 @@ def _node_value(nm: "NodeMapping", one_shape: bool) -> exp.Expression:  # pyrigh
     # and ``label`` included, held apart from the node's own keys.
     props: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     for prop in nm.properties if one_shape else sorted(nm.properties):
-        # Its physical column as the column holds it, a list a list and a number a number (each
-        # arm's value is JSON, so the arms need no one type); null with none.
-        phys_col = nm.physical_properties.get(prop)
+        # Its column as the column holds it, a list a list and a number a number (each arm's
+        # value is JSON, so the arms need no one type); null with none.
         value = (
-            exp.Column(this=exp.Identifier(this=phys_col, quoted=True)) if phys_col else exp.null()
+            exp.Column(this=exp.Identifier(this=nm.properties[prop], quoted=True))
+            if nm.physical_properties.get(prop)
+            else exp.null()
         )
         props.append(exp.JSONKeyValue(this=exp.Literal.string(prop), expression=value))
     if one_shape:
@@ -472,7 +547,7 @@ class _UnionMixin:  # mixin for _Translator
                 assert via_alias is not None
                 for prop_name, col in rm.via.attributes.items():
                     edge_props.append(exp.Literal.string(prop_name))
-                    edge_props.append(via_column(via_alias, col))
+                    edge_props.append(via_column(via_alias, rm.via.read_as(col)))
             edge_json: exp.Expression = exp.JSONObject(  # pyright: ignore[reportPrivateImportUsage]
                 return_type=False,
                 encoding=False,
@@ -554,7 +629,7 @@ class _UnionMixin:  # mixin for _Translator
                                 fill_alias(rm.source_expr, sa, quoted=False)
                                 if rm.source_expr is not None
                                 else exp.Column(
-                                    this=exp.Identifier(this=rm.join_source_column, quoted=True),
+                                    this=exp.Identifier(this=rm.source_read, quoted=True),
                                     table=exp.Identifier(this=sa),
                                 )
                             )
@@ -563,7 +638,7 @@ class _UnionMixin:  # mixin for _Translator
                             fill_alias(rm.target_expr, ta, quoted=False)
                             if rm.target_expr is not None
                             else exp.Column(
-                                this=exp.Identifier(this=rm.join_target_column, quoted=True),
+                                this=exp.Identifier(this=rm.target_read, quoted=True),
                                 table=exp.Identifier(this=ta),
                             )
                         ),
@@ -860,10 +935,9 @@ class _UnionMixin:  # mixin for _Translator
             if as_one_value:
                 select_items.append(exp.alias_(_node_value(nm, self._one_shape), alias=NODE_COLUMN))
             for prop in props:
-                phys_col = nm.physical_properties.get(prop)
                 value = (
-                    exp.Column(this=exp.Identifier(this=phys_col, quoted=True))
-                    if phys_col
+                    exp.Column(this=exp.Identifier(this=nm.properties[prop], quoted=True))
+                    if nm.physical_properties.get(prop)
                     else exp.null()
                 )
                 # Each arm's value as the one type the property has in every table holding it.

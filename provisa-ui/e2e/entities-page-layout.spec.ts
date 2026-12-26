@@ -11,8 +11,9 @@
 // REQ-2281 (amended 2026-12-01), REQ-2277: Context > Entities lays its page out the way Context >
 // Classification does: the same page gutter on the left and right, and the same header row (no
 // title, maintainer 2026-12-15: the filter in its middle, the help at the foot of the section's
-// list) at the same height. Amended 2026-12-24: Entities has its add button, + Entity, in the same
-// place as Classification's. Its tabs and its list and "No entities yet."
+// list) at the same height. Amended 2026-12-24: Entities has its add button, + Entity, on the header's
+// line as Classification's is, with View ERD (REQ-2459) after it, as a toolbar's icons follow its named
+// buttons: the last command of each page ends on the same gutter. Its tabs and its list and "No entities yet."
 // line start on that gutter too. Measured from bounding boxes at 1280 and 1900 wide. The entities
 // are the route's answer (none, the maintainer's empty state); Classification is the harness's own.
 
@@ -26,6 +27,8 @@ type Layout = {
   head: Box;
   filter: Box;
   add: Box;
+  /** The header row's last command: the one that ends on the right gutter. */
+  last: Box;
   intro: Box;
   list: Box;
   firstRow: Box;
@@ -39,34 +42,39 @@ async function measure(
   route: string,
   readyTestId: string,
   addTestId: string,
+  lastTestId: string,
   listSelector: string,
 ) {
   await page.goto(route);
   await expect(page.getByTestId(readyTestId), route).toBeVisible({ timeout: 90_000 });
   await expect(page.locator(listSelector).first(), route).toBeVisible();
-  return page.evaluate((addTestId) => {
-    const box = (selector: string) => {
-      const r = document.querySelector(selector)!.getBoundingClientRect();
-      return {
-        left: r.left,
-        right: r.right,
-        top: r.top,
-        bottom: r.bottom,
-        middle: r.top + r.height / 2,
+  return page.evaluate(
+    ({ addTestId, lastTestId }) => {
+      const box = (selector: string) => {
+        const r = document.querySelector(selector)!.getBoundingClientRect();
+        return {
+          left: r.left,
+          right: r.right,
+          top: r.top,
+          bottom: r.bottom,
+          middle: r.top + r.height / 2,
+        };
       };
-    };
-    return {
-      head: box(".page-header"),
-      filter: box(".page-header .search-wrap"),
-      add: box(`[data-testid='${addTestId}']`),
-      intro: box(".page-header + *"),
-      // The list's pane: its box, not the table's, which is as wide as its columns need.
-      list: box(".split-pane"),
-      // The list's first line: a row on Classification, "No entities yet." on Entities.
-      firstRow: box(".split-pane tbody tr"),
-      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    };
-  }, addTestId) as Promise<Layout>;
+      return {
+        head: box(".page-header"),
+        filter: box(".page-header .search-wrap"),
+        add: box(`[data-testid='${addTestId}']`),
+        last: box(`[data-testid='${lastTestId}']`),
+        intro: box(".page-header + *"),
+        // The list's pane: its box, not the table's, which is as wide as its columns need.
+        list: box(".split-pane"),
+        // The list's first line: a row on Classification, "No entities yet." on Entities.
+        firstRow: box(".split-pane tbody tr"),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    },
+    { addTestId, lastTestId },
+  ) as Promise<Layout>;
 }
 
 for (const width of [1280, 1900]) {
@@ -84,6 +92,7 @@ for (const width of [1280, 1900]) {
       "/context/classification",
       "classification-kinds-create",
       "classification-kinds-create",
+      "classification-kinds-create",
       "[data-testid='classification-kinds-list']",
     );
     await testInfo.attach(`classification-${width}.png`, {
@@ -95,6 +104,7 @@ for (const width of [1280, 1900]) {
       "/context/entities",
       "entities-add",
       "entities-add",
+      "entities-erd-toggle",
       "[data-testid='entities-table']",
     );
     await expect(page.getByTestId("entities-empty")).toContainText("No entities yet.");
@@ -137,7 +147,12 @@ for (const width of [1280, 1900]) {
         `${name}: add on the filter's line`,
       ).toBeLessThan(4);
     }
-    expect(Math.abs(ent.add.right - cls.add.right), "add button right gutter").toBeLessThan(1);
+    expect(Math.abs(ent.last.right - cls.last.right), "last command right gutter").toBeLessThan(1);
+    // View ERD follows + Entity at once, on its line.
+    const gap = ent.last.left - ent.add.right;
+    expect(gap, "View ERD after + Entity").toBeGreaterThanOrEqual(0);
+    expect(gap, "View ERD beside + Entity").toBeLessThan(16);
+    expect(Math.abs(ent.last.middle - ent.add.middle), "View ERD on the line").toBeLessThan(4);
 
     // Entities against Classification: the same gutters and the same header height.
     expect(Math.abs(ent.head.left - cls.head.left), "header left gutter").toBeLessThan(1);

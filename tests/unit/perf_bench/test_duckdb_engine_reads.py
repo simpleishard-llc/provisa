@@ -102,6 +102,7 @@ def _round(server_cpu_ms: float, p50_ms: float, request_ms: float, **more: Any) 
     spent = {"provisa-request": request_ms, "ended": 1.0, "MainThread": 0.5, "native: x": 0.04}
     return {
         "part": "matrix",
+        "by": "python",
         "server": "duckdb",
         "shape": "table",
         "protocol": "graphql",
@@ -277,6 +278,7 @@ def test_the_load_generators_percentiles_and_its_check_of_an_answers_length(tmp_
     ("server", "python", "runs", "by"),
     [
         ("duckdb", True, "engine", "python"),
+        ("duckdb", False, "engine and adapter", "adapter"),
         ("pg-engine", False, "adapter", "adapter"),
         ("pg-engine", True, "nothing seen", "python"),
     ],
@@ -288,7 +290,8 @@ def test_an_answer_is_named_by_what_ran_it_and_its_rows_are_counted(
     body = {"data": {"trips": [{"id": n} for n in range(100)]}}
 
     def answer(_boot: Any, _request: Any) -> dict[str, Any]:
-        counts[runs] += 1
+        for ran in runs.split(" and "):
+            counts[ran] += 1
         return body
 
     monkeypatch.setattr(reads, "seen", lambda boot: dict(counts))
@@ -315,7 +318,8 @@ def test_servers_that_answer_otherwise_are_said(
 
     def checked(_boot: Any, server: str, *asked: Any) -> tuple[Any, str]:
         python = asked[-1]
-        return (first if server == "duckdb" else other), "python" if python else "adapter"
+        told = first if server == "duckdb" else other
+        return told, "python" if python else "adapter"
 
     monkeypatch.setattr(reads, "checked", checked)
     monkeypatch.setattr(reads, "quiet", lambda boot: None)
@@ -326,7 +330,7 @@ def test_servers_that_answer_otherwise_are_said(
     args = argparse.Namespace(rounds=1, only=["table/graphql/1"], window=1.0)
     reads.matrix({"duckdb": None, "pg-engine": None}, load, args, results)  # type: ignore[arg-type]
     timed = [(r["server"], r["by"]) for r in results if r["part"] == "matrix"]
-    each = [("duckdb", "python"), ("pg-engine", "adapter"), ("pg-engine", "python")]
+    each = [(server, by) for server in ("duckdb", "pg-engine") for by in ("adapter", "python")]
     assert timed == [way for way in each for _ in reads.CLIENTS]
     said = [r["server"] for r in results if r["part"] == "differs"]
     assert said == (["pg-engine", "pg-engine"] if differs else [])

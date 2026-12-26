@@ -40,7 +40,6 @@ const api = vi.hoisted(() => ({
   setAiModels: vi.fn(),
   previewTermEdges: vi.fn(),
   acceptTermEdges: vi.fn(),
-  registerTable: vi.fn(),
 }));
 vi.mock("../../../api/roleRights", () => ({ fetchRoleEffective: api.fetchRoleEffective }));
 vi.mock("../../../api/dataProductOffers", () => ({
@@ -58,7 +57,6 @@ vi.mock("../../../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../hooks/useAdminQueries")>()),
   useRoles: () => ({ roles: [{ id: "analyst" }] }),
   useTables: () => ({ tables: [], loading: false, refetch: vi.fn() }),
-  useRegisterTable: () => ({ registerTable: api.registerTable }),
 }));
 vi.mock("../../../api/termFinding", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/termFinding")>()),
@@ -99,6 +97,9 @@ import { FindTermsHarness } from "../../../test-utils/findTermsDialog";
 import type { GlossaryTermDetail } from "../../../api/glossary";
 import type { LibraryDocument } from "../../../api/referenceLibrary";
 import type { TableRow } from "../../../types/admin";
+import { FormLayout } from "../../form/FormLayout";
+import { NEW_DEFINITION } from "../../../pages/tables/definedTables";
+import type { ColumnForm } from "../../../pages/tables/types";
 
 const PAGE = 50;
 const many = <T,>(make: (i: number) => T, n = 1000): T[] =>
@@ -198,6 +199,7 @@ describe("a term's relationships", () => {
               (i) => ({ term_id: 9000 + i, name: `u${i}`, count: 1, relationships: [] }),
               100,
             ),
+            table_relationships: [],
             edges_rejected: many((i) => ({ ...edge(i + 3000), direction: "out" })),
           } as unknown as GlossaryTermDetail
         }
@@ -361,14 +363,37 @@ describe("suspended access", () => {
   });
 });
 
-describe("discovered columns", () => {
+describe("a defined table's columns", () => {
+  /** The section as Register tables holds it: the columns are the form's. */
+  function Harness({ held }: { held: (columns: ColumnForm[]) => void }) {
+    const [columns, setColumns] = useState<ColumnForm[]>([]);
+    const [definition, setDefinition] = useState(NEW_DEFINITION);
+    held(columns);
+    return (
+      <FormLayout>
+        <SchemaDiscovery
+          sourceId="m"
+          sourceType="mongodb"
+          definition={definition}
+          setDefinition={setDefinition}
+          required={() => ({ required: true, error: undefined, onBlur: () => {}, ref: () => {} })}
+          columns={columns}
+          setColumns={setColumns}
+          roleIds={["analyst"]}
+          irTypes={["text", "integer"]}
+        />
+      </FormLayout>
+    );
+  }
   async function discover() {
     api.discoverSourceSchema.mockResolvedValue({
       columns: many((i) => ({ name: `c${i}`, type: "text", description: "", source_path: "" })),
     });
-    render(<SchemaDiscovery sourceId="m" sourceType="mongodb" onClose={vi.fn()} />);
+    const held = vi.fn();
+    render(<Harness held={held} />);
     fireEvent.click(screen.getByTestId("discover-schema-btn"));
     await screen.findByTestId("discover-col-pk-c0");
+    return () => held.mock.lastCall![0] as ColumnForm[];
   }
   const rows = () => drawn(/^discover-col-pk-/);
 
@@ -386,8 +411,8 @@ describe("discovered columns", () => {
     expect(labelled("Select column c999")[0]).toBeChecked();
   });
 
-  it("edit and remove the column shown, open one added, and open the one a refusal names", async () => {
-    await discover();
+  it("edit and remove the column shown, and open one added", async () => {
+    const held = await discover();
     toPage("schema-discovery-pager", 2);
     fireEvent.click(screen.getByTestId("discover-col-pk-c53"));
     toPage("schema-discovery-pager", 1);
@@ -399,21 +424,13 @@ describe("discovered columns", () => {
     toPage("schema-discovery-pager", 1);
     fireEvent.click(screen.getByTestId("add-column-btn"));
     expect(screen.getByTestId("discover-col-pk-999")).toBeInTheDocument();
-
-    api.registerTable.mockResolvedValue({
-      success: false,
-      message: "refused",
-      params: { column: "c500" },
-    });
-    fireEvent.change(screen.getByRole("textbox", { name: /Domain ID/ }), {
-      target: { value: "s" },
-    });
-    fireEvent.change(screen.getByRole("textbox", { name: /Table Name/ }), {
-      target: { value: "t" },
-    });
-    fireEvent.click(screen.getByTestId("register-table-btn"));
-    expect(await screen.findByTestId("discover-col-pk-c500")).toBeInTheDocument();
-    expect(api.registerTable.mock.calls[0][0].columns).toHaveLength(999);
+    // What the form registers is every column, not the page's.
+    expect(held()).toHaveLength(1000);
+    expect(
+      held()
+        .filter((c) => c.isPrimaryKey)
+        .map((c) => c.name),
+    ).toEqual(["c53"]);
   });
 });
 

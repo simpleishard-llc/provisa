@@ -50,7 +50,7 @@ import logging
 import re
 import secrets
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
@@ -169,7 +169,7 @@ class _Serving:
         self._unannounced: Any = None
         # The requests whose reads are not kept, though nothing but compiling them says so.
         self._refused: set[_Refused] = set()
-        self._refused_under = 0
+        self._refused_under = (0, 0)
         # The lines of the sources whose statements Python's drivers run.
         self.lines = kept_reads.Lines(self.adapter)
         self._cancelling: threading.Thread | None = None
@@ -182,7 +182,7 @@ class _Serving:
         self._stopping.clear()
         self._unannounced = None
         self._open = True
-        model_epochs.watch(self._moved)
+        model_epochs.watch(self._moved, self._sources_moved)
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
         self._cancelling = threading.Thread(
             target=self._cancel, name="http-graphql-cancels", daemon=True
@@ -215,6 +215,13 @@ class _Serving:
                 for org in held:
                     org.publish(epochs)
 
+    def _sources_moved(self, org_id: str, source_ids: Collection[str]) -> None:
+        """What is known of these sources of the org has changed: the reads run on them end."""
+        with self._lock:
+            org = self._orgs.get(org_id)
+            if org is not None:
+                org.end_sources(list(source_ids))
+
     @property
     def serving(self) -> bool:
         return self._open
@@ -226,16 +233,17 @@ class _Serving:
             return True
         with self._lock:
             return (
-                self._refused_under == model_epochs.current()
+                self._refused_under == (model_epochs.current(), model_epochs.sources_current())
                 and request.refused(org_id, role) in self._refused
             )
 
     def refuse(self, observed: Begun, org_id: str, role: str | None) -> None:
         """Compile the observed request no more to find that its read is not kept."""
+        under = (observed.generation, observed.sources)
         with self._lock:
-            if self._refused_under != observed.generation or len(self._refused) >= _ENTRIES:
+            if self._refused_under != under or len(self._refused) >= _ENTRIES:
                 self._refused.clear()
-                self._refused_under = observed.generation
+                self._refused_under = under
             self._refused.add(observed.asked.refused(org_id, role))
 
     def keep(
@@ -247,7 +255,8 @@ class _Serving:
         read: tuple[Any, ...],
         **kept: Any,
     ) -> bool:
-        """Keep a read decided under ``observed.generation``, unless something has moved since.
+        """Keep a read decided under ``observed.generation``, unless something has moved since, or
+        what is known of a source has (``observed.sources``: of which is not asked, it is rare).
         ``read``: the variables it binds and its fields, or of one the response cache answers,
         that cache, the key and what its front keeps such a read by (``Begun.hit_keeper``)."""
         from provisa.auth.wiring import resolve_default_org_id
@@ -256,6 +265,8 @@ class _Serving:
         answers = [self._answers_at(state, path) for path in _PATHS]
         with self._lock:
             if not self._open or model_epochs.current() != observed.generation:
+                return False
+            if model_epochs.sources_current() != observed.sources:
                 return False
             org = self._orgs.get(org_id)
             if org is None:
@@ -597,6 +608,7 @@ class Begun:
     """A request the Python pipeline is to answer, whose next like the adapter may be given."""
 
     generation: int
+    sources: int  # model_epochs.sources_current, before anything was decided
     asked: _Asked
     secured: bool
     records: list[AuditRecord]
@@ -774,8 +786,12 @@ class Observed(Begun):
         ]
         plan = first
         if plan.route == Route.ENGINE:
-            # REQ-2404: read on a connection the engine's read pool lends, as Python read it.
-            pool, source_id = state.federation_engine.lent_pool().pool_name, ""
+            # REQ-2404: read by the engine's own driver, or on a connection its read pool lends,
+            # as Python read it.
+            engine = state.federation_engine
+            line = engine.kept_line()
+            pool = engine.lent_pool().pool_name if line is None else line.pool_name
+            source_id = ""
         else:
             source_id = plan.source_id
             pool = plan.handles(state).get(source_id).pool_name
@@ -880,6 +896,7 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
     headers = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope["headers"]]
     observed = kind(
         generation=generation,
+        sources=model_epochs.sources_current(),
         asked=_Asked(path, headers, await raw_request.body()),
         secured=scope["state"]["secured"],
         records=[],
@@ -904,15 +921,16 @@ def _bind_failure(named: str) -> None:
         if kind == "raised":
             assert raised is not None  # the adapter gives the exception of every raised failure
             return raised
-        if kind == "deadline":
+        if kind in ("deadline", "left"):
             deadline = request_deadline.current()
             assert deadline is not None  # every request has one (REQ-1905)
-            return deadline.spent()
+            return deadline.spent() if kind == "deadline" else deadline.left()
         from provisa.executor.drivers.postgresql import failed_statement
 
         return failed_statement(None if kind == "lost" else sqlstate, message, fields)
 
-    handed_failure.bind(number, error)
+    # No read is begun for a client that is gone, nor one made before the read it left during.
+    handed_failure.bind(0 if kind == "left" else number, error)
 
 
 # -- what may be kept -----------------------------------------------------------------------------
@@ -1268,11 +1286,13 @@ def _kept_field(
     ):
         raise kept_reads.Pythons("the pipeline changed the values the compiler gave")
     variables = binding.variables[number]
-    if plan.route == Route.ENGINE:
+    engine = state.federation_engine if plan.route == Route.ENGINE else None
+    if engine is not None:
         from provisa.transpiler.transpile import Lowered
 
-        # REQ-2404: as the engine's read pool runs it (PgFederationRuntime.lent_read).
-        written = Lowered(plan.physical_tree, "postgres").numbered(len(values)).compiled
+        # REQ-2404: as the engine's read pool runs it (PgFederationRuntime.lent_read), or its own
+        # driver (_EngineRead).
+        written = Lowered(plan.physical_tree, engine.dialect).numbered(len(values)).compiled
     else:
         written = plan.direct.numbered(len(values)).compiled
     slots: list[tuple[Any, ...]] = [
@@ -1298,22 +1318,29 @@ def _kept_field(
     stats = _field_stats(answered, state) if shows_stats else None
     handles = None if plan.route == Route.ENGINE else plan.handles(state)  # REQ-1914
     driver = None if handles is None else handles.get(plan.source_id)
-    if handles is not None and kept_reads.run_by_python(driver):
+    line = None if engine is None else engine.kept_line()
+    if line is not None or (handles is not None and kept_reads.run_by_python(driver)):
         assert _serving is not None  # _keep()
-        read = _DriverRead(
-            driver,
-            replace(plan.direct, served=plan.ctx),  # REQ-2152: whose names an error is told in
-            handles.bind_style(plan.source_id),
+        how = (
             compiled.columns,
             written_by(plan),
             kind,
             compiled.result_limit,
             compiled.agg_alias if compiled.is_aggregate else None,
         )
+        if line is not None:
+            read = _EngineRead.of(plan, engine, *how)
+            run_in = _serving.lines.line(line, line.pool_name)
+        else:
+            assert handles is not None  # a DIRECT plan's
+            # REQ-2152: whose names an error is told in.
+            statement = replace(plan.direct, served=plan.ctx)
+            read = _DriverRead(driver, statement, handles.bind_style(plan.source_id), *how)
+            run_in = _serving.lines.line(driver, plan.source_id)
         return http_graphql.Field.by_python(
             dumps(compiled.root_field) + b":",
             template,
-            _serving.lines.line(driver, plan.source_id),
+            run_in,
             read,
             list=kind == "rows",
             cut_at=cut_at,
@@ -1359,7 +1386,7 @@ def _kept_field(
     )
 
 
-# -- a source whose Python driver runs the statement ----------------------------------------------
+# -- a source, or an engine, whose Python driver runs the statement ------------------------------
 
 
 @dataclass(frozen=True)
@@ -1380,17 +1407,9 @@ class _DriverRead:
     def answer(self, job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
         """Runs the statement with ``job``'s values, and hands ``job`` the field's text."""
         from provisa.api.data.endpoint import _row_kinds
-        from provisa.executor.json_encoders import (
-            _encoded,
-            _encoders,
-            graphql_aggregate,
-            graphql_field,
-            plan_tuples,
-            single_row_body,
-        )
-        from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
-
         from provisa.core import sync_pool
+        from provisa.executor.json_encoders import _encoders
+        from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 
         statement = self.statement.bound(self.style, job.values())
         # Its wait for a connection began in the line: the pool has it wait only what is left of
@@ -1398,45 +1417,14 @@ class _DriverRead:
         # pool's wait reads it; the statement's execute is bounded by the request's deadline.
         with sync_pool.line_waited(left_s=job.pool_wait_left_s, whole_s=job.pool_wait_s):
             stream = kept_reads.now(self.driver.open_stream(statement))
+
+        def batches() -> Iterator[list[tuple]]:
+            while batch := kept_reads.now(stream.fetch(_STREAM_BATCH_ROWS)):
+                yield batch
+
         try:
             kinds = _row_kinds(stream)
-            row_batches = _encoders().RowBatches
-            read = 0
-            if self.kind == "rows":
-                writer = _encoders().graphql.open_field(
-                    plan_tuples(self.columns, self.written_by), self.limit
-                )
-                while batch := kept_reads.now(stream.fetch(_STREAM_BATCH_ROWS)):
-                    read += len(batch)
-                    text = kept_reads.writing(
-                        lambda: _encoded(lambda: writer.push(row_batches([batch], kinds)))
-                    )
-                    if text and not job.send(text, read):
-                        return
-                tail, rows, joined, truncated = kept_reads.writing(lambda: _encoded(writer.finish))
-                job.done(tail, read, rows, _warnings(truncated), joined)
-                return
-            batches = []
-            while batch := kept_reads.now(stream.fetch(_STREAM_BATCH_ROWS)):
-                read += len(batch)
-                batches.append(batch)
-            if self.kind == "aggregate":
-                alias = self.alias
-                assert alias is not None  # _kept_field
-                body = kept_reads.writing(
-                    lambda: graphql_aggregate(
-                        row_batches(batches, kinds), self.columns, alias, self.written_by
-                    )
-                )
-                job.done(body, read, 0, [], {})
-                return
-            answer = kept_reads.writing(
-                lambda: graphql_field(
-                    row_batches(batches, kinds), self.columns, self.limit, self.written_by
-                )
-            )
-            body = kept_reads.writing(lambda: single_row_body(answer))
-            job.done(body, read, answer.rows or 0, _warnings(answer.truncated), answer.joined)
+            _write_field(self, job, batches(), lambda held: _encoders().RowBatches(held, kinds))
         finally:
             kept_reads.now(stream.close())
 
@@ -1449,6 +1437,123 @@ class _DriverRead:
         if sync_pool.cut_by_deadline(wait_s, self.driver._ACQUIRE_TIMEOUT):
             return None
         return self.driver.no_connection(wait_s)
+
+
+@dataclass(frozen=True)
+class _EngineRead:
+    """A kept root field's statement as the engine's own driver runs it, and how its rows are
+    written (REQ-2404): as the Python pipeline runs it (``_pipeline._engine_plan_rows``), and of
+    the engine's Arrow columns, with no Python rows between."""
+
+    engine: Any  # EngineRuntime
+    tree: Any  # the plan's physical tree
+    served: Any  # REQ-2152: whose names an error is told in
+    authorization: Any  # GovernedPlanAuth: the kept plan's
+    org_id: str
+    env: str
+    columns: list[Any]  # the compiled field's ColumnRefs
+    written_by: str | None
+    kind: str  # "rows", "one" or "aggregate"
+    limit: int | None
+    alias: str | None
+
+    @classmethod
+    def of(cls, plan: Any, engine: Any, *how: Any) -> _EngineRead:  # noqa: ANN401 -- _Plan
+        from provisa.core.request_context import active_env, require_current_org
+        from provisa.federation.execution_auth import plan_authorization
+
+        authorization = plan_authorization(plan)
+        tree, served = plan.physical_tree, plan.ctx
+        return cls(engine, tree, served, authorization, require_current_org(), active_env(), *how)
+
+    def answer(self, job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
+        """Runs the statement with ``job``'s values, and hands ``job`` the field's text."""
+        from provisa.api.data.endpoint import _row_kinds
+        from provisa.core.request_context import serving
+        from provisa.executor.drivers.duckdb_arrow import written_as_its_rows
+        from provisa.executor.json_encoders import _encoders, arrow_batches
+        from provisa.pgwire._pipeline import _mint_stamp
+
+        statement = replace(self.engine.bound(self.tree, job.values()), served=self.served)
+        # This run's own stamp: the kept plan's leaves the ring of those issued, as
+        # served_plan's does.
+        authorization = replace(self.authorization, stamp=_mint_stamp())
+        with serving(self.org_id, self.env):  # what the engine has attached, it has for an org
+            stream = self.engine.execute_engine_kept(statement, authorization=authorization)
+            if stream is None:
+                job.refused("a source it reads is attached first")
+                return
+            try:
+                if written_as_its_rows(stream.schema):
+                    _write_field(self, job, _held(stream.arrow_batches()), arrow_batches)
+                else:
+                    kinds = _row_kinds(stream)
+                    _write_field(
+                        self,
+                        job,
+                        stream.batches(),
+                        lambda held: _encoders().RowBatches(held, kinds),
+                    )
+            finally:
+                stream.close()
+
+    def no_connection(self, wait_s: float) -> BaseException | None:
+        """The engine has no pool: a run waits for a thread of its line until the request's
+        deadline, and the answer is the request's timeout."""
+        del wait_s
+        return None
+
+
+def _held(batches: Iterator[Any]) -> Iterator[Any]:
+    """The Arrow batches that hold rows."""
+    return (batch for batch in batches if batch.num_rows)
+
+
+def _write_field(
+    read: _DriverRead | _EngineRead,
+    job: Any,  # noqa: ANN401 -- http_graphql.Job
+    batches: Iterator[Any],
+    source: Callable[[list[Any]], Any],
+) -> None:
+    """Hands ``job`` the text of ``read``'s field, written of ``batches``; ``source``: batches of
+    them as the encoders read them."""
+    from provisa.executor.json_encoders import (
+        _encoded,
+        _encoders,
+        graphql_aggregate,
+        graphql_field,
+        plan_tuples,
+        single_row_body,
+    )
+
+    rows_read = 0
+    if read.kind == "rows":
+        writer = _encoders().graphql.open_field(
+            plan_tuples(read.columns, read.written_by), read.limit
+        )
+        for batch in batches:
+            rows_read += len(batch)
+            text = kept_reads.writing(lambda: _encoded(lambda: writer.push(source([batch]))))
+            if text and not job.send(text, rows_read):
+                return
+        tail, rows, joined, truncated = kept_reads.writing(lambda: _encoded(writer.finish))
+        job.done(tail, rows_read, rows, _warnings(truncated), joined)
+        return
+    held = list(batches)
+    rows_read = sum(len(batch) for batch in held)
+    if read.kind == "aggregate":
+        alias = read.alias
+        assert alias is not None  # _kept_field
+        body = kept_reads.writing(
+            lambda: graphql_aggregate(source(held), read.columns, alias, read.written_by)
+        )
+        job.done(body, rows_read, 0, [], {})
+        return
+    answer = kept_reads.writing(
+        lambda: graphql_field(source(held), read.columns, read.limit, read.written_by)
+    )
+    body = kept_reads.writing(lambda: single_row_body(answer))
+    job.done(body, rows_read, answer.rows or 0, _warnings(answer.truncated), answer.joined)
 
 
 def _warnings(truncated: list[str]) -> list[str]:

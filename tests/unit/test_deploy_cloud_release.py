@@ -150,7 +150,9 @@ def test_the_runbook_names_every_arm_phase_and_setting_of_the_release():
         "scripts/deploy-cloud.sh release-finish",
     ):
         assert arm in text, arm
-    for phase in [*_release_phases(), "rolled-back"]:
+    rollback = re.search(r'^ROLLBACK_PHASES="([^"]+)"$', _HOTPATCH.read_text(), re.M)
+    assert rollback is not None
+    for phase in [*_release_phases(), *rollback.group(1).split()]:
         assert f"`{phase}`" in text, phase
     for setting in (
         "ROLLBACK_WINDOW_SECONDS",
