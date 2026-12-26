@@ -251,8 +251,33 @@ def needs_install(root: Path, runtime: str) -> bool:
     return True
 
 
-#: A ``file:`` or ``link:`` specifier in a text lockfile: a package installed from a local path.
-_LOCAL_SPEC = re.compile(r'(?<=[@"\s])(?:file|link):([^"\s,\]]+)')
+#: A comma before a closing bracket: Bun's text lockfile is JSON with trailing commas.
+_TRAILING_COMMA = re.compile(r",(\s*[}\]])")
+#: The prefixes of a Bun package specifier's resolution that name a local file or directory.
+_LOCAL = ("file:", "link:", "./", "../", "/", "~")
+
+
+def _bun_local_packages(text: str) -> list[tuple[str, str, bool]]:
+    """Each local path Bun's text lockfile installs from, with what names it and whether an
+    integrity pins it: a package resolved to a tarball (``lib@../lib.tgz``, which Bun checks
+    against the integrity beside it), to a directory (``lib@file:../lib``) or to a link, and each
+    workspace's directory."""
+    lock = json.loads(_TRAILING_COMMA.sub(r"\1", text))
+    found: list[tuple[str, str, bool]] = [
+        (f"workspaces[{key!r}]", key, False) for key in (lock.get("workspaces") or {}) if key
+    ]
+    for key, entry in (lock.get("packages") or {}).items():
+        spec = entry[0] if isinstance(entry, list) and entry else None
+        if not isinstance(spec, str):
+            continue
+        name_end = spec.find("@", 1)  # past a scope's leading @
+        resolution = spec[name_end + 1 :] if name_end > 0 else ""
+        if not resolution.startswith(_LOCAL):
+            continue
+        given = resolution.removeprefix("file:").removeprefix("link:")
+        pinned = any(isinstance(v, str) and v.startswith("sha") for v in entry[1:])
+        found.append((f"packages[{key!r}]", given, pinned))
+    return found
 
 
 def _npm_local_packages(lock: dict) -> list[tuple[str, str, bool]]:
@@ -289,9 +314,10 @@ def check_local_packages(root: Path, runtime: str) -> None:
     """Refuse a lockfile that installs a package from a local path outside the code that no
     integrity pins (:func:`provisa.codesource.install.refuse_outside`): what is installed from it
     could change while the code's hash stays the same. npm's lockfiles are read for their linked
-    directories, workspaces and ``file:`` tarballs; Bun's text lockfile for every ``file:`` and
-    ``link:`` specifier. Bun's binary lockfile cannot be read here, so it is refused: Bun writes
-    the text one (``bun install --save-text-lockfile``)."""
+    directories, workspaces and ``file:`` tarballs; Bun's text lockfile for its local tarballs,
+    directories, links and workspaces (:func:`_bun_local_packages`). Bun's binary lockfile cannot
+    be read here, so it is refused: Bun writes the text one (``bun install
+    --save-text-lockfile``)."""
     for name in LOCKFILES[runtime]:
         lock = root / name
         if not lock.is_file():
@@ -302,11 +328,13 @@ def check_local_packages(root: Path, runtime: str) -> None:
                 "bun.lockb is Bun's binary lockfile, whose local packages cannot be checked: give "
                 "its text lockfile, bun.lock, instead (bun install --save-text-lockfile)",
             )
-        if name == "bun.lock":
-            for match in _LOCAL_SPEC.finditer(lock.read_text()):
-                shared.refuse_outside(root, match.group(1), f"bun.lock {match.group(0)}")
-            continue
-        for where, given, pinned in _npm_local_packages(json.loads(lock.read_text())):
+        text = lock.read_text()
+        local = (
+            _bun_local_packages(text)
+            if name == "bun.lock"
+            else _npm_local_packages(json.loads(text))
+        )
+        for where, given, pinned in local:
             if not pinned:
                 shared.refuse_outside(root, given, f"{name} {where}")
 

@@ -100,6 +100,7 @@ def refuse_outside(root: Path, given: str, what: str, base: Path | None = None) 
     installed from it could change while the hash stays the same. ``what`` names where it is
     written, for the refusal."""
     top = root.resolve()
+    given = os.path.expanduser(given)  # a home directory's path (~/x) is absolute
     if Path(given).is_absolute() or not ((base or top) / given).resolve().is_relative_to(top):
         raise BundleRefused(
             "path_outside",

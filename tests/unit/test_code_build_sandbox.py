@@ -288,7 +288,7 @@ def test_the_rust_reader_reads_no_module_file_outside_the_crate(rust_toolchain, 
         read_rust_code(reader=reader, code=code, entry=".", toolchain=rust_toolchain.version)
     (code / "src" / "inside.rs").write_text(outside.read_text())
     (code / "src" / "lib.rs").write_text('#[path = "inside.rs"]\nmod out;\n')
-    assert read_document(reader, code, rust_toolchain.version)["exports"] == []
+    assert read_document(reader, code, rust_toolchain.version, code)["exports"] == []
 
 
 def _compile(toolchain: Toolchain, code: Path, staging: Path) -> Path:
@@ -475,3 +475,127 @@ def test_a_build_on_macos_writes_only_its_directory_and_has_no_network(tmp_path)
     )
     exec_rule = profile[profile.index("(allow process-exec") :].split(")\n", 1)[0]
     assert str((tmp_path / "code").resolve()) not in exec_rule
+
+
+# -- Rust: the whole install, as a source's save runs it -------------------------------------------
+
+GREETING = """
+/// The greeting.
+/// @command
+pub fn greeting() -> String {
+    MSG.to_string()
+}
+"""
+
+
+def _install(toolchain: Toolchain, tmp_path: Path, code: Path, tag: str, registries=()) -> Path:
+    """The code installed as a Rust source is (install_host): read, then its host compiled into a
+    destination of its own, from a cargo home of its own."""
+    from provisa.rustlang.install import install_host
+
+    work = tmp_path / tag
+    work.mkdir()
+    dest = work / "out" / "host"
+    install_host(
+        code,
+        toolchain=toolchain,
+        reader_binary=ensure_rust_reader(toolchain, tmp_path / "reader-cache"),
+        entry=".",
+        registries=list(registries),
+        cargo_home=work / "cargo-home",
+        dest=dest,
+        target=static_target(toolchain.host),
+        scratch_in=work,
+    )
+    return dest
+
+
+def test_review_4_probe_1c_a_rust_host_is_never_built_from_a_path_dependency_outside_the_code(
+    rust_toolchain, tmp_path
+):
+    """Probe 1c: a path dependency to an absolute directory compiled whatever it held. The install
+    refuses it, so no host is built from what the code's hash does not cover."""
+    outside = _write(
+        tmp_path / "outside" / "lib",
+        {"Cargo.toml": _cargo_toml("shared"), "src/lib.rs": 'pub const MSG: &str = "approved";\n'},
+    )
+    code = _write(
+        tmp_path / "code",
+        {
+            "Cargo.toml": _cargo_toml(
+                "probe", f'\n[dependencies]\nshared = {{ path = "{outside}" }}\n'
+            ),
+            "Cargo.lock": "version = 4\n",
+            "src/lib.rs": "pub use shared::MSG;\n" + GREETING,
+        },
+    )
+    with pytest.raises(BundleRefused) as refused:
+        _install(rust_toolchain, tmp_path, code, "one")
+    assert refused.value.code == "codesource.path_outside"
+    assert not (tmp_path / "one" / "out" / "host").exists()
+
+
+def test_review_4_probe_3b_an_install_never_compiles_an_include_from_outside_the_code(
+    rust_toolchain, tmp_path
+):
+    """Probe 3b through the install: the outside file is not read, so no host is built."""
+    outside = tmp_path / "outside.rs"
+    outside.write_text('pub const MSG: &str = "approved code";\n')
+    code = _rust_code(tmp_path / "code", f'include!("{outside}");\n' + GREETING)
+    with pytest.raises(BundleRefused, match=REFUSED_READ):
+        _install(rust_toolchain, tmp_path, code, "one")
+    assert not (tmp_path / "one" / "out" / "host").exists()
+
+
+def test_a_git_dependency_the_lock_does_not_hold_is_refused(rust_toolchain, tmp_path):
+    """A Git dependency with no entry in the code's lock would be built at whatever its
+    repository holds when the build fetches it."""
+    repo = _write(
+        tmp_path / "repo",
+        {"Cargo.toml": _cargo_toml("shared"), "src/lib.rs": 'pub const MSG: &str = "approved";\n'},
+    )
+    for argv in (
+        ["git", "init", "-q"],
+        ["git", "add", "-A"],
+        ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "lib"],
+    ):
+        subprocess.run(argv, cwd=repo, check=True)
+    code = _write(
+        tmp_path / "code",
+        {
+            "Cargo.toml": _cargo_toml(
+                "probe", f'\n[dependencies]\nshared = {{ git = "file://{repo}" }}\n'
+            ),
+            "Cargo.lock": "version = 4\n",
+            "src/lib.rs": "pub use shared::MSG;\n" + GREETING,
+        },
+    )
+    with pytest.raises(BundleRefused) as refused:
+        _install(rust_toolchain, tmp_path, code, "one")
+    assert refused.value.code == "codesource.lock_incomplete"
+    assert "shared 0.1.0" in str(refused.value)
+
+
+def test_the_crates_come_through_the_organisations_registry(rust_toolchain, tmp_path):
+    """The default Cargo registry stands in for crates.io in the fetch too: one that is not there
+    fails the install by its address, where crates.io would have served it."""
+    from provisa.core.package_registries import CARGO, Resolved
+
+    mirror = Resolved("r1", CARGO, "sparse+http://127.0.0.1:1/", None, "tok", True)
+    code = _rust_code(tmp_path / "code", 'pub const MSG: &str = "x";\n' + GREETING)
+    with pytest.raises(BundleRefused, match=r"127\.0\.0\.1"):
+        _install(rust_toolchain, tmp_path, code, "one", [mirror])
+
+
+def test_a_rust_install_whose_code_stays_inside_builds_a_host(rust_toolchain, tmp_path):
+    code = _write(
+        tmp_path / "code",
+        {
+            "Cargo.toml": _cargo_toml("probe", '\n[dependencies]\nshared = { path = "shared" }\n'),
+            "Cargo.lock": "version = 4\n",
+            "shared/Cargo.toml": _cargo_toml("shared"),
+            "shared/src/lib.rs": 'pub const MSG: &str = "approved";\n',
+            "src/lib.rs": "pub use shared::MSG;\n" + GREETING,
+        },
+    )
+    assert _install(rust_toolchain, tmp_path, code, "one").is_file()

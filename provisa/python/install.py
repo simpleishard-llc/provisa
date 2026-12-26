@@ -293,7 +293,7 @@ _FILE_OPTIONS = ("-r", "--requirement", "-c", "--constraint", "-e", "--editable"
 
 def _requirement_paths(requirements: Path) -> list[tuple[str, str]]:
     """Each file or project a requirements.txt names by an option (``-r``, ``-c``, ``-e``), with
-    the option, the value as written."""
+    the option, the value as written (a ``file:`` URL as its path)."""
     joined = re.sub(r"\\\n", " ", requirements.read_text())
     found = []
     for line in joined.splitlines():
@@ -303,21 +303,45 @@ def _requirement_paths(requirements: Path) -> list[tuple[str, str]]:
             if option not in _FILE_OPTIONS:
                 continue
             value = value if sep else (words[i + 1] if i + 1 < len(words) else "")
-            if value and "://" not in value and not value.startswith("git+"):
-                found.append((option, value.removeprefix("file:")))
+            if value.startswith("file:"):
+                value = value.removeprefix("file:").removeprefix("//")
+            if value:
+                found.append((option, value))
     return found
+
+
+def _check_requirements(root: Path, requirements: Path, seen: set[Path]) -> None:
+    """A requirements.txt's ``-r``, ``-c`` and ``-e`` entries, and those of each file it reads
+    in turn: a file or project outside the code is refused, and so is a requirements or
+    constraints file fetched from an address, which no hash pins."""
+    seen.add(requirements.resolve())
+    for option, value in _requirement_paths(requirements):
+        where = f"{requirements.relative_to(root)} {option}"
+        if "://" in value or value.startswith("git+"):
+            if option in ("-e", "--editable"):
+                continue  # a repository; --require-hashes refuses an editable install
+            raise BundleRefused(
+                "path_outside",
+                f"{where} names {value}, a file outside the code at an address no hash pins: a "
+                "requirements file is a file of the code",
+                path=value,
+            )
+        shared.refuse_outside(root, value, where, requirements.parent)
+        named = (requirements.parent / value).resolve()
+        if option not in ("-e", "--editable") and named.is_file() and named not in seen:
+            _check_requirements(root, named, seen)
 
 
 def check_local_sources(root: Path, lock: Path) -> None:
     """Refuse a lockfile that installs from a local path outside the code with no hash pinning
     it (:func:`provisa.codesource.install.refuse_outside`): a ``uv.lock`` package whose source is a
-    path, a directory or an editable project; a ``pylock.toml`` directory or repository, or an
-    archive, sdist or wheel without hashes; a ``requirements.txt`` ``-r``, ``-c`` or ``-e`` file
-    or project. Paths inside the code are hashed with it."""
+    path, a directory, an editable project or a directory of wheels; a ``pylock.toml`` directory
+    or repository, or an archive, sdist or wheel without hashes; a ``requirements.txt`` ``-r``,
+    ``-c`` or ``-e`` file or project, in it or in a file it reads. Paths inside the code are
+    hashed with it."""
     name = lock.name
     if name == "requirements.txt":
-        for option, value in _requirement_paths(lock):
-            shared.refuse_outside(root, value, f"requirements.txt {option}", lock.parent)
+        _check_requirements(root.resolve(), lock.resolve(), set())
         return
     data = tomllib.loads(lock.read_text())
     for package in data.get("package" if name == "uv.lock" else "packages") or []:
@@ -327,6 +351,10 @@ def check_local_sources(root: Path, lock: Path) -> None:
             for key in ("path", "directory", "editable"):
                 if isinstance(source.get(key), str):
                     shared.refuse_outside(root, source[key], f"{label} source {key}", lock.parent)
+            # A flat index on this server (a directory of wheels) rather than an address.
+            registry = source.get("registry")
+            if isinstance(registry, str) and "://" not in registry:
+                shared.refuse_outside(root, registry, f"{label} source registry", lock.parent)
             continue
         for key in ("directory", "vcs"):
             given = (package.get(key) or {}).get("path")

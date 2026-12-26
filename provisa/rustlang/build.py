@@ -390,6 +390,27 @@ def _fetch_only(name: str) -> bool:
     )
 
 
+def _sourced(lock: Path) -> set[tuple[str, str, str]]:
+    """The crates a Cargo.lock takes from a source (a registry, a Git repository): name, version,
+    source. Path packages, the code's own, have none."""
+    packages = tomllib.loads(lock.read_text()).get("package", [])
+    return {(p["name"], p["version"], p["source"]) for p in packages if "source" in p}
+
+
+def _check_locked(locked: set[tuple[str, str, str]], resolved: set[tuple[str, str, str]]) -> None:
+    """Refuse a build that took a crate the joined lock does not hold: its code's Cargo.lock does
+    not cover it, so nothing pins what was fetched (a Git dependency at whatever its repository
+    holds, a registry crate at its newest version)."""
+    unlocked = sorted(resolved - locked)
+    if unlocked:
+        named = ", ".join(f"{name} {version} ({source})" for name, version, source in unlocked)
+        raise BundleRefused(
+            "lock_incomplete",
+            f"the code's Cargo.lock does not hold {named}: a crate the code depends on is "
+            "built at the version and source its lock gives",
+        )
+
+
 def compile_offline(
     *,
     toolchain: Toolchain,
@@ -474,9 +495,12 @@ def build_host(
         )
         vendor = staging / "vendor"
         # Every crate the build needs, fetched, checked and copied in; nothing is compiled.
-        sources = run(
-            [str(toolchain.cargo), "vendor", *registry_args, str(vendor)], fetching, source
-        )
+        locked = _sourced(source / "Cargo.lock")
+        # ``--respect-source-config``: cargo vendor otherwise ignores the [source] table that puts
+        # the organisation's registry in place of crates.io.
+        argv = [str(toolchain.cargo), "vendor", "--respect-source-config", *registry_args]
+        sources = run([*argv, str(vendor)], fetching, source)
+        _check_locked(locked, _sourced(source / "Cargo.lock"))
         compile_offline(
             toolchain=toolchain,
             code=code,

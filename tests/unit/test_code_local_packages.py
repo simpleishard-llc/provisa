@@ -108,7 +108,17 @@ def test_a_pylock_wheel_its_hash_pins_may_be_outside_the_code(tmp_path):
     assert python.lockfile(code) == code / "pylock.toml"
 
 
-@pytest.mark.parametrize("line", ["-r ../more.txt", "--requirement=../more.txt", "-c /etc/c.txt"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "-r ../more.txt",
+        "--requirement=../more.txt",
+        "-c /etc/c.txt",
+        "-r file:///etc/more.txt",
+        "-r https://example.com/more.txt",
+        "-e ../lib",
+    ],
+)
 def test_a_requirements_file_outside_the_code_is_refused(tmp_path, line):
     code = _code(
         tmp_path,
@@ -124,9 +134,37 @@ def test_a_requirements_file_inside_the_code_is_read_with_it(tmp_path):
         {
             "pyproject.toml": PYPROJECT,
             "requirements.txt": "-r more/base.txt\nlib==1 --hash=sha256:ab\n",
+            "more/base.txt": "-c pins.txt\nother==2 --hash=sha256:cd\n",
+            "more/pins.txt": "other==2\n",
         },
     )
     assert python.lockfile(code) == code / "requirements.txt"
+
+
+def test_a_file_a_requirements_file_reads_is_held_to_the_code_too(tmp_path):
+    code = _code(
+        tmp_path,
+        {
+            "pyproject.toml": PYPROJECT,
+            "requirements.txt": "-r more/base.txt\nlib==1 --hash=sha256:ab\n",
+            "more/base.txt": "-r /etc/other.txt\n",
+        },
+    )
+    with pytest.raises(BundleRefused, match="outside the code"):
+        python.lockfile(code)
+
+
+def test_a_uv_lock_directory_of_wheels_outside_the_code_is_refused(tmp_path):
+    code = _code(
+        tmp_path, {"pyproject.toml": PYPROJECT, "uv.lock": _uv_lock('registry = "../links"')}
+    )
+    with pytest.raises(BundleRefused, match="source registry"):
+        python.lockfile(code)
+    inside = tmp_path / "inside"
+    inside.mkdir()
+    (inside / "pyproject.toml").write_text(PYPROJECT)
+    (inside / "uv.lock").write_text(_uv_lock('registry = "https://pypi.org/simple"'))
+    assert python.lockfile(inside) == inside / "uv.lock"
 
 
 # -- Node and Bun ---------------------------------------------------------------------------------
@@ -177,20 +215,47 @@ def test_npm_packages_inside_the_code_or_pinned_by_integrity_are_installed(tmp_p
     assert node.needs_install(code, "node") is True
 
 
-@pytest.mark.parametrize("spec", ["lib@file:../lib.tgz", "lib@link:/srv/other/lib"])
-def test_a_bun_package_from_outside_the_code_is_refused(tmp_path, spec):
-    lock = (
-        '{\n  "lockfileVersion": 1,\n  "packages": {\n    "lib": ["' + spec + '", {}],\n  },\n}\n'
+def _bun_lock(*entries: str) -> str:
+    """A text lockfile as Bun 1.4 writes one: JSON with trailing commas, each package its
+    specifier, its dependencies and, for a tarball, the integrity Bun checks it against."""
+    packages = "".join(f'    "lib{i}": [{e}],\n\n' for i, e in enumerate(entries))
+    return (
+        '{\n  "lockfileVersion": 2,\n  "workspaces": {\n    "": {\n      "name": "code",\n'
+        f'    }},\n  }},\n  "packages": {{\n{packages}  }}\n}}\n'
     )
-    code = _code(tmp_path, {"package.json": PACKAGE, "bun.lock": lock})
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        '"dirlib@file:../dirlib", {}',
+        '"lib@link:/srv/other/lib", {}',
+        '"lib@../lib.tgz", {}',
+        '"lib@~/lib", {}',
+    ],
+    ids=["directory", "link", "tarball-without-integrity", "home"],
+)
+def test_a_bun_package_from_outside_the_code_that_no_integrity_pins_is_refused(tmp_path, entry):
+    code = _code(tmp_path, {"package.json": PACKAGE, "bun.lock": _bun_lock(entry)})
     with pytest.raises(BundleRefused, match="outside the code"):
         node.needs_install(code, "bun")
 
 
-def test_a_bun_package_inside_the_code_is_installed(tmp_path):
-    lock = '{\n  "packages": {\n    "lib": ["lib@file:vendor/lib.tgz", {}],\n  },\n}\n'
+def test_a_bun_package_inside_the_code_or_a_tarball_its_integrity_pins_is_installed(tmp_path):
+    lock = _bun_lock(
+        '"lib@file:vendor/lib", {}',
+        '"lib@../lib.tgz", {}, "sha512-+vpfOKrYNDQtYLvONIViyMIe25lhTV4"',
+        '"left-pad@1.3.0", "", {}, "sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQEhc"',
+    )
     code = _code(tmp_path, {"package.json": PACKAGE, "bun.lock": lock})
     assert node.needs_install(code, "bun") is True
+
+
+def test_a_bun_workspace_outside_the_code_is_refused(tmp_path):
+    lock = '{\n  "workspaces": {\n    "": {},\n    "../shared": {},\n  },\n  "packages": {},\n}\n'
+    code = _code(tmp_path, {"package.json": PACKAGE, "bun.lock": lock})
+    with pytest.raises(BundleRefused, match="outside the code"):
+        node.needs_install(code, "bun")
 
 
 def test_bun_binary_lockfile_is_refused_for_its_text_one(tmp_path):

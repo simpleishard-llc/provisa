@@ -235,7 +235,7 @@ def install_host(
     """The code read and its host compiled for ``target`` at ``dest``; the manifest."""
     crate = crate_dir(root, entry)
     package = check_lockfile(crate, toolchain.version, root)["package"]["name"]
-    document = read_document(reader_binary, crate, toolchain.version)
+    document = read_document(reader_binary, crate, toolchain.version, root)
     manifest = read_manifest(document, RUST_RULES)
     # The install's scratch (its registry settings) is made in ``scratch_in``: beside the bundle it
     # installs (an org's own folder for an org's bundle, the machine-wide bundle root for a bundle of
