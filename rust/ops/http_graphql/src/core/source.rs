@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ops_bind::{postgres, Bind, Binder, Inputs, Template, Value};
-use ops_pgexec::{After, Cancelled, Exchange, Failure, RawResult, Session, Statement, Stop, Values};
+use ops_pgexec::{After, Cancelled, Exchange, Failure, Format, RawResult, Session, Statement, Stop, Values};
 use tokio::sync::mpsc;
 use tokio::time::{sleep_until, timeout_at};
 
@@ -311,7 +311,7 @@ pub fn bind(template: &Template, run: &Run, inputs: &impl Inputs) -> Option<Read
     }
     let (values, types) = postgres::wire(&bound.values).ok()?;
     let text = std::ffi::CString::new(&*bound.text).ok()?;
-    Some(Ready::Pg(Statement { text: text.into(), types, zone: None }, values))
+    Some(Ready::Pg(Statement { text: text.into(), types, zone: None, result: Format::Text }, values))
 }
 
 /// A connection in its turn; why there is none when the request ended first, or none could be opened.
