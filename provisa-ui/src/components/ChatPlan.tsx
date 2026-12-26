@@ -85,7 +85,9 @@ export function ChatPlan({ plan }: { plan: Plan }) {
         const Mark = MARKS[status];
         const result =
           step.result ??
-          (step.rows === undefined ? undefined : t("sqlResultsPanel.rowCount", { count: step.rows }));
+          (step.rows === undefined
+            ? undefined
+            : t("sqlResultsPanel.rowCount", { count: step.rows }));
         return (
           <li
             key={`${step.text}#${nth}`}

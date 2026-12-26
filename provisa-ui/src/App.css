@@ -3040,6 +3040,7 @@ main {
 }
 .form-read > .form-field > dd {
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .form-read__hint {
   margin: 0.15rem 0 0;

@@ -168,6 +168,12 @@ const OpenApiPage = lazyPage(() =>
 const DataScienceHost = lazyPage(() =>
   import("./pages/DataSciencePage").then((m) => ({ default: m.DataScienceHost })),
 );
+const AgentsPage = lazyPage(() =>
+  import("./pages/AgentsPage").then((m) => ({ default: m.AgentsPage })),
+);
+const AgentPage = lazyPage(() =>
+  import("./pages/AgentPage").then((m) => ({ default: m.AgentPage })),
+);
 const McpExplorePage = lazyPage(() =>
   import("./pages/McpExplorePage").then((m) => ({ default: m.McpExplorePage })),
 );
@@ -596,6 +602,19 @@ function App() {
                                           path="/science"
                                           element={<Navigate to="/python" replace />}
                                         />
+                                        {/* REQ-2465: every member's page; an agent's chat asks for the chat right. */}
+                                        <Route path="/agents" element={<AgentsPage />} />
+                                        <Route
+                                          path="/agents/:name"
+                                          element={
+                                            <CapabilityGate
+                                              capability="chat"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <AgentPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
                                         <Route
                                           path="/explore"
                                           element={
@@ -769,6 +788,7 @@ function App() {
                                             <CapabilityGate
                                               capability="table_registration"
                                               orCapability="command_execution"
+                                              anyOf={["agent_rw"]}
                                               fallback={<NotAuthorized />}
                                             >
                                               <CommandsPage />

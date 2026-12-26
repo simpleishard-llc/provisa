@@ -21,6 +21,7 @@ for the org (``state.tables`` and ``state.schema_build_cache["column_types"]``).
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 import sqlglot.expressions as exp
@@ -66,21 +67,27 @@ def registered_column_types(state: Any, engine: Any) -> dict[str, Any]:
     return nested
 
 
-def source_column_types(state: Any, source_id: str) -> dict[str, Any]:
+def source_column_types(
+    state: Any, source_id: str, named: Collection[str] | None = None
+) -> dict[str, Any]:
     """The column types of each table registered on ``source_id``, as a sqlglot schema keyed by
     the name a statement sent straight to that source (the DIRECT route) gives it: schema and
     table, with no catalog (``sql_rewrite.rewrite_semantic_to_physical``). A name two tables of
-    different columns share is left out, as in :func:`registered_column_types`."""
+    different columns share is left out, as in :func:`registered_column_types`. ``named``: only
+    the tables of these names, in lower case."""
     physical = state.kafka_table_physical
     by_key: dict[tuple[str, str], dict[str, exp.DataType]] = {}
     shared: set[tuple[str, str]] = set()
     for table in state.tables:
         if table["source_id"] != source_id:
             continue
+        name = physical_table_name(physical, source_id, table["table_name"])
+        if named is not None and name.lower() not in named:
+            continue
         columns = _registered_columns(state, table)
         if not columns:
             continue  # no column of it is registered: nothing to type it by
-        key = (table["schema_name"], physical_table_name(physical, source_id, table["table_name"]))
+        key = (table["schema_name"], name)
         if key in by_key and by_key[key] != columns:
             shared.add(key)
         by_key[key] = columns

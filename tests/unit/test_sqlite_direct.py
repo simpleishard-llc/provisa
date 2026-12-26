@@ -250,6 +250,61 @@ def test_a_column_registered_as_another_class_is_compared_by_the_engine(declared
     assert "registered otherwise" in str(why("SELECT id FROM visits WHERE note = $1"))
 
 
+def test_a_statement_types_only_the_tables_it_reads(declared, monkeypatch):
+    """Every column of the source was typed, and classed, for each new statement: of 300 tables,
+    63 ms of it (run 51768850611)."""
+    from provisa.federation import typed_transpile
+
+    column = SimpleNamespace(column_name="note", data_type="timestamp")
+    names = ["pets", "visits", *(f"other{n}" for n in range(20))]
+    state = _state_with({"pets-file": declared})
+    state.tables = [
+        {"id": n, "source_id": "pets-file", "schema_name": "default", "table_name": name}
+        for n, name in enumerate(names)
+    ]
+    state.schema_build_cache = {"column_types": {n: [column] for n in range(len(names))}}
+    typed = []
+    registered = typed_transpile._registered_columns
+
+    def counted(state, table):
+        typed.append(table["table_name"])
+        return registered(state, table)
+
+    monkeypatch.setattr(typed_transpile, "_registered_columns", counted)
+    told = source_indexes.declared_of(state, "pets-file")
+
+    def why(sql: str) -> str | None:
+        tree = sqlglot.parse_one(sql, read="postgres")
+        return _pipeline.file_keeps(tree, state, "pets-file", told)
+
+    assert "registered otherwise" in str(why("SELECT id FROM Visits AS v WHERE v.note = $1"))
+    assert typed == ["visits"]
+    typed.clear()
+    within = "SELECT id FROM pets WHERE id IN (SELECT id FROM visits WHERE note = $1)"
+    assert "registered otherwise" in str(why(within))
+    assert typed == ["pets", "visits"]
+
+
+def test_a_columns_class_is_told_from_its_type_without_making_others(monkeypatch):
+    kinds = list(sqlglot.exp.DataType.Type)
+    types = [sqlglot.exp.DataType(this=kind) for kind in kinds]
+    text, number = sqlglot.exp.DataType.TEXT_TYPES, sqlglot.exp.DataType.NUMERIC_TYPES
+    want = [
+        "text"
+        if t.is_type(*text)
+        else "number"
+        if t.is_type(*number, sqlglot.exp.DataType.Type.BOOLEAN)
+        else None
+        for t in types
+    ]
+
+    def made(*_args, **_kwargs):
+        raise AssertionError("a type was made to compare one with")
+
+    monkeypatch.setattr(sqlglot.exp.DataType, "build", made)
+    assert [sqlite_direct._registered_class(t) for t in types] == want
+
+
 @pytest.mark.parametrize("column", ["n", "r", "t", "d"])
 def test_a_value_its_declared_type_does_not_hold_is_refused_as_the_engine_refuses_it(
     file, declared, engine, column

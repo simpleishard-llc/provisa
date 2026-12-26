@@ -65,7 +65,9 @@
       "import": "Importa una configurazione Hasura v2 o Hasura DDN nel modello.",
       "tags": "Definisci i tag che indicano che cos'è un oggetto, che cosa lo governa e a che punto si trova nel suo workflow e nel suo ciclo di vita.",
       "contextEntities": "Vedi le entità costruite dalle colonne etichettate e creane una da un termine del glossario.",
-      "contextSearch": "Poni una sola domanda a tutti i testi che puoi leggere, in tabelle e documenti insieme."
+      "contextSearch": "Poni una sola domanda a tutti i testi che puoi leggere, in tabelle e documenti insieme.",
+      "agents": "Apri un agente che puoi usare, o copia il suo indirizzo per un client MCP.",
+      "agent": "Chiedi a un agente che conosce i propri domini, comandi e istruzioni."
     }
   }
 }

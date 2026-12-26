@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// The conversation in Polly's panel (ChatPanel): one row per message, each with its author's
+// The messages of a chat, Polly's or an agent's (REQ-2465): one row per message, each with its author's
 // avatar (REQ-1795, amended 2026-12-17, AVATARS AND EMOJI), its text as markdown, what it attached,
 // and a copy button.
 //
@@ -23,6 +23,7 @@
 import { Box, Group } from "@mantine/core";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { ReactNode } from "react";
 import type { ChatMsg } from "../hooks/useMcpChat";
 import { ChatArtifact } from "./ChatArtifact";
 import { CHAT_AVATAR_SIZE, ChatAvatar } from "./ChatAvatar";
@@ -39,27 +40,33 @@ const MARKDOWN_COMPONENTS = {
   a: MarkdownLink,
 };
 
-const POLLY: ChatAuthor = { kind: "polly" };
-
 type Props = {
   messages: ChatMsg[];
   /** Polly is answering: the last message is the live one. */
   busy: boolean;
   /** The signed-in person, author of the user's messages. */
   me: ChatAuthor;
+  /** Who answers. */
+  answeredBy: ChatAuthor;
+  /** What a message shows under its text. */
+  under?: (message: ChatMsg) => ReactNode;
 };
 
-export function ChatMessageList({ messages, busy, me }: Props) {
+export function ChatMessageList({ messages, busy, me, answeredBy, under }: Props) {
   const shown = messages
     .map((m, i) => ({ m, i, live: busy && i === messages.length - 1 }))
     .filter(
       ({ m, live }) =>
-        m.text !== "" || (m.artifacts?.length ?? 0) > 0 || m.plan !== undefined || live,
+        m.text !== "" ||
+        (m.artifacts?.length ?? 0) > 0 ||
+        m.plan !== undefined ||
+        m.version !== undefined ||
+        live,
     );
   return shown.map(({ m, i, live }, k) => (
     <Group key={i} data-testid="chat-message" align="flex-start" gap={6} wrap="nowrap" mb="sm">
       {k === 0 || shown[k - 1].m.role !== m.role ? (
-        <ChatAvatar author={m.role === "user" ? me : POLLY} />
+        <ChatAvatar author={m.role === "user" ? me : answeredBy} />
       ) : (
         <Box
           data-testid="chat-avatar-spacer"
@@ -89,11 +96,12 @@ export function ChatMessageList({ messages, busy, me }: Props) {
             {m.text}
           </ReactMarkdown>
         ) : (
-          live && !m.artifacts?.length && <ChatWorkingMark />
+          live && !m.artifacts?.length && !m.version && <ChatWorkingMark />
         )}
         {m.artifacts?.map((a, j) => (
           <ChatArtifact key={j} artifact={a} />
         ))}
+        {under?.(m)}
         {m.text && (
           <HoverBar>
             <CopySymbolButton text={m.text} testId="chat-message-copy" />

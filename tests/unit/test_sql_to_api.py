@@ -15,6 +15,7 @@ SPARQL (REQ-2377): each exact, or refused naming the clause with no equivalent."
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
 
@@ -1520,9 +1521,10 @@ def test_sparql_of_a_join_names_each_node_by_its_class(demo):
 # --- POST /data/sql/convert ---------------------------------------------------------------------
 
 
-@pytest.fixture
-async def convert(monkeypatch, model):
-    """The served app, its acting role served ``model``."""
+@asynccontextmanager
+async def serving(monkeypatch, model, types: dict[tuple[str, str], str]):
+    """A client of the served app, its acting role served ``model``, whose vocabulary types its
+    properties ``types``."""
     import provisa.api.app as app_mod
     from httpx import ASGITransport, AsyncClient
 
@@ -1562,7 +1564,6 @@ async def convert(monkeypatch, model):
         lambda _state, role: surface if role == "org_admin" else None,
     )
     stand_in_label_map(monkeypatch, lambda *_a: model.lm)
-    types = {("Orders", "id"): "INTEGER", ("Orders", "region"): "VARCHAR"}
 
     async def vocabulary(_state, _role, _ctx, lm):
         return build_vocabulary(lm, BASE, types, Grounding())
@@ -1570,6 +1571,13 @@ async def convert(monkeypatch, model):
     monkeypatch.setattr("provisa.api.rest.sparql_router.vocabulary_for", vocabulary)
     transport = ASGITransport(app=create_app(), raise_app_exceptions=False)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
+
+
+@pytest.fixture
+async def convert(monkeypatch, model):
+    types = {("Orders", "id"): "INTEGER", ("Orders", "region"): "VARCHAR"}
+    async with serving(monkeypatch, model, types) as client:
         yield client
 
 
