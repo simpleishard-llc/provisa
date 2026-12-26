@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from provisa.federation.connector_duckdb import DuckDBMotherDuckConnector
-from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, _CatalogGate
 
 TOKEN = "md-token-that-must-not-leak"
 
@@ -109,6 +109,8 @@ def test_the_engine_signs_in_before_it_attaches():
         _raw_attached=set(),
         _raw_attach_lock=threading.Lock(),
         _released=set(),
+        _attached_as={},
+        _catalog_gate=_CatalogGate(),
         _raw_attach_ddl={},
         _unreachable={},
         _attach_source={},
