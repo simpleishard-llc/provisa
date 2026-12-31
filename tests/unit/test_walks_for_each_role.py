@@ -19,13 +19,15 @@ what they answer is held to a search of the same rows."""
 from __future__ import annotations
 
 import json
-import time
+import re
 from collections import Counter
 from collections.abc import Iterator
 from typing import Any, NamedTuple
 
 import pytest
+from sqlglot import exp
 
+from provisa.compiler import join_guard
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext, as_rule
@@ -361,6 +363,46 @@ async def test_a_walk_with_no_bound_over_one_type_joins_on_the_masked_key(
     )
 
 
+#: Keys no other value of the rows is.
+_TOLD = {
+    "public.people": [
+        {"id": 9001, "name": "Ann", "pet_id": 9101, "car_id": 9201, "boss_id": 9002},
+        {"id": 9002, "name": "Bo", "pet_id": 9102, "car_id": 9201, "boss_id": 9002},
+    ],
+    "public.pets": [{"id": 9101, "name": "Rex"}, {"id": 9102, "name": "Mia"}],
+    "public.cars": [{"id": 9201, "name": "Vw"}],
+}
+
+
+@pytest.mark.parametrize(
+    ("walk", "keyless"),
+    [
+        ("(z:People)-[r*1..2]-(g:Pets)", frozenset()),
+        ("(z:People)-[r*1..2]-(g:Pets)", frozenset({PETS})),
+        ("(z:People)-[r:BOSS*1..3]->(g:People)", frozenset()),
+        ("(z:People)-[r:BOSS*]->(g:People)", frozenset()),
+        ("(z:People)-[r*1..2]->(g)", frozenset()),
+    ],
+)
+async def test_a_node_and_a_relationship_of_a_walk_show_no_masked_key(governed, pg, walk, keyless):
+    """In none of the places their values name it: a node's id and properties, a relationship's
+    identity, start and end."""
+    model = _APART._replace(keyless=keyless)
+    for returned in ("p", "r", "nodes(p) AS n", "relationships(p) AS n", "z, g"):
+        query = f"MATCH p = {walk} RETURN {returned}"
+        shown = {}
+        for role in ("full", "keys masked"):
+            statement = _in_one_database(await governed(query, model, role))
+            shown[role] = [
+                [str(row) for row in rows]
+                for rows in (pg.answer(statement, _TOLD), _on_duckdb(statement, _TOLD))
+            ]
+        for full, masked in zip(shown["full"], shown["keys masked"]):
+            assert len(full) == len(masked) > 0
+            assert all(re.search(r"9[012]0\d", row) for row in full)
+            assert not [row for row in masked if re.search(r"9[012]0\d", row)]
+
+
 _CARRIED = ["__s0", "__k0", "__hops", "__trail", "__on_id", "__on_pet_id"]
 
 
@@ -394,7 +436,9 @@ async def test_the_walk_from_a_keyless_start_that_has_no_route_answers_nothing(g
 @pytest.mark.parametrize("role", ["full", "part of the rows"])
 async def test_a_walk_whose_type_leaves_no_node_of_its_start_is_the_start_alone(governed, pg, role):
     """Pets registers no key, and DRIVES is of people and cars. With a greatest number the walk is
-    refused by name, as every one from a keyless start to an end of any type is."""
+    refused by name, as every one from a keyless start to an end of any type is. Not held here to
+    the role that reads the key masked, which gets no row: the end is told to be the start by its
+    masked id, and the guard relates no row to itself by a key its table does not register."""
     model = _APART._replace(keyless=frozenset({PETS}))
     pets = [name for (table, _), name in _names(role).items() if table == PETS]
     walk = "(z:Pets)-[:DRIVES*0..]-(g)"
@@ -525,22 +569,27 @@ async def test_the_relationships_of_an_optional_walk_are_null_only_where_it_foun
         )
 
 
-async def test_a_walk_over_more_relationships_than_are_written_out_is_refused_soon(governed):
-    """What refuses it is judged on a few of its hops: 300 of them ran past Python's recursion
-    limit, and 201 took the guard many times what the most that are written out do."""
+async def test_a_walk_over_more_relationships_than_are_written_out_is_refused_soon(
+    governed, monkeypatch
+):
+    """What refuses it is judged on a few of its hops, whatever their number: reading all 300 took
+    the guard many times what the most that are written out do, and ran past Python's recursion
+    limit."""
     links = 300
     columns = {**_COLUMNS, PEOPLE: ("people", ["id", "name", *(f"r{n}" for n in range(links))])}
-    seconds = []
-    for count in (MOST_TAKEN, links):
-        model = Model(tuple((f"R{n}", f"r{n}", PETS) for n in range(count)))
-        began = time.process_time()
-        if count == MOST_TAKEN:
-            await governed(f"MATCH (z:People)-[*1..1]-(g:Pets) {_BOTH}", model, "full", columns)
-        else:
-            with pytest.raises(GovernanceRefused) as refused:
-                await governed(f"MATCH (z:People)-[*1..2]-(g:Pets) {_BOTH}", model, "full", columns)
-            said = refused.value.violations[0]
-            assert said.code == "V002"
-            assert f"at most {MOST_TAKEN} relationships" in said.message
-        seconds.append(time.process_time() - began)
-    assert seconds[1] < 5 * seconds[0]
+    model = Model(tuple((f"R{n}", f"r{n}", PETS) for n in range(links)))
+    read: list[int] = []
+    judge = join_guard._unrelated_tables
+
+    def judged(tree, *rules):
+        read.append(sum(1 for _ in tree.find_all(exp.Select)))
+        return judge(tree, *rules)
+
+    monkeypatch.setattr(join_guard, "_unrelated_tables", judged)
+    with pytest.raises(GovernanceRefused) as refused:
+        await governed(f"MATCH (z:People)-[*1..2]-(g:Pets) {_BOTH}", model, "full", columns)
+    said = refused.value.violations[0]
+    assert said.code == "V002"
+    assert f"at most {MOST_TAKEN} relationships" in said.message
+    assert read
+    assert max(read) < 3 * join_guard._JUDGED_FIRST

@@ -70,6 +70,22 @@ def _cypher_ok(inst: Instance, query: str) -> dict:
     return body
 
 
+#: How long the demo's entities may take to be built first, on a machine shared with other lanes.
+_FIRST_BUILDS_SECONDS = 180
+
+
+def _walk_of_entities(inst: Instance, query: str) -> dict:
+    """``query``'s answer once the entity views it reads are built: they are built after the
+    instance is ready (REQ-2281), and a read is refused by name until they are (REQ-1920)."""
+    deadline = time.monotonic() + _FIRST_BUILDS_SECONDS
+    while time.monotonic() < deadline:
+        resp = _cypher(inst, query)
+        if resp.status_code == 200 or "their build has no completion time" not in resp.text:
+            break
+        time.sleep(1)
+    return _cypher_ok(inst, query)
+
+
 def _admin_gql(inst: Instance, query: str) -> dict:
     resp = httpx.post(
         f"{inst.url}/admin/graphql", json={"query": query}, headers=_ADMIN, timeout=_TIMEOUT
@@ -127,7 +143,8 @@ def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
     another inquiry about the same pet, or by the user who made another."""
     walk = "(n:PetStore:Inquiries)-[*..5]-(mEmployees:Shelter:Employees)"
     paths = [
-        row["r"] for row in _cypher_ok(instance, f"MATCH r = {walk} RETURN r LIMIT 2500")["rows"]
+        row["r"]
+        for row in _walk_of_entities(instance, f"MATCH r = {walk} RETURN r LIMIT 2500")["rows"]
     ]
     assert paths
     for path in paths:
@@ -154,7 +171,7 @@ def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
 
 
 def test_a_variable_length_path_returning_its_ends_answers_nodes(instance):
-    body = _cypher_ok(
+    body = _walk_of_entities(
         instance,
         "MATCH r = ((a:PetStore:Inquiries)-[*..5]-(b:Shelter:Employees)) RETURN a, b LIMIT 5",
     )
