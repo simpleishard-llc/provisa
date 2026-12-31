@@ -32,6 +32,7 @@ import pyarrow as pa
 import pytest
 import respx
 import sqlglot
+from psycopg.conninfo import conninfo_to_dict
 
 from provisa.api_source import engine_cache, fill_cache
 from provisa.api_source.engine_cache import CacheLocation, create_and_insert
@@ -40,6 +41,7 @@ from provisa.api_source.models import ApiColumn, ApiColumnType
 from provisa.cache.values_cte import InlineRows, build_values_cte_sql
 from provisa.executor.session import EngineSession
 from provisa.federation.runtime import EngineRuntime
+from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
 from provisa.pgwire.pg_passthrough import (
     BorrowedPgConnection,
     PassthroughFailure,
@@ -60,6 +62,8 @@ from tests.unit.test_sql_endpoint_governance import sql_client  # noqa: F401  # 
 
 _TEXT = "zqsecret"
 _NUMBER = 98765432109876543210987
+#: Text that is not past where libpq cuts the line of a statement it quotes.
+_SHORT = "zqx"
 #: What of each value no answer, log or span may hold.
 _HELD = (_TEXT, "98765432109876")
 
@@ -172,6 +176,24 @@ def test_an_insert_sent_straight_to_the_store_that_fails_names_no_value(
     _names_no_value(raised.value)
 
 
+def _psycopg2_url(database: Any) -> str:
+    at = conninfo_to_dict(database.dsn)
+    return (
+        f"postgresql+psycopg2://{at['user']}:{at['password']}@{at['host']}:{at['port']}"
+        f"/{at['dbname']}"
+    )
+
+
+def _landing_on(land: Any) -> Any:
+    """An engine whose backend lands a source's rows with ``land``."""
+
+    class Backend:
+        async def land_source_table(self, _state: Any, **given: Any) -> str:
+            return await land(**given)
+
+    return SimpleNamespace(backend=Backend())
+
+
 @pytest.fixture(params=["duckdb", "postgresql"])
 def landing(request, database, tmp_path, bind_org, monkeypatch):
     """The engine's runtime over a real store: the DuckDB engine's own file, or a server's."""
@@ -181,6 +203,13 @@ def landing(request, database, tmp_path, bind_org, monkeypatch):
 
     bind_org("org-a")
     monkeypatch.setattr(quota, "require_storage_headroom", AsyncMock())
+    if request.param.startswith("sqlalchemy"):
+        on_duckdb = request.param == "sqlalchemy_duckdb"
+        url = f"duckdb:///{tmp_path}/engine.duckdb" if on_duckdb else _psycopg2_url(database)
+        own = SqlAlchemyFederationRuntime(url=url)
+        yield EngineRuntime(_landing_on(own.land_table), SimpleNamespace())  # type: ignore[arg-type]
+        own.close()
+        return
     runtime = DuckDBFederationRuntime(materialize_dsn=f"duckdb:///{tmp_path}/store.duckdb")
 
     class Backend:
@@ -293,6 +322,111 @@ def test_rows_put_in_a_statement_read_off_the_wire_that_fails_name_no_value(data
             read.cursor.fetch(10)
     assert raised.value.sqlstate in ("22P02", "22003")
     _names_no_value(raised.value)
+
+
+# --- a value given as text to a column of a date or a time ------------------------------------------
+
+
+def _refused_by_column_and_type(raised: BaseException, type_: str) -> None:
+    assert str(raised) == f"column 'held' was given a value that is not of type {type_}"
+    assert raised.__cause__ is None and raised.__context__ is None
+    _names_no_value(raised)
+
+
+@pytest.mark.parametrize("type_", ["date", "time", "timestamp", "timestamptz"])
+@pytest.mark.parametrize("value", [_TEXT, f"1961-04-12 ({_TEXT})"])
+def test_text_that_is_no_date_is_refused_by_column_and_type(type_, value):
+    from provisa.core.ir_arrow import arrow_value
+    from provisa.federation.databricks_store import _arrow_value
+    from provisa.federation.materialize_exec import coerce_temporal_row
+    from provisa.federation.mssql_warehouse_runtime import _coerce
+
+    converters = [
+        lambda: coerce_temporal_row({"held": value}, {"held": type_}),
+        lambda: _coerce(value, type_, "held"),
+    ]
+    if type_ != "time":  # Arrow is given a time as its text
+        converters += [
+            lambda: _arrow_value(value, type_, "held"),
+            lambda: arrow_value(value, type_, column="held"),
+        ]
+    for convert in converters:
+        with pytest.raises(ValueError) as raised:
+            convert()
+        _refused_by_column_and_type(raised.value, type_)
+
+
+@pytest.mark.parametrize(
+    ("type_", "value"),
+    [("double", _TEXT), ("numeric(5,2)", _TEXT), ("vector", _TEXT), ("json", {_TEXT.encode(): 1})],
+)
+def test_a_value_arrow_is_not_given_is_refused_by_column_and_type(type_, value):
+    from provisa.core.ir_arrow import arrow_value
+
+    with pytest.raises(ValueError) as raised:
+        arrow_value(value, type_, decimal=lambda _: pa.decimal128(5, 2), column="held")
+    _refused_by_column_and_type(raised.value, type_)
+    with pytest.raises(ValueError, match="^a column was given a value that is not of type"):
+        arrow_value(value, type_, decimal=lambda _: pa.decimal128(5, 2))
+
+
+@pytest.mark.parametrize("landing", ["sqlalchemy_duckdb", "sqlalchemy_psycopg2"], indirect=True)
+@pytest.mark.parametrize("type_", ["date", "time", "timestamp", "timestamptz"])
+async def test_a_landing_on_a_sqlalchemy_engine_that_fails_names_no_value(landing, type_, request):
+    schema = "main" if request.node.callspec.params["landing"] == "sqlalchemy_duckdb" else "public"
+    with pytest.raises(ValueError, match=f"column 'id' .* not of type {type_}$") as raised:
+        await landing.land_source_table(
+            schema=schema,
+            table=f"dated_{type_}",
+            columns=[("id", type_), ("region", "text")],
+            rows=[{"id": None, "region": "north"}, {"id": _TEXT, "region": "south"}],
+        )
+    _names_no_value(raised.value)
+
+
+# --- a statement a driver writes the values of a row into --------------------------------------------
+
+
+@pytest.mark.parametrize("landing", ["sqlalchemy_psycopg2"], indirect=True)
+async def test_a_statement_refused_with_its_line_names_no_value(landing):
+    """PostgreSQL's error of a type (class 42) quotes the line it is placed in, which has the row."""
+    with pytest.raises(Exception, match="is of type boolean") as raised:
+        await landing.land_source_table(
+            schema="public",
+            table="b",
+            columns=[("v", "boolean"), ("r", "text")],
+            rows=[{"v": 5, "r": _SHORT}],
+        )
+    assert "LINE 1" not in str(raised.value)
+    assert _SHORT not in "".join(traceback.format_exception(raised.value))
+
+
+def test_a_statement_that_holds_no_row_keeps_its_line(database):
+    statement = BoundStatement("SELECT gone FROM pg_class", (), None)
+    with psycopg.connect(database.dsn) as conn, pytest.raises(psycopg.Error) as raised:
+        with source_errors(statement):
+            conn.execute(statement.text.encode())
+    assert "LINE 1: SELECT gone" in str(raised.value)
+
+
+def test_a_lone_surrogate_in_an_insert_of_chdb_names_no_value():
+    from provisa.federation.clickhouse_runtime import _EmbeddedBackend
+
+    backend = _EmbeddedBackend()
+    try:
+        backend.command("CREATE TABLE held (v String) ENGINE = Memory")
+        for sent in (
+            lambda: backend.command(f"INSERT INTO held VALUES ('{_TEXT}\ud800')"),
+            lambda: backend.query("SELECT {p1:String}", {"p1": f"{_TEXT}\ud800"}),
+            lambda: backend.query_arrow(f"SELECT '{_TEXT}\ud800'"),
+        ):
+            with pytest.raises(ValueError, match="not Unicode") as raised:
+                sent()
+            _names_no_value(raised.value)
+        backend.command("INSERT INTO held VALUES ('\U0001f600')")
+        assert backend.query("SELECT v FROM held")[0] == [("\U0001f600",)]
+    finally:
+        backend.close()
 
 
 # --- a statement of a role with a row rule, over each protocol ------------------------------------
@@ -443,3 +577,39 @@ async def test_what_an_error_says_is_read_wherever_its_protocol_records_it(
     seen = {"answer": said, "log": caplog.text, "span": spans}
     assert refused and spans
     assert [where for where, text in seen.items() if _TEXT in text] == told_in
+
+
+@pytest.mark.parametrize("held", ["date", "line"])
+@pytest.mark.parametrize("protocol", ["http", "pgwire", "ticket", "flight_sql"])
+async def test_a_filtered_role_of_a_sqlalchemy_engine_is_told_no_value(
+    served, database, protocol, held, caplog, otel_spans, monkeypatch, tmp_path
+):
+    """The rows landed on a SQLAlchemy engine: text in a date's column, and over psycopg2 a number
+    in a boolean's, whose error quotes the line of the statement the row is written in."""
+    from provisa.api.data import materialization
+
+    _, asks = served
+    url = f"duckdb:///{tmp_path}/engine.duckdb" if held == "date" else _psycopg2_url(database)
+    type_, value, region = ("date", _TEXT, "south") if held == "date" else ("boolean", 5, _SHORT)
+    runtime = SqlAlchemyFederationRuntime(url=url)
+    engine = EngineRuntime(_landing_on(runtime.land_table), SimpleNamespace())  # type: ignore[arg-type]
+
+    async def put(*_args: Any, **_kwargs: Any) -> tuple[dict, dict, dict]:
+        await engine.land_source_table(
+            schema="main" if held == "date" else "public",
+            table="s",
+            columns=[("v", type_), ("r", "text")],
+            rows=[{"v": value, "r": region}],
+        )
+        return {}, {}, {}
+
+    monkeypatch.setattr(materialization, "_materialize_api_to_engine_cache", put)
+    try:
+        with caplog.at_level(logging.DEBUG):
+            refused, said = await asks[protocol]("SELECT id FROM public.people WHERE id > 0")
+    finally:
+        runtime.close()
+    spans = "".join(span.to_json() for span in otel_spans.get_finished_spans())
+    assert refused and ("not of type date" if held == "date" else "is of type boolean") in said
+    for text in (said, caplog.text, spans):
+        assert _TEXT not in text and _SHORT not in text, text
