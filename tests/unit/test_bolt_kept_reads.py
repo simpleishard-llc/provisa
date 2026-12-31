@@ -829,6 +829,7 @@ def test_a_revocation_holds_within_five_seconds_on_an_open_connection(secured, g
         _made_kept(secured, client, _ONE, id=1)
         _write(secured, gone.format(name))
         saved = time.monotonic()
+        answered = 0
         while True:
             began = time.monotonic()
             try:
@@ -836,11 +837,16 @@ def test_a_revocation_holds_within_five_seconds_on_an_open_connection(secured, g
             except AssertionError as closed:
                 assert "the server closed the connection" in str(closed)  # noqa: PT017
                 break
+            except ConnectionResetError:  # how macOS says the server closed it
+                break
             if ran[1] != msg.SUCCESS:
                 break
             assert began - saved < 5
             client.said(msg.PULL, {"n": -1})
-    assert _keep(secured, False) > 0  # until then, from the kept read
+            answered += 1
+    # Until then, from the kept read. The server reads what changed once a second
+    # (access_watch.EVERY_S): when it does so before the first RUN, that one is refused.
+    assert _keep(secured, False) > 0 or not answered
 
 
 def test_what_a_graph_session_holds_is_python_to_read(secured):
