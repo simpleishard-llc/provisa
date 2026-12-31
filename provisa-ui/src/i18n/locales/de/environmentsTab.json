@@ -151,6 +151,8 @@
     "selectTitle": "Objekte, die dieser Merge überträgt",
     "selectHelp": "Haken Sie Objekte an, um nur diese zu mergen. Lassen Sie alle Kästchen leer, um das gesamte Modell zu mergen.",
     "pulledIn": "Ebenfalls übertragen, weil die Auswahl sie erfordert:",
+    "regenerated": "Das SQL dieser generierten Views wird aus dem neu geschrieben, was es im Ziel generiert:",
+    "keptGenerated": "Diese Views werden generiert, daher wird das SQL aus dem Remote-Repository nicht verwendet. Um es zu behalten, legen Sie es in einer View mit anderem Namen ab:",
     "rebuild": "Neu aufbauen",
     "rebuilt": "Das Modell von {{env}} wurde erneut ins Repository committet.",
     "rebuildFailed": "{{env}} ist weiterhin abgewichen, weil der Commit nicht angekommen ist.",

@@ -1,6 +1,6 @@
 # Embed an Agent in Your Application
 
-People can talk to one of your agents inside the application they already use. In a React application, one component draws the whole chat. If you want to draw it yourself, a hook holds the conversation and leaves the screen to you.
+People can talk to one of [your agents](define-an-agent.md) inside the application they already use. In a React application, one component draws the whole chat. If you want to draw it yourself, a hook holds the conversation and leaves the screen to you.
 
 The agent is the same one people meet on its page in Provisa. It opens with the same message and suggested questions, answers from the same data, and asks for confirmation before it changes anything.
 
@@ -167,7 +167,7 @@ The answer is a stream of server-sent events. Each `data:` line holds one JSON o
 | `awaiting_client_tools` | The answer is paused until your application replies. |
 | `usage` | The tokens this answer has used so far, and their cost where it is known. |
 | `error` | `error`: why the answer failed, in words for the person. |
-| `done` | The answer is complete. |
+| `done` | The answer is complete. `prior_messages`: the tool calls the server made for it and their results. Send them before the answer's text with the next message, so that the agent knows what it did. Left out when there are none, and for a person who may not open the Explore pages. |
 
 Ignore a `type` you do not know. New ones can be added within a format.
 

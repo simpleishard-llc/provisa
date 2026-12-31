@@ -118,6 +118,7 @@ Les deux vues ont une ligne par enregistrement d'entité en service. Les enregis
 - `hub_key`, la clé de l'enregistrement et la clé primaire de la vue ;
 - `display_name` ;
 - `aliases`, les noms normalisés que portent ses sources, joints par `; ` ;
+- `sources`, les tables avec une ligne rapprochée de lui, jointes par `, ` ;
 - une colonne par type d'identifiant, comme `lei` ;
 - une colonne par attribut, contenant sa valeur retenue ;
 - `authoritative_key`, pour une entité à clé.

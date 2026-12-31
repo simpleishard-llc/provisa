@@ -23,7 +23,8 @@ only the kept reads of the sources named end.
 
 Rows held hot of a table that answer every read (REQ-236) decide the reads of that table alone, and
 a busy server loads, reloads and drops them all the time: their change moves a turn of the table's
-own (:func:`tables_moved`), and only the kept reads that read one of the tables named end. No kept
+own (:func:`tables_moved`), and only the kept reads that read one of the tables named end. So does
+a change of the indexes built on a table's copy in the engine's store (``core.source_indexes``). No kept
 read holds hot rows (a statement given them is not kept); one of the table is decided as read
 without them, so it is decided again. One held for the engine's reads alone decides no kept read.
 

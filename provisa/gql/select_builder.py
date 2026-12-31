@@ -778,6 +778,10 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     ) -> exp.Expr:
         """Emit SELECT expression for a bare relationship variable."""
         self._graph_vars[alias or expr_text] = graph_var_kind_edge
+        return exp.alias_(self._rel_value(expr_text), alias or expr_text)
+
+    def _rel_value(self, expr_text: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The relationship ``expr_text`` between labelled nodes, as RETURN answers it."""
         endpoints = getattr(self, "_rel_var_endpoints", {}).get(expr_text)
         if endpoints:
             _, _, tgt_alias, tgt_nm, _ = endpoints
@@ -799,7 +803,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 )
         else:
             edge_expr = exp.Null()
-        return exp.alias_(edge_expr, alias or expr_text)
+        return edge_expr
 
     def _select_node_var(
         self,
@@ -902,7 +906,12 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         alias: str | None,
         graph_var_kind_edge: "GraphVarKind",
     ) -> exp.Expr:
-        """Emit SELECT expression for a variable-length relationship variable (e.g. c from [c*..5]).
+        """Emit SELECT expression for a variable-length relationship variable (e.g. c from [c*..5])."""
+        self._graph_vars[alias or expr_text] = graph_var_kind_edge
+        return exp.alias_(self._varlen_rel_value(expr_text), alias or expr_text)
+
+    def _varlen_rel_value(self, expr_text: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The relationships of a variable-length hop, as RETURN answers them.
 
         Flat-join paths: JSON_ARRAY of edge objects from the resolved schema path steps.
         A session walk: the relationships of its trail (path_walk).
@@ -910,14 +919,13 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         """
         path_var = self._varlen_rel_vars[expr_text]
         path_step_info = getattr(self, "_path_steps", {}).get(path_var)
-        self._graph_vars[alias or expr_text] = graph_var_kind_edge
         trail = self._walk_trails.get(expr_text)
         if trail is not None:
             # REQ-751: a session walk's relationships, in the order it took them.
-            return exp.alias_(trail[1].copy(), alias or expr_text)
+            return trail[1].copy()
         if path_step_info is not None:
-            return exp.alias_(self._step_edges_json(path_step_info[1]), alias or expr_text)
-        return exp.alias_(exp.Null(), alias or expr_text)
+            return self._step_edges_json(path_step_info[1])
+        return exp.Null()
 
     def _step_edges_json(self, step_edges: list) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The relationships of a path's fixed steps, as a JSON array of edge objects."""

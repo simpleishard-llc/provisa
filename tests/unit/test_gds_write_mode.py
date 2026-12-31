@@ -56,7 +56,7 @@ class Graph:
         self.state = state
         self.asked: list[str] = []
 
-    async def execute(self, query, params, role, roles=None, internal=False):
+    async def execute(self, query, params, role, roles=None, internal=False, columnar=None):
         """``provisa.bolt.session._execute_cypher`` over the harness's DuckDB."""
         from provisa.cypher.parser import parse_cypher
         from provisa.ephemeral import seam
@@ -64,6 +64,7 @@ class Graph:
         from provisa.gql.graph_rewriter import apply_graph_rewrites
         from provisa.gql.translator import cypher_to_sql
         from provisa.graph_analytics import node_numbers
+        from provisa.graph_analytics.columnar import _Gathering
         from provisa.transpiler.transpile import transpile_to_duckdb
 
         h, session = self.h, temp_tables.current()
@@ -87,6 +88,11 @@ class Graph:
         names = [d[0] for d in ran.description]
         raw = ran.fetchall()
         cap = self.state.roles[role].get("max_rows")  # the pipeline's row cap (REQ-005)
+        if columnar is not None and not graph_vars:  # as columnar.answered answers one
+            gathered = _Gathering(names)
+            gathered.rows(raw[:cap])
+            found = await gathered.finished(self.state, put.columns, columnar)
+            return found.names, found, None
         raw = take_overrun([dict(zip(names, r, strict=True)) for r in raw[:cap]])
         rows = [to_serializable(r, keep_values=True) for r in assemble_rows(raw, graph_vars)]
         if not internal:

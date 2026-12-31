@@ -1092,6 +1092,9 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         self._pool: ConnectionPool[psycopg.Connection[Any]] | None = None
         # Who lends the pool's connections: it holds the ones no request uses (REQ-2404).
         self._lender: pgexec.Lender[_Held] | None = None
+        # How many answers may keep a connection while their clients take the rows at their own
+        # pace: at most half of them, so the next read finds one (REQ-2404).
+        self.half_read = threading.BoundedSemaphore(0)
         # A shrink is scheduled (_shrink_later): at most one waits at a time.
         self._shrink_due = False
         # Reentrant: a stream collected while it is held gives its connection back (_release).
@@ -1158,6 +1161,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         """Lend ``pool``'s connections."""
         self._lender = _pgexec().Lender(pool.min_size, pool.max_size)
         self._lending[id(self._lender)] = self
+        self.half_read = threading.BoundedSemaphore(pool.max_size // 2)
         self._pool = pool
 
     @classmethod

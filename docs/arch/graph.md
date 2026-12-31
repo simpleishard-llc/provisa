@@ -19,6 +19,9 @@ Each procedure is a built-in command, declared in `provisa/core/apoc_commands.ya
 | `algorithms.py` | Centrality, components, triangles and core values |
 | `communities.py` | Louvain, Leiden and label propagation |
 | `relationship_modes.py` | The configuration and modes of the similarity and path algorithms, whose `mutate` adds relationships |
+| `columnar.py` | A governed Cypher read answered as columns, which a projection is made from |
+| `arrays.py` | A projection's arrays as Python reads them: what an algorithm runs over |
+| `kept.py` | The copies of projections a server process keeps between calls |
 | `similarity.py` | Node similarity and k nearest neighbours |
 | `paths.py` | Shortest paths, breadth-first and depth-first search and spanning trees |
 | `path_values.py` | The `path` column: the nodes read as the calling role, and the relationships between them |
@@ -27,7 +30,13 @@ Each procedure is a built-in command, declared in `provisa/core/apoc_commands.ya
 
 ## Projections
 
-A projection is stored in the control plane, in the `graph_projections` table, so every server process reads the same one. An algorithm loads it as a `networkx.MultiDiGraph`. `gds.graph.project` writes one Cypher query per label and one per relationship type, while `gds.graph.project.cypher` runs the two queries it is given. Both go through the pipeline every Cypher read takes, as the calling role, so row rules and hidden tables shape the graph before any algorithm sees it.
+A projection is stored in the control plane, in the `graph_projections` table, so every server process reads the same one. It is held as binary arrays: the node ids, their labels and properties, and the relationships by the node each leaves, with their types and values. `rust/ops/graph` makes, packs and reads them. `gds.graph.project` writes one Cypher query per label and one per relationship type, while `gds.graph.project.cypher` runs the two queries it is given. Both go through the pipeline every Cypher read takes, as the calling role, so row rules and hidden tables shape the graph before any algorithm sees it.
+
+The row is the record. A server process keeps the arrays it last read or wrote outside Python, so a call copies nothing and Python's garbage collector has no graph to walk. Every call asks the row for its version, which each write changes, and a copy of another version is not used. A drop, a mutate or the end of the graph session frees the copies, and tells the other processes to free theirs. The copies of one process take at most 512 MB together (`kept.LIMIT_BYTES`), and the least used goes first. A larger projection is read from its row at each call.
+
+A projection stored as JSON, the form before the arrays, is refused with a word to project it again. Projecting under the same name replaces it.
+
+`gds.graph.project` and `gds.graph.project.cypher` read their queries as columns, and keep node ids and texts as positions in an array. How the answer arrives depends on the engine. PostgreSQL's comes in batches from a cursor, unless the server has to buffer that read (a role's own time limit, for one). DuckDB's comes as an Arrow table, whose ids and numbers never become Python rows. An engine whose driver gives rows holds them until the columns are made. A query that returns nodes or relationships themselves is read by rows.
 
 Only structure is read. Property projections, relationship weights and seed values are refused by name.
 
@@ -60,11 +69,11 @@ In a Cypher projection the `id`, `source` and `target` columns take `id(n)`, `el
 | `gds.eigenvector` | Provisa, by power iteration over a scipy sparse matrix |
 | `gds.betweenness` | Provisa, with Brandes' algorithm |
 | `gds.closeness`, `gds.closeness.harmonic` | scipy's shortest paths |
-| `gds.degree` | networkx |
-| `gds.wcc`, `gds.scc` | networkx |
-| `gds.louvain`, `gds.leiden` | Provisa: networkx has no Leiden, and its Louvain takes no `maxIterations` |
+| `gds.degree` | Provisa, over a scipy sparse matrix |
+| `gds.wcc`, `gds.scc` | scipy's connected components |
+| `gds.louvain`, `gds.leiden` | Provisa |
 | `gds.labelPropagation` | Provisa |
-| `gds.triangleCount`, `gds.localClusteringCoefficient` | networkx's list of triangles |
+| `gds.triangleCount`, `gds.localClusteringCoefficient` | Provisa, over the neighbours each two neighbours share |
 | `gds.kcore` | Provisa, by removing the node with the fewest relationships again and again |
 | `gds.nodeSimilarity` | Provisa, over the nodes each two nodes both lead to |
 | `gds.knn` | Provisa, over numpy arrays, comparing every two nodes |
@@ -74,7 +83,7 @@ An algorithm runs in a worker thread, so a long one does not hold up other reque
 
 **PageRank.** Every node starts with a score of `1 - d` and sends it, shared over its outgoing relationships. A node adds `d` times what it is sent to its score, and passes that change on if it is above `tolerance`. ArticleRank shares each score over the node's out-degree plus the average out-degree. When either runs out of iterations it answers the scores it has, with `didConverge` set to false.
 
-**Parallel relationships.** Two relationships between the same nodes count twice wherever relationships or paths are counted. Triangles and the clustering coefficient count neighbours, so there they are one. networkx reads them as one, which is why betweenness and core values are computed here.
+**Parallel relationships.** Two relationships between the same nodes count twice wherever relationships or paths are counted. Triangles and the clustering coefficient count neighbours, so there they are one.
 
 **Direction.** Closeness and harmonic centrality use the distance from every other node to the one being scored. Leiden, triangle count, local clustering coefficient, k-core and spanning tree refuse a projection with a relationship type that is not `UNDIRECTED`. `gds.graph.project.cypher` has no orientation, so those five need `gds.graph.project`.
 
