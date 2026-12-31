@@ -623,12 +623,11 @@ _WRITTEN_AS_POSTGRES_OWN: frozenset[type[exp.Expr]] = frozenset(
 @functools.cache
 def _grammar_words() -> frozenset[str]:
     """The words of PostgreSQL's grammar no function is called by, unquoted (``coalesce``,
-    ``row``). The JSON ones are left out: a server older than 16 has functions of those names."""
+    ``row``). A server older than 16 may define a function by one of the JSON ones, and says so
+    where it is asked what it defines (:func:`may_be_the_databases`)."""
     from provisa.pgcatalog_core.pg17_overloads import PG_KEYWORDS  # noqa: PLC0415
 
-    return frozenset(
-        word for word, kind, *_ in PG_KEYWORDS if kind in "RC" and not word.startswith("json")
-    )
+    return frozenset(word for word, kind, *_ in PG_KEYWORDS if kind in "RC")
 
 
 @functools.cache

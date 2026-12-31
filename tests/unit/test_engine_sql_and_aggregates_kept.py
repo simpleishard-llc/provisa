@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest import mock
 
 import duckdb
 import psutil
@@ -44,6 +45,7 @@ import pytest
 import sqlalchemy as sa
 import sqlglot
 import sqlglot.expressions as exp
+from psycopg_pool import ConnectionPool
 
 from provisa.api import http_graphql, http_sql, kept_reads
 from provisa.api.data import endpoint_dev
@@ -55,6 +57,7 @@ from provisa.executor.drivers.duckdb_arrow import (
     engine_rows,
     written_as_its_rows,
 )
+from provisa.executor.drivers.postgresql import PostgreSQLDriver, _Held
 from provisa.executor.json_encoders import _encoders, arrow_batches
 from provisa.executor.result import QueryResult
 from provisa.federation.duckdb_backend import DuckDBBackend
@@ -838,8 +841,8 @@ def test_what_a_databases_own_function_does_ends_with_its_request(on, postgres, 
     seen = _ask(on.boot, sees, role="masked", **_PYTHONS)
     assert seen.status == 200, seen
     pythons = _ask(on.boot, sql, **_PYTHONS)
-    # DuckDB has no such function.
-    assert (pythons.status == 200) == (on.engine == "pg"), pythons
+    # REQ-870, REQ-1156: no caller's statement calls it by name, whichever engine's database has it.
+    assert pythons.status == 403, pythons
     for _ in range(6):
         assert _ask(on.boot, sql) == pythons
     with ThreadPoolExecutor(6) as pool:
@@ -889,6 +892,32 @@ def _changing(name: str, returns: str, value: str, key: int) -> str:
     )
 
 
+def _all_answer(boot: WorkerBoot, asked: list[str]) -> bool:
+    """Whether every one of many reads at once is answered."""
+    with ThreadPoolExecutor(6) as pool:
+        for how in ({}, _PYTHONS):
+            answers = pool.map(
+                lambda n: _ask(boot, asked[n % len(asked)], role="masked", **how), range(36)
+            )
+            if {answer.status for answer in answers} != {200}:
+                return False
+    return True
+
+
+def test_a_connection_closed_before_it_is_put_back_is_not_waited_for():
+    """REQ-2404: libpq has let go of it, a wipe's results still to come or not."""
+    session = mock.Mock(discarded=False)
+    for closed in (True, False):
+        pool = mock.Mock(spec=ConnectionPool)
+        conn = mock.Mock(closed=closed, _pool=pool)
+        lender = mock.Mock()
+        session.reset_mock()
+        PostgreSQLDriver.put_back(cast("Any", _Held(lender, conn, session, {})))
+        assert session.settle.called is not closed
+        pool.putconn.assert_called_once_with(conn)
+        lender.returned.assert_called_once_with()
+
+
 @pytest.mark.parametrize("number, form", enumerate(_UNTOLD), ids=list(_UNTOLD))
 def test_what_a_kept_read_leaves_is_undone_before_the_next(on, postgres, number, form):
     """REQ-2404: whatever the read's statement says of itself."""
@@ -916,18 +945,22 @@ def test_what_a_kept_read_leaves_is_undone_before_the_next(on, postgres, number,
         _stays_kept(on.boot, sql)
     with _defined(on, postgres, made):
         if later:
+            # A connection that has planned the read runs what it planned: each is opened anew.
             with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
                 conn.execute(
                     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = "
-                    "current_database() AND state LIKE 'idle%' AND query ILIKE '%round%' "
-                    "AND pid <> pg_backend_pid()"
+                    "current_database() AND state LIKE 'idle%' AND pid <> pg_backend_pid() "
+                    # The engine's: one was last sent its wipe, or, were there none, the read.
+                    "AND (query LIKE 'CLOSE ALL;%' OR query ILIKE 'SELECT%round%')"
                 )
-            time.sleep(1)  # the pools learn of it
+            _until(lambda: _all_answer(on.boot, sees))
         for _ in range(4):
             served = _state(on.boot)["served"]
             answers = [_ask(on.boot, sql) for _ in range(10)]
             if on.engine == "pg":  # DuckDB defines neither the cast nor the name
                 assert answers[-1].status == 200, answers[-1]
+            if on.engine == "pg" and later:  # the database's own ran, not PostgreSQL's
+                assert json.loads(answers[-1].body)["column_types"] == ["numeric"]
             if on.engine == "pg" and form == "a cast":
                 assert _state(on.boot)["served"] > served, _state(on.boot)["why"]
             _nothing_left(on, postgres, key)
@@ -943,6 +976,8 @@ def test_what_a_kept_read_leaves_is_undone_before_the_next(on, postgres, number,
         ("SELECT max(lower(a)) FROM t", {"lower", "own"}, True),
         ("SELECT max(lower(a)) FROM t", {"own", "upper"}, False),
         ("SELECT count(*) FROM t WHERE a = 1", {"lower"}, False),
+        ("SELECT json_array(a) FROM t", {"json_array"}, True),
+        ("SELECT json_array(a) FROM t", {"lower"}, False),
         # What a node writes is not always the name it has.
         ("SELECT a ->> 'b' FROM t", {"lower"}, True),
         ("SELECT a ->> 'b' FROM t", {"own"}, False),
@@ -993,6 +1028,7 @@ _ENGINES_OWN = [
     'SELECT row(a, 2), coalesce(a, b), CASE WHEN a THEN b END, a::tsvector, a::"char" FROM t',
     "SELECT provisa_digest(a, b), levenshtein(a, b), a::vector(3) <-> b FROM t",
     "SELECT a OPERATOR(pg_catalog.+) b FROM t",
+    "SELECT json_array(a, b), json_object('a': b) FROM t",  # a Cypher path's nodes
     "SELECT x.a FROM (SELECT x.a FROM t AS x WHERE x.b > 1) x",
     "SELECT p.a FROM (SELECT * FROM (SELECT 1 AS a) q) p",
     "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT r.n + 1 FROM r) SELECT r.n FROM r",
@@ -1003,6 +1039,7 @@ _ENGINES_OWN = [
 #: Statements the engine's database may define a part of.
 _THE_DATABASES = [
     "SELECT own(a) FROM t",
+    'SELECT "json_array"(a) FROM t',
     "SELECT hex(a) FROM t",
     'SELECT "Own"(a) FROM t',
     'SELECT "JSONB_EACH"(a) FROM t',

@@ -1282,9 +1282,10 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     def put_back(cls, held: _Held) -> None:
         """Give ``held`` back to psycopg's pool, which closes it or keeps it."""
         try:
-            held.session.settle()
-            if held.session.discarded:
-                held.conn.close()  # psycopg's pool may lend it again: one not wiped is not kept
+            if not held.conn.closed:  # a closed one's address is no connection's
+                held.session.settle()
+                if held.session.discarded:
+                    held.conn.close()  # psycopg's pool may lend it again: only wiped ones are
             cls._pool_of(held).putconn(held.conn)
         finally:
             held.lender.returned()
