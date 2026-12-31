@@ -181,6 +181,7 @@ const how = (over: object = {}) => ({
       right: { table: "users", column: "id" },
     },
   ],
+  left_out: [],
   terms: [],
   by_name_only: false,
   model_input: {
@@ -895,6 +896,32 @@ describe("how this was answered", () => {
       joins: [{ left: { table: "a", column: null }, right: { table: "b", column: null } }],
     });
     expect(fact("joins")).toHaveTextContent("a and b, by a condition other than equal columns");
+  });
+
+  it("lists at the table the served columns the answer leaves out, and none when there are none", async () => {
+    await answeredHow();
+    expect(screen.queryByTestId("agent-columns-left-out")).not.toBeInTheDocument();
+    screen.getByTestId("agent-new-conversation").click();
+    await waitFor(() => expect(screen.queryByTestId("nl-how")).toBeNull());
+    await answerAgain({
+      left_out: [{ table: "employees", columns: ["department", "hire_date", "ssn"] }],
+    });
+    const card = screen.getByTestId("agent-result-answer");
+    expect(within(card).getByTestId("agent-columns-left-out")).toHaveTextContent(
+      "Columns not shown: department, hire_date, and ssn",
+    );
+  });
+
+  it("names the table of each column left out where the answer shows several", async () => {
+    await answeredHow({
+      left_out: [
+        { table: "employees", columns: ["ssn"] },
+        { table: "shifts", columns: ["id", "starts"] },
+      ],
+    });
+    expect(screen.getByTestId("agent-columns-left-out")).toHaveTextContent(
+      "Columns not shown: employees (ssn) and shifts (id, starts)",
+    );
   });
 
   it("counts the rows the agent read to write its answer", async () => {

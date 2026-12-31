@@ -249,12 +249,13 @@ def test_cypher_walks_the_default_demos_table_relationships_between_records(defa
 
 
 #: The query the UI opens from the relationship of ``users`` to the party's golden record
-#: (provisa-ui recordSql).
+#: (provisa-ui recordSql). It joins on the email, a key of ``users`` and so on its Class
+#: (REQ-2141): an identifier is more decisive than a name.
 _GOLDEN_EMAIL = (
     'select s."id", s."name", s."email", j."rung", g."email_address" as "golden_email_address", '
     'h."first_seen" from "pet_store"."users" as s '
-    'join "pet_store"."pet_store_entity_links" as j on s."name" = j."raw_value" '
-    "and j.\"source_ref\" = 'users.name' "
+    'join "pet_store"."pet_store_entity_links" as j on s."email" = j."raw_value" '
+    "and j.\"source_ref\" = 'users.email' "
     'left join "entities"."party__golden" as g on j."hub_key" = g."hub_key" '
     'left join "entities"."party" as h on j."hub_key" = h."hub_key" limit 25'
 )
@@ -281,15 +282,11 @@ def test_a_customers_email_is_answered_beside_its_golden_email(default_demo):
         time.sleep(2)
     rows = answered.json()["data"]["sql"]
     assert rows, "no user is linked to a party"
-    # REQ-2475: a similar name is a suggestion, told by its rung: the record is another's.
-    suggested = [r for r in rows if r["rung"] == "probabilistic"]
-    assert {(r["name"], r["golden_email_address"]) for r in suggested} == {
-        ("Bob Martinez", "r.martinez@shelter.example")
-    }
+    # Every user holds an email, and one email is one person, so no row is only a suggestion.
+    assert len(rows) == 13
     for row in rows:
-        if row not in suggested:
-            assert row["golden_email_address"] == row["email"].lower(), row
-        assert row["rung"] and row["first_seen"], row
+        assert row["golden_email_address"] == row["email"].lower(), row
+        assert row["rung"] and row["rung"] != "probabilistic" and row["first_seen"], row
     # Cypher follows the same relationship.
     walk = (
         "MATCH (u:PetStore:Users)-[:IS_PARTY_GOLDEN]->(g) RETURN u.email AS a, g.emailAddress AS b"

@@ -37,7 +37,8 @@ from provisa.api import (
     http_sparql,
     otel_setup,
 )
-from provisa.core import egress, model_epochs
+from provisa.core import config_watch, egress, model_epochs
+from provisa.encryption import org_encryption_loaded
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire import _pipeline, served_plan
 from tests.settled_main import WithRoutes, epoch_moves, settled
@@ -147,6 +148,22 @@ DuckDBFederationRuntime._run_sync = _counted_run  # type: ignore[method-assign]
 DuckDBFederationRuntime._driven = _counted_driven  # type: ignore[method-assign]
 
 
+#: Whether the deployment org's encryption ring was resolved (REQ-1574) when this worker's watcher
+#: started, which is before anything reloads the model.
+_ring_at_start: list[bool] = []
+_start_watch = config_watch.start
+
+
+def _recorded_start(targets: Any) -> None:
+    from provisa.api.app import state
+
+    _ring_at_start.append(org_encryption_loaded(state.org_id))
+    _start_watch(targets)
+
+
+config_watch.start = _recorded_start
+
+
 async def _state(_request: Request) -> JSONResponse:
     from provisa.api.app import state
     from provisa.auth.wiring import resolve_default_org_id
@@ -171,6 +188,7 @@ async def _state(_request: Request) -> JSONResponse:
             "passes": build_after_answer.pending(),
             "why": _last[0],
             "passed": http_graphql.passed(),
+            "ring_at_start": _ring_at_start[0],
         }
     )
 
