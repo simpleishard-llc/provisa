@@ -516,16 +516,17 @@ class _Reader:
         region the table (or the view it is) names. No data_residency grant decides a read
         (REQ-1921, a region confers no right); the ones covering that region, which decide where
         the data may be kept, are named beside it."""
+        none = [] if self.governance else None  # not named to this viewer, never "no role"
         if self.region is None:
-            return {"readable": True, "decided_by": NOT_REGIONAL, "home": None, "grants": []}
+            return {"readable": True, "decided_by": NOT_REGIONAL, "home": None, "grants": none}
         # A built-in source's tables are in no registry: they name no region.
         table = self.model.tables.get(tid)
         if table is None:
-            return {"readable": True, "decided_by": NO_HOME, "home": None, "grants": []}
+            return {"readable": True, "decided_by": NO_HOME, "home": None, "grants": none}
         readable, decided_by, home = residency(
             self.state, table, self.model.sources.get(table.source_id), self.region
         )
-        grants = self._covering(home) if home is not None and self.governance else []
+        grants = self._covering(home) if home is not None and self.governance else none
         return {"readable": readable, "decided_by": decided_by, "home": home, "grants": grants}
 
     def _covering(self, home: str) -> list[str]:

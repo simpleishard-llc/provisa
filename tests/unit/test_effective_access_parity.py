@@ -324,7 +324,14 @@ async def test_a_value_the_request_does_not_carry_is_bound_as_the_statement_bind
 async def test_a_set_reads_each_column_as_the_role_that_admits_the_row(build):
     """REQ-1620: east reads card masked on its rows and west reads it as it is on its own."""
     built = build(
-        [_role("east"), _role("west")],
+        # Beside them, a role with no data surface and one that does not reach the table: neither
+        # is a reader of it.
+        [
+            _role("east"),
+            _role("aside", domain_access=["hr"]),
+            _role("empty", capabilities=[]),
+            _role("west"),
+        ],
         [
             _table(
                 ORDERS,
@@ -340,7 +347,7 @@ async def test_a_set_reads_each_column_as_the_role_that_admits_the_row(build):
         # REQ-2059: the first entry a reader's chain holds applies; west's is no mask.
         {"card": [{"to": ["west"], "mask": None}, {"to": ["east"], "mask": CARD_MASK}]},
     )
-    explained = built.explain(["east", "west"])
+    explained = built.explain(["east", "aside", "empty", "west"])
     [table] = explained["tables"]
     acting = explained["acting"]
     governed = await _governed(acting, {}, 'SELECT * FROM "finance"."orders"')
@@ -350,6 +357,7 @@ async def test_a_set_reads_each_column_as_the_role_that_admits_the_row(build):
     card = next(c for c in table["columns"] if c["name"] == "card")
     assert card["read"] and card["mask"] is None  # not one mask for every row
     by_role = {r["role"]: r for r in card["by_role"]}
+    assert set(by_role) == {"east", "west"}
     assert by_role["west"]["mask"] is None
     assert by_role["east"]["mask"]["type"] == "regex"
     flags = {p.alias: _plain(p.unalias()) for p in scan.expressions if p.alias.startswith("__m_")}
@@ -487,7 +495,7 @@ def test_without_the_governance_right_no_grant_mask_or_rule_is_named(build):
     explained = _finance(build).explain(["analyst"], {"sales_region": "eu"}, governance=False)
     [table] = explained["tables"]
     assert explained["governance"] is False and explained["session"] is None
-    assert table["row_rule"] is None
+    assert table["row_rule"] is None and table["residency"]["grants"] is None
     assert all(
         c["mask"] is None and c["granted_by"] is None and c["via"] == [] for c in table["columns"]
     )
@@ -526,6 +534,13 @@ def _homed(region: str | None, **over: Any) -> Any:
         table_name="orders",
         region=region,
         row_materialize=False,
+        columns=[],
+        cache_ttl=300,
+        change_signal=None,
+        freshness_gate=None,
+        landing_filter=None,
+        load_protected=None,
+        replicate=None,
         **over,
     )
 
@@ -540,10 +555,9 @@ def _regional(build, monkeypatch, region_launch, home: str | None) -> Built:
         sources={"pg": _source()},
     )
     monkeypatch.setattr(
-        built.state,
+        built.state._active_runtime(),
         "foreign_regions",
         {"eu": SimpleNamespace(engine_kind="duckdb")},
-        raising=False,
     )
     return built
 
@@ -578,6 +592,79 @@ def test_residency_is_decided_as_a_read_is(
         "home": home,
         "grants": ["analyst"] if home == "eu" else [],
     }
+
+
+async def test_the_role_set_region_and_values_are_answered_together(
+    build, monkeypatch, region_launch
+):
+    """The requirement's scenario: a role set, the value its rule reads, a table homed in eu with
+    a residency grant for eu, read from us."""
+    region_launch(EU_US, requested="us")
+    built = build(
+        [
+            _role("analyst"),
+            _role(
+                "steward",
+                domain_access=["hr"],
+                capabilities=["usage", "data_residency"],
+                residency_values=["eu"],
+            ),
+        ],
+        [
+            _table(
+                ORDERS,
+                "finance",
+                "orders",
+                {"id": ["analyst"], "region": ["analyst"], "card": ["analyst"]},
+            ),
+            _table(PEOPLE, "hr", "people", {"id": ["steward"]}),
+        ],
+        [
+            _rule("analyst", SESSION_RULE, table_id=ORDERS),
+            _rule("analyst", "id > 100", domain_id="group"),
+        ],
+        {"card": [{"to": ["analyst"], "mask": CARD_MASK}]},
+        registered={ORDERS: _homed("eu")},
+        sources={"pg": _source()},
+    )
+    monkeypatch.setattr(
+        built.state._active_runtime(),
+        "foreign_regions",
+        {"eu": SimpleNamespace(engine_kind="snowflake")},
+    )
+    session = {"sales_region": "eu"}
+    explained = built.explain(["analyst", "steward"], session, "us")
+    [table] = explained["tables"]
+    relation = _relation(
+        await _governed(explained["acting"], session, 'SELECT * FROM "finance"."orders"')
+    )
+    assert _text(table["row_rule"]["bound"]) == _plain(relation.args["where"].this)
+    assert "'eu'" in table["row_rule"]["bound"] and "100" in table["row_rule"]["bound"]
+    applied = {p.alias: _plain(p.unalias()) for p in relation.expressions}
+    for name, mask in _read_columns(table).items():
+        assert applied[name] == _text(mask["expression"] if mask else name)
+    # Snowflake keeps a replica of a PostgreSQL table, and us reads it there.
+    assert table["residency"] == {
+        "readable": True,
+        "decided_by": "replica",
+        "home": "eu",
+        "grants": ["steward"],
+    }
+
+
+@pytest.mark.parametrize(("reader", "readable"), [("duckdb", True), ("snowflake", False)])
+def test_another_region_s_read_of_a_table_kept_here_is_judged_by_its_engine(
+    build, monkeypatch, region_launch, reader, readable
+):
+    """us (this node, DuckDB) reads PostgreSQL in place and keeps no replica of the table, so eu
+    reads it only where eu's own engine reads the source in place."""
+    built = _regional(build, monkeypatch, region_launch, "us")
+    runtime = built.state._active_runtime()
+    monkeypatch.setattr(runtime, "foreign_regions", {"eu": SimpleNamespace(engine_kind=reader)})
+    monkeypatch.setattr(runtime, "federation_engine", SimpleNamespace(selected_key="duckdb"))
+    [table] = built.explain(["analyst"], region="eu")["tables"]
+    residency = table["residency"]
+    assert (residency["decided_by"], residency["readable"]) == ("in_place", readable)
 
 
 def test_a_table_its_home_keeps_by_key_is_the_one_a_read_is_refused(monkeypatch):
