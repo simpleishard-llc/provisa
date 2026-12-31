@@ -166,6 +166,7 @@ _REGISTRY_READ = {
     ("logs/attach.py", "attach"): _ADMIN,
     ("logs/attach.py", "offers"): _ADMIN,
     ("logs/loader.py", "_registered"): _SYSTEM,
+    ("mongodb/introspect.py", "_read"): _ADMIN,
     ("mv/readable_inputs.py", "_request_cache_schemas"): _SAYS,
     ("mv/readable_inputs.py", "require_row_level_switch_allowed"): _SAYS,
     ("pgwire/_pipeline.py", "_engine_physical"): _SAYS,
