@@ -99654,7 +99654,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     registered in one direction only. It opens the usual relationship form filled in with the tables, columns
     and suggested names; the cardinality is filled in only where the tables'' keys settle it. Once saved,
     the dialog converts the statement again. The usual rights apply, so a person without them sends a request.
-    Where GraphQL has no form for the statement at all, nothing is offered.'
+    Where GraphQL has no form for the statement at all, nothing is offered. (Amended 2026-12-31, lead, detail
+    of JSON:API GIVES THE FIRST PAGE:) A grouped JSON:API answer has no links.next. For a grouped statement
+    the request carries page[number]=1, and the line says to raise it by one for the next rows.'
   scenario: 'Given SELECT species, COUNT(*) FROM pet_store.pets GROUP BY species and pets serving GraphQL
     aggregates with group by; When the user clicks Convert to API; Then the equivalent GraphQL aggregate
     query and the REST, JSON:API and gRPC equivalents are shown, each opening in its explorer; And for a
