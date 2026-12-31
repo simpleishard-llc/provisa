@@ -12,6 +12,7 @@
 // run_sql call with its statement in full), whether a turn is running and the draft, published to
 // read_screen while the page is mounted and gone once it is not.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { useNavigate } from "react-router-dom";
@@ -89,6 +90,8 @@ const ctx: ClientToolContext = {
   presentChoice: vi.fn(),
   runAdminMutation: vi.fn(),
   chooseFile: vi.fn(),
+  refusals: new RefusedChanges(),
+  refusedBefore: String,
   changed: vi.fn(),
 };
 

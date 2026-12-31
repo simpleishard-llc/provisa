@@ -1950,7 +1950,8 @@ class RelationshipParameterInput:  # REQ-2099
 @strawberry.input
 class RelationshipInput:  # REQ-019, REQ-020, REQ-158, REQ-413
     id: str
-    source_table_id: str  # table name (resolved to ID)
+    # REQ-2114: a table is given by its registered name or its id.
+    source_table_id: str
     target_table_id: str = ""  # empty for computed relationships
     source_column: str
     target_column: str = ""  # empty for computed relationships

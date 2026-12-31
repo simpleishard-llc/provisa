@@ -1,0 +1,16 @@
+{
+  "relationshipSections": {
+    "label": "リレーションシップのセクション",
+    "overview": "概要",
+    "join": "結合",
+    "names": "名前",
+    "meaning": "意味",
+    "direct": "直接結合、ジャンクションテーブルなし",
+    "refresh": "マテリアライズ",
+    "chooseTable": "テーブルを選択してください。",
+    "chooseColumn": "列を選択してください。",
+    "chooseFunction": "関数を選択してください。",
+    "junctionSourceUnpaired": "ソースのキーと同じ数の列を選択してください: {{columns}}。",
+    "junctionTargetUnpaired": "ターゲットのキーと同じ数の列を選択してください: {{columns}}。"
+  }
+}
