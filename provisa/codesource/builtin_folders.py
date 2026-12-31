@@ -25,11 +25,12 @@ such code again (an older version restored) has it generated again (``builtin.re
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -61,6 +62,18 @@ def _contents(source: Path) -> list[Path]:
 
 def _lately(directory: Path) -> bool:
     return time.time() - directory.stat().st_mtime < KEPT_FOR_S
+
+
+@contextlib.contextmanager
+def _left_to_a_later_build(org_id: str) -> Iterator[None]:
+    """What stops a removal is logged and the code stays, for the next schema build to ask again
+    (REQ-2267). An environment being made or retired has a registry row and no schema to read: its
+    records unread, no code is known to be unused. The build or the deletion this follows is done,
+    and serves nothing from the code."""
+    try:
+        yield
+    except Exception:  # noqa: BLE001 -- whatever its cause, only the removal is put off
+        log.exception("org %r: its unrecorded built-in code was not removed", org_id)
 
 
 def used_until_now(org_id: str, source_id: str, content_hash: str) -> None:
@@ -113,7 +126,7 @@ async def remove_unrecorded(
 ) -> None:
     """Remove the org's directories of code no environment records, but those of ``in_use``,
     (source, content) as this process's environments were last built with, and those written or
-    used lately. An environment that cannot be read raises, and nothing is removed. The records
+    used lately; none while an environment cannot be read. The records
     are read, from the platform's and the model's store as ``planes`` gives them, only where there
     is a directory they decide on."""
     root = _sources_dir(org_id)
@@ -128,13 +141,14 @@ async def remove_unrecorded(
     ]
     if not asked:
         return
-    recorded = await _recorded(org_id, *planes())
-    gone = []
-    for directory in asked:
-        held = recorded.get(directory.parent.name)  # None: no environment holds the source
-        if held is None or (None not in held and directory.name not in held):
-            gone.append(directory)
-    await asyncio.to_thread(_remove, org_id, gone)
+    with _left_to_a_later_build(org_id):
+        recorded = await _recorded(org_id, *planes())
+        gone = []
+        for directory in asked:
+            held = recorded.get(directory.parent.name)  # None: no environment holds the source
+            if held is None or (None not in held and directory.name not in held):
+                gone.append(directory)
+        await asyncio.to_thread(_remove, org_id, gone)
 
 
 async def remove_deleted(
@@ -149,15 +163,16 @@ async def remove_deleted(
     source = _sources_dir(org_id) / source_id
     if not source.is_dir():
         return
-    held = (await _recorded(org_id, *planes())).get(source_id)
-    if held is None:
-        gone = [source]
-    elif None in held:
-        return
-    else:
-        gone = [
-            directory
-            for directory in _contents(source)
-            if directory.name not in held and (source_id, directory.name) not in in_use
-        ]
-    await asyncio.to_thread(_remove, org_id, gone)
+    with _left_to_a_later_build(org_id):
+        held = (await _recorded(org_id, *planes())).get(source_id)
+        if held is None:
+            gone = [source]
+        elif None in held:
+            return
+        else:
+            gone = [
+                directory
+                for directory in _contents(source)
+                if directory.name not in held and (source_id, directory.name) not in in_use
+            ]
+        await asyncio.to_thread(_remove, org_id, gone)

@@ -324,13 +324,7 @@ async def _remove_unrecorded_code(state: Any, org_id: str, before: set[tuple[str
     in_use = named_code(org_id)
     for source_id, content in before - in_use:
         used_until_now(org_id, source_id, content)
-    try:
-        await remove_unrecorded(org_id, lambda: (state.admin_db, state.model_db), in_use)
-    except Exception:  # noqa: BLE001 -- REQ-2267: nothing is removed, and nothing served needs it
-        # An environment being made or retired has a registry row and no schema to read. Its
-        # records unread, no code is known to be unused: all of it stays, and the next schema
-        # build asks again. The model this build is for is served whole either way.
-        log.exception("org %r: its unrecorded built-in code was not removed", org_id)
+    await remove_unrecorded(org_id, lambda: (state.admin_db, state.model_db), in_use)
 
 
 def _attaching(state: Any, rows: dict, *, built: bool) -> list:
