@@ -1296,6 +1296,8 @@
   "ja/chatPanel.json::chatPanel.queuedEdit": "Edit queued prompt",
   "ja/chatPanel.json::chatPanel.queuedRemove": "Remove queued prompt",
   "ja/chatPanel.json::chatPanel.queuedSend": "Send now",
+  "ja/chatPanel.json::chatPanel.refused": "Refused: {{reason}}",
+  "ja/chatPanel.json::chatPanel.refusedBefore": "Refused last time: {{reason}}",
   "ja/chatPanel.json::chatPanel.removeAttachment": "Remove {{name}}",
   "ja/chatPanel.json::chatPanel.replyEmoji.cancel": "no, cancel",
   "ja/chatPanel.json::chatPanel.replyEmoji.change": "change it",
