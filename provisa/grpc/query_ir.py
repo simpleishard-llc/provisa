@@ -516,11 +516,14 @@ def grpc_table_to_graphql(
     return text, dict(variables.values)
 
 
-def _served_inside(schema: Any, type_name: str, gql: str) -> FieldTree:
-    """The fields the role is served inside object column ``gql`` of the table's ``type_name``."""
-    served = served_fields(schema.get_type(type_name).fields[gql].type)
-    assert served is not None, "an object column's field is of an object type"
-    return served
+def _served_inside(
+    ctx: Any, schema: Any, type_name: str, table_id: int, gql: str
+) -> FieldTree | None:
+    """The fields the role is served inside object column ``gql`` of the table; None for a column
+    the schema serves as a scalar, one of another type than JSON that declares fields among them."""
+    if not is_object_column(ctx, type_name, table_id, gql):
+        return None
+    return served_fields(schema.get_type(type_name).fields[gql].type)
 
 
 def _object_selection(served: FieldTree, column: str, tree: MaskTree | None, type_name: str) -> str:
@@ -553,9 +556,9 @@ def _row_selection(
     for column in columns:
         gql = ctx.physical_to_gql[(table_id, column)]
         text = column if gql == column else f"{column}: {gql}"
-        if is_object_column(ctx, meta.type_name, table_id, gql):
+        served = _served_inside(ctx, schema, meta.type_name, table_id, gql)
+        if served is not None:
             tree = None if read_mask is None else read_mask.sub_paths.get(_norm_name(column))
-            served = _served_inside(schema, meta.type_name, gql)
             text += f" {{ {_object_selection(served, column, tree, type_name)} }}"
         fields.append(text)
     for relation in read_mask.relations if read_mask is not None else ():
@@ -748,11 +751,11 @@ def _insert_column(
     """Select ``column`` of the table in ``tree``; ``inside`` is a path into an object column, whose
     every served field is selected when it is empty. A path that names nothing is skipped."""
     gql = ctx.physical_to_gql.get((table_id, column))
-    if gql is None or not is_object_column(ctx, type_name, table_id, gql):
+    fields = None if gql is None else _served_inside(ctx, schema, type_name, table_id, gql)
+    if gql is None or fields is None:
         if not inside:
             tree.setdefault(column, None)
         return
-    fields = _served_inside(schema, type_name, gql)
     if inside:
         wanted: MaskTree = {}
         _add_sub_path(wanted, inside)

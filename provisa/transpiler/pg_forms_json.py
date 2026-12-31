@@ -497,7 +497,7 @@ _TO_JSON = (
 #: What already is JSON, or holds a value that was written on its way in.
 _JSON_NODES = (exp.JSONObject, exp.JSONArray, exp.JSONArrayAgg)
 #: What _TO_JSON's typeof test can never find to be a timestamp.
-_NEVER_AN_INSTANT = (exp.Map, exp.Array)
+_NEVER_AN_INSTANT = (exp.Map, exp.Array, exp.Transform)
 _JSON_CALLS = frozenset(
     {
         "json_group_array",

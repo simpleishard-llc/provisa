@@ -245,7 +245,7 @@ def _nodes_column(
         grouped_read,
         holds_decimals,
         json_member,
-        object_value,
+        object_or_list_value,
     )
 
     assert field_node.selection_set is not None
@@ -308,7 +308,7 @@ def _nodes_column(
         ):
             # An object column: the fields selected inside it, never its whole value.
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-            inside = object_value(
+            inside = object_or_list_value(
                 node_sel.selection_set.selections,
                 _col(ctx.written(table.table_id, phys), root_alias),
             )

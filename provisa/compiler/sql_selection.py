@@ -85,6 +85,7 @@ from provisa.compiler.sql_where import (
     where_names_relationship,
 )
 from provisa.transpiler.json_member import DIGITS, array_kind, member_kind, member_marker
+from provisa.transpiler.object_lists import Fields, object_or_items, object_pairs
 
 
 # --- Nodes ---------------------------------------------------------------------------------
@@ -494,23 +495,22 @@ def _lateral_join(
     return left_join(lateral, exp.true())
 
 
+def object_fields(sels) -> Fields:
+    """The fields the selections ``sels`` read inside an object column."""
+    return [
+        (
+            ss.alias.value if ss.alias else ss.name.value,
+            ss.name.value,
+            object_fields(ss.selection_set.selections) if ss.selection_set else None,
+        )
+        for ss in sels
+        if isinstance(ss, FieldNode)
+    ]
+
+
 def _extract_json_blob_kv(sels, blob_base: exp.Expr) -> list[exp.JSONKeyValue]:
-    """Recursively build KEY/VALUE pairs by extracting fields from a JSON blob column."""
-    pairs: list[exp.JSONKeyValue] = []
-    for ss in sels:
-        if not isinstance(ss, FieldNode):
-            continue
-        sn = ss.name.value
-        sk = ss.alias.value if ss.alias else sn
-        if ss.selection_set:
-            sub_pairs = _extract_json_blob_kv(
-                ss.selection_set.selections, json_key(blob_base.copy(), sn, scalar=False)
-            )
-            if sub_pairs:
-                pairs.append(key_value(sk, json_object(sub_pairs)))
-        else:
-            pairs.append(key_value(sk, json_key(blob_base.copy(), sn, scalar=True)))
-    return pairs
+    """KEY/VALUE pairs extracting the selected fields from a JSON blob column, at any depth."""
+    return object_pairs(object_fields(sels), blob_base)
 
 
 def object_value(selections, column: exp.Expr) -> exp.Expr:
@@ -520,6 +520,11 @@ def object_value(selections, column: exp.Expr) -> exp.Expr:
         ifs=[exp.If(this=exp.Is(this=column.copy(), expression=exp.Null()), true=exp.Null())],
         default=json_object(_extract_json_blob_kv(selections, column)),
     )
+
+
+def object_or_list_value(selections, column: exp.Expr) -> exp.Expr:
+    """:func:`object_value`, or the list of its items' where the column holds a list of objects."""
+    return object_or_items(object_value(selections, column), column, object_fields(selections))
 
 
 def _build_rel_json_kv(

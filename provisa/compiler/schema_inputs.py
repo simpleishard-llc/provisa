@@ -80,25 +80,39 @@ def _build_object_type(
     object_fields: list[dict],
     override: str | None,
     registry: dict[str, GraphQLObjectType],
+    owner: str,
     type_prefix: str = "",
 ) -> GraphQLObjectType:
-    """Build a GraphQLObjectType for an object column, reusing from registry by name."""
-    type_name = type_prefix + to_type_name(col_name) + "Object"
-    if type_name in registry:
-        return registry[type_name]
+    """The GraphQLObjectType of an object column, or of an object inside one.
+
+    Named for the column alone (``ContactObject``), and shared under that name by every column of
+    the name served the same fields. One served other fields, as where a role is hidden a field of
+    one table's column and not of another's, is a type of its own, named for its ``owner`` too:
+    its table's type and the path to it (``Pets_ContactObject``)."""
     sub_fields: dict[str, GraphQLField] = {}
     for sf in object_fields:
         sf_name = sf["name"]
         sf_alias = sf.get("alias") or apply_gql_name(sf_name, override)
         nested = sf.get("fields") or []
         if nested and sf.get("type") == "object":
-            sf_gql: GraphQLOutputType = _build_object_type(sf_name, nested, override, registry)
+            sf_gql: GraphQLOutputType = _build_object_type(
+                sf_name, nested, override, registry, f"{owner}_{to_type_name(col_name)}"
+            )
         else:
             sf_gql = _OBJECT_FIELD_TYPE_MAP.get(sf.get("type", "string"), GraphQLString)
         sub_fields[sf_alias] = GraphQLField(sf_gql, description=sf.get("description"))
-    obj_type = cast(GraphQLObjectType, GraphQLObjectType(type_name, lambda: sub_fields))
-    registry[type_name] = obj_type
-    return obj_type
+    served = {name: field.type for name, field in sub_fields.items()}
+    shared_name = type_prefix + to_type_name(col_name) + "Object"
+    own_name = f"{owner}_{to_type_name(col_name)}Object"
+    for type_name in (shared_name, own_name):
+        held = registry.get(type_name)
+        if held is None:
+            obj_type = cast(GraphQLObjectType, GraphQLObjectType(type_name, lambda: sub_fields))
+            registry[type_name] = obj_type
+            return obj_type
+        if {name: field.type for name, field in held.fields.items()} == served:
+            return held
+    raise ValueError(f"object type {own_name!r} is already that of a column with other fields")
 
 
 def _build_column_fields(  # REQ-008, REQ-010, REQ-039, REQ-155, REQ-156, REQ-221
@@ -157,7 +171,7 @@ def _build_column_fields(  # REQ-008, REQ-010, REQ-039, REQ-155, REQ-156, REQ-22
             elif "__" in table.type_name:
                 _type_prefix = table.type_name.split("__", 1)[0] + "__"
             gql_type: GraphQLOutputType = _build_object_type(
-                col_name, object_fields, override, _obj_registry, _type_prefix
+                col_name, object_fields, override, _obj_registry, table.type_name, _type_prefix
             )
         else:
             nullable = meta.is_nullable or (table.table_id, col_name) in masked  # REQ-2131
