@@ -160,6 +160,7 @@ def server():
     try:
         boot.start()
         boot.wait_all_ready(timeout=300)
+        _bind_the_property(boot)
         for role in ("class_ruled", "both_ruled"):
             _rule_on_the_class(boot, role)
         yield boot
@@ -167,17 +168,34 @@ def server():
         boot.cleanup()
 
 
+def _bind_the_property(boot) -> None:
+    """Have the Class give the column stored as ``id`` as its property ``id``: a rule on Classes
+    names what every table of the ontology has. The Class then gives that column's values under the
+    name the view has another column registered by."""
+    refs = _records(boot, "org_admin", "SELECT table_name, table_id FROM ontology._term_refs")
+    terms = _records(boot, "org_admin", "SELECT id, name FROM ontology._terms")
+    move = {
+        "table_id": next(ref["table_id"] for ref in refs if ref["table_name"] == "legacy"),
+        "column_name": "id",
+        "to_term_id": next(term["id"] for term in terms if term["name"] == "id"),
+        "confirm_tag_loss": ["identifier"],
+        "carry_tags": True,
+    }
+    status, text = _post(boot, "org_admin", "/admin/glossary/refs/move", move)
+    assert status == 200, text
+
+
 def _rule_on_the_class(boot, role: str) -> None:
     """A rule on a Class is saved once the model that has the Class is served."""
     rule = (
         'mutation { upsertRlsRule(input: {domainId: "ontology", '
-        f'roleId: "{role}", filterExpr: "sequence_no <> 12", description: "Test rule."}}) '
+        f'roleId: "{role}", filterExpr: "id <> 12", description: "Test rule."}}) '
         "{ success message } }"
     )
     status, text = _post(boot, "org_admin", "/admin/graphql", {"query": rule})
     assert status == 200 and json.loads(text)["data"]["upsertRlsRule"]["success"], text
     deadline = time.monotonic() + 60
-    while len(_rows(boot, role, "SELECT sequence_no FROM ontology.ledger")) == 3:
+    while len(_rows(boot, role, "SELECT id FROM ontology.ledger")) == 3:
         assert time.monotonic() < deadline, f"the rule of {role} withholds no row"
         time.sleep(1)
 
@@ -200,10 +218,14 @@ def _post(boot, role: str, path: str, body: dict) -> tuple[int, str]:
         return exc.code, exc.read().decode()
 
 
-def _rows(boot, role: str, sql: str) -> list[tuple]:
+def _records(boot, role: str, sql: str) -> list[dict]:
     status, text = _sent(boot, role, sql)
     assert status == 200, text
-    return sorted(tuple(row.values()) for row in json.loads(text)["data"]["sql"])
+    return json.loads(text)["data"]["sql"]
+
+
+def _rows(boot, role: str, sql: str) -> list[tuple]:
+    return sorted(tuple(row.values()) for row in _records(boot, role, sql))
 
 
 _LEDGER = [(11, "EU"), (12, "US"), (13, "EU")]
@@ -220,12 +242,12 @@ _WITHOUT_TWO = [_LEDGER[0], _LEDGER[2]]
     ],
 )
 def test_a_class_gives_and_judges_the_column_its_property_is_bound_to(server, role, rows):
-    assert _rows(server, role, "SELECT sequence_no, area FROM ontology.ledger") == rows
+    assert _rows(server, role, "SELECT id, area FROM ontology.ledger") == rows
     edge = (
         "SELECT * FROM GRAPH_TABLE (provisa_graph MATCH (n IS {label})<-[IS legacy_of]-(o IS sold) "
         "COLUMNS (n.{number}, n.area)) g"
     )
-    assert _rows(server, role, edge.format(label="ledger", number="sequence_no")) == rows
+    assert _rows(server, role, edge.format(label="ledger", number="id")) == rows
     held = _LEDGER if role == "class_ruled" else rows
     if role != "both_ruled":  # its rule on the view itself withholds no row
         assert _rows(server, role, edge.format(label="legacy", number="seq_no")) == held
