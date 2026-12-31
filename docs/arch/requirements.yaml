@@ -86971,7 +86971,14 @@ Then it is refused by name and nothing is copied"
     she used for it and what came back, whether the tool ran on the server or in the page, so a later answer
     in the conversation relies on it and she does not deny or guess what she ran. The record is given to
     the reader''s page only as far as the reader may see it: a reader of an agent who may not open the Explore
-    pages is not sent the statements (REQ-2469).'
+    pages is not sent the statements (REQ-2469). (Amended 2026-12-31, maintainer, after Polly asked them
+    to confirm the same change three times: "I have the rights to do this though - so if its refused it
+    should analyze what its doing wrong and retry". The detail is the lead''s, issue 468:) A REFUSED CHANGE
+    IS POLLY''S TO PUT RIGHT. A change the server refuses, one answered with success false included, is
+    shown as refused with the server''s reason, never as done. Polly is given the reason, finds what is
+    wrong with the change and proposes a corrected one. The corrected change is confirmed like any other,
+    and its dialog says why the last one was refused. She does not put the same change to the person twice;
+    where she finds no correction, she says what was refused and why.'
   use_case: "A presenter asks Polly to add a Parquet file, create any relationships to the new table, and write a query with a join on every query surface, and each step is done live as the presenter, with a confirmation in the chat for each change."
   scenario: 'Given a user who holds relationship registration and two registered tables that share a key
 
@@ -87003,7 +87010,18 @@ Then it is refused by name and nothing is copied"
 
     When an answer ends
 
-    Then what is sent to their page holds no statement'
+    Then what is sent to their page holds no statement
+
+
+    Given a user who holds the right to a change and confirms Polly''s proposal of it
+
+    When the server refuses the change
+
+    Then the chat shows it as refused with the server''s reason
+
+    And Polly proposes a corrected change whose dialog says why the last one was refused
+
+    And the refused change is not proposed again'
   related_reqs:
   - REQ-1092
   - REQ-2113
