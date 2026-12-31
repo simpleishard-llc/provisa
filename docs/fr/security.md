@@ -675,7 +675,7 @@ Chaque surface authentifie les appelants par le même fournisseur : un identifia
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | via un proxy de terminaison |
 | pgwire | champ de mot de passe (en clair ou SCRAM) | champ de mot de passe, déploiements OIDC | champ de mot de passe | oui |
 | Bolt | schéma `basic` | schéma `bearer` | schéma `bearer` | oui |
-| Arrow Flight | — | `token` dans la poignée de main ou la charge utile du ticket ; en-tête d'appel `authorization: Bearer` sur `list_flights`, `get_flight_info` et `get_schema` | idem | oui |
+| Arrow Flight | — | `token` dans la charge utile du ticket ; en-tête d'appel `authorization: Bearer` sur `list_flights`, `get_flight_info`, `get_schema` et chaque appel Flight SQL ; la poignée de main n'accepte aucun identifiant | idem | oui |
 | gRPC | — | métadonnées `authorization` | métadonnées `authorization` | oui |
 | Airport (extension DuckDB `airport`, sur option) | — | `authorization: Bearer` (l'`auth_token` du secret) | idem | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | via un proxy de terminaison |

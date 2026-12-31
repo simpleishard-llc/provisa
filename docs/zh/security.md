@@ -675,7 +675,7 @@ roles:
 | HTTP（REST、JSON:API、GraphQL） | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | 通过终止代理 |
 | pgwire | 密码字段（明文或 SCRAM） | 密码字段，OIDC 部署 | 密码字段 | 是 |
 | Bolt | `basic` 方案 | `bearer` 方案 | `bearer` 方案 | 是 |
-| Arrow Flight | — | 握手或 ticket 负载中的 `token`；`list_flights`、`get_flight_info` 和 `get_schema` 使用调用标头 `authorization: Bearer` | 同上 | 是 |
+| Arrow Flight | — | ticket 负载中的 `token`；`list_flights`、`get_flight_info`、`get_schema` 和每个 Flight SQL 调用使用调用标头 `authorization: Bearer`；握手不接受任何凭据 | 同上 | 是 |
 | gRPC | — | `authorization` 元数据 | `authorization` 元数据 | 是 |
 | Airport（DuckDB `airport` 扩展，可选） | — | `authorization: Bearer`（密钥的 `auth_token`） | 同上 | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | 通过终止代理 |
