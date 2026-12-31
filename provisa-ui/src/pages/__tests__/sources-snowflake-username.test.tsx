@@ -13,6 +13,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "../../test-utils/render";
+import { sourceFormAnswer } from "../../test-utils/sourceForm";
 import userEvent from "@testing-library/user-event";
 import type { MutationResult, Source } from "../../types/admin";
 
@@ -99,6 +100,8 @@ beforeEach(() => {
         JSON.stringify({ cache_ttl_required: false, sentinel_path: true, tables_land: false }),
       );
     }
+    // A Snowflake source's form asks for the logs it holds.
+    if (asked.includes("/admin/logs/held")) return sourceFormAnswer(asked);
     return new Response(JSON.stringify({}));
   });
 });
