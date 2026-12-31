@@ -1524,3 +1524,52 @@ def test_a_token_on_an_org_host_is_resolved_as_before_req1058(_org_base):
     assert body["user_id"] == "u1"
     assert body["role"] == "analyst"
     assert body["active_org_id"] == "acme"
+
+
+@pytest.mark.parametrize(
+    ("held", "named", "owns"),
+    [
+        (["analyst", "developer"], None, True),
+        (["analyst", "developer"], "analyst,developer", True),
+        (["analyst", "developer"], "analyst", False),
+        (["analyst"], None, True),
+        (["analyst"], "analyst", True),
+        # The default org's administrator: the control-plane role is counted only when picked alone.
+        (["platform_admin", "analyst"], None, True),
+        (["platform_admin", "analyst"], "analyst", True),
+        (["platform_admin", "analyst"], "platform_admin", False),
+        # A role the org does not define is none of the roles acted as.
+        (["analyst", "undefined"], "analyst", True),
+    ],
+)
+def test_the_owner_of_an_environment_acting_as_one_role_has_that_role_alone(
+    monkeypatch, held, named, owns
+):
+    """REQ-1528 (amended 2026-11-14): what owning the environment confers is added only when the
+    request acts as every role held; acting as fewer, a check reads exactly those roles."""
+    from types import SimpleNamespace
+
+    from provisa.api.admin.capabilities import _resolved_capabilities
+
+    _meta_built(monkeypatch)
+    db = _Pool(
+        rows_by_table={
+            "user_role_assignments": [{"role_id": r, "domain_id": "*"} for r in held],
+        }
+    )
+    admin = _Pool(rows_by_table={"user_org_memberships": [{"org_id": "default"}]})
+    app = _make_app(
+        assignments_source="provisa", db_pool=db, admin_pool=admin, default_org_id="default"
+    )
+    roles = {"analyst": {"capabilities": ["usage"]}, "developer": {"capabilities": []}}
+
+    @app.get("/rights")
+    async def _rights(request: Request):
+        # Settled where the environment is bound (env_routing.bind_owner_capabilities).
+        request.state.identity.env_capabilities = frozenset({"create_view"})
+        return sorted(_resolved_capabilities(request.state.identity, SimpleNamespace(roles=roles)))
+
+    headers = {**_auth("u1"), **({} if named is None else {"X-Provisa-Role": named})}
+    resp = TestClient(app).get("/rights", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == (["create_view", "usage"] if owns else ["usage"])

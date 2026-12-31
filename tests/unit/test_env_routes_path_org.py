@@ -129,7 +129,7 @@ class _Pool:
 @pytest.fixture
 def served(monkeypatch):
     """The router behind a caller the test sets, with every step past a guard recorded."""
-    caller = SimpleNamespace(active_org=None, owns=False)
+    caller = SimpleNamespace(active_org=None, owns=False, role="org_admin", acts_as_all=True)
     pool = _Pool()
     pool.bound = lambda: caller.active_org == ORG_B
     built: list[str] = []
@@ -159,7 +159,10 @@ def served(monkeypatch):
     @app.middleware("http")
     async def _bind(request: Request, call_next):
         request.state.identity = SimpleNamespace(
-            user_id="u1", roles=["org_admin"], acting_roles=["org_admin"]
+            user_id="u1",
+            roles=[caller.role],
+            acting_roles=[caller.role],
+            acts_as_all=caller.acts_as_all,
         )
         request.state.active_org_id = caller.active_org
         return await call_next(request)
@@ -279,6 +282,27 @@ class TestOwnerPath:
         resp = _call(served, method, path)
         assert resp.status_code == 299, resp.text
         assert resp.json() == {"guard_passed_for": ORG_B}
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [route for route in OWNER_ROUTES if route[0] != "DELETE"],
+    ids=[f"{m} {p}" for m, p in OWNER_ROUTES if m != "DELETE"],
+)
+def test_an_owner_acting_as_fewer_roles_than_held_has_those_roles_rights(served, method, path):
+    """REQ-1528 (amended 2026-11-14): owning the environment adds nothing while its owner acts as
+    one picked role of several, so the route asks that role's own right."""
+    served.caller.active_org = ORG_B
+    served.caller.owns = True
+    served.caller.role = "member"
+    assert _call(served, method, path).status_code == 299
+    served.caller.acts_as_all = False
+    resp = _call(served, method, path)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["code"] == "environments.capability_required_in_org"
+    # A picked role that carries the right itself keeps it.
+    served.caller.role = "org_admin"
+    assert _call(served, method, path).status_code == 299
 
 
 def test_a_former_member_cannot_browse_the_environment_they_created(served, monkeypatch):

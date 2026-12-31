@@ -42,6 +42,7 @@ function Probe() {
       <button onClick={() => selectRole(availableRoles.find((r) => r.id === "analyst")!)}>
         act as analyst
       </button>
+      <button onClick={() => selectRole("all")}>act as all</button>
       <button onClick={() => void refresh()}>refresh</button>
       <span data-testid="role">{role?.id ?? "none"}</span>
       <span data-testid="available">{availableRoles.map((r) => r.id).join(",") || "none"}</span>
@@ -156,6 +157,54 @@ describe("AuthProvider role resolution (REQ-1295)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("caps")).toHaveTextContent("relationship_registration"),
     );
+  });
+
+  it("adds what owning the environment confers only while acting as every held role", async () => {
+    // REQ-1528 (amended 2026-11-14): one picked role shows exactly that role, as the server allows.
+    // platform_admin is no data-plane role, so it is not one that has to be acted as.
+    fetchMe.mockResolvedValue({
+      ...ORG_ADMIN_IDENTITY,
+      assignments: [
+        { role_id: "org_admin", domain_id: "*" },
+        { role_id: "analyst", domain_id: "*" },
+      ],
+      env_capabilities: ["create_view"],
+    });
+    refetchRoles.mockResolvedValue(ORG_ROLE_CATALOG);
+
+    renderAuth(true);
+
+    await waitFor(() => expect(screen.getByTestId("caps")).toHaveTextContent("create_view"));
+    fireEvent.click(screen.getByRole("button", { name: "act as analyst" }));
+    await waitFor(() => expect(screen.getByTestId("caps")).toHaveTextContent(/^usage$/));
+    fireEvent.click(screen.getByRole("button", { name: "act as all" }));
+    await waitFor(() => expect(screen.getByTestId("caps")).toHaveTextContent("create_view"));
+  });
+
+  it("keeps the owner's rights for a member who picks the one data role they hold", async () => {
+    fetchMe.mockResolvedValue({
+      ...ORG_ADMIN_IDENTITY,
+      assignments: [
+        { role_id: "platform_admin", domain_id: "*" },
+        { role_id: "analyst", domain_id: "*" },
+      ],
+      env_capabilities: ["create_view"],
+    });
+    refetchRoles.mockResolvedValue({
+      data: {
+        roles: [
+          ...ORG_ROLE_CATALOG.data.roles,
+          { id: "platform_admin", capabilities: ["cross_org"], demonstrated: [], domainAccess: [] },
+        ],
+      },
+    });
+
+    renderAuth(true);
+
+    await waitFor(() => expect(screen.getByTestId("caps")).toHaveTextContent("create_view"));
+    fireEvent.click(screen.getByRole("button", { name: "act as analyst" }));
+    await waitFor(() => expect(screen.getByTestId("acting")).toHaveTextContent(/^analyst$/));
+    expect(screen.getByTestId("caps")).toHaveTextContent("create_view");
   });
 
   it("ignores a stored role the user is not assigned", async () => {
