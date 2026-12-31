@@ -9,9 +9,10 @@
 # permission from the copyright holder.
 
 """How an NL answer was reached (REQ-2427 (5)): the tables its statement used, the joins it
-followed, the row security applied for the reader's role, and what was sent to the model.
+followed, the row security applied for the reader's role, the served columns it leaves out, and
+what was sent to the model.
 
-The first three are read from the statement the pipeline governed and from what its plan records as
+The first four are read from the statement the pipeline governed and from what its plan records as
 enforced; the last is counted where each prompt is sent. None of it is the model's account.
 """
 
@@ -22,6 +23,8 @@ from __future__ import annotations
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+
+from provisa.nl.left_out import Shown, left_out, shown
 
 if TYPE_CHECKING:
     from provisa.nl.context_terms import QuestionContext
@@ -113,6 +116,9 @@ class Account:
     # REQ-2473: the columns read, as the model's SQL names them ("*": every one), each with its
     # table's id, or None where the statement does not say whose it is.
     columns: set[tuple[int | None, str]] = field(default_factory=set)
+    # The columns of each of ``tables`` the role is served, and those of them the result shows.
+    served: dict[int, list[str]] = field(default_factory=dict)
+    shown: Shown = field(default_factory=Shown)
 
     def add(self, plan: Any, statement: Any, app_state: Any) -> None:
         """Add ``statement``, the tree ``plan`` governed, as its asker wrote it: before governance
@@ -137,6 +143,14 @@ class Account:
         _extend(self.tables, names.values())
         self.named.update(names)
         self.columns |= _columns(statement, ctx, table_map)
+        self.served.update({tid: list(_served_names(ctx, tid)) for tid in names})
+        self.shown.add(
+            shown(
+                statement,
+                lambda table: table_id_of(table, table_map),
+                {tid: _spellings(ctx, tid) for tid in names},
+            )
+        )
         _extend(self.joins, _joins(statement, ctx, table_map, names))
         enforced: Any = plan.audit.enforced
         # The summary itself, or what resolves it for the audit's writer.
@@ -160,13 +174,15 @@ class Account:
             ),
         )
 
-    def to_dict(self, sent: ModelInput, query: str) -> dict:
-        """The account of ``query``, the statement run, for which ``sent`` was sent."""
+    def to_dict(self, sent: ModelInput, query: str, question: str) -> dict:
+        """The account of ``query``, the statement run to answer ``question``, for which ``sent``
+        was sent."""
         from provisa.security.rights import members_of
 
         return {
             "tables": self.tables,
             "joins": self.joins,
+            "left_out": left_out(self.shown, question, self.named, self.served),
             "terms": []
             if sent.context is None
             else sent.context.used(self.named, self.columns, query),
@@ -203,6 +219,25 @@ def _served(ctx: Any) -> dict[int, Any]:
     """Every table the role is served, by its id: its own, and those a relationship reaches."""
     metas = [*ctx.tables.values(), *(join.target for join in ctx.joins.values())]
     return {meta.table_id: meta for meta in metas}
+
+
+def _served_names(ctx: Any, table_id: int) -> dict[str, str]:
+    """The columns of the table the role is served, as the model's SQL names them, each with the
+    name its source gives it."""
+    return {
+        ctx.physical_to_sql[(table_id, physical)]: physical
+        for physical, _type in ctx.aggregate_columns[table_id]
+    }
+
+
+def _spellings(ctx: Any, table_id: int) -> dict[str, str]:
+    """The table's served columns by each name a statement calls them by, casefolded: the source's
+    own, in a statement compiled from another language, and the model's SQL's."""
+    names = _served_names(ctx, table_id)
+    return {
+        **{physical.casefold(): name for name, physical in names.items()},
+        **{name.casefold(): name for name in names},
+    }
 
 
 def _columns(statement: Any, ctx: Any, table_map: Any) -> set[tuple[int | None, str]]:

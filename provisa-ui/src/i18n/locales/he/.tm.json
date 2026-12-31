@@ -6134,6 +6134,8 @@
   "he/nlPage.json::nlPage.howTermTables": "Read from {{tables}}",
   "he/nlPage.json::nlPage.howTerms": "Terms used",
   "he/nlPage.json::nlPage.howTermsByName": "Terms were matched by name only: the embedding model did not answer.",
+  "he/nlPage.json::nlPage.leftOut": "Columns not shown: {{columns}}",
+  "he/nlPage.json::nlPage.leftOutOf": "{{table}} ({{columns}})",
   "he/nlPage.json::nlPage.noRowsReturned": "No rows returned",
   "he/nlPage.json::nlPage.notApplicable": "Not applicable for this query type",
   "he/nlPage.json::nlPage.openIn": "Open in {{label}}",
