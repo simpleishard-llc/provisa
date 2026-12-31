@@ -317,10 +317,10 @@ async def test_a_sidecar_stopped_for_good_drops_the_engines_catalog_of_it(prepar
     await attach.prepare(state)
     await attach.prepare(state)  # a rebuild names its listener again: still one
     assert len(pgwire_sidecar._listeners) == 1
-    pgwire_sidecar._stopped([("acme", "scores-src")])
+    pgwire_sidecar._stopped([("acme", "prod", "scores-src")])
     assert registered == [("dropped", "scores-src", "org_acme__scores_src")]
     # A deleted source's catalog was dropped with it: there is nothing left to drop.
-    pgwire_sidecar._stopped([("acme", "deleted-src")])
+    pgwire_sidecar._stopped([("acme", "prod", "deleted-src")])
     assert registered == [("dropped", "scores-src", "org_acme__scores_src")]
 
 
@@ -346,7 +346,7 @@ async def test_a_sidecar_stopped_for_good_drops_clickhouses_database_of_it(prepa
     # REQ-2267: ClickHouse has no named catalog directory; _drop_on_engine forwards source id only.
     del state.source_catalogs
     await attach.prepare(state)
-    pgwire_sidecar._stopped([("acme", "scores-src")])
+    pgwire_sidecar._stopped([("acme", "prod", "scores-src")])
     assert registered == [("dropped", "scores-src", None)]
 
 

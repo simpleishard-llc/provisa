@@ -22,7 +22,7 @@ from datetime import date
 from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.rebuild_trace import passes_on
-from provisa.codesource.languages import CODE_SOURCE_TYPES
+from provisa.codesource.languages import ATTACHED_CODE_TYPES
 from provisa.compiler.naming import (
     LabelClash,
     SqlAddressTaken,
@@ -3207,10 +3207,21 @@ async def _delete_source_row(id: str, reader: "DependentsReader", pool) -> Mutat
             from provisa.api.admin.schema_mutation_ops import reschedule_org_triggers
 
             await reschedule_org_triggers()
-        if _existing["type"] in CODE_SOURCE_TYPES:  # REQ-1984, REQ-1993, REQ-2200: its workers go
+        # REQ-1984, REQ-1993, REQ-2200, REQ-2267: its workers, its sidecar and its built-in code go.
+        if _existing["type"] in ATTACHED_CODE_TYPES:
+            from provisa.codesource.builtin_folders import remove_deleted
             from provisa.codesource.source import forget
+            from provisa.core.request_context import active_env, require_current_org
+            from provisa.federation.codehost_connectors import forget_source, named_code
 
+            def _planes():
+                assert state.admin_db is not None and state.model_db is not None
+                return state.admin_db, state.model_db
+
+            org_id = require_current_org()
             forget(id)
+            forget_source(org_id, active_env(), id)
+            await remove_deleted(org_id, id, _planes, named_code(org_id))
         return MutationResult(
             success=True,
             message=f"Source {id!r} deleted",

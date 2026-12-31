@@ -13,7 +13,7 @@
 A built source's host serves its tables over PostgreSQL itself (provisa/codehost/pgfront.py). A
 dev-mode source's code runs in this process's worker pool, so its PostgreSQL face is a process of
 its own, provisa/codehost/sidecar.py, launched like the other pgwire replicas
-(provisa/federation/pgwire_replica.py): a stable port per source from a :class:`PortAllocator`,
+(provisa/federation/pgwire_replica.py): a stable port per source and environment, from a :class:`PortAllocator`,
 a health check, and a stop that returns once the port is free.
 
 THE BRIDGE. The sidecar's worker is this process. It is started with :data:`CONNECTIONS`
@@ -27,8 +27,9 @@ same call, on the same worker, as every other read of the source.
 LIFECYCLE. :func:`ensure_sidecar` starts a source's sidecar once (again after it has ended, or when
 the source's code, or what the code reads with, has changed) and returns where it listens;
 :func:`stop_sidecar` stops it, which ``source.forget`` does when the source is edited, switched to
-built, or deleted -- that org's alone:
-another org's source of the same id is another source, its sidecar left to its readers;
+built, or deleted -- that environment's alone: the source of the same id in another environment
+(REQ-1529) or another org is another source, its sidecar left to its readers;
+:func:`stop_environment` stops a retired environment's;
 :func:`stop_all_sidecars` stops every one at shutdown. A built source has no sidecar: its host is
 its PostgreSQL face.
 
@@ -57,7 +58,7 @@ within the TTL is answered
 from it with no call to the code (REQ-2267, amended 2026-12-07; codesource/fetch_cache.py).
 """
 
-# Requirements: REQ-2267
+# Requirements: REQ-2267, REQ-1529
 from __future__ import annotations
 
 import collections
@@ -312,6 +313,7 @@ class Sidecar:
         self,
         *,
         org_id: str,
+        env: str,
         source_id: str,
         source_type: str,
         content_hash: str,
@@ -325,7 +327,7 @@ class Sidecar:
         self.source_id = source_id
         self.content_hash = content_hash
         self.reads_with = reads_with
-        self._fetches = FetchCache(org_id, source_id, source_type, content_hash, reads_with)
+        self._fetches = FetchCache(org_id, env, source_id, source_type, content_hash, reads_with)
         self._names = names
         self._worker = worker
         self._ports = ports
@@ -551,13 +553,16 @@ class Sidecar:
 # -- the process's sidecars -------------------------------------------------------------------
 
 
-_sidecars: dict[tuple[str, str], Sidecar] = {}  # org, source
+#: Whose sidecar: (org, environment, source). Two environments of an org may hold a source of one id
+#: at different addresses (REQ-1529), so each has a sidecar, and a port, of its own.
+_Key = tuple[str, str, str]
+_sidecars: dict[_Key, Sidecar] = {}
 #: Those let go (:func:`_let_go`) and not yet stopped, each still bound to its source's port.
-_ending: dict[tuple[str, str], Sidecar] = {}
+_ending: dict[_Key, Sidecar] = {}
 _lock = threading.Lock()
 _atexit_registered = False
-#: What is told, with (org, source), that a source's sidecar stops for good: each engine's
-#: catalog of it is dropped (:func:`on_stop`). By key, so a schema build that names its listener
+#: What is told, with (org, source), that a source's sidecar stops for good, the environment it
+#: served bound: each engine's catalog of it is dropped (:func:`on_stop`). By key, so a schema build that names its listener
 #: again replaces it.
 _listeners: dict[str, Callable[[str, str], None]] = {}
 
@@ -568,22 +573,29 @@ def _bounds() -> dict[str, int]:
     return duckdb_bounds()
 
 
-def _spill_dir(org_id: str, source_id: str) -> Path:
+def _key_of(org_id: str, source_id: str) -> _Key:
+    """The key of ``org_id``'s source in the environment bound now, by which the app's state, and so
+    the source's code and tables, are read too."""
+    from provisa.core.request_context import active_env
+
+    return (org_id, active_env(), source_id)
+
+
+def _spill_dir(org_id: str, env: str, source_id: str) -> Path:
     from provisa.core.org_files import node_path
 
-    return node_path("code-sidecar", source_id, org_id=org_id)
+    return node_path("code-sidecar", env, source_id, org_id=org_id)
 
 
 def ensure_sidecar(prepared: Prepared, source_type: str) -> Endpoint:
-    """The dev-mode source's sidecar (a ``source_type`` source), started once -- again when it has ended or the source's code
-    or credential has changed -- and listening; where it listens. A built source is refused: its
-    host is its
-    PostgreSQL face."""
+    """The dev-mode source's sidecar (a ``source_type`` source) in the bound environment, started
+    once -- again when it has ended or the source's code or credential has changed -- and listening;
+    where it listens. A built source is refused: its host is its PostgreSQL face."""
     if prepared.remote is not None:
         raise ValueError(
             f"source {prepared.source_id!r} is built: its host serves PostgreSQL itself"
         )
-    key = (prepared.org_id, prepared.source_id)
+    key = _key_of(prepared.org_id, prepared.source_id)
     with _lock:
         held = _sidecars.get(key)
         if held is not None and held.alive() and held.serves(prepared):
@@ -597,6 +609,7 @@ def ensure_sidecar(prepared: Prepared, source_type: str) -> Endpoint:
         ports = process_ports().allocate(("code-sidecar", *key))
         sidecar = Sidecar(
             org_id=prepared.org_id,
+            env=key[1],
             source_id=prepared.source_id,
             source_type=source_type,
             content_hash=prepared.content_hash,
@@ -605,7 +618,7 @@ def ensure_sidecar(prepared: Prepared, source_type: str) -> Endpoint:
             worker=prepared.worker,
             ports=ports,
             bounds=_bounds(),
-            spill_dir=_spill_dir(prepared.org_id, prepared.source_id),
+            spill_dir=_spill_dir(*key),
         )
         sidecar.start()
         _sidecars[key] = sidecar
@@ -614,13 +627,16 @@ def ensure_sidecar(prepared: Prepared, source_type: str) -> Endpoint:
 
 
 def ended(org_id: str) -> frozenset[str]:
-    """The sources of ``org_id`` whose sidecar ended on its own and does not serve again yet. One
-    stopped for good is not among them. Takes no lock: a statement asks this before it runs, and
-    another source's sidecar may be starting under :data:`_lock`."""
+    """The sources of ``org_id``'s bound environment whose sidecar ended on its own and does not
+    serve again yet. One stopped for good is not among them. Takes no lock: a statement asks this
+    before it runs, and another source's sidecar may be starting under :data:`_lock`."""
+    from provisa.core.request_context import active_env
+
+    asked = (org_id, active_env())
     return frozenset(
         source_id
-        for (org, source_id), held in list(_sidecars.items())
-        if org == org_id and not held.serving()
+        for (org, env, source_id), held in list(_sidecars.items())
+        if (org, env) == asked and not held.serving()
     )
 
 
@@ -630,20 +646,20 @@ def restart_ended(org_id: str, source_id: str) -> None:
     that another statement has started meanwhile, or that was stopped for good. Raises what its
     start does."""
     with _lock:
-        held = _sidecars.get((org_id, source_id))
+        held = _sidecars.get(_key_of(org_id, source_id))
         if held is not None and not held.serving():
             held.restart()
 
 
 def on_stop(key: str, listener: Callable[[str, str], None]) -> None:
     """``listener(org_id, source_id)`` is called as a source's sidecar stops for good: its
-    source forgotten, or its code changed (:func:`retire_changed`). ``key`` names the listener: a
-    second one under it replaces the first."""
+    source forgotten, or its code changed (:func:`retire_changed`), with the environment it served
+    bound. ``key`` names the listener: a second one under it replaces the first."""
     with _lock:
         _listeners[key] = listener
 
 
-def _let_go(key: tuple[str, str], other_than: Prepared | None) -> bool:
+def _let_go(key: _Key, other_than: Prepared | None) -> bool:
     """Stop the sidecar under ``key`` for good, unless it serves ``other_than``
     (:meth:`Sidecar.serves`); whether one was stopped. The engines' catalogs of it go first
     (:func:`_stopped`), so it ends with no statement reading through it."""
@@ -663,14 +679,18 @@ def _let_go(key: tuple[str, str], other_than: Prepared | None) -> bool:
     return True
 
 
-def _stopped(keys: list[tuple[str, str]]) -> None:
-    """Tell every listener each (org, source) whose sidecar stops for good. Outside :data:`_lock`:
-    a listener drops an engine's catalog, which takes the engine's own locks."""
+def _stopped(keys: list[_Key]) -> None:
+    """Tell every listener each (org, source) whose sidecar stops for good, its environment bound.
+    Outside :data:`_lock`: a listener drops an engine's catalog, which takes the engine's own
+    locks."""
+    from provisa.core.request_context import serving
+
     with _lock:
         listeners = list(_listeners.values())
-    for org_id, source_id in keys:
-        for listener in listeners:
-            listener(org_id, source_id)
+    for org_id, env, source_id in keys:
+        with serving(org_id, env):
+            for listener in listeners:
+                listener(org_id, source_id)
 
 
 def retire_changed(prepared: Prepared) -> bool:
@@ -679,13 +699,21 @@ def retire_changed(prepared: Prepared) -> bool:
     before it names the new code to
     the engines. Whether one was stopped. The next :func:`ensure_sidecar` starts the new code's on
     the same port."""
-    return _let_go((prepared.org_id, prepared.source_id), prepared)
+    return _let_go(_key_of(prepared.org_id, prepared.source_id), prepared)
 
 
 def stop_sidecar(org_id: str, source_id: str) -> None:
-    """Stop the sidecar of ``org_id``'s source ``source_id``: it was edited or deleted. The
-    listeners are told when one is stopped."""
-    _let_go((org_id, source_id), None)
+    """Stop the sidecar of ``org_id``'s source ``source_id`` in the bound environment: it was edited
+    or deleted there. The listeners are told when one is stopped."""
+    _let_go(_key_of(org_id, source_id), None)
+
+
+def stop_environment(org_id: str, env: str) -> None:
+    """Stop every sidecar of ``org_id``'s environment ``env``: it is retired."""
+    with _lock:
+        keys = [key for key in _sidecars if key[:2] == (org_id, env)]
+    for key in keys:
+        _let_go(key, None)
 
 
 def stop_all_sidecars() -> None:
@@ -734,5 +762,6 @@ __all__ = [
     "restart_ended",
     "retire_changed",
     "stop_all_sidecars",
+    "stop_environment",
     "stop_sidecar",
 ]

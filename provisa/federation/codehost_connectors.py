@@ -29,9 +29,14 @@ alone, and checks no credentials. The schema build tells the connector each dev-
 prepared code and schemas (:meth:`CodeHost.remember_dev`); the attach starts its sidecar on
 demand. The sidecar module registers how a sidecar is started here (:func:`register_sidecar`),
 since this module is read by the model and the compiler and keeps out of the executor's imports.
+
+Each environment of an organisation holds its own sources (REQ-1529): one id may name another
+address, other code or other tables in each. So what a schema build tells the connectors is kept for
+the environment it built, and an attach takes what is its own environment's (``active_env``, by
+which the app's state is read too).
 """
 
-# Requirements: REQ-2100, REQ-2267
+# Requirements: REQ-2100, REQ-2267, REQ-1529
 from __future__ import annotations
 
 import os
@@ -65,7 +70,7 @@ def postgres_shares_files() -> bool:
 
 @dataclass(frozen=True)
 class Prepared:
-    """What the schema build wrote for one organisation, as the engine reads it: its identity's
+    """What the schema build wrote for one environment, as the engine reads it: its organisation's
     certificate and key (PEM, and the key as PKCS-8 DER, the JDBC driver's form); each built
     source's host certificate, by source; and the schemas each source's tables are registered
     under, by source."""
@@ -109,6 +114,7 @@ class ServedCode:
 
     connector: CodeHost
     org_id: str
+    env: str
     source_id: str
     content_hash: str
     reads_with: str
@@ -116,7 +122,7 @@ class ServedCode:
 
     def stands(self) -> bool:
         """Whether the schema build still names the source with this code in these schemas."""
-        return self.connector.served_code(self.org_id, self.source_id) == self
+        return self.connector.served_code(self.org_id, self.env, self.source_id) == self
 
 
 @dataclass(frozen=True)
@@ -131,16 +137,18 @@ class Target:
 
 
 _lock = threading.Lock()
-#: What the schema build wrote, by (engine, source type, organisation): one map, so every instance
-#: of a connector -- the engine's, and the Trino catalog registry's (trino_connectors) -- reads it.
-_PREPARED: dict[tuple[str, str, str], Prepared] = {}
-#: REQ-2267: each dev-mode source the schema build named, by (engine, source type, organisation).
-_DEV: dict[tuple[str, str, str], dict[str, DevSource]] = {}
+#: Whose attaches: (engine, source type, organisation, environment).
+_Key = tuple[str, str, str, str]
+#: What the schema build wrote, by :data:`_Key`: one map, so every instance of a connector -- the
+#: engine's, and the Trino catalog registry's (trino_connectors) -- reads it.
+_PREPARED: dict[_Key, Prepared] = {}
+#: REQ-2267: each dev-mode source the schema build named, by :data:`_Key`.
+_DEV: dict[_Key, dict[str, DevSource]] = {}
 #: REQ-2267: ``(prepared, source type) -> (host an engine reaches the sidecar by, its port)``,
 #: starting it if it is not running. Set by provisa.codesource.pgwire_sidecar at import.
 _sidecar: Callable[[Any, str], tuple[str, int]] | None = None
-#: REQ-2267: the sources of an organisation whose sidecar ended on its own, and how one is started
-#: again. Set with :data:`_sidecar`; until then this process has started no sidecar, so none ended.
+#: REQ-2267: the sources of an organisation's bound environment whose sidecar ended on its own, and
+#: how one is started again. Set with :data:`_sidecar`; until then this process has started no sidecar, so none ended.
 _ended: Callable[[str], frozenset[str]] | None = None
 _restart: Callable[[str, str], None] | None = None
 
@@ -155,7 +163,7 @@ def register_sidecar(
 
 
 def ended_sidecars() -> frozenset[str]:
-    """The bound organisation's sources whose sidecar ended on its own (none with no organisation
+    """The bound environment's sources whose sidecar ended on its own (none with no organisation
     bound: a sidecar is an organisation's)."""
     from provisa.core.request_context import current_org
 
@@ -164,7 +172,7 @@ def ended_sidecars() -> frozenset[str]:
 
 
 def restart_sidecar(source_id: str) -> None:
-    """Start the bound organisation's source's sidecar again after it ended on its own."""
+    """Start the bound environment's source's sidecar again after it ended on its own."""
     if _restart is None:
         raise RuntimeError(f"no sidecar of code source {source_id!r} was started in this process")
     _restart(_org(), source_id)
@@ -193,6 +201,42 @@ def _org() -> str:
     return require_current_org()
 
 
+def _env() -> str:
+    from provisa.core.request_context import active_env
+
+    return active_env()
+
+
+def forget_environment(org_id: str, env: str) -> None:
+    """Forget what the schema builds of ``org_id``'s environment ``env`` told the connectors: the
+    environment is retired."""
+    with _lock:
+        for named in (_PREPARED, _DEV):
+            for key in [k for k in named if k[2:] == (org_id, env)]:
+                del named[key]
+
+
+def forget_source(org_id: str, env: str, source_id: str) -> None:
+    """Forget the dev-mode source the schema builds of ``org_id``'s environment ``env`` named: it
+    is deleted there."""
+    with _lock:
+        for key, sources in _DEV.items():
+            if key[2:] == (org_id, env):
+                sources.pop(source_id, None)
+
+
+def named_code(org_id: str) -> set[tuple[str, str]]:
+    """(source, content) of each dev-mode source as the last schema build of each of ``org_id``'s
+    environments here named it."""
+    with _lock:
+        return {
+            (source_id, dev.prepared.content_hash)
+            for key, sources in _DEV.items()
+            if key[2] == org_id
+            for source_id, dev in sources.items()
+        }
+
+
 def _remote(source: Any) -> tuple[str, int]:
     remote = (getattr(source, "mapping", None) or {}).get("remote") or {}
     if not remote.get("host") or not remote.get("port"):
@@ -206,7 +250,7 @@ def _remote(source: Any) -> tuple[str, int]:
 
 class CodeHost:
     """What every engine's attach of a built host shares: the files and schemas the schema build
-    wrote, by organisation. ``files_for`` names where this engine reads them
+    wrote, by organisation and environment. ``files_for`` names where this engine reads them
     (codesource.engine_identity)."""
 
     files_for = ""
@@ -223,42 +267,47 @@ class CodeHost:
         sidecar always, a built source's host where the engine presents the TLS identity."""
         return self.attaches_built or is_dev(source)
 
-    def _key(self, org_id: str) -> tuple[str, str, str]:
-        return (getattr(self, "engine", ""), getattr(self, "source_type", ""), org_id)
+    def _key(self, org_id: str, env: str) -> _Key:
+        return (getattr(self, "engine", ""), getattr(self, "source_type", ""), org_id, env)
 
     def remember(self, org_id: str, prepared: Prepared) -> None:
+        """What the schema build of ``org_id``'s bound environment wrote."""
         with _lock:
-            _PREPARED[self._key(org_id)] = prepared
+            _PREPARED[self._key(org_id, _env())] = prepared
 
     def ready(self) -> bool:
-        """Whether the schema build wrote the bound organisation's identity for this engine."""
+        """Whether the bound environment's schema build wrote the identity for this engine."""
         with _lock:
-            return self._key(_org()) in _PREPARED
+            return self._key(_org(), _env()) in _PREPARED
 
     def remember_dev(self, org_id: str, sources: dict[str, DevSource]) -> None:
-        """REQ-2267: the organisation's dev-mode sources, as the schema build last named them."""
+        """REQ-2267: the dev-mode sources of ``org_id``'s bound environment, as its schema build
+        last named them."""
         with _lock:
-            _DEV[self._key(org_id)] = dict(sources)
+            _DEV[self._key(org_id, _env())] = dict(sources)
 
     def dev_ready(self, source_id: str) -> bool:
-        """Whether the schema build named the dev-mode source for this engine."""
+        """Whether the bound environment's schema build named the dev-mode source for this
+        engine."""
         with _lock:
-            return source_id in _DEV.get(self._key(_org()), {})
+            return source_id in _DEV.get(self._key(_org(), _env()), {})
 
-    def served_code(self, org_id: str, source_id: str) -> ServedCode | None:
-        """What an attach of the organisation's dev-mode source is made of now; None for one the
-        schema build has not named."""
+    def served_code(self, org_id: str, env: str, source_id: str) -> ServedCode | None:
+        """What an attach of the dev-mode source of ``org_id``'s environment ``env`` is made of
+        now; None for one the schema build has not named."""
         with _lock:
-            dev = _DEV.get(self._key(org_id), {}).get(source_id)
+            dev = _DEV.get(self._key(org_id, env), {}).get(source_id)
         if dev is None:
             return None
         code = dev.prepared
-        return ServedCode(self, org_id, source_id, code.content_hash, code.reads_with, dev.schemas)
+        return ServedCode(
+            self, org_id, env, source_id, code.content_hash, code.reads_with, dev.schemas
+        )
 
     def dev_source(self, source_id: str) -> DevSource:
         org_id = _org()
         with _lock:
-            found = _DEV.get(self._key(org_id), {}).get(source_id)
+            found = _DEV.get(self._key(org_id, _env()), {}).get(source_id)
         if found is None:
             raise RuntimeError(
                 f"code source {source_id!r} of organisation {org_id!r}: the schema build has not "
@@ -296,7 +345,7 @@ class CodeHost:
     def prepared(self) -> Prepared:
         org_id = _org()
         with _lock:
-            found = _PREPARED.get(self._key(org_id))
+            found = _PREPARED.get(self._key(org_id, _env()))
         if found is None:
             raise RuntimeError(
                 f"organisation {org_id!r}: its remote-host identity is not written for the "
@@ -336,7 +385,7 @@ class DuckDBCodeHostConnector(CodeHost, Connector):
 
     def details(self, source: Any) -> dict:
         # Read before the target: code named meanwhile is attached again, never taken for this.
-        served = self.served_code(_org(), source.id) if is_dev(source) else None
+        served = self.served_code(_org(), _env(), source.id) if is_dev(source) else None
         at = self.target(source)
         if at.tls is None:
             security = "sslmode=disable"
