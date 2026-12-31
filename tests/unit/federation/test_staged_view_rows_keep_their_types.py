@@ -54,8 +54,12 @@ _VALUES = {
     "bytes": "'ab'::BLOB",
 }
 
-# What DuckDB creates no column of in a PostgreSQL server, so no history of it is built there.
-_NO_HISTORY = {'MAX("struct")', 'MAX("structs")'}
+# What DuckDB writes to no PostgreSQL column, by whether the view is a history: its STRUCT, and, in
+# the JSON column a list lands as, a list of text. The build is refused, staged or not.
+_REFUSED = {
+    False: {'MAX("texts")', 'MAX("struct")', 'MAX("structs")'},
+    True: {'MAX("struct")', 'MAX("structs")'},
+}
 
 
 @pytest.fixture(scope="module")
@@ -166,7 +170,7 @@ async def test_a_staged_view_is_stored_and_served_as_one_that_is_not(
     sql = f"SELECT id, {item} AS v FROM src GROUP BY id"
     direct = await _built(engine, store, monkeypatch, sql, staged=False, history=history)
     staged = await _built(engine, store, monkeypatch, sql, staged=True, history=history)
-    if history and item in _NO_HISTORY:
+    if item in _REFUSED[history]:
         assert isinstance(direct, str) and isinstance(staged, str)
         return
     assert not isinstance(direct, str), direct
