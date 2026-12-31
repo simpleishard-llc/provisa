@@ -99040,7 +99040,14 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     named by their path and a list opens as a subtable, by the same shared parts as an answer''s table and
     the GraphQL results table. A path column has what the grid gives any column: header filter, sort, grouping,
     profile and copy. A list column filters and sorts by its number of items. Copy, CSV and Excel take one
-    row per list item, with the parent''s values repeated. No cell reads [object Object].'
+    row per list item, with the parent''s values repeated. No cell reads [object Object]. (Amended 2026-12-31,
+    THE COLUMNS OF AN ANSWER:) Maintainer 2026-12-31: "its making choices about what to show me that are
+    different then my rights"; "yes, queue the contact fix and the column rules". A question that asks for
+    a thing and names no columns is answered with every column of it that the asking role is served, masked
+    where the role''s rules mask it. A question that names columns is answered with those. Where the statement
+    leaves out columns the role is served and the question named none, the answer lists the ones left out.
+    A column the role is not served is not listed. An aggregate or a grouping is answered with what it groups
+    by and computes, and lists none.'
   scenario: 'Given a reader on the Ask your data page; When they choose the example chip Top 5 products
     by revenue, last 30 days; Then the question is sent and the answer card shows a chart of 5 bars with
     a Table switch; And How this was answered names the tables and joins used; And the SQL tab shows the
