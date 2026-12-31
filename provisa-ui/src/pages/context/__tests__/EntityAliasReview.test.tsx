@@ -88,7 +88,9 @@ describe("EntityAliasReview", () => {
     );
     expect(screen.getByTestId("entity-alias-review-seen-1")).toHaveTextContent("Scanned text");
     expect(screen.getByTestId("entity-alias-review-canonical-1")).toHaveTextContent("Acme");
-    expect(screen.getByTestId("entity-alias-review-hidden")).toHaveTextContent("2");
+    expect(screen.getByTestId("entity-alias-review-hidden")).toHaveTextContent(
+      "Hidden from your role: 2",
+    );
     // Nothing is decided by reading.
     expect(screen.queryByTestId("entity-alias-review-bulk")).toBeNull();
     expect(api.acceptAliases).not.toHaveBeenCalled();

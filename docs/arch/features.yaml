@@ -580,7 +580,7 @@
       passes through a junction table has that table's other columns as its properties.
   - id: cypher-and-graph-analytics-paths
     text: Path queries cover shortest paths and variable-length patterns, which compile to recursive queries
-      with a maximum number of hops. When several schema paths are equally short, all of them come back.
+      with a maximum number of hops. A shortest path is the shortest the data holds for each pair of ends.
       A path variable returns its nodes and edges, and length(p) gives the hop count.
   - id: cypher-and-graph-analytics-graph-results
     text: Returning a node, a relationship or a path produces a graph object with stable ids and properties,
@@ -875,10 +875,7 @@
       refresh of any one view is coordinated so two instances do not rebuild it at once.'
   - id: replicas-and-freshness-moving-data
     text: Some sources, such as files, SharePoint and Splunk, are reached through a bundled connector
-      that Provisa fetches on demand and runs for you, then replicates into the engine's store. You can
-      also copy or move a registered table to another source with an ordinary CREATE TABLE AS statement.
-      The copy reads through the governed pipeline as the organization's administrator, so row rules and
-      masks apply as they would to any read.
+      that Provisa fetches on demand and runs for you, then replicates into the engine's store.
 - id: response-caching
   name: Response caching
   section: Run it fast and fresh

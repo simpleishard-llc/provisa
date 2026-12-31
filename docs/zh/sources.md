@@ -234,7 +234,7 @@ MotherDuck 数据源只由 DuckDB 和 Postgres 引擎提供服务。其他引擎
 
 | Source Type | Connector Name | Mutations | Notes |
 | ------------ | ----------------- | ----------- | --- |
-| `mongodb` | mongodb | No | — |
+| `mongodb` | mongodb (Trino) | No | 在 DuckDB 引擎上，集合从副本读取。请在数据源或表上设置 `cache_ttl`，或使用 `change_signal: native`；两者都没有时，读取会被拒绝 |
 | `cosmosdb` | — | No | 实时读取。`host` 是账户终结点。使用账户密钥登录，或使用 Microsoft Entra 服务主体登录：将 `federation_hints.auth` 设为 `entra`，并设置 `federation_hints.tenant_id` 和 `federation_hints.client_id`。Cosmos DB 不保存架构，因此表的列就是您注册的列 |
 | `cassandra` | cassandra（Trino）；在其他所有引擎上通过 cassandra-driver 进行 CQL 读取 | No | Keyspace 即为 schema；Register Table 列出某个 keyspace 的表，并根据集群的 schema 元数据为列定型（分区键作为主键）；`cassandra` extra 安装该驱动 |
 | `redis` | redis（Trino）；在其他所有引擎上通过 redis-py 进行无 HTTP 读取 | No | 键前缀 `<table>:*` 即为一张表，一个 hash 即为一行；Register Table 列出存在的前缀，并根据前缀的 hash 为其列定型（`mapping.tables` 条目可覆盖模式、键列、值类型和列） |
@@ -389,6 +389,12 @@ WHERE s._nf_k = 3
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+`files` 数据源只读取其路径之下的内容：
+
+- **指向单个文件的路径**只包含该文件。要读取它旁边的文件，请给出文件夹。
+- **表的文件模式**相对于数据源的文件夹。跳出该文件夹、自行指定位置或包含 `${` 的模式会被拒绝。
+- **指向文件夹之外的链接**不会被跟随。通过这种链接到达的表会被拒绝，消息会指明该链接。数据源的其他表仍可读取。
 
 任何 `files` 数据源也可以在其 mapping 中声明 `crawl`，设置与 [Wikipedia](#wikipedia) 下列出的相同：此时数据源会先读取网页，并将每个 HTML 数据表和每个链接的 CSV、TSV、Excel、JSON、DOCX 或 PPTX 文件作为表落地到其目录中。抓取不会落地 Parquet 文件。请下载该文件，并将其注册为 `parquet` 数据源。
 
@@ -1879,6 +1885,8 @@ auth:
 
 `assignments_source: claims` 从 JWT claims 中读取角色分配。`assignments_source: provisa` 从 Provisa 自身的分配存储中读取。
 
+有多个组织时，请将 `default_assignments` 留空。每个人的角色来自其邀请或其管理员。
+
 使用 `firebase` 时，把 Provisa 读取的关于某人的所有内容都放进账号的自定义 claims，用 Admin SDK 的 `set_custom_user_claims` 设置：`roles`、权限列表，以及行规则所比较的属性。当 pgwire 或 Bolt 连接保持打开时，以及当订阅运行且其角色来自 claims（`assignments_source: claims`）或设置了 `auth.directory` 时，Provisa 会再次读取该账号。只存在于令牌中的 claim（例如传给 `create_custom_token` 的，或由阻塞函数添加的）不在账号上。此时连接或订阅会结束，并要求此人重新登录。当账号上的某个 claim 被更改或移除时，也是如此。
 
 ---
@@ -2201,6 +2209,7 @@ sources:
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### 跨数据源查询 {: #cross-source-query }

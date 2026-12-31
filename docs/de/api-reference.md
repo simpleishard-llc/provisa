@@ -486,7 +486,7 @@ Ein Zweig, dem die Iterationen ausgehen, liefert `query: null`, `result: null` u
 
 #### Die Seite Ask your data {: #the-ask-your-data-page }
 
-**Ask your data** ist ein [Agent](define-agents.md), der mit Provisa kommt, auf der Seite Agents. Er arbeitet innerhalb der Domänen und der Rolle, die im Fragefeld gewählt sind. Die Eingabetaste stellt die Frage, Umschalt+Eingabe fügt eine Zeile hinzu. Die Antwort beginnt mit einer Zusammenfassung und den Zeilen, als Diagramm gezeichnet, wo eines passt, und sonst als Tabelle. Daneben sagt die Seite, wie die Frage beantwortet wurde, und darunter zeigt sie die Abfrage in jeder Sprache. Am Fuß der Seite können Sie eine Anschlussfrage stellen.
+**Ask your data** ist ein [Agent](define-an-agent.md), der mit Provisa kommt, auf der Seite Agents. Er arbeitet innerhalb der Domänen und der Rolle, die im Fragefeld gewählt sind. Die Eingabetaste stellt die Frage, Umschalt+Eingabe fügt eine Zeile hinzu. Die Antwort beginnt mit einer Zusammenfassung und den Zeilen, als Diagramm gezeichnet, wo eines passt, und sonst als Tabelle. Daneben sagt die Seite, wie die Frage beantwortet wurde, und darunter zeigt sie die Abfrage in jeder Sprache. Am Fuß der Seite können Sie eine Anschlussfrage stellen.
 
 #### NL-Group-By mit Dimensionsdetails {: #nl-group-by-with-dimension-details }
 
@@ -1273,7 +1273,7 @@ Testet eine Action (Funktion oder Webhook) nach Namen.
 
 ### Agenten {: #agents }
 
-[Agenten](define-agents.md) haben zwei Gruppen von Routen. Die erste ist für alle, die zum Agenten berechtigt sind:
+[Agenten](define-an-agent.md) haben zwei Gruppen von Routen. Die erste ist für alle, die zum Agenten berechtigt sind:
 
 | Methode | Pfad | Was sie tut |
 |---|---|---|
@@ -1460,7 +1460,7 @@ Die Katalog-Discovery (`list_flights`, `get_flight_info`, `get_schema` und ein T
 {"query": "{ customers { name email } }", "role": "analyst", "variables": {}}
 ```
 
-`variables` enthält die Variablen einer GraphQL-Abfrage. Die Parameter einer Cypher-Abfrage gehören in `params`; siehe [Große Cypher-Ergebnisse mit Arrow Flight exportieren](cypher-over-flight.md#a-raw-flight-ticket).
+`variables` enthält die Variablen einer GraphQL-Abfrage oder die Parameter einer Cypher-Abfrage, benannt ohne das `$`. Zu Cypher siehe [Große Cypher-Ergebnisse mit Arrow Flight exportieren](cypher-over-flight.md#a-raw-flight-ticket).
 
 **Verwendung (Python):**
 

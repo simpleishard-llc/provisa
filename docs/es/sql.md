@@ -22,6 +22,8 @@ Seleccione parte de una sentencia y pulse Ctrl+' (⌘' en un Mac). Se abre un cu
 
 Su sentencia se queda como está hasta que elija **Replace selection** o **Insert below**. Si editó el texto entretanto, no se escribe nada y el cuadro dice por qué. **Continue in Polly** traslada el intercambio al panel de Polly.
 
+Mientras escribe, los editores SQL sugieren sus dominios, las tablas y columnas de estos, y las palabras clave, funciones y tipos que puede usar aquí. No se sugieren las sentencias que Provisa no ejecuta, como `COPY`, `GRANT` y `VACUUM`. La excepción es un comando que envía SQL nativo a un origen: su editor sugiere las palabras propias de PostgreSQL.
+
 ## PIVOT y UNPIVOT {: #pivot-and-unpivot }
 
 PostgreSQL no tiene ninguna de las dos cláusulas. Provisa añade ambas, en la forma que usa el T-SQL de SQL Server, con comillas dobles alrededor de los nombres donde T-SQL lleva corchetes. Funcionan en el explorador de SQL, sobre pgwire y Flight SQL, y en la definición de una vista.

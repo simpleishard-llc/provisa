@@ -23,6 +23,8 @@ fragment ColumnFields on TableColumnType {
       precision
     }
   }
+  masksCopiedFrom
+  readersCopiedFrom
   alias
   computedSqlAlias
   computedGqlAlias

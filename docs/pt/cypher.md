@@ -91,7 +91,7 @@ Sobre HTTP e Bolt, um comando registrado é um procedimento: `CALL command(args)
 | `(a)-[r]->(b)`, `(a)-[r]-(b)` | Um relacionamento de qualquer tipo, em uma direção ou em qualquer uma |
 | `(a)-[:TYPE*1..5]->(b)` | Um caminho de um a cinco relacionamentos |
 | `(a)-[:TYPE*]->(b)`, `[*2..]` | Um caminho sem limite superior, até a profundidade máxima (veja [Limites](#limits)) |
-| `shortestPath(…)`, `allShortestPaths(…)` | O caminho mais curto, ou todos os desse comprimento. As duas pontas precisam de um rótulo |
+| `shortestPath(…)`, `allShortestPaths(…)` | Para cada par de pontas, um caminho mais curto, ou todos os desse comprimento (veja [Limites](#limits)). As duas pontas precisam de um rótulo |
 
 Você pode testar um rótulo em uma expressão com `n:Label` ou `n IS :Label`.
 
@@ -389,7 +389,11 @@ server:
     graph_depth_limit: 200
 ```
 
-**`shortestPath` entre rótulos diferentes segue o modelo.** Quando as duas pontas têm rótulos diferentes e nenhum relacionamento no caminho liga uma tabela a ela mesma, o Provisa escolhe a rota mais curta pelo seu modelo e retorna os caminhos que a seguem. Uma rota mais longa no modelo, mas mais curta para um dado par de linhas, não é considerada. Entre nós de um mesmo rótulo, ou onde uma tabela se liga a ela mesma, a busca percorre os dados.
+**Um caminho mais curto é o mais curto que os seus dados contêm.** Para cada par de pontas, `shortestPath` dá um caminho com o menor número de relacionamentos e `allShortestPaths` dá todos os caminhos desse comprimento. Um limite inferior (`[*2..5]`) ou um `WHERE` no caminho (`length(p) >= 2`) é atendido primeiro, e a resposta é o caminho mais curto que o atende. Entre dois rótulos, todas as rotas do seu modelo dentro do limite de saltos são pesquisadas, então dois pares podem estar ligados por tipos de relacionamento diferentes. Dois relacionamentos entre os mesmos nós são dois caminhos: `allShortestPaths` retorna uma linha para cada um.
+
+**A busca de um caminho mais curto tem um limite de tamanho.** Uma instrução pode conter 180 leituras, e uma busca entre dois rótulos que precisa de mais só avança os saltos que elas alcançam. Se ainda pudesse existir um caminho mais longo, a consulta falha com `variable-length path exceeded the maximum depth N`, em que N é o número de saltos pesquisados. Uma consulta que não pode informar isso, como uma com `ORDER BY` ou uma busca dentro de `CALL { }`, é recusada antes de ser executada. Escreva um limite de saltos (`[*..4]`) ou nomeie os tipos de relacionamento para pesquisar menos.
+
+**Um caminho mais curto entre dois rótulos precisa de chaves sem máscara.** A busca liga cada salto ao seguinte pelas chaves primárias dos nós. Uma função que lê uma dessas chaves mascarada é recusada com `V005`, exceto quando o modelo tem uma única rota entre os dois rótulos e ela dá a cada par no máximo um caminho.
 
 **`shortestPath` vai em `MATCH`.** Escreva `MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN length(p)`. Ele não pode ser chamado dentro de `RETURN` ou `WHERE`.
 

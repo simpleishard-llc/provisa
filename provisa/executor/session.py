@@ -72,6 +72,17 @@ class EngineSession:
         self._conn.close()
 
 
+class PsycopgSession(EngineSession):
+    """An :class:`EngineSession` over psycopg2, whose cursor refuses to fetch from a statement that
+    returns no rows (DDL, an INSERT) where the other engines' drivers give none. Such a statement
+    has finished when ``execute`` returns, and its cursor describes no columns."""
+
+    def fetchall(self) -> list:
+        if self._cursor.description is None:
+            return []
+        return super().fetchall()
+
+
 class StoreBrokerSession:
     """The ``isolated_sync()`` surface for an engine whose materialization store is held by the
     store broker instead of being ATTACHed on the engine connection (REQ-1901: an embedded

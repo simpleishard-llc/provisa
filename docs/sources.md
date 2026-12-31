@@ -234,7 +234,7 @@ These source types are federation-only. They have no direct driver and no dialec
 
 | Source Type | Connector Name | Mutations | Notes |
 | ------------ | ----------------- | ----------- | --- |
-| `mongodb` | mongodb | No | — |
+| `mongodb` | mongodb (Trino) | No | On the DuckDB engine, collections are read from a replica. Set `cache_ttl` on the source or table, or use `change_signal: native`; without one, reads are refused |
 | `cosmosdb` | — | No | Read live. `host` is the account endpoint. Sign in with the account key, or with a Microsoft Entra service principal: set `federation_hints.auth` to `entra`, with `federation_hints.tenant_id` and `federation_hints.client_id`. Cosmos DB holds no schema, so a table has the columns you register |
 | `cassandra` | cassandra (Trino); CQL read over cassandra-driver on every other engine | No | Keyspaces are schemas; Register Table lists a keyspace's tables and types columns from the cluster's schema metadata (partition keys as primary keys); the `cassandra` extra installs the driver |
 | `redis` | redis (Trino); HTTP-free redis-py read on every other engine | No | A key prefix `<table>:*` is a table and a hash is a row; Register Table lists the prefixes present and types a prefix's columns from its hashes (a `mapping.tables` entry overrides pattern, key column, value type and columns) |
@@ -389,6 +389,12 @@ A folder shared without encryption must be mounted with locks that reach every n
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+A `files` source reads only what is under its path:
+
+- **A path that names one file** has that file alone. To read the files beside it, give the folder.
+- **A table's file pattern** is relative to the source's folder. A pattern that climbs out of the folder, names a place of its own or holds `${` is refused.
+- **A link that leads out of the folder** is not followed. A table reached through one is refused, and the message names the link. The source's other tables stay readable.
 
 Any `files` source can also declare a `crawl` in its mapping, with the same settings listed under [Wikipedia](#wikipedia). The source then reads web pages first and lands each HTML data table and each linked CSV, TSV, Excel, JSON, DOCX or PPTX file in its directory as a table. A crawl does not land Parquet files. Download the file and register it as a `parquet` source.
 
@@ -1894,6 +1900,8 @@ auth:
 
 `assignments_source: claims` reads role assignments from JWT claims. `assignments_source: provisa` reads them from Provisa's own assignment store.
 
+With several organizations, leave `default_assignments` empty. Each person's role comes from their invitation or their administrator.
+
 With `firebase`, put everything Provisa reads about a person in the account's custom claims, set with the Admin SDK's `set_custom_user_claims`: `roles`, the entitlement lists, and the attributes that row rules compare. Provisa reads the account again while a pgwire or Bolt connection is open, and while a subscription runs if its roles come from claims (`assignments_source: claims`) or `auth.directory` is set. A claim that is only in the token, such as one passed to `create_custom_token` or added by a blocking function, is not on the account. The connection or subscription then ends and asks the person to sign in again. It does the same when a claim is changed on the account or taken off it.
 
 ---
@@ -2216,6 +2224,7 @@ In a configuration file you write the endpoint and the daily refresh yourself. I
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Cross-Source Query

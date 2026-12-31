@@ -191,6 +191,7 @@
       "accepted": "Alias aggiunti: {{count}}.",
       "declined": "Alias rifiutati: {{count}}.",
       "empty": "Nessun suggerimento di alias.",
+      "hidden": "Nascosti al tuo ruolo: {{count}}",
       "signal": {
         "match": "Punteggio di corrispondenza",
         "similarity": "Somiglianza dei nomi",

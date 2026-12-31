@@ -234,7 +234,7 @@ MotherDuck 數據來源只由 DuckDB 和 Postgres 引擎提供服務。其他引
 
 | 數據來源類型 | 連接器名稱 | 變更操作 | 備註 |
 | ------------ | ----------------- | ----------- | --- |
-| `mongodb` | mongodb | 否 | — |
+| `mongodb` | mongodb (Trino) | 否 | 在 DuckDB 引擎上，集合從副本讀取。請在數據來源或資料表上設定 `cache_ttl`，或使用 `change_signal: native`；兩者都沒有時，讀取會被拒絕 |
 | `cosmosdb` | — | 否 | 即時讀取。`host` 是帳戶端點。以帳戶金鑰登入，或以 Microsoft Entra 服務主體登入：將 `federation_hints.auth` 設為 `entra`，並設定 `federation_hints.tenant_id` 和 `federation_hints.client_id`。Cosmos DB 不保存結構描述，因此資料表的欄位就是您註冊的欄位 |
 | `cassandra` | cassandra (Trino)；在其他每個引擎上經 cassandra-driver 做 CQL 讀取 | 否 | Keyspace 即結構描述；Register Table 列出 keyspace 的資料表，並依叢集的結構描述中繼資料為資料行定型（分區鍵作為主鍵）；`cassandra` extra 會安裝驅動程式 |
 | `redis` | redis (Trino)；在其他每個引擎上以不經 HTTP 的 redis-py 讀取 | 否 | 鍵前綴 `<table>:*` 是一張表，一個 hash 是一列；Register Table 列出現有的前綴，並依前綴的 hash 為資料行定型（`mapping.tables` 條目可覆寫模式、鍵資料行、值類型與資料行） |
@@ -389,6 +389,12 @@ WHERE s._nf_k = 3
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+`files` 數據來源只讀取其路徑之下的內容：
+
+- **指向單一檔案的路徑**只包含該檔案。要讀取它旁邊的檔案，請給出資料夾。
+- **資料表的檔案模式**相對於數據來源的資料夾。離開該資料夾、自行指定位置或包含 `${` 的模式會被拒絕。
+- **指向資料夾之外的連結**不會被跟隨。經這種連結到達的資料表會被拒絕，訊息會指明該連結。數據來源的其他資料表仍可讀取。
 
 任何 `files` 數據來源也可以在其 mapping 中宣告 `crawl`，設定與 [Wikipedia](#wikipedia) 下列出的相同：此時數據來源會先讀取網頁，並把每個 HTML 數據表與每個連結的 CSV、TSV、Excel、JSON、DOCX 或 PPTX 檔案作為表落地到其目錄中。爬取不會落地 Parquet 檔案。請下載該檔案，並將其註冊為 `parquet` 數據來源。
 
@@ -1867,6 +1873,8 @@ auth:
 
 `assignments_source: claims` 自 JWT 宣告讀取角色指派。`assignments_source: provisa` 自 Provisa 自己的指派儲存區讀取。
 
+有多個組織時，請將 `default_assignments` 留空。每個人的角色來自其邀請或其管理員。
+
 使用 `firebase` 時，把 Provisa 讀取關於某人的所有內容都放進帳戶的自訂宣告，以 Admin SDK 的 `set_custom_user_claims` 設定：`roles`、權利清單，以及資料列規則所比較的屬性。當 pgwire 或 Bolt 連線保持開啟時，以及當訂閱執行中而其角色來自宣告（`assignments_source: claims`）或設定了 `auth.directory` 時，Provisa 會再次讀取該帳戶。只存在於權杖中的宣告（例如傳給 `create_custom_token` 的，或由封鎖函式加入的）並不在帳戶上。此時連線或訂閱會結束，並要求此人重新登入。當帳戶上的某項宣告被更改或移除時，也是如此。
 
 ---
@@ -2188,6 +2196,7 @@ sources:
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### 跨來源查詢 {: #cross-source-query }

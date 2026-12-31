@@ -237,11 +237,6 @@ def test_a_source_asking_to_be_read_live_is_read_live(server, ann_and_bob):
     assert _fetched_by_the_api_client(server, "buyers") == 0
 
 
-# On the PostgreSQL engine an API source's copy fails before any row is read, on main as here:
-# its cache catalog is the engine's one database (federation.engine.fixed_catalog_for), and
-# api_source.engine_cache.ensure_cache_schema writes CREATE SCHEMA <database>.<schema>, which
-# PostgreSQL refuses. Reported to the lead as its own fix job; the copy is shown on DuckDB.
-@pytest.mark.parametrize("server", ["duckdb"], indirect=True)
 def test_a_source_left_as_it_is_is_a_refreshed_copy(server, ann_and_bob):
     before = _fetched_by_the_api_client(server, "buyers_copy")
     first = _sql(server, "SELECT name FROM buyers_copy ORDER BY name")

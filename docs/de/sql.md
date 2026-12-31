@@ -22,6 +22,8 @@ Markieren Sie einen Teil einer Anweisung und drücken Sie Strg+' (⌘' auf einem
 
 Ihre Anweisung bleibt, wie sie ist, bis Sie **Replace selection** oder **Insert below** wählen. Haben Sie den Text in der Zwischenzeit bearbeitet, wird nichts geschrieben, und das Feld sagt, warum. **Continue in Polly** verlegt den Austausch in das Panel von Polly.
 
+Während Sie tippen, schlagen die SQL-Editoren Ihre Domänen, deren Tabellen und Spalten sowie die Schlüsselwörter, Funktionen und Typen vor, die Sie hier verwenden können. Anweisungen, die Provisa nicht ausführt, etwa `COPY`, `GRANT` und `VACUUM`, werden nicht vorgeschlagen. Eine Ausnahme ist ein Command, der natives SQL an eine Quelle sendet: Sein Editor schlägt die eigenen Wörter von PostgreSQL vor.
+
 ## PIVOT und UNPIVOT {: #pivot-and-unpivot }
 
 PostgreSQL hat keine der beiden Klauseln. Provisa fügt beide hinzu, in der Form, die T-SQL von SQL Server verwendet, mit doppelten Anführungszeichen um Namen, wo T-SQL eckige Klammern hat. Sie funktionieren im SQL-Explorer, über pgwire und Flight SQL und in der Definition einer Sicht.

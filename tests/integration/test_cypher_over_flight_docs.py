@@ -106,9 +106,12 @@ def test_the_python_client_answers_a_table_and_a_data_frame(instance):
     assert ran["table"].num_rows == 7
     assert list(ran["df"].columns) == ["name", "price"]
     assert ran["df"].to_dict("list") == ran["table"].to_pydict()
+    cheap = _run(instance, "Query parameters", ran)["cheap"]
+    assert sorted(cheap.to_pydict()["name"]) == ["Cat 1", "Cat 2", "Rabbit 1"]
+    assert ran["cheap_df"].to_dict("list") == cheap.to_pydict()
 
 
-def test_a_raw_ticket_binds_its_params_and_is_written_batch_by_batch(
+def test_a_raw_ticket_is_read_whole_and_written_batch_by_batch(
     instance, monkeypatch, tmp_path, capsys
 ):
     monkeypatch.chdir(tmp_path)
@@ -139,10 +142,11 @@ def test_a_role_without_full_results_is_told_its_answer_was_cut(
     ran["ticket"] = flight.Ticket(json.dumps({"query": query, "role": "pet_analyst"}).encode())
     _run(instance, _BATCHES, ran)
     (said,) = json.loads(capsys.readouterr().out)["provisa_warnings"]
-    assert said["code"].startswith("statement.rows_cut")
+    assert said["code"] == "statement.rows_cut"
     assert said["params"]["limit"] == pq.read_table("pets.parquet").num_rows == 100
     limits = _section("Get every row")
-    assert f"`{said['code']}`" in limits and "at most 100 rows" in limits
+    assert re.findall(r"`(statement\.\w+)`", limits) == [said["code"]]
+    assert "at most 100 rows" in limits
 
 
 def test_every_value_has_the_arrow_type_the_page_gives_it(instance):
@@ -176,6 +180,37 @@ def test_every_value_has_the_arrow_type_the_page_gives_it(instance):
     assert got["nodes"][0] == json.loads(row["node"])
 
 
+def test_every_kind_of_value_is_returned_beside_a_collect(instance):
+    """The kinds of the page's table in one RETURN with an aggregate, which groups by them."""
+    table = _read(
+        instance,
+        "MATCH path = (i:Inquiries)-[r:HAS_PETS]->(p:Pets) RETURN p.id AS int, p.price AS float, "
+        "true AS bool, p.name AS string, date('2026-01-02') AS date, p AS node, r AS rel, "
+        "path, collect(i.id) AS list, {name: p.name} AS map",
+    )
+    rows = table.to_pylist()
+    assert rows
+    for row in rows:
+        node, rel, path = (json.loads(row[k]) for k in ("node", "rel", "path"))
+        assert rel["endNode"] == node
+        inquiry = rel["startNode"]["properties"]["id"]
+        assert [n["properties"]["id"] for n in path["nodes"]] == [inquiry, row["int"]]
+        # A relationship is one inquiry's: each group holds that one.
+        assert json.loads(row["list"]) == [inquiry]
+        assert json.loads(row["map"]) == {"name": row["string"]}
+        assert (row["bool"], row["date"]) == (True, "2026-01-02")
+
+
+def test_a_relationship_of_no_type_is_returned_beside_a_count(instance):
+    """A hop of no type holds its relationship as one JSON value, grouped by as that."""
+    match = "MATCH (i:Inquiries)-[r]->(p:Pets) RETURN"
+    rows = _read(instance, f"{match} r, count(*) AS n").to_pylist()
+    ends = [(rel["start"], rel["end"]) for rel in (json.loads(row["r"]) for row in rows)]
+    assert ends and len(set(ends)) == len(ends)
+    (total,) = _read(instance, f"{match} count(*) AS n").to_pylist()
+    assert sum(row["n"] for row in rows) == total["n"]
+
+
 def test_a_node_is_the_json_the_page_shows(instance):
     table = _read(instance, "MATCH (p:PetStore:Pets) WHERE p.id = 1 RETURN p")
     assert json.loads(table["p"][0].as_py()) == json.loads(_block(_ARROW, "json"))
@@ -190,3 +225,42 @@ def test_a_path_is_read_with_json_loads(instance):
     )
     assert ran["labels"] == ["PetStore:Inquiries", "PetStore:Pets"]
     assert len(ran["path"]["edges"]) == 1
+
+
+def test_a_cell_and_a_call_save_the_result_to_a_parquet_file(instance, monkeypatch, tmp_path):
+    """REQ-2070: the file reads back as the DataFrame, nodes and relationships too."""
+    import pandas as pd
+    from IPython.core.interactiveshell import InteractiveShell
+
+    import provisa_client
+    from provisa_client import reader
+
+    monkeypatch.setattr(reader, "_session", None)
+    monkeypatch.setenv("PROVISA_URL", instance.url)
+    monkeypatch.setenv("PROVISA_FLIGHT_PORT", str(instance.flight))
+    monkeypatch.chdir(tmp_path)
+    section = "Save the result to a Parquet file"
+    shell = InteractiveShell()
+    shell.run_line_magic("load_ext", "provisa_client.magics")
+    cell = _block(section, "text")
+    ran = shell.run_cell(cell)
+    assert ran.success, ran.error_in_exec
+    size = (tmp_path / "pets.parquet").stat().st_size
+    assert repr(ran.result) == f"pets.parquet: 7 rows, {size:,} bytes"
+    order = {"by": "name", "ignore_index": True}
+    frame = provisa_client.query(cell.split("\n", 1)[1], role="org_admin").sort_values(**order)
+    back = pd.read_parquet("pets.parquet").sort_values(**order)
+    pd.testing.assert_frame_equal(back, frame)
+    assert json.loads(back["pet"][0])["label"] == "PetStore:Pets"
+    assert isinstance(shell.run_cell(cell).error_in_exec, FileExistsError)
+    saved = _run(instance, section, {})["saved"]
+    assert (saved.path, saved.rows) == ("pets.parquet", 7)
+
+    path = "MATCH path = (i:Inquiries)-[r:HAS_PETS]->(p:Pets) RETURN r, path ORDER BY i.id, p.id"
+    provisa_client.query_to_parquet(path, "paths.parquet", role="org_admin")
+    pd.testing.assert_frame_equal(
+        pd.read_parquet("paths.parquet"), provisa_client.query(path, role="org_admin")
+    )
+    many = "MATCH (p:PetStore:Pets) UNWIND range(1, 5000) AS i RETURN p.name AS name, i"
+    cut = provisa_client.query_to_parquet(many, "cut.parquet", role="pet_analyst")
+    assert cut.rows == 100 and len(cut.warnings) == 1

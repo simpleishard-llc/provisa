@@ -22,6 +22,8 @@ Selezionate una parte di un'istruzione e premete Ctrl+' (⌘' su un Mac). Sotto 
 
 La vostra istruzione resta com'è finché non scegliete **Replace selection** o **Insert below**. Se nel frattempo avete modificato il testo, non viene scritto nulla e il riquadro dice perché. **Continue in Polly** sposta lo scambio nel pannello di Polly.
 
+Mentre scrivete, gli editor SQL suggeriscono i vostri domini, le loro tabelle e colonne, e le parole chiave, le funzioni e i tipi che potete usare qui. Le istruzioni che Provisa non esegue, come `COPY`, `GRANT` e `VACUUM`, non vengono suggerite. Fa eccezione un comando che invia SQL nativo a un'origine: il suo editor suggerisce le parole proprie di PostgreSQL.
+
 ## PIVOT e UNPIVOT {: #pivot-and-unpivot }
 
 PostgreSQL non ha nessuna delle due clausole. Provisa le aggiunge entrambe, nella forma usata dal T-SQL di SQL Server, con le virgolette doppie attorno ai nomi dove T-SQL ha le parentesi quadre. Funzionano nell'SQL explorer, su pgwire e Flight SQL, e nella definizione di una vista.

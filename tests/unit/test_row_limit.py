@@ -390,7 +390,7 @@ class _SyncEngine(RendersTrees):
         self.asked.append(self.ran(statement))
         if isinstance(self._rows, Exception):
             raise self._rows
-        return SimpleNamespace(rows=lambda: self._rows)
+        return QueryResult(rows=self._rows, column_names=["id"])
 
 
 def _drain(monkeypatch, plan, batches, engine) -> list:
@@ -663,7 +663,7 @@ def test_the_streams_second_read_is_authorized_by_the_plans_own_stamp(monkeypatc
     class Engine(_SyncEngine):
         def execute_engine_sync(self, sql, *, session_hints=None, authorization=None):
             seen["authorization"] = authorization
-            return SimpleNamespace(rows=lambda: [])
+            return QueryResult(rows=[], column_names=["id"])
 
     plan = _plan()
     plan.stamp = "governed-stamp"

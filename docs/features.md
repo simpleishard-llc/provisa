@@ -301,7 +301,7 @@ Send Cypher to an HTTP endpoint and get rows back, with named parameters. Provis
 A large part of Cypher is supported, including optional matches, subqueries, comprehensions, map projections, CASE, UNWIND and label alternation. Each construct is translated into semantic SQL, so the same governance applies as for SQL. A relationship is a join between tables. One that passes through a junction table has that table's other columns as its properties.
 { #cypher-and-graph-analytics-translation }
 
-Path queries cover shortest paths and variable-length patterns, which compile to recursive queries with a maximum number of hops. When several schema paths are equally short, all of them come back. A path variable returns its nodes and edges, and length(p) gives the hop count.
+Path queries cover shortest paths and variable-length patterns, which compile to recursive queries with a maximum number of hops. A shortest path is the shortest the data holds for each pair of ends. A path variable returns its nodes and edges, and length(p) gives the hop count.
 { #cypher-and-graph-analytics-paths }
 
 Returning a node, a relationship or a path produces a graph object with stable ids and properties, so a graph tool can draw it directly. Returning a whole domain gives every node it holds. Scalar columns stay plain values.
@@ -457,7 +457,7 @@ Freshness is judged in one place for every replica and view. You choose per tabl
 A materialized view stores the result of a view so queries that match it read the stored rows. You never name the view: you query the same schema and Provisa rewrites to the stored result, including when only part of a join pattern matches. A write to a source table marks affected views stale, and stale views are not used. Row security applies after the rewrite, so a stored result never widens what a role can see. Views are hidden from the schema by default and a steward can expose one. A view can be published only when the relationships it depends on are approved, and in a fleet the refresh of any one view is coordinated so two instances do not rebuild it at once.
 { #replicas-and-freshness-materialized-views }
 
-Some sources, such as files, SharePoint and Splunk, are reached through a bundled connector that Provisa fetches on demand and runs for you, then replicates into the engine's store. You can also copy or move a registered table to another source with an ordinary CREATE TABLE AS statement. The copy reads through the governed pipeline as the organization's administrator, so row rules and masks apply as they would to any read.
+Some sources, such as files, SharePoint and Splunk, are reached through a bundled connector that Provisa fetches on demand and runs for you, then replicates into the engine's store.
 { #replicas-and-freshness-moving-data }
 
 ### Response caching

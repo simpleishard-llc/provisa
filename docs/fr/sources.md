@@ -234,7 +234,7 @@ Ces types de sources relèvent de la fédération seule. Ils n'ont ni pilote dir
 
 | Type de source | Nom du connecteur | Mutations | Remarques |
 | ------------ | ----------------- | ----------- | --- |
-| `mongodb` | mongodb | Non | — |
+| `mongodb` | mongodb (Trino) | Non | Sur le moteur DuckDB, les collections sont lues depuis un réplica. Définissez `cache_ttl` sur la source ou la table, ou utilisez `change_signal: native` ; sans l'un d'eux, les lectures sont refusées |
 | `cosmosdb` | — | Non | Lu en direct. `host` est le point de terminaison du compte. Connectez-vous avec la clé du compte ou avec un principal de service Microsoft Entra : mettez `federation_hints.auth` à `entra`, avec `federation_hints.tenant_id` et `federation_hints.client_id`. Cosmos DB n'a pas de schéma, une table a donc les colonnes que vous enregistrez |
 | `cassandra` | cassandra (Trino) ; lecture CQL via cassandra-driver sur tout autre moteur | Non | Les keyspaces sont des schémas ; Register Table liste les tables d'un keyspace et type les colonnes à partir des métadonnées de schéma du cluster (clés de partition comme clés primaires) ; l'extra `cassandra` installe le pilote |
 | `redis` | redis (Trino) ; lecture redis-py sans HTTP sur tout autre moteur | Non | Un préfixe de clé `<table>:*` est une table et un hachage est une ligne ; Register Table liste les préfixes présents et type les colonnes d'un préfixe à partir de ses hachages (une entrée `mapping.tables` surcharge le motif, la colonne de clé, le type de valeur et les colonnes) |
@@ -389,6 +389,12 @@ Un dossier partagé sans chiffrement doit être monté avec des verrous qui atte
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+Une source `files` ne lit que ce qui se trouve sous son chemin :
+
+- **Un chemin qui nomme un fichier** ne contient que ce fichier. Pour lire les fichiers voisins, donnez le dossier.
+- **Le motif de fichiers d'une table** est relatif au dossier de la source. Un motif qui sort du dossier, nomme un emplacement à lui ou contient `${` est refusé.
+- **Un lien qui mène hors du dossier** n'est pas suivi. Une table atteinte par un tel lien est refusée, et le message nomme le lien. Les autres tables de la source restent lisibles.
 
 Toute source `files` peut aussi déclarer un `crawl` dans son mapping, avec les mêmes réglages que ceux listés sous [Wikipedia](#wikipedia). La source lit alors d'abord des pages web et dépose chaque tableau de données HTML et chaque fichier CSV, TSV, Excel, JSON, DOCX ou PPTX lié dans son répertoire sous forme de table. Un crawl ne dépose pas de fichiers Parquet. Téléchargez le fichier et enregistrez-le comme source `parquet`.
 
@@ -1883,6 +1889,8 @@ auth:
 
 `assignments_source: claims` lit les attributions de rôles depuis les revendications du JWT. `assignments_source: provisa` les lit depuis le magasin d'attributions propre à Provisa.
 
+Avec plusieurs organisations, laissez `default_assignments` vide. Le rôle de chaque personne vient de son invitation ou de son administrateur.
+
 Avec `firebase`, placez tout ce que Provisa lit sur une personne dans les revendications personnalisées du compte, définies avec `set_custom_user_claims` de l'Admin SDK : `roles`, les listes de droits et les attributs que comparent les règles de ligne. Provisa relit le compte tant qu'une connexion pgwire ou Bolt est ouverte, et tant qu'un abonnement s'exécute si ses rôles viennent des revendications (`assignments_source: claims`) ou si `auth.directory` est défini. Une revendication qui ne figure que dans le jeton, comme une revendication passée à `create_custom_token` ou ajoutée par une fonction de blocage, n'est pas sur le compte. La connexion ou l'abonnement prend alors fin et demande à la personne de se reconnecter. Il en va de même quand une revendication est modifiée sur le compte ou en est retirée.
 
 ---
@@ -2204,6 +2212,7 @@ Dans un fichier de configuration, vous indiquez vous-même le point de terminais
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Requête inter-sources {: #cross-source-query }

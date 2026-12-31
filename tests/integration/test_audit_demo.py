@@ -16,7 +16,7 @@ the demo's config.yaml as is: the firm's database read live, and the govdata tab
 AskAmerica as TTL -1 replicas on their first read, each through its landing filter (the
 Clearinghouse's 2023 award lines of Vermont, New Hampshire and Maine beside USAspending's
 obligations; USAspending's fiscal 2023 obligations in the clients' nine counties). The readiness
-view is read live and built; each engagement team reads its own clients alone; and the demo's
+view is read and built again; each engagement team reads its own clients alone; and the demo's
 example queries, its tour's statements, its REST call and its Polly questions' grading queries
 answer rows.
 
@@ -37,7 +37,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 import yaml
 
 from provisa.core.demo_bundles import store_namespaces
@@ -147,6 +146,7 @@ def server(stack, tmp_path_factory):
     # The govdata server mounts its schemas from object storage before it accepts a connection,
     # which takes minutes on a cold cache.
     srv.start(timeout=900)
+    srv.await_first_builds()
     try:
         # Each replica lands on its first read, longer than one request lasts.
         await_tables_serving(srv, _ROLE, [f'"audit"."{table}"' for table in _GOVDATA], timeout=1800)
@@ -208,19 +208,19 @@ def test_every_schedule_line_and_unrecorded_award_has_its_finding(server):
     assert {r["finding"]: r["n"] for r in rows} == _FINDINGS
 
 
-def test_the_answer_is_the_same_live_and_built(server):
+def test_the_answer_is_the_same_when_built_again(server):
     sql = (
         'SELECT client_name, award_number, finding, county_obligated FROM "audit"."view_readiness" '
         "ORDER BY client_name, award_number"
     )
-    live = query(server, sql)
+    first = query(server, sql)
     resp = _post(
         server,
         "/admin/graphql",
         {"query": 'mutation { refreshMv(mvId: "view-views.view_readiness") { success message } }'},
     )
     assert resp.json()["data"]["refreshMv"]["success"], resp.text
-    assert query(server, sql) == live
+    assert query(server, sql) == first
 
 
 @pytest.mark.parametrize(("role", "state"), sorted(_TEAMS.items()))

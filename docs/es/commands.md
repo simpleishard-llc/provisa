@@ -372,7 +372,7 @@ functions:
 
 Una pista omitida se lee como no declarada. Las pistas solo informan a quien llama. Ningún derecho ni aprobación depende de una. Los clientes MCP reciben `idempotent`, `reversible` y `reaches_outside` como anotaciones de herramienta. En SQL las cuatro son columnas de `meta.tracked_functions` y `meta.tracked_webhooks`.
 
-Un [agente](define-agents.md) llamado como comando nunca declara `deterministic`. Provisa lo deduce de los pasos del agente.
+Un [agente](define-an-agent.md) llamado como comando nunca declara `deterministic`. Provisa lo deduce de los pasos del agente.
 
 Provisa añade lo que puede ver por sí misma. Sabe si el comando escribe y si se usó un modelo en él, y las llamadas anteriores dan el tiempo y el costo habituales. Las dos clases se ven juntas en la página Commands.
 

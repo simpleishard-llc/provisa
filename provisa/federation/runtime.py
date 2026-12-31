@@ -822,6 +822,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         own engine catalog; an ephemeral engine returns its attached materialization-store catalog)."""
         return self._backend.cache_catalog(self._state)
 
+    def names_its_store(self, catalog: str) -> bool:
+        """Whether ``catalog`` is the one the bound engine names its own store by."""
+        return self._backend.names_its_store(self._state, catalog)
+
     def materialize_store_dsn(self) -> str:
         """The materialization-store DSN — where landed source data is WRITTEN, through the write
         face (store_writer.land), never through the engine. A store MUST exist (engine invariant);

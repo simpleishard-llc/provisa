@@ -133,14 +133,19 @@ def declared_secrets(source_id: str, auth: dict | None) -> dict[str, str]:
 
 
 def connection(
-    source_id: str, host: str | None, port: int | None, username: str | None, password: str | None
+    source_id: str,
+    host: str | None,
+    port: int | None,
+    username: str | None,
+    password: str | None,
+    mapping: dict,
 ) -> dict[str, str]:
     """The ``secrets`` a source's login declares, refused by name at its save
     (builtin.SAVE_CHECKED_TYPES) for a password given as a value. Its address is checked as every
     Neo4j source's is (``core.config_loader``, ``neo4j.source``)."""
     from provisa.neo4j.persist import neo4j_auth
 
-    del host, port
+    del host, port, mapping
     return declared_secrets(source_id, _auth_dict(neo4j_auth(username, password)))
 
 

@@ -24,6 +24,9 @@ vi.mock("../../../hooks/useTagQueries", async (importOriginal) => ({
   useTagAssignments: () => ({ tagAssignments: tagged.tagAssignments, loading: false }),
 }));
 
+const keepFavorite = vi.hoisted(() => vi.fn(async (label: string) => ({ label })));
+vi.mock("../../../hooks/useFavorites", () => ({ keepFavorite }));
+
 import { MetricDetailPanel } from "../MetricDetailPanel";
 
 beforeEach(() => {
@@ -269,5 +272,14 @@ describe.each([false, true])("what a metric's panel names (read-only: %s)", (rea
     show(revenue, [], readOnly);
     screen.getByTestId("tag-details-certified").click();
     expect(await screen.findByTestId("tag-detail-certified")).toBeInTheDocument();
+  });
+});
+
+describe.each([false, true])("a metric's star (read-only: %s)", (readOnly) => {
+  it("keeps the metric by its name (REQ-2425)", () => {
+    show(revenue, [], readOnly);
+    screen.getByTestId("metric-detail-favorite-revenue").click();
+    expect(keepFavorite).toHaveBeenCalledWith("revenue", { kind: "metric", objectId: "revenue" });
+    expect(screen.queryByTestId("metric-detail-edit-revenue") === null).toBe(readOnly);
   });
 });

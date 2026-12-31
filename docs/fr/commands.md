@@ -351,7 +351,7 @@ functions:
 
 Une indication omise se lit comme non déclarée. Les indications ne font qu'informer l'appelant. Aucun droit ni aucune approbation n'en dépend. Les clients MCP reçoivent `idempotent`, `reversible` et `reaches_outside` comme annotations d'outil. En SQL, les quatre sont des colonnes de `meta.tracked_functions` et de `meta.tracked_webhooks`.
 
-Un [agent](define-agents.md) appelé comme commande ne déclare jamais `deterministic`. Provisa le déduit des étapes de l'agent.
+Un [agent](define-an-agent.md) appelé comme commande ne déclare jamais `deterministic`. Provisa le déduit des étapes de l'agent.
 
 Provisa ajoute ce qu'il peut voir par lui-même. Il sait si la commande écrit et si un modèle y a été utilisé, et les appels passés donnent la durée et le coût habituels. Vous voyez les deux ensemble sur la page Commands.
 

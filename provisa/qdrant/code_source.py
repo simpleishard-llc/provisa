@@ -127,13 +127,27 @@ def rest_url(source_id: str, host: str) -> str:
 
 
 def connection(
-    source_id: str, host: str | None, port: int | None, username: str | None, password: str | None
+    source_id: str,
+    host: str | None,
+    port: int | None,
+    username: str | None,
+    password: str | None,
+    mapping: dict,
+) -> tuple[dict, dict[str, str]]:
+    """What :func:`reached_at` gives of the source, refused by name at its save
+    (builtin.SAVE_CHECKED_TYPES) for what it refuses. ``port``, ``username`` and ``mapping`` are not
+    the source's: its URL names its port, and its key is all it is read with."""
+    del port, username, mapping
+    return reached_at(source_id, host, password)
+
+
+def reached_at(
+    source_id: str, host: str | None, password: str | None
 ) -> tuple[dict, dict[str, str]]:
     """Where the source is reached and with what key, as the code holds it (the host resolved, the
     key the declared secret it is read from), and the ``secrets`` its mapping declares for the key.
     Refused by name (:class:`~provisa.codesource.bundle.BundleRefused`): a source naming no host,
-    and a host that is not the instance's URL, as the driver refuses them. ``port`` and
-    ``username`` are not the source's: its URL names its port, and its key is all it is read with.
+    and a host that is not the instance's URL, as the driver refuses them.
     A key given as a value is the source's as it is today (REQ-2491 (5)) and is never written where
     the code is: the code holds none, and :func:`configuration` serves none of the source's
     tables."""
@@ -141,7 +155,6 @@ def connection(
     from provisa.codesource.services import is_reference
     from provisa.core.secrets import resolve_secrets
 
-    del port, username
     if not host:
         raise _refused(
             "qdrant_host_missing",
@@ -282,7 +295,7 @@ def configuration(
     from provisa.codesource.services import is_reference
 
     password = row["password_ref"]
-    reached, secrets = connection(source_id, row["host"], row["port"], row["username"], password)
+    reached, secrets = reached_at(source_id, row["host"], password)
     served, refused = tables_of(source_id, tables)
     if password and not is_reference(password):
         why = (

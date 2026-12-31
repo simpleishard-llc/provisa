@@ -22,6 +22,8 @@ Select part of a statement and press Ctrl+' (⌘' on a Mac). A small box opens u
 
 Your statement stays as it is until you choose **Replace selection** or **Insert below**. If you edited the text in the meantime, nothing is written and the box says why. **Continue in Polly** moves the exchange to her panel.
 
+As you type, the SQL editors suggest your domains, their tables and columns, and the keywords, functions and types you can use here. Statements Provisa does not run, such as `COPY`, `GRANT` and `VACUUM`, are not suggested. A command that sends native SQL to a source is the exception: its editor suggests PostgreSQL's own words.
+
 ## PIVOT and UNPIVOT
 
 PostgreSQL has neither clause. Provisa adds both, in the form SQL Server's T-SQL uses, with double quotes around names where T-SQL has brackets. They work in the SQL explorer, over pgwire and Flight SQL, and in the definition of a view.

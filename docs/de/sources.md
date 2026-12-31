@@ -234,7 +234,7 @@ Diese Quelltypen gibt es nur über die Federation. Sie haben weder einen direkte
 
 | Quelltyp | Connector-Name | Mutations | Hinweise |
 | ------------ | ----------------- | ----------- | --- |
-| `mongodb` | mongodb | Nein | — |
+| `mongodb` | mongodb (Trino) | Nein | Auf der DuckDB-Engine werden Collections aus einem Replikat gelesen. Setzen Sie `cache_ttl` an der Quelle oder Tabelle, oder nutzen Sie `change_signal: native`; ohne eines davon werden Lesezugriffe abgelehnt |
 | `cosmosdb` | — | Nein | Live gelesen. `host` ist der Endpunkt des Kontos. Melden Sie sich mit dem Kontoschlüssel an oder mit einem Microsoft-Entra-Dienstprinzipal: Setzen Sie `federation_hints.auth` auf `entra`, dazu `federation_hints.tenant_id` und `federation_hints.client_id`. Cosmos DB hat kein Schema, eine Tabelle hat also die Spalten, die Sie registrieren |
 | `cassandra` | cassandra (Trino); CQL-Read über cassandra-driver auf jeder anderen Engine | Nein | Keyspaces sind Schemas; Register Table listet die Tabellen eines Keyspace und typisiert Spalten aus den Schema-Metadaten des Clusters (Partition Keys als Primärschlüssel); das `cassandra`-Extra installiert den Treiber |
 | `redis` | redis (Trino); HTTP-freier redis-py-Read auf jeder anderen Engine | Nein | Ein Key-Präfix `<table>:*` ist eine Tabelle, und ein Hash ist eine Zeile; Register Table listet die vorhandenen Präfixe und typisiert die Spalten eines Präfixes aus dessen Hashes (ein `mapping.tables`-Eintrag überschreibt Muster, Key-Spalte, Werttyp und Spalten) |
@@ -389,6 +389,12 @@ Ein ohne Verschlüsselung gemeinsam genutzter Ordner muss mit Sperren gemountet 
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+Eine `files`-Quelle liest nur, was unter ihrem Pfad liegt:
+
+- **Ein Pfad, der eine Datei nennt,** umfasst nur diese Datei. Um die Dateien daneben zu lesen, geben Sie den Ordner an.
+- **Das Dateimuster einer Tabelle** ist relativ zum Ordner der Quelle. Ein Muster, das aus dem Ordner hinausführt, einen eigenen Ort nennt oder `${` enthält, wird abgelehnt.
+- **Einem Link, der aus dem Ordner hinausführt,** wird nicht gefolgt. Eine Tabelle, die über einen solchen erreicht wird, wird abgelehnt, und die Meldung nennt den Link. Die anderen Tabellen der Quelle bleiben lesbar.
 
 Jede `files`-Quelle kann in ihrem Mapping auch ein `crawl` deklarieren, mit denselben Einstellungen, die unter [Wikipedia](#wikipedia) aufgeführt sind: Die Quelle liest dann zuerst Webseiten und landet jede HTML-Datentabelle und jede verlinkte CSV-, TSV-, Excel-, JSON-, DOCX- oder PPTX-Datei in ihrem Verzeichnis als Tabelle. Ein Crawl landet keine Parquet-Dateien. Laden Sie die Datei herunter und registrieren Sie sie als `parquet`-Quelle.
 
@@ -1885,6 +1891,8 @@ auth:
 
 `assignments_source: claims` liest Rollenzuweisungen aus JWT-Claims. `assignments_source: provisa` liest sie aus Provisas eigenem Zuweisungs-Store.
 
+Bei mehreren Organisationen lassen Sie `default_assignments` leer. Die Rolle jeder Person kommt aus ihrer Einladung oder von ihrem Administrator.
+
 Legen Sie bei `firebase` alles, was Provisa über eine Person liest, in die Custom Claims des Kontos, gesetzt mit `set_custom_user_claims` des Admin SDK: `roles`, die Berechtigungslisten und die Attribute, die Zeilenregeln vergleichen. Provisa liest das Konto erneut, solange eine pgwire- oder Bolt-Verbindung offen ist, und solange ein Abonnement läuft, wenn seine Rollen aus Claims stammen (`assignments_source: claims`) oder `auth.directory` gesetzt ist. Ein Claim, der nur im Token steht, etwa einer, der an `create_custom_token` übergeben oder von einer Blocking-Funktion hinzugefügt wurde, ist nicht am Konto. Die Verbindung oder das Abonnement endet dann und fordert die Person auf, sich erneut anzumelden. Dasselbe geschieht, wenn ein Claim am Konto geändert oder davon entfernt wird.
 
 ---
@@ -2207,6 +2215,7 @@ In einer Konfigurationsdatei geben Sie den Endpunkt und die tägliche Aktualisie
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Quellenübergreifende Abfrage {: #cross-source-query }

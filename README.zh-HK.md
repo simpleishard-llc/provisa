@@ -300,8 +300,13 @@ curl -X POST https://provisa.example.com/data/graphql \
 下載 [provisa-jdbc.jar](https://provisa.dev/dl/jdbc)（一律為最新版本），並把它加入你的 BI 工具驅動程式路徑。
 
 ```text
-jdbc:provisa://localhost:8815
+# Provisa installed on this machine
+jdbc:provisa://localhost:8000?flight_port=8815
+# a server with an https address
+jdbc:provisa:https://provisa.example.com
 ```
+
+URL 中寫的是 API 的連接埠，驅動程式在該連接埠登入。`flight_port` 是 Arrow Flight 連接埠，結果從該連接埠串流傳回。使用 https 位址時，兩個連線都使用 TLS。
 
 使用您的 Provisa 使用者名稱及密碼進行認證，伺服器會為您指派角色。
 

@@ -486,7 +486,7 @@ data: {"type":"done"}
 
 #### הדף Ask your data {: #the-ask-your-data-page }
 
-**Ask your data** הוא [סוכן](define-agents.md) שמגיע עם Provisa, בדף Agents. הוא עובד בתוך התחומים ועם התפקיד שנבחרו בתיבת השאלה. Enter שואל, ו-Shift+Enter מוסיף שורה. התשובה נפתחת בסיכום ובשורות, שמצוירות כתרשים כשהוא מתאים וכטבלה בשאר המקרים. לצידן הדף אומר איך השאלה נענתה, ומתחתיהן הוא מציג את השאילתה בכל שפה. אפשר לשאול שאלת המשך בתחתית הדף.
+**Ask your data** הוא [סוכן](define-an-agent.md) שמגיע עם Provisa, בדף Agents. הוא עובד בתוך התחומים ועם התפקיד שנבחרו בתיבת השאלה. Enter שואל, ו-Shift+Enter מוסיף שורה. התשובה נפתחת בסיכום ובשורות, שמצוירות כתרשים כשהוא מתאים וכטבלה בשאר המקרים. לצידן הדף אומר איך השאלה נענתה, ומתחתיהן הוא מציג את השאילתה בכל שפה. אפשר לשאול שאלת המשך בתחתית הדף.
 
 #### Group-By ב-NL עם פרטי ממד {: #nl-group-by-with-dimension-details }
 
@@ -1273,7 +1273,7 @@ data: {"type":"done"}
 
 ### סוכנים {: #agents }
 
-ל[סוכנים](define-agents.md) יש שתי קבוצות של נתיבים. הראשונה מיועדת לכל מי שיש לו זכות לסוכן:
+ל[סוכנים](define-an-agent.md) יש שתי קבוצות של נתיבים. הראשונה מיועדת לכל מי שיש לו זכות לסוכן:
 
 | שיטה | נתיב | מה הוא עושה |
 |---|---|---|
@@ -1460,7 +1460,7 @@ mutation {
 {"query": "{ customers { name email } }", "role": "analyst", "variables": {}}
 ```
 
-`variables` מחזיק את המשתנים של שאילתת GraphQL. הפרמטרים של שאילתת Cypher נמצאים ב-`params`; ראו [ייצוא תוצאות Cypher גדולות עם Arrow Flight](cypher-over-flight.md#a-raw-flight-ticket).
+`variables` מחזיק את המשתנים של שאילתת GraphQL, או את הפרמטרים של שאילתת Cypher לפי שם ובלי ה-`$`. לגבי Cypher, ראו [ייצוא תוצאות Cypher גדולות עם Arrow Flight](cypher-over-flight.md#a-raw-flight-ticket).
 
 **שימוש (Python):**
 

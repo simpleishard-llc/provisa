@@ -234,7 +234,7 @@ Estos tipos de origen son solo de federación. No tienen controlador directo ni 
 
 | Tipo de origen | Nombre del conector | Mutaciones | Notas |
 | ------------ | ----------------- | ----------- | --- |
-| `mongodb` | mongodb | No | — |
+| `mongodb` | mongodb (Trino) | No | En el motor DuckDB, las colecciones se leen desde una réplica. Defina `cache_ttl` en el origen o la tabla, o use `change_signal: native`; sin uno de ellos, las lecturas se rechazan |
 | `cosmosdb` | — | No | Leído en vivo. `host` es el endpoint de la cuenta. Inicie sesión con la clave de la cuenta o con una entidad de servicio de Microsoft Entra: ponga `federation_hints.auth` en `entra`, con `federation_hints.tenant_id` y `federation_hints.client_id`. Cosmos DB no guarda esquema, así que una tabla tiene las columnas que usted registra |
 | `cassandra` | cassandra (Trino); lectura CQL mediante cassandra-driver en cualquier otro motor | No | Los keyspaces son esquemas; Register Table lista las tablas de un keyspace y tipa las columnas a partir de los metadatos de esquema del clúster (las claves de partición como claves primarias); el extra `cassandra` instala el controlador |
 | `redis` | redis (Trino); lectura sin HTTP mediante redis-py en cualquier otro motor | No | Un prefijo de clave `<table>:*` es una tabla y un hash es una fila; Register Table lista los prefijos presentes y tipa las columnas de un prefijo a partir de sus hashes (una entrada de `mapping.tables` anula el patrón, la columna de clave, el tipo de valor y las columnas) |
@@ -389,6 +389,12 @@ Una carpeta compartida sin cifrado debe montarse con bloqueos que lleguen a todo
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+Un origen `files` solo lee lo que está bajo su ruta:
+
+- **Una ruta que nombra un archivo** contiene solo ese archivo. Para leer los archivos que están junto a él, indique la carpeta.
+- **El patrón de archivos de una tabla** es relativo a la carpeta del origen. Se rechaza un patrón que sale de la carpeta, nombra un lugar propio o contiene `${`.
+- **Un enlace que lleva fuera de la carpeta** no se sigue. Una tabla a la que se llega por uno se rechaza, y el mensaje nombra el enlace. Las demás tablas del origen siguen siendo legibles.
 
 Cualquier origen `files` también puede declarar un `crawl` en su mapping, con los mismos ajustes que se listan en [Wikipedia](#wikipedia): el origen lee entonces primero páginas web y deja cada tabla de datos HTML y cada archivo CSV, TSV, Excel, JSON, DOCX o PPTX enlazado en su directorio como una tabla. Un rastreo no deja archivos Parquet. Descargue el archivo y regístrelo como un origen `parquet`.
 
@@ -1867,6 +1873,8 @@ auth:
 
 `assignments_source: claims` lee las asignaciones de rol desde los claims del JWT. `assignments_source: provisa` las lee desde el almacén de asignaciones propio de Provisa.
 
+Con varias organizaciones, deje `default_assignments` vacío. El rol de cada persona viene de su invitación o de su administrador.
+
 Con `firebase`, ponga todo lo que Provisa lee sobre una persona en los custom claims de la cuenta, establecidos con `set_custom_user_claims` del Admin SDK: `roles`, las listas de derechos y los atributos que comparan las reglas de fila. Provisa vuelve a leer la cuenta mientras una conexión pgwire o Bolt está abierta, y mientras una suscripción se ejecuta si sus roles vienen de los claims (`assignments_source: claims`) o si `auth.directory` está establecido. Un claim que solo está en el token, como uno pasado a `create_custom_token` o añadido por una función de bloqueo, no está en la cuenta. La conexión o la suscripción termina entonces y pide a la persona que vuelva a iniciar sesión. Hace lo mismo cuando un claim se cambia en la cuenta o se quita de ella.
 
 ---
@@ -2188,6 +2196,7 @@ En un archivo de configuración usted escribe el endpoint y la actualización di
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Consulta entre orígenes {: #cross-source-query }

@@ -86,7 +86,22 @@ df = client.flight_df("{ orders { id amount region } }")
 Flight 默认连接到 8815 端口。可通过 `flight_port=` 覆盖：
 
 ```python
-client = ProvisaClient("http://prod.example.com", flight_port=8815)
+client = ProvisaClient("https://prod.example.com", flight_port=8815)
+```
+
+#### 通过 TLS 使用 Flight {: #flight-over-tls }
+
+您的令牌通过 Flight 连接传输，因此只要服务器的 URL 是 `https://`，客户端就会加密该连接。此时它连接 `grpc+tls://`，并检查服务器的证书和主机名。`http://` URL 则连接未加密的 `grpc://`。
+
+如果证书未通过检查，或 Flight 端口未提供 TLS，调用会抛出 `pyarrow.flight.FlightUnavailableError`。客户端绝不会在没有 TLS 的情况下重试。
+
+`flight_tls=` 会覆盖根据 URL 作出的选择。当 https API 位于专用网络中未加密的 Flight 端口之前时，传入 `False`；当只有 Flight 端口提供 TLS 时，传入 `True`。
+
+如果服务器的证书来自私有颁发机构或为自签名，则必须在 Python 启动之前指明该机构。HTTP 和 Flight 读取不同的变量：
+
+```bash
+export SSL_CERT_FILE=/path/to/ca.pem                       # HTTP requests
+export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/path/to/ca.pem    # Arrow Flight
 ```
 
 ### 目录探索 {: #catalog-exploration }
@@ -103,6 +118,7 @@ tables_df = client.list_tables()
 | `token` | `None` | Bearer 凭据——提供程序令牌或个人访问令牌；使用密码认证时省略 |
 | `role` | `None` | 要代为执行的角色，作为 `X-Provisa-Role` 发送，仅当该角色已分配给用户时才生效；省略时，请求以身份自身的角色运行 |
 | `flight_port` | `8815` | Arrow Flight gRPC 端口 |
+| `flight_tls` | `None` | Flight 是否使用 TLS；`None` 跟随 `url`，因此 `https://` 表示使用 TLS |
 
 ### 错误处理 {: #error-handling }
 
@@ -150,7 +166,7 @@ df = provisa_client.query("SELECT region, amount FROM shop.orders")
 admin_view = provisa_client.query("SELECT region, amount FROM shop.orders", role="org_admin")
 ```
 
-`role=` 以该角色执行一次读取，作为 `X-Provisa-Role` 发送。服务器只对你持有的角色生效。读取经由 Arrow Flight；将 `transport` 设为 `http` 可改为发送到 `/data/query`。`await provisa_client.aquery(...)` 是可等待的形式。
+`role=` 以该角色执行一次读取，作为 `X-Provisa-Role` 发送。服务器只对你持有的角色生效。读取经由 Arrow Flight，[URL 为 `https://` 时会加密](#flight-over-tls)；将 `transport` 设为 `http` 可改为发送到 `/data/query`，Flight 端口未加密的 https 部署需要这样做。`await provisa_client.aquery(...)` 是可等待的形式。
 
 每项设置从第一个指定它的位置读取：
 
@@ -171,6 +187,26 @@ username = ana
 
 `token` 是个人访问令牌或会话令牌。如果改为提供 `username` 和 `password`，客户端会在 `POST /auth/login` 把它们换成会话令牌。这适用于登录提供方接受密码的部署（basic、simple、LDAP）。把密码放在 `PROVISA_PASSWORD` 中，不要写进文件。登录被拒、缺少 URL，或指定的配置档不在文件中，都会报错并说明原因。Provisa 没有可由笔记本通过浏览器驱动的登录流程，所以单点登录的部署请使用个人访问令牌。
 
+### 写入 Parquet 文件：`query_to_parquet()` {: #write-to-a-parquet-file-query_to_parquet }
+
+对于内存放不下的结果，请将其写入文件。行通过 Arrow Flight 到达时即写入：
+
+```python
+saved = provisa_client.query_to_parquet("SELECT * FROM shop.orders", "orders.parquet")
+print(saved.path, saved.rows, saved.bytes)
+```
+
+`saved.warnings` 保存服务器对结果的说明，例如行数限制截断了结果。文件已存在时会抛出 `FileExistsError`，除非传入 `replace=True`；读取失败时不会留下该名称的文件。`role=` 和 `variables=` 的用法与 `query()` 中相同。`ProvisaClient` 有同样的调用，名为 `flight_parquet(query, path)`。
+
+它需要桌面版 Python，以及传输方式为 Arrow Flight 的连接。在浏览器中，或 `transport` 设为 `http` 时，它会抛出说明这一点的错误。
+
+用 `pandas.read_parquet` 读回的列与 `query()` 给出的相同，Parquet 没有对应类型的情况除外：
+
+| 列 | 在 DataFrame 中 | 从文件读回 |
+| --- | --- | --- |
+| 间隔 | `pandas.DateOffset` | 由 `months`、`days` 和 `nanoseconds` 组成的字典；`pandas.DateOffset(**value)` 可将其还原 |
+| 整秒时间戳 | `datetime64[s]` | 同一时间，类型为 `datetime64[ms]` |
+
 ### 单元格魔法命令 {: #cell-magics }
 
 ```python
@@ -184,6 +220,8 @@ SELECT region, customer_email FROM shop.orders
 ```
 
 `%%sql`、`%%graphql` 和 `%%cypher` 用 `query()` 回答单元格。DataFrame 就是单元格的结果。魔法命令后的名称还会在笔记本中绑定该结果（上例中的 `eu`）；`--role` 以该角色运行这个单元格。
+
+`--parquet FILE` 用 `query_to_parquet()` 将行写入文件，而不是生成 DataFrame，单元格会给出路径、行数和大小。加上 `--replace` 可替换已存在的文件。
 
 JupySQL（`%load_ext sql`）也定义了 `%%sql`。两者都加载时，`%%sql` 归最后加载的扩展所有。Provisa 的版本接受 `--role`，并通过 Arrow Flight 读取。JupySQL 也可以使用，通过 SQLAlchemy 方言：`%sql provisa+http://user:password@host:port` 建立连接，`%sql`/`%%sql` 运行受治理的语句，`%sqlcmd tables -s <domain>` 和 `%sqlcmd columns -t <table> -s <domain>` 列出目录。
 
@@ -420,4 +458,4 @@ with adbc_connect("http://localhost:8001", user="alice", password="secret") as c
         table = cur.fetch_arrow_table()
 ```
 
-ADBC 默认连接到 8815 端口的 Flight 服务器。传入 `port=` 可连接到绑定在非默认端口的 Flight 服务器。
+ADBC 默认连接到 8815 端口的 Flight 服务器。传入 `port=` 可连接到绑定在非默认端口的 Flight 服务器。它像 `ProvisaClient` 一样根据 URL 决定是否使用 TLS，并支持同样的 `flight_tls=` 覆盖：参见[通过 TLS 使用 Flight](#flight-over-tls)。

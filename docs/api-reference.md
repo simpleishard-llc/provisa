@@ -486,7 +486,7 @@ A branch that runs out of iterations returns `query: null`, `result: null` and a
 
 #### The Ask your data page
 
-**Ask your data** is an [agent](define-agents.md) that comes with Provisa, on the Agents page. It works within the domains and the role chosen in the question box. Enter asks, and Shift+Enter adds a line. The answer opens with a summary and the rows, drawn as a chart where they suit one and as a table otherwise. Beside them the page says how the question was answered, and below it shows the query in each language. You can ask a follow-up at the foot of the page.
+**Ask your data** is an [agent](define-an-agent.md) that comes with Provisa, on the Agents page. It works within the domains and the role chosen in the question box. Enter asks, and Shift+Enter adds a line. The answer opens with a summary and the rows, drawn as a chart where they suit one and as a table otherwise. Beside them the page says how the question was answered, and below it shows the query in each language. You can ask a follow-up at the foot of the page.
 
 #### NL Group-By with Dimension Details
 
@@ -1273,7 +1273,7 @@ Test an action (function or webhook) by name.
 
 ### Agents
 
-[Agents](define-agents.md) have two sets of routes. The first is for anyone entitled to the agent:
+[Agents](define-an-agent.md) have two sets of routes. The first is for anyone entitled to the agent:
 
 | Method | Path | What it does |
 |---|---|---|
@@ -1460,7 +1460,7 @@ Catalog discovery (`list_flights`, `get_flight_info`, `get_schema`, and a ticket
 {"query": "{ customers { name email } }", "role": "analyst", "variables": {}}
 ```
 
-`variables` holds a GraphQL query's variables. A Cypher query's parameters go in `params`; see [Export large Cypher results with Arrow Flight](cypher-over-flight.md#a-raw-flight-ticket).
+`variables` holds a GraphQL query's variables, or a Cypher query's parameters keyed by name without the `$`. For Cypher, see [Export large Cypher results with Arrow Flight](cypher-over-flight.md#a-raw-flight-ticket).
 
 **Usage (Python):**
 

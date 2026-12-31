@@ -191,6 +191,7 @@
       "accepted": "Hinzugefügte Aliasse: {{count}}.",
       "declined": "Abgelehnte Aliasse: {{count}}.",
       "empty": "Keine Alias-Vorschläge.",
+      "hidden": "Für Ihre Rolle ausgeblendet: {{count}}",
       "signal": {
         "match": "Trefferbewertung",
         "similarity": "Namensähnlichkeit",

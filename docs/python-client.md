@@ -86,7 +86,22 @@ df = client.flight_df("{ orders { id amount region } }")
 Flight connects to port 8815 by default. Override with `flight_port=`:
 
 ```python
-client = ProvisaClient("http://prod.example.com", flight_port=8815)
+client = ProvisaClient("https://prod.example.com", flight_port=8815)
+```
+
+#### Flight over TLS
+
+Your token travels on the Flight connection, so the client encrypts it whenever the server's URL is `https://`. It then dials `grpc+tls://` and checks the server's certificate and host name. An `http://` URL dials plain `grpc://`.
+
+If the certificate doesn't check out, or the Flight port isn't serving TLS, the call raises `pyarrow.flight.FlightUnavailableError`. The client never retries without TLS.
+
+`flight_tls=` overrides the choice made from the URL. Pass `False` when an https API sits in front of a plaintext Flight port on a private network, or `True` when only the Flight port serves TLS.
+
+A server whose certificate comes from a private authority, or is self-signed, needs that authority named before Python starts. HTTP and Flight read different variables:
+
+```bash
+export SSL_CERT_FILE=/path/to/ca.pem                       # HTTP requests
+export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/path/to/ca.pem    # Arrow Flight
 ```
 
 ### Catalog Exploration
@@ -103,6 +118,7 @@ tables_df = client.list_tables()
 | `token` | `None` | Bearer credential, either a provider token or a personal access token; omit for password auth |
 | `role` | `None` | Role to act as, sent as `X-Provisa-Role` and honored only when assigned to the user; omit to run as the identity's own role |
 | `flight_port` | `8815` | Arrow Flight gRPC port |
+| `flight_tls` | `None` | Whether Flight uses TLS; `None` follows `url`, so `https://` means TLS |
 
 ### Error Handling
 
@@ -150,7 +166,7 @@ df = provisa_client.query("SELECT region, amount FROM shop.orders")
 admin_view = provisa_client.query("SELECT region, amount FROM shop.orders", role="org_admin")
 ```
 
-`role=` acts as that role for one read, sent as `X-Provisa-Role`. The server honours it only for a role you hold. The read goes over Arrow Flight; set `transport` to `http` to send it to `/data/query` instead. `await provisa_client.aquery(...)` is the awaitable form.
+`role=` acts as that role for one read, sent as `X-Provisa-Role`. The server honours it only for a role you hold. The read goes over Arrow Flight, [encrypted when the URL is `https://`](#flight-over-tls); set `transport` to `http` to send it to `/data/query` instead, as an https deployment whose Flight port is plaintext needs. `await provisa_client.aquery(...)` is the awaitable form.
 
 The connection is read from the first place that names each setting:
 
@@ -171,6 +187,26 @@ username = ana
 
 A `token` is a personal access token or a session token. Give a `username` and `password` instead, and the client exchanges them for a session token at `POST /auth/login`. That works on a deployment whose sign-in provider takes a password (basic, simple, LDAP). Keep the password in `PROVISA_PASSWORD`, out of the file. A refused sign-in, a missing URL or a named profile that isn't in the file raises an error with the reason. Provisa has no sign-in flow a notebook can drive through a browser, so for single sign-on deployments use a personal access token.
 
+### Write to a Parquet file: `query_to_parquet()`
+
+For a result too large for memory, write it to a file. The rows go there as they arrive over Arrow Flight:
+
+```python
+saved = provisa_client.query_to_parquet("SELECT * FROM shop.orders", "orders.parquet")
+print(saved.path, saved.rows, saved.bytes)
+```
+
+`saved.warnings` holds what the server said about the result, such as that a row limit cut it. An existing file raises `FileExistsError` unless you pass `replace=True`, and a read that fails leaves no file under that name. `role=` and `variables=` work as they do in `query()`. `ProvisaClient` has the same call as `flight_parquet(query, path)`.
+
+It needs a desktop Python and a connection whose transport is Arrow Flight. In the browser, or with `transport` set to `http`, it raises an error that says so.
+
+Columns read back with `pandas.read_parquet` as `query()` gives them, except where Parquet has no matching type:
+
+| Column | In the DataFrame | Read back from the file |
+| --- | --- | --- |
+| Interval | `pandas.DateOffset` | A dict of `months`, `days` and `nanoseconds`; `pandas.DateOffset(**value)` rebuilds it |
+| Timestamp in whole seconds | `datetime64[s]` | The same time as `datetime64[ms]` |
+
 ### Cell magics
 
 ```python
@@ -184,6 +220,8 @@ SELECT region, customer_email FROM shop.orders
 ```
 
 `%%sql`, `%%graphql` and `%%cypher` answer the cell with `query()`. The DataFrame is the cell's result. A name after the magic also binds it in the notebook (`eu` above); `--role` acts as that role for the cell.
+
+`--parquet FILE` writes the rows to a file with `query_to_parquet()` instead of making a DataFrame, and the cell answers with the path, row count and size. Add `--replace` to replace a file that exists.
 
 JupySQL (`%load_ext sql`) defines a `%%sql` as well. Load both and `%%sql` belongs to whichever extension loaded last. Provisa's takes `--role` and reads over Arrow Flight. JupySQL works too, through the SQLAlchemy dialect: `%sql provisa+http://user:password@host:port` connects, `%sql`/`%%sql` run governed statements, and `%sqlcmd tables -s <domain>` and `%sqlcmd columns -t <table> -s <domain>` list the catalog.
 
@@ -420,4 +458,4 @@ with adbc_connect("http://localhost:8001", user="alice", password="secret") as c
         table = cur.fetch_arrow_table()
 ```
 
-ADBC connects to the Flight server on port 8815 by default. Pass `port=` to reach a Flight server bound to a non-default port.
+ADBC connects to the Flight server on port 8815 by default. Pass `port=` to reach a Flight server bound to a non-default port. It chooses TLS from the URL as `ProvisaClient` does, with the same `flight_tls=` override: see [Flight over TLS](#flight-over-tls).

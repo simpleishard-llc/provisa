@@ -1320,7 +1320,7 @@ A query on a single source that Provisa sends straight to that source's own driv
 When the engine runs a query that reads the table, the query has to narrow it in one of three ways:
 
 - **By key.** `order_id = 42`, `order_id IN (42, 43)`, or several such equalities joined by `OR`. A key of several columns needs one value for each column.
-- **By a join.** `FROM customers c JOIN orders o ON o.customer_id = c.id`. Provisa works out which `customer_id` values the join needs and fetches those orders. The row-level table is the one named after `JOIN`, it is joined once, its `ON` condition is one equality between two columns, and its primary key is a single column. A row-level table named after `FROM` needs a filter of its own.
+- **By a join.** `FROM customers c JOIN orders o ON o.customer_id = c.id`. Provisa works out which `customer_id` values the join needs and fetches those orders. The row-level table is the one named after `JOIN`, it is joined once, its `ON` condition is one equality between two columns, and its primary key is a single column. A row-level table named after `FROM` needs a filter of its own. A `LIMIT` on such a join does not reduce what is fetched. A `RIGHT` or `FULL JOIN` that needs every row of the table is refused until you add a filter on it.
 - **By another column.** `region = 'east' AND amount > 100`. The comparison is with a literal or a bound parameter, using `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `BETWEEN`, `LIKE` or `IS NULL`, combined with `AND`, `OR` and `NOT`.
 
 The filter belongs in the `SELECT` that names the table. A filter in an outer or nested query does not count.
@@ -1353,7 +1353,7 @@ A filter the source cannot apply is refused with the code `data.row_level_filter
 
 A row fetched by its key, or by a join on the key, has its own age. A query reuses a stored row while it is younger than the reader's TTL, which is the table's `cache_ttl` or the role's `role_ttl`, whichever is longer. An older row is fetched again, and only that row. A key the source no longer has is removed from the store.
 
-A join on any other column goes by value. With `JOIN orders o ON o.customer_id = c.id`, the first query that needs customer 5 fetches all of customer 5's orders, and their age is the age of that fetch. An order of customer 5 that is already stored, because a query asked for it by its key, does not stand in for the rest. Once the fetch is older than the TTL, all of customer 5's orders are fetched again and replaced together.
+A join on any other column goes by value. With `JOIN orders o ON o.customer_id = c.id`, the first query that needs customer 5 fetches all of customer 5's orders, and their age is the age of that fetch. An order of customer 5 that is already stored, because a query asked for it by its key, does not stand in for the rest. Once the fetch is older than the TTL, all of customer 5's orders are fetched again and replaced together. An order the source has since moved to customer 6 stays in the store under its new value, so it is not missing from customer 6's orders.
 
 Rows fetched by another filter share the age of that fetch. The same filter with the same values is answered from the store until the TTL passes; a different filter goes to the source, even when it selects some of the same rows. Fetching a filter again replaces all the rows it selects in one step, so a reader sees either the old set or the new one.
 

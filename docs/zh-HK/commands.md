@@ -351,7 +351,7 @@ functions:
 
 省略的提示讀作未宣告。提示只是告知呼叫者。沒有任何權限或審批依賴它們。MCP 用戶端以工具註解的形式收到 `idempotent`、`reversible` 和 `reaches_outside`。在 SQL 中，這四項都是 `meta.tracked_functions` 和 `meta.tracked_webhooks` 的欄位。
 
-作為命令呼叫的[智能體](define-agents.md)從不宣告 `deterministic`。Provisa 根據該智能體的步驟推斷出來。
+作為命令呼叫的[智能體](define-an-agent.md)從不宣告 `deterministic`。Provisa 根據該智能體的步驟推斷出來。
 
 Provisa 會補充它自己能看到的內容。它知道命令是否寫入、是否使用了模型，過去的呼叫則給出通常的時間和費用。你可以在 Commands 頁面同時看到這兩類資訊。
 

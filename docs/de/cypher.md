@@ -91,7 +91,7 @@ Sie melden sich an Bolt als Ihr Provisa-Benutzer an, und die gewählte Datenbank
 | `(a)-[r]->(b)`, `(a)-[r]-(b)` | Eine Beziehung beliebigen Typs, in einer oder in beiden Richtungen |
 | `(a)-[:TYPE*1..5]->(b)` | Einen Pfad aus einer bis fünf Beziehungen |
 | `(a)-[:TYPE*]->(b)`, `[*2..]` | Einen Pfad ohne Obergrenze, bis zur maximalen Tiefe (siehe [Grenzen](#limits)) |
-| `shortestPath(…)`, `allShortestPaths(…)` | Den kürzesten Pfad oder alle dieser Länge. Beide Enden brauchen ein Label |
+| `shortestPath(…)`, `allShortestPaths(…)` | Für jedes Paar von Enden einen kürzesten Pfad oder alle dieser Länge (siehe [Grenzen](#limits)). Beide Enden brauchen ein Label |
 
 Ein Label prüfen Sie in einem Ausdruck mit `n:Label` oder `n IS :Label`.
 
@@ -389,7 +389,11 @@ server:
     graph_depth_limit: 200
 ```
 
-**`shortestPath` zwischen verschiedenen Labels folgt dem Modell.** Haben die beiden Enden verschiedene Labels und verbindet auf dem Weg keine Beziehung eine Tabelle mit sich selbst, wählt Provisa den kürzesten Weg durch Ihr Modell und liefert die Pfade entlang dieses Wegs. Ein Weg, der im Modell länger, für ein bestimmtes Zeilenpaar aber kürzer ist, wird nicht berücksichtigt. Zwischen Knoten eines Labels, oder wo eine Tabelle mit sich selbst verbunden ist, läuft die Suche durch die Daten.
+**Ein kürzester Pfad ist der kürzeste, den Ihre Daten enthalten.** Für jedes Paar von Enden liefert `shortestPath` einen Pfad mit den wenigsten Beziehungen und `allShortestPaths` jeden Pfad dieser Länge. Eine Untergrenze (`[*2..5]`) oder ein `WHERE` auf dem Pfad (`length(p) >= 2`) wird zuerst erfüllt, und die Antwort ist der kürzeste Pfad, der sie erfüllt. Zwischen zwei Labels wird jeder Weg Ihres Modells innerhalb der Hop-Grenze durchsucht, sodass zwei Paare über verschiedene Beziehungstypen verbunden sein können. Zwei Beziehungen zwischen denselben Knoten sind zwei Pfade: `allShortestPaths` liefert für jede eine Zeile.
+
+**Die Suche nach einem kürzesten Pfad hat eine Größengrenze.** Eine Anweisung kann 180 Lesevorgänge enthalten, und eine Suche zwischen zwei Labels, die mehr braucht, geht nur so viele Hops weit, wie diese reichen. Könnte es noch einen längeren Pfad geben, schlägt die Abfrage mit `variable-length path exceeded the maximum depth N` fehl, wobei N die Zahl der durchsuchten Hops ist. Eine Abfrage, die das nicht melden kann, etwa eine mit `ORDER BY` oder einer Suche in `CALL { }`, wird vor der Ausführung abgelehnt. Schreiben Sie eine Hop-Grenze (`[*..4]`) oder nennen Sie die Beziehungstypen, um weniger zu durchsuchen.
+
+**Ein kürzester Pfad zwischen zwei Labels braucht unmaskierte Schlüssel.** Die Suche verbindet jeden Hop über die Primärschlüssel der Knoten mit dem nächsten. Eine Rolle, die einen dieser Schlüssel maskiert liest, wird mit `V005` abgelehnt, außer wenn das Modell zwischen den beiden Labels nur einen Weg hat und dieser jedem Paar höchstens einen Pfad gibt.
 
 **`shortestPath` gehört in `MATCH`.** Schreiben Sie `MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN length(p)`. In `RETURN` oder `WHERE` lässt es sich nicht aufrufen.
 

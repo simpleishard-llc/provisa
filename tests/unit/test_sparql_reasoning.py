@@ -304,7 +304,8 @@ def test_the_reasoner_runs_on_jdk4pys_java_with_only_the_pinned_jars(tmp_path):
 
 
 def test_without_jdk4py_the_reasoner_is_unavailable_naming_the_extra(tmp_path):
-    with patch.dict(sys.modules, {"jdk4py": None}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "jdk4py", None)
         with pytest.raises(RuntimeUnavailable, match=r"provisa\[sparql\]"):
             ReasonerBundle(cache_root=tmp_path, fetcher=lambda url: pytest.fail(url)).command()
 

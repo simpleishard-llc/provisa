@@ -1341,6 +1341,19 @@ async def _kept_engine_form(
     return await planned(DecisionSlot(memo, _ENGINE_FORM, (state.federation_engine,), under), build)
 
 
+def _name_kept_copies_by_schema(tree: Any, source_catalogs: set[str], engine: Any) -> None:
+    """On an engine whose SQL names no catalog, each API source's kept copy ``tree`` reads
+    (``engine_cache.cache_location``: under the engine's own store) is named by its schema alone,
+    in place: it is landed in that schema, and the catalog fold (REQ-1730) is for a source's
+    tables. ``source_catalogs`` are the catalogs a statement names anything else by."""
+    if engine.engine.catalog_qualified:
+        return
+    for table in tree.find_all(sqlglot.exp.Table):
+        catalog = table.catalog
+        if catalog and catalog not in source_catalogs and engine.names_its_store(catalog):
+            table.set("catalog", None)
+
+
 async def _kept_physical(
     memo: dict[str, Any], exec_sql: str, state: Any, derive: Callable[[], Awaitable[Any]]
 ) -> tuple[Any, str]:
@@ -5694,6 +5707,7 @@ async def route_governed(
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql
         import sqlglot.expressions as _exp
 
+        _name_kept_copies_by_schema(_tree, _known_cats_pgwire, state.federation_engine)
         try:
             for _tbl in _tree.find_all(_exp.Table):
                 if _tbl.catalog and _tbl.catalog not in _known_cats_pgwire:
@@ -6468,7 +6482,7 @@ def _stream_was_cut(plan: _Plan, state: Any) -> bool:
         session_hints=plan.session_hints,
         authorization=plan_authorization(plan),
     )
-    return bool(stream.rows())
+    return bool(stream.rows)
 
 
 def _stream_answer_whole(plan: _Plan, rows: int) -> bool:
@@ -9867,19 +9881,26 @@ async def _govern_compiled(
     # REQ-863 pipeline order: governance → post-governance optimization → routing.
     # REQ-1882: off-loaded, same rationale as the raw-SQL path's own apply_governance call above.
     # REQ-913: the governed statement is a tree from here to emission, as on the raw path.
+    from provisa.compiler.row_pairs import compared_directly
     from provisa.compiler.write_admission import is_write
 
     _admission_vars = session_vars if is_write(_compiled_tree) else None
     with write_refusals_recorded(sql, role_id, _compiled_tree, gov_ctx, state):  # REQ-1386
         refuse_row_bounds(_compiled_tree, gov_ctx)
-        if _views_expanded:
+        # REQ-603: judged above as the graph translator wrote it; two hops of a MATCH are held
+        # apart by comparing their rows from here on, before the rules and masks are applied.
+        if _marked is not None:  # the views are expanded
             # The marked statement is governed in place: nothing reads it after.
             governed_statement = await _off_loop(
-                governed_tree, _marked, gov_ctx, _admission_vars, exec_params
+                governed_tree, compared_directly(_marked), gov_ctx, _admission_vars, exec_params
             )
         else:
             governed_statement = await _off_loop(
-                govern, _compiled_tree.copy(), gov_ctx, _admission_vars, exec_params
+                govern,
+                compared_directly(_compiled_tree.copy()),
+                gov_ctx,
+                _admission_vars,
+                exec_params,
             )
     # REQ-2109: the versions read is applied to the governed statement, as on the raw-SQL stage:
     # its reads of the recorded time are Provisa's own, not judged against the caller's grants.
@@ -10330,6 +10351,7 @@ async def _route_compiled(
         import sqlglot.expressions as _exp2
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql2
 
+        _name_kept_copies_by_schema(_tree2, _known_cats, state.federation_engine)
         try:
             for _tbl2 in _tree2.find_all(_exp2.Table):
                 if _tbl2.catalog and _tbl2.catalog not in _known_cats:
@@ -10529,6 +10551,15 @@ async def _route_compiled(
                 from provisa.compiler.stage2 import apply_row_cap
 
                 physical = apply_row_cap(physical, _cap)
+            # REQ-345: governed for its role, and kept with that role's governed statement: a table
+            # joined for its key alone is left out where the source's own foreign key says its row
+            # is there. The source's statement alone, which reads both tables at one moment: the
+            # engine's may read a copy of one.
+            from provisa.transpiler.key_only_nodes import without_key_only_nodes
+
+            physical = without_key_only_nodes(
+                physical, source_indexes.values_of(state, _direct_sid)
+            )
             # The physical statement as the plan reports it, written before the dialect's
             # transpile takes the tree.
             physical_sql = physical.sql(dialect="postgres")

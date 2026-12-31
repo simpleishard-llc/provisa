@@ -103,6 +103,8 @@ def _one_pipeline(monkeypatch):
     """The one pipeline, standing in: it routes the view's definition to the engine as the
     statement the engine reads, here the DuckDB table ``base`` itself. Governing a view's build is
     test_mv_governed_build's subject; this test's is the calendar's seal and the append it lands."""
+    from provisa.api.app import state
+    from provisa.compiler.sql_types import CompilationContext
     from provisa.federation import query_residency
     from provisa.pgwire import _pipeline
 
@@ -114,6 +116,9 @@ def _one_pipeline(monkeypatch):
 
     monkeypatch.setattr(_pipeline, "_govern_and_route", _govern_and_route)
     monkeypatch.setattr(query_residency, "prepare_engine_residency", _resident)
+    # The model the build that registered the view made: its definition's names are read in it
+    # (view_read.names_stored, REQ-2131).
+    monkeypatch.setattr(state, "view_context", CompilationContext())
 
 
 def _processor(db, engine, mv):

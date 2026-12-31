@@ -69,12 +69,12 @@ async def record_code(
     from provisa.codesource.source import CODE_SOURCE_TYPES, context_for, forget, prepare
     from provisa.runtime_deps.code_runtimes import RuntimeUnavailable
 
-    # REQ-2491: a Cosmos DB, Qdrant or Neo4j source's code is written from its registered tables
-    # where an engine attaches it (codesource.attach), never at its save: nothing is written or
-    # recorded here.
+    # REQ-2491: a Cosmos DB, Qdrant, Neo4j or SPARQL source's code is written from its registered
+    # tables where an engine attaches it (codesource.attach), never at its save: nothing is
+    # written or recorded here.
     if source_type in TABLE_WRITTEN_TYPES:
         if source_type in SAVE_CHECKED_TYPES:
-            return _table_written_refusal(source_id, source_type, reached)
+            return _table_written_refusal(source_id, source_type, mapping, reached)
         return None
     if source_type in BUILTIN_TYPES:
         from provisa.codesource.attach import reads_natively
@@ -120,13 +120,14 @@ async def record_code(
 
 
 def _table_written_refusal(
-    source_id: str, source_type: str, reached: "Reached | None"
+    source_id: str, source_type: str, mapping: dict, reached: "Reached | None"
 ) -> "MutationResult | None":
     """REQ-2491: a source of a SAVE_CHECKED_TYPES type, its built-in code written from its registered
     tables where the bound engine attaches it, is refused at its save by name for what its type's
     ``connection`` refuses -- rather than found unread at the schema build. On an engine reading it
     with a native connector of its own nothing is checked: it is saved as it was. Nor is a Neo4j
-    source that does not ask to be read live, a copy with no code. No code is written here."""
+    or SPARQL source that does not ask to be read live, a copy with no code. No code is written
+    here."""
     from provisa.api.admin.types import MutationResult
     from provisa.api.app import state
     from provisa.codesource.attach import engine_attaches
@@ -141,7 +142,7 @@ def _table_written_refusal(
         return None
     try:
         module_of(source_type).connection(
-            source_id, reached.host, reached.port, reached.username, reached.password
+            source_id, reached.host, reached.port, reached.username, reached.password, mapping
         )
     except BundleRefused as refused:
         return MutationResult(

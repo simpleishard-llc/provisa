@@ -191,6 +191,7 @@
       "accepted": "Toegevoegde aliassen: {{count}}.",
       "declined": "Afgewezen aliassen: {{count}}.",
       "empty": "Geen aliasvoorstellen.",
+      "hidden": "Verborgen voor uw rol: {{count}}",
       "signal": {
         "match": "Overeenkomstscore",
         "similarity": "Naamgelijkenis",

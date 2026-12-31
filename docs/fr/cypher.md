@@ -91,7 +91,7 @@ Sur HTTP et Bolt, une commande enregistrée est une procédure : `CALL command(
 | `(a)-[r]->(b)`, `(a)-[r]-(b)` | Une relation de n'importe quel type, dans un sens ou dans les deux |
 | `(a)-[:TYPE*1..5]->(b)` | Un chemin d'une à cinq relations |
 | `(a)-[:TYPE*]->(b)`, `[*2..]` | Un chemin sans borne supérieure, jusqu'à la profondeur maximale (voir [Limites](#limits)) |
-| `shortestPath(…)`, `allShortestPaths(…)` | Le chemin le plus court, ou tous ceux de cette longueur. Les deux extrémités ont besoin d'un label |
+| `shortestPath(…)`, `allShortestPaths(…)` | Pour chaque paire d'extrémités, un chemin le plus court, ou tous ceux de cette longueur (voir [Limites](#limits)). Les deux extrémités ont besoin d'un label |
 
 Vous pouvez tester un label dans une expression avec `n:Label` ou `n IS :Label`.
 
@@ -389,7 +389,11 @@ server:
     graph_depth_limit: 200
 ```
 
-**`shortestPath` entre des labels différents suit le modèle.** Quand les deux extrémités ont des labels différents et qu'aucune relation du parcours ne joint une table à elle-même, Provisa choisit la route la plus courte à travers votre modèle et renvoie les chemins qui la suivent. Une route plus longue dans le modèle mais plus courte pour une paire de lignes donnée n'est pas prise en compte. Entre des nœuds d'un même label, ou là où une table se joint à elle-même, la recherche parcourt les données.
+**Un chemin le plus court est le plus court que contiennent vos données.** Pour chaque paire d'extrémités, `shortestPath` donne un chemin comptant le moins de relations et `allShortestPaths` donne tous les chemins de cette longueur. Une borne inférieure (`[*2..5]`) ou un `WHERE` sur le chemin (`length(p) >= 2`) est satisfait d'abord, et la réponse est le chemin le plus court qui le satisfait. Entre deux labels, toutes les routes de votre modèle dans la limite de sauts sont explorées, de sorte que deux paires peuvent être reliées par des types de relation différents. Deux relations entre les mêmes nœuds sont deux chemins : `allShortestPaths` renvoie une ligne pour chacune.
+
+**La recherche d'un chemin le plus court a une limite de taille.** Une instruction peut contenir 180 lectures, et une recherche entre deux labels qui en demande davantage ne va qu'aussi loin, en sauts, que ces lectures le permettent. Si un chemin plus long pouvait encore exister, la requête échoue avec `variable-length path exceeded the maximum depth N`, où N est le nombre de sauts explorés. Une requête qui ne peut pas le signaler, comme une requête avec `ORDER BY` ou une recherche dans `CALL { }`, est refusée avant son exécution. Écrivez une limite de sauts (`[*..4]`) ou nommez les types de relation pour chercher moins.
+
+**Un chemin le plus court entre deux labels a besoin de clés non masquées.** La recherche joint chaque saut au suivant par les clés primaires des nœuds. Un rôle qui lit l'une de ces clés masquée est refusé avec `V005`, sauf quand le modèle n'a qu'une route entre les deux labels et qu'elle donne à chaque paire au plus un chemin.
 
 **`shortestPath` a sa place dans `MATCH`.** Écrivez `MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN length(p)`. Il ne peut pas être appelé dans `RETURN` ni dans `WHERE`.
 

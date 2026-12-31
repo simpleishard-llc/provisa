@@ -20,6 +20,7 @@ from typing import Any
 
 import duckdb
 
+from provisa.compiler.row_pairs import compared_directly
 from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.temp_tables import TempSession
@@ -219,8 +220,9 @@ class Session:
         )
 
     def _lowered(self, ast: Any) -> Any:
-        """``ast`` as the pipeline lowers it before an engine reads it: a model table's column,
-        read by the name it is published under (REQ-040), by the name it is stored by."""
+        """``ast`` as the pipeline lowers it before an engine reads it: two hops of one MATCH held
+        apart by comparing their rows (row_pairs, REQ-603), and a model table's column, read by
+        the name it is published under (REQ-040), by the name it is stored by."""
         ctx = CompilationContext(
             tables={
                 label: TableMeta(
@@ -240,7 +242,7 @@ class Session:
                 for prop, stored in nm.physical_properties.items()
             },
         )
-        return lowered_to_catalog_physical(ast, ctx)
+        return lowered_to_catalog_physical(compared_directly(ast), ctx)
 
     def sql(self, query: str, params: dict[str, Any] | None = None) -> str:
         params = params or {}

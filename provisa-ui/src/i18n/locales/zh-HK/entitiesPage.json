@@ -191,6 +191,7 @@
       "accepted": "已新增別名：{{count}}。",
       "declined": "已拒絕別名：{{count}}。",
       "empty": "沒有別名建議。",
+      "hidden": "對您的角色隱藏：{{count}}",
       "signal": {
         "match": "配對分數",
         "similarity": "名稱相似度",

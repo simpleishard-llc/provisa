@@ -91,7 +91,7 @@ Su HTTP e Bolt, un comando registrato è una procedura: `CALL command(args) YIEL
 | `(a)-[r]->(b)`, `(a)-[r]-(b)` | Una relazione di qualsiasi tipo, in una direzione o in entrambe |
 | `(a)-[:TYPE*1..5]->(b)` | Un percorso da una a cinque relazioni |
 | `(a)-[:TYPE*]->(b)`, `[*2..]` | Un percorso senza limite superiore, fino alla profondità massima (vedere [Limiti](#limits)) |
-| `shortestPath(…)`, `allShortestPaths(…)` | Il percorso più breve, o tutti quelli di quella lunghezza. Entrambi gli estremi richiedono una label |
+| `shortestPath(…)`, `allShortestPaths(…)` | Per ogni coppia di estremi, un percorso più breve, o tutti quelli di quella lunghezza (vedere [Limiti](#limits)). Entrambi gli estremi richiedono una label |
 
 Potete verificare una label in un'espressione con `n:Label` o `n IS :Label`.
 
@@ -389,7 +389,11 @@ server:
     graph_depth_limit: 200
 ```
 
-**`shortestPath` tra label diverse segue il modello.** Quando i due estremi hanno label diverse e nessuna relazione lungo il cammino unisce una tabella a sé stessa, Provisa sceglie la strada più breve attraverso il vostro modello e restituisce i percorsi che la seguono. Una strada più lunga nel modello ma più breve per una data coppia di righe non viene considerata. Tra nodi di una stessa label, o dove una tabella si unisce a sé stessa, la ricerca attraversa i dati.
+**Un percorso più breve è il più breve contenuto nei vostri dati.** Per ogni coppia di estremi, `shortestPath` dà un percorso con il minor numero di relazioni e `allShortestPaths` dà ogni percorso di quella lunghezza. Un limite inferiore (`[*2..5]`) o un `WHERE` sul percorso (`length(p) >= 2`) viene soddisfatto per primo, e la risposta è il percorso più breve che lo soddisfa. Tra due label viene esplorata ogni strada del vostro modello entro il limite di salti, quindi due coppie possono essere unite da tipi di relazione diversi. Due relazioni tra gli stessi nodi sono due percorsi: `allShortestPaths` restituisce una riga per ciascuna.
+
+**La ricerca di un percorso più breve ha un limite di dimensione.** Un'istruzione può contenere 180 letture, e una ricerca tra due label che ne richiede di più arriva solo fino ai salti che queste raggiungono. Se potesse ancora esistere un percorso più lungo, la query fallisce con `variable-length path exceeded the maximum depth N`, dove N è il numero di salti esplorati. Una query che non può segnalarlo, come una con `ORDER BY` o una ricerca dentro `CALL { }`, viene rifiutata prima dell'esecuzione. Scrivete un limite di salti (`[*..4]`) o nominate i tipi di relazione per cercare di meno.
+
+**Un percorso più breve tra due label richiede chiavi non mascherate.** La ricerca unisce ogni salto al successivo tramite le chiavi primarie dei nodi. Un ruolo che legge mascherata una di quelle chiavi viene rifiutato con `V005`, tranne quando il modello ha una sola strada tra le due label e questa dà a ogni coppia al massimo un percorso.
 
 **`shortestPath` va in `MATCH`.** Scrivete `MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN length(p)`. Non può essere chiamato dentro `RETURN` o `WHERE`.
 

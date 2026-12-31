@@ -234,7 +234,7 @@ Esses tipos de fonte são somente federação. Eles não têm driver direto nem 
 
 | Tipo de Fonte | Nome do Conector | Mutações | Notas |
 | ------------ | ----------------- | ----------- | --- |
-| `mongodb` | mongodb | Não | — |
+| `mongodb` | mongodb (Trino) | Não | No motor DuckDB, as coleções são lidas de uma réplica. Defina `cache_ttl` na fonte ou na tabela, ou use `change_signal: native`; sem um deles, as leituras são recusadas |
 | `cosmosdb` | — | Não | Lido ao vivo. `host` é o endpoint da conta. Entre com a chave da conta ou com uma entidade de serviço do Microsoft Entra: defina `federation_hints.auth` como `entra`, com `federation_hints.tenant_id` e `federation_hints.client_id`. O Cosmos DB não guarda esquema, então uma tabela tem as colunas que você registra |
 | `cassandra` | cassandra (Trino); leitura CQL via cassandra-driver em todo outro motor | Não | Keyspaces são esquemas; Register Table lista as tabelas de um keyspace e tipa as colunas a partir dos metadados de esquema do cluster (chaves de partição como chaves primárias); o extra `cassandra` instala o driver |
 | `redis` | redis (Trino); leitura redis-py sem HTTP em todo outro motor | Não | Um prefixo de chave `<table>:*` é uma tabela e um hash é uma linha; Register Table lista os prefixos presentes e tipa as colunas de um prefixo a partir de seus hashes (uma entrada de `mapping.tables` sobrepõe padrão, coluna de chave, tipo de valor e colunas) |
@@ -389,6 +389,12 @@ Uma pasta compartilhada sem criptografia deve ser montada com bloqueios que alca
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+Uma fonte `files` lê apenas o que está sob o seu caminho:
+
+- **Um caminho que nomeia um arquivo** contém só esse arquivo. Para ler os arquivos ao lado dele, informe a pasta.
+- **O padrão de arquivos de uma tabela** é relativo à pasta da fonte. Um padrão que sai da pasta, nomeia um lugar próprio ou contém `${` é recusado.
+- **Um link que leva para fora da pasta** não é seguido. Uma tabela alcançada por um deles é recusada, e a mensagem nomeia o link. As outras tabelas da fonte continuam legíveis.
 
 Qualquer fonte `files` também pode declarar um `crawl` em seu mapping, com as mesmas configurações listadas em [Wikipedia](#wikipedia): a fonte então lê páginas web primeiro e pousa cada tabela de dados HTML e cada arquivo CSV, TSV, Excel, JSON, DOCX ou PPTX vinculado em seu diretório como uma tabela. Um rastreamento não pousa arquivos Parquet. Baixe o arquivo e registre-o como uma fonte `parquet`.
 
@@ -1883,6 +1889,8 @@ auth:
 
 `assignments_source: claims` lê atribuições de função das claims JWT. `assignments_source: provisa` as lê do próprio armazenamento de atribuições do Provisa.
 
+Com várias organizações, deixe `default_assignments` vazio. A função de cada pessoa vem do convite dela ou do administrador dela.
+
 Com `firebase`, coloque tudo o que o Provisa lê sobre uma pessoa nos custom claims da conta, definidos com o `set_custom_user_claims` do Admin SDK: `roles`, as listas de direitos e os atributos que as regras de linha comparam. O Provisa lê a conta de novo enquanto uma conexão pgwire ou Bolt está aberta, e enquanto uma assinatura está em execução se suas funções vêm de claims (`assignments_source: claims`) ou se `auth.directory` está definido. Um claim que está só no token, como um passado a `create_custom_token` ou adicionado por uma blocking function, não está na conta. A conexão ou a assinatura então termina e pede à pessoa que entre de novo. Faz o mesmo quando um claim é alterado na conta ou removido dela.
 
 ---
@@ -2204,6 +2212,7 @@ Em um arquivo de configuração, você escreve o endpoint e a atualização diá
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Consulta Entre Fontes {: #cross-source-query }

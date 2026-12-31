@@ -91,7 +91,7 @@ Over HTTP and Bolt, a registered command is a procedure: `CALL command(args) YIE
 | `(a)-[r]->(b)`, `(a)-[r]-(b)` | A relationship of any type, in one direction or in either |
 | `(a)-[:TYPE*1..5]->(b)` | A path of one to five relationships |
 | `(a)-[:TYPE*]->(b)`, `[*2..]` | A path with no upper bound, up to the maximum depth (see [Limits](#limits)) |
-| `shortestPath(…)`, `allShortestPaths(…)` | The shortest path, or all of that length. Both ends need a label |
+| `shortestPath(…)`, `allShortestPaths(…)` | For each pair of ends, one shortest path, or all of that length (see [Limits](#limits)). Both ends need a label |
 
 You can test a label in an expression as `n:Label` or `n IS :Label`.
 
@@ -389,7 +389,11 @@ server:
     graph_depth_limit: 200
 ```
 
-**`shortestPath` between different labels follows the model.** When the two ends have different labels and no relationship on the way joins a table to itself, Provisa picks the shortest route through your model and returns the paths along it. A route that is longer in the model but shorter for a given pair of rows is not considered. Between nodes of one label, or where a table joins to itself, the search runs through the data.
+**A shortest path is the shortest your data holds.** For each pair of ends, `shortestPath` gives one path with the fewest relationships and `allShortestPaths` gives every path of that length. A lower bound (`[*2..5]`) or a `WHERE` on the path (`length(p) >= 2`) is met first, and the answer is the shortest path that meets it. Between two labels, every route of your model within the hop limit is searched, so two pairs can be joined by different relationship types. Two relationships between the same nodes are two paths: `allShortestPaths` returns a row for each.
+
+**A shortest-path search has a size limit.** One statement can hold 180 reads, and a search between two labels that needs more goes only as many hops as they reach. If a longer path could still exist, the query fails with `variable-length path exceeded the maximum depth N`, where N is the hops it searched. A query that can't report that, such as one with `ORDER BY` or a search inside `CALL { }`, is refused before it runs. Write a hop limit (`[*..4]`) or name the relationship types to search less.
+
+**A shortest path between two labels needs its keys unmasked.** The search joins each hop to the next by the nodes' primary keys. A role that reads one of those keys masked is refused with `V005`, except where the model has a single route between the two labels and it gives each pair at most one path.
 
 **`shortestPath` belongs in `MATCH`.** Write `MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN length(p)`. It can't be called inside `RETURN` or `WHERE`.
 

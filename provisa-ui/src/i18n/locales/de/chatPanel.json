@@ -32,7 +32,7 @@
       "sync": "Wann wurde jeder Katalog zuletzt synchronisiert?",
       "requests": "Welche Anfragen warten auf Prüfung?"
     },
-    "toggleTooltip": "Polly, Ihr Datenassistent",
+    "toggleTooltip": "Polly, Ihr Datenassistent. Zum Verschieben ziehen.",
     "notSetUpTitle": "Polly ist noch nicht eingerichtet",
     "needsVendor": "Polly benötigt einen konfigurierten LLM-Anbieter und Zugangsdaten, bevor es chatten kann.",
     "needsVendorReason": "Polly benötigt einen konfigurierten LLM-Anbieter und Zugangsdaten, bevor es chatten kann ({{reason}}).",

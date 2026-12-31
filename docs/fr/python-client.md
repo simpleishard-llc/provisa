@@ -86,7 +86,22 @@ df = client.flight_df("{ orders { id amount region } }")
 Flight se connecte au port 8815 par défaut. Remplacez avec `flight_port=` :
 
 ```python
-client = ProvisaClient("http://prod.example.com", flight_port=8815)
+client = ProvisaClient("https://prod.example.com", flight_port=8815)
+```
+
+#### Flight sur TLS {: #flight-over-tls }
+
+Votre jeton circule sur la connexion Flight ; le client la chiffre donc dès que l'URL du serveur est en `https://`. Il appelle alors `grpc+tls://` et vérifie le certificat et le nom d'hôte du serveur. Une URL `http://` appelle `grpc://` en clair.
+
+Si le certificat ne passe pas la vérification, ou si le port Flight ne sert pas TLS, l'appel lève `pyarrow.flight.FlightUnavailableError`. Le client ne réessaie jamais sans TLS.
+
+`flight_tls=` l'emporte sur le choix fait d'après l'URL. Passez `False` quand une API https se trouve devant un port Flight non chiffré sur un réseau privé, ou `True` quand seul le port Flight sert TLS.
+
+Un serveur dont le certificat vient d'une autorité privée, ou est auto-signé, a besoin que cette autorité soit nommée avant le démarrage de Python. HTTP et Flight lisent des variables différentes :
+
+```bash
+export SSL_CERT_FILE=/path/to/ca.pem                       # HTTP requests
+export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/path/to/ca.pem    # Arrow Flight
 ```
 
 ### Exploration du catalogue {: #catalog-exploration }
@@ -103,6 +118,7 @@ tables_df = client.list_tables()
 | `token` | `None` | Credential bearer — un jeton du fournisseur ou un jeton d'accès personnel ; à omettre pour l'authentification par mot de passe |
 | `role` | `None` | Rôle sous lequel agir, envoyé dans `X-Provisa-Role` et honoré seulement s'il est attribué à l'utilisateur ; s'il est omis, la requête s'exécute sous le rôle propre de l'identité |
 | `flight_port` | `8815` | Port gRPC d'Arrow Flight |
+| `flight_tls` | `None` | Si Flight utilise TLS ; `None` suit `url`, donc `https://` signifie TLS |
 
 ### Gestion des erreurs {: #error-handling }
 
@@ -150,7 +166,7 @@ df = provisa_client.query("SELECT region, amount FROM shop.orders")
 admin_view = provisa_client.query("SELECT region, amount FROM shop.orders", role="org_admin")
 ```
 
-`role=` agit sous ce rôle pour une lecture, envoyé comme `X-Provisa-Role`. Le serveur ne l'honore que pour un rôle que vous détenez. La lecture passe par Arrow Flight ; mettez `transport` à `http` pour l'envoyer à `/data/query`. `await provisa_client.aquery(...)` en est la forme attendable.
+`role=` agit sous ce rôle pour une lecture, envoyé comme `X-Provisa-Role`. Le serveur ne l'honore que pour un rôle que vous détenez. La lecture passe par Arrow Flight, [chiffrée quand l'URL est en `https://`](#flight-over-tls) ; mettez `transport` à `http` pour l'envoyer à `/data/query`, comme il le faut pour un déploiement https dont le port Flight n'est pas chiffré. `await provisa_client.aquery(...)` en est la forme attendable.
 
 La connexion est lue au premier endroit qui nomme chaque réglage :
 
@@ -171,6 +187,26 @@ username = ana
 
 Un `token` est un jeton d'accès personnel ou un jeton de session. Donnez plutôt un `username` et un `password`, et le client les échange contre un jeton de session sur `POST /auth/login`. Cela fonctionne sur un déploiement dont le fournisseur de connexion accepte un mot de passe (basic, simple, LDAP). Gardez le mot de passe dans `PROVISA_PASSWORD`, hors du fichier. Une connexion refusée, une URL manquante ou un profil nommé absent du fichier lève une erreur avec la raison. Provisa n'a pas de flux de connexion qu'un notebook puisse piloter dans un navigateur ; pour les déploiements à authentification unique, utilisez un jeton d'accès personnel.
 
+### Écrire dans un fichier Parquet : `query_to_parquet()` {: #write-to-a-parquet-file-query_to_parquet }
+
+Quand un résultat ne tient pas en mémoire, écrivez-le dans un fichier. Les lignes y vont à mesure qu'elles arrivent par Arrow Flight :
+
+```python
+saved = provisa_client.query_to_parquet("SELECT * FROM shop.orders", "orders.parquet")
+print(saved.path, saved.rows, saved.bytes)
+```
+
+`saved.warnings` contient ce que le serveur a dit du résultat, par exemple qu'une limite de lignes l'a coupé. Un fichier existant lève `FileExistsError` sauf si vous passez `replace=True`, et une lecture qui échoue ne laisse aucun fichier sous ce nom. `role=` et `variables=` fonctionnent comme dans `query()`. `ProvisaClient` a le même appel sous le nom `flight_parquet(query, path)`.
+
+Il faut un Python de bureau et une connexion dont le transport est Arrow Flight. Dans le navigateur, ou avec `transport` à `http`, l'appel lève une erreur qui le dit.
+
+Les colonnes se relisent avec `pandas.read_parquet` telles que `query()` les donne, sauf là où Parquet n'a pas de type correspondant :
+
+| Colonne | Dans le DataFrame | Relue depuis le fichier |
+| --- | --- | --- |
+| Intervalle | `pandas.DateOffset` | Un dict de `months`, `days` et `nanoseconds` ; `pandas.DateOffset(**value)` le reconstruit |
+| Horodatage en secondes entières | `datetime64[s]` | La même heure en `datetime64[ms]` |
+
 ### Magics de cellule {: #cell-magics }
 
 ```python
@@ -184,6 +220,8 @@ SELECT region, customer_email FROM shop.orders
 ```
 
 `%%sql`, `%%graphql` et `%%cypher` répondent à la cellule avec `query()`. Le DataFrame est le résultat de la cellule. Un nom après le magic le lie aussi dans le notebook (`eu` ci-dessus) ; `--role` agit sous ce rôle pour la cellule.
+
+`--parquet FILE` écrit les lignes dans un fichier avec `query_to_parquet()` au lieu de créer un DataFrame, et la cellule répond par le chemin, le nombre de lignes et la taille. Ajoutez `--replace` pour remplacer un fichier existant.
 
 JupySQL (`%load_ext sql`) définit aussi un `%%sql`. Chargez les deux et `%%sql` appartient à l'extension chargée en dernier. Celle de Provisa accepte `--role` et lit via Arrow Flight. JupySQL fonctionne aussi, via le dialecte SQLAlchemy : `%sql provisa+http://user:password@host:port` se connecte, `%sql`/`%%sql` exécutent des instructions gouvernées, et `%sqlcmd tables -s <domain>` et `%sqlcmd columns -t <table> -s <domain>` listent le catalogue.
 
@@ -422,4 +460,4 @@ with adbc_connect("http://localhost:8001", user="alice", password="secret") as c
 ```
 
 ADBC se connecte au serveur Flight sur le port 8815 par défaut. Transmettez `port=` pour
-atteindre un serveur Flight lié à un port non standard.
+atteindre un serveur Flight lié à un port non standard. Il choisit TLS d'après l'URL comme le fait `ProvisaClient`, avec le même réglage `flight_tls=` : voir [Flight sur TLS](#flight-over-tls).

@@ -32,7 +32,7 @@ Provisa 支持六种部署路径。请根据受众和运维场景进行选择：
 
 **DuckDB 扩展和连接器包。** 每个安装程序的工作方式都相同：它保持小巧，并由一条暂存命令 `python -m provisa.runtime_deps.stage_assets [home]` 把 DuckDB 扩展和连接器包（文件、SharePoint、Salesforce、ServiceNow、Jira、CloudOps、Splunk、GovData）放到已安装应用之外的本地目录中。它在安装时或首次启动时运行一次，适用于 macOS、Windows、Linux 和 `pip` 安装；容器镜像在构建时已把这些资源放在其中。DuckDB 和连接器在运行时从不下载任何东西：缺失的扩展或包会失败，并指明它和这条命令。
 
-这些资源来自企业 Artifactory 代理通常提供的软件包仓库。核心 DuckDB 扩展是 PyPI 上的 `duckdb-extension-*` 项目，社区扩展是 `provisa-duckdb-ext` 的版本部分，通过 `pip download` 从 pip 所配置的索引（`pip.conf`、`PIP_INDEX_URL`）获取。连接器包是 Maven 制品（`io.simpleishard:pgwire-<connector>-<platform>`，以及它们共有的 `pgwire-shared-<platform>` 文件），从 `PROVISA_MAVEN_REPOSITORY` 获取，否则从 `~/.m2/settings.xml` 中 `central` 的镜像获取，再否则从 Maven Central 获取。
+这些资源来自企业 Artifactory 代理通常提供的软件包仓库。DuckDB 扩展是 PyPI 上 `provisa-duckdb-ext` 的版本部分，通过 `pip download` 从 pip 所配置的索引（`pip.conf`、`PIP_INDEX_URL`）获取。连接器包是 Maven 制品（`io.simpleishard:pgwire-<connector>-<platform>`，以及它们共有的 `pgwire-shared-<platform>` 文件），从 `PROVISA_MAVEN_REPOSITORY` 获取，否则从 `~/.m2/settings.xml` 中 `central` 的镜像获取，再否则从 Maven Central 获取。
 
 `python -m provisa.federation.duckdb_extensions` 和 `python -m provisa.runtime_deps.pgwire_bundles` 会检查安装并指明缺失的任何内容。由[自定义连接器](sources.md#custom-connectors)声明的扩展不会被暂存；请自行把它放进 `PROVISA_DUCKDB_EXT_DIR`。MotherDuck 数据源需要其服务可达：扩展在加载时会向 `api.motherduck.com` 询问它的构建。
 

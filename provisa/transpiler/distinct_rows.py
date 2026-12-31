@@ -8,14 +8,15 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The derived table a compiled DISTINCT over graph values reads its rows from (REQ-349, REQ-350).
+"""The derived table a compiled DISTINCT or GROUP BY over graph values reads its rows from
+(REQ-347, REQ-349, REQ-350).
 
 The compiler (provisa.gql.graph_rewriter) names each column of it by what it holds, so the
 statement stays engine-neutral and no cast is written for an engine that needs none. PostgreSQL
 alone has no equality for json: there each JSON column is compared as jsonb, and read back as the
 json it is (``compared_as_jsonb``)."""
 
-# Requirements: REQ-349, REQ-350
+# Requirements: REQ-347, REQ-349, REQ-350
 
 from __future__ import annotations
 
@@ -30,8 +31,8 @@ _TYPES = {JSON: ("JSON", "JSONB"), JSON_LIST: ("JSON[]", "JSONB[]")}
 
 
 def compared_as_jsonb(tree: exp.Expr) -> exp.Expr:
-    """``tree`` for a PostgreSQL server: each JSON column of a compiled DISTINCT's rows compared as
-    jsonb, and read as json by the SELECT over them."""
+    """``tree`` for a PostgreSQL server: each JSON column of a compiled DISTINCT's or GROUP BY's
+    rows compared as jsonb, and read as json by the SELECT over them."""
     for rows in tree.find_all(exp.Subquery):
         if rows.alias != DISTINCT_ROWS:
             continue
@@ -41,6 +42,7 @@ def compared_as_jsonb(tree: exp.Expr) -> exp.Expr:
                 projection.set("this", exp.cast(projection.this, types[1], dialect="postgres"))
     for column in list(tree.find_all(exp.Column)):
         types = _TYPES.get(column.name[:2]) if column.table == DISTINCT_ROWS else None
-        if types is not None:
+        # A grouping key stays the jsonb it is compared as.
+        if types is not None and not isinstance(column.parent, exp.Group):
             column.replace(exp.cast(column.copy(), types[0], dialect="postgres"))
     return tree

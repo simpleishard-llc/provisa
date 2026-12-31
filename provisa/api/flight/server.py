@@ -512,6 +512,18 @@ def _ticket_budget(query: str, role_id: str, role: dict[str, Any]) -> tuple[floa
     return own / 1000.0, f"role {role_id!r} max_query_time_ms"
 
 
+def _ticket_variables(request: dict[str, object]) -> dict[str, object]:  # REQ-352
+    """The values of a Cypher query's parameters: the ticket's ``variables``, the option every
+    client sends a query's values in, whatever its language. One that is not an object is
+    refused by name."""
+    variables = request.get("variables")
+    if variables is None:  # the query was sent without values
+        return {}
+    if not isinstance(variables, dict):
+        raise _flight_error(f"ticket option variables must be a JSON object, not {variables!r}")
+    return variables
+
+
 def _ticket_as_of(request: dict[str, object]) -> str | None:  # REQ-1163
     """The time travel a ticket reads bitemporal materialized views with: its ``as_of`` option,
     an ISO 8601 time or range on the view's clock, and its ``as_recorded`` option, an ISO 8601
@@ -2111,8 +2123,7 @@ class ProvisaFlightServer(
         if not request.get("role"):
             raise _flight_error("role is required")
         role_id = str(request["role"])
-        params_obj = request.get("params") or {}
-        params: dict[str, object] = params_obj if isinstance(params_obj, dict) else {}
+        params = _ticket_variables(request)
 
         ctx = self._state.contexts.get(role_id)
         if ctx is None:

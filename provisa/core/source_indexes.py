@@ -39,7 +39,10 @@ scheduled read asks again. Where nothing was known, its next query asks again, a
 
 Beside its indexes, each table of a PostgreSQL source is read for what states a nested list as rows
 (:class:`TableValues`): which of its columns the encoder reads as PostgreSQL sends them, and which
-of its keys name one row.
+of its keys name one row. Of its foreign keys are read those that hold every row of it to a row of
+another table (:class:`Reference`), which a graph pattern then need not read for its key alone
+(``transpiler.key_only_nodes``). One dropped at the source is followed as an index is: a row it let
+in since is answered for up to :data:`MINUTES` minutes as if the key still held.
 
 A source whose dialect has no words for the place of nulls in an order (SQL Server's and MySQL's
 families) is read, on the same schedule, for the columns of its own tables that are declared NOT
@@ -371,9 +374,66 @@ ORDER BY n.nspname, c.relname, i.indexrelid, k.place
 """
 
 
+#: The foreign keys that hold every row of their table to a row of the other, at every moment, whose
+#: columns give the same values on both sides:
+#:
+#: * validated, not deferred, and enforced by triggers of which none is off (one stated NOT ENFORCED
+#:   has none); neither table is written by a subscription, which checks no foreign key;
+#: * neither table is partitioned or has others inherit from it, whose rows the key does not cover;
+#: * it is a key as it was declared: one to a partitioned table has a row per partition too, whose
+#:   parent is the key's own, and each row of the first names a row of one of them, not of each;
+#: * every reader of the first may read every row of the second there;
+#: * each column is NOT NULL and of the type, length and collation of the one it references, a type
+#:   whose equal values are one value (1.0 and 1.00 are two numerics).
+_REFERENCES = """
+SELECT n.nspname::text AS schema_name, c.relname::text AS table_name, f.oid::bigint AS key_id,
+       rn.nspname::text AS to_schema, r.relname::text AS to_table,
+       a.attname::text AS column_name, ra.attname::text AS to_column,
+       (a.attnotnull
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_catalog.pg_constraint u
+          WHERE u.conrelid = c.oid AND u.contype = 'n' AND NOT u.convalidated
+            AND a.attnum = ANY (u.conkey))
+        AND a.atttypid = ra.atttypid AND a.atttypmod = ra.atttypmod
+        AND a.attcollation = ra.attcollation AND a.attcollation < {first_made}
+        AND a.atttypid IN ('int2'::regtype, 'int4'::regtype, 'int8'::regtype, 'uuid'::regtype,
+                           'text'::regtype, 'varchar'::regtype, 'date'::regtype,
+                           'timestamp'::regtype, 'timestamptz'::regtype)) AS same
+FROM pg_catalog.pg_constraint f
+JOIN pg_catalog.pg_class c ON c.oid = f.conrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_class r ON r.oid = f.confrelid
+JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace
+CROSS JOIN LATERAL unnest(f.conkey, f.confkey) WITH ORDINALITY AS k(attnum, to_attnum, place)
+JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+JOIN pg_catalog.pg_attribute ra ON ra.attrelid = r.oid AND ra.attnum = k.to_attnum
+WHERE f.contype = 'f' AND f.convalidated AND NOT f.condeferrable AND f.conparentid = 0
+  AND c.relkind = 'r' AND NOT c.relhassubclass AND r.relkind = 'r' AND NOT r.relhassubclass
+  AND NOT r.relrowsecurity AND has_table_privilege(r.oid, 'SELECT')
+  AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger g WHERE g.tgconstraint = f.oid)
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_trigger g
+    WHERE g.tgconstraint = f.oid AND g.tgenabled NOT IN ('O', 'A'))
+  AND NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_subscription_rel s WHERE s.srrelid IN (c.oid, r.oid))
+ORDER BY n.nspname, c.relname, f.oid, k.place
+""".format(first_made=_FIRST_MADE)
+
+
+@dataclass(frozen=True)
+class Reference:
+    """A foreign key by which every row of its table names a row of another that is there."""
+
+    #: The (schema, name) of the table it references.
+    table: tuple[str, str]
+    #: Each of its columns with the column it references, whose value it has.
+    pairs: tuple[tuple[str, str], ...]
+
+
 @dataclass(frozen=True)
 class TableValues:
-    """What of a table states a nested read of it as rows."""
+    """What of a table states a nested read of it as rows, and which reads beside it it spares
+    (``transpiler.key_only_nodes``)."""
 
     #: How the encoder reads each column (:data:`KINDS`) whose text it reads, by the column's name.
     kinds: Mapping[str, str]
@@ -381,6 +441,8 @@ class TableValues:
     compares: Mapping[str, str]
     #: The columns of each key that names one row.
     unique: tuple[tuple[str, ...], ...] = ()
+    #: Its foreign keys that hold for every row.
+    references: tuple[Reference, ...] = ()
 
 
 #: What is known of each table's values, by the table's (schema, name).
@@ -633,6 +695,7 @@ async def read_values(conn: _Fetches) -> dict[tuple[str, str], TableValues]:
     for row in await conn.fetch(_UNIQUE):
         table_keys = keys.setdefault((row["schema_name"], row["table_name"]), {})
         table_keys.setdefault(row["index_id"], []).append(row["column_name"])
+    references = _references_told(await conn.fetch(_REFERENCES))
     return {
         table: TableValues(
             named,
@@ -642,8 +705,30 @@ async def read_values(conn: _Fetches) -> dict[tuple[str, str], TableValues]:
                 for key in keys.get(table, {}).values()
                 if None not in key
             ),
+            references.get(table, ()),
         )
         for table, named in kinds.items()
+    }
+
+
+def _references_told(
+    rows: Iterable[Mapping[str, Any]],
+) -> dict[tuple[str, str], tuple[Reference, ...]]:
+    """The foreign keys of each table every column of which counts, by the catalog's ``rows``."""
+    keys: dict[tuple[str, str], dict[int, list[Mapping[str, Any]]]] = {}
+    for row in rows:
+        table_keys = keys.setdefault((row["schema_name"], row["table_name"]), {})
+        table_keys.setdefault(row["key_id"], []).append(row)
+    return {
+        table: tuple(
+            Reference(
+                (key[0]["to_schema"], key[0]["to_table"]),
+                tuple((row["column_name"], row["to_column"]) for row in key),
+            )
+            for key in of_table.values()
+            if all(row["same"] for row in key)
+        )
+        for table, of_table in keys.items()
     }
 
 

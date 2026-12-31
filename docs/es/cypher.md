@@ -91,7 +91,7 @@ Sobre HTTP y Bolt, un comando registrado es un procedimiento: `CALL command(args
 | `(a)-[r]->(b)`, `(a)-[r]-(b)` | Una relación de cualquier tipo, en una dirección o en cualquiera |
 | `(a)-[:TYPE*1..5]->(b)` | Una ruta de una a cinco relaciones |
 | `(a)-[:TYPE*]->(b)`, `[*2..]` | Una ruta sin límite superior, hasta la profundidad máxima (consulte [Límites](#limits)) |
-| `shortestPath(…)`, `allShortestPaths(…)` | La ruta más corta, o todas las de esa longitud. Ambos extremos necesitan una etiqueta |
+| `shortestPath(…)`, `allShortestPaths(…)` | Para cada par de extremos, una ruta más corta, o todas las de esa longitud (consulte [Límites](#limits)). Ambos extremos necesitan una etiqueta |
 
 Puede comprobar una etiqueta en una expresión con `n:Label` o `n IS :Label`.
 
@@ -389,7 +389,11 @@ server:
     graph_depth_limit: 200
 ```
 
-**`shortestPath` entre etiquetas distintas sigue el modelo.** Cuando los dos extremos tienen etiquetas distintas y ninguna relación del camino une una tabla consigo misma, Provisa elige la ruta más corta a través de su modelo y devuelve las rutas que la siguen. Una ruta más larga en el modelo pero más corta para un par de filas concreto no se considera. Entre nodos de una misma etiqueta, o donde una tabla se une consigo misma, la búsqueda recorre los datos.
+**Una ruta más corta es la más corta que contienen sus datos.** Para cada par de extremos, `shortestPath` da una ruta con el menor número de relaciones y `allShortestPaths` da todas las rutas de esa longitud. Un límite inferior (`[*2..5]`) o un `WHERE` sobre la ruta (`length(p) >= 2`) se cumple primero, y la respuesta es la ruta más corta que lo cumple. Entre dos etiquetas se busca por todos los caminos de su modelo dentro del límite de saltos, así que dos pares pueden estar unidos por tipos de relación distintos. Dos relaciones entre los mismos nodos son dos rutas: `allShortestPaths` devuelve una fila por cada una.
+
+**La búsqueda de una ruta más corta tiene un límite de tamaño.** Una sentencia puede contener 180 lecturas, y una búsqueda entre dos etiquetas que necesita más solo avanza los saltos que estas alcanzan. Si aún pudiera existir una ruta más larga, la consulta falla con `variable-length path exceeded the maximum depth N`, donde N son los saltos en los que buscó. Una consulta que no puede informar de ello, como una con `ORDER BY` o una búsqueda dentro de `CALL { }`, se rechaza antes de ejecutarse. Escriba un límite de saltos (`[*..4]`) o nombre los tipos de relación para buscar menos.
+
+**Una ruta más corta entre dos etiquetas necesita sus claves sin enmascarar.** La búsqueda une cada salto con el siguiente por las claves primarias de los nodos. Un rol que lee enmascarada una de esas claves se rechaza con `V005`, salvo cuando el modelo tiene un solo camino entre las dos etiquetas y este da a cada par como máximo una ruta.
 
 **`shortestPath` va en `MATCH`.** Escriba `MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN length(p)`. No se puede llamar dentro de `RETURN` ni de `WHERE`.
 

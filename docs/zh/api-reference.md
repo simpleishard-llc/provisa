@@ -486,7 +486,7 @@ JSON:API 浏览器页面（`/app/jsonapi`）是这些端点之上的浏览器 UI
 
 #### Ask your data 页面 {: #the-ask-your-data-page }
 
-**Ask your data** 是随 Provisa 提供的[智能体](define-agents.md)，位于 Agents 页面。它在问题框中选择的域内、以所选的角色工作。Enter 提问，Shift+Enter 换行。应答以摘要和行开头，适合时画成图表，否则显示为表格。页面在它们旁边说明问题是如何得到应答的，并在下方以每种语言显示查询。您可以在页面底部继续追问。
+**Ask your data** 是随 Provisa 提供的[智能体](define-an-agent.md)，位于 Agents 页面。它在问题框中选择的域内、以所选的角色工作。Enter 提问，Shift+Enter 换行。应答以摘要和行开头，适合时画成图表，否则显示为表格。页面在它们旁边说明问题是如何得到应答的，并在下方以每种语言显示查询。您可以在页面底部继续追问。
 
 #### 带维度详情的 NL Group-By {: #nl-group-by-with-dimension-details }
 
@@ -1273,7 +1273,7 @@ DSN 在被接受之前会先针对联邦引擎校验，所以不可用的 DSN �
 
 ### 智能体 {: #agents }
 
-[智能体](define-agents.md)有两组路由。第一组面向对某个智能体拥有权限的任何人：
+[智能体](define-an-agent.md)有两组路由。第一组面向对某个智能体拥有权限的任何人：
 
 | 方法 | 路径 | 作用 |
 |---|---|---|
@@ -1460,7 +1460,7 @@ mutation {
 {"query": "{ customers { name email } }", "role": "analyst", "variables": {}}
 ```
 
-`variables` 保存 GraphQL 查询的变量。Cypher 查询的参数放在 `params` 中；参见[通过 Arrow Flight 导出大型 Cypher 结果](cypher-over-flight.md#a-raw-flight-ticket)。
+`variables` 保存 GraphQL 查询的变量，或 Cypher 查询的参数（以不带 `$` 的名称为键）。关于 Cypher，参见[通过 Arrow Flight 导出大型 Cypher 结果](cypher-over-flight.md#a-raw-flight-ticket)。
 
 **用法（Python）：**
 

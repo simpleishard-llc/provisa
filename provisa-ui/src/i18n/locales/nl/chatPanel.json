@@ -32,7 +32,7 @@
       "sync": "Wanneer is elke catalogus voor het laatst gesynchroniseerd?",
       "requests": "Welke aanvragen wachten op beoordeling?"
     },
-    "toggleTooltip": "Polly, uw gegevensassistent",
+    "toggleTooltip": "Polly, uw gegevensassistent. Sleep om te verplaatsen.",
     "notSetUpTitle": "Polly is nog niet ingesteld",
     "needsVendor": "Polly heeft een geconfigureerde LLM-leverancier en referentie nodig voordat het kan chatten.",
     "needsVendorReason": "Polly heeft een geconfigureerde LLM-leverancier en referentie nodig voordat het kan chatten ({{reason}}).",

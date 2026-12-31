@@ -86,7 +86,22 @@ df = client.flight_df("{ orders { id amount region } }")
 Flight 預設連往連接埠 8815。 可以 `flight_port=` 覆寫：
 
 ```python
-client = ProvisaClient("http://prod.example.com", flight_port=8815)
+client = ProvisaClient("https://prod.example.com", flight_port=8815)
+```
+
+#### 透過 TLS 使用 Flight {: #flight-over-tls }
+
+你的權杖經 Flight 連線傳送，因此只要伺服器的網址是 `https://`，用戶端就會加密該連線。此時它連接 `grpc+tls://`，並檢查伺服器的憑證及主機名稱。`http://` 網址則連接未加密的 `grpc://`。
+
+如果憑證未通過檢查，或 Flight 連接埠未提供 TLS，呼叫會擲回 `pyarrow.flight.FlightUnavailableError`。用戶端絕不會在沒有 TLS 的情況下重試。
+
+`flight_tls=` 會覆寫根據網址作出的選擇。當 https API 位於私人網絡中未加密的 Flight 連接埠之前時，傳入 `False`；當只有 Flight 連接埠提供 TLS 時，傳入 `True`。
+
+如果伺服器的憑證來自私人憑證授權單位或為自我簽署，則必須在 Python 啟動之前指明該單位。HTTP 和 Flight 讀取不同的變數：
+
+```bash
+export SSL_CERT_FILE=/path/to/ca.pem                       # HTTP requests
+export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/path/to/ca.pem    # Arrow Flight
 ```
 
 ### 目錄探索 {: #catalog-exploration }
@@ -103,6 +118,7 @@ tables_df = client.list_tables()
 | `token` | `None` | Bearer 憑證——提供者權杖或個人存取權杖；若採密碼驗證則留空 |
 | `role` | `None` | 要代為執行的角色，以 `X-Provisa-Role` 傳送，只有在該角色已指派給使用者時才會生效；省略時，請求以身份本身的角色執行 |
 | `flight_port` | `8815` | Arrow Flight gRPC 連接埠 |
+| `flight_tls` | `None` | Flight 是否使用 TLS；`None` 跟隨 `url`，因此 `https://` 表示使用 TLS |
 
 ### 錯誤處理 {: #error-handling }
 
@@ -150,7 +166,7 @@ df = provisa_client.query("SELECT region, amount FROM shop.orders")
 admin_view = provisa_client.query("SELECT region, amount FROM shop.orders", role="org_admin")
 ```
 
-`role=` 以該角色執行一次讀取，作為 `X-Provisa-Role` 傳送。伺服器只對你持有的角色生效。讀取經由 Arrow Flight；將 `transport` 設為 `http` 可改為傳送到 `/data/query`。`await provisa_client.aquery(...)` 是可等待的形式。
+`role=` 以該角色執行一次讀取，作為 `X-Provisa-Role` 傳送。伺服器只對你持有的角色生效。讀取經由 Arrow Flight，[網址為 `https://` 時會加密](#flight-over-tls)；將 `transport` 設為 `http` 可改為傳送到 `/data/query`，Flight 連接埠未加密的 https 部署需要這樣做。`await provisa_client.aquery(...)` 是可等待的形式。
 
 每項設定從第一個指定它的位置讀取：
 
@@ -171,6 +187,26 @@ username = ana
 
 `token` 是個人存取權杖或工作階段權杖。如果改為提供 `username` 及 `password`，用戶端會在 `POST /auth/login` 把它們換成工作階段權杖。這適用於登入提供者接受密碼的部署（basic、simple、LDAP）。把密碼放在 `PROVISA_PASSWORD` 中，不要寫進檔案。登入被拒、缺少 URL，或指定的設定檔不在檔案中，都會報錯並說明原因。Provisa 沒有可由筆記本透過瀏覽器驅動的登入流程，所以單一登入的部署請使用個人存取權杖。
 
+### 寫入 Parquet 檔案：`query_to_parquet()` {: #write-to-a-parquet-file-query_to_parquet }
+
+對於記憶體放不下的結果，請將其寫入檔案。行經 Arrow Flight 到達時即寫入：
+
+```python
+saved = provisa_client.query_to_parquet("SELECT * FROM shop.orders", "orders.parquet")
+print(saved.path, saved.rows, saved.bytes)
+```
+
+`saved.warnings` 保存伺服器對結果的說明，例如行數限制截斷了結果。檔案已存在時會擲回 `FileExistsError`，除非傳入 `replace=True`；讀取失敗時不會留下該名稱的檔案。`role=` 和 `variables=` 的用法與 `query()` 中相同。`ProvisaClient` 有同樣的呼叫，名為 `flight_parquet(query, path)`。
+
+它需要桌面版 Python，以及傳輸方式為 Arrow Flight 的連線。在瀏覽器中，或 `transport` 設為 `http` 時，它會擲回說明這一點的錯誤。
+
+用 `pandas.read_parquet` 讀回的欄位與 `query()` 給出的相同，Parquet 沒有對應類型的情況除外：
+
+| 欄位 | 在 DataFrame 中 | 從檔案讀回 |
+| --- | --- | --- |
+| 間隔 | `pandas.DateOffset` | 由 `months`、`days` 和 `nanoseconds` 組成的字典；`pandas.DateOffset(**value)` 可將其還原 |
+| 整秒時間戳記 | `datetime64[s]` | 同一時間，類型為 `datetime64[ms]` |
+
 ### 儲存格魔法指令 {: #cell-magics }
 
 ```python
@@ -184,6 +220,8 @@ SELECT region, customer_email FROM shop.orders
 ```
 
 `%%sql`、`%%graphql` 和 `%%cypher` 用 `query()` 回答儲存格。DataFrame 就是儲存格的結果。魔法指令後的名稱還會在筆記本中繫結該結果（上例中的 `eu`）；`--role` 以該角色執行這個儲存格。
+
+`--parquet FILE` 用 `query_to_parquet()` 將行寫入檔案，而不是產生 DataFrame，儲存格會給出路徑、行數和大小。加上 `--replace` 可取代已存在的檔案。
 
 JupySQL（`%load_ext sql`）也定義了 `%%sql`。兩者都載入時，`%%sql` 歸最後載入的擴充所有。Provisa 的版本接受 `--role`，並透過 Arrow Flight 讀取。JupySQL 也可以使用，透過 SQLAlchemy 方言：`%sql provisa+http://user:password@host:port` 建立連線，`%sql`/`%%sql` 執行受治理的陳述式，`%sqlcmd tables -s <domain>` 和 `%sqlcmd columns -t <table> -s <domain>` 列出目錄。
 
@@ -420,4 +458,4 @@ with adbc_connect("http://localhost:8001", user="alice", password="secret") as c
         table = cur.fetch_arrow_table()
 ```
 
-ADBC 預設連往連接埠 8815 上的 Flight 伺服器。 傳入 `port=` 可連往綁定於非預設連接埠的 Flight 伺服器。
+ADBC 預設連往連接埠 8815 上的 Flight 伺服器。 傳入 `port=` 可連往綁定於非預設連接埠的 Flight 伺服器。它像 `ProvisaClient` 一樣根據網址決定是否使用 TLS，並支援同樣的 `flight_tls=` 覆寫：參見[透過 TLS 使用 Flight](#flight-over-tls)。

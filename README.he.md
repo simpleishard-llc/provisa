@@ -300,8 +300,13 @@ curl -X POST https://provisa.example.com/data/graphql \
 הורידו את [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (תמיד הגרסה העדכנית ביותר) והוסיפו אותו לנתיב הדרייבר של כלי ה-BI שלכם.
 
 ```text
-jdbc:provisa://localhost:8815
+# Provisa installed on this machine
+jdbc:provisa://localhost:8000?flight_port=8815
+# a server with an https address
+jdbc:provisa:https://provisa.example.com
 ```
+
+הכתובת מציינת את הפורט של ה-API, שבו הדרייבר נכנס. `flight_port` הוא הפורט של Arrow Flight, שממנו מוזרמות התוצאות. עם כתובת https, שני החיבורים משתמשים ב-TLS.
 
 אמתו את עצמכם עם שם המשתמש והסיסמה שלכם ב-Provisa, והשרת יקצה לכם את התפקיד.
 

@@ -22,6 +22,8 @@ Canvas 加入的聯結會保留沒有相符的行。開啟 **Keep only matches**
 
 在你選擇 **Replace selection** 或 **Insert below** 之前，你的陳述式保持不變。如果你在此期間編輯了文字，就不會寫入任何內容，框中會說明原因。**Continue in Polly** 會把這段對話移到 Polly 的面板。
 
+在你輸入時，SQL 編輯器會建議你的網域、網域中的資料表和欄位，以及此處可用的關鍵字、函數和類型。Provisa 不執行的陳述式（例如 `COPY`、`GRANT` 和 `VACUUM`）不會被建議。向數據來源傳送原生 SQL 的命令是例外：它的編輯器會建議 PostgreSQL 自身的詞。
+
 ## PIVOT 和 UNPIVOT {: #pivot-and-unpivot }
 
 PostgreSQL 沒有這兩個子句。Provisa 增加了它們，採用 SQL Server 的 T-SQL 所用的形式，在 T-SQL 使用方括號的地方用雙引號括住名稱。它們可用於 SQL 瀏覽器、pgwire 和 Flight SQL，以及檢視的定義。

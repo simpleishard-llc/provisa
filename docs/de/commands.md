@@ -358,7 +358,7 @@ functions:
 
 Ein weggelassener Hinweis gilt als nicht deklariert. Hinweise informieren nur den Aufrufer. Kein Recht und keine Genehmigung hängt von einem ab. MCP-Clients erhalten `idempotent`, `reversible` und `reaches_outside` als Tool-Annotationen. In SQL sind alle vier Spalten von `meta.tracked_functions` und `meta.tracked_webhooks`.
 
-Ein [Agent](define-agents.md), der als Command aufgerufen wird, deklariert `deterministic` nie. Provisa ermittelt es aus den Schritten des Agenten.
+Ein [Agent](define-an-agent.md), der als Command aufgerufen wird, deklariert `deterministic` nie. Provisa ermittelt es aus den Schritten des Agenten.
 
 Provisa ergänzt, was es selbst sehen kann. Es weiß, ob der Command schreibt und ob darin ein Modell verwendet wurde, und frühere Aufrufe liefern die übliche Dauer und die üblichen Kosten. Auf der Seite Commands sehen Sie beides zusammen.
 

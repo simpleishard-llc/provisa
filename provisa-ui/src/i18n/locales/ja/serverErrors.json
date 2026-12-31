@@ -180,6 +180,7 @@
       "parameter_wrong_type": "パラメーター {{parameter}} は型 {{type}} の値を取ります。'{{value}}' はその型の値ではありません。",
       "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}",
       "view_being_rebuilt": "ビュー {{view}} を再構築しています。行の構築後に、このビューまたはこのビューが読み取るビューが再定義されました。再構築が完了すると読み取れます。",
+      "view_not_built": "ビュー {{view}} はまだ構築されていません。最初の構築が完了すると読み取れます。",
       "statement_not_served": "このステートメントは使用できません。使用できるのは、クエリ、データの書き込み (INSERT, UPDATE, DELETE, MERGE, TRUNCATE)、およびセッション自身の一時テーブルだけです。"
     },
     "discovery": {
@@ -219,10 +220,10 @@
       "defined_table_range_invalid": "時間範囲 {{range}} は、1h のように数字の後に s、m、h、d のいずれかを付けた形式ではありません。",
       "defined_table_engine_reads_live": "このエンジンは {{source_type}} を独自のコネクターで読み取り、定義したテーブルには対応していません。一覧からテーブルを選択してください。",
       "defined_table_registered": "このソースのテーブル {{table}} は既に登録されています。",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "少なくとも 1 つのシステムが対応するテーブルを選択してください。",
       "mdm_rule_stale": "この提案の後にテーブルまたはそのエンティティが変更されました: {{what}} は現在ありません。検出を再実行してください。",
-      "mdm_sql_refused": "SQL を読み取れません: {{reason}}"
+      "mdm_sql_refused": "SQL を読み取れません: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "モデルへのリクエストが失敗しました: {{reason}}",
@@ -634,17 +635,17 @@
       "log_not_attached": "ログはソース {{source}} に関連付けられませんでした: {{reason}}",
       "log_attached": "{{logs_source}} のログはソース {{source}} のものになりました",
       "table_is_a_sources_log": "テーブル '{{name}}' はソース {{source}} のログです。そのソースでログを無効にしてください",
+      "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}",
+      "view_calls_agent": "保存されませんでした: ビュー {{view}} がエージェント {{agent}} を呼び出していますが、ビューはエージェントを呼び出せません。ビューを読むステートメントの中でエージェントに尋ねてください。",
       "trigger_agent_required": "トリガー {{trigger}}: エージェントのトリガーには開始するエージェントを指定します",
       "trigger_table_unread": "トリガー {{trigger}}: {{table}} に設定されていますが、あなたのロール {{role}} はこのテーブルを読み取りません。エージェントのトリガーはあなたとして動作するため、あなたが読み取るテーブルに設定します",
-      "view_calls_agent": "保存されませんでした: ビュー {{view}} がエージェント {{agent}} を呼び出していますが、ビューはエージェントを呼び出せません。ビューを読むステートメントの中でエージェントに尋ねてください。",
-      "view_pivot_refused": "ビュー '{{view}}' は保存されませんでした。{{reason}}",
+      "materialize_view_required": "ビュー {{view}} をマテリアライズするには、属する、または読み取るすべてのドメインで 'materialize_view' 権限が必要です: {{domains}}",
+      "metric_rewrites_materialized": "メトリクス {{metric}} を変更すると、マテリアライズドビュー {{views}} のクエリが変わります。これには、属する、または読み取るすべてのドメインで 'materialize_view' 権限が必要です。",
       "view_sql_from_entity": "ビュー '{{view}}' のSQLはエンティティ '{{entity}}' から生成されています。エンティティを変更するか、このビューを読み取る独自のビューを作成してください",
       "view_sql_from_entities": "ビュー '{{view}}' のSQLは組織のエンティティから生成されています。エンティティを変更するか、このビューを読み取る独自のビューを作成してください",
       "view_sql_from_library": "ビュー '{{view}}' のSQLはリファレンスライブラリから生成されています。ライブラリの文書を変更するか、このビューを読み取る独自のビューを作成してください",
       "view_sql_from_metrics": "ビュー '{{view}}' のSQLはメトリクスから生成されています。メトリクスを変更するか、構成するメトリクスとディメンションを選び直すか、このビューを読み取る独自のビューを作成してください",
-      "golden_record_materialized": "ビュー '{{view}}' はエンティティ '{{entity}}' のゴールデンレコードを保持しているため、マテリアライズされたままです。採用をやめるにはビューを削除してください",
-      "materialize_view_required": "ビュー {{view}} をマテリアライズするには、属する、または読み取るすべてのドメインで 'materialize_view' 権限が必要です: {{domains}}",
-      "metric_rewrites_materialized": "メトリクス {{metric}} を変更すると、マテリアライズドビュー {{views}} のクエリが変わります。これには、属する、または読み取るすべてのドメインで 'materialize_view' 権限が必要です。"
+      "golden_record_materialized": "ビュー '{{view}}' はエンティティ '{{entity}}' のゴールデンレコードを保持しているため、マテリアライズされたままです。採用をやめるにはビューを削除してください"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -770,11 +771,11 @@
       "undefined_variable_property": "{{clause}} が読む {{variable}} は文中のどこでもバインドされていません: 変数は MATCH パターン、WITH、UNWIND、CALL でバインドされます。ここでバインドされている変数: {{bound}}。 {{suggestion}} のことですか? {{owner}} は :{{label}} にバインドされており、プロパティ {{variable}} があります。",
       "undefined_variable_properties": "{{clause}} が読む {{variable}} は文中のどこでもバインドされていません: 変数は MATCH パターン、WITH、UNWIND、CALL でバインドされます。ここでバインドされている変数: {{bound}}。 {{suggestions}} のことですか? いずれもプロパティ {{variable}} を持つラベルにバインドされています。",
       "non_finite_number": "回答に JSON で表せない数値が含まれています: {{column}} は {{value}} です。",
-      "nested_too_deep": "このクエリはネストが深すぎるため、このエンジンでは実行計画を作成できません。パスのホップごとに階層が増えます。パスにホップ数の上限を設定するか、上限を下げてください。",
-      "too_many_stages": "このクエリのステージ数は、このエンジンが 1 つのクエリで実行できる数を超えています。パスのホップごとにステージが増えます。パスのホップ数の上限を下げるか、指定するリレーションシップの種類を減らしてください。",
       "try_cast_needs_postgres_16": "変換できない可能性のある値の toInteger、toFloat、toBoolean には、このエンジンで PostgreSQL 16 以降が必要です。",
       "relationship_unread": "リレーションシップを読み取れなかったため、そのエッジは表示されません: {{statement}}: {{reason}}",
-      "_modelPartKept": "このステートメントが失敗する前に書き込んだモデルデータは保持されます。グラフセッションに書き込んだ内容は元に戻されました。"
+      "_modelPartKept": "このステートメントが失敗する前に書き込んだモデルデータは保持されます。グラフセッションに書き込んだ内容は元に戻されました。",
+      "nested_too_deep": "このクエリはネストが深すぎるため、このエンジンでは実行計画を作成できません。パスのホップごとに階層が増えます。パスにホップ数の上限を設定するか、上限を下げてください。",
+      "too_many_stages": "このクエリのステージ数は、このエンジンが 1 つのクエリで実行できる数を超えています。パスのホップごとにステージが増えます。パスのホップ数の上限を下げるか、指定するリレーションシップの種類を減らしてください。"
     },
     "requests": {
       "approver_outside_domains": "リレーションシップを承認するあなたの権限は、このリクエストが関わるドメイン ({{domains}}) のいずれにも及びません",
@@ -1220,23 +1221,23 @@
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
       "no_chat_page": "エージェント {{name}} にはチャットページがありません",
-      "approval_empty": "確認せずに行えることをご自身の言葉で書いてください",
-      "no_question": "そのような回答待ちの質問はここにありません",
-      "question_names_no_change": "この質問は変更を求めていません",
-      "question_withheld": "この質問の内容はあなたのロールには表示されないため、ここから実行できません",
-      "site_not_listed": "エージェント {{name}} は {{site}} に埋め込めません。埋め込みを許可するサイトは所有者が指定します",
       "name_taken": "保存されませんでした: {{reason}}",
+      "no_widget": "{{name}} のページにブロック {{at}} はありません",
+      "no_source": "{{name}} のページのブロック {{at}} は独自のソースから行を読み込みません",
+      "value_refused": "ページの値が拒否されました: {{reason}}",
+      "widget_refused": "このウィジェットのデータは拒否されました: {{reason}}",
       "no_page": "エージェント {{name}} にはページがありません。コマンドとして呼び出されます",
       "uses_itself": "保存されませんでした。エージェントが自分自身を使用することになります: {{circle}}",
       "in_use": "削除されませんでした: {{reason}}",
       "call_refused": "エージェント {{name}}: {{reason}}",
       "call_failed": "エージェント {{name}} から回答がありませんでした: {{reason}}",
       "called_per_row": "エージェント {{name}} への問い合わせは 1 回だけで、行ごとには行いません。単独または FROM で、列ではなく値を指定して呼び出してください",
-      "no_widget": "{{name}} のページにブロック {{at}} はありません",
-      "no_source": "{{name}} のページのブロック {{at}} は独自のソースから行を読み込みません",
-      "value_refused": "ページの値が拒否されました: {{reason}}",
-      "widget_refused": "このウィジェットのデータは拒否されました: {{reason}}",
+      "site_not_listed": "エージェント {{name}} は {{site}} に埋め込めません。埋め込みを許可するサイトは所有者が指定します",
       "plan_not_fixed": "プランを固定できません: {{reason}}",
+      "approval_empty": "確認せずに行えることをご自身の言葉で書いてください",
+      "no_question": "そのような回答待ちの質問はここにありません",
+      "question_names_no_change": "この質問は変更を求めていません",
+      "question_withheld": "この質問の内容はあなたのロールには表示されないため、ここから実行できません",
       "command_outside_domains": "保存されませんでした。コマンド {{command}} はドメイン {{domain}} にあり、これはエージェントのドメインに含まれていません。「その他のドメイン」に {{domain}} を追加するか、コマンドを外してください"
     },
     "improvement_request": {

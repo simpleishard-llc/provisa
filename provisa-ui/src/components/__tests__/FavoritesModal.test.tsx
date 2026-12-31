@@ -30,6 +30,9 @@ const fetchFavorites = vi.mocked(favoritesApi.fetchFavorites);
 const renameFavorite = vi.mocked(favoritesApi.renameFavorite);
 const deleteFavorite = vi.mocked(favoritesApi.deleteFavorite);
 
+const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
+vi.mock("../../context/AuthContext", () => ({ useAuth: () => auth }));
+
 import { FavoritesModal } from "../FavoritesModal";
 
 const base = { createdAt: "2026-12-20T00:00:00Z", language: null, text: null, objectId: null };
@@ -139,6 +142,18 @@ describe("Favorites", () => {
   });
 
   it.each([
+    ["create_view", "/metrics?metric=revenue"],
+    ["glossary_read", "/context/metrics?metric=revenue"],
+  ])("opens a metric on the Metrics page %s opens", async (capability, href) => {
+    auth.capabilities = [capability];
+    const metric = { ...FAVORITES[3], objectId: "revenue", target: "revenue", available: true };
+    fetchFavorites.mockResolvedValue({ favorites: [metric] });
+    renderFavorites();
+    fireEvent.click(await screen.findByTestId("favorite-open-4"));
+    expect(await screen.findByTestId("where")).toHaveTextContent(href);
+  });
+
+  it.each([
     ["tables", "/tables?view=erd&favorite=5"],
     ["relationships", "/relationships?view=erd&favorite=5"],
     ["views", "/views?view=erd&favorite=5"],
@@ -201,16 +216,13 @@ describe("Favorites", () => {
     await waitFor(() => expect(screen.queryByTestId("favorite-2")).toBeNull());
   });
 
-  it("says so when nothing is kept", async () => {
+  it("names every place that has a star, with no button, when nothing is kept", async () => {
+    // REQ-2277 rule 16, amended 2026-12-30.
     fetchFavorites.mockResolvedValue({ favorites: [] });
     renderFavorites();
-    expect(await screen.findByTestId("favorites-empty")).toBeTruthy();
-  });
-
-  it("offers SQL Explorer, where queries are kept, when nothing is kept", async () => {
-    fetchFavorites.mockResolvedValue({ favorites: [] });
-    renderFavorites();
-    fireEvent.click(await screen.findByTestId("favorites-empty-action"));
-    expect(await screen.findByTestId("where")).toHaveTextContent("/sql");
+    const empty = await screen.findByTestId("favorites-empty");
+    for (const place of ["SQL Explorer", "Cypher", "SPARQL", "diagram"])
+      expect(empty).toHaveTextContent(place);
+    expect(within(empty).queryByRole("button")).toBeNull();
   });
 });

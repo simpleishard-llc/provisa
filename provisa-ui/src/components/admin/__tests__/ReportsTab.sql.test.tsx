@@ -21,11 +21,12 @@ vi.mock("react-router-dom", async (importOriginal) => ({
   useNavigate: () => navigate,
 }));
 
+const auth = vi.hoisted(() => ({ capabilities: ["table_registration"] }));
 vi.mock("../../../context/AuthContext", () => ({
   useAuth: () => ({
     actingRoles: "analyst",
     loading: false,
-    capabilities: ["table_registration"],
+    capabilities: auth.capabilities,
     demonstrated: [],
   }),
 }));
@@ -61,9 +62,13 @@ vi.mock("../../GovernedTableViewer", () => ({
   ),
 }));
 
+const keepFavorite = vi.hoisted(() => vi.fn(async (label: string) => ({ label })));
+vi.mock("../../../hooks/useFavorites", () => ({ keepFavorite }));
+
 import { ReportsTab } from "../ReportsTab";
 
 beforeEach(() => {
+  auth.capabilities = ["table_registration"];
   window.localStorage.clear();
   navigate.mockClear();
   readTableDetails.mockClear();
@@ -103,5 +108,20 @@ describe("ReportsTab SQL field", () => {
     fireEvent.click(screen.getByTestId("report-item-built_in"));
     expect(screen.getByTestId("report-pane")).toHaveAttribute("data-report", "built_in");
     expect(screen.queryByTestId("report-edit-sql")).toBeNull();
+  });
+});
+
+describe("a report's star (REQ-2425)", () => {
+  it.each([
+    ["built_in", "2"],
+    ["my_report", "1"],
+  ])("keeps %s, for a reader who may not register reports too", (name, objectId) => {
+    auth.capabilities = [];
+    render(<ReportsTab title="Admin — Reports" />);
+    fireEvent.click(screen.getByTestId(`report-item-${name}`));
+    fireEvent.click(screen.getByTestId("report-favorite"));
+    expect(keepFavorite).toHaveBeenCalledWith(name, { kind: "report", objectId });
+    expect(screen.queryByTestId("report-edit-sql")).toBeNull();
+    expect(screen.queryByTestId(`report-delete-${name}`)).toBeNull();
   });
 });

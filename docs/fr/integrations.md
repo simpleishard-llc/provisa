@@ -81,13 +81,47 @@ La navigation dans le schéma (`getTables`, `getColumns`, clés primaires et ét
 
 Téléchargez [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (toujours la dernière version) et ajoutez-le au chemin de pilote de votre outil.
 
-URL JDBC :
+L'URL JDBC indique l'adresse HTTP du serveur. Si le serveur a une adresse `https://`, placez-la après `jdbc:provisa:` :
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
 
+La seconde forme est du HTTP non chiffré. Sans port dans l'URL, le pilote suppose que Flight est sur 8815.
+
+| Propriété | Valeur par défaut | Description |
+| ----------- | --------- | ------------- |
+| `user`, `password` | aucune | Votre connexion à Provisa |
+| `role` | aucune | Le rôle sous lequel agir ; omettez-le pour que Provisa dérive le rôle de votre identité |
+| `flight_port` | le port voisin du port HTTP | Le port Arrow Flight. Définissez-le quand l'URL nomme un port comme 443 |
+| `flight_tls` | suit l'URL | Si Flight utilise TLS, `true` ou `false` ; une URL https signifie TLS |
+
+Définissez `role`, `flight_port` et `flight_tls` comme propriétés de connexion ou dans l'URL : `jdbc:provisa:https://<host>:443?flight_port=8815`.
+
 L'authentification utilise les propriétés JDBC standard `user` / `password`. Le pilote les échange contre un jeton de session qu'il envoie à chaque requête ; une connexion refusée fait échouer la connexion avec le statut et le motif du serveur. Provisa dérive le rôle de l'identité connectée. La propriété facultative `role` (ou `?role=` dans l'URL) demande à agir sous un rôle que détient l'utilisateur, ou un ensemble séparé par des virgules de tels rôles ; un rôle que l'utilisateur ne détient pas est refusé. Sur un déploiement sans fournisseur d'authentification, il n'y a pas de connexion, et le nom d'utilisateur est pris comme rôle demandé.
+
+### Flight sur TLS {: #flight-over-tls }
+
+Votre jeton de session circule sur la connexion Flight ; le pilote chiffre donc cette connexion dès que l'URL est en https. Il vérifie le certificat et le nom d'hôte du serveur avant d'envoyer quoi que ce soit d'autre.
+
+Si le certificat ne passe pas la vérification, ou si le port Flight ne sert pas TLS, l'ouverture de la connexion échoue avec la raison. Le pilote ne réessaie pas sans TLS. Si rien n'écoute sur le port Flight, les requêtes vont à l'adresse https.
+
+Mettez `flight_tls=false` quand une API https se trouve devant un port Flight non chiffré sur un réseau privé, ou `flight_tls=true` quand seul le port Flight sert TLS.
+
+Un serveur dont le certificat vient d'une autorité privée, ou est auto-signé, a besoin que cette autorité figure dans le magasin de confiance de l'environnement Java sur lequel tourne votre outil. Importez-la dans un magasin de confiance :
+
+```bash
+keytool -importcert -noprompt -alias provisa -file ca.pem \
+  -keystore provisa-trust.p12 -storetype PKCS12 -storepass changeit
+```
+
+Nommez ensuite ce magasin dans les options Java de votre outil. Un seul magasin couvre la connexion de l'utilisateur et Flight, et il remplace la liste d'autorités publiques propre à l'environnement Java :
+
+```text
+-Djavax.net.ssl.trustStore=/path/to/provisa-trust.p12
+-Djavax.net.ssl.trustStorePassword=changeit
+```
 
 ### Configuration des outils BI {: #bi-tool-setup }
 
@@ -95,14 +129,14 @@ L'authentification utilise les propriétés JDBC standard `user` / `password`. L
 
 1. Manage → Drivers → Install Provisa JDBC
 2. Connect → Other Databases (JDBC)
-3. URL : `jdbc:provisa://localhost:8815`
+3. URL : `jdbc:provisa://localhost:8001`
 4. Saisissez votre nom d'utilisateur et mot de passe lorsque demandé
 
 **DBeaver** (le chemin JDBC ; le chemin pgwire est plus haut)
 
 1. Database → New Connection → JDBC
 2. Pilote : ajoutez `provisa-jdbc.jar`
-3. URL : `jdbc:provisa://localhost:8815`
+3. URL : `jdbc:provisa://localhost:8001`
 4. Saisissez votre nom d'utilisateur et mot de passe dans l'onglet Authentication
 
 **Power BI** — utilisez la passerelle ODBC avec le pont Provisa JDBC-ODBC (inclus dans l'installateur).
@@ -140,7 +174,7 @@ Voir [docs/python-client.md](python-client.md) pour la référence complète inc
 
 ### Cypher
 
-Les mêmes appels prennent du Cypher. [Exporter de grands résultats Cypher avec Arrow Flight](cypher-over-flight.md) couvre la commande magique de notebook, le ticket brut dont a besoin une requête avec paramètres, la lecture lot par lot, et ce à quoi ressemble un nœud ou un chemin dans Arrow.
+Les mêmes appels prennent du Cypher. [Exporter de grands résultats Cypher avec Arrow Flight](cypher-over-flight.md) couvre la commande magique de notebook, les paramètres de requête, les tickets bruts, la lecture lot par lot, et ce à quoi ressemble un nœud ou un chemin dans Arrow.
 
 ### Python (PyArrow brut) {: #python-raw-pyarrow }
 
