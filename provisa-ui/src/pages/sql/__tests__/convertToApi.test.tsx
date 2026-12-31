@@ -40,6 +40,7 @@ const CONVERSION: SqlConversion = {
     query: "/data/jsonapi/sales/orders?fields[orders]=id&page[size]=5",
     clause: null,
     reason: null,
+    first_page: null,
   },
   grpc: none,
   mcp: {
@@ -48,7 +49,7 @@ const CONVERSION: SqlConversion = {
     reason: null,
   },
   cypher: { query: "MATCH (a:Orders)\nRETURN a.id\nLIMIT 5", clause: null, reason: null },
-  sparql: { query: null, clause: "the vocabulary", reason: "no IRI base is set" },
+  sparql: { query: null, clause: null, reason: "No IRI base is set." },
 };
 const ASK = (tool: string, args: string) => `${tool}:${args}`;
 
@@ -160,6 +161,53 @@ describe("ConvertToApiModal", () => {
     expect(await screen.findByTestId("where")).toHaveTextContent(
       "/openapi " + JSON.stringify({ openApiUrl: CONVERSION.rest.query, autoRun: true }),
     );
+  });
+
+  it("says a JSON:API request is the first page and how to read the rest", async () => {
+    const page = (limit: number | null, linked = true): SqlConversion => ({
+      ...CONVERSION,
+      jsonapi: { ...CONVERSION.jsonapi, first_page: { rows: 1000, limit, linked } },
+    });
+    const shown = async (conversion: SqlConversion) => {
+      convertSql.mockResolvedValue(conversion);
+      const { unmount } = renderWithProviders(
+        <ConvertToApiModal opened onClose={() => {}} sql="select 1" role="analyst" />,
+      );
+      fireEvent.click(await screen.findByTestId("sql-convert-tab-jsonapi"));
+      await screen.findByTestId("sql-convert-open-jsonapi");
+      const text = screen.queryByTestId("sql-convert-first-page-jsonapi")?.textContent ?? null;
+      unmount();
+      return text;
+    };
+    expect(await shown(page(null))).toBe(
+      "This request reads the first 1,000 rows. Follow links.next in each answer for the rest.",
+    );
+    expect(await shown(page(5000))).toBe(
+      "This request reads the first 1,000 rows. Follow links.next in each answer for the rest, " +
+        "and stop at 5,000 rows, the statement's LIMIT.",
+    );
+    // A grouped answer has no links.
+    expect(await shown(page(null, false))).toBe(
+      "This request reads the first 1,000 rows. Raise page[number] by one for each next page.",
+    );
+    expect(await shown(page(5000, false))).toBe(
+      "This request reads the first 1,000 rows. Raise page[number] by one for each next page, " +
+        "and stop at 5,000 rows, the statement's LIMIT.",
+    );
+    expect(await shown(CONVERSION)).toBeNull();
+  });
+
+  it("quotes no part of the statement where none is to blame", async () => {
+    convertSql.mockResolvedValue(CONVERSION);
+    renderWithProviders(
+      <ConvertToApiModal opened onClose={() => {}} sql="select 1" role="analyst" />,
+    );
+    fireEvent.click(await screen.findByTestId("sql-convert-tab-sparql"));
+    const none = await screen.findByTestId("sql-convert-none-sparql");
+    expect(none).toHaveTextContent("No SPARQL equivalent. No IRI base is set.");
+    expect(none.querySelector("code")).toBeNull();
+    const clause = screen.getByTestId("sql-convert-none-grpc").querySelector("code");
+    expect(clause).toHaveTextContent("ORDER BY id");
   });
 
   it("draws the open link in the dialog's action row, for the tab in view only (REQ-1968)", async () => {

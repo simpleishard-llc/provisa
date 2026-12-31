@@ -3,6 +3,11 @@
     "title": "Convertir a API",
     "converting": "Convirtiendo la instrucción…",
     "open": "Abrir en {{surface}}",
-    "noEquivalent": "Sin equivalente en {{surface}}. Esta parte de la instrucción no tiene ninguno:"
+    "noEquivalent": "Sin equivalente en {{surface}}. Esta parte de la instrucción no tiene ninguno:",
+    "none": "Sin equivalente en {{surface}}.",
+    "firstPage": "Esta solicitud lee las primeras {{rows}} filas. Para las demás, siga links.next en cada respuesta.",
+    "firstPageOfLimit": "Esta solicitud lee las primeras {{rows}} filas. Para las demás, siga links.next en cada respuesta y deténgase en {{limit}} filas, el LIMIT de la instrucción.",
+    "firstGroups": "Esta solicitud lee las primeras {{rows}} filas. Aumente page[number] en uno para cada página siguiente.",
+    "firstGroupsOfLimit": "Esta solicitud lee las primeras {{rows}} filas. Aumente page[number] en uno para cada página siguiente y deténgase en {{limit}} filas, el LIMIT de la instrucción."
   }
 }
