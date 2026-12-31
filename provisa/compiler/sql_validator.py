@@ -1453,7 +1453,7 @@ def tables_outside_relationships(  # REQ-603
             f"{MOST_TAKEN} relationships counted at each hop. This one takes more, starts at a "
             f"table with no primary key and may take a path the model's own routes do not give, or "
             f"has no greatest number in a statement that orders its rows. Give it a greatest number "
-            f"of hops, fewer hops or relationships, or the types it may take, or register the "
+            f"of hops, fewer hops, fewer relationships, or the types it may take, or register the "
             f"start's primary key"
         )
         violations.insert(0, ValidationViolation("V002", said, tables=violations[0].tables))

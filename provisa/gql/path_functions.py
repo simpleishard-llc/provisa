@@ -869,9 +869,12 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             else _rels_between(allowed_rels, src_types, tgt_types)
         )
         in_parts = src_type in self._lm.read_as or tgt_type in self._lm.read_as
+        # Written out hop by hop, a walk needs its start's registered key, and DuckDB fails on it
+        # inside a CALL's body: there it is joined flat where that writes every path.
+        hops_unread = self._call_of is not None or not known_by_its_key(src_nm)  # type: ignore[attr-defined]
         written_flat = (
             None
-            if in_parts or not (variable_length and is_all_paths)
+            if in_parts or not (variable_length and is_all_paths and hops_unread)
             else self._flat_length(
                 (src_type, tgt_type),
                 rel_types,
