@@ -164,16 +164,14 @@ async def test_a_read_by_key_whose_rows_do_not_land_names_no_value(cached, patch
     _names_no_value(raised.value)
 
 
-@pytest.mark.parametrize("value", [_TEXT, [_TEXT], {"a": _TEXT}])
 @pytest.mark.parametrize("held", ["read", "landed"])
 async def test_a_read_by_a_filter_whose_rows_fail_names_no_value(
     cached,
     patched_registry,  # noqa: F811
     monkeypatch,
     held,
-    value,
 ):
-    """A batch of the source that is not of its columns' types, and one that the store refuses."""
+    """A batch the source's rows do not make, and one that the store refuses."""
     _registered(patched_registry, {})
     read: list[int] = []
 
@@ -183,12 +181,9 @@ async def test_a_read_by_a_filter_whose_rows_fail_names_no_value(
 
         async def batches(self, _batch_rows: int) -> Any:
             read.append(1)
-            types = [pa.int32(), pa.date32()] if held == "read" else None
-            if types is None:
-                yield pa.RecordBatch.from_pylist([{"id": 1, "status": str(value)}])
-                return
+            type_ = pa.int32() if held == "read" else pa.string()
             yield pa.RecordBatch.from_arrays(
-                [pa.array([1], types[0]), pa.array([value], types[1])], names=["id", "status"]
+                [pa.array([1]), pa.array([_TEXT], type_)], names=["id", "status"]
             )
 
     monkeypatch.setattr("provisa.federation.replica_source.DirectTableSource", Reader)

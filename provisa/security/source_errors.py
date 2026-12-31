@@ -353,6 +353,10 @@ _ABSENT = re.compile(
 _ADDED = re.compile(r"\s*\n(?:DETAIL|HINT|CONTEXT|QUERY|WHERE|LINE \d+):.*", re.DOTALL)
 
 
+#: The line of its statement libpq repeats under an error's message.
+_LINE = re.compile(r"\nLINE \d+: ")
+
+
 class _Failed(NamedTuple):
     """What failed, in the names the database gives it."""
 
@@ -1634,8 +1638,9 @@ def _marked_on_the_wire(
 
 def _told_postgres(exc: Exception, fields: Mapping[str, str | None], names: _Names) -> Exception:
     said = _postgres_said(fields, names)
-    # A driver's text of an error placed in the statement repeats the line it is in.
-    whole = _of_the_statement(fields) and not _may_hold_rows(names)
+    # A driver's text of an error placed in the statement can repeat the line it is in.
+    quoted = _LINE.search(str(exc)) is not None and _may_hold_rows(names)
+    whole = _of_the_statement(fields) and not quoted
     if said == fields["message_primary"] and (whole or str(exc) == said):
         return exc
     return _made(exc, said, fields["sqlstate"])

@@ -40,6 +40,7 @@ from provisa.api_source.flattener import flatten_response
 from provisa.api_source.models import ApiColumn, ApiColumnType
 from provisa.cache.values_cte import InlineRows, build_values_cte_sql
 from provisa.executor.session import EngineSession
+from provisa.federation.pg_runtime import PgFederationRuntime
 from provisa.federation.runtime import EngineRuntime
 from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime
 from provisa.pgwire.pg_passthrough import (
@@ -176,12 +177,9 @@ def test_an_insert_sent_straight_to_the_store_that_fails_names_no_value(
     _names_no_value(raised.value)
 
 
-def _psycopg2_url(database: Any) -> str:
+def _url(database: Any, driver: str) -> str:
     at = conninfo_to_dict(database.dsn)
-    return (
-        f"postgresql+psycopg2://{at['user']}:{at['password']}@{at['host']}:{at['port']}"
-        f"/{at['dbname']}"
-    )
+    return f"{driver}://{at['user']}:{at['password']}@{at['host']}:{at['port']}/{at['dbname']}"
 
 
 def _landing_on(land: Any) -> Any:
@@ -203,9 +201,18 @@ def landing(request, database, tmp_path, bind_org, monkeypatch):
 
     bind_org("org-a")
     monkeypatch.setattr(quota, "require_storage_headroom", AsyncMock())
+    if request.param == "pg_engine":
+        pg = PgFederationRuntime(engine_dsn=_url(database, "postgresql"))
+        yield EngineRuntime(_landing_on(pg.land_table), SimpleNamespace())  # type: ignore[arg-type]
+        pg.close()
+        return
     if request.param.startswith("sqlalchemy"):
         on_duckdb = request.param == "sqlalchemy_duckdb"
-        url = f"duckdb:///{tmp_path}/engine.duckdb" if on_duckdb else _psycopg2_url(database)
+        url = (
+            f"duckdb:///{tmp_path}/engine.duckdb"
+            if on_duckdb
+            else _url(database, "postgresql+psycopg2")
+        )
         own = SqlAlchemyFederationRuntime(url=url)
         yield EngineRuntime(_landing_on(own.land_table), SimpleNamespace())  # type: ignore[arg-type]
         own.close()
@@ -387,7 +394,7 @@ async def test_a_landing_on_a_sqlalchemy_engine_that_fails_names_no_value(landin
 # --- a statement a driver writes the values of a row into --------------------------------------------
 
 
-@pytest.mark.parametrize("landing", ["sqlalchemy_psycopg2"], indirect=True)
+@pytest.mark.parametrize("landing", ["pg_engine"], indirect=True)
 async def test_a_statement_refused_with_its_line_names_no_value(landing):
     """PostgreSQL's error of a type (class 42) quotes the line it is placed in, which has the row."""
     with pytest.raises(Exception, match="is of type boolean") as raised:
@@ -581,17 +588,20 @@ async def test_what_an_error_says_is_read_wherever_its_protocol_records_it(
 
 @pytest.mark.parametrize("held", ["date", "line"])
 @pytest.mark.parametrize("protocol", ["http", "pgwire", "ticket", "flight_sql"])
-async def test_a_filtered_role_of_a_sqlalchemy_engine_is_told_no_value(
+async def test_a_filtered_role_of_an_engine_of_its_own_store_is_told_no_value(
     served, database, protocol, held, caplog, otel_spans, monkeypatch, tmp_path
 ):
-    """The rows landed on a SQLAlchemy engine: text in a date's column, and over psycopg2 a number
-    in a boolean's, whose error quotes the line of the statement the row is written in."""
+    """The rows landed on a SQLAlchemy engine, text in a date's column; and on the PostgreSQL
+    engine a number in a boolean's, whose error quotes the line the row is written in."""
     from provisa.api.data import materialization
 
     _, asks = served
-    url = f"duckdb:///{tmp_path}/engine.duckdb" if held == "date" else _psycopg2_url(database)
     type_, value, region = ("date", _TEXT, "south") if held == "date" else ("boolean", 5, _SHORT)
-    runtime = SqlAlchemyFederationRuntime(url=url)
+    runtime: Any = (
+        SqlAlchemyFederationRuntime(url=f"duckdb:///{tmp_path}/engine.duckdb")
+        if held == "date"
+        else PgFederationRuntime(engine_dsn=_url(database, "postgresql"))
+    )
     engine = EngineRuntime(_landing_on(runtime.land_table), SimpleNamespace())  # type: ignore[arg-type]
 
     async def put(*_args: Any, **_kwargs: Any) -> tuple[dict, dict, dict]:
