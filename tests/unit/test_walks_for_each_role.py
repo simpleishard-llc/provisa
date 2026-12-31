@@ -658,11 +658,13 @@ async def test_an_optional_walk_with_a_condition_on_each_end(governed, pg, role)
     )
 
 
-@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("role", ["full", "part of the rows"])
 @pytest.mark.parametrize("bounds", ["*1..2", "*1..1", "*"])
 @pytest.mark.parametrize("walk", ["(z:People)-[:OWNS{}]-(g:Pets)", "(z:Pets)-[:OWNS{}]-(g:People)"])
 async def test_a_walk_in_a_call_is_answered(governed, pg, role, bounds, walk):
-    """DuckDB fails on a walk's relations inside a CALL's body."""
+    """DuckDB fails on this walk's relations inside a CALL's body. Not held here to the role that
+    reads the start's key masked, which is refused by name (V005): the CALL's own condition ties
+    the walk to the start it was given by that key."""
     start, end = (PEOPLE, PETS) if "z:People" in walk else (PETS, PEOPLE)
     label = "People" if start == PEOPLE else "Pets"
     body = walk.format(bounds).replace(f"(z:{label})", "(z)")

@@ -55,7 +55,9 @@ from provisa.gql.written_walk import (
     RELS,
     WrittenWalk,
     known_by_its_key,
+    on_keys,
     same_key,
+    ways_between,
     written_walk,
 )
 
@@ -867,15 +869,30 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             else _rels_between(allowed_rels, src_types, tgt_types)
         )
         in_parts = src_type in self._lm.read_as or tgt_type in self._lm.read_as
+        written_flat = (
+            None
+            if in_parts or not (variable_length and is_all_paths)
+            else self._flat_length(
+                (src_type, tgt_type),
+                rel_types,
+                allowed_rels,
+                every_hop,
+                is_undirected,
+                (min_hops, max_hops),
+                by_limit,
+            )
+        )
         needs_recursive = in_parts or _needs_recursive_cte(
             variable_length,
             is_undirected,
             src_type,
             tgt_type,
             allowed_rels,
-            is_all_paths,
+            is_all_paths and written_flat is None,
             max_hops,
         )
+        if written_flat is not None and not needs_recursive:
+            max_hops, by_limit = written_flat, False  # no path is longer
 
         between = not needs_recursive and self._searched_between(
             clause,
@@ -998,6 +1015,38 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             every_hop,
             against_walk=against_walk,
         )
+
+    def _flat_length(
+        self,
+        types: tuple[str, str],
+        rel_types: list[str] | None,
+        rels: list[RelationshipMapping],
+        every_hop: dict[str, Any],
+        either_way: bool,
+        hops: tuple[int, int],
+        by_limit: bool,
+    ) -> int | None:
+        """The hops of the longest path between two labels (``types``) where the schema's own
+        paths, joined flat (_translate_path_flat_branch), are every path the data can hold within
+        ``hops``; None where a walk may take another, or takes none."""
+        if types[0] == types[1] or (either_way and any(r.constant_source for r in rels)):
+            return None
+        taken = [*rels, *(_reversed(r) for r in rels)] if either_way else rels
+        ways = ways_between(self._lm, taken, *types, *hops, by_limit=by_limit)
+        if not ways:
+            return None
+        longest = max(len(way) for way in ways)
+        found = _paths_of(
+            self._lm.find_paths(*types, rel_types, longest, bidirectional=either_way), every_hop
+        )
+        paths = [p for p in found if len(p) >= hops[0]]
+        if not paths:
+            return None
+        joined = {
+            tuple(r.join for r in p) for p in _select_candidate_paths(paths, True, either_way)
+        }
+        same = joined == {tuple(r.join for r in way) for way in ways} and len(joined) == len(ways)
+        return longest if same and all(len(set(way)) == len(way) for way in joined) else None
 
     def _to_held_end(
         self, clause: MatchClause, pf: PathFunction, end: NodePattern, held: set[str]
@@ -1488,7 +1537,14 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
 
         candidate_paths = _select_candidate_paths(all_paths, is_all_paths, is_undirected)
         return self._build_flat_join_result(
-            clause, candidate_paths, src_var, tgt_var, src_nm, tgt_nm, against_walk=against_walk
+            clause,
+            candidate_paths,
+            src_var,
+            tgt_var,
+            src_nm,
+            tgt_nm,
+            against_walk=against_walk,
+            by_real_key=is_all_paths,
         )
 
     def _build_flat_join_result(
@@ -1501,13 +1557,21 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         tgt_nm: NodeMapping,
         *,
         against_walk: bool = False,
+        by_real_key: bool = False,
     ) -> tuple[exp.Expression, list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """The join chain of the candidate path this reading of the statement takes (_choose)."""
+        """The join chain of the candidate path this reading of the statement takes (_choose).
+        ``by_real_key``: joined on the real key for a role that reads it masked, wherever the
+        statement repeats the condition, as a walk written out hop by hop is (REQ-603)."""
         primary_from, primary_joins, step_nodes, step_edges = self._build_path_join_chain(
             self._choose(candidate_paths), src_var, tgt_var, src_nm, tgt_nm, clause.optional
         )
+        found = is_bound(tgt_var or tgt_nm.table_name, tgt_nm.id_column)
+        if by_real_key:
+            for join in primary_joins:
+                on_keys(join["on"])
+            _as_keys(found)
         if clause.optional and len(candidate_paths) > 1:
-            self._chose_optional(is_bound(tgt_var or tgt_nm.table_name, tgt_nm.id_column))
+            self._chose_optional(found)
         if clause.variable is not None:
             self._path_steps[clause.variable] = _in_pattern_order(  # type: ignore[attr-defined]
                 (step_nodes, step_edges), against_walk

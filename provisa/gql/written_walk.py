@@ -118,16 +118,21 @@ def _keys_of(value: Any) -> Any:
     return value
 
 
-def _joined_by_key(select: exp.Select) -> exp.Select:
-    """``select``, each column a hop's join sets equal to another's marked as a key, as one an
+def on_keys(on: Any) -> None:
+    """Mark each column ``on``, a hop's join condition, sets equal to another's as a key, as one an
     approved relationship joins on is (stage2.approved_join_key)."""
+    for equal in on.find_all(exp.EQ):
+        sides = [side.unnest() for side in (equal.left, equal.right)]
+        sides = [s.this if isinstance(s, exp.Cast) else s for s in sides]
+        if all(isinstance(side, exp.Column) for side in sides):
+            for side in sides:
+                as_key(side)
+
+
+def _joined_by_key(select: exp.Select) -> exp.Select:
+    """``select``, each of its joins' keys marked (:func:`on_keys`)."""
     for join in select.args.get("joins") or []:
-        for equal in join.args["on"].find_all(exp.EQ):
-            sides = [side.unnest() for side in (equal.left, equal.right)]
-            sides = [s.this if isinstance(s, exp.Cast) else s for s in sides]
-            if all(isinstance(side, exp.Column) for side in sides):
-                for side in sides:
-                    as_key(side)
+        on_keys(join.args["on"])
     return select
 
 
@@ -344,10 +349,10 @@ def known_by_its_key(nm: "NodeMapping") -> bool:
     return {nm.read_as(column) for column in nm.pk_columns} == set(key_names(nm))
 
 
-def furthest(rels: "list[RelationshipMapping]", start: str, lm: "CypherLabelMap") -> int | None:
-    """The most hops a walk from a node of type ``start`` can take over ``rels``, whatever the rows
-    hold; None where the rows alone say. A walk takes a relationship once: come to a row by one a
-    key gives it, a foreign key's row by that foreign key, it has no other to go back by."""
+def _onward(rels: "list[RelationshipMapping]", lm: "CypherLabelMap") -> list[list[int]]:
+    """Of each of ``rels``, the places of those a walk can take after it. A walk takes a
+    relationship once: come to a row by one a key gives it, a foreign key's row by that foreign
+    key, it has no other to go back by."""
     from provisa.gql.path_functions import _known_by, _reversed
 
     onward: list[list[int]] = []
@@ -361,6 +366,49 @@ def furthest(rels: "list[RelationshipMapping]", start: str, lm: "CypherLabelMap"
                 and not (more == back and _known_by(more, lm.nodes, "target"))
             ]
         )
+    return onward
+
+
+def ways_between(
+    lm: "CypherLabelMap",
+    rels: "list[RelationshipMapping]",
+    start: str,
+    end: str,
+    least: int,
+    most: int,
+    *,
+    by_limit: bool,
+) -> "list[list[RelationshipMapping]] | None":
+    """Each sequence of ``rels`` that a walk of ``least`` to ``most`` hops from ``start`` to ``end``
+    can take, whatever the rows hold; None where they are more than are written out, or where no
+    bound of the walk's own (``by_limit``) or of the schema's says how long it is."""
+    leading = _leading(rels, {end})
+    rels = [r for r in rels if r.target_label in leading]
+    longest = furthest(rels, start, lm)
+    if longest is not None:
+        most = min(most, longest)
+    elif by_limit:
+        return None
+    if most > MOST_WAYS:
+        return None
+    standing = _standing(rels, start, {end}, least, most)
+    onward = _onward(rels, lm)
+    found: list[list[RelationshipMapping]] = []
+    taken = [[n] for n, r in enumerate(rels) if r.source_label == start]
+    for hop in range(1, most + 1):
+        taken = [way for way in taken if rels[way[-1]].target_label in standing[hop]]
+        if hop >= least:
+            found += [[rels[n] for n in w] for w in taken if rels[w[-1]].target_label == end]
+        if len(taken) > MOST_WAYS or len(found) > MOST_WAYS:
+            return None
+        taken = [[*way, n] for way in taken for n in onward[way[-1]]]
+    return found
+
+
+def furthest(rels: "list[RelationshipMapping]", start: str, lm: "CypherLabelMap") -> int | None:
+    """The most hops a walk from a node of type ``start`` can take over ``rels``, whatever the rows
+    hold (:func:`_onward`); None where the rows alone say."""
+    onward = _onward(rels, lm)
     first = [n for n, rel in enumerate(rels) if rel.source_label == start]
     met, pending = set(first), list(first)
     while pending:
@@ -523,7 +571,7 @@ def written_walk(
     standing = _standing(rels, start.type_name, ends, least, most, past)
     if _ways(rels, standing) > MOST_WAYS or _taken(rels, standing) > MOST_TAKEN:
         return None
-    if not known_by_its_key(start):
+    if standing[0] and not known_by_its_key(start):
         return None
 
     numbered = {at: n for n, at in enumerate(sorted(met))}
