@@ -34,7 +34,6 @@ URI_ENCODE = "provisa_uri_encode"
 HASHES = frozenset({"MD5", "SHA1", "SHA256", "SHA384", "SHA512"})
 ENCODE_FOR_URI = "ENCODE_FOR_URI"
 
-_MYSQL_TEXT = "CONVERT(__x USING utf8mb4)"
 #: PostgreSQL has no URI encoding: each character of the text, kept or its bytes' hexadecimal.
 _POSTGRES_URI = r"""(
     SELECT string_agg(
@@ -55,7 +54,6 @@ _TRINO = {
 
 def _hashbytes(algorithm: str) -> str:
     """SQL Server's digest of the text as UTF-8, which an nvarchar holds as UTF-16."""
-    # REQ-913: template a form authored at import from constants, parsed once (cached)
     text = "CAST(__x COLLATE Latin1_General_100_BIN2_UTF8 AS VARCHAR(MAX))"
     # REQ-913: template a form authored at import from constants, parsed once (cached)
     return f"LOWER(CONVERT(VARCHAR(128), HASHBYTES('{algorithm}', {text}), 2))"
@@ -91,11 +89,11 @@ FORMS: Mapping[str, Mapping[str, str]] = {
         ENCODE_FOR_URI: "encodeURLComponent(__x)",
     },
     "mysql": {
-        "MD5": f"MD5({_MYSQL_TEXT})",
-        "SHA1": f"SHA1({_MYSQL_TEXT})",
-        "SHA256": f"SHA2({_MYSQL_TEXT}, 256)",
-        "SHA384": f"SHA2({_MYSQL_TEXT}, 384)",
-        "SHA512": f"SHA2({_MYSQL_TEXT}, 512)",
+        "MD5": "MD5(CONVERT(__x USING utf8mb4))",
+        "SHA1": "SHA1(CONVERT(__x USING utf8mb4))",
+        "SHA256": "SHA2(CONVERT(__x USING utf8mb4), 256)",
+        "SHA384": "SHA2(CONVERT(__x USING utf8mb4), 384)",
+        "SHA512": "SHA2(CONVERT(__x USING utf8mb4), 512)",
     },
     "tsql": {  # SQL Server 2019 and later; HASHBYTES has no SHA-384
         "MD5": _hashbytes("MD5"),
@@ -112,7 +110,8 @@ PRODUCTS: Mapping[str, Mapping[str, str]] = {
     "greenplum": {f: FORMS["postgres"][f] for f in ("MD5", ENCODE_FOR_URI)},
     "cockroachdb": {
         "MD5": "md5(convert_to(__x, 'UTF8'))",
-        "SHA1": "sha1(convert_to(__x, 'UTF8'))",
+        # By its schema, for sqlglot writes a bare sha1 as SHA, which CockroachDB has not.
+        "SHA1": "pg_catalog.sha1(convert_to(__x, 'UTF8'))",
         "SHA256": "sha256(convert_to(__x, 'UTF8'))",
         "SHA384": "sha384(convert_to(__x, 'UTF8'))",
         "SHA512": "sha512(convert_to(__x, 'UTF8'))",

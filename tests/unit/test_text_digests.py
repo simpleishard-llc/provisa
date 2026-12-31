@@ -142,9 +142,9 @@ def test_a_source_that_does_not_compute_one_leaves_it_to_the_engine(
 
 
 def test_the_oracle_is_the_suites_own_answer():
-    """The W3C suite's expected results for 食べ物 (functions/hash-unicode)."""
-    assert expected("SHA1", "食べ物") == "d46696735b6a09ff407bfc1a9407e008840db9c9"
-    assert expected("SHA256", "食べ物") == (
+    """The W3C suite's expected results (functions/sha1-02, sha256-02, encode01-non-bmp)."""
+    assert expected("SHA1", "食") == "d46696735b6a09ff407bfc1a9407e008840db9c9"
+    assert expected("SHA256", "食") == (
         "0fbe868d1df356ca9df7ebff346da3a56280e059a7ea81186ef885b140d254ee"
     )
     assert expected("ENCODE_FOR_URI", "👪") == "%F0%9F%91%AA"

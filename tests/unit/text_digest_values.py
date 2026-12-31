@@ -29,12 +29,16 @@ HASHES = ("MD5", "SHA1", "SHA256", "SHA384", "SHA512")
 ENCODE_FOR_URI = "ENCODE_FOR_URI"
 FUNCTIONS = (*HASHES, ENCODE_FOR_URI)
 
-#: The W3C suite's own (abc, 食べ物, 👪 and its family), then what engines differ in: the empty
+#: The W3C suite's own (its functions/data.ttl and hash-unicode.ttl, 👪 and its family), then what engines differ in: the empty
 #: text, a text an engine may read as bytes' input or an escape, every ASCII character a form's
 #: encoding treats apart, and texts whose digests begin or end with a zero byte.
 TEXTS: tuple[str, ...] = (
     "abc",
+    "食",
     "食べ物",
+    "foo",
+    "BAZ",
+    "100%",
     "👪",
     "👨‍👩‍👧‍👦",
     "é",

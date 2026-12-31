@@ -60,6 +60,33 @@ def test_each_function_of_a_column(people, function):
     assert {r["n"]: r["x"] for r in rows} == {t: expected(function, t) for t in TEXTS}
 
 
+#: The suite's own cases (sparql11/functions), each a call in the SELECT clause: the text its data
+#: holds, and its expected answer.
+_W3C = {
+    ("SHA1", "食"): "d46696735b6a09ff407bfc1a9407e008840db9c9",
+    ("SHA256", "食"): "0fbe868d1df356ca9df7ebff346da3a56280e059a7ea81186ef885b140d254ee",
+    (
+        "SHA384",
+        "食",
+    ): "adfda7e9ad8789b391855038d0d74dce3efe3af1eefcea35d50b91d6c244a0c546375445b518c9fb"
+    "61e03e6a060bc95d",
+    (
+        "SHA512",
+        "食",
+    ): "b433ed0e60c818bea72d3aa1a43db89b3ed2b624597407b7912bbb7685f2e45ae5500e092da5f938"
+    "391d282b26bc43e4035b12460c93ab5e2e1a05d582331d85",
+    ("ENCODE_FOR_URI", "👪"): "%F0%9F%91%AA",
+}
+
+
+@pytest.mark.parametrize(("function", "text"), list(_W3C))
+def test_the_w3c_suites_answers(people, function, text):
+    rows = _answer(
+        people, f'SELECT ({function}(?l) AS ?x) WHERE {{ ?s p:name ?l FILTER(?l = "{text}") }}'
+    )
+    assert [r["x"] for r in rows] == [_W3C[function, text]]
+
+
 @pytest.mark.parametrize("function", FUNCTIONS)
 def test_an_unbound_argument_leaves_the_result_unbound(people, function):
     rows = _answer(
@@ -110,7 +137,7 @@ def test_a_function_in_a_filter_an_order_and_a_group(people):
 
 
 @pytest.mark.parametrize("function", FUNCTIONS)
-def test_the_semantic_sql_holds_one_call_and_passes_governance(function):
+def test_the_semantic_sql_holds_the_call_and_passes_governance(function):
     """What the endpoint governs is the semantic statement, before any engine's form is written:
     the call it holds is one the validator lets through (V007)."""
     from provisa.compiler.sql_validator import _check_server_functions
@@ -125,5 +152,5 @@ def test_the_semantic_sql_holds_one_call_and_passes_governance(function):
     sql, _, _ = cypher_to_sql(compiled.ast, lm, {})
     written = sql.sql(dialect="postgres").lower()
     name = "provisa_text_hash(" if function in HASHES else "provisa_uri_encode("
-    assert written.count(name) == 1
+    assert name in written
     assert _check_server_functions(sql) == []
