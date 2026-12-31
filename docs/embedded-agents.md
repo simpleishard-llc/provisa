@@ -167,7 +167,7 @@ The answer is a stream of server-sent events. Each `data:` line holds one JSON o
 | `awaiting_client_tools` | The answer is paused until your application replies. |
 | `usage` | The tokens this answer has used so far, and their cost where it is known. |
 | `error` | `error`: why the answer failed, in words for the person. |
-| `done` | The answer is complete. |
+| `done` | The answer is complete. `prior_messages`: the tool calls the server made for it and their results. Send them before the answer's text with the next message, so that the agent knows what it did. Left out when there are none, and for a person who may not open the Explore pages. |
 
 Ignore a `type` you do not know. New ones can be added within a format.
 

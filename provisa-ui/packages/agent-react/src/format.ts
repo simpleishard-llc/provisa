@@ -231,4 +231,6 @@ export type ChatEvent =
   | AwaitingEvent
   | { type: "error"; error: string; action?: { label: string; route: string } }
   | { type: "usage" }
-  | { type: "done" };
+  /** `prior_messages`: the answer's tool rounds the server ran by itself; left out, there are
+   *  none. They go before the answer's text when the conversation is sent again. */
+  | { type: "done"; prior_messages?: RawTurn[] };
