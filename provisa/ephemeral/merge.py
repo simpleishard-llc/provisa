@@ -59,6 +59,7 @@ from provisa.ephemeral.write import (
     given_properties,
     identified,
     links,
+    read_rows,
     refuse_unwritable,
     settled,
     write_rows,
@@ -83,6 +84,9 @@ class MergeOf:
     #: The read when the pattern names a label or type nothing carries yet: the leading clauses
     #: alone, the pattern's own variables null, since nothing can match it.
     read_unmatched: str
+    #: The leading clauses, and what read_unmatched RETURNs of them.
+    prefix: str
+    items: list[str]
     own: tuple[str, ...]  # the variables the pattern itself introduces
     on_create: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
     on_match: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
@@ -213,11 +217,14 @@ def merge_of(statement: str, keep: tuple[str, ...] = ()) -> MergeOf | None:
     defined = set(bound) | {v for v in own if v is not None}
     _refuse_undefined(merge.on_create, defined, "CREATE")
     _refuse_undefined(merge.on_match, defined, "MATCH")
+    whole, items = _read(prefix, p, bound, own, extra)
     return MergeOf(
         p,
         bound,
-        _read(prefix, p, bound, own, extra),
-        _read(prefix, p, bound, own, extra, unmatched=True),
+        whole,
+        f"{prefix} RETURN {', '.join(items)}".strip(),
+        prefix,
+        items,
         tuple(v for v in own if v is not None),
         _label_items(merge.on_create),
         _label_items(merge.on_match),
@@ -254,11 +261,10 @@ def _read(
     bound: dict[str, tuple[str, ...]],
     own: tuple[str | None, ...],
     extra: tuple[str, ...] = (),
-    *,
-    unmatched: bool = False,
-) -> str:
+) -> tuple[str, list[str]]:
     """The leading clauses, the pattern as an OPTIONAL MATCH, and every value the pattern writes
-    (named as write._items names them) and node it reaches back to."""
+    (named as write._items names them) and node it reaches back to; and what is read of the
+    leading clauses alone, the pattern's own variables null."""
 
     def node(i: int) -> str:
         n = p.nodes[i]
@@ -277,19 +283,27 @@ def _read(
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     reached = sorted({n.variable for n in p.nodes if n.variable in bound})
     created_nodes = _made_nodes(p, bound)
-    items = [f"{'NULL' if unmatched else v} AS _v_{v}" for v in own]
-    items += [f"{v} AS _v_{v}" for v in reached]
+    items = [f"{v} AS _v_{v}" for v in reached]
     items += [f"{v} AS _v_{v}" for v in extra if v not in reached]
     items += [f"{v} AS _n{i}_{k}" for i in created_nodes for k, v in p.nodes[i].properties]
     items += [f"{v} AS _r{j}_{k}" for j, r in enumerate(p.rels) for k, v in r.properties]
-    if unmatched:
-        return f"{prefix} RETURN {', '.join(items)}".strip()
-    return f"{prefix} OPTIONAL MATCH {text}{where} RETURN {', '.join(items)}".strip()
+    matched = ", ".join([*(f"{v} AS _v_{v}" for v in own), *items])
+    return (
+        f"{prefix} OPTIONAL MATCH {text}{where} RETURN {matched}".strip(),
+        [*(f"NULL AS _v_{v}" for v in own), *items],
+    )
 
 
 def _by_rows(m: MergeOf, label_map: Any, graph: store.Graph) -> bool:
     """Whether the pattern is matched from each row its leading clauses give (_matched): it has a
-    relationship of a model type with an end they bind and no one label names the table of."""
+    relationship of a model type with an end they bind and no one label names the table of, or is
+    one node of a model table's named by values that read nothing they bind. The two are then no join, which the
+    relationship guard would judge (REQ-603), and are read as two statements would read them."""
+    from provisa.ephemeral.then import names_in
+
+    [first, *others] = m.pattern.nodes
+    if m.bound and not others and first.properties and resolve(first.labels, label_map).models:
+        return not any(names_in(str(v)) & m.bound.keys() for _, v in first.properties)
     return any(
         _model_type(label_map, rel.rel_type)
         and any(
@@ -302,7 +316,12 @@ def _by_rows(m: MergeOf, label_map: Any, graph: store.Graph) -> bool:
 
 
 async def _matched(
-    m: MergeOf, rows: list[dict[str, Any]], label_map: Any, graph: store.Graph, read: Read
+    m: MergeOf,
+    rows: list[dict[str, Any]],
+    params: dict[str, Any],
+    label_map: Any,
+    graph: store.Graph,
+    read: Read,
 ) -> list[dict[str, Any]]:
     """``rows`` (what the leading clauses read) as the pattern's OPTIONAL MATCH gives them: each
     once for every match of the pattern from its bound nodes, else as it is. The rows whose bound
@@ -339,7 +358,12 @@ async def _matched(
             parts = [label] if own else label.split(":")
             spelled[var] = "".join(f":{_name(part)}" for part in parts if part)
             conditions.append(f"{IDENTITY}({_name(var)}) {'ENDS WITH' if own else '='} {ROW}.v{i}")
-        conditions += [f"{var}.{_name(k)} = {ROW}.{_name(f)}" for var, k, f in values]
+        if p.rels:
+            conditions += [f"{var}.{_name(k)} = {ROW}.{_name(f)}" for var, k, f in values]
+        else:  # one node, by values that read nothing bound (_by_rows): each as it is written
+            conditions += [
+                f"{p.nodes[0].variable}.{_name(k)} = {v}" for k, v in p.nodes[0].properties
+            ]
 
         def node(i: int) -> str:
             n = p.nodes[i]
@@ -353,7 +377,7 @@ async def _matched(
         for match in await read(
             f"UNWIND ${PARAM} AS {ROW} MATCH {_path(p, node)} "
             f"WHERE {' AND '.join(conditions)} RETURN {items}",
-            {PARAM: held},
+            {**params, PARAM: held},
         ):
             found.setdefault(int(match.pop("_at")), []).append(match)
     return [{**row, **match} for at, row in enumerate(rows) for match in found.get(at, [{}])]
@@ -414,8 +438,8 @@ async def merge_bound(
         )
     matchable = _matchable(m, kind, label_map, graph)
     if matchable and _by_rows(m, label_map, graph):
-        rows = await read(m.read_unmatched, params)
-        rows = await _matched(m, rows, label_map, graph, read)
+        rows = await read_rows(read, m.prefix, m.items, params, m.pattern, label_map, graph)
+        rows = await _matched(m, rows, params, label_map, graph, read)
     else:
         rows = await read(m.read if matchable else m.read_unmatched, params)
     index = {n.variable: i for i, n in reversed(list(enumerate(m.pattern.nodes)))}

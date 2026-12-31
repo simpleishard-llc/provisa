@@ -361,6 +361,16 @@ def test_an_empty_key_is_set_and_then_left(source, verb):
     assert source.read(2) == ["bo"]
 
 
+def test_merges_of_both_rows_and_it_set_the_key(source):
+    for made in (1, 0):
+        rows, counted, said = source.run(
+            "MERGE (o:Owner {id: 2}) MERGE (p:Pet {id: 2}) MERGE (p)-[:OWNED_BY]->(o) "
+            "RETURN p.name AS p, o.name AS o"
+        )
+        assert (rows, _created(counted), said) == ([{"p": "tom", "o": "bo"}], made, [])
+        assert source.owner(2) == 2
+
+
 def test_a_key_that_points_elsewhere_is_kept_and_the_session_has_the_other(source):
     for created, reason in ((1, _said(_HELD)), (0, [])):  # the second MERGE matches it
         _, counted, said = source.run(f"{_ends(1, 2)}MERGE (p)-[:OWNED_BY]->(o)")

@@ -38,7 +38,13 @@ from provisa.cypher import counters, key_relationships
 from provisa.cypher.key_relationships import KeyPlan
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import pattern, store
-from provisa.ephemeral.classify import CreateKind, classify_create, matched_end, model_pairs
+from provisa.ephemeral.classify import (
+    CreateKind,
+    classify_create,
+    matched_end,
+    model_pairs,
+    resolve,
+)
 from provisa.ephemeral.pattern import CreatePattern
 from provisa.ephemeral.store import NewNode, NewRel, Writes
 
@@ -165,21 +171,86 @@ def _governed_row(node: pattern.NodeSpec, labels: tuple[str, ...]) -> str:
     return f"CREATE (n:{':'.join(labels)}{' {' + values + '}' if values else ''})"
 
 
-def _joined_by_key(p: CreatePattern, label_map: Any, graph: store.Graph, bound: Any) -> list:
-    """The two variables ``bound`` matches that each relationship of the pattern is between,
-    where a foreign key gives that relationship between their two tables."""
+def _joined_by_key(
+    p: CreatePattern, label_map: Any, table_of: Callable[[str], str | None], bound: Collection[str]
+) -> list[tuple[Any, ...]]:
+    """The two ends of each relationship of the pattern a foreign key gives between their two
+    tables: each a variable of ``bound``, whose table is ``table_of`` it, or the node the pattern
+    makes (its variable, else its place in the pattern)."""
+
+    def end(at: int) -> tuple[Any, str | None]:
+        node = p.nodes[at]
+        if node.variable in bound:
+            assert node.variable is not None
+            return node.variable, table_of(node.variable)
+        if node.variable is None:
+            key, labels = at, node.labels
+        else:  # named again with no label: as it is written first
+            named = [n for n in p.nodes if n.variable == node.variable]
+            key, labels = node.variable, named[0].labels
+        models = resolve(list(labels), label_map).models
+        return key, models[0] if len(models) == 1 else None
+
     out = []
     for rel in p.rels:
-        ends = p.nodes[rel.source].variable, p.nodes[rel.target].variable
-        if any(var not in bound for var in ends):
-            continue
-        tables = tuple(matched_end(bound[var], label_map, graph).label for var in ends)
+        ends, tables = zip(end(rel.source), end(rel.target), strict=True)
         if any(
             key_relationships.by_key(r)
             and (r.rel_type, r.source_label, r.target_label) == (rel.rel_type, *tables)
             for r in label_map.relationships.values()
         ):
             out.append(ends)
+    return out
+
+
+def _all_related(members: Collection[Any], related: list[Any]) -> bool:
+    """Whether ``related`` (pairs) join all of ``members``, one to the next: through a row the
+    statement makes, too, which a key relates each of two others to."""
+    piece = {m: m for m in members}
+    for a, b in related:
+        joined, into = piece.setdefault(a, a), piece.setdefault(b, b)
+        piece = {k: into if held == joined else held for k, held in piece.items()}
+    return len({piece[m] for m in members}) == 1
+
+
+async def _found_apart(
+    read: Read,
+    prefix: str,
+    items: list[str],
+    params: dict[str, Any],
+    p: CreatePattern,
+    label_map: Any,
+) -> list[dict[str, Any]] | None:
+    """:func:`_apart`, for the rows an earlier write of the statement gave (then.found_again):
+    each row's nodes, each found again on its own, where the foreign keys of ``p`` relate their
+    tables."""
+    from provisa.ephemeral.then import PARAM, ROW, found_again, names_in
+
+    found = found_again(prefix, params)
+    if found is None or len(found) < 2:
+        return None
+    if not _all_related(found, _joined_by_key(p, label_map, lambda var: found[var][0], found)):
+        return None
+    wanted = {name: value for value, name in (item.rsplit(" AS ", 1) for item in items)}
+    # A value the statement writes itself is read with the first of them.
+    stated = {n: v for n, v in wanted.items() if v not in {*found, ROW, "NULL"}}
+    if any(names_in(v) & {*found, ROW} or "(" in v for v in stated.values()):
+        return None  # made of a node's values, or of a call each row makes anew
+    held: dict[str, dict[int, Any]] = {}
+    written: dict[int, dict[str, Any]] = {}
+    for var, (_, text) in found.items():
+        if not written:
+            text += "".join(f", {v} AS {n}" for n, v in stated.items())
+        answer = await read(text, params)
+        held[var] = {int(row["_at"]): row[f"_v_{var}"] for row in answer}
+        written = written or {int(row["_at"]): {n: row[n] for n in stated} for row in answer}
+    out = []
+    for at, given in enumerate(params[PARAM]):
+        if any(at not in nodes for nodes in held.values()):
+            continue  # a row the role does not read: the one read would not give it either
+        values = {ROW: given, "NULL": None} | {var: nodes[at] for var, nodes in held.items()}
+        row = {n: written[at][n] if n in stated else values[v] for n, v in wanted.items()}
+        out.append(row)
     return out
 
 
@@ -201,7 +272,10 @@ def _apart(
     steps = parse_cypher_statement(f"{prefix} RETURN 1 AS _one").pipeline
     if not all(isinstance(s, MatchStep) and not any(m.optional for m in s.matches) for s in steps):
         return None
-    related = _joined_by_key(p, label_map, graph, pattern.bound_by(steps))
+    bound = pattern.bound_by(steps)
+    related = _joined_by_key(
+        p, label_map, lambda var: matched_end(bound[var], label_map, graph).label, bound
+    )
     if not related:
         return None
     try:
@@ -213,11 +287,7 @@ def _apart(
     if len(groups) == 1:
         return None
     at = {var: i for i, (_, variables) in enumerate(groups) for var in variables}
-    piece = list(range(len(groups)))
-    for a, b in related:
-        joined, into = piece[at[a]], piece[at[b]]
-        piece = [into if i == joined else i for i in piece]
-    if len(set(piece)) > 1:
+    if not _all_related(range(len(groups)), [[at.get(e, (e,)) for e in ends] for ends in related]):
         return None
     of: list[list[str]] = [[] for _ in groups]
     for item in items:
@@ -243,6 +313,9 @@ async def read_rows(
 ) -> list[dict[str, Any]]:
     """The rows of ``prefix`` RETURN ``items``, the clauses leading the pattern ``p``: the ends of
     a relationship a foreign key gives each read on its own (:func:`_apart`)."""
+    found = await _found_apart(read, prefix, items, params, p, label_map)
+    if found is not None:
+        return found
     apart = _apart(prefix, items, p, label_map, graph)
     if apart is None:
         return await read(f"{prefix} RETURN {', '.join(items)}".strip(), params)

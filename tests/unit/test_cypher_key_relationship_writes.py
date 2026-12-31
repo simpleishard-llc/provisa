@@ -444,6 +444,16 @@ def test_a_row_made_with_two_owners_holds_the_first(s):
     assert _owners(s, 7) == ["ann", "bo"]
 
 
+def test_two_rows_no_key_relates_to_the_one_made_are_not_read_together(s):
+    with pytest.raises(PermissionError, match="Invalid JOIN"):
+        Run(
+            s,
+            "MATCH (b:Person {id: 1}), (c:Person {id: 2}) "
+            "CREATE (a:Pet {id: 7}), (a)-[:OWNED_BY]->(b), (a)-[:LIKES]->(c)",
+        )
+    assert s.sent == []
+
+
 def test_a_row_made_whose_key_the_role_may_not_write_is_made_without_it(s):
     def admit(sql: str) -> None:
         if "owner_id" in sql:
@@ -541,6 +551,40 @@ def test_merges_of_its_ends_and_it(s):
         assert (done.counted.nodes_created, done.counted.relationships_created) == created
         assert done.said == []
     assert _owner(s, 2) == 9
+
+
+@pytest.mark.parametrize("path", ["(a)-[r:OWNED_BY]->(b)", "(b)-[r:OWNS]->(a)"])
+def test_merges_of_two_rows_and_it_are_read_after(s, path):
+    done = Run(
+        s,
+        f"MERGE (a:Pet {{id: 2}}) MERGE (b:Person {{id: 2}}) MERGE {path} RETURN a.id AS a, b.id AS b",
+    )
+    assert (_owner(s, 2), done.made.rows, done.said) == (2, [{"a": 2, "b": 2}], [])
+
+
+@pytest.mark.parametrize(
+    "made", ["-[r:OWNED_BY {since: $n}]->(b)", "-[r:OWNED_BY]->(b) ON CREATE SET r.since = $n"]
+)
+def test_one_with_a_property_after_merges_of_two_rows_is_the_sessions(s, made):
+    done = Run(
+        s,
+        f"MERGE (a:Pet {{id: $a}}) MERGE (b:Person {{id: 2}}) MERGE (a){made} RETURN r.since AS n",
+        a=2,
+        n=4,
+    )
+    assert (_owner(s, 2), done.made.rows) == (None, [{"n": 4}])
+    assert done.said == [("OWNED_BY", kr.HAS_PROPERTIES)]
+
+
+def test_merges_of_two_rows_and_a_type_no_key_gives_are_judged_as_a_join(s):
+    with pytest.raises(PermissionError, match="Invalid JOIN"):
+        Run(s, "MERGE (a:Pet {id: 1}) MERGE (b:Person {id: 2}) MERGE (a)-[:LIKES]->(b)")
+
+
+def test_a_merge_named_by_a_value_of_another_rows_is_judged_as_the_join_it_is(s):
+    with pytest.raises(PermissionError, match="Invalid JOIN"):
+        Run(s, "MATCH (b:Person {id: 1}) MERGE (a:Pet {id: b.id}) MERGE (a)-[:OWNED_BY]->(b)")
+    assert s.sent == []
 
 
 # --- DELETE --------------------------------------------------------------------------------------

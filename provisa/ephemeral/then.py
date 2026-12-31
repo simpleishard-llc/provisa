@@ -641,7 +641,7 @@ def rest_read(
             found.append(name)
     params: list[dict[str, Any]] = []
     for i, row in enumerate(rows):
-        out: dict[str, Any] = {"__live": True}
+        out: dict[str, Any] = {"__live": True, "__at": i}
         for name in along:
             link = links[name][i]
             _, out[f"{name}s"], _, out[f"{name}e"] = link.ends
@@ -664,6 +664,7 @@ def rest_read(
                 ephemeral = b[1] in graph.node_keys
                 out[var] = "" if ephemeral else b[1]
                 out[var + "__e"] = f"|{b[1]}" if ephemeral else None
+                out[var + "__of"] = "" if ephemeral else b[2][0]
         params.append(out)
     lead = [f"UNWIND ${PARAM} AS {ROW}"]
     if not params:
@@ -671,6 +672,7 @@ def rest_read(
         params.append(
             {
                 "__live": False,
+                "__at": 0,
                 **{n: None if n.endswith("__e") else "" for ns in fields_of.values() for n in ns},
             }
         )
@@ -686,6 +688,35 @@ def rest_read(
         if condition is not None:
             lead[-1] += f" WHERE {condition}"
     return " ".join([*lead, rest.strip()]), params
+
+
+_FOUND = re.compile(
+    rf"MATCH \((?P<name>[A-Za-z_][A-Za-z0-9_]*)\) WHERE {re.escape(IDENTITY)}\((?P=name)\) = "
+    rf"{ROW}\.(?P=name)(?: |\Z)"
+)
+
+
+def found_again(prefix: str, params: dict[str, Any]) -> dict[str, tuple[str, str]] | None:
+    """Where ``prefix`` is only the finding again of model rows, each by its own identity
+    (:func:`rest_read`): each variable's table (type name) and the read that finds it, which
+    answers the place of the row it is of as ``_at``. None for any other clauses, or a variable
+    whose rows are of several tables."""
+    unwind = f"UNWIND ${PARAM} AS {ROW} "
+    if not prefix.startswith(unwind):
+        return None
+    out: dict[str, tuple[str, str]] = {}
+    at = len(unwind)
+    while at < len(prefix):
+        found = _FOUND.match(prefix, at)
+        if found is None:
+            return None
+        at, var = found.end(), found["name"]
+        tables = {row[f"{var}__of"] for row in params[PARAM] if row["__live"]}
+        if len(tables) != 1:
+            return None
+        text = f"{unwind}{found.group().strip()} RETURN {ROW}.__at AS _at, {var} AS _v_{var}"
+        out[var] = (tables.pop(), text)
+    return out
 
 
 def _columns(statement: str) -> list[str]:
