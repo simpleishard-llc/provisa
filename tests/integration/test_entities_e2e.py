@@ -501,9 +501,12 @@ def test_a_reader_of_one_domain_is_answered_the_field_as_one_nobody_made(
     query = "{ %s { id %s { id } } }" % (root, field)
     status, said = _answer(party, user, role, "/data/graphql", {"query": query})
     guess = query.replace(field, "partyNosuch")
-    assert (status, said.replace(field, "partyNosuch")) == _answer(
-        party, user, role, "/data/graphql", {"query": guess}
-    )
+    guessed_status, guessed = _answer(party, user, role, "/data/graphql", {"query": guess})
+    answer, made_up = json.loads(said.replace(field, "partyNosuch")), json.loads(guessed)
+    # How long each took is its own.
+    for out in (answer, made_up):
+        del out["extensions"]["timings"]
+    assert (status, answer) == (guessed_status, made_up)
     assert "Cannot query field" in said, said
     schema = _graphql(party, user, role, "{ __schema { types { name fields { name } } } }")
     assert _told(schema, (table,)) == [table]
@@ -525,12 +528,20 @@ def test_a_reader_of_one_domain_is_answered_the_type_as_one_nobody_made(
     def nobody_made(text: str) -> str:
         return text.replace(hop, "PARTY_HAS_NOSUCH").replace("SAME_ENTITY_AS", "PARTY_HAS_NOSUCH")
 
+    def refusal(query: str) -> tuple[int, dict, str]:
+        """The refusal, and apart from it the types it offers: those nearest the name written."""
+        status, said = _answer(party, user, role, "/data/cypher", {"query": query})
+        out = json.loads(said)
+        offered = out["params"].pop("suggestions")
+        out["detail"] = out["detail"].replace(offered, "")
+        return status, out, offered
+
     query = statement.format(hop=hop)
-    status, said = _answer(party, user, role, "/data/cypher", {"query": query})
-    assert status == 400, said
-    assert (status, nobody_made(said)) == _answer(
-        party, user, role, "/data/cypher", {"query": nobody_made(query)}
-    )
+    status, said, offered = refusal(query)
+    assert (status, said["code"]) == (400, "cypher.unknown_relationship_type"), said
+    guessed_status, guessed, _ = refusal(nobody_made(query))
+    assert (status, json.loads(nobody_made(json.dumps(said)))) == (guessed_status, guessed)
+    assert hop not in offered and "SAME_ENTITY_AS" not in offered, offered
 
 
 @_ONE_DOMAIN
@@ -560,14 +571,16 @@ def test_the_catalog_in_sql_describes_a_reader_of_one_domain_nothing_of_the_othe
     assert table in {r["table_name"] for r in rows}
     assert _told(rows, hidden) == []
     names = _sql(party, user, role, "SELECT object_id, surface, name FROM meta.model_names")
-    assert _told([n for n in names if "party" in json.dumps(n).lower()], hidden) == []
+    # The hub's own relationships are told of with the hub (REQ-1132).
+    between = [n for n in names if not n["object_id"].startswith("E__")]
+    assert _told([n for n in between if "party" in json.dumps(n).lower()], hidden) == []
     assert "SAME_ENTITY_AS" not in {n["name"] for n in names}
     tagged = _sql(party, user, role, "SELECT table_name, domain_id FROM meta.derived_tags")
     assert _told(tagged, hidden) == []
 
 
 def test_the_catalog_in_sql_names_a_reader_of_both_domains_the_relationships_between_them(party):
-    names = _sql(party, "jo", "joiner", "SELECT name FROM meta.model_names")
+    names = _sql(party, "tom", "crm_reader,billing_reader", "SELECT name FROM meta.model_names")
     assert {"partyAccounts", "PARTY_HAS_ACCOUNT", "partyCustomers", "SAME_ENTITY_AS"} <= {
         n["name"] for n in names
     }

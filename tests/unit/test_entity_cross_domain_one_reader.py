@@ -16,6 +16,8 @@ served both of its ends. Its names answer as names nobody made do, and no listin
 
 from __future__ import annotations
 
+import re
+
 import duckdb
 import pytest
 
@@ -63,10 +65,12 @@ def _said(statement: str, *, relationships: tuple[dict, ...]) -> str:
 def test_cypher_answers_a_reader_of_one_end_as_if_nobody_made_the_relationship(statement):
     made = _said(statement, relationships=(_GENERATED,))
     assert made == _said(statement, relationships=())
-    # And as it answers a name nobody made, but for the name.
+    # And as it answers a name nobody made, but for the name, and for the order it offers the
+    # role's own labels in: the nearest to the name written first.
     guess = statement.replace("IS_PRODUCT", "IS_NOSUCH").replace("Products", "Nosuch")
     named = made.replace("IS_PRODUCT", "IS_NOSUCH").replace("Products", "Nosuch")
-    assert named == _said(guess, relationships=(_GENERATED,))
+    guessed = _said(guess, relationships=(_GENERATED,))
+    assert sorted(re.findall(r"\w+", named)) == sorted(re.findall(r"\w+", guessed))
 
 
 def test_cypher_answers_the_reader_of_the_other_end_the_same():
@@ -266,21 +270,26 @@ def _names_read(role_id: str) -> set[str]:
     return {name for (name,) in found}
 
 
+#: The hub's own relationship, told of to the reader of a table it is related to (REQ-1132).
+_HUBS = {"accounts", "HAS_ACCOUNT"}
+
+
 def test_the_names_table_lists_a_reader_of_one_end_none_of_its_names():
-    assert _names_read(_CRM) == {"party", "IS_PARTY", "a column"}
-    assert _names_read(_BILLING) == set()
+    assert _names_read(_CRM) == {"party", "IS_PARTY", "a column", *_HUBS}
+    assert _names_read(_BILLING) == _HUBS
 
 
 def test_a_neighbour_of_the_hub_is_an_end_not_served():
     """A reader of crm and the hub is described accounts, one relationship from the hub, and is
     not served it: neither direction is listed, the one filed under accounts included."""
-    assert _names_read(_CRM_HUB) == {"party", "IS_PARTY", "accounts", "HAS_ACCOUNT", "a column"}
+    assert _names_read(_CRM_HUB) == {"party", "IS_PARTY", "a column", *_HUBS}
 
 
 def test_the_names_table_lists_a_reader_of_both_ends_every_one():
     assert _names_read(_BOTH) == {
         *("partyAccounts", "PARTY_HAS_ACCOUNT", "partyCustomers", "PARTY_HAS_CUSTOMER"),
         *("crmLinks", "SAME_ENTITY_AS", "party", "IS_PARTY", "a column"),
+        *_HUBS,
     }
 
 
