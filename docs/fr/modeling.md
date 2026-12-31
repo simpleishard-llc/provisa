@@ -169,7 +169,7 @@ Un contrôle segmenté en haut du formulaire entity/fact bascule entre **Entity 
 | Domain | oui | Domaine auquel appartient la MV |
 | Entity key | oui | Colonne(s) clé séparée(s) par des virgules, p. ex. `id` |
 | Attributes | non | Colonnes d'attributs séparées par des virgules, p. ex. `name, region, tier` |
-| History | non | `none` / `scd2` / `snapshot` ; la valeur par défaut est `none` |
+| Keep history (Time Travel) | non | `Off` ou `Bitemporal` ; la valeur par défaut est `Off` |
 | Valid time | avec historique | La colonne contenant la date que votre activité donne à l'enregistrement |
 | Recorded time | avec historique | La colonne contenant le moment où cette version a été saisie ou modifiée |
 
@@ -643,6 +643,42 @@ GROUP BY "order_id", "customer_id"
 Le modèle ne décide pas de la méthodologie. Le grain, la conformité, le choix du SCD et la
 répartition hub/satellite restent des décisions du modélisateur. Provisa les exécute.
 
+## Colonnes calculées {: #computed-columns }
+
+Une **colonne calculée** est une valeur obtenue à partir des autres colonnes de la même ligne, comme un nom complet ou un montant net. Vous l'écrivez une fois sur la table, et chaque requête qui la lit reçoit la même définition.
+
+Ouvrez la table sur la page Tables, modifiez-la, et choisissez **Computed column** dans sa section Columns. Donnez à la colonne un nom et une expression, puis enregistrez la table. Dans un fichier de configuration, listez-la sous la table :
+
+```yaml
+tables:
+  - source_id: sales-pg
+    domain_id: sales
+    schema: public
+    table: orders
+    columns:
+      - name: amount
+      - name: discount
+    computed_columns:
+      - name: net_amount
+        expression: "amount - coalesce(discount, 0)"
+      - name: is_large
+        expression: "net_amount > 10000"
+```
+
+L'expression est du SQL PostgreSQL, quelle que soit la base de données qui contient la table. Elle peut utiliser une autre colonne calculée, comme le fait ici `is_large`. Les agrégats, les fonctions de fenêtrage, les sous-requêtes et les colonnes d'autres tables sont refusés à l'enregistrement, tout comme deux colonnes qui dépendent l'une de l'autre. Un agrégat sur de nombreuses lignes a sa place dans une [métrique](#metrics).
+
+Vous lisez une colonne calculée en SQL par son nom, comme n'importe quelle colonne stockée : dans la liste du select, un filtre, une jointure, un regroupement ou un tri. Elle est en lecture seule.
+
+```sql
+SELECT is_large, sum(net_amount)
+FROM sales.orders
+GROUP BY is_large;
+```
+
+La valeur est calculée à partir de ce que votre rôle peut lire. Si une colonne qu'elle utilise est masquée pour vous, l'expression voit la valeur masquée. Si cette colonne vous est cachée, la colonne calculée l'est aussi. Une règle peut également masquer ou cacher la colonne calculée elle-même.
+
+Provisa envoie l'expression à la source quand la source peut l'évaluer exactement. Sinon, le moteur la calcule à partir des colonnes qu'il lit. `EXPLAIN` dit lequel des deux s'est produit pour chaque colonne calculée. Dans la [traçabilité](lineage.md), la colonne calculée apparaît comme une étape à part entre les colonnes stockées et ce qui la lit, avec son expression sur la ligne.
+
 ## Métriques {: #metrics }
 
 Une **métrique** est une définition d'agrégat nommée et gouvernée, sans grain propre. Le grain, c'est-à-dire les dimensions selon lesquelles l'agrégat est ventilé, est fixé par l'appelant au moment de la requête et non à la définition. C'est ce qui distingue une métrique d'une vue : une vue fige le grain à sa création, une métrique reste ouverte jusqu'à ce qu'on l'interroge.
@@ -657,9 +693,10 @@ Une **métrique** est une définition d'agrégat nommée et gouvernée, sans gra
 | `description` | non | Définition métier lisible par un humain |
 | `ai_context` | non | Texte destiné aux consommateurs IA — projeté vers les outils MCP, pg_description, la documentation GraphQL et l'export Ossie |
 | `visible_to` | non | Liste de rôles ; la valeur par défaut est `["*"]` (tous les rôles) |
+| `public` | non | `true` liste la métrique dans tous les domaines au lieu des seuls domaines auxquels appartiennent ses tables. Il n'accorde rien : `visible_to` décide toujours qui la lit. Vaut `false` par défaut |
 | `from_fact` | — | Défini automatiquement lorsque la métrique a été générée à partir d'une mesure de fact |
 
-Les références de colonnes dans l'expression doivent être qualifiées par leur table (`orders.amount`, pas seulement `amount`). Une colonne non qualifiée est une erreur bloquante à l'expansion de la métrique, et rien ne la laisse passer avec un simple avertissement.
+Les références de colonnes dans l'expression doivent être qualifiées par leur table (`orders.amount`). Une colonne non qualifiée est une erreur bloquante à l'expansion de la métrique, et rien ne la laisse passer avec un simple avertissement.
 
 Le référentiel de métriques valide l'expression à chaque écriture. Une expression qui ne
 s'analyse pas correctement ou qui ne contient aucune fonction d'agrégation est rejetée ; elle
@@ -761,12 +798,7 @@ l'intérieur pour passer en édition en ligne (sans fenêtre modale). **New Metr
 carte de création en ligne au-dessus du tableau. La confirmation de suppression est la seule
 fenêtre modale de la page.
 
-Le formulaire de création/modification propose un constructeur à trois sélecteurs pour les
-métriques issues de facts : choisissez la table de fact source (filtrée sur
-`modelingRole=fact`), une colonne de mesure et une fonction d'agrégation (`SUM`, `AVG`,
-`COUNT`, `MIN`, `MAX`). Le datatype est dérivé automatiquement : `COUNT → bigint`,
-`AVG → numeric`, `SUM/MIN/MAX → the measure column's type` (le type de la colonne de mesure). La zone de texte
-d'expression reste l'échappatoire pour les expressions arbitraires.
+Le formulaire de création/modification propose un constructeur à trois sélecteurs pour les métriques issues de facts : choisissez la table de fact source (filtrée sur `modelingRole=fact`), une colonne de mesure et une fonction d'agrégation (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`). Le datatype est dérivé automatiquement : `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type` (le type de la colonne de mesure). Pour tout le reste, saisissez vous-même l'expression.
 
 ## Passer d'un moteur à l'autre {: #moving-between-engines }
 

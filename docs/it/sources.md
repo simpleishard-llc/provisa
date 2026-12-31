@@ -2,15 +2,16 @@
 
 ## Modello di esecuzione {: #execution-model }
 
-Ogni query finisce per passare dal motore di federazione, ed è questo che permette di unire qualsiasi origine a qualsiasi altra. Come un'origine ci arriva dipende da come Provisa la raggiunge, e questo mette ogni origine in uno di cinque gruppi.
+Ogni query finisce per passare dal motore di federazione, ed è questo che permette di unire qualsiasi origine a qualsiasi altra. Come un'origine ci arriva dipende da come Provisa la raggiunge, e questo mette ogni origine in uno di sei gruppi.
 
 | Categoria | Ha driver diretto | Ha connettore federato | Esempi |
 | --- | --- | --- | --- |
 | **Direct-capable** | Sì | Sì | PostgreSQL, MySQL, MariaDB, SingleStore, SQL Server, Oracle, DuckDB |
-| **Solo federazione** | No | Sì | Redshift, Druid, Exasol, Hive, Iceberg, Delta Lake, Hive (basato su S3) |
+| **Solo federazione** | No | Sì | Redshift, Exasol, Hive, Iceberg, Delta Lake, Hive (basato su S3) |
 | **Direct-read (replica)** | Sì | Sì | Snowflake, Databricks, ClickHouse — il driver legge i dati e atterra una replica; le query girano contro la replica nel motore attivo |
 | **Direct (nessun connettore cross-source)** | Sì | No | Athena — le istruzioni su singola origine vengono eseguite interamente in Athena; i join tra origini diverse atterrano una replica completa |
-| **Materializza → Federazione** | No | No | REST/OpenAPI, GraphQL remoto, gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (ricevitore push), GovData, SharePoint, Salesforce, ServiceNow, Cloud inventory, Splunk, Qdrant, Azure Cosmos DB, Logs, Google Workspace, Microsoft 365 |
+| **Letta live da Provisa** | No | Un lettore eseguito da Provisa | REST/OpenAPI, GraphQL remoto, OData, Power BI, Trino, Elasticsearch, Druid, Azure Cosmos DB, SharePoint, Salesforce, ServiceNow, Jira, Cloud inventory, Splunk, GovData |
+| **Materializza → Federazione** | No | No | gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (ricevitore push), Logs, Google Workspace, Microsoft 365, QuickBooks Online |
 
 Le origini **Direct-capable** rispondono a una query che tocca solo loro tramite il proprio driver, in meno di 100 ms, senza passare dal motore di federazione. Mantengono il connettore completo, quindi si uniscono ancora ad altre origini tramite il motore.
 
@@ -19,6 +20,8 @@ Le origini **Solo federazione** non hanno un driver diretto. Ogni query le raggi
 Le origini **Direct-read (replica)** hanno un DirectDriver che legge dal warehouse nativamente (Arrow-native dove possibile) e atterra una replica nello store di materializzazione del motore attivo. Le query girano poi contro quella replica. Vedi [Warehouse come origini nominate](#warehouses-as-named-sources).
 
 Le origini **Direct (nessun connettore cross-source)** hanno un DirectDriver che esegue un'istruzione su singola origine interamente nell'origine, con ogni filtro, colonna e limite spinto fino a essa. Non esiste un connettore Trino per loro, quindi quando un'istruzione ne unisce una a un'altra origine, il driver legge i dati e atterra una replica, e il join gira contro quella replica nel motore attivo.
+
+Le origini **lette live da Provisa** passano da un lettore che Provisa esegue per loro. Il lettore parla PostgreSQL, quindi i motori DuckDB, PostgreSQL e ClickHouse lo collegano come un database PostgreSQL, e prima non viene copiato nulla. Invia all'origine ogni filtro, colonna e limite che l'origine può applicare con esattezza. Il motore applica il resto. Sul motore Trino, un'origine per cui Trino ha un proprio connettore, come Elasticsearch o Druid, viene letta da quel connettore. Un motore che non può collegare il lettore atterra una replica.
 
 Nemmeno le origini **Materialize** hanno un connettore federato. Provisa recupera i loro dati, all'avvio o al momento della query, e li mette in cache come Parquet su S3 o in PostgreSQL. Da lì il motore di federazione li raggiunge per le query cross-source.
 
@@ -129,7 +132,7 @@ L'host di un URL di rete viene controllato come l'host di qualsiasi altra origin
 | `athena` | AthenaDriver | — | athena | Parziale (INSERT sempre; UPDATE/DELETE/MERGE solo su Iceberg) | Query serverless su S3; le istruzioni su singola sorgente vengono eseguite interamente in Athena; i join tra sorgenti diverse atterrano una replica; `region` obbligatoria in `federation_hints` |
 | `fabric` | MssqlWarehouseDriver | — | tsql | Federata | Microsoft Fabric Warehouse; T-SQL su TDS, auth Azure AD; atterra una replica |
 | `synapse` | MssqlWarehouseDriver | — | tsql | Federata | Azure Synapse SQL; T-SQL su TDS, auth Azure AD; atterra una replica |
-| `trino` | SQLAlchemyDriver | — | — | Federata | Coordinator Trino/Presto remoto letto via il dialetto SQLAlchemy trino; atterra una replica su qualsiasi motore |
+| `trino` | SQLAlchemyDriver | — | — | Federata | Un coordinator Trino o Presto remoto, letto live. `database` è `catalog` o `catalog/schema`. La porta 443 usa HTTPS. La password è un riferimento al vault o all'ambiente |
 
 #### `athena`
 
@@ -209,9 +212,9 @@ Un'origine MotherDuck è servita solo dai motori DuckDB e Postgres. Nessun altro
 | Tipo di origine | Driver diretto | Nome connettore | Dialetto | Mutation | Note |
 | ------------ | -------------- | ----------------- | ----------------- | ----------- | ------- |
 | `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federata | Legge via clickhouse-connect (HTTP); `secure: "true"` in `federation_hints` per TLS; `native_port` per il collegamento binario del motore PostgreSQL |
-| `druid` | — | druid | druid | No | — |
+| `druid` | — | druid (Trino) | druid | No | Letto live dal broker su `host` e `port`. Sul motore Trino lo legge il connettore di Trino |
 | `exasol` | — | exasol | exasol | No | — |
-| `elasticsearch` | HTTP (motori nativi) | elasticsearch (Trino) | — | No | Su Trino il connettore lo legge, le sue proprietà provengono dal DSL di mapping del tipo; su ogni altro motore Provisa legge l'indice via HTTP (indici e mapping per Registra tabella, una scroll read per l'atterraggio) e atterra le righe |
+| `elasticsearch` | — | elasticsearch (Trino) | — | No | Letto live. Le sue tabelle sono gli indici del cluster, i loro alias e quelle che definisci in `mapping.tables`, con le colonne del mapping dell'indice. Sul motore Trino lo legge il connettore di Trino, le sue proprietà provengono dal DSL di mapping del tipo |
 | `pinot` | — | pinot | — | No | Connettore Trino `pinot`; `pinot.controller-urls` = host:porta del controller Pinot |
 
 ### Data Lake / formati tabella aperti {: #data-lake-open-table-formats }
@@ -229,9 +232,10 @@ Questi tipi di origine sono solo-federazione. Non hanno né driver diretto né d
 
 `mongodb`, `cassandra` e `redis` hanno connettori Trino (`redis` costruisce le sue proprietà dal DSL di mapping del tipo).
 
-| Tipo di origine | Nome connettore | Mutation |
-| ------------ | ----------------- | ----------- |
-| `mongodb` | mongodb | No |
+| Tipo di origine | Nome connettore | Mutation | Note |
+| ------------ | ----------------- | ----------- | --- |
+| `mongodb` | mongodb (Trino) | No | Sul motore DuckDB, le collezioni vengono lette da una replica. Impostate `cache_ttl` sull'origine o sulla tabella, oppure usate `change_signal: native`; senza uno dei due, le letture vengono rifiutate |
+| `cosmosdb` | — | No | Letto live. `host` è l'endpoint dell'account. Accedi con la chiave dell'account o con un service principal di Microsoft Entra: imposta `federation_hints.auth` su `entra`, con `federation_hints.tenant_id` e `federation_hints.client_id`. Cosmos DB non ha uno schema, quindi una tabella ha le colonne che registri |
 | `cassandra` | cassandra (Trino); lettura CQL tramite cassandra-driver su ogni altro motore | No | I keyspace sono schemi; Registra tabella elenca le tabelle di un keyspace e tipizza le colonne dai metadati di schema del cluster (partition key come chiavi primarie); l'extra `cassandra` installa il driver |
 | `redis` | redis (Trino); lettura redis-py senza HTTP su ogni altro motore | No | Un prefisso di chiave `<table>:*` è una tabella e un hash è una riga; Registra tabella elenca i prefissi presenti e tipizza le colonne di un prefisso dai suoi hash (una voce `mapping.tables` sovrascrive pattern, colonna chiave, tipo valore e colonne) |
 
@@ -385,6 +389,12 @@ Una cartella condivisa senza cifratura deve essere montata con lock che raggiung
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+Un'origine `files` legge solo ciò che sta sotto il suo percorso:
+
+- **Un percorso che indica un file** contiene solo quel file. Per leggere i file accanto, indicate la cartella.
+- **Il pattern di file di una tabella** è relativo alla cartella dell'origine. Un pattern che esce dalla cartella, indica un luogo proprio o contiene `${` viene rifiutato.
+- **Un collegamento che porta fuori dalla cartella** non viene seguito. Una tabella raggiunta tramite un tale collegamento viene rifiutata, e il messaggio nomina il collegamento. Le altre tabelle dell'origine restano leggibili.
 
 Qualsiasi origine `files` può anche dichiarare un `crawl` nel proprio mapping, con le stesse impostazioni elencate sotto [Wikipedia](#wikipedia): l'origine legge prima le pagine web e atterra ogni tabella di dati HTML e ogni file CSV, TSV, Excel, JSON, DOCX o PPTX collegato nella propria directory come tabella. Una scansione non atterra file Parquet. Scarica il file e registralo come origine `parquet`.
 
@@ -685,7 +695,7 @@ Solo le tabelle che i redattori contrassegnano come tabelle di dati (`table.wiki
 
 ### Connettori SaaS enterprise {: #enterprise-saas-connectors }
 
-Google Workspace e Microsoft 365 vengono letti da loader propri; vedi [Google Workspace e Microsoft 365](#google-workspace-and-microsoft-365). SharePoint, Salesforce, ServiceNow, Jira, l'inventario cloud e Splunk vengono letti tramite driver che girano come processo a sé e parlano il protocollo PostgreSQL (`pgwire-sharepoint`, `pgwire-salesforce`, `pgwire-servicenow`, `pgwire-jira`, `pgwire-cloudops`, `pgwire-splunk`), quindi nessuno ha un driver diretto. Sul motore DuckDB l'endpoint del driver viene collegato live tramite l'estensione postgres: Register Table elenca le tabelle del connettore dal catalogo collegato, le query leggono il connettore sul posto, e filtri e proiezioni gli vengono spinti. Ogni altro motore atterra le righe nello store di materializzazione per la federazione. I pacchetti dei driver vengono scaricati per sistema operativo e architettura da una release fissata (`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`; macOS arm64, Linux x86_64, Windows x86_64). Un operatore può invece indicare, per connettore, una cartella di pacchetto compilata per questo host in Admin → Impostazioni → Server dei connettori (`connectors.<connector>.bundle_dir`); vedi [Admin](admin.md). Tutti e cinque i connettori Trino (Jira non ne ha) confrontano sempre i nomi senza distinguere maiuscole e minuscole, come fa ciascun prodotto.
+Google Workspace e Microsoft 365 vengono letti da loader propri; vedi [Google Workspace e Microsoft 365](#google-workspace-and-microsoft-365). SharePoint, Salesforce, ServiceNow, Jira, l'inventario cloud e Splunk vengono letti tramite driver che girano come processo a sé e parlano il protocollo PostgreSQL (`pgwire-sharepoint`, `pgwire-salesforce`, `pgwire-servicenow`, `pgwire-jira`, `pgwire-cloudops`, `pgwire-splunk`), quindi nessuno ha un driver diretto. Sui motori DuckDB, PostgreSQL e ClickHouse l'endpoint del driver viene collegato live come server PostgreSQL: Register Table elenca le tabelle del connettore dal catalogo collegato, le query leggono il connettore sul posto, e filtri e proiezioni gli vengono spinti. Ogni altro motore atterra le righe nello store di materializzazione per la federazione. I pacchetti dei driver vengono scaricati per sistema operativo e architettura da una release fissata (`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`; macOS arm64, Linux x86_64, Windows x86_64). Un operatore può invece indicare, per connettore, una cartella di pacchetto compilata per questo host in Admin → Impostazioni → Server dei connettori (`connectors.<connector>.bundle_dir`); vedi [Admin](admin.md). Tutti e cinque i connettori Trino (Jira non ne ha) confrontano sempre i nomi senza distinguere maiuscole e minuscole, come fa ciascun prodotto.
 
 #### `sharepoint`
 
@@ -1064,7 +1074,7 @@ GitHub e GitLab sono origini con marchio, gestite da `graphql_remote`: ciascuna 
 
 #### Shopify {: #shopify }
 
-Shopify è un'origine con marchio portata da `graphql_remote`, sull'API GraphQL Admin di un negozio. Il modulo chiede il nome del negozio (la parte del suo indirizzo di amministrazione prima di `.myshopify.com`), la versione dell'API (precompilata con `2026-10`, la versione stabile più recente quando è stato preso lo schema distribuito) e un token di accesso Admin API, inviato nell'intestazione `X-Shopify-Access-Token`. L'endpoint è `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Aggiungere l'origine controlla il token e non registra alcuna tabella; le sue tabelle vengono offerte sotto il namespace `shopify`. Shopify assegna un prezzo a ogni query e ne rifiuta una oltre 1.000 punti, quindi una tabella viene valutata con le colonne scelte quando è registrata e rifiutata con i numeri di Shopify quando li supera; una lettura limitata attende quanto Shopify dice che serve al suo secchio. Vedere [Schemi remoti: Shopify](remote-schemas.md#shopify). Non ancora letta su un negozio reale.
+Shopify è un'origine con marchio portata da `graphql_remote`, sull'API GraphQL Admin di un negozio. Il modulo chiede il nome del negozio (la parte del suo indirizzo di amministrazione prima di `.myshopify.com`), la versione dell'API (precompilata con `2026-10`, la versione stabile più recente quando è stato preso lo schema distribuito) e un token di accesso Admin API, inviato nell'intestazione `X-Shopify-Access-Token`. L'endpoint è `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Aggiungere l'origine controlla il token e non registra alcuna tabella; le sue tabelle vengono offerte sotto il namespace `shopify`. Shopify assegna un prezzo a ogni query e ne rifiuta una oltre 1.000 punti, quindi una tabella viene valutata con le colonne scelte quando è registrata e rifiutata con i numeri di Shopify quando li supera; una lettura limitata attende quanto Shopify dice che serve al suo secchio. Vedere [Schemi remoti: Shopify](remote-schemas.md#shopify).
 
 #### Stripe {: #stripe }
 
@@ -1878,6 +1888,8 @@ auth:
 ```
 
 `assignments_source: claims` legge le assegnazioni di ruolo dalle claim JWT. `assignments_source: provisa` le legge dallo store di assegnazioni proprio di Provisa.
+
+Con più organizzazioni, lasciate vuoto `default_assignments`. Il ruolo di ogni persona viene dal suo invito o dal suo amministratore.
 
 Con `firebase`, mettete tutto ciò che Provisa legge su una persona nei custom claim dell'account, impostati con `set_custom_user_claims` dell'Admin SDK: `roles`, gli elenchi di entitlement e gli attributi che le regole di riga confrontano. Provisa rilegge l'account mentre una connessione pgwire o Bolt è aperta, e mentre una sottoscrizione è in esecuzione se i suoi ruoli provengono dai claim (`assignments_source: claims`) o se `auth.directory` è impostato. Un claim che si trova solo nel token, come uno passato a `create_custom_token` o aggiunto da una blocking function, non è sull'account. La connessione o la sottoscrizione allora termina e chiede alla persona di accedere di nuovo. Fa lo stesso quando un claim viene modificato sull'account o rimosso da esso.
 

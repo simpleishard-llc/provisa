@@ -461,7 +461,7 @@ The server parses the document with `parse_ossie_model`, which validates structu
 Any structural problem is a `400` with a path-named error, e.g.
 `ossie import: missing $.datasets[1].source`.
 
-The importer reads the flat document shape only. Three things are refused by name:
+The importer reads the flat document shape only. Three things are refused:
 
 - A document that wraps its model in `semantic_model`, the shape the draft spec had before
   September 2026. The error says the document predates the flat shape and how to move it.
@@ -502,7 +502,7 @@ Two limits to know before converting:
 
 - A converter's output follows the spec as that converter's own commit has it. Provisa reads
   the flat shape of `apache/ossie` commit `642cb894`; a converter older than September 2026
-  writes the `semantic_model` wrapper, which Provisa refuses by name.
+  writes the `semantic_model` wrapper, which Provisa refuses.
 
 Both paths were run on 2026-10-10 with the converters installed from `apache/ossie` commit
 `642cb894` (they are not published as packages; they install from the repository's

@@ -137,7 +137,7 @@ docker compose -f docker-compose.core.yml -f docker-compose.app.yml up -d
 | Servizio | Porta | Scopo |
 | --------- | ------ | --------- |
 | PostgreSQL | 5432 | Metadati di configurazione + catalogo Iceberg |
-| PgBouncer | 6432 | Connection pooling |
+| PgBouncer | 6432 | Pool di connessioni |
 | Motore di federazione | 8080 | Federazione query |
 | Redis | 6379 | Cache dei risultati query |
 | MinIO | 9000/9001 | Object storage compatibile S3 |
@@ -634,7 +634,8 @@ Nota: l'AppImage di Provisa non può girare dentro un pod Kubernetes. Richiede F
 ### Checklist prerequisiti {: #prerequisites-checklist_1 }
 
 - [ ] Kubernetes 1.26+, Helm 3.12+
-- [ ] Storage class che supporta PVC `ReadWriteOnce` (per servizi stateful in-cluster)
+- [ ] Storage class che supporta PVC `ReadWriteOnce` (per servizi stateful in-cluster, e per la cartella delle lacune del log di audit con una sola replica dell'API)
+- [ ] Con più di una replica dell'API (`replicaCount` superiore a 1, il valore predefinito, o `hpa.enabled`): una storage class che supporta PVC `ReadWriteMany` e lock dei file tra nodi, come NFSv4, per la cartella delle lacune del log di audit. Indicatela in `provisa.auditGaps.volume.storageClass`, oppure impostate `provisa.auditGaps.volume.enabled=false` per fare a meno della cartella
 - [ ] Immagini disponibili per il cluster (registry pubblico o interno)
 - [ ] Endpoint + credenziali PostgreSQL (se esterno)
 - [ ] Endpoint + credenziali Redis (se esterno)

@@ -635,7 +635,8 @@ Nota: el AppImage de Provisa no puede ejecutarse dentro de un pod de Kubernetes.
 ### Lista de verificación de requisitos previos {: #prerequisites-checklist_1 }
 
 - [ ] Kubernetes 1.26+, Helm 3.12+
-- [ ] Clase de almacenamiento que admita PVC `ReadWriteOnce` (para servicios con estado en el clúster)
+- [ ] Clase de almacenamiento que admita PVC `ReadWriteOnce` (para servicios con estado en el clúster, y para la carpeta de huecos del registro de auditoría con una sola réplica de la API)
+- [ ] Con más de una réplica de la API (`replicaCount` superior a 1, el valor por defecto, o `hpa.enabled`): una clase de almacenamiento que admita PVC `ReadWriteMany` y bloqueos de archivos entre nodos, como NFSv4, para la carpeta de huecos del registro de auditoría. Indíquela en `provisa.auditGaps.volume.storageClass`, o establezca `provisa.auditGaps.volume.enabled=false` para funcionar sin la carpeta
 - [ ] Imágenes disponibles para el clúster (registro público o interno)
 - [ ] Endpoint de PostgreSQL + credenciales (si es externo)
 - [ ] Endpoint de Redis + credenciales (si es externo)
@@ -689,6 +690,8 @@ kubectl create configmap provisa-config \
   --namespace provisa --dry-run=client -o yaml | kubectl apply -f -
 kubectl rollout restart deployment/provisa-provisa --namespace provisa
 ```
+
+---
 
 ## Modos de proceso y escalado {: #process-modes-and-scaling }
 

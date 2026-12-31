@@ -633,6 +633,42 @@ GROUP BY "order_id", "customer_id"
 O modelo não decide a metodologia. Grão, conformidade, escolha de SCD, e a divisão hub/satellite
 permanecem decisões do modelador. O Provisa as executa.
 
+## Colunas calculadas {: #computed-columns }
+
+Uma **coluna calculada** é um valor obtido das outras colunas da mesma linha, como um nome completo ou um valor líquido. Você a escreve uma vez na tabela, e toda consulta que a lê recebe a mesma definição.
+
+Abra a tabela na página Tables, edite-a e escolha **Computed column** na seção Columns. Dê à coluna um nome e uma expressão, e salve a tabela. Em um arquivo de configuração, liste-a sob a tabela:
+
+```yaml
+tables:
+  - source_id: sales-pg
+    domain_id: sales
+    schema: public
+    table: orders
+    columns:
+      - name: amount
+      - name: discount
+    computed_columns:
+      - name: net_amount
+        expression: "amount - coalesce(discount, 0)"
+      - name: is_large
+        expression: "net_amount > 10000"
+```
+
+A expressão é SQL do PostgreSQL, seja qual for o banco que contém a tabela. Ela pode usar outra coluna calculada, como `is_large` faz aqui. Agregações, funções de janela, subconsultas e colunas de outras tabelas são recusadas ao salvar, assim como duas colunas que dependem uma da outra. Uma agregação sobre muitas linhas vai em uma [métrica](#metrics).
+
+Uma coluna calculada é lida em SQL pelo nome, como qualquer coluna armazenada: na lista do select, em um filtro, um join, um agrupamento ou uma ordenação. É somente leitura.
+
+```sql
+SELECT is_large, sum(net_amount)
+FROM sales.orders
+GROUP BY is_large;
+```
+
+O valor é calculado a partir do que o seu papel pode ler. Se uma coluna que ela usa está mascarada para você, a expressão vê o valor mascarado. Se essa coluna está oculta para você, a calculada também está. Uma regra também pode mascarar ou ocultar a própria coluna calculada.
+
+O Provisa envia a expressão à fonte quando a fonte consegue avaliá-la com exatidão. Senão, o motor a calcula a partir das colunas que lê. `EXPLAIN` diz qual das duas coisas aconteceu para cada coluna calculada. Na [linhagem](lineage.md), a coluna calculada aparece como um passo próprio entre as colunas armazenadas e o que a lê, com a sua expressão na linha.
+
 ## Metrics
 
 Uma **métrica** é uma definição de agregado com nome e governada, sem grão próprio. O grão, isto é, as dimensões pelas quais o agregado é detalhado, é fixado por quem consulta na hora da consulta e não na definição. É isso que distingue uma métrica de uma view. Uma view fixa o grão ao ser criada, e uma métrica fica em aberto até ser consultada.
@@ -647,9 +683,10 @@ Uma **métrica** é uma definição de agregado com nome e governada, sem grão 
 | `description` | não | Definição de negócio legível por humano |
 | `ai_context` | não | Texto para consumidores de IA; projeta para ferramentas MCP, pg_description, docs GraphQL, e exportação Ossie |
 | `visible_to` | não | Lista de função; padrão é `["*"]` (todas as funções) |
+| `public` | não | `true` lista a métrica em todos os domínios em vez de só nos domínios a que as suas tabelas pertencem. Não concede nada: `visible_to` continua decidindo quem a lê. O padrão é `false` |
 | `from_fact` | — | Definido automaticamente quando o metric foi gerado de uma measure de fact |
 
-Referências a colunas dentro da expressão precisam ser qualificadas com a tabela (`orders.amount`, e não só `amount`). Uma coluna sem qualificação é um erro grave quando a métrica é expandida, e nada a deixa passar com um aviso.
+Referências a colunas dentro da expressão precisam ser qualificadas com a tabela (`orders.amount`). Uma coluna sem qualificação é um erro grave quando a métrica é expandida, e nada a deixa passar com um aviso.
 
 O repositório de metric valida a expressão em toda escrita. Uma expressão que não analisa ou não
 contém nenhuma função de agregação é rejeitada; nunca é armazenada.
@@ -744,11 +781,7 @@ expandir um painel de detalhe somente leitura; clique em **Edit** dentro dele pa
 edição inline (sem modal). **New Metric** abre um card de criação inline acima da tabela. A
 confirmação de exclusão é o único modal na página.
 
-O formulário de criação/edição oferece um builder de três seletores para metrics originados de
-fact: escolha a tabela de fact de fonte (filtrada para `modelingRole=fact`), uma coluna de measure,
-e uma função de agregação (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`). O datatype é derivado
-automaticamente: `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type` (o tipo da coluna de measure).
-A área de texto de expressão permanece a válvula de escape para expressões arbitrárias.
+O formulário de criação/edição oferece um builder de três seletores para metrics originados de fact: escolha a tabela de fact de fonte (filtrada para `modelingRole=fact`), uma coluna de measure, e uma função de agregação (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`). O datatype é derivado automaticamente: `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type` (o tipo da coluna de measure). Para qualquer outra coisa, digite você mesmo a expressão.
 
 ## Passagem entre motores {: #moving-between-engines }
 

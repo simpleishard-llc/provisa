@@ -65,7 +65,7 @@ registrierte Commands (`command`), reine Spaltenreferenzen (`identity`) und Lite
 
 Eine Kante aus einem Command-Aufruf wird in der UI als gestrichelte violette Linie dargestellt.
 
-### Unter der registrierten Tabelle
+### Unter der registrierten Tabelle {: #beneath-the-registered-table }
 
 Ein Benutzer mit Quellenregistrierung sieht unter jeder Quellspalte einen weiteren Schritt: das Feld, wie die Quelle es liest, in einem Kasten für den Ort, von dem es gelesen wird. Der Kasten trägt das Logo und die Typbezeichnung der Quelle, wie die Seite Sources sie zeigt, und die Adresse je nach Art der Quelle:
 

@@ -136,7 +136,7 @@ flowchart TD
 | **Materializar** | A fonte não tem conector de federação — busca e armazena em cache em S3/PG primeiro |
 | **Mutação** | Uma escrita: o driver próprio da fonte quando ela tem um; senão o motor, por meio de um conector que escreve na fonte |
 
-O roteamento consome a saída do estágio de otimização pós-governança, nunca o SQL governado pré-otimização. A governança pode ADICIONAR fontes (predicados de subconsulta RLS); o estágio de otimização pode REMOVÊ-las (inlining de VALUES-CTE de hot-table, reescritas de cache de API, poda de ramos de union). Uma consulta federada que colapsa para uma única fonte ao vivo após o inlining é, portanto, reroteada como direta.
+O roteamento consome a saída do estágio de otimização pós-governança. A governança pode ADICIONAR fontes (predicados de subconsulta RLS); o estágio de otimização pode REMOVÊ-las (inlining de VALUES-CTE de hot-table, reescritas de cache de API, poda de ramos de union). Uma consulta federada que colapsa para uma única fonte ao vivo após o inlining é, portanto, reroteada como direta.
 
 ### Consultas Multi-Raiz {: #multi-root-queries }
 
@@ -188,7 +188,7 @@ A etapa de otimização reescreve a instrução governada de maneiras que valem 
 
 ### Planejar e rotear {: #plan-and-route }
 
-Aterrar no motor de federação é o comportamento predefinido; o roteamento lê as fontes otimizadas, nunca as governadas. Uma instrução só corre diretamente na sua fonte quando passa todas as seis portas em ordem. A primeira que falha indica o motivo.
+Aterrar no motor de federação é o comportamento predefinido, e o roteamento lê as fontes otimizadas. Uma instrução só corre diretamente na sua fonte quando passa todas as seis portas em ordem. A primeira que falha indica o motivo.
 
 | Porta | O que verifica |
 |---|---|
@@ -361,11 +361,13 @@ Credenciais para armazenamento em nuvem viajam em `federation_hints` da fonte (v
 
 ### Escritas de materialização colunar {: #columnar-materialization-writes }
 
-`Connection.bulk_copy` em `provisa/core/database.py` escolhe o caminho de ingestão em massa mais rápido por dialeto de armazenamento: `COPY` binário (`copy_records_to_table` do asyncpg) para armazenamentos PostgreSQL, e uma única declaração preparada `executemany` para todos os outros armazenamentos relacionais. O armazenamento embutido DuckDB pousa através de `land_duckdb_native` em `store_connection.py`: uma única chamada `executemany` para o lote inteiro, nunca um laço linha a linha.
+`Connection.bulk_copy` em `provisa/core/database.py` escolhe o caminho de ingestão em massa mais rápido por dialeto de armazenamento: `COPY` binário (`copy_records_to_table` do asyncpg) para armazenamentos PostgreSQL, e uma única declaração preparada `executemany` para todos os outros armazenamentos relacionais. O armazenamento embutido DuckDB pousa através de `land_duckdb_native` em `store_connection.py`: uma única chamada `executemany` para o lote inteiro.
 
 ## Redirecionamento de Resultado Grande {: #large-result-redirect }
 
 Resultados que excedem um limite de linhas são redirecionados para armazenamento compatível com S3 (MinIO) em vez de serem retornados inline.
+
+Uma resposta GraphQL em JSON sobre HTTP é a exceção. Ela é transmitida inline em qualquer tamanho e só é redirecionada quando a requisição pede. O Provisa grava a lista de cada campo raiz no Redis à medida que as linhas chegam, e depois transmite o corpo de lá. Veja [Dimensionar o Redis para respostas GraphQL grandes](configuration.md#size-redis-for-large-graphql-answers).
 
 ### Modos de Redirecionamento {: #redirect-modes }
 
@@ -395,10 +397,10 @@ Um arquivo mais antigo que `redirect.ttl` recebe 404 e é excluído. Um temporiz
 | Cabeçalho | Efeito |
 | -------- | -------- |
 | `X-Provisa-Redirect-Format: <mime>` | Redireciona neste formato (implica força a menos que um limite seja definido) |
-| `X-Provisa-Redirect-Threshold: N` | Redireciona apenas se o resultado exceder N linhas |
-| `X-Provisa-Redirect: true` | Força o redirecionamento usando o formato padrão |
+| `X-Provisa-Redirect-Threshold: N` | Redirecionar se o resultado passar de N linhas, senão responder inline; N não pode exceder o limite do operador |
+| `X-Provisa-Redirect: true` | Forçar o redirecionamento em qualquer tamanho, no formato padrão a menos que um seja indicado |
 
-Esses cabeçalhos implementam redirecionamento controlado pelo cliente.
+Estes cabeçalhos implementam o redirecionamento controlado pelo cliente. Eles se aplicam a `/data/graphql`, `/data/sql`, `/data/rest`, `/data/jsonapi` e `/data/cypher`. Os cabeçalhos de formato e de limite não precisam de nenhum outro cabeçalho. O gRPC recebe os mesmos nomes como metadados da chamada, e o Bolt recebe `provisa_redirect`, `provisa_redirect_format` e `provisa_redirect_threshold` como metadados da transação. No GraphQL, `@redirect(format:, threshold:)` na operação faz o mesmo que os cabeçalhos.
 
 **Resposta:**
 
@@ -581,7 +583,7 @@ O laço de atualização roda a cada 30 segundos, verifica `get_due_for_refresh(
 | `api_source/` | Fontes de API REST/GraphQL/gRPC com cache PG |
 | `kafka/` | Fontes de tópico Kafka, sink, Schema Registry |
 | `auth/` | Provedores de autenticação plugáveis, middleware, mapeamento de função |
-| `core/` | Config, modelos, BD, repositórios, segredos; o modelo de função suporta `parent_role_id` e `flatten_roles()` para herança recursiva de função |
+| `core/` | Config, modelos, BD, repositórios, segredos; o modelo de função suporta `parents` e `flatten_roles()` para herança de função; `standard_roles.yaml` define as funções padrão |
 | `hasura_v2/` | Conversor de metadados Hasura v2 → config Provisa |
 | `ddn/` | Conversor de supergraph Hasura DDN → config Provisa |
 | `mongodb/` | Conector de fonte MongoDB |
@@ -608,7 +610,7 @@ A API GraphQL Strawberry de administração é montada em `/admin/graphql` (port
 
 As configurações são **por organização**: as escolhas de cada organização ficam por cima da configuração do deployment e valem a partir da próxima requisição, sem reiniciar.
 
-**Atribuições de modelo por operação.** Seis operações têm cada uma um fornecedor e uma string de modelo configuráveis:
+**Atribuições de modelo por operação.** Oito operações têm cada uma um fornecedor e uma string de modelo configuráveis:
 
 | Operação | O que ela controla |
 | --------- | -------------- |
@@ -618,6 +620,8 @@ As configurações são **por organização**: as escolhas de cada organização
 | `sql_generation` | Geração de NL → SQL |
 | `table_selection` | Escolha de quais tabelas incluir no prompt de NL |
 | `mcp_chat` | O loop de uso de ferramentas do painel do assistente de chat |
+| `glossary_term_finding` | Buscar termos. Não tem padrão: uma varredura é recusada até que um seja escolhido |
+| `library_pdf_structure` | Ler um PDF não estruturado ou um documento de texto simples na biblioteca de referência. Não tem padrão: veja [Ler um PDF não estruturado](#reading-an-unstructured-pdf) |
 
 O campo de fornecedor aceita qualquer fornecedor compatível com `aisuite` (`anthropic`, `openai`, `groq`, `mistral`, `cohere`, entre outros) ou um endpoint local (`ollama`, `lmstudio`). Uma string de modelo em branco remove o override da organização e reverte para o padrão da implantação.
 
@@ -626,6 +630,50 @@ O campo de fornecedor aceita qualquer fornecedor compatível com `aisuite` (`ant
 **Registro de modelos vetoriais.** Uma lista de modelos de embedding (campos: `id`, `provider`, `dimensions`, opcionais `api_key_env` e `base_url`, flag `enabled`). Substituição de lista completa: toda entrada deve ter `id`, `provider`, e `dimensions`, ou a escrita é rejeitada com `400`.
 
 **Chaves de API.** A chave de API de LLM de cada fornecedor é guardada criptografada via `provisa.core.org_secrets` (veja abaixo). A resposta do `GET` só diz se há chave para cada fornecedor e nunca devolve o valor. Enviar uma string vazia para um fornecedor apaga a chave dele. Em uma instalação de uma organização, as chamadas a esse fornecedor passam então a usar a variável de ambiente do deployment. Em um servidor de várias organizações o fornecedor fica sem chave, e as suas chamadas são recusadas. Veja [De onde vem uma chave de IA](secrets.md#where-an-ai-key-comes-from).
+
+
+### Ler um PDF não estruturado {: #reading-an-unstructured-pdf }
+
+Esta seção abrange documentos de texto simples (`.txt`) além de PDFs.
+
+Um PDF com marcadores, com números de título em sequência ou com títulos claramente distintos do corpo é lido só pelas regras da biblioteca de referência. Texto simples é lido pelas mesmas regras, com os sinais que pode trazer: uma linha curta isolada, tudo em maiúsculas, uma linha sublinhada por uma fileira de `=` ou `-`, uma linha que termina em dois-pontos acima de um bloco recuado, e linhas em branco entre blocos. Um documento sem nada disso é lido por posição, e as suas seções são suposições. Para um documento assim, o modelo da organização pode decidir como ele é lido.
+
+O modelo recebe uma amostra das linhas do documento e as regras de leitura, e responde com o perfil de leitura do documento:
+
+- onde fica o sumário, ou que não há um;
+- onde fica o índice remissivo, ou que não há um;
+- o que marca cada nível de título.
+
+Um PDF e um texto simples diferem na forma como o perfil localiza estes elementos:
+
+|  | PDF | Texto simples |
+|---|---|---|
+| Cada linha da amostra traz | a sua página, texto, estilo (tamanho, negrito, itálico, fonte, maiúsculas), número de título e se está isolada | o seu número de linha, texto, sinais, contagem de palavras, se abre um bloco e número de título |
+| Sumário e índice remissivo são localizados por | página | linha |
+| Um nível de título é marcado por | tamanho, negrito, itálico, tudo em maiúsculas, número de título, fonte | tudo em maiúsculas, número de título, sublinhado (`=` ou `-`), linha isolada, dois-pontos acima de um bloco recuado, máximo de palavras |
+
+Por exemplo, o nível 1 de um PDF pode ser negrito, 14 pt, tudo em maiúsculas, e o nível 2 numerado 1.2, em negrito. O nível 1 de um texto simples pode ser tudo em maiúsculas e sublinhado com `=`, e o nível 2 numerado 1.2.
+
+As regras aplicam então esse perfil a cada linha. O sumário e o índice remissivo ficam fora das seções e das passagens, como em qualquer outro documento. Um perfil que não se ajusta ao documento não é usado, e as regras leem o documento sozinhas. Um perfil não se ajusta quando:
+
+- um nível de título nomeia um sinal que o formato não traz, como um tamanho de fonte em texto simples;
+- localiza o sumário ou o índice remissivo por página em texto simples, ou por linha em um PDF;
+- o seu sumário ou índice remissivo passa do fim do documento;
+- o seu sumário e o seu índice remissivo se sobrepõem;
+- não nomeia sumário, índice remissivo nem nível de título algum;
+- deixa de fora todas as páginas ou todas as linhas;
+- um nível de título tem o estilo do corpo, sem número de título que o diferencie;
+- nenhuma linha do documento tem o estilo de um nível de título;
+- transforma em títulos mais de um terço das linhas do corpo.
+
+O perfil é guardado com o documento de acordo com o conteúdo dele, então um arquivo inalterado nunca é enviado de novo e as suas seções permanecem as mesmas entre varreduras. Um steward pode corrigir o perfil no painel de detalhes do documento: a correção de um PDF dá páginas e estilos de letra, a de um texto simples dá linhas e sinais de texto. A correção é verificada da mesma forma e substitui o perfil do modelo até o arquivo mudar.
+
+Duas configurações em **Admin → AI Models** ativam isso:
+
+- um modelo para `library_pdf_structure`, que não tem padrão;
+- **Read the structure of unstructured PDFs and plain text with this model** (`library.pdf_structure_by_model` em `PUT /admin/ai-models`), desativado por padrão.
+
+O modelo só é consultado sobre um PDF ou texto simples em que as regras não encontram estrutura, e só enquanto as duas estiverem definidas. Nos demais casos as regras leem o documento sozinhas. Qualquer outro formato é lido só pelas regras. Um modelo nomeado cujo fornecedor não tem chave faz a indexação do documento falhar com o motivo, assim como uma chamada ao modelo que falha: as regras não o leem no lugar dele.
 
 ## Segredos Criptografados por Organização {: #per-org-encrypted-secrets }
 
@@ -680,7 +728,7 @@ Quatro laços em segundo plano iniciam durante o lifespan da app (`api/app.py`):
 | --------- | ---------- | --------- |
 | Laço de atualização de MV | 30 s | Consulta `get_due_for_refresh()`, executa CTAS ou DELETE+INSERT em MVs desatualizadas |
 | Avaliação da replicação quente | `replication.hot_interval` | Promove uma tabela cuja contagem de instruções passou do seu limite e solicita sua réplica; rebaixa uma que caiu abaixo da metade. Roda no único processo que detém o bloqueio do agendador |
-| Carregador de tabelas quentes | Configurável | Carrega pequenas tabelas de referência em cache em memória para acesso sub-milissegundo |
+| Atualização das hot tables | `hot_tables.refresh_interval` | Lê de novo, da sua fonte, cada tabela mantida em memória, e descarta as que não consegue ler. Roda em cada worker, sobre as linhas do próprio worker |
 | Poller de fonte API | Intervalo por fonte | Rebusca e recacheia fontes remotas REST/GraphQL/gRPC |
 
 ### Tabelas quentes e tabelas replicadas sob carga {: #hot-tables-and-replicated-when-busy-tables }
@@ -692,6 +740,12 @@ Quatro laços em segundo plano iniciam durante o lifespan da app (`api/app.py`):
 | Fria | Fonte remota | Padrão | 50–500 ms |
 
 Uma tabela fica em no máximo um dos dois: uma tabela gerida pela camada quente não é replicada por estar sob carga.
+
+Uma tabela pequena que o motor lê é respondida da memória por padrão. A primeira instrução que o motor executa em uma tabela com no máximo `hot_tables.auto_threshold` linhas (1.000 por padrão), ou na tabela de destino igualmente pequena de um relacionamento, por exemplo em um join com uma tabela de outra fonte, a carrega inteira na memória do worker que atendeu a leitura. As instruções seguintes que o motor executa ali são respondidas a partir dessas linhas. Uma instrução que vai direto à própria fonte não carrega nada, e lê as linhas atuais dessa fonte mesmo enquanto a tabela está em memória.
+
+- **Uma gravação feita pelo Provisa** aparece na leitura seguinte em todos os workers. A gravação muda uma marca mantida para a tabela no Redis compartilhado, ou no plano de controle quando a implantação não tem Redis compartilhado ou a plataforma tem várias regiões. Um worker verifica a marca antes de responder da memória, e lê a fonte quando a marca mudou. A verificação é uma ida e volta a esse armazenamento para cada instrução respondida a partir de uma tabela mantida em memória.
+- **Uma mudança feita na fonte fora do Provisa** aparece depois do intervalo de atualização, `hot_tables.refresh_interval` (a vida padrão de uma view materializada, 300 segundos, quando não está definido).
+- **Para desativar isso em uma tabela**, defina `hot: false` na tabela no arquivo de configuração. `hot: true` carrega a tabela quando o servidor inicia e responde todas as leituras dela da memória. Nenhuma tabela é mantida além de `hot_tables.max_rows` (o limite de tamanho acima quando não está definido) ou `hot_tables.max_bytes`.
 
 ## Importação de Metadados (Hasura v2 / DDN) {: #metadata-import-hasura-v2-ddn }
 
@@ -741,7 +795,7 @@ Uma função nomeia, em ordem, as funções de que herda em `parents`. Na constr
 
 **Propriedades.** Uma propriedade (limite de taxa, `max_rows`, um valor de sessão) vem da própria função ou, senão, do primeiro ancestral que a define, buscado em profundidade na ordem declarada dos pais.
 
-Uma função pai deve existir, ser nomeada uma vez, não ser a própria função e não fechar um ciclo. Uma função da qual outras funções herdam não pode ser excluída até que todas as funções filhas sejam reatribuídas a outro pai.
+Uma função pai deve existir e ser nomeada uma única vez. Uma função não pode ser a própria pai, nem diretamente nem por meio de um ciclo. Uma função da qual outras funções herdam não pode ser excluída até que todas as funções filhas sejam reatribuídas a outro pai.
 
 As funções padrão são definidas em `core/standard_roles.yaml`, escritas em todo esquema de modelo a cada `init_schema` (`db.assert_standard_roles`) e recusadas pelas superfícies de administração e pelo carregador de configuração. Cada uma é um único trabalho: `viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin` e `platform_admin`. Uma requisição age com as funções que nomeia, cada uma verificada como atribuída no ambiente que a atende; várias funções agem como uma única meta-função, a união dos seus direitos (`security/meta_role.py`). Como funções e atribuições são linhas no esquema de cada ambiente, o que uma pessoa pode fazer em um ambiente vem apenas do que está atribuído ali, e nenhum ambiente substitui um direito. A função de sandbox que um visitante de "Try it Out" tem é uma união de funções padrão; o visitante lê as colunas de uma demo copiada pelas concessões que nomeiam `viewer` ou `data_steward`, que o sandbox herda.
 

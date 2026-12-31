@@ -2,15 +2,16 @@
 
 ## Execution Model
 
-Every query ends up running through the federation engine, which is what lets any source join any other. How a source gets there depends on how Provisa can reach it, and that puts each source in one of five groups.
+Every query ends up running through the federation engine, which is what lets any source join any other. How a source gets there depends on how Provisa can reach it, and that puts each source in one of six groups.
 
 | Category | Has Direct Driver | Has Federated Connector | Examples |
 | --- | --- | --- | --- |
 | **Direct-capable** | Yes | Yes | PostgreSQL, MySQL, MariaDB, SingleStore, SQL Server, Oracle, DuckDB |
-| **Federation only** | No | Yes | Redshift, Druid, Exasol, Hive, Iceberg, Delta Lake, Hive (S3-backed) |
+| **Federation only** | No | Yes | Redshift, Exasol, Hive, Iceberg, Delta Lake, Hive (S3-backed) |
 | **Direct-read (replica)** | Yes | Yes | Snowflake, Databricks, ClickHouse. The driver reads data and lands a replica; queries run against the replica in the active engine |
 | **Direct (no cross-source connector)** | Yes | No | Athena. Single-source statements run whole in Athena; cross-source joins land a full replica |
-| **Materialize → Federation** | No | No | REST/OpenAPI, remote GraphQL, gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (push receiver), GovData, SharePoint, Salesforce, ServiceNow, Cloud inventory, Splunk, Qdrant, Azure Cosmos DB, Logs, Google Workspace, Microsoft 365, QuickBooks Online |
+| **Read live by Provisa** | No | A reader Provisa runs | REST/OpenAPI, remote GraphQL, OData, Power BI, Trino, Elasticsearch, Druid, Azure Cosmos DB, SharePoint, Salesforce, ServiceNow, Jira, Cloud inventory, Splunk, GovData |
+| **Materialize → Federation** | No | No | gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (push receiver), Logs, Google Workspace, Microsoft 365, QuickBooks Online |
 
 **Direct-capable** sources answer a query that touches only them through their own driver, in under 100 ms, without going through the federation engine. They keep their full connector, so they still join other sources through the engine.
 
@@ -19,6 +20,8 @@ Every query ends up running through the federation engine, which is what lets an
 **Direct-read (replica)** sources have a DirectDriver that reads from the warehouse natively (Arrow-native where it can) and lands a replica in the active engine's materialization store. Queries then run against that replica. See [Warehouses as Named Sources](#warehouses-as-named-sources).
 
 **Direct (no cross-source connector)** sources have a DirectDriver that runs a single-source statement whole in the source, with every filter, column and limit pushed down. There's no Trino connector for them, so when a statement joins one with another source, the driver reads the data and lands a replica, and the join runs against that replica in the active engine.
+
+**Read live by Provisa** sources go through a reader that Provisa runs for them. The reader speaks PostgreSQL, so the DuckDB, PostgreSQL and ClickHouse engines attach it as they would a PostgreSQL database, and nothing is copied first. It sends the source every filter, column and limit the source can apply exactly. The engine applies the rest. On the Trino engine, a source Trino has its own connector for, such as Elasticsearch or Druid, is read through that connector. An engine that can't attach the reader lands a replica.
 
 **Materialize** sources have no federated connector either. Provisa fetches their data, on startup or at query time, and caches it as Parquet in S3 or in PostgreSQL. From there the federation engine can reach it for cross-source queries.
 
@@ -78,7 +81,7 @@ Wire-compatible databases reuse a base wire's JDBC driver, native async driver a
 
 #### `oracle`
 
-Oracle results are read as Arrow through python-oracledb (version 26.1 or later is required). Column types that python-oracledb has no Arrow form for are cast in the database: `ROWID` and `UROWID` read as text, `JSON` reads as json, and `XMLTYPE` reads as text. Object-type, BFILE and nested-cursor columns are refused by name. To read a refused column, select it cast to a type it reads (for example its text).
+Oracle results are read as Arrow through python-oracledb (version 26.1 or later is required). Column types that python-oracledb has no Arrow form for are cast in the database: `ROWID` and `UROWID` read as text, `JSON` reads as json, and `XMLTYPE` reads as text. Object-type, BFILE and nested-cursor columns are refused. To read a refused column, select it cast to a type it reads (for example its text).
 
 #### `saphana`
 
@@ -112,7 +115,7 @@ For an organization whose sources are held to public addresses (a sandbox, or an
 | `mysql` | `ssl_mode`, `connect_timeout`, `charset` |
 | `mssql` | `driver`, `Encrypt`, `TrustServerCertificate` |
 
-Any other option is refused by name. That covers options that name another host, a file, a service, an init command or a local file load. A self-hosted server and the deployment's own organization can pass any option their driver accepts.
+Any other option is refused. That covers options that name another host, a file, a service, an init command or a local file load. A self-hosted server and the deployment's own organization can pass any option their driver accepts.
 
 Detect is a button on the form. It runs read-only checks against the connection the form describes, on the active engine, written in the source's SQL dialect over rows the statement makes itself. It ticks the capabilities that passed and shows the source's own error for those that failed. Nothing is saved until the form is. After changing the URL or the dialect, press Detect again.
 
@@ -129,13 +132,13 @@ A network URL's host is checked like any other source's host (sandbox and multi-
 | `athena` | AthenaDriver | — | athena | Partial (INSERT always; UPDATE/DELETE/MERGE on Iceberg only) | Serverless S3 query; single-source runs whole in Athena; cross-source lands a replica; `region` required in `federation_hints` |
 | `fabric` | MssqlWarehouseDriver | — | tsql | Federated | Microsoft Fabric Warehouse; T-SQL over TDS, Azure AD auth; lands replica |
 | `synapse` | MssqlWarehouseDriver | — | tsql | Federated | Azure Synapse SQL; T-SQL over TDS, Azure AD auth; lands replica |
-| `trino` | SQLAlchemyDriver | — | — | Federated | Remote Trino/Presto coordinator read via the SQLAlchemy trino dialect; lands replica on any engine |
+| `trino` | SQLAlchemyDriver | — | — | Federated | A remote Trino or Presto coordinator, read live. `database` is `catalog` or `catalog/schema`. Port 443 uses HTTPS. The password is a vault or environment reference |
 
 #### `athena`
 
 Amazon Athena is a serverless query service over data in S3, billed per byte scanned. A statement on Athena's tables alone goes straight to Athena, with filters, column lists and `LIMIT` pushed down, so Athena scans and bills only the bytes that statement needs. A statement that joins an Athena table with any other source first lands a full replica from Athena. That reads the whole table, and Athena bills for it; the join then runs against the replica. The source's Replicate and load-protection settings decide how often a landing runs, and this note is the only warning about that cost.
 
-**Discovery.** Register Table calls Athena's metadata API: `ListDatabases`, `ListTableMetadata` and `GetTableMetadata`. These calls run no query, so listing databases and tables and reading a table's columns cost nothing per byte. A table's columns are fetched only when you select that table, with partition keys after the regular columns. `array<…>`, `map<…>` and `struct<…>` become `text`, and an unknown type is refused by name.
+**Discovery.** Register Table calls Athena's metadata API: `ListDatabases`, `ListTableMetadata` and `GetTableMetadata`. These calls run no query, so listing databases and tables and reading a table's columns cost nothing per byte. A table's columns are fetched only when you select that table, with partition keys after the regular columns. `array<…>`, `map<…>` and `struct<…>` become `text`, and an unknown type is refused.
 
 **Source fields.**
 
@@ -194,8 +197,8 @@ With a role assumed per call (credential chain for the base session):
 The DuckDB engine issues `ATTACH 'md:<database>'`; for a share, `database` is the share address (`_share/...`), so the attach is `md:_share/...`.
 
 - **Token handling.** The engine signs in with `SET GLOBAL motherduck_token = ?`, the token passed as a bound value. It is in no statement's text, so no log, trace or error carries it.
-- **No token.** A source with no `password` is refused by name before anything is attached (`a MotherDuck source signs in with its token (the password field); none is set`). Without the check, the extension would start an interactive sign-in and wait about a minute. A source with no `database` is refused too.
-- **One account per engine.** One engine signs in to one MotherDuck account. A second MotherDuck source with a different token is refused by name: "one DuckDB engine reads one MotherDuck account".
+- **No token.** A source with no `password` is refused before anything is attached (`a MotherDuck source signs in with its token (the password field); none is set`). Without the check, the extension would start an interactive sign-in and wait about a minute. A source with no `database` is refused too.
+- **One account per engine.** One engine signs in to one MotherDuck account. A second MotherDuck source with a different token is refused: "one DuckDB engine reads one MotherDuck account".
 - **Writes** go through the engine, as on the Postgres engine.
 
 **Hybrid (dual) execution** needs no setting. On the DuckDB engine every source is attached on one connection, so a statement joining a DuckDB file source's table with a MotherDuck table runs as one DuckDB statement, and MotherDuck decides where each part runs.
@@ -209,9 +212,9 @@ A MotherDuck source is served by the DuckDB and Postgres engines only. No other 
 | Source Type | Direct Driver | Connector Name | Dialect | Mutations | Notes |
 | ------------ | -------------- | ----------------- | ----------------- | ----------- | ------- |
 | `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federated | Reads via clickhouse-connect (HTTP); `secure: "true"` in `federation_hints` for TLS; `native_port` for the PostgreSQL engine's binary attach |
-| `druid` | — | druid | druid | No | — |
+| `druid` | — | druid (Trino) | druid | No | Read live from the broker's `host` and `port`. On the Trino engine, Trino's connector reads it |
 | `exasol` | — | exasol | exasol | No | — |
-| `elasticsearch` | HTTP (native engines) | elasticsearch (Trino) | — | No | On Trino the connector reads it, its properties from the type's mapping DSL; on every other engine Provisa reads the index over HTTP (indices and mapping for Register Table, a scroll read for landing) and lands the rows |
+| `elasticsearch` | — | elasticsearch (Trino) | — | No | Read live. Its tables are the cluster's indices, their aliases, and any you define in `mapping.tables`, with columns from the index mapping. On the Trino engine, Trino's connector reads it, its properties from the type's mapping DSL |
 | `pinot` | — | pinot | — | No | Trino `pinot` connector; `pinot.controller-urls` = host:port of the Pinot controller |
 
 ### Data Lake / Open Table Formats
@@ -229,13 +232,14 @@ These source types are federation-only. They have no direct driver and no dialec
 
 `mongodb`, `cassandra`, and `redis` have Trino connectors (`redis` builds its properties from the type's mapping DSL).
 
-| Source Type | Connector Name | Mutations |
-| ------------ | ----------------- | ----------- |
-| `mongodb` | mongodb | No |
+| Source Type | Connector Name | Mutations | Notes |
+| ------------ | ----------------- | ----------- | --- |
+| `mongodb` | mongodb (Trino) | No | On the DuckDB engine, collections are read from a replica. Set `cache_ttl` on the source or table, or use `change_signal: native`; without one, reads are refused |
+| `cosmosdb` | — | No | Read live. `host` is the account endpoint. Sign in with the account key, or with a Microsoft Entra service principal: set `federation_hints.auth` to `entra`, with `federation_hints.tenant_id` and `federation_hints.client_id`. Cosmos DB holds no schema, so a table has the columns you register |
 | `cassandra` | cassandra (Trino); CQL read over cassandra-driver on every other engine | No | Keyspaces are schemas; Register Table lists a keyspace's tables and types columns from the cluster's schema metadata (partition keys as primary keys); the `cassandra` extra installs the driver |
 | `redis` | redis (Trino); HTTP-free redis-py read on every other engine | No | A key prefix `<table>:*` is a table and a hash is a row; Register Table lists the prefixes present and types a prefix's columns from its hashes (a `mapping.tables` entry overrides pattern, key column, value type and columns) |
 
-**Redis on the hosted engines.** Redis is not available where the organization's engine is one of the hosted platform's provisioned engines. Trino reads a Redis catalog's tables from description files in a directory of the catalog's own, and a hosted engine cannot be given one while it runs. Saving or applying a Redis source there is refused by name (HTTP 422, `sources.redis_needs_engine_files`); a self-hosted deployment reads Redis as described above.
+**Redis on the hosted engines.** Redis is not available where the organization's engine is one of the hosted platform's provisioned engines. Trino reads a Redis catalog's tables from description files in a directory of the catalog's own, and a hosted engine cannot be given one while it runs. Saving or applying a Redis source there is refused (HTTP 422, `sources.redis_needs_engine_files`); a self-hosted deployment reads Redis as described above.
 
 ### Qdrant
 
@@ -257,7 +261,7 @@ Anything else (an aggregate, a `GROUP BY`, a computed or masked column, an order
 
 **Writes.** `INSERT`, `UPDATE` and `DELETE` on a collection run in Qdrant:
 
-- `INSERT … VALUES` names the `id` column and writes new points. An `id` the collection already holds is refused by name. The check reads the ids first, so it is not atomic with the write.
+- `INSERT … VALUES` names the `id` column and writes new points. An `id` the collection already holds is refused. The check reads the ids first, so it is not atomic with the write.
 - `INSERT … ON CONFLICT (id) DO UPDATE SET c = EXCLUDED.c, …` is an upsert. Columns the statement does not set keep their values.
 - `UPDATE` and `DELETE` act on the points their `WHERE` selects, as a Qdrant filter; a condition with no filter form is refused.
 - A text written to a vector column is embedded by the column's model. A vector written to it must have the model's dimensions.
@@ -305,7 +309,7 @@ Each line's words are searched for, with its own sonnet's points left out throug
 | `websocket` | External WebSocket feed: connect, subscribe, receive events; results materialized | No |
 | `rss` | RSS 2.0 / Atom feed: poll, watermark by pubDate/updated; results materialized | No |
 
-**Kafka on the hosted engines.** On the hosted platform's provisioned engines a Kafka source must name a schema registry (`schema_registry_url`). One whose topics' columns only the model declares is refused by name when saved or applied (HTTP 422, `sources.kafka_needs_schema_registry`), since its table descriptions would need a directory the running engine cannot be given. SASL credentials reach those engines in memory (see [Security](security.md#the-federation-engine-trino)).
+**Kafka on the hosted engines.** On the hosted platform's provisioned engines a Kafka source must name a schema registry (`schema_registry_url`). One whose topics' columns only the model declares is refused when saved or applied (HTTP 422, `sources.kafka_needs_schema_registry`), since its table descriptions would need a directory the running engine cannot be given. SASL credentials reach those engines in memory (see [Security](security.md#the-federation-engine-trino)).
 
 ### Push Receiver
 
@@ -360,8 +364,8 @@ A path with any other scheme (`ftp://`, say) is refused: "DuckDB reads no file a
 **Downloading a file.** A `csv` or `parquet` source can instead be given its file by download. Choose **Download a copy** on the source form and name one file: a path on the server, an `https://` address, or an `s3://` address read with the credentials the form keeps for the store. Provisa streams the file through the upload path into `files/<source id>/<file name>` in the organization's folder, with the same size limit, storage and replacement as an upload, and the source reads that copy.
 
 - **When it is fetched again.** The source's cache TTL decides. A table built from the source fetches the file again first once its TTL has lapsed since the copy was made. With a TTL of -1 the file is fetched once and kept.
-- **Paths on the server.** A server path must be a file under a directory listed in the setting `sources.download_roots` (environment `PROVISA_SOURCES_DOWNLOAD_ROOTS`), once its symlinks are followed. None is listed by default. A path outside them is refused by name and nothing is copied.
-- **Many organizations.** On a server of many organizations (`multitenancy: true`) a server path is refused by name whatever the setting holds, and only `https://` and `s3://` are offered. An address whose host resolves inside the server's own network (private, loopback or link-local) is refused by name too, at every redirect.
+- **Paths on the server.** A server path must be a file under a directory listed in the setting `sources.download_roots` (environment `PROVISA_SOURCES_DOWNLOAD_ROOTS`), once its symlinks are followed. None is listed by default. A path outside them is refused and nothing is copied.
+- **Many organizations.** On a server of many organizations (`multitenancy: true`) a server path is refused whatever the setting holds, and only `https://` and `s3://` are offered. An address whose host resolves inside the server's own network (private, loopback or link-local) is refused too, at every redirect.
 - **Its table, as a draft.** When the source is created, the form offers to set up its table at once, as a draft, in the domain you pick. The table is named after the source and typed from the file as Register Table would propose it, and it stays out of service until a steward takes it out of draft. The choice is on by default.
 - **Through Polly.** Give Polly one fully resolved path to a single CSV or Parquet file and it proposes the source with its download and draft table, and creates it once you confirm. A directory, a glob or several files becomes a files source instead.
 
@@ -385,6 +389,12 @@ A folder shared without encryption must be mounted with locks that reach every n
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+A `files` source reads only what is under its path:
+
+- **A path that names one file** has that file alone. To read the files beside it, give the folder.
+- **A table's file pattern** is relative to the source's folder. A pattern that climbs out of the folder, names a place of its own or holds `${` is refused.
+- **A link that leads out of the folder** is not followed. A table reached through one is refused, and the message names the link. The source's other tables stay readable.
 
 Any `files` source can also declare a `crawl` in its mapping, with the same settings listed under [Wikipedia](#wikipedia). The source then reads web pages first and lands each HTML data table and each linked CSV, TSV, Excel, JSON, DOCX or PPTX file in its directory as a table. A crawl does not land Parquet files. Download the file and register it as a `parquet` source.
 
@@ -486,7 +496,7 @@ sources:
       format: macos_install
 ```
 
-A log of files takes `glob` and `format`, and `pattern` and `record_start`, which only the `regex` format takes. A key the mapping does not know is refused by name.
+A log of files takes `glob` and `format`, and `pattern` and `record_start`, which only the `regex` format takes. A key the mapping does not know is refused.
 
 ```yaml
     mapping:
@@ -496,7 +506,7 @@ A log of files takes `glob` and `format`, and `pattern` and `record_start`, whic
       record_start: '\d{4}-\d{2}-\d{2} '   # a stack trace joins the line it follows
 ```
 
-A `logs` source holds one log. A list of logs (`logs`) and a log read by way of another source (`via`) are refused by name, with a pointer to the source that holds the log.
+A `logs` source holds one log. A list of logs (`logs`) and a log read by way of another source (`via`) are refused, with a pointer to the source that holds the log.
 
 **The log of a database that is not registered.** This is set up in a configuration file only. Set `preset: postgresql` in place of a format, and name the database in `describes`. The preset says which columns hold the statement, when it ran, and who ran it. It takes `format` and `line_prefix` as above.
 
@@ -527,7 +537,7 @@ In the Sources form, a Logs source is "Log files" under File. The form asks for 
 
 The **Preview** button shows the files the glob matches, the columns the format gives, and the first 20 rows from the newest file, before anything is saved. A PostgreSQL source's log has the same button.
 
-**The glob.** It must be a full path; `~` is expanded, and a relative path is refused ("name the files by their full path"). It is matched with Python's `glob` in non-recursive mode, so `**` behaves like `*` and matches within one directory level. Only regular files are taken, in name order. An empty file is skipped until it has bytes. The glob may name an environment variable, as in `${env:LOG_DIR}/*.log`. The source keeps the reference as written and resolves it each time the files are read; a variable that is not set is refused by name.
+**The glob.** It must be a full path; `~` is expanded, and a relative path is refused ("name the files by their full path"). It is matched with Python's `glob` in non-recursive mode, so `**` behaves like `*` and matches within one directory level. Only regular files are taken, in name order. An empty file is skipped until it has bytes. The glob may name an environment variable, as in `${env:LOG_DIR}/*.log`. The source keeps the reference as written and resolves it each time the files are read; a variable that is not set is refused.
 
 **Every row's own columns.** In a log of files, these come before the format's columns:
 
@@ -686,7 +696,7 @@ Only tables that editors mark as data tables (`table.wikitable`) become tables, 
 
 ### Enterprise SaaS Connectors
 
-Google Workspace and Microsoft 365 are read by loaders of their own; see [Google Workspace and Microsoft 365](#google-workspace-and-microsoft-365). SharePoint, Salesforce, ServiceNow, Jira, cloud inventory and Splunk are read through drivers that run as their own process and speak the PostgreSQL wire protocol (`pgwire-sharepoint`, `pgwire-salesforce`, `pgwire-servicenow`, `pgwire-jira`, `pgwire-cloudops`, `pgwire-splunk`), so none of them has a direct driver. On the DuckDB engine the driver's endpoint is attached live through the postgres extension: Register Table lists the connector's tables from the attached catalog, queries read the connector in place, and filters and projections are pushed down to it. Every other engine lands the rows in the materialize store for federation. The driver bundles are fetched per OS and architecture from a pinned release (`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`; macOS arm64, Linux x86_64, Windows x86_64). An operator can instead name a bundle folder built for this host, per connector, under Admin → Settings → Connector servers (`connectors.<connector>.bundle_dir`); see [Admin](admin.md). All five Trino connectors (Jira has none) always match names case-insensitively, as each product itself does.
+Google Workspace and Microsoft 365 are read by loaders of their own; see [Google Workspace and Microsoft 365](#google-workspace-and-microsoft-365). SharePoint, Salesforce, ServiceNow, Jira, cloud inventory and Splunk are read through drivers that run as their own process and speak the PostgreSQL wire protocol (`pgwire-sharepoint`, `pgwire-salesforce`, `pgwire-servicenow`, `pgwire-jira`, `pgwire-cloudops`, `pgwire-splunk`), so none of them has a direct driver. On the DuckDB, PostgreSQL and ClickHouse engines the driver's endpoint is attached live as a PostgreSQL server: Register Table lists the connector's tables from the attached catalog, queries read the connector in place, and filters and projections are pushed down to it. Every other engine lands the rows in the materialize store for federation. The driver bundles are fetched per OS and architecture from a pinned release (`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`; macOS arm64, Linux x86_64, Windows x86_64). An operator can instead name a bundle folder built for this host, per connector, under Admin → Settings → Connector servers (`connectors.<connector>.bundle_dir`); see [Admin](admin.md). All five Trino connectors (Jira has none) always match names case-insensitively, as each product itself does.
 
 #### `sharepoint`
 
@@ -817,7 +827,7 @@ Table search (natural language) matches each table's name, label and theme. Once
 
 A Jira Cloud site is read and written through its own Calcite adapter. A table of a Jira source is a **form**: one project and one issue type, and the fields its columns read. Register Table lists every form the account can create an issue of, grouped by project; selecting one reads that form's fields from Jira, and listing the forms does not. Every form has the columns `key` (its primary key), `id`, `summary`, `status`, `created` and `updated`, then one column per chosen field, named as the adapter names it: the field's name in snake case (`Story Points` is `story_points`). A field whose name is already a column's is named by its field id (`customfield_10099`), so every field can be chosen. A user field holds the account id; its display name is a field of its own (`assignee.displayName`, column `assignee_name`). Columns Jira writes itself are read only: `key`, `id`, `created`, `updated`, a user field's display name, and a field of a shape the adapter does not know, which it serves as JSON text. Registering one marks it "Read only: Jira sets it" in its description where it has none, and a write that sets it is refused by the server, naming it.
 
-A form's table names its project and issue type in its `arguments` (`project`, `issue_type`), and each column reads the field its `path` names (a field id or a field's name), or the field of its own name. A table registered from the admin gets both from Jira; a configuration states them. A Jira table fixing anything else, or missing either, is refused by name.
+A form's table names its project and issue type in its `arguments` (`project`, `issue_type`), and each column reads the field its `path` names (a field id or a field's name), or the field of its own name. A table registered from the admin gets both from Jira; a configuration states them. A Jira table fixing anything else, or missing either, is refused.
 
 | Source field | Adapter property | Notes |
 | --- | --- | --- |
@@ -1004,7 +1014,7 @@ Google matches each scope exactly. A broader scope does not cover a narrower one
 
 A check that cannot be made asks for a read; it never reports "unchanged". Calendar and task tables are read whole at each refresh. The mail replicas of a Microsoft 365 or Google Workspace source are kept in place: each part of a mailbox is written as it arrives and can be queried at once. A Google Workspace source that narrows by `mail_search` is read again whole on every refresh, because only Google can say what a search matches.
 
-**Writes.** `INSERT`, `UPDATE` and `DELETE` on `events`, `event_attendees` and `tasks` go to the provider through one write path for both types. An `UPDATE` or `DELETE` names its rows by `provider`, `account` and `id`; an attendee is named by `event_id` and `address`. One occurrence of a series is named by `series_id` and `original_start_at`. Google gives an occurrence of an all-day series a day and no time, so it is named by `series_id` and `original_start_date`. Microsoft gives every occurrence an `original_start_at`, all-day ones included, and refuses `original_start_date` by name. A write that sets a column outside the table's writable set is refused by name. Google writes with `sendUpdates=all` when `calendar_send_updates` is on and `sendUpdates=none` when it is off. Microsoft Graph cannot make such a change silently, so a change to a meeting's attendees is refused, naming the setting.
+**Writes.** `INSERT`, `UPDATE` and `DELETE` on `events`, `event_attendees` and `tasks` go to the provider through one write path for both types. An `UPDATE` or `DELETE` names its rows by `provider`, `account` and `id`; an attendee is named by `event_id` and `address`. One occurrence of a series is named by `series_id` and `original_start_at`. Google gives an occurrence of an all-day series a day and no time, so it is named by `series_id` and `original_start_date`. Microsoft gives every occurrence an `original_start_at`, all-day ones included, and refuses `original_start_date` by name. A write that sets a column outside the table's writable set is refused. Google writes with `sendUpdates=all` when `calendar_send_updates` is on and `sendUpdates=none` when it is off. Microsoft Graph cannot make such a change silently, so a change to a meeting's attendees is refused, naming the setting.
 
 **Exclusions.** Mail is read only; no statement changes a mailbox. `calendars`, `task_lists` and every mail table take no writes. Gmail's Spam and Trash are left out unless `mail_include_spam_trash` is on. Google's Tasks API keeps only the day a task is due, and has no reminder.
 
@@ -1065,7 +1075,7 @@ GitHub and GitLab are branded sources carried by `graphql_remote`: each appears 
 
 #### Shopify {: #shopify }
 
-Shopify is a branded source carried by `graphql_remote`, over a store's Admin GraphQL API. The form asks for the store name (the part of its admin address before `.myshopify.com`), the API version (filled in with `2026-10`, the newest stable version when the shipped schema was taken) and an Admin API access token, sent in the `X-Shopify-Access-Token` header. The endpoint is `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Adding the source checks the token and registers no tables; its tables are offered under the namespace `shopify`. Shopify prices each query and refuses one over 1,000 points, so a table is priced with the columns chosen when it is registered and refused with Shopify's numbers when it is over; a throttled read waits as long as Shopify says its bucket needs. See [Remote schemas: Shopify](remote-schemas.md#shopify). Not yet read against a live store.
+Shopify is a branded source carried by `graphql_remote`, over a store's Admin GraphQL API. The form asks for the store name (the part of its admin address before `.myshopify.com`), the API version (filled in with `2026-10`, the newest stable version when the shipped schema was taken) and an Admin API access token, sent in the `X-Shopify-Access-Token` header. The endpoint is `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Adding the source checks the token and registers no tables; its tables are offered under the namespace `shopify`. Shopify prices each query and refuses one over 1,000 points, so a table is priced with the columns chosen when it is registered and refused with Shopify's numbers when it is over; a throttled read waits as long as Shopify says its bucket needs. See [Remote schemas: Shopify](remote-schemas.md#shopify).
 
 #### Stripe {: #stripe }
 
@@ -1152,7 +1162,7 @@ A `powerbi` source reads what Power BI holds about your data: its workspaces, it
 | `workspaces` | The ids of the workspaces read |
 | `activity_days` | How many days of the activity log are read, 1 to 28 |
 
-The client secret must be a `${secret:NAME}` reference. A source that gives the secret as a value is refused when it is saved, and the secret is never written into the source's code. A source with no workspaces, or with `activity_days` outside 1 to 28, is refused by name. Power BI keeps 28 days of activity.
+The client secret must be a `${secret:NAME}` reference. A source that gives the secret as a value is refused when it is saved, and the secret is never written into the source's code. A source with no workspaces, or with `activity_days` outside 1 to 28, is refused. Power BI keeps 28 days of activity.
 
 **What it calls.** The service principal signs in with the client credentials grant twice, once for the Power BI REST API and once for the Fabric REST API. Then the source calls:
 
@@ -1293,10 +1303,8 @@ sources: Provisa starts the bundled `pgwire-govdata` server for it, with the key
 credentials in the server's environment, and each engine reaches that server the way it reaches a
 sibling's. DuckDB, Postgres and ClickHouse attach it live and read its tables in place, so an
 AskAmerica table joins tables of other sources, sits under views and is delivered like any other.
-Trino reads it live, as a catalog of its own PostgreSQL connector pointed at the same server,
-once that route's integration test passes in CI; until then Trino reads a replica landed through
-the server: a copy of the table kept in the materialization store, as fresh as its last refresh
-under the table's cache and replication settings rather than read at query time. A table is read from
+Trino has no connector for it. It reads a replica landed through the server, as fresh as its last
+refresh under the table's cache and replication settings. A table is read from
 the adapter schema it names (`sec`, `econ`, and so on).
 
 The server mounts its schemas from object storage before it accepts a connection, which takes
@@ -1399,7 +1407,7 @@ tables:
 
 The registration derives four things from that text:
 
-- **Lineage.** The contract already names its target dataset, so the registration parses it the way `extract_inputs` parses SQL and resolves it to the governed table. There's one definition and no second copy to drift. A contract that names an ungoverned dataset fails loudly at registration, so it never lands rows nobody asked for.
+- **Lineage.** The contract already names its target dataset, so the registration parses it the way `extract_inputs` parses SQL and resolves it to the governed table. There's one definition and no second copy to drift. A contract that names an ungoverned dataset is refused at registration.
 - **Columns.** The result envelope belongs to the checker: 16 shipped columns, from `scan_id` through `diagnostics`. Declared columns are read only for their `visible_to`, which must be the same on all of them, and are then replaced.
 - **Watermark.** `scan_time` becomes the watermark, which makes the landing an append. Scan history builds up with no history subsystem.
 - **Promotions.** `freshness_max_timestamp` and `dataset_rows_tested` are promoted out of the `diagnostics` jsonb as typed columns. You can add more the way you would on any other jsonb column.
@@ -1437,9 +1445,9 @@ The file ships empty. The built-in connectors cover the sources that work with n
 
 **DuckDB supports two mechanisms.** An extension exposing a catalog via ATTACH uses `duckdb_attach`; one exposing a read table-function uses `duckdb_scan`. An extension fitting neither pattern is not supported.
 
-**ClickHouse supports three mechanisms**, one per integration-engine shape: a relational DATABASE engine that auto-exposes every remote table (`clickhouse_database`, e.g. Redis/MySQL), a per-table engine whose columns the registry supplies (`clickhouse_table`, e.g. the JDBC/ODBC bridge; the `engine_template` may carry a `{table}` placeholder the runtime binds), and a file/lake/URL engine whose schema ClickHouse infers (`clickhouse_scan`, e.g. HDFS/URL). SQLite (DATABASE engine, file, no server) and Hudi (lakehouse, zero-copy) ship OOTB.
+**ClickHouse supports three mechanisms**, one per integration-engine shape: a relational DATABASE engine that auto-exposes every remote table (`clickhouse_database`, e.g. Redis/MySQL), a per-table engine whose columns the registry supplies (`clickhouse_table`, e.g. the JDBC/ODBC bridge; the `engine_template` may carry a `{table}` placeholder the runtime binds), and a file/lake/URL engine whose schema ClickHouse infers (`clickhouse_scan`, e.g. HDFS/URL). SQLite (DATABASE engine, file, no server) and Hudi (lakehouse, zero-copy) ship with Provisa.
 
-An unknown `kind` value fails loudly at startup, so a typo in a descriptor never quietly leaves a source type unreachable.
+An unknown `kind` value stops startup with an error, so you find a typo in a descriptor at once.
 
 ### Probe gating
 
@@ -1447,9 +1455,9 @@ Availability is verified at attach time against each engine's standard discovery
 
 - **Postgres.** Checks `pg_extension`, then `pg_available_extensions`.
 - **DuckDB.** Runs `INSTALL`/`LOAD` and checks `duckdb_functions()` for the declared `probe_symbol`.
-- **ClickHouse.** Checks `system.table_engines` for the declared `ch_engine`; absent from the build fails loud.
+- **ClickHouse.** Checks `system.table_engines` for the declared `ch_engine`; a build without it is an error.
 
-A declared extension that is not installable fails loud, with no silent skip or fallback. A connector whose probe fails is not active for that deployment.
+A declared extension that cannot be installed is an error. A connector whose probe fails is not active for that deployment.
 
 ### Template variables
 
@@ -1463,7 +1471,7 @@ A template takes raw values and never quotes a placeholder. Provisa writes each 
 - `attach_template`, `scan_template` and `engine_template` are SQL. `{field}` is written as a string literal, `{field:ident}` as an identifier, and `{field:int}` as an integer (a value that is not an integer fails). To join a value with other text, join it in SQL: `'ducklake:' || {path}` in DuckDB, `concat({host}, ':', {port})` in ClickHouse.
 - A placeholder inside quotes in a SQL template (`read_xlsx('{path}')`) fails when the descriptor is read.
 
-A template referencing an unknown field fails loud at attach time, surfacing a descriptor/source mismatch before broken DDL reaches the engine.
+A template referencing an unknown field fails at attach time, before any broken DDL reaches the engine.
 
 ### Examples
 
@@ -1892,6 +1900,8 @@ auth:
 
 `assignments_source: claims` reads role assignments from JWT claims. `assignments_source: provisa` reads them from Provisa's own assignment store.
 
+With several organizations, leave `default_assignments` empty. Each person's role comes from their invitation or their administrator.
+
 With `firebase`, put everything Provisa reads about a person in the account's custom claims, set with the Admin SDK's `set_custom_user_claims`: `roles`, the entitlement lists, and the attributes that row rules compare. Provisa reads the account again while a pgwire or Bolt connection is open, and while a subscription runs if its roles come from claims (`assignments_source: claims`) or `auth.directory` is set. A claim that is only in the token, such as one passed to `create_custom_token` or added by a blocking function, is not on the account. The connection or subscription then ends and asks the person to sign in again. It does the same when a claim is changed on the account or taken off it.
 
 ---
@@ -2133,7 +2143,7 @@ HermiT runs as a separate program, never inside the server. It runs on a pinned 
 
 ### Wikidata
 
-Wikidata is a branded SPARQL source: its endpoint is preset to the Wikidata Query Service and needs no credential. Everything else is the generic SPARQL source—the same User-Agent header, result-format handling and pushdown rules apply. Tables are defined with SPARQL SELECT queries, as on any SPARQL source.
+Wikidata is a branded SPARQL source: its endpoint is preset to the Wikidata Query Service and needs no credential. Everything else is the generic SPARQL source: the same User-Agent header, result-format handling and pushdown rules apply. Tables are defined with SPARQL SELECT queries, as on any SPARQL source.
 
 **Starter tables.** The Wikidata source ships a set of reference tables your organization is likely to join to its own data:
 

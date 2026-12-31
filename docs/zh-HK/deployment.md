@@ -631,7 +631,8 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 ### 先決條件檢查清單 {: #prerequisites-checklist_1 }
 
 - [ ] Kubernetes 1.26+、Helm 3.12+
-- [ ] 支援 `ReadWriteOnce` PVC 的儲存類別（供叢集內具狀態服務使用）
+- [ ] 支援 `ReadWriteOnce` PVC 的儲存類別（供叢集內具狀態服務，以及只有一個 API 複本時的審計記錄缺口資料夾使用）
+- [ ] 有多個 API 複本時（`replicaCount` 大於 1，即預設情況，或 `hpa.enabled`）：審計記錄缺口資料夾需要支援 `ReadWriteMany` PVC 和跨節點檔案鎖的儲存類別，例如 NFSv4。用 `provisa.auditGaps.volume.storageClass` 指明它，或設定 `provisa.auditGaps.volume.enabled=false` 在沒有該資料夾的情況下執行
 - [ ] 叢集可取得各映像（公用或內部登錄檔）
 - [ ] PostgreSQL 端點 + 憑證（若為外部）
 - [ ] Redis 端點 + 憑證（若為外部）

@@ -1,6 +1,6 @@
 # CLI 参考 {: #cli-reference }
 
-`provisa` 命令是通过 pip 安装的嵌入式层级的唯一入口。它启动运行时、管理许可证、触发元数据发布、部署模型、查询任何入口并控制维护横幅。你不需要 Docker、Node 或任何外部服务。
+`provisa` 命令是通过 pip 安装的嵌入式层级的唯一入口。它启动运行时、管理许可证、触发元数据发布、部署模型、以实例支持的任何语言查询它，并控制维护横幅。你不需要 Docker、Node 或任何外部服务。
 
 Provisa 已发布在 PyPI 上。使用 `embedded` extra 安装它，该 extra 还会引入离线 DuckDB 扩展
 和嵌入式 PostgreSQL 模型存储：
@@ -60,7 +60,7 @@ export PROVISA_API_URL=https://acme.provisa.org
 export PROVISA_API_TOKEN=<token>
 ```
 
-接受这些标志的子命令：`api`、`query`、`explain`、`metadata export`、每个 `env` 子命令（`list`、`show`、`create`、`delete`、`diff`、`merge`、`deploy`、`revert`、`redo`、`fetch`、`push`、`pull`）、`maintenance on`、`maintenance off`、`maintenance status`。
+接受这些标志的子命令：`api`、`query`、`explain`、`metadata export`、每个 `env` 子命令（`list`、`show`、`create`、`delete`、`bind`、`diff`、`merge`、`deploy`、`revert`、`redo`、`fetch`、`push`、`pull`）、`maintenance on`、`maintenance off`、`maintenance status`。
 
 ---
 
@@ -246,7 +246,7 @@ provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SEC
 | `--token` | Bearer 令牌；默认为 `$PROVISA_API_TOKEN` |
 | `--timeout` | 默认 30 秒 |
 
-标准输出就是响应体，逐字节一致，成功和被拒绝时都是如此，因此可以读到拒绝的错误代码。HTTP 状态不会回显，除非是错误，此时会向 stderr 打印 `HTTP <status>`。
+标准输出就是响应体，逐字节一致，被拒绝和成功时都是如此，因此可以读到拒绝的错误代码。HTTP 状态不会回显，除非是错误，此时会向 stderr 打印 `HTTP <status>`。
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -273,7 +273,7 @@ provisa api POST /admin/syncing/publish \
 
 ## provisa query {: #provisa-query }
 
-向正在运行的实例发送任何语言的语句并读取应答。它经过客户端使用的同一个入口，因此角色的权利、行规则、脱敏和拒绝都由服务器决定。
+向正在运行的实例发送任何语言的语句并读取应答。它经过客户端使用的同一个终结点（通过 HTTP 或 pgwire 的 SQL、GraphQL、通过 Bolt 的 Cypher、SPARQL、Arrow Flight、gRPC、REST 或 MCP），因此角色的权利、行规则、脱敏和拒绝都由服务器决定。
 
 没有交互模式。SQL 请用 psql 通过 pgwire，Cypher 请用 cypher-shell 通过 Bolt。
 
@@ -305,8 +305,9 @@ provisa query LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
 | 1 | 被拒绝：实例拒绝了该语句（HTTP 4xx） |
 | 2 | 用法错误 |
 | 3 | 未满足 `--expect-refused`：语句被应答，或因另一个代码被拒绝 |
+| 4 | 失败：无法连接到该实例，或它以 5xx 应答 |
 
-`--expect-refused` 请传入完整的错误代码，不要只传一部分。写错的语句同样会被拒绝，而只传一部分的断言会在它上面通过。
+`--expect-refused` 请传入完整的错误代码。写错的语句同样会被拒绝，而不带代码的断言会在它上面通过。
 
 ```bash
 # Run a SQL query as the analyst role
@@ -385,7 +386,7 @@ provisa explain cypher \
 都属于服务器，因此无论以何种方式调用该操作，它们都同样适用。
 
 ```
-provisa env {list,show,create,delete,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
+provisa env {list,show,create,delete,bind,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
 ```
 
 ### 每个子命令都接受的标志 {: #flags-every-subcommand-takes }
@@ -414,7 +415,7 @@ provisa env {list,show,create,delete,diff,merge,deploy,revert,redo,fetch,push,pu
 
 ### provisa env list
 
-列出组织的环境以及每个环境所在的构建。除共享标志外没有其他标志。
+列出组织的各个环境，以及每个环境的状态和所在的构建。状态为 `absent`、`present, inert`（模型已存在，但没有绑定任何数据源）或 `ready`，后者附有已绑定的数据源数量。除共用标志外没有其他标志。
 
 ```
 provisa env list --org ORG [--json]
@@ -422,8 +423,7 @@ provisa env list --org ORG [--json]
 
 ### provisa env show
 
-显示一个环境及其当前构建。如果
-环境不存在，以 1 和 `environments.unknown` 退出。
+显示一个环境、它的状态及其当前构建。如果 环境不存在，以 1 和 `environments.unknown` 退出。
 
 ```
 provisa env show --org ORG --env ENV [--json]
@@ -463,6 +463,50 @@ provisa env delete --org ORG --env ENV [--delete-branch] [--delete-remote-branch
 | --- | --- |
 | `--delete-branch` | 同时删除其分支 |
 | `--delete-remote-branch` | 同时删除其在远程仓库上的分支 |
+
+### provisa env bind
+
+设置环境的某个数据源连接到哪里。绑定立即生效，该身份需要 `environment_data` 能力。
+
+```
+provisa env bind --org ORG --env ENV --source SOURCE --binding {own,copied,unbound}
+                 [--host HOST] [--port PORT] [--database DATABASE] [--username USERNAME]
+                 [--path PATH] [--password-env VAR]
+```
+
+| 标志 | 必需 | 说明 |
+| --- | --- | --- |
+| `--env` | 是 | 要绑定其数据源的环境。`prod` 会被拒绝，代码为 `environments.prod_immutable` |
+| `--source` | 是 | 要绑定的数据源的 id |
+| `--binding` | 是 | `own` 给环境自己的连接，`copied` 再次复制父环境的连接，`unbound` 让该数据源没有连接 |
+| `--host` | 否 | 环境自己的连接的主机 |
+| `--port` | 否 | 环境自己的连接的端口，为整数 |
+| `--database` | 否 | 环境自己的连接的数据库 |
+| `--username` | 否 | 环境自己的连接的用户 |
+| `--path` | 否 | 环境自己的连接的文件路径，用于文件数据源 |
+| `--password-env VAR` | 否 | 保存密码的环境变量的名称 |
+
+连接标志和 `--password-env` 与 `--binding own` 一起使用。请给出完整的连接：不会从该数据源原有的连接中取用任何内容，因此省略的标志会存储为空。如果连接缺少该数据源类型所需的内容，会以 `environments.data_refused` 被拒绝并指明缺少什么，数据源则保留原有的绑定。例如，PostgreSQL 数据源需要 `--host`、`--port` 和 `--database`。有些类型需要这里没有标志的设置，例如 Databricks 仓库的 HTTP 路径或 REST API 的注册。请在环境的 Sources 页面编辑这些数据源。
+
+在 `copied` 或 `unbound` 时发送连接标志或 `--password-env`，会以 `environments.data_refused` 被拒绝。由于 `copied` 会显示父环境的真实行，该身份还必须被允许在那里读取它们。
+
+没有 `--password` 标志，因为主机上的任何进程都可以读取命令的参数。请把密码放入环境变量，并传入该变量的名称。如果该变量未设置或为空，命令会在调用 API 之前以 1 退出。每次 `own` 绑定都会替换已存储的密码，因此每当连接需要密码时都要传入 `--password-env`；不传时，存储的密码为空。
+
+| 退出代码 | 含义 |
+| --- | --- |
+| 0 | 已绑定 |
+| 1 | 被 API 拒绝，或 `--password-env` 所指的变量未设置或为空 |
+| 2 | 用法错误，例如缺少标志或未知的 `--binding`；没有进行调用 |
+
+```bash
+# STAGING_DB_PASSWORD is set by the CI secret store
+provisa env bind --org acme --env staging --source orders --binding own \
+  --host db.staging.internal --port 5432 --database orders --username app \
+  --password-env STAGING_DB_PASSWORD
+
+# Copy the parent's connection again
+provisa env bind --org acme --env staging --source orders --binding copied
+```
 
 ### provisa env diff
 
@@ -680,6 +724,7 @@ Maintenance notice: ON
 | `provisa env show --org ORG --env ENV` | 显示一个环境 |
 | `provisa env create --org ORG --env ENV --data-mode MODE` | 从另一个环境创建环境 |
 | `provisa env delete --org ORG --env ENV` | 停用一个环境 |
+| `provisa env bind --org ORG --env ENV --source SOURCE --binding BINDING` | 绑定环境的某个数据源 |
 | `provisa env diff --org ORG --from A --into B` | 预览合并（只读） |
 | `provisa env merge --org ORG --from A --into B` | 将一个环境合并到另一个环境 |
 | `provisa env deploy --org ORG --env ENV --ref REF` | 将引用部署到环境中 |

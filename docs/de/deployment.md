@@ -635,7 +635,8 @@ Hinweis: Das Provisa-AppImage läuft nicht in einem Kubernetes-Pod. Es braucht F
 ### Checkliste der Voraussetzungen {: #prerequisites-checklist_1 }
 
 - [ ] Kubernetes 1.26+, Helm 3.12+
-- [ ] Storage Class, die `ReadWriteOnce`-PVCs unterstützt (für zustandsbehaftete Services im Cluster)
+- [ ] Storage Class, die `ReadWriteOnce`-PVCs unterstützt (für zustandsbehaftete Services im Cluster und, bei einem API-Replikat, für den Lückenordner des Audit-Logs)
+- [ ] Bei mehr als einem API-Replikat (`replicaCount` über 1, dem Standard, oder `hpa.enabled`): eine Storage Class, die `ReadWriteMany`-PVCs und Dateisperren zwischen Knoten unterstützt, etwa NFSv4, für den Lückenordner des Audit-Logs. Nennen Sie sie in `provisa.auditGaps.volume.storageClass`, oder setzen Sie `provisa.auditGaps.volume.enabled=false`, um ohne den Ordner zu laufen
 - [ ] Images für den Cluster verfügbar (öffentliche oder interne Registry)
 - [ ] PostgreSQL-Endpunkt + Anmeldedaten (falls extern)
 - [ ] Redis-Endpunkt + Anmeldedaten (falls extern)

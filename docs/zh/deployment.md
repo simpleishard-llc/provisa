@@ -623,7 +623,8 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 ### 前置条件清单 {: #prerequisites-checklist_1 }
 
 - [ ] Kubernetes 1.26+，Helm 3.12+
-- [ ] 支持 `ReadWriteOnce` PVC 的存储类（用于集群内有状态服务）
+- [ ] 支持 `ReadWriteOnce` PVC 的存储类（用于集群内有状态服务，以及只有一个 API 副本时的审计日志缺口文件夹）
+- [ ] 有多个 API 副本时（`replicaCount` 大于 1，即默认情况，或 `hpa.enabled`）：审计日志缺口文件夹需要支持 `ReadWriteMany` PVC 和跨节点文件锁的存储类，例如 NFSv4。用 `provisa.auditGaps.volume.storageClass` 指定它，或设置 `provisa.auditGaps.volume.enabled=false` 在没有该文件夹的情况下运行
 - [ ] 镜像可供集群访问（公共或内部镜像仓库）
 - [ ] PostgreSQL 端点 + 凭据（如为外部）
 - [ ] Redis 端点 + 凭据（如为外部）

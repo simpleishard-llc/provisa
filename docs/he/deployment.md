@@ -634,7 +634,8 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 ### רשימת דרישות מוקדמות {: #prerequisites-checklist_1 }
 
 - [ ] Kubernetes 1.26+, Helm 3.12+
-- [ ] מחלקת אחסון התומכת ב-PVC-ים `ReadWriteOnce` (עבור שירותים stateful בתוך-אשכוליים)
+- [ ] מחלקת אחסון התומכת ב-PVC-ים `ReadWriteOnce` (עבור שירותים stateful בתוך-אשכוליים, ועבור תיקיית הפערים של יומן הביקורת עם רפליקת API אחת)
+- [ ] עם יותר מרפליקת API אחת (`replicaCount` מעל 1, ברירת המחדל, או `hpa.enabled`): מחלקת אחסון שתומכת ב-PVC-ים `ReadWriteMany` ובנעילות קבצים בין צמתים, כמו NFSv4, עבור תיקיית הפערים של יומן הביקורת. נקבו בה ב-`provisa.auditGaps.volume.storageClass`, או הגדירו `provisa.auditGaps.volume.enabled=false` כדי לרוץ בלי התיקייה
 - [ ] image-ים זמינים לאשכול (רישום ציבורי או פנימי)
 - [ ] נקודת קצה PostgreSQL + אישורים (אם חיצוני)
 - [ ] נקודת קצה Redis + אישורים (אם חיצוני)
