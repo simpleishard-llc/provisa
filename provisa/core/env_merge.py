@@ -43,6 +43,7 @@ THE GOVERNANCE SETTINGS travel with a whole merge and are not part of the tree (
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -96,6 +97,8 @@ class MergeReport:
     #: then means NOTHING WAS COMPARED rather than nothing collided.
     base: str | None = None
     conflicts: list[Conflict] = field(default_factory=list)
+    #: The generated views the merge writes again in the target (:class:`DeployReport`).
+    regenerated: list[str] = field(default_factory=list)
 
     @property
     def compared(self) -> bool:
@@ -128,6 +131,7 @@ class MergeReport:
             "base": self.base,
             "compared": self.compared,
             "conflicts": [c.as_dict() for c in self.conflicts],
+            "regenerated": self.regenerated,
         }
 
 
@@ -211,6 +215,8 @@ async def _merge(
     target = {p: b for p, b in (await project(conn, dst_schema)).items() if in_scope(p, scope)}
 
     chosen, pulled_in = _chosen(selection, source, target, removals)
+    from provisa.core.generated_views import uncompiled_views
+
     merged = merged_tree(
         source,
         target,
@@ -218,6 +224,7 @@ async def _merge(
         removals,
         by=model_change.actor(),
         why=f"removed by a merge from {source_env or PROD}",
+        uncompiled=await uncompiled_views(conn, dst_schema),
     )
 
     report = await land(
@@ -249,6 +256,7 @@ async def _merge(
         pulled_in,
         report.base,
         report.conflicts,
+        report.regenerated,
     )
 
 
@@ -317,6 +325,7 @@ def merged_tree(
     *,
     by: str | None = None,
     why: str = "removed by a merge",
+    uncompiled: Collection[tuple[str, str, str]] = (),
 ) -> Tree:
     """The model the target holds after the merge: its own, with every ``chosen`` object the source
     has laid over it, and -- when ``removals`` -- less every chosen object the source lacks.
@@ -333,6 +342,8 @@ def merged_tree(
 
     A table a ``chosen`` file is, which the target holds at another path, is renamed: the target's
     own is moved there, and what refers to it follows. :class:`DeployError` names what cannot.
+    ``uncompiled``: the target's views composed of metrics that do not compile, whose SQL no load
+    writes again (:func:`provisa.core.generated_views.uncompiled_views`).
     """
     stamp = retirement.stamped(why, by)
     brought = {p: source[p] for p in chosen if p in source}
@@ -351,7 +362,7 @@ def merged_tree(
                 domains.append(path)
             else:
                 del merged[path]
-    if moves and (problems := problems_of(held, moves, brought, merged)):
+    if moves and (problems := problems_of(held, moves, brought, merged, uncompiled)):
         raise DeployError(problems)
     _retire_domains(merged, source, domains, stamp)
     return merged
@@ -566,6 +577,13 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         needs.update(ref["term"] for ref in body.get("class_term") or [])  # REQ-2130
         needs.update(g["term"] for g in body.get("groundings") or [])  # REQ-2281
         needs.update(link["target"] for link in body.get("meta_links") or [])
+        # REQ-2281 (amended 2026-12-29): what a generated view's SQL is written from.
+        needs.update(
+            kind_path(KIND_DIRS["metrics"], name)
+            for name in (body.get("view_metrics") or {}).get("metrics") or []
+        )
+        if body.get("golden_record"):
+            needs.update(_entity_terms(body["golden_record"]["entity"], source))
     elif kind == "data_products":
         if body.get("domain_id") is not None:
             needs.add(domain_path(body["domain_id"]))
@@ -587,6 +605,16 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         if body.get("term") is not None:  # REQ-2243: the term the metric names
             needs.add(body["term"])
     return needs
+
+
+def _entity_terms(entity: str, source: Tree) -> set[str]:
+    """The term file whose entity block is ``entity``: an entity's name is unique in the org."""
+    return {
+        path
+        for path, body in source.items()
+        if table_of(path) == "glossary_terms"
+        and any(block["name"] == entity for block in body.get("entity") or [])
+    }
 
 
 def _metric_tables(expression: str | None, source: Tree) -> set[str]:

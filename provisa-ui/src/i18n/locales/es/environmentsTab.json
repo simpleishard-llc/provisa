@@ -151,6 +151,8 @@
     "selectTitle": "Objetos que este merge llevaría",
     "selectHelp": "Marque objetos para hacer merge solo de ellos. Deje todas las casillas sin marcar para hacer merge del modelo completo.",
     "pulledIn": "También se llevan, porque la selección los requiere:",
+    "regenerated": "El SQL de estas vistas generadas se vuelve a escribir a partir de lo que lo genera en el destino:",
+    "keptGenerated": "Estas vistas son generadas, por lo que no se usa el SQL que les dio el remoto. Para conservarlo, póngalo en una vista con otro nombre:",
     "rebuild": "Reconstruir",
     "rebuilt": "El modelo de {{env}} se confirmó de nuevo en el repositorio.",
     "rebuildFailed": "{{env}} sigue desviado, porque el commit no llegó.",
