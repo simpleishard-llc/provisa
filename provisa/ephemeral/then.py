@@ -370,6 +370,7 @@ def names_in(text: str) -> set[str]:
 
 def bound_value(value: Any, label_map: Any, graph: store.Graph) -> Bound:
     """What a value a read returned is bound to, for a rest to find it again."""
+    from provisa.cypher.key_relationships import of_key_type
     from provisa.ephemeral.write import _identity
     from provisa.gql.assembler import Edge, Node
 
@@ -386,6 +387,8 @@ def bound_value(value: Any, label_map: Any, graph: store.Graph) -> Bound:
         return ("n", node_id, keys)
     else:
         return ("v", value)
+    if rel_id in graph.rel_ends and not of_key_type(label_map, rel_type):
+        return ("r", rel_id, rel_type, None)
     if isinstance(value, Edge):
         start, end = value.start_node, value.end_node
     else:

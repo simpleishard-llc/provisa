@@ -182,12 +182,16 @@ def kept_warning(rel_type: str, reason: str) -> ServerWarning:
 def _not_taken(exc: Exception) -> str | None:
     """Why the model did not take a write refused with ``exc``: the role's rights, or what its
     source takes. None for any other error, which is the statement's own."""
-    from provisa.compiler.write_admission import WriteFormNotSupported, WriteNotSupported
+    from provisa.compiler.write_admission import (
+        ViewTakesNoWrite,
+        WriteFormNotSupported,
+        WriteNotSupported,
+    )
 
+    if isinstance(exc, (ViewTakesNoWrite, WriteNotSupported, WriteFormNotSupported)):
+        return NOT_THE_SOURCES
     if isinstance(exc, PermissionError):
         return NOT_THE_ROLES
-    if isinstance(exc, (WriteNotSupported, WriteFormNotSupported)):
-        return NOT_THE_SOURCES
     return None
 
 

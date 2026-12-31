@@ -22,7 +22,11 @@ from typing import Any
 
 import pytest
 
-from provisa.compiler.write_admission import WriteNotAdmitted, WriteNotSupported
+from provisa.compiler.write_admission import (
+    ViewTakesNoWrite,
+    WriteNotAdmitted,
+    WriteNotSupported,
+)
 from provisa.core.statement_warnings import collecting
 from provisa.cypher import key_relationships as kr
 from provisa.cypher.counters import counting
@@ -251,6 +255,16 @@ def test_one_given_a_property_after_it_is_made_is_the_sessions_too(s, write):
     assert s.run("MATCH (:Pet {id: 2})-[r:OWNED_BY]->() RETURN r.since AS n") == [{"n": 4}]
 
 
+def test_a_column_set_after_it_is_made_is_read_with_it(s):
+    done = Run(
+        s,
+        f"{_ends(2, 2)}CREATE (a)-[r:OWNED_BY]->(b) SET a.name = 'max' "
+        "RETURN a.name AS a, type(r) AS t, b.name AS b",
+    )
+    assert done.rows == [{"a": "max", "t": "OWNED_BY", "b": "bo"}]
+    assert _owner(s, 2) == 2
+
+
 def test_a_property_of_another_variable_leaves_it_the_models(s):
     Run(s, f"{_ends(2, 2)}CREATE (a)-[r:OWNED_BY]->(b) SET a.name = 'max'")
     assert s.duck.execute("SELECT name, owner_id FROM s.pet WHERE id = 2").fetchall() == [
@@ -291,6 +305,7 @@ def _refuse(exc: Exception):
     [
         (WriteNotAdmitted("role r may not update pet: owner_id = 7 is secret"), kr.NOT_THE_ROLES),
         (WriteNotSupported("pet", "update"), kr.NOT_THE_SOURCES),
+        (ViewTakesNoWrite("UPDATE into 'pet' is not allowed: a view"), kr.NOT_THE_SOURCES),
     ],
 )
 def test_a_write_the_model_does_not_take_is_the_sessions(s, verb, exc, why):

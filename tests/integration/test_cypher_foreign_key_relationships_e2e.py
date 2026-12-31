@@ -329,8 +329,13 @@ def surface(request) -> str:
 
 
 @pytest.fixture(params=list(_NAMES))
-def source(request, server, surface) -> Source:
-    return Source(server, request.param, surface)
+def source(request, server, surface) -> Iterator[Source]:
+    before = len(server.log_text())
+    made = Source(server, request.param, surface)
+    yield made
+    # Shown only for a test that failed: what the source holds, and what the server said.
+    print(_at(server, made.kind, f"SELECT * FROM {made.pets}"))
+    print(server.log_text()[before:][-20000:])
 
 
 def _ends(pet: int, owner: int) -> str:

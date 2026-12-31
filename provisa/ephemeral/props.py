@@ -298,17 +298,21 @@ async def write_props(
     keep: tuple[str, ...] | None = None,
 ) -> tuple[Propertied, list[dict[str, Any]]] | None:
     """Run ``statement`` when it is a property SET or REMOVE of the session's objects, or of
-    properties the session holds of model nodes, and with ``keep`` (the variables a read after it
+    properties the session holds of model nodes, or any after another write, and with ``keep`` (the variables a read after it
     names) give each row's bindings of them (then.Bound); None when it is anything else, or a SET
     of model nodes' governed columns alone (the governed path's)."""
     from provisa.ephemeral.delete import _node_properties
-    from provisa.ephemeral.then import bound_value
+    from provisa.ephemeral.then import bound_value, rel_ids_read
 
     clause = prop_clause(statement)
     if clause is None:
         return None
+    # A SET after another write is over the rows that write gave, which only this reads: each
+    # model node it writes a column of is then one governed SET, by its key.
+    after_a_write = rel_ids_read(session)
     if (
         clause.verb == "SET"
+        and not after_a_write
         and not session_read.involved(session)
         and not _names_unknown_label(statement, label_map)
         and _governed_alone(clause, label_map)
@@ -384,7 +388,11 @@ async def write_props(
             f"a property its table declares is a governed column, written only by SET"
         )
     by_name = all(clause.items[i].property is not None for i in governed)
-    if governed and not session_items and not (by_name and _reads_held(clause, session)):
+    if (
+        governed
+        and not session_items
+        and not (by_name and (after_a_write or _reads_held(clause, session)))
+    ):
         return None
     if governed:
         if nodes or rels or governed.keys() & session_items:

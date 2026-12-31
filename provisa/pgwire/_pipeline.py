@@ -2217,7 +2217,7 @@ def _reject_view_writes(parsed: Any, state: Any, gov: Any) -> None:
     if not view_map:
         return
     from provisa.compiler.view_expand import view_of
-    from provisa.compiler.write_admission import target_table, the_write
+    from provisa.compiler.write_admission import ViewTakesNoWrite, target_table, the_write
     from provisa.mv.view_read import view_names
 
     # REQ-039: a write wherever it stands in the statement, a data-modifying CTE included.
@@ -2227,7 +2227,7 @@ def _reject_view_writes(parsed: Any, state: Any, gov: Any) -> None:
     tbl = target_table(write)
     if tbl is not None and view_of(tbl, view_map, view_names(view_map, gov.table_map)) is not None:
         op = type(write).__name__.upper()
-        raise PermissionError(
+        raise ViewTakesNoWrite(
             f"{op} into {tbl.name!r} is not allowed: it is a view/MV-backed relation and is query-only"
             ". A write would fail at the source or be lost on the next materialized-view refresh."
         )
