@@ -349,6 +349,61 @@ async def test_a_views_computed_columns_are_grounded_as_declared_and_stay_so(
             }
 
 
+async def _made_unique(conn, table: str, column: str) -> None:
+    """The mark a boot, a relationship or a steward leaves on a column that is a key (REQ-2170)."""
+    from provisa.core.repositories import table as table_repo
+
+    table_id = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(registered_tables.c.table_name == table)
+        )
+    ).scalar_one()
+    await table_repo.update_column_values(conn, table_id, column, {"is_alternate_key": True})
+
+
+async def _term_of(conn, column: str) -> str:
+    return (
+        await conn.execute_core(
+            select(glossary_terms.c.name)
+            .join(glossary_term_refs, glossary_term_refs.c.term_id == glossary_terms.c.id)
+            .where(glossary_term_refs.c.column_name == column)
+        )
+    ).scalar_one()
+
+
+async def test_a_column_made_a_key_since_feeds_its_entity_from_its_class_when_applied_again(
+    control_plane, monkeypatch
+):
+    """REQ-2141: a key's ref follows its table's Class. The column was no key when the
+    configuration was first applied, so it was on the term its grounding names; applied again, it
+    is on the Class, a kind of the entity, and the entity's identifier still."""
+    raw = _raw(ENTITY)
+    raw["tables"][0]["class_term"] = "customer"
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, raw)
+        assert await _term_of(conn, "email") == "party"
+        held = await _grounded(conn)
+        await _made_unique(conn, "customers", "email")
+        for _start in range(2):
+            await _apply(conn, raw)
+            assert await _term_of(conn, "email") == "customer"
+            assert await _grounded(conn) == held
+
+
+async def test_a_key_of_a_class_outside_the_entity_is_refused_by_name(control_plane, monkeypatch):
+    """Its Class is no kind of the entity, so left there it would not feed it: refused, never
+    dropped."""
+    raw = _raw({**ENTITY, "groundings": [g for g in ENTITY["groundings"] if "term" not in g]})
+    raw["glossary_terms"][0] = {k: v for k, v in CUSTOMER.items() if k != "edges"}
+    raw["glossary_terms"][1]["entity"]["canonical"] = [{"table": "accounts", "column": "holder"}]
+    raw["tables"][0]["class_term"] = "customer"
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, raw)
+        await _made_unique(conn, "customers", "email")
+        with pytest.raises(ValueError, match="entity 'party': column .*email is a key: it follows"):
+            await _apply(conn, raw)
+
+
 async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypatch):
     from provisa.core.store_config import store_model
 

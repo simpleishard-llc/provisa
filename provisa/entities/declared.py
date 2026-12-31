@@ -113,6 +113,26 @@ async def _grounded_to(conn: "Connection", table_id: int, column: str) -> int | 
     return None if row is None else row.term_id
 
 
+async def _move(
+    conn: "Connection", entity_term: int, table_id: int, column: str, target: int
+) -> None:
+    """Move the column's ref to ``target``, the term its declaration names. A key's goes to its
+    table's Class instead (REQ-2141), where that is ``target`` or a kind of the entity, which it
+    feeds from there as declared: a column becomes a key after a configuration naming a term of its
+    own was written -- its source declares it UNIQUE (REQ-2170), a relationship or a steward marks
+    it -- and that configuration is applied again at a demo's every start. On any other Class it
+    would feed no source of the entity, and the move is refused, naming the key."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    follows = await glossary_repo.key_class(conn, table_id, column, target)
+    if follows is not None and (
+        follows == target or follows in await groundings.kind_of_closure(conn, entity_term)
+    ):
+        await glossary_repo.place_key(conn, table_id, column)
+        return
+    await groundings.move_grounding(conn, table_id, column, target)
+
+
 async def _ground(
     conn: "Connection",
     entity: str,
@@ -144,11 +164,11 @@ async def _ground(
         # REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the choice is recorded where the
         # column is grounded.
         if grounding.term is not None and held != target:
-            await groundings.move_grounding(conn, table_id, grounding.column, target)
+            await _move(conn, term_id, table_id, grounding.column, target)
         await groundings.remove_role(conn, table_id, grounding.column, by=None)
         return
     if held != target:
-        await groundings.move_grounding(conn, table_id, grounding.column, target)
+        await _move(conn, term_id, table_id, grounding.column, target)
     await groundings.confirm_role(
         conn,
         table_id,

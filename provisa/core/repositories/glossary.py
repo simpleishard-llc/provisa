@@ -3272,6 +3272,25 @@ async def place_ref(conn: "Connection", table_id: int, column_name: str, to_term
     return True
 
 
+async def _soft_on_class(
+    conn: "Connection", table_id: int, column_name: str, to_term_id: int
+) -> bool:
+    """Whether the column is a soft identifier and ``to_term_id`` a Class: any Class may hold it."""
+    return column_name in await _soft_identifiers(conn, table_id) and bool(
+        await _term_table_ids(conn, to_term_id)
+    )
+
+
+async def key_class(
+    conn: "Connection", table_id: int, column_name: str, to_term_id: int
+) -> int | None:
+    """The Class the column's ref follows as a key does (REQ-2141), so that :func:`move_ref`
+    refuses to move it to ``to_term_id``; None where the ref is a curator's to move there."""
+    if await _soft_on_class(conn, table_id, column_name, to_term_id):
+        return None
+    return (await _key_targets(conn, table_id)).get(column_name)
+
+
 async def move_ref(
     conn: "Connection", table_id: int, column_name: str, to_term_id: int
 ) -> dict | None:
@@ -3303,29 +3322,47 @@ async def move_ref(
     await refuse_excluded_table(conn, table_id)  # REQ-2141 (amended 2026-12-08)
     # REQ-2141: a key's ref is placed by derivation alone, and a Class takes no ref by hand but a
     # soft identifier's (amended 2026-12-07): any Class may hold one, whatever table it is in.
-    if not (
-        column_name in await _soft_identifiers(conn, table_id)
-        and await _term_table_ids(conn, to_term_id)
-    ):
-        key_class = (await _key_targets(conn, table_id)).get(column_name)
-        if key_class is not None:
-            table = (
-                await conn.execute_core(
-                    select(*_TABLE_ADDRESS[:3]).where(registered_tables.c.id == table_id)
-                )
-            ).fetchone()
-            raise KeyColumnDerived(column_name, _address(table), await term_name(conn, key_class))
+    follows = await key_class(conn, table_id, column_name, to_term_id)
+    if follows is not None:
+        table = (
+            await conn.execute_core(
+                select(*_TABLE_ADDRESS[:3]).where(registered_tables.c.id == table_id)
+            )
+        ).fetchone()
+        raise KeyColumnDerived(column_name, _address(table), await term_name(conn, follows))
+    if not await _soft_on_class(conn, table_id, column_name, to_term_id):
         await refuse_property_on_class(conn, to_term_id)
+    return {"source_term_removed": await _put_ref(conn, row.id, row.term_id, to_term_id)}
+
+
+async def _put_ref(conn: "Connection", ref_id: int, from_term_id: int, to_term_id: int) -> bool:
+    """Put the ref on ``to_term_id`` and settle the term it leaves; whether that term went."""
     # REQ-1591: before the move, so a losing term the settle keeps is stamped with the domains it
     # held rather than the empty set it is left with.
     domains_before = await term_domains(conn)
     await conn.execute_core(
         update(glossary_term_refs)
-        .where(glossary_term_refs.c.id == row.id)
+        .where(glossary_term_refs.c.id == ref_id)
         .values(term_id=to_term_id)
     )
-    removed = await _settle_terms(conn, {row.term_id}, domains_before=domains_before)
-    return {"source_term_removed": row.term_id in removed}
+    return from_term_id in await _settle_terms(conn, {from_term_id}, domains_before=domains_before)
+
+
+async def place_key(conn: "Connection", table_id: int, column_name: str) -> None:
+    """Put a key's ref on the Class it follows (REQ-2141), where a curated Property still holds
+    it: the column was grounded there before it was a key, and a resync moves no ref off a
+    curated term (:func:`rehome_keys`)."""
+    follows = (await _key_targets(conn, table_id))[column_name]
+    held = (
+        await conn.execute_core(
+            select(glossary_term_refs.c.id, glossary_term_refs.c.term_id).where(
+                (glossary_term_refs.c.table_id == table_id)
+                & (glossary_term_refs.c.column_name == column_name)
+            )
+        )
+    ).one()
+    if held.term_id != follows:
+        await _put_ref(conn, held.id, held.term_id, follows)
 
 
 async def ground_command_column(
