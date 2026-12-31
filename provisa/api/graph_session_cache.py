@@ -44,11 +44,13 @@ from sqlalchemy.engine import Engine
 
 from provisa._encoders import http_graphql
 from provisa.core import request_deadline
+from provisa.graph_analytics import kept
 
 log = logging.getLogger(__name__)
 
 #: The control plane's channel for graph-session writes. Its payload names the row written: the
-#: org schema it is in, its principal, and the generation it now holds (null once deleted).
+#: org schema it is in, its principal, and the generation it now holds (null once deleted). A write
+#: of a principal's projected graph (REQ-2448) is told on it too: its name and version.
 CHANNEL = "provisa_graph_session"
 
 #: The listening connection's application name, by which it is told apart in ``pg_stat_activity``.
@@ -94,6 +96,14 @@ def notify(schema: str, user_id: str, generation: int | None) -> Any:
     """The statement that tells every worker the row of ``user_id`` in ``schema`` was written:
     sent in the transaction that writes it, it is delivered when that commits."""
     payload = json.dumps({"s": schema, "u": user_id, "g": generation})
+    return select(func.pg_notify(CHANNEL, payload))
+
+
+def notify_projection(schema: str, user_id: str, name: str | None, version: str | None) -> Any:
+    """The statement that tells every worker the principal's projected graph ``name`` (REQ-2448)
+    (None: each of them) was written, and now holds ``version`` (None once dropped): the copy another worker keeps of
+    it is of no more use there."""
+    payload = json.dumps({"s": schema, "u": user_id, "p": name, "v": version})
     return select(func.pg_notify(CHANNEL, payload))
 
 
@@ -255,6 +265,9 @@ class Sessions:
     def _heard_of(self, payload: str) -> None:
         said = json.loads(payload)
         key = (said["s"], said["u"])
+        if "p" in said:
+            kept.copies.forget(kept.owner(self._engine, *key), said["p"], said["v"])
+            return
         with self._lock:
             self._heard[key] = self._heard.get(key, 0) + 1
             held = self._held.get(key)

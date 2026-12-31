@@ -1128,6 +1128,16 @@ def bounded_connection(engine: Engine, *, begin: bool = False) -> Iterator[sa.Co
         yield sc
 
 
+def has_free_connection(engine: Engine) -> bool:
+    """Whether ``engine``'s pool has a connection free, or frees one in the time a checkout would
+    wait for it. Asked of the pool alone: nothing is checked out and nothing is sent."""
+    try:
+        with _gate_for(engine).slot():
+            return True
+    except PoolBusy:
+        return False
+
+
 @contextmanager
 def _checked_out(engine: Engine, *, begin: bool = False) -> Iterator[sa.Connection]:
     """:func:`bounded_connection`'s connection, for a caller that holds its slot of the gate."""

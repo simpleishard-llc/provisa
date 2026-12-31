@@ -12,7 +12,7 @@
 
 A copy of the demo's directory is read by a real Provisa server (DuckDB engine, its own control
 plane) loading the demo's config.yaml as is: one files source over drop/, every file a table, the
-monthly complaint files one table over their glob. The answer's view is read live, built, read
+monthly complaint files one table over their glob. The answer's view is read, built again, read
 again and read over REST; and the demo's example queries and its tour's statements answer rows.
 """
 
@@ -70,6 +70,7 @@ def server(home, tmp_path_factory):
         env={"PROVISA_NAMED_DEMO_DIR": str(home), "PROVISA_DATA_DIR": str(data / "provisa")},
     )
     srv.start(timeout=400)
+    srv.await_first_builds()
     try:
         yield srv
     finally:
@@ -109,7 +110,7 @@ def test_the_complaints_table_reads_every_monthly_file(server):
     ]
 
 
-def test_the_answer_is_the_same_live_and_built(server):
+def test_the_answer_is_the_same_when_built_again(server):
     assert _answer(query(server, _VIEW_SQL)) == _ANSWER
     resp = _post(
         server,

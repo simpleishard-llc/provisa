@@ -180,6 +180,7 @@
       "parameter_wrong_type": "Der Parameter {{parameter}} nimmt einen Wert vom Typ {{type}}; '{{value}}' ist keiner.",
       "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}",
       "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist.",
+      "view_not_built": "Die Ansicht {{view}} wurde noch nicht erstellt. Sie kann gelesen werden, sobald ihr erster Build abgeschlossen ist.",
       "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt."
     },
     "discovery": {
@@ -219,10 +220,10 @@
       "defined_table_range_invalid": "Der Zeitraum {{range}} ist keine Zahl gefolgt von s, m, h oder d, zum Beispiel 1h.",
       "defined_table_engine_reads_live": "Diese Engine liest {{source_type}} über ihren eigenen Konnektor, der keine definierten Tabellen kennt. Wählen Sie die Tabelle aus der Liste.",
       "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert.",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Wählen Sie die Tabelle, auf die mindestens ein System abgebildet wird.",
       "mdm_rule_stale": "Die Tabelle oder ihre Entität hat sich seit diesem Vorschlag geändert: {{what}} ist nicht mehr vorhanden. Führen Sie die Erkennung erneut aus.",
-      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}"
+      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Die Anfrage an das Modell ist fehlgeschlagen: {{reason}}",
@@ -634,17 +635,17 @@
       "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
       "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
       "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus",
+      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}",
+      "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
       "trigger_agent_required": "Trigger {{trigger}}: Ein Agent-Trigger nennt den Agenten, den er startet",
       "trigger_table_unread": "Trigger {{trigger}}: Er liegt auf {{table}}, das Ihre Rolle {{role}} nicht liest. Ein Agent-Trigger handelt als Sie, daher liegt er auf einer Tabelle, die Sie lesen",
-      "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
-      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}",
+      "materialize_view_required": "Zum Materialisieren der Sicht {{view}} ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest: {{domains}}",
+      "metric_rewrites_materialized": "Eine Änderung der Metrik {{metric}} würde die Abfrage der materialisierten Sichten {{views}} ändern; dafür ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehören oder aus der sie lesen.",
       "view_sql_from_entity": "Das SQL der Sicht '{{view}}' wird aus der Entität '{{entity}}' erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
       "view_sql_from_entities": "Das SQL der Sicht '{{view}}' wird aus den Entitäten der Organisation erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
       "view_sql_from_library": "Das SQL der Sicht '{{view}}' wird aus der Referenzbibliothek erzeugt: Ändern Sie deren Dokumente, oder erstellen Sie eine eigene Sicht, die sie liest",
       "view_sql_from_metrics": "Das SQL der Sicht '{{view}}' wird aus ihren Metriken erzeugt: Ändern Sie diese oder die Auswahl der Metriken und Dimensionen, oder erstellen Sie eine eigene Sicht, die sie liest",
-      "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen",
-      "materialize_view_required": "Zum Materialisieren der Sicht {{view}} ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest: {{domains}}",
-      "metric_rewrites_materialized": "Eine Änderung der Metrik {{metric}} würde die Abfrage der materialisierten Sichten {{views}} ändern; dafür ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehören oder aus der sie lesen."
+      "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -770,11 +771,11 @@
       "undefined_variable_property": "{{clause}} liest {{variable}}, aber nichts in der Anweisung bindet diese Variable: Eine Variable wird durch ein MATCH-Muster, WITH, UNWIND oder CALL gebunden. Hier gebunden: {{bound}}. Meinten Sie {{suggestion}}? {{owner}} ist an :{{label}} gebunden, das eine Eigenschaft {{variable}} hat.",
       "undefined_variable_properties": "{{clause}} liest {{variable}}, aber nichts in der Anweisung bindet diese Variable: Eine Variable wird durch ein MATCH-Muster, WITH, UNWIND oder CALL gebunden. Hier gebunden: {{bound}}. Meinten Sie {{suggestions}}? Jede ist an ein Label mit einer Eigenschaft {{variable}} gebunden.",
       "non_finite_number": "Die Antwort enthält eine Zahl, die JSON nicht darstellen kann: {{column}} ist {{value}}.",
-      "nested_too_deep": "Die Abfrage ist zu tief verschachtelt, als dass diese Engine sie planen könnte. Jeder Hop eines Pfads fügt eine Ebene hinzu: Geben Sie dem Pfad ein Hop-Limit oder ein niedrigeres.",
-      "too_many_stages": "Die Abfrage hat mehr Stufen, als diese Engine in einer Abfrage ausführt. Jeder Hop eines Pfads fügt Stufen hinzu: Geben Sie dem Pfad ein niedrigeres Hop-Limit oder nennen Sie weniger Beziehungstypen.",
       "try_cast_needs_postgres_16": "toInteger, toFloat und toBoolean für einen Wert, der sich möglicherweise nicht umwandeln lässt, erfordern auf dieser Engine PostgreSQL 16 oder neuer.",
       "relationship_unread": "Eine Beziehung konnte nicht gelesen werden, daher werden ihre Kanten nicht angezeigt: {{statement}}: {{reason}}",
-      "_modelPartKept": "Die Modelldaten, die diese Anweisung vor dem Fehler geschrieben hat, bleiben erhalten; was sie in die Graph-Sitzung geschrieben hat, wurde rückgängig gemacht."
+      "_modelPartKept": "Die Modelldaten, die diese Anweisung vor dem Fehler geschrieben hat, bleiben erhalten; was sie in die Graph-Sitzung geschrieben hat, wurde rückgängig gemacht.",
+      "nested_too_deep": "Die Abfrage ist zu tief verschachtelt, als dass diese Engine sie planen könnte. Jeder Hop eines Pfads fügt eine Ebene hinzu: Geben Sie dem Pfad ein Hop-Limit oder ein niedrigeres.",
+      "too_many_stages": "Die Abfrage hat mehr Stufen, als diese Engine in einer Abfrage ausführt. Jeder Hop eines Pfads fügt Stufen hinzu: Geben Sie dem Pfad ein niedrigeres Hop-Limit oder nennen Sie weniger Beziehungstypen."
     },
     "requests": {
       "approver_outside_domains": "Ihr Recht, Beziehungen zu genehmigen, reicht in keine Domäne, die dieser Antrag berührt ({{domains}})",
@@ -1220,23 +1221,23 @@
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
       "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
-      "approval_empty": "Sagen Sie in Ihren eigenen Worten, was er tun darf, ohne zu fragen",
-      "no_question": "Hier wartet keine solche Frage an Sie",
-      "question_names_no_change": "Diese Frage verlangt keine Änderung",
-      "question_withheld": "Worum es in dieser Frage geht, wird Ihrer Rolle nicht gezeigt, daher kann sie hier nicht ausgeführt werden",
-      "site_not_listed": "Der Agent {{name}} darf nicht in {{site}} eingebettet werden: Seine Verantwortlichen legen fest, in welche Websites er eingebettet werden darf",
       "name_taken": "Nicht gespeichert: {{reason}}",
+      "no_widget": "Die Seite von {{name}} hat keinen Block {{at}}",
+      "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
+      "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",
+      "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}",
       "no_page": "Der Agent {{name}} hat keine Seite: Er wird als Befehl aufgerufen",
       "uses_itself": "Nicht gespeichert: Der Agent würde sich selbst verwenden: {{circle}}",
       "in_use": "Nicht gelöscht: {{reason}}",
       "call_refused": "Der Agent {{name}}: {{reason}}",
       "call_failed": "Der Agent {{name}} gab keine Antwort: {{reason}}",
       "called_per_row": "Der Agent {{name}} wird einmal gefragt, nie einmal pro Zeile: Rufen Sie ihn allein oder in FROM auf, mit Werten und ohne Spalte",
-      "no_widget": "Die Seite von {{name}} hat keinen Block {{at}}",
-      "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
-      "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",
-      "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}",
+      "site_not_listed": "Der Agent {{name}} darf nicht in {{site}} eingebettet werden: Seine Verantwortlichen legen fest, in welche Websites er eingebettet werden darf",
       "plan_not_fixed": "Der Plan lässt sich nicht festlegen: {{reason}}",
+      "approval_empty": "Sagen Sie in Ihren eigenen Worten, was er tun darf, ohne zu fragen",
+      "no_question": "Hier wartet keine solche Frage an Sie",
+      "question_names_no_change": "Diese Frage verlangt keine Änderung",
+      "question_withheld": "Worum es in dieser Frage geht, wird Ihrer Rolle nicht gezeigt, daher kann sie hier nicht ausgeführt werden",
       "command_outside_domains": "Nicht gespeichert: Der Befehl {{command}} liegt in der Domäne {{domain}}, die nicht zu den Domänen des Agenten gehört. Fügen Sie {{domain}} unter „Weitere Domänen“ hinzu oder entfernen Sie den Befehl."
     },
     "improvement_request": {

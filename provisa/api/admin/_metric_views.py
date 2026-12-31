@@ -109,6 +109,7 @@ async def regenerate_metric_views(
         return []
 
     from provisa.compiler.metric_expand import generate_view_metrics_sql
+    from provisa.mv import source_rules
 
     metrics, tables, relationships = await _load_registries(conn)
     rewritten = {
@@ -119,8 +120,12 @@ async def regenerate_metric_views(
     from provisa.api.app import state
 
     await refuse_rewrites(conn, identity, state, rewritten)
+    rules_before = await source_rules.stored_rules(conn)
     for table_id, new_sql in rewritten.items():
         await table_repo.update_values(conn, table_id, {"view_sql": new_sql})
+        # REQ-1922: a materialized view's column the metric now feeds from another source column
+        # too is given that one's masks and role restrictions.
+        await source_rules.copy_source_rules(conn, rules_before, only=table_id)
     return [row["table_name"] for row, _spec in dependents]
 
 
