@@ -925,6 +925,8 @@ def _join_condition(
         for a, b, a_cols, b_cols in keys:
             if (a, b) != (new_id, rel.table_id):
                 continue
+            if a == b and a_cols == b_cols:
+                continue  # a row with itself (relationship_keys): it joins nothing new
             return exp.and_(
                 *(
                     exp.EQ(

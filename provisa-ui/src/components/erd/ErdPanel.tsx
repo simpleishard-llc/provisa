@@ -372,17 +372,15 @@ export function ErdPanel({
           <GraphOptionsBar
             testId="erd"
             tourId="rels-erd-modal"
-            lead={
-              <>
-                {layoutMenu}
-                <ParameterizedToggle
-                  testId="erd"
-                  held={heldParameterized}
-                  include={includeParameterized}
-                  onChange={setIncludeParameterized}
-                  hidden={hiddenParameterized}
-                />
-              </>
+            lead={layoutMenu}
+            parameterized={
+              <ParameterizedToggle
+                testId="erd"
+                held={heldParameterized}
+                include={includeParameterized}
+                onChange={setIncludeParameterized}
+                hidden={hiddenParameterized}
+              />
             }
             showWithdrawn={withdrawn}
             options={graphOptions}

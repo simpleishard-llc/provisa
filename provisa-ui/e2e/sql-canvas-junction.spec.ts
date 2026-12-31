@@ -11,20 +11,23 @@
 // https://github.com/simpleishard-llc/provisa/issues/466 (REQ-1586, REQ-2506, REQ-2429), on the
 // demo's own model at 1280 and 1900 wide: pets and vets are related through pet_visits, so vets
 // dropped beside pets brings pet_visits with it, joined on both its keys; a renamed column is
-// ticked on its own row. The statement the Canvas wrote runs; pets.id = vets.id is refused.
+// ticked on its own row. The statement the Canvas wrote runs. An analyst is refused pets.id = vets.id.
 
-import { test, expect } from "./coverage";
+import { test, expect, BACKEND_URL } from "./coverage";
 import { typeSql } from "./source-to-query-helpers";
 
 const RENAMED =
   "select p.id as pet_id, p.name as pet_name, upper(p.name) as loud from pet_store.pets p";
 const DIRECT = "select p.name from pet_store.pets p join pet_store.vets v on p.id = v.id";
+const THROUGH =
+  "select p.name from pet_store.pets p join pet_store.pet_visits t on t.pet_id = p.id " +
+  "join pet_store.vets v on t.vet_id = v.id";
 
 // The first statement on a source starts its connector; the run below waits up to 120 s for it.
 test.setTimeout(240000);
 
 for (const width of [1280, 1900]) {
-  test(`vets dropped beside pets at ${width}px`, async ({ page }, testInfo) => {
+  test(`vets dropped beside pets at ${width}px`, async ({ page, request }, testInfo) => {
     const shot = (name: string) =>
       page.screenshot({ path: testInfo.outputPath(`${name}-${width}.png`) });
     await page.setViewportSize({ width, height: 900 });
@@ -43,7 +46,7 @@ for (const width of [1280, 1900]) {
     await expect(card("p").getByTestId("canvas-table-card-all")).toContainText("(2 of ");
     await shot("renamed");
 
-    const domain = page.getByTestId("schema-domain-pet-store");
+    const domain = page.getByTestId("schema-domain-pet_store");
     const vets = page.getByTestId("schema-table-vets").first();
     if ((await domain.getAttribute("aria-expanded")) === "false") await domain.click();
     await vets.dragTo(page.getByTestId("join-canvas"), { targetPosition: { x: 620, y: 200 } });
@@ -62,10 +65,17 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("sql-results-error")).toHaveCount(0);
     expect(await page.locator(".sql-results-table tbody tr").count()).toBeGreaterThan(0);
 
-    await typeSql(page, DIRECT);
-    await page.getByTestId("sql-run").click();
-    await expect(page.getByTestId("sql-results-error")).toContainText("Invalid JOIN", {
-      timeout: 120000,
-    });
+    // Judged as an analyst: org_admin's rights set the approved joins aside.
+    const asAnalyst = (sql: string) =>
+      request.post(`${BACKEND_URL}/data/sql`, {
+        data: { sql },
+        headers: { "X-Provisa-Role": "pet_analyst" },
+        timeout: 120000,
+      });
+    const direct = await asAnalyst(DIRECT);
+    expect(await direct.text()).toContain("Invalid JOIN");
+    expect(direct.ok()).toBe(false);
+    const through = await asAnalyst(THROUGH);
+    expect(through.status(), await through.text()).toBe(200);
   });
 }

@@ -1138,8 +1138,10 @@ def relationship_keys(
 ) -> set[tuple[int, int, tuple[str, ...], tuple[str, ...]]]:
     """The keys the registered relationships join on: (table, table, columns, columns), each in
     both directions, the two lists paired positionally; a junction-backed relationship as its two
-    legs alone (REQ-1586): its ends' own keys hold unrelated values. A key of more than one column is joined on all of
-    it (join_guard). Keys of unequal length are a malformed declaration and are refused."""
+    legs (REQ-1586). Its ends' own keys hold unrelated values and are no key, unless both ends are
+    one table on one key: that pair is a row with itself, which two reads of a table are told
+    apart by. A key of more than one column is joined on all of it (join_guard). Keys of unequal
+    length are a malformed declaration and are refused."""
     type_to_meta = {meta.type_name: meta for meta in ctx.tables.values()}
     keys: set[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = set()
 
@@ -1172,6 +1174,8 @@ def relationship_keys(
         via_id = via.table.table_id
         add(src.table_id, via_id, source_key, tuple(via.source_columns))
         add(via_id, jm.target.table_id, tuple(via.target_columns), target_key)
+        if src.table_id == jm.target.table_id and source_key == target_key:
+            add(src.table_id, src.table_id, source_key, target_key)
     return keys
 
 
@@ -1208,7 +1212,7 @@ def column_pairs(
 def canvas_joins(ctx: CompilationContext) -> list[tuple[int, str, int, str]]:
     """The joins a join canvas draws (the SQL page's): :func:`approved_joins`, each pair of
     columns once as (table, column, table, column) with the lower (table, column) first, less a
-    column equal to itself, a table's relationship to its own row, which joins nothing."""
+    column equal to itself, a row with itself, which joins nothing."""
     out: set[tuple[int, str, int, str]] = set()
     for a_table, b_table, a_col, b_col in approved_joins(ctx):
         if (a_table, a_col) == (b_table, b_col):

@@ -9,8 +9,9 @@
 // permission from the copyright holder.
 
 // REQ-2239: a layered graph's options, in its header row: the view's own menu first, then how much
-// of each node's body is drawn, how lines are routed, the grid snap, whether nodes without lines
-// are drawn, collapse or expand every group, and the graph's help last.
+// of each node's body is drawn, how lines are routed, the grid snap, the checkboxes of what is drawn
+// (parameterized tables, withdrawn ones, nodes without lines) together, collapse or expand every
+// group, and the graph's help last.
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,7 +24,7 @@ import { Tip } from "../Tip";
 import type { Detail } from "./model";
 import type { LayeredOptions } from "./ProvisaGraph";
 
-/** REQ-1921: a graph's Show withdrawn switch: whether its withdrawn tables are drawn. */
+/** REQ-1921: a graph's Withdrawn checkbox: whether its withdrawn tables are drawn. */
 export interface ShowWithdrawn {
   shown: boolean;
   onChange: (shown: boolean) => void;
@@ -39,6 +40,7 @@ export function GraphOptionsBar({
   collapsed,
   onCollapsedChange,
   help,
+  parameterized,
   showWithdrawn,
 }: {
   testId: string;
@@ -52,7 +54,9 @@ export function GraphOptionsBar({
   collapsed: ReadonlySet<string>;
   onCollapsedChange: (next: Set<string>) => void;
   help?: { title: string; text: string; docs: DocsTarget };
-  /** REQ-1921: Show withdrawn, for a person who may preview withdrawn objects. */
+  /** REQ-2174: the graph's Parameterized tables checkbox, first of its checkboxes. */
+  parameterized?: ReactNode;
+  /** REQ-1921: Withdrawn, for a person who may preview withdrawn objects. */
   showWithdrawn?: ShowWithdrawn;
 }) {
   const { t } = useTranslation();
@@ -105,7 +109,18 @@ export function GraphOptionsBar({
         ]}
         data-testid={`${testId}-grid-snap`}
       />
-      <Group gap="xs" h={30} align="center" wrap="nowrap">
+      {/* What is drawn besides: its checkboxes side by side, kept on one line. */}
+      <Group gap="sm" h={30} wrap="nowrap" data-testid={`${testId}-shown`}>
+        {parameterized}
+        {showWithdrawn && (
+          <Checkbox
+            size="xs"
+            label={t("erdModal.showWithdrawn")}
+            checked={showWithdrawn.shown}
+            onChange={(e) => showWithdrawn.onChange(e.currentTarget.checked)}
+            data-testid={`${testId}-show-withdrawn`}
+          />
+        )}
         <Checkbox
           label={t("erdModal.orphans")}
           checked={options.showOrphans}
@@ -114,17 +129,6 @@ export function GraphOptionsBar({
           data-testid={`${testId}-show-orphans`}
         />
       </Group>
-      {showWithdrawn && (
-        <Group gap="xs" h={30} align="center" wrap="nowrap">
-          <Checkbox
-            size="xs"
-            label={t("erdModal.showWithdrawn")}
-            checked={showWithdrawn.shown}
-            onChange={(e) => showWithdrawn.onChange(e.currentTarget.checked)}
-            data-testid={`${testId}-show-withdrawn`}
-          />
-        </Group>
-      )}
       <Tip text={toggleLabel}>
         <Button
           size="xs"

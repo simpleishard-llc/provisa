@@ -8,7 +8,13 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { createTheme, InputWrapper, Loader, type MantineColorsTuple } from "@mantine/core";
+import {
+  Checkbox,
+  createTheme,
+  InputWrapper,
+  Loader,
+  type MantineColorsTuple,
+} from "@mantine/core";
 import { SizedLoader } from "../components/ProvisaLoader";
 import { BRAND, SCALES } from "./palette";
 
@@ -36,6 +42,8 @@ export const theme = createTheme({
         type: "provisa",
       },
     }),
+    // The default radius is half a small checkbox's side: it would draw a circle, a radio's shape.
+    Checkbox: Checkbox.extend({ defaultProps: { radius: "xs" } }),
     // Nothing sits between a field's label and its control: an explanation is below the control,
     // before the error. Set once here so no form can place it otherwise.
     InputWrapper: InputWrapper.extend({
