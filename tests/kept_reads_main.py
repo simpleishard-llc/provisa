@@ -19,6 +19,7 @@ import collections
 import ctypes
 import logging
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -305,16 +306,19 @@ async def _plan(request: Request) -> JSONResponse:
 
 
 class _Counted:
-    """The query instruments, in the place of those a collector is sent: what each was given."""
+    """The query instruments, in the place of those a collector is sent: what each was given. A
+    request gives both on its own thread, and other requests theirs meanwhile."""
 
     def __init__(self) -> None:
         self.given: list[dict[str, Any]] = []
+        self._own = threading.local()
 
     def add(self, _count: int, attributes: dict[str, Any]) -> None:
         self.given.append(attributes)
+        self._own.last = attributes
 
     def record(self, took_ms: float, attributes: dict[str, Any]) -> None:
-        assert took_ms > 0 and attributes == self.given[-1]
+        assert took_ms > 0 and attributes == self._own.last
 
 
 _counted = _Counted()
