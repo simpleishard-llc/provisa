@@ -143,7 +143,7 @@ class ObservedRest(ObservedTable):
         statement, slots, constants = self.slots(plan, role, binding.values[0], names)
         kept = http_graphql.Field.of_rest(
             template_of(statement, slots),
-            plan.handles(state).get(plan.source_id).lender,
+            kept_reads.rows_run_of(plan, state),
             plan_tuples(compiled.columns, written_by(plan, result)),
             result.libpq_columns,
             alias=compiled.agg_alias if compiled.is_aggregate else None,

@@ -452,6 +452,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
+name = "encoder_cells"
+version = "0.1.0"
+dependencies = [
+ "arrow",
+ "chrono-tz",
+ "itoa",
+ "ops_mysqlexec",
+ "ops_pgexec",
+ "pgwire_encoder",
+ "pyo3",
+ "ryu",
+]
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -917,6 +931,7 @@ version = "0.1.0"
 dependencies = [
  "arrow",
  "chrono-tz",
+ "encoder_cells",
  "hashbrown 0.16.1",
  "itoa",
  "ops_mysqlexec",
@@ -1163,6 +1178,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ops_graph"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
+]
+
+[[package]]
 name = "ops_http_graphql"
 version = "0.1.0"
 dependencies = [
@@ -1267,6 +1289,15 @@ dependencies = [
  "rustls-webpki",
  "tokio",
  "tokio-rustls",
+]
+
+[[package]]
+name = "packstream_encoder"
+version = "0.1.0"
+dependencies = [
+ "arrow",
+ "encoder_cells",
+ "pyo3",
 ]
 
 [[package]]
@@ -1407,6 +1438,7 @@ dependencies = [
  "ops_audit",
  "ops_bind",
  "ops_freshness",
+ "ops_graph",
  "ops_http_graphql",
  "ops_listener",
  "ops_mysqlexec",
@@ -1417,6 +1449,7 @@ dependencies = [
  "ops_sqliteexec",
  "ops_token",
  "ops_trace",
+ "packstream_encoder",
  "pgwire_encoder",
  "pyo3",
 ]

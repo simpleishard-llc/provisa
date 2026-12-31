@@ -180,6 +180,7 @@
       "parameter_wrong_type": "參數 {{parameter}} 接受 {{type}} 類型的值；'{{value}}' 不是該類型。",
       "statement_failed": "語句在伺服器內失敗（{{kind}}）：{{error}}",
       "view_being_rebuilt": "檢視 {{view}} 正在重新建置：自其資料列建置以來，該檢視或其讀取的檢視已被重新定義。重新建置完成後即可讀取。",
+      "view_not_built": "檢視 {{view}} 尚未建置。首次建置完成後即可讀取。",
       "statement_not_served": "不支援此陳述式：只支援查詢、數據寫入（INSERT, UPDATE, DELETE, MERGE, TRUNCATE）以及工作階段自身的臨時表。"
     },
     "discovery": {
@@ -219,10 +220,10 @@
       "defined_table_range_invalid": "時間範圍 {{range}} 不是數字後接 s、m、h 或 d 的形式,例如 1h。",
       "defined_table_engine_reads_live": "此引擎透過自己的連接器讀取 {{source_type}},不支援已定義的表格。請從清單中選擇表格。",
       "defined_table_registered": "此資料來源的表格 {{table}} 已註冊。",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "請選擇至少一個系統所對應的資料表。",
       "mdm_rule_stale": "提出此建議後，資料表或其實體已變更：{{what}} 現已不存在。請重新執行探索。",
-      "mdm_sql_refused": "無法讀取 SQL：{{reason}}"
+      "mdm_sql_refused": "無法讀取 SQL：{{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "對模型的請求失敗：{{reason}}",
@@ -232,7 +233,8 @@
     "environments": {
       "in_use": "仍有 {{count}} 項引用 {{env}}。請移除或更改每一項，然後再次刪除。",
       "owner_not_member": "{{user}} 建立了環境 {{env}}，但不是 {{org}} 的成員；以擁有者身分在其中操作需要成員資格。",
-      "token_addresses_another": "此權杖是為環境 {{token_env}} 簽發的，不能對 {{env}} 執行操作。"
+      "token_addresses_another": "此權杖是為環境 {{token_env}} 簽發的，不能對 {{env}} 執行操作。",
+      "materialize_view_required": "具體化檢視，或更改已具體化檢視的查詢，需要在其所屬或所讀取的每個網域中擁有 'materialize_view' 權限。檢視：{{views}}。網域：{{domains}}"
     },
     "front_door": {
       "coordinator_waking": "環境正在啟動，大約五分鐘後便會準備就緒。",
@@ -633,10 +635,17 @@
       "log_not_attached": "日誌未附加到資料來源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日誌現在歸資料來源 {{source}} 所有",
       "table_is_a_sources_log": "資料表 '{{name}}' 是資料來源 {{source}} 的日誌：請在該資料來源中關閉日誌",
+      "view_pivot_refused": "檢視 '{{view}}' 未儲存。{{reason}}",
+      "view_calls_agent": "未儲存：檢視 {{view}} 調用了代理 {{agent}}，而檢視不能調用代理。請在讀取該檢視的語句中詢問代理。",
       "trigger_agent_required": "觸發器 {{trigger}}：代理觸發器須指明它啟動的代理",
       "trigger_table_unread": "觸發器 {{trigger}}：它設於 {{table}}，而你的角色 {{role}} 不會讀取該表。代理觸發器以你的身分行事，因此須設於你會讀取的表",
-      "view_calls_agent": "未儲存：檢視 {{view}} 調用了代理 {{agent}}，而檢視不能調用代理。請在讀取該檢視的語句中詢問代理。",
-      "view_pivot_refused": "檢視 '{{view}}' 未儲存。{{reason}}"
+      "materialize_view_required": "具體化檢視 {{view}} 需要在其所屬或所讀取的每個網域中擁有 'materialize_view' 權限：{{domains}}",
+      "metric_rewrites_materialized": "更改指標 {{metric}} 會改變具體化檢視 {{views}} 的查詢，這需要在它們所屬或所讀取的每個網域中擁有 'materialize_view' 權限。",
+      "view_sql_from_entity": "檢視 '{{view}}' 的 SQL 由實體 '{{entity}}' 產生：請更改該實體，或建立您自己的檢視來讀取它",
+      "view_sql_from_entities": "檢視 '{{view}}' 的 SQL 由組織的實體產生：請更改實體，或建立您自己的檢視來讀取它",
+      "view_sql_from_library": "檢視 '{{view}}' 的 SQL 由參考資料庫產生：請更改其中的文件，或建立您自己的檢視來讀取它",
+      "view_sql_from_metrics": "檢視 '{{view}}' 的 SQL 由其指標產生：請更改這些指標，或更改組成它的指標和維度，或建立您自己的檢視來讀取它",
+      "golden_record_materialized": "檢視 '{{view}}' 保存實體 '{{entity}}' 的黃金記錄，因此保持具體化；要停止採用這些記錄，請移除該檢視"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",
@@ -764,7 +773,9 @@
       "non_finite_number": "答案包含 JSON 無法表示的數字：{{column}} 為 {{value}}。",
       "try_cast_needs_postgres_16": "對可能無法轉換的值使用 toInteger、toFloat 及 toBoolean，需要此引擎上的 PostgreSQL 16 或更新版本。",
       "relationship_unread": "有一項關係無法讀取，因此不顯示其邊：{{statement}}：{{reason}}",
-      "_modelPartKept": "此陳述式在失敗前寫入的模型資料會保留；它在圖形工作階段中寫入的內容已復原。"
+      "_modelPartKept": "此陳述式在失敗前寫入的模型資料會保留；它在圖形工作階段中寫入的內容已復原。",
+      "nested_too_deep": "查詢巢狀過深，此引擎無法為其產生計劃。路徑的每一跳都會增加一層：請為路徑設定跳數上限，或降低該上限。",
+      "too_many_stages": "此查詢的階段數超過了此引擎在一個查詢中可執行的數量。路徑的每一跳都會增加階段：請降低路徑的跳數上限，或指定較少的關係類型。"
     },
     "requests": {
       "approver_outside_domains": "你核准關係的權限未涵蓋此請求涉及的任何網域（{{domains}}）",
@@ -1028,7 +1039,8 @@
     "import": {
       "include_outside_upload": "{{path}} 位於上傳的項目之外；項目只讀取自身的檔案。",
       "filter_value_refused": "{{value}} 不能作為權限篩選器中的值：值是字串、數字、true、false、null、它們的列表或工作階段變數。",
-      "filter_operator_refused": "{{operator}} 不是可用於轉換權限篩選器的運算子。"
+      "filter_operator_refused": "{{operator}} 不是可用於轉換權限篩選器的運算子。",
+      "materialize_view_required": "具體化檢視，或更改已具體化檢視的查詢，需要在其所屬或所讀取的每個網域中擁有 'materialize_view' 權限。檢視：{{views}}。網域：{{domains}}"
     },
     "relationship": {
       "name_taken": "名稱「{{name}}」已被關係「{{held_by}}」使用。請為此關係另取名稱。",
@@ -1209,23 +1221,23 @@
       "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}",
       "setting_refused": "設定 {{setting}} 未儲存：{{reason}}",
       "no_chat_page": "代理 {{name}} 沒有聊天頁面",
-      "approval_empty": "請用您自己的話說明它無需詢問即可做甚麼",
-      "no_question": "這裡沒有等待您處理的此類問題",
-      "question_names_no_change": "此問題不要求任何更改",
-      "question_withheld": "此問題的內容不會向你的角色顯示，因此無法在此執行",
-      "site_not_listed": "代理 {{name}} 不能嵌入 {{site}}：可嵌入的網站由其擁有者列出",
       "name_taken": "未儲存：{{reason}}",
+      "no_widget": "{{name}} 的頁面沒有區塊 {{at}}",
+      "no_source": "{{name}} 頁面的區塊 {{at}} 不從自己的數據源讀取行",
+      "value_refused": "頁面值被拒絕：{{reason}}",
+      "widget_refused": "此小工具的數據被拒絕：{{reason}}",
       "no_page": "代理 {{name}} 沒有頁面：它作為命令被呼叫",
       "uses_itself": "未儲存：該代理會使用它自己：{{circle}}",
       "in_use": "未刪除：{{reason}}",
       "call_refused": "代理 {{name}}：{{reason}}",
       "call_failed": "代理 {{name}} 沒有給出答案：{{reason}}",
       "called_per_row": "代理 {{name}} 只會被詢問一次，絕不會每列一次：請單獨呼叫或在 FROM 中呼叫，使用值而非欄",
-      "no_widget": "{{name}} 的頁面沒有區塊 {{at}}",
-      "no_source": "{{name}} 頁面的區塊 {{at}} 不從自己的數據源讀取行",
-      "value_refused": "頁面值被拒絕：{{reason}}",
-      "widget_refused": "此小工具的數據被拒絕：{{reason}}",
+      "site_not_listed": "代理 {{name}} 不能嵌入 {{site}}：可嵌入的網站由其擁有者列出",
       "plan_not_fixed": "無法固定計劃：{{reason}}",
+      "approval_empty": "請用您自己的話說明它無需詢問即可做甚麼",
+      "no_question": "這裡沒有等待您處理的此類問題",
+      "question_names_no_change": "此問題不要求任何更改",
+      "question_withheld": "此問題的內容不會向你的角色顯示，因此無法在此執行",
       "command_outside_domains": "未儲存：命令 {{command}} 位於網域 {{domain}}，該網域不屬於該代理的網域。請在「其他網域」中加入 {{domain}}，或移除該命令。"
     },
     "improvement_request": {
@@ -1261,6 +1273,9 @@
       "term_not_offered": "沒有您可以選擇的名為 {{type}} 的有效詞語。",
       "separate_taken": "名為 {{name}} 的詞語已存在。",
       "bad_choice": "請為文字中發現的名稱類型選擇現有詞語或獨立的詞語。"
+    },
+    "config": {
+      "materialize_view_required": "具體化檢視，或更改已具體化檢視的查詢，需要在其所屬或所讀取的每個網域中擁有 'materialize_view' 權限。檢視：{{views}}。網域：{{domains}}"
     }
   }
 }

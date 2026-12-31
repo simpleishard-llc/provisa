@@ -9,12 +9,13 @@
 # permission from the copyright holder.
 
 """A built-in code source (REQ-2267, amended 2026-11-24): an OpenAPI, remote GraphQL, OData
-(REQ-2192, amended 2026-11-29) or Power BI (REQ-2495) source whose code is Provisa's own.
+(REQ-2192, amended 2026-11-29), Trino (REQ-2486), gRPC (REQ-2491) or Power BI (REQ-2495) source
+whose code is Provisa's own.
 
-Saving one writes the built-in's code into a server-owned code directory for the source -- under
-its org's folder, ``code/builtin/<source id>`` -- records the code as the ``builtin`` kind
-(``mapping["code"] = {"kind": "builtin"}``) with its content hash, and declares the built-in's
-credential as the source's secret reference (``mapping["secrets"]``,
+Saving one writes the built-in's code into a server-owned code directory named by its content --
+under its org's folder, ``code/builtin/<source id>/<content hash>`` -- records the code as the
+``builtin`` kind (``mapping["code"] = {"kind": "builtin"}``) with its content hash, and declares the
+built-in's credential as the source's secret reference (``mapping["secrets"]``,
 provisa/codesource/credentials.py). A credential given as a value is refused by name. The
 code-source runtime then serves the source (:func:`served`): an OpenAPI or remote GraphQL source
 from its saved operations by Provisa's Rust worker (provisa/codesource/connectors.py), another by
@@ -33,13 +34,18 @@ the deployment's (``graphql_remote`` settings); an OData source's URI is its ``p
 interpreted against its service's $metadata, its auth the mapping's and its capability settings
 the mapping's where kept, else seeded from $metadata (provisa/odata_source/code_source.py).
 
+A code directory never changes what it holds: each environment of an org records the code it wrote
+for the source, and other code of the same source goes to a directory of its own. So a worker
+started again, whose host reads the directory as it starts, runs the code its source was prepared
+from, whatever any environment has saved since.
+
 Servers sharing one control plane each keep their own org folder, and the control plane records one
 hash: that of the last save or apply, whichever server made it (REQ-1914). A server whose folder
-holds other code, or none, generates it again (:func:`restore`) at the schema build that loads the
+does not hold that code generates it again (:func:`restore`) at the schema build that loads the
 record, and serves it once it is the recorded code. While two versions run side by side whose
-generators write different code, only the servers of the version that recorded last can generate the
-recorded code; on the others the source is refused by both hashes, and no other source with it,
-until a save or an apply there records theirs -- which refuses it on the first in turn.
+generators write different code, only a server that holds the recorded code, or is of the version
+that recorded it, serves the source; on the others it is refused by name, and no other source with
+it, until a save or an apply there records theirs.
 """
 
 # Requirements: REQ-2267, REQ-1874, REQ-1914, REQ-2192
@@ -49,6 +55,7 @@ import copy
 import importlib
 import logging
 import os
+import re
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -68,6 +75,9 @@ log = logging.getLogger(__name__)
 #: The environment the reader and the host get beside PATH (as provisa/python/source.py's).
 _PYTHON_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
 
+#: What names a code directory: a ``bundle.content_hash``.
+_CONTENT_HASH = re.compile(r"[0-9a-f]{64}")
+
 
 def _provisa_environment() -> dict[str, str]:
     """``_PYTHON_ENV`` and where this process's provisa package is imported from: the code
@@ -86,7 +96,7 @@ class Reached:
     """REQ-2486: where a source reached by host and port is, and as whom, as its row gives it: a
     Trino source's coordinator, catalog (``database``) and user, its password the reference the
     row holds (``password_ref``), never its value. REQ-2491: its federation ``hints`` (a Pinot
-    source's broker address)."""
+    source's broker address; a gRPC source's namespace, TLS and import paths)."""
 
     host: str
     port: int
@@ -121,22 +131,28 @@ class Reached:
 
 #: REQ-2486: the built-in types whose code is written from where the source is reached (its host,
 #: port, database and user), not from a spec or endpoint ``path``. REQ-2487: an Elasticsearch
-#: cluster, its TLS and defined tables from its mapping. REQ-2491: a Druid broker, a Pinot
-#: controller, and a Prometheus server (its host or ``mapping.url``, its bearer token its password).
-REACHED_TYPES = frozenset({"trino", "elasticsearch", "druid", "pinot", "prometheus"})
+#: cluster, its TLS and defined tables from its mapping. REQ-2489: Redis. REQ-2491: a Druid broker,
+#: a Pinot controller, and a Prometheus server (its host or ``mapping.url``, its bearer token its
+#: password).
+REACHED_TYPES = frozenset({"trino", "elasticsearch", "redis", "druid", "pinot", "prometheus"})
+#: REQ-2491: the built-in types whose code is written from their ``path`` and from where they are
+#: reached (a gRPC source's .proto, its ``host:port`` and its federation hints).
+ADDRESSED_TYPES = frozenset({"grpc_remote"})
 
-#: REQ-2486 (amended 2026-12-26), REQ-2487, REQ-2491: the built-in types an engine may read in
-#: place with a connector of its own (Trino's Elasticsearch, Druid, Pinot and Prometheus
-#: connectors), which wins over the built-in code where it exists: on such an engine a source of the
-#: type has no code written (attach.reads_natively).
-NATIVE_READ_TYPES = frozenset({"elasticsearch", "druid", "pinot", "prometheus"})
+#: REQ-2486 (amended 2026-12-26), REQ-2487, REQ-2489, REQ-2491: the built-in types an engine may
+#: read in place with a connector of its own (Trino's Elasticsearch, Redis, Druid, Pinot and
+#: Prometheus connectors), which wins over the built-in code where it exists: on such an engine a
+#: source of the type has no code written (attach.reads_natively).
+NATIVE_READ_TYPES = frozenset({"elasticsearch", "redis", "druid", "pinot", "prometheus"})
 
 
 #: REQ-2491: the built-in types whose code is written from the source's row and its registered
 #: tables at each schema build where an engine attaches it (:func:`write_from_tables`,
 #: codesource.attach), never at its save or a configuration's apply: a schemaless source's columns,
-#: their paths and types are the ones its tables register (Cosmos DB).
-TABLE_WRITTEN_TYPES = frozenset({"cosmosdb"})
+#: their paths and types are the ones its tables register (Cosmos DB, a Qdrant source's
+#: collections, a Neo4j source's Cypher and a SPARQL source's SELECTs where it asks to be read live,
+#: languages.served_by_code).
+TABLE_WRITTEN_TYPES = frozenset({"cosmosdb", "qdrant", "neo4j", "sparql"})
 
 
 def written_at_save(source_type: str) -> bool:
@@ -145,10 +161,16 @@ def written_at_save(source_type: str) -> bool:
     return source_type in BUILTIN_TYPES and source_type not in TABLE_WRITTEN_TYPES
 
 
+#: REQ-2491: the :data:`TABLE_WRITTEN_TYPES` types whose save is refused by name for what their
+#: module's ``connection`` refuses, where an engine attaches them. A Cosmos DB source's save checks
+#: nothing: one its code cannot be written for is read by its Python reader.
+SAVE_CHECKED_TYPES = frozenset({"qdrant", "neo4j", "sparql"})
+
+
 def reached_of(source_type: str, row: dict) -> Reached | None:
     """What a ``sources`` row of ``source_type`` gives of where it is reached: None for a type
-    whose code is written from its ``path``."""
-    if source_type in REACHED_TYPES:
+    whose code is written from its ``path`` alone, or whose save checks nothing of it."""
+    if source_type in REACHED_TYPES | ADDRESSED_TYPES | SAVE_CHECKED_TYPES:
         return Reached.of_row(row)
     return None
 
@@ -167,20 +189,83 @@ def module_of(source_type: str) -> Any:  # the built-in's module
     return importlib.import_module(BUILTIN_TYPES[source_type])
 
 
-def code_directory(org_id: str, source_id: str) -> Path:
-    """The server-owned directory the source's code is written to: under its org's folder."""
-    from provisa.core.org_files import org_path
+def code_directory(org_id: str, source_id: str, content_hash: str) -> Path:
+    """The server-owned directory of the source's code of ``content_hash``, there or not: under
+    its org's folder, one per content, so environments of the org whose code for the source
+    differs each run their own. A mapping may be declared with any text as its hash, so one that
+    is no content hash is refused: it would name a directory that is not the source's."""
+    from provisa.core.org_files import org_root
 
-    return org_path("code", BUILTIN_KIND, source_id, org_id=org_id)
+    if not _CONTENT_HASH.fullmatch(content_hash):
+        raise BundleRefused(
+            "builtin_hash_malformed",
+            f"source {source_id}: {content_hash!r} is not the content hash of its built-in code; "
+            "save the source again to record it",
+            source=source_id,
+            expected=content_hash,
+        )
+    return org_root(org_id) / "code" / BUILTIN_KIND / source_id / content_hash
+
+
+def _held(directory: Path) -> str | None:
+    """The content hash of the code ``directory`` holds; None where there is no such directory."""
+    from provisa.codesource.bundle import content_hash
+
+    return content_hash(directory) if directory.is_dir() else None
+
+
+def _keep(generated: Path, org_id: str, source_id: str) -> str:
+    """The code written in ``generated`` moved to the source's directory of its content, unless
+    that holds it already; its content hash. Processes sharing the org's folder may keep the same
+    code at once."""
+    from provisa.codesource.bundle import content_hash
+
+    written_as = content_hash(generated)
+    directory = code_directory(org_id, source_id, written_as)
+    if _held(directory) != written_as:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _replace_files(directory, generated)
+    return written_as
+
+
+def _held_as_recorded(org_id: str, source_id: str, recorded: str) -> str | None:
+    """What the source's directory of the ``recorded`` code holds (:func:`_held`), once the files
+    directly under the source's folder have been put there where they are that code."""
+    from provisa.codesource.bundle import content_hash
+    from provisa.core.org_files import mkdtemp
+
+    directory = code_directory(org_id, source_id, recorded)
+    held = _held(directory)
+    source = directory.parent
+    if held == recorded or not source.is_dir():
+        return held
+    # REQ-2267: a release that kept one code per source wrote its files directly under the
+    # source's folder, and a source saved there records their hash. They are the code its save
+    # wrote, which may no longer be generated again (its spec or schema has changed since), so an
+    # upgraded server serves them. Only files that hash to the recorded hash are taken. They are
+    # copied, never moved: processes sharing the folder each find them whole.
+    files = [each for each in source.iterdir() if each.is_symlink() or each.is_file()]
+    if not files:
+        return held
+    staging = Path(mkdtemp("builtin-code-", org_id))
+    try:
+        for each in files:
+            shutil.copy2(each, staging / each.name, follow_symlinks=False)
+        if content_hash(staging) != recorded:
+            return held
+        return _keep(staging, org_id, source_id)
+    finally:
+        shutil.rmtree(staging)
 
 
 def written(org_id: str, source_id: str) -> bool:
-    """Whether the source's code directory holds code: an empty or absent directory holds none.
+    """Whether the org's folder holds code of the source, whichever: a directory of a content, or
+    the files an earlier release wrote (:func:`_held_as_recorded`).
     A source whose model records built-in code over such a directory (a demo template org booting
     on a fresh folder before its rebuild, REQ-2006) has its code written at startup exactly as a
     save writes it (codesource.attach._prepare_dev): the code is generated by Provisa from the
     source as saved (this module's doc), so writing it is the save's own step, never a guess.
-    Code that is present and differs from its record stays refused by :func:`prepare`.
+    A source that has code, but not the recorded code, stays refused by :func:`prepare`.
     Asked only during a schema build, which every runtime build runs after making the org's folder
     ready (REQ-1992); asked before that, the folder is refused by name (``OrgFolderUnavailable``)
     as :func:`prepare` refuses it, and nothing is made for it."""
@@ -267,11 +352,32 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
         cosmos = module.CosmosCode.load(directory)
         manifest = cosmos.manifest()
         return manifest, cosmos.host_command(directory, manifest)
-    if source_type in ("trino", "druid", "pinot"):  # REQ-2486, REQ-2491
-        code_class = {"trino": "TrinoCode", "druid": "DruidCode", "pinot": "PinotCode"}[source_type]
-        reached = getattr(module, code_class).load(directory)
+    if source_type == "neo4j":  # REQ-2491
+        neo4j = module.Neo4jCode.load(directory)
+        manifest = neo4j.manifest()
+        return manifest, neo4j.host_command(directory, manifest)
+    if source_type == "sparql":  # REQ-2491
+        sparql = module.SparqlCode.load(directory)
+        manifest = sparql.manifest()
+        return manifest, sparql.host_command(directory, manifest)
+    if source_type == "qdrant":  # REQ-2491
+        qdrant = module.QdrantCode.load(directory)
+        manifest = qdrant.manifest()
+        return manifest, qdrant.host_command(directory, manifest)
+    if source_type in ("trino", "redis", "druid", "pinot"):  # REQ-2486, REQ-2489, REQ-2491
+        classes = {
+            "trino": "TrinoCode",
+            "redis": "RedisCode",
+            "druid": "DruidCode",
+            "pinot": "PinotCode",
+        }
+        reached = getattr(module, classes[source_type]).load(directory)
         manifest = reached.manifest()
         return manifest, reached.host_command(directory, manifest)
+    if source_type == "grpc_remote":  # REQ-2491
+        grpc = module.GrpcCode.load(directory)
+        manifest = grpc.manifest()
+        return manifest, grpc.host_command(directory, manifest)
     if source_type == "prometheus":  # REQ-2491
         prometheus = module.PrometheusCode.load(directory)
         manifest = prometheus.manifest()
@@ -291,20 +397,36 @@ def served(directory: Path, source_type: str) -> tuple[Manifest, HostCommand]:
 
 
 def prepare(source_id: str, config: CodeConfig, ctx: Context) -> Prepared:
-    """The source made ready from the code its save wrote: read, and how its worker starts. Code
-    whose content is not the hash its save recorded is refused by both hashes."""
-    from provisa.codesource.bundle import content_hash
+    """The source made ready from the code its save wrote: read, and how its worker starts.
+    Recorded code this server does not hold is refused by its hash, and code changed since it was
+    written by both hashes."""
     from provisa.codesource.source import Prepared, granted
 
-    directory = code_directory(ctx.org_id, source_id)
-    found = content_hash(directory)
-    if config.content_hash is not None and found != config.content_hash:
+    recorded = config.content_hash
+    if recorded is None:
+        raise BundleRefused(
+            "builtin_unrecorded",
+            f"source {source_id}: no save has recorded its built-in code; save the source to "
+            "write it",
+            source=source_id,
+        )
+    directory = code_directory(ctx.org_id, source_id, recorded)
+    found = _held_as_recorded(ctx.org_id, source_id, recorded)
+    if found is None:
+        raise BundleRefused(
+            "builtin_not_held",
+            f"source {source_id}: this server does not hold the built-in code {recorded} its save "
+            "recorded; save the source again to write it afresh",
+            source=source_id,
+            expected=recorded,
+        )
+    if found != recorded:
         raise BundleRefused(
             "content_changed",
-            f"source {source_id}: its built-in code is {found}, not the {config.content_hash} "
+            f"source {source_id}: its built-in code is {found}, not the {recorded} "
             "its save recorded; save the source again to write it afresh",
             source=source_id,
-            expected=config.content_hash,
+            expected=recorded,
             found=found,
         )
     manifest, command = served(directory, config.language)
@@ -477,6 +599,38 @@ async def _trino_code(directory: Path, reached: Reached | None) -> dict:
     return secrets
 
 
+def _grpc_code(directory: Path, path: str, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2491: a gRPC source's code, from its .proto (``path``), its address and federation
+    hints (``reached``) and its method overrides (the mapping's); its declared secrets."""
+    from provisa.grpc_remote.code_source import (
+        METHOD_OVERRIDES,
+        Service,
+        configuration,
+        declared_secrets,
+        write_code,
+    )
+
+    if reached is None:
+        raise ValueError("a gRPC source's code is written from its host and federation hints")
+    service = Service.of(reached.host, path, reached.hints)
+    overrides = mapping.get(METHOD_OVERRIDES, {})  # a source saved with none overrides no method
+    write_code(directory, configuration(service, overrides))
+    return declared_secrets()
+
+
+def _redis_code(directory: Path, mapping: dict, reached: Reached | None) -> dict:
+    """REQ-2489: a Redis source's code, its tables the ones its mapping declares and records
+    (redis.code_source.tables_of); its declared secrets. Nothing is read from Redis."""
+    from provisa.redis.code_source import configuration, declared_secrets, server, write_code
+
+    if reached is None:
+        raise ValueError("a Redis source's code is written from its host and port")
+    found = server(reached.host, reached.port, reached.password)
+    secrets = declared_secrets(found)  # a literal refused before anything is written
+    write_code(directory, configuration(found, mapping))
+    return secrets
+
+
 async def _prometheus_code(directory: Path, mapping: dict, reached: Reached | None) -> dict:
     """REQ-2491: a Prometheus source's code, its tables its server's metrics read with its token
     (the reference's value, read now) and its mapping's declared tables; its declared secrets."""
@@ -580,6 +734,11 @@ async def _generate(
     try:
         if source_type == "trino":
             secrets = await _trino_code(directory, reached)
+        elif source_type == "grpc_remote":
+            assert path is not None  # write refuses a source of a path type that names none
+            secrets = _grpc_code(directory, path, mapping, reached)
+        elif source_type == "redis":
+            secrets = _redis_code(directory, mapping, reached)
         elif source_type == "prometheus":
             secrets = await _prometheus_code(directory, mapping, reached)
         elif source_type == "pinot":
@@ -644,25 +803,31 @@ async def write(
     :data:`REACHED_TYPES` type is reached (REQ-2486), None for another. Refused by name
     (:class:`BundleRefused`) when the credential is a value, the source names no ``path``, or the
     spec or schema cannot be read."""
-    from provisa.codesource.bundle import content_hash
+    from provisa.core.org_files import mkdtemp
 
     if not path and source_type not in REACHED_TYPES:
         raise BundleRefused(
             "builtin_path_missing",
             f"source {source_id}: a {source_type} source names where its "
-            + {"openapi": "spec is", "odata": "service is", "powerbi": "REST API is"}.get(
-                source_type, "endpoint is"
-            ),
+            + {
+                "openapi": "spec is",
+                "odata": "service is",
+                "grpc_remote": ".proto is",
+                "powerbi": "REST API is",
+            }.get(source_type, "endpoint is"),
             source=source_id,
         )
-    directory = code_directory(ctx.org_id, source_id)
-    shutil.rmtree(directory)  # the code as this save writes it, nothing an earlier save left
-    secrets = await _generate(
-        directory, source_id, source_type, mapping, path, limits, base_url, reached
-    )
+    staging = Path(mkdtemp("builtin-code-", ctx.org_id))
+    try:
+        secrets = await _generate(
+            staging, source_id, source_type, mapping, path, limits, base_url, reached
+        )
+        kept = _keep(staging, ctx.org_id, source_id)
+    finally:
+        shutil.rmtree(staging)
     mapping["code"] = {"kind": BUILTIN_KIND}
     mapping["secrets"] = secrets
-    mapping["content_hash"] = content_hash(directory)
+    mapping["content_hash"] = kept
 
 
 def write_from_tables(
@@ -670,12 +835,9 @@ def write_from_tables(
 ) -> bool:
     """REQ-2491: the code of a source of a :data:`TABLE_WRITTEN_TYPES` type written from its
     ``sources`` ``row`` and its registered ``tables`` (``state.tables`` rows), and recorded in
-    ``mapping`` (in place) as :func:`write` records a save's. The source's folder takes the code
-    in one step per file, only where it holds other code (processes sharing the folder may write
-    it at once, with the same bytes). Each table the code does not serve is logged by name.
+    ``mapping`` (in place) as :func:`write` records a save's. Each table the code does not serve is logged by name.
     Whether ``mapping`` changed. Refused by name (:class:`BundleRefused`) when the code cannot be
     written from them."""
-    from provisa.codesource.bundle import content_hash
     from provisa.core.org_files import mkdtemp
 
     module = module_of(source_type)
@@ -689,10 +851,7 @@ def write_from_tables(
             if named is refused:
                 raise  # already refused by name: raised as it is, never as its own cause
             raise named from refused
-        generated = content_hash(staging)
-        directory = code_directory(ctx.org_id, source_id)
-        if content_hash(directory) != generated:
-            _replace_files(directory, staging)
+        generated = _keep(staging, ctx.org_id, source_id)
     finally:
         shutil.rmtree(staging)
     for table, why in unserved.items():
@@ -718,21 +877,18 @@ async def restore(
     base_url: str | None,
     reached: Reached | None = None,
 ) -> None:
-    """Bring this server's folder to the code ``mapping`` records, when it holds other code or
-    none: another server sharing the control plane saved or applied the source (REQ-1914). The code
-    is generated again from the mapping in a new folder, and replaces the source's only when its
-    hash is the recorded one. Otherwise -- another version's generator, a spec or schema that has
+    """Bring this server's folder the code ``mapping`` records, when it does not hold it: another
+    server sharing the control plane saved or applied the source (REQ-1914). The code is generated
+    again from the mapping in a new folder, and is kept only when its hash is the recorded one. Otherwise -- another version's generator, a spec or schema that has
     changed since or cannot be read now -- the folder is left as it is, the reason is logged, and
-    :func:`prepare` refuses the source by both hashes: a file that is not the recorded one is never
-    run. Nothing is written to the model. Takes what :func:`write` takes."""
+    :func:`prepare` refuses the source by name: a file that is not the recorded one is never run. Nothing is written to the model. Takes what :func:`write` takes."""
     from provisa.codesource.bundle import content_hash
     from provisa.core.org_files import mkdtemp
 
     recorded = mapping.get("content_hash")
     if recorded is None:
         return  # no save has recorded its code yet: there is none to bring back (:func:`write`)
-    directory = code_directory(ctx.org_id, source_id)
-    if content_hash(directory) == recorded:
+    if _held_as_recorded(ctx.org_id, source_id, recorded) == recorded:
         return
     staging = Path(mkdtemp("builtin-code-", ctx.org_id))
     try:
@@ -757,9 +913,9 @@ async def restore(
                 recorded,
             )
             return
-        _replace_files(directory, staging)
+        _keep(staging, ctx.org_id, source_id)
     except BundleRefused as refused:
-        # Not raised: prepare refuses the source by both hashes, and the next build tries again.
+        # Not raised: prepare refuses the source by name, and the next build tries again.
         log.warning(
             "source %r: its recorded built-in code %s could not be generated again: %s",
             source_id,

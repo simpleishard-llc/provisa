@@ -80,7 +80,9 @@ def store(bind_org):
         isolated_sync=isolated_sync,
         landed_table_exists=landed_table_exists,
     )
-    state = SimpleNamespace(org_id="o1", federation_engine=engine, source_catalogs={})
+    state = SimpleNamespace(
+        org_id="o1", federation_engine=engine, source_catalogs={}, source_federation_hints={}
+    )
     yield state, con
     con.close()
 
@@ -173,7 +175,10 @@ def test_an_engine_with_no_cache_catalog_caches_in_the_catalog_it_reads_the_sour
     caches in the catalog the source resolves to, never in a per-source name nothing provisions."""
     engine = SimpleNamespace(cache_catalog=lambda: None)
     state = SimpleNamespace(
-        org_id="o1", federation_engine=engine, source_catalogs={"api": "provisa_admin"}
+        org_id="o1",
+        federation_engine=engine,
+        source_catalogs={"api": "provisa_admin"},
+        source_federation_hints={},
     )
     table = fill_cache.fill_table(state, _endpoint(), _api_source())
     assert table.loc.catalog == "provisa_admin"

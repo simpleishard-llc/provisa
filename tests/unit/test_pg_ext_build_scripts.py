@@ -781,3 +781,120 @@ def test_the_clean_install_reads_both_parquet_fdws_in_one_backend():
     into one backend, so it reads through each there."""
     text = (BUILD.parent / "pg_ext_clean_staging.py").read_text()
     assert 'for fdw in ("parquet_fdw", "parquet_s3_fdw"):' in text
+
+
+# ---- CVE-2026-111497: every Parquet reader the bundle ships decodes Brotli with the fixed decoder
+
+
+BROTLI_PATCH = REPO / "packaging/pg-ext/patches/duckdb-1.1.1-brotli-cve-2026-111497.patch"
+
+
+def test_pg_duckdb_is_built_from_a_release_whose_duckdb_has_the_fixed_brotli():
+    tag = r"v(\d+)\.(\d+)\.(\d+)"
+    build = BUILD.read_text()
+    duck = (REPO / "scripts/build_pg_duckdb.sh").read_text()
+    workflow = WORKFLOW.read_text()
+    tags = re.findall(r"PG_DUCKDB_TAG:-" + tag, build + duck)
+    tags += re.findall(r"PG_DUCKDB_TAG: '" + tag, workflow)
+    tags += re.findall(r"-pgduckdb-" + tag, workflow)
+    assert len(tags) == 5
+    assert {tuple(map(int, t)) for t in tags} == {(1, 2, 3)}, "v1.2.1 is the first with 2.0.1"
+
+
+def test_a_pg_duckdb_with_the_unfixed_brotli_fails_the_smoke():
+    faults = _smoke().pg_duckdb_faults
+    linked = "core_functions,avro,httpfs,iceberg,icu,json,parquet"
+    assert faults("v2.0.1", linked) == []
+    assert faults("v1.4.3", linked) == ["pg_duckdb: DuckDB v1.4.3 has the unfixed Brotli decoder"]
+    assert faults("v2.0.1", "core_functions,parquet,json,icu") == [
+        "pg_duckdb: not linked in: ['avro', 'httpfs', 'iceberg']"
+    ]
+
+
+def test_pg_duckdb_links_in_every_extension_it_loads():
+    """DuckDB 2.0 only builds what duckdb_extension_load names: left out of the link line, httpfs
+    and iceberg would be downloaded at run time."""
+    text = (REPO / "scripts/build_pg_duckdb.sh").read_text()
+    loaded = set(re.findall(r"^duckdb_extension_load\((\w+)", text, re.M))
+    (linked,) = re.findall(r"^duckdb_extension_statically_link\(([^)]*)\)", text, re.M)
+    assert loaded == set(linked.split()) == _smoke().LINKED_IN
+    assert linked.split().index("avro") < linked.split().index("iceberg")
+    assert linked.split().index("parquet") < linked.split().index("iceberg")
+
+
+def test_pg_analytics_builds_the_patched_duckdb():
+    text = BUILD.read_text()
+    case = text[text.index("  pg_analytics)\n    echo") : text.index("== collect + relocate")]
+    assert BROTLI_PATCH.relative_to(REPO).as_posix() in case
+    assert "--fuzz=0" in case
+    assert case.index("BROTLI_DECODER_ERROR_FORMAT_BLOCK_SWITCH") < case.index("cargo pgrx install")
+    patch = BROTLI_PATCH.read_text()
+    assert "https://github.com/google/brotli/releases/tag/v1.2.1" in patch
+    assert "+  BROTLI_ERROR_CODE(_ERROR_FORMAT_, BLOCK_SWITCH, -17) SEPARATOR" in patch
+
+
+def _require_fixed_brotli(version: str) -> subprocess.CompletedProcess[str]:
+    text = BUILD.read_text()
+    body = text[text.index("require_fixed_brotli() {") : text.index("cmake_link() {")]
+    return subprocess.run(  # noqa: S603
+        ["bash", "-c", f"set -euo pipefail\n{body}\nrequire_fixed_brotli Arrow '{version}'"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("version", ["1.2.1", "1.2.10", "1.3.0"])
+def test_a_fixed_brotli_is_built_in(version):
+    assert _require_fixed_brotli(version).returncode == 0
+
+
+@pytest.mark.parametrize("version", ["1.1.0", "1.2.0", "1.0.9", ""])
+def test_an_unfixed_or_unread_brotli_fails_the_build(version):
+    done = _require_fixed_brotli(version)
+    assert done.returncode == 1
+    assert "FAIL" in done.stdout
+
+
+def test_the_arrow_fdws_take_a_pinned_vcpkg_and_check_its_brotli():
+    text = BUILD.read_text()
+    for ext in ("  parquet_fdw)\n    echo", "  parquet_s3_fdw)\n    echo"):
+        case = text[text.index(ext) :]
+        case = case[: case.index(";;")]
+        installed = case.index("vcpkg_install")
+        assert installed < case.index("require_fixed_brotli") < case.index("arrow_fdw ")
+    assert re.fullmatch(r"[0-9a-f]{40}\n", (BUILD.parent / "vcpkg.commit").read_text())
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    for job in ("extras", "unix"):
+        steps = {s.get("name", ""): s for s in jobs[job]["steps"]}
+        assert "$(cat scripts/ci/vcpkg.commit)" in steps["Ensure vcpkg"]["run"]
+        trees = [s for s in jobs[job]["steps"] if (s.get("with") or {}).get("path") == "~/vcpkg"]
+        assert len(trees) == 2
+        for tree in trees:
+            assert "hashFiles('scripts/ci/vcpkg.commit')" in tree["with"]["key"]
+
+
+def test_a_vendored_brotli_is_checked():
+    """The darwin bundle ships Homebrew's Brotli, which its libcurl loads (pg_clickhouse)."""
+    text = BUILD.read_text()
+    vendor = text[text.index("  vendor() {") : text.index("  rpath_source() {")]
+    assert "libbrotli*" in vendor and "require_fixed_brotli" in vendor
+
+
+def test_the_smoke_reads_ordinary_zstd_and_brotli_files_through_every_reader():
+    smoke = _smoke()
+    asked: list[str] = []
+
+    class Db:
+        def psql(self, sql: str) -> str:
+            asked.append(sql)
+            codec = "BROTLI" if "brotli" in sql else "ZSTD"
+            return f"codec={codec}" if "parquet_metadata" in sql else "got=7x"
+
+    created = ["parquet_fdw", "parquet_s3_fdw", "pg_analytics", "pg_duckdb"]
+    assert smoke._parquet_reads(Db(), created, "/b") == []
+    for codec in ("zstd", "brotli"):
+        path = f"/b/smoke_{codec}.parquet"
+        assert sum(path in sql for sql in asked) == 2 + len(
+            created
+        )  # written, checked, read by each

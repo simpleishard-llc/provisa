@@ -62,13 +62,14 @@ def _event_keys(events: list, pk_columns: list[str]) -> list[tuple[Any, ...]]:
 async def handle_row_materialize_cdc(
     state: Any,
     *,
-    schema: str,
-    table: str,
     pk_columns: list[str],
     events: list,
     node: str,
 ) -> dict[str, int]:
-    """Filter ``events`` to already-cached PKs and post one ``row_refresh`` event naming them.
+    """Filter ``events``, changes to the rows of the table at ``node``, to already-cached PKs and
+    post one ``row_refresh`` event naming them. The keys are looked for where the reads look for
+    them: the row cache of the version of its source's connection in force (REQ-1914), on either
+    kind of store. A table that is not replicated row by row on this engine has none.
 
     Returns ``{"cached": n_already_cached, "dropped": n_not_cached}`` — never ``{"upsert",
     "delete"}`` counts, because nothing is written to the row cache here; the write happens later,
@@ -82,25 +83,39 @@ async def handle_row_materialize_cdc(
     if not keys:
         return {"cached": 0, "dropped": 0}
 
-    from sqlalchemy import column
-    from sqlalchemy import table as sa_table
-    from sqlalchemy import select, tuple_
-
-    from provisa.federation import store_writer
-
-    # A lightweight (unreflected) table() construct binds these columns to a FROM clause without
-    # requiring the row cache's full DDL shape here -- this is a read-only existence check, not a
-    # DDL-aware caller (build_row_cache_table's real column types are irrelevant to it).
-    cache_table = sa_table(table, *[column(c) for c in pk_columns], schema=schema or None)
-    cache_cols = [cache_table.c[c] for c in pk_columns]
-    pk_cond = (
-        cache_cols[0].in_([k[0] for k in keys])
-        if len(cache_cols) == 1
-        else tuple_(*cache_cols).in_(keys)
+    from provisa.federation.query_residency import (
+        _ensure_and_read_row_cache,
+        _node,
+        active_row_materialize_tables,
+        row_cache_address,
+        row_cache_version,
     )
-    async with store_writer.store_connection(engine.engine.materialize_store()) as conn:
-        result = await conn.execute_core(select(*cache_cols).where(pk_cond))
-        already_cached = {tuple(row) for row in result.fetchall()}
+    from provisa.federation.registry_view import registered_sources
+    from provisa.federation.residency import resolve_landing_args
+
+    table = next((t for t in await active_row_materialize_tables(state) if _node(t) == node), None)
+    if table is None:
+        return {"cached": 0, "dropped": len(keys)}
+    source = {s.id: s for s in await registered_sources(state)}[table.source_id]
+    backend = engine.engine.backend
+    address = row_cache_address(
+        state,
+        backend,
+        source_id=source.id,
+        schema_name=table.schema_name,
+        table_name=table.table_name,
+        version=row_cache_version(state, source.id),
+    )
+    _cache_table, already_cached = await _ensure_and_read_row_cache(
+        engine,
+        backend,
+        state,
+        address.schema,
+        address.table,
+        resolve_landing_args(source, table, platform=backend.dialect).columns,
+        pk_columns,
+        keys,
+    )
 
     if not already_cached:
         return {"cached": 0, "dropped": len(keys)}

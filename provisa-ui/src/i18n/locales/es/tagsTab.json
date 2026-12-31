@@ -45,6 +45,8 @@
     "policy_hidden": "Oculto",
     "policy_optional": "Opcional",
     "policy_required": "Obligatorio",
+    "sensitiveLabel": "Datos sensibles",
+    "sensitiveDesc": "Una columna con esta etiqueta es una columna sensible. Cambiar cómo se oculta requiere el derecho sensitive_data. Activar o desactivar esta opción requiere ese derecho en todos los dominios.",
     "requiredLabel": "Obligatoria",
     "requiredDesc": "Todo objeto de los tipos indicados en «Se aplica a» debe llevar esta etiqueta. Si falta, aparece como ausente en el informe de etiquetas.",
     "createButton": "Crear etiqueta",

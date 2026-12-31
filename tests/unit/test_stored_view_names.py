@@ -1562,9 +1562,6 @@ _BY_TITLE = {
         "(SELECT 1 FROM (SELECT x.title COLLATE \"C\" FROM s.dept x) p WHERE p.title LIKE '%title%')",
         "SELECT p.id, 'x' AS a FROM (SELECT id, title AS title FROM s.dept) p WHERE EXISTS "
         "(SELECT 1 FROM (SELECT ((x.title)) FROM s.dept x) p WHERE p.title LIKE '%title%')",
-        "SELECT p.id, q.k AS a FROM (SELECT id, title AS row_number FROM s.dept) p, LATERAL "
-        "(SELECT 'x' AS k FROM (SELECT row_number() OVER () FROM s.other x) p "
-        "WHERE p.row_number::text LIKE '%title%') q",
         "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE o.note IN "
         "(SELECT p.t FROM (SELECT title AS t FROM s.dept) p)",
         "SELECT p.id, count(*) AS a FROM (SELECT id, title AS t FROM s.dept) p "
@@ -1602,6 +1599,24 @@ async def test_a_view_whose_rows_a_masked_column_chooses_is_refused(
     await view.read(run, stored, masked=("region",))
     with pytest.raises(PermissionError, match="V005"):
         await view.read(run, stored, masked=("title",))
+
+
+@pytest.mark.asyncio
+async def test_a_view_whose_rows_an_item_named_as_a_masked_column_chooses_is_served(
+    engine, monkeypatch
+):
+    """The inner ``p`` has the column: its item is stored under the name (REQ-2131), so no engine
+    reads the masked one of the outer ``p`` for it."""
+    definition = (
+        "SELECT p.id, q.k AS a FROM (SELECT id, title AS row_number FROM s.dept) p, LATERAL "
+        "(SELECT 'x' AS k FROM (SELECT row_number() OVER () FROM s.other x) p "
+        "WHERE p.row_number::text = '1') q"
+    )
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    assert await view.read(run, stored) == [("x",), ("x",)]
+    assert await view.read(run, stored, masked=("title",)) == [("x",), ("x",)]
 
 
 @pytest.mark.asyncio

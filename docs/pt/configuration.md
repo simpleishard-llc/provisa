@@ -859,6 +859,7 @@ Uma função sem capacidades não pode fazer nada, nem mesmo ler, e não executa
 | `command_execution` | Executar os comandos atribuídos à função, nos domínios que ela lista. Sozinha, não lê nenhum dado. Os comandos de catálogo somente leitura do domínio meta exigem `catalog_read`. |
 | `no_aggregations` | Retirar da função as consultas de agregação. |
 | `create_view` | Criar views. |
+| `materialize_view` | Criar uma view materializada, materializar uma view ou alterar a consulta de uma view materializada, em cada domínio a que a view pertence ou que lê. Uma view materializada mantém apenas as próprias regras; por isso, quem tem este direito pode liberar dados das regras das tabelas lidas. Sem ele, salvar vira uma solicitação, decidida por quem o possui. |
 | `approve_view` | Aprovar views. |
 | `create_relationship` | Definir relacionamentos entre tabelas. |
 | `approve_relationship` | Aprovar relacionamentos. |

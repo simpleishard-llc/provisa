@@ -22,6 +22,7 @@ import psycopg2
 import psycopg2.errors
 
 from provisa.core.read_refusal import ReadRefused
+from provisa.executor.session import PsycopgSession
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.pg_runtime import PgFederationRuntime
 
@@ -78,6 +79,8 @@ class PgBackend(NativeEngineBackend):
     #: it again from the tree for psycopg2's binding and for its describe and COPY wrappers.
     runtime_reads_tree = True
 
+    _cache_session = PsycopgSession
+
     #: REQ-1195: Postgres writes a result file in CSV (``COPY ... TO STDOUT``).
     local_result_formats = frozenset({"csv"})
 
@@ -102,6 +105,11 @@ class PgBackend(NativeEngineBackend):
             dbapi_errors(psycopg),
         )
         return (*connection, *lent_connection), (*query, *lent_query)
+
+    def names_its_store(self, state: Any, catalog: str) -> bool:
+        """The engine's own database, which holds its store's schemas; each source has a catalog
+        of its own beside it."""
+        return catalog == self.cache_catalog(state)
 
     keeps_reads = True  # REQ-2404: lent_read
 

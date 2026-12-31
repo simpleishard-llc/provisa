@@ -640,17 +640,19 @@ def _cmd_pg_ext_install(args: argparse.Namespace) -> int:  # REQ-1873
                         "installed": list(installed.extensions),
                         "target": target.label,
                         "preload_extended": bool(preloaded),
-                        "needs_restart_for": list(installed.needs_preload) if preloaded else [],
+                        "needs_restart_for": list(installed.needs_preload),
                     }
                 )
             )
-        elif preloaded:
+        elif installed.needs_preload:
             print(
-                f"{', '.join(installed.needs_preload)} must be preloaded: shared_preload_libraries "
-                "was extended. Restart the server, then run again with --create."
+                f"{', '.join(installed.needs_preload)} must be preloaded"
+                + (": shared_preload_libraries was extended" if preloaded else "")
+                + ". A running server keeps the libraries it started with: restart it, then run "
+                "again with --create, which creates each extension or updates an earlier one."
             )
         else:
-            print("Run again with --create to create the extensions.")
+            print("Run again with --create to create the extensions, or update earlier ones.")
         return 0
     outcome = create_extensions(target, args.user, args.database, installed.extensions)
     if as_json:
@@ -833,7 +835,7 @@ def build_parser() -> argparse.ArgumentParser:
     pgext_install.add_argument(
         "--create",
         action="store_true",
-        help="after a restart, CREATE EXTENSION for every installed extension",
+        help="after a restart, create every installed extension, or update an earlier version",
     )
     pgext_install.set_defaults(func=_cmd_pg_ext_install)
 

@@ -107,6 +107,8 @@ async def world(monkeypatch):
         trail.append({"model_db": model_db, **entry})
 
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
+    # An in-memory stand-in holds no access stamps, and no other worker shares it.
+    monkeypatch.setattr("provisa.auth.sign_in_turned_on.confirm_off", lambda _state: None)
     monkeypatch.setattr("provisa.api.app.ensure_org_runtime", ensure_org_runtime, raising=False)
     monkeypatch.setattr("provisa.federation.registry_view.registered_sources", registered_sources)
     monkeypatch.setattr("provisa.auth.held_assignments.sign_in_roles", sign_in_roles)

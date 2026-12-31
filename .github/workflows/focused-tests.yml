@@ -99,6 +99,9 @@ jobs:
 
       - name: Run the named tests
         env:
+          # A release asset a test downloads is asked of GitHub's API with the job's read-only token: without
+          # one the runner address's 60 requests an hour answer 403 (tests/unit/test_workflow_release_asset_token.py).
+          GITHUB_TOKEN: ${{ github.token }}
           TESTS: ${{ inputs.python }}
         run: |
           read -r -a tests <<< "$TESTS"

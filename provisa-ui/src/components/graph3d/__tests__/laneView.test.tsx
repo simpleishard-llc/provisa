@@ -593,7 +593,7 @@ describe("a term's graph in 2D, its hops raised", () => {
   });
 });
 
-describe("a term's graph in 2D, its focus selected (associations lit)", () => {
+describe("a term's graph in 2D, its focus hovered (associations lit)", () => {
   // J1230: test3's graph lit only its ranking path; a term reached by RELATED_TO, and that term's
   // column, table and product, were drawn faded.
   const readTo = (s: { depth: number }) => {
@@ -609,20 +609,19 @@ describe("a term's graph in 2D, its focus selected (associations lit)", () => {
   };
   const faded = (id: string) => last().classes.get(id)?.has("faded") ?? false;
 
-  it("lights the associated term, its column, table and product when the focus is picked", async () => {
+  it("lights the associated term, its column, table and product when the focus is hovered", async () => {
     LANES_DATA.data = readTo;
     try {
       render(<OntologySnippet preset={termPreset(11)} name="test3" testId="term-graph" />);
       act(() => observed.fire.forEach((f) => f()));
       await screen.findByTestId("term-graph-lanes");
       await waitFor(() => expect(ids("node")).toContain(KIN));
-      tap(TEST3);
-      await waitFor(() => expect(faded(TEST3)).toBe(false));
-      // Something is faded once the pick is painted: the lines not followed.
-      await waitFor(() =>
-        expect([...last().classes].some(([, c]) => c.has("faded") || c.has("lit"))).toBe(true),
-      );
-      for (const id of [KIN, "c:203:kin", "t:203", "p:kin", TEST2])
+      // The focus lights nothing as the graph opens (opensUnlit.test.tsx).
+      expect([...last().classes].some(([, c]) => c.has("faded") || c.has("lit"))).toBe(false);
+      hover(TEST3);
+      // Something is lit once the hover is painted: the lines followed.
+      await waitFor(() => expect([...last().classes].some(([, c]) => c.has("lit"))).toBe(true));
+      for (const id of [TEST3, KIN, "c:203:kin", "t:203", "p:kin", TEST2])
         expect(faded(id), `${id} faded`).toBe(false);
     } finally {
       LANES_DATA.data = DATA_READ;

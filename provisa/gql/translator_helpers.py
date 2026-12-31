@@ -746,13 +746,16 @@ def _optional_step_holds_earlier(joins: "list[dict]", step_vars: "set[str]") -> 
     the match) takes the condition of the join before it, as its ``held``, which
     _optional_step_matches_whole writes in its ON. The other half of matching whole: that function
     holds what comes after a join. Read before the match's WHERE is folded in
-    (_fold_where_into_optional_joins), which may name an earlier join and hold on its nulls."""
+    (_fold_where_into_optional_joins), which may name an earlier join and hold on its nulls, as may
+    that a hop takes another relationship: the join's ``own`` condition is the one without it
+    (translator_every_rel._match_joined_once)."""
     out = list(joins)
     earlier: set[str | None] = set()
     before: dict | None = None
     for i in _step_span(joins, step_vars):
         join = out[i]
-        if before is not None and not earlier & {c.table for c in join["on"].find_all(exp.Column)}:
+        own = join.get("own", join["on"])
+        if before is not None and not earlier & {c.table for c in own.find_all(exp.Column)}:
             join = out[i] = {**join, "held": before.get("bound", _on_held(before)).copy()}
         earlier.add(_join_alias(join["table"]))
         before = join

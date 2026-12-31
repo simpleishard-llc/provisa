@@ -52,8 +52,9 @@ ENDED, BEGUN = "log_min_duration_statement = 0", "log_statement = 'all'"
 _OWN = "hdb_catalog"
 _OPENS = re.compile(r"\s*(?:BEGIN|START TRANSACTION)\b", re.I)
 _CLOSES = re.compile(r"\s*(?:COMMIT|ROLLBACK|END)\b", re.I)
-# A setting of the session (PostGraphile sets jit_optimize_above_cost before some reads).
-_SETS = re.compile(r"\s*(?:SET|RESET)\b", re.I)
+# A setting of the session (PostGraphile sets jit_optimize_above_cost before some reads), or its
+# end when a pool puts a connection back.
+_SETS = re.compile(r"\s*(?:SET|RESET|DISCARD)\b", re.I)
 _CANCELLED = b"57014"
 _VALUE = re.compile(r"\$\d+ = (NULL|'(?:[^']|'')*')")
 

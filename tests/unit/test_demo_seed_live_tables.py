@@ -37,7 +37,7 @@ pytestmark = pytest.mark.unit
 _ENGINE = build_engine("trino")
 
 _LIVE = ("pg", "public", "reviews")  # Trino reads a PostgreSQL source in place
-_REPLICATED = ("api", "default", "orders")  # Trino reaches a gRPC source only by its replica
+_REPLICATED = ("api", "default", "orders")  # Trino reaches an RSS feed only by its replica
 
 
 def _sources() -> dict[str, Source]:
@@ -51,7 +51,7 @@ def _sources() -> dict[str, Source]:
             username="u",
             cache_ttl=300,
         ),
-        "api": Source(id="api", type=SourceType.grpc_remote, base_url="grpc://x.test:443"),
+        "api": Source(id="api", type=SourceType.rss, base_url="https://x.test/feed.xml"),
     }
 
 

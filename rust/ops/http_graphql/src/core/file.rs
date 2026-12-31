@@ -1,6 +1,6 @@
 // REQ-2444: a kept statement of a SQLite source, read from its file by the adapter's own driver
 // (ops_sqliteexec) on the shared pool, a page of rows a job, so a client that reads slowly holds no
-// thread. Its text is given to the request as a statement run elsewhere is (`Statements`).
+// thread. Its rows are given to the request as those of a run on other threads are (`Started`).
 //
 // The pool is for short jobs (REQ-2445): a statement that has not given its first page within
 // `BRIEF` is ended and is Python's from then on, for as long as the read is kept.
@@ -12,46 +12,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ops_bind::Value;
+use ops_bind::{Bound, Value};
 use ops_pgexec::Cancelled;
-use ops_sqliteexec::{past, Cell, File, Param, Reading};
+use ops_sqliteexec::{past, File, Param, Reading};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::mpsc::{self, Sender, WeakSender};
 
-use super::source::{Cancel, Part, Said, Started, Statements, Unwritten};
+use super::source::{Asking, Cancel, Part, Ready, Rows, Started, Statements};
 
 /// The longest a statement holds a thread of the pool before its first page.
 const BRIEF: Duration = Duration::from_millis(500);
 
-/// How a file's rows become the statement's place in the document. Its front gives it.
-pub trait CellEncoder: Send + Sync {
-    /// The most rows read at a time.
-    fn rows_at_a_time(&self) -> usize;
-    fn open(&self) -> Box<dyn CellWriting>;
-}
-
-/// One statement's answer, written as its rows are read.
-pub trait CellWriting: Send {
-    /// Writes to `out` what the rows of `columns` complete.
-    fn push(&mut self, columns: Vec<Vec<Cell>>, out: &mut Vec<u8>) -> Result<(), Unwritten>;
-    /// Writes the rest, once every row has been pushed.
-    fn finish(&mut self, out: &mut Vec<u8>) -> Result<Said, Unwritten>;
-}
-
-/// One statement of a file.
-pub struct FileRead {
+/// The statements of one kept read of a file, each written with `$1`, `$2` ... for its values.
+pub struct FileStatements {
     file: Arc<File>,
-    sql: Arc<str>,
-    encoder: Arc<dyn CellEncoder>,
-    /// Whether it was once too slow for the pool.
+    /// Whether one was once too slow for the pool.
     slow: Arc<AtomicBool>,
 }
 
-impl FileRead {
-    /// `sql` is written with `$1`, `$2` ... for its values.
-    pub fn new(file: Arc<File>, sql: Arc<str>, encoder: Arc<dyn CellEncoder>) -> Self {
-        Self { file, sql, encoder, slow: Arc::default() }
+impl FileStatements {
+    pub fn new(file: Arc<File>) -> Self {
+        Self { file, slow: Arc::default() }
     }
 }
 
@@ -68,17 +50,28 @@ pub fn param(value: Value) -> Option<Param> {
     })
 }
 
-impl Statements for FileRead {
-    fn start(&self, values: Vec<Value>, until: Instant) -> Option<Started> {
+impl Statements for FileStatements {
+    fn ready(self: Arc<Self>, bound: Bound) -> Option<Ready> {
+        let values = bound.values.into_iter().map(param).collect::<Option<Vec<_>>>()?;
+        let sql = bound.text;
+        Some(Box::new(move |Asking { until, rows, .. }| Some(self.start(sql, values, until, rows as usize)?.reading())))
+    }
+
+    fn closed(&self) -> bool {
+        self.file.closed()
+    }
+}
+
+impl FileStatements {
+    /// `sql` asked for, `most` rows at a time, to end by `until`. None when it is Python's.
+    fn start(&self, sql: Arc<str>, values: Vec<Param>, until: Instant, most: usize) -> Option<Started> {
         if self.file.away() || self.slow.load(Ordering::Relaxed) {
             return None;
         }
-        let values = values.into_iter().map(param).collect::<Option<Vec<_>>>()?;
         let (parts, given) = mpsc::channel(1);
         let asked = Asked { left: Arc::default(), taken: Arc::default(), parts: parts.downgrade() };
         let run = Run { parts, until, left: asked.left.clone(), slow: self.slow.clone(), loop_: Handle::current() };
-        let (file, sql, encoder, taken) =
-            (self.file.clone(), self.sql.clone(), self.encoder.clone(), asked.taken.clone());
+        let (file, taken) = (self.file.clone(), asked.taken.clone());
         let begin = move || {
             if std::mem::replace(&mut *taken.lock().unwrap_or_else(PoisonError::into_inner), true) {
                 return;
@@ -94,19 +87,12 @@ impl Statements for FileRead {
                 move || past() || (!paged.load(Ordering::Relaxed) && Instant::now() >= brief)
             };
             match Reading::begin(lent, &sql, &values, over) {
-                Ok(reading) => {
-                    let (writer, most) = (encoder.open(), encoder.rows_at_a_time());
-                    Page { reading, writer, most, read: 0, paged }.read(run);
-                }
+                Ok(reading) => Page { reading, most, paged }.read(run),
                 Err(failure) => run.failed(failure),
             }
         };
         ops_runtime::submit(begin).ok()?;
         Some(Started { parts: given, run: Box::new(asked), taken_by: until })
-    }
-
-    fn closed(&self) -> bool {
-        self.file.closed()
     }
 }
 
@@ -131,6 +117,11 @@ impl Cancel for Asked {
         }
         *taken = true;
         self.parts.upgrade().is_some_and(|parts| parts.try_send(Part::Deadline).is_ok())
+    }
+
+    /// Its statement looks for it as it runs, and each page before it is read.
+    fn lets_go(&self) -> bool {
+        true
     }
 }
 
@@ -185,21 +176,12 @@ impl Run {
             self.slow.store(true, Ordering::Relaxed);
         }
     }
-
-    fn unwritten(self, why: Unwritten) {
-        // Unsaid, it is Python's.
-        if let Unwritten::Refused(said) = why {
-            self.give(Part::Refused(said), None);
-        }
-    }
 }
 
 /// A statement whose next page is to be read.
 struct Page {
     reading: Reading,
-    writer: Box<dyn CellWriting>,
     most: usize,
-    read: u64,
     /// Whether its first page was read.
     paged: Arc<AtomicBool>,
 }
@@ -223,21 +205,11 @@ impl Page {
             }
         };
         self.paged.store(true, Ordering::Relaxed);
-        self.read += columns.first().map_or(0, Vec::len) as u64;
-        let mut text = Vec::new();
-        if let Err(why) = self.writer.push(columns, &mut text) {
-            drop(self.reading);
-            return run.unwritten(why);
-        }
         if !last {
-            let part = Part::Text(text, self.read);
-            return run.give(part, Some(self));
+            return run.give(Part::Rows(Rows::Cells(columns)), Some(self));
         }
         self.reading.done();
-        match self.writer.finish(&mut text) {
-            Ok(Said { rows, warnings, joined }) => run.give(Part::Done { text, read: self.read, rows, warnings, joined }, None),
-            Err(why) => run.unwritten(why),
-        }
+        run.give(Part::Last(Rows::Cells(columns)), None);
     }
 }
 
@@ -245,26 +217,38 @@ impl Page {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::pin::pin;
     use std::task::{Context, Wake, Waker};
     use std::time::Duration;
+
+    use ops_sqliteexec::Cell;
+
+    use crate::core::source::{Run as Kept, Source, Stopped};
+    use crate::core::{Client, Encoder, Frame, Limits, Out, Said, Unwritten, Why, Writing};
 
     /// Each row's first cell in brackets, a page of two at a time.
     struct Brackets;
 
-    impl CellEncoder for Brackets {
-        fn rows_at_a_time(&self) -> usize {
+    impl Encoder for Brackets {
+        fn rows_at_a_time(&self) -> i32 {
             2
         }
 
-        fn open(&self) -> Box<dyn CellWriting> {
+        fn open(&self, zone: Option<&str>) -> Box<dyn Writing> {
+            assert!(zone.is_none(), "a file has no session");
             Box::new(Written(0))
+        }
+
+        fn is_list(&self) -> bool {
+            true
         }
     }
 
     struct Written(u64);
 
-    impl CellWriting for Written {
-        fn push(&mut self, columns: Vec<Vec<Cell>>, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+    impl Writing for Written {
+        fn push(&mut self, rows: Rows, out: &mut Vec<u8>) -> Result<(), Unwritten> {
+            let Rows::Cells(columns) = rows else { panic!("a file gives cells") };
             for cell in &columns[0] {
                 match cell {
                     Cell::Int(n) => out.extend(format!("[{n}]").bytes()),
@@ -280,6 +264,48 @@ mod tests {
             out.push(b'.');
             Ok(Said { rows: self.0, warnings: Vec::new(), joined: Vec::new() })
         }
+
+        fn is_long(&self, _rows: &Rows) -> bool {
+            false
+        }
+
+        fn ends_long(&self) -> bool {
+            false
+        }
+    }
+
+    struct Bare;
+
+    impl Frame for Bare {
+        fn head(&self, _out: &mut Vec<u8>) {}
+        fn part(&self, text: &[u8], out: &mut Vec<u8>) {
+            out.extend_from_slice(text);
+        }
+        fn end(&self, _out: &mut Vec<u8>) {}
+    }
+
+    struct Stays;
+
+    impl Client for Stays {
+        async fn left(&mut self) {
+            std::future::pending::<()>().await;
+        }
+
+        async fn send(&mut self, _bytes: &[u8]) -> bool {
+            true
+        }
+    }
+
+    /// `sql` answered as a request's statement is, with how many rows were written and given.
+    async fn answer(file: &Arc<File>, sql: &str, values: Vec<Value>) -> Result<(String, u64, u64), Stopped> {
+        let run = Kept { statements: Arc::new(FileStatements::new(file.clone())), encoder: Arc::new(Brackets) };
+        let ready = run.statements.clone().ready(Bound { text: sql.into(), values }).expect("bound");
+        let until = Instant::now() + Duration::from_secs(600);
+        let stopping = pin!(std::future::pending::<()>());
+        let mut limits = Limits { until, client: &mut Stays, stopping, over: false };
+        let mut out = Out::new(Bare);
+        let (said, read) = Source::new(65_536, false).statement(&run, ready, None, &mut limits, &mut out).await?;
+        Ok((String::from_utf8(out.rest()).unwrap(), said.rows, read))
     }
 
     /// An empty database of the test's own, read by `most` connections.
@@ -294,20 +320,33 @@ mod tests {
     const ENDLESS: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n";
 
     fn start(file: &Arc<File>, sql: &str, values: Vec<Value>, seconds: f64) -> Option<Started> {
-        let read = FileRead::new(file.clone(), sql.into(), Arc::new(Brackets));
-        read.start(values, Instant::now() + Duration::from_secs_f64(seconds))
+        begin(&FileStatements::new(file.clone()), sql, values, Instant::now() + Duration::from_secs_f64(seconds))
     }
 
+    fn begin(statements: &FileStatements, sql: &str, values: Vec<Value>, until: Instant) -> Option<Started> {
+        let values = values.into_iter().map(param).collect::<Option<Vec<_>>>()?;
+        statements.start(sql.into(), values, until, 2)
+    }
+
+    /// Each part, a page as its first column in brackets and how many rows it holds.
     async fn all(mut started: Started) -> Vec<String> {
+        let page = |rows: Rows| {
+            let count = rows.count();
+            let Rows::Cells(columns) = rows else { panic!("a file gives cells") };
+            let cells = columns[0].iter().map(|cell| match cell {
+                Cell::Int(n) => format!("[{n}]"),
+                _ => panic!("not an integer"),
+            });
+            format!("{} {count}", cells.collect::<String>())
+        };
         let mut said = Vec::new();
         while let Some(part) = started.parts.recv().await {
             said.push(match part {
-                Part::Text(text, read) => format!("{} {read}", String::from_utf8(text).unwrap()),
-                Part::Done { text, read, rows, .. } => format!("{} {read} {rows}", String::from_utf8(text).unwrap()),
+                Part::Rows(rows) => page(rows),
+                Part::Last(rows) => format!("{}.", page(rows)),
                 Part::Deadline => "deadline".into(),
-                Part::Refused(said) => said,
                 Part::File(failure) => failure.to_string(),
-                Part::Raised { said, .. } => panic!("{said}"),
+                _ => panic!("a file gives no such part"),
             });
         }
         said
@@ -327,7 +366,10 @@ mod tests {
         let (path, file) = file("pages", 1);
         for _ in 0..3 {
             let started = start(&file, FIVE, vec![Value::Int(5)], 10.0).expect("started");
-            assert_eq!(all(started).await, ["[1][2] 2", "[3][4] 4", "[5]. 5 5"]);
+            assert_eq!(all(started).await, ["[1][2] 2", "[3][4] 2", "[5] 1."]);
+            assert_eq!(file.counts(), (0, 1));
+            let answered = answer(&file, FIVE, vec![Value::Int(5)]).await.ok().expect("answered");
+            assert_eq!(answered, ("[1][2][3][4][5].".into(), 5, 5));
             assert_eq!(file.counts(), (0, 1));
         }
         std::fs::remove_file(path).unwrap();
@@ -341,7 +383,7 @@ mod tests {
         let_go(&file).await;
         // One its client reads no more of, with pages to come.
         let mut started = start(&file, FIVE, vec![Value::Int(1000)], 600.0).expect("started");
-        assert!(matches!(started.parts.recv().await, Some(Part::Text(..))));
+        assert!(matches!(started.parts.recv().await, Some(Part::Rows(_))));
         drop(started);
         let_go(&file).await;
         std::fs::remove_file(path).unwrap();
@@ -350,17 +392,18 @@ mod tests {
     #[tokio::test]
     async fn a_statement_too_slow_for_the_pool_is_pythons_from_then_on() {
         let (path, file) = file("slow", 1);
-        let read = FileRead::new(file.clone(), ENDLESS.into(), Arc::new(Brackets));
+        let read = FileStatements::new(file.clone());
         let until = Instant::now() + Duration::from_secs(600);
         let none: [&str; 0] = [];
-        assert_eq!(all(read.start(vec![], until).expect("started")).await, none);
+        assert_eq!(all(begin(&read, ENDLESS, vec![], until).expect("started")).await, none);
         assert!(until - Instant::now() > Duration::from_secs(500));
-        assert!(read.start(vec![], until).is_none());
+        assert!(begin(&read, ENDLESS, vec![], until).is_none());
         // Another statement of the file is read as before, however long its client takes.
         let mut started = start(&file, FIVE, vec![Value::Int(100_000)], 600.0).expect("started");
         assert!(started.parts.recv().await.is_some());
         tokio::time::sleep(BRIEF + Duration::from_millis(100)).await;
-        assert!(all(started).await.last().expect("its end").ends_with(". 100000 100000"));
+        let pages = all(started).await;
+        assert_eq!(pages[pages.len() - 2..], ["[99999][100000] 2", " 0."]);
         std::fs::remove_file(path).unwrap();
     }
 
@@ -368,12 +411,16 @@ mod tests {
     async fn what_it_does_not_read_is_pythons() {
         let (path, file) = file("pythons", 1);
         let none: [&str; 0] = [];
-        assert_eq!(all(start(&file, "SELECT 'text'", vec![], 10.0).expect("started")).await, none);
-        assert_eq!(all(start(&file, "SELECT NULL", vec![], 10.0).expect("started")).await, ["null"]);
+        let stopped = answer(&file, "SELECT 'text'", vec![]).await.err();
+        assert!(matches!(stopped, Some(Stopped::Python(Why::Rows))));
+        let stopped = answer(&file, "SELECT NULL", vec![]).await.err();
+        assert!(matches!(stopped, Some(Stopped::Refused(said)) if said == "null"));
         let said = all(start(&file, "SELECT a FROM gone", vec![], 10.0).expect("started")).await;
         assert_eq!(said, ["(sqlite3.OperationalError) no such table: gone"]);
         for unheld in [Value::Decimal("1.5".into()), Value::Number("9".into()), Value::List(vec![]), Value::Json("{}".into())] {
-            assert!(start(&file, FIVE, vec![unheld], 10.0).is_none());
+            // Said as it is bound, before any statement of its request is begun.
+            let bound = Bound { text: FIVE.into(), values: vec![unheld] };
+            assert!(Arc::new(FileStatements::new(file.clone())).ready(bound).is_none());
         }
         // As many as may be are lent; then a writer has the file.
         let held = file.lend().expect("lent").expect("opened");
@@ -382,7 +429,18 @@ mod tests {
         file.pause();
         assert!(start(&file, "SELECT 1", vec![], 10.0).is_none());
         file.resume();
-        assert_eq!(all(start(&file, "SELECT 1", vec![], 10.0).expect("started")).await, ["[1]. 1 1"]);
+        assert_eq!(all(start(&file, "SELECT 1", vec![], 10.0).expect("started")).await, ["[1] 1."]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_file_whose_rows_are_refused_part_way_is_let_go_before_its_request_hears() {
+        let (path, file) = file("refused", 1);
+        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT CASE WHEN i < 4 THEN i END FROM n";
+        for _ in 0..20 {
+            assert!(matches!(answer(&file, sql, vec![]).await.err(), Some(Stopped::Refused(_))));
+            assert_eq!(file.counts().0, 0, "the next statement is lent its connection");
+        }
         std::fs::remove_file(path).unwrap();
     }
 
@@ -413,9 +471,7 @@ mod tests {
             let lent = file.lend().expect("lent").expect("opened");
             let page = Page {
                 reading: Reading::begin(lent, sql, &[], || false).expect("begun"),
-                writer: Brackets.open(),
                 most: 2,
-                read: 0,
                 paged: Arc::default(),
             };
             let (parts, mut given) = mpsc::channel(1);

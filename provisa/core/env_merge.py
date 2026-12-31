@@ -17,10 +17,11 @@ removals. The second WRITES that model, and it is not this module's: the merged 
 redo and a pull go through. So a merge cannot land a model a deploy would refuse, and there is one
 place a model is written into an environment.
 
-IDENTITY IS THE PATH (REQ-1526). Two environments holding the same table hold it at the same path
--- its domain and its business name -- whatever serial each schema happened to hand it. Matching by
-the storage key instead matched two DIFFERENT tables that had drawn the same serial in their own
-schemas, and merged one over the other.
+IDENTITY IS THE PATH (REQ-1526), never the serial a schema happened to hand a row: matching by that
+matched two DIFFERENT tables that had drawn the same one in their own schemas, and merged one over
+the other. A registered table's path follows its alias and its domain, so one the two environments
+hold at two paths -- one source, schema and table name -- is first addressed as the source addresses
+it (:mod:`provisa.core.env_identity`): the merge renames it.
 
 WHAT A MERGE DOES NOT MOVE is what no load moves: bindings never travel (REQ-1491), an
 identity-only row is never removed, and the seeded classes -- roles and who holds them -- are the
@@ -42,6 +43,7 @@ THE GOVERNANCE SETTINGS travel with a whole merge and are not part of the tree (
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -51,14 +53,17 @@ from provisa.core.env_conflicts import Conflict
 from provisa.core.env_copy import TableDelta, _copy_settings
 from provisa.core.env_deploy import (
     AgentChangeRight,
+    MaterializeRight,
     PROJECTED,
     DeployDelta,
+    DeployError,
     _domain_id_of,
     in_scope,
     land,
     table_of,
 )
 from provisa.core.env_files import domain_path, kind_path
+from provisa.core.env_identity import problems_of, readdressed, renames, repointed
 from provisa.core.env_project import COMMANDS_DIR, KIND_DIRS, project
 from provisa.core.environments import PROD, org_schema
 from provisa.core.repositories import retirement
@@ -92,6 +97,8 @@ class MergeReport:
     #: then means NOTHING WAS COMPARED rather than nothing collided.
     base: str | None = None
     conflicts: list[Conflict] = field(default_factory=list)
+    #: The generated views the merge writes again in the target (:class:`DeployReport`).
+    regenerated: list[str] = field(default_factory=list)
 
     @property
     def compared(self) -> bool:
@@ -124,6 +131,7 @@ class MergeReport:
             "base": self.base,
             "compared": self.compared,
             "conflicts": [c.as_dict() for c in self.conflicts],
+            "regenerated": self.regenerated,
         }
 
 
@@ -162,9 +170,11 @@ async def merge_model(
     removals: bool = False,
     selection: list[str] | None = None,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> MergeReport:
     """Merge ``source_env``'s model into ``target_env``. One transaction: whole or not at all.
-    ``agent_right`` is asked for every agent the merge changes in the target (REQ-2465)."""
+    ``agent_right`` is asked for every agent the merge changes in the target (REQ-2465), and
+    ``view_right`` for the views it materializes there (REQ-2516)."""
     async with db.acquire() as conn, conn.transaction():
         return await _merge(
             conn,
@@ -175,6 +185,7 @@ async def merge_model(
             selection,
             apply=True,
             agent_right=agent_right,
+            view_right=view_right,
         )
 
 
@@ -188,6 +199,7 @@ async def _merge(
     *,
     apply: bool,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> MergeReport:
     src_schema = org_schema(org_id, source_env)
     dst_schema = org_schema(org_id, target_env)
@@ -203,6 +215,8 @@ async def _merge(
     target = {p: b for p, b in (await project(conn, dst_schema)).items() if in_scope(p, scope)}
 
     chosen, pulled_in = _chosen(selection, source, target, removals)
+    from provisa.core.generated_views import uncompiled_views
+
     merged = merged_tree(
         source,
         target,
@@ -210,6 +224,7 @@ async def _merge(
         removals,
         by=model_change.actor(),
         why=f"removed by a merge from {source_env or PROD}",
+        uncompiled=await uncompiled_views(conn, dst_schema),
     )
 
     report = await land(
@@ -223,6 +238,7 @@ async def _merge(
         _base(org_id, source_env, target_env),
         apply=apply,
         agent_right=agent_right,
+        view_right=view_right,
     )
     # The settings are the model's too, and a scoped merge carries the objects it named alone.
     settings = (
@@ -240,6 +256,7 @@ async def _merge(
         pulled_in,
         report.base,
         report.conflicts,
+        report.regenerated,
     )
 
 
@@ -308,6 +325,7 @@ def merged_tree(
     *,
     by: str | None = None,
     why: str = "removed by a merge",
+    uncompiled: Collection[tuple[str, str, str]] = (),
 ) -> Tree:
     """The model the target holds after the merge: its own, with every ``chosen`` object the source
     has laid over it, and -- when ``removals`` -- less every chosen object the source lacks.
@@ -321,8 +339,16 @@ def merged_tree(
     retired; and a domain the merge would remove is retired as its delete retires it, only when no
     live object holds it (:func:`_retire_domains`). A retirement the source holds travels as any
     other change to its file.
+
+    A table a ``chosen`` file is, which the target holds at another path, is renamed: the target's
+    own is moved there, and what refers to it follows. :class:`DeployError` names what cannot.
+    ``uncompiled``: the target's views composed of metrics that do not compile, whose SQL no load
+    writes again (:func:`provisa.core.generated_views.uncompiled_views`).
     """
     stamp = retirement.stamped(why, by)
+    brought = {p: source[p] for p in chosen if p in source}
+    moves = renames(brought, target)
+    held, target = target, readdressed(target, moves, brought)
     merged = dict(target)
     domains: list[str] = []
     for path in chosen:
@@ -336,6 +362,8 @@ def merged_tree(
                 domains.append(path)
             else:
                 del merged[path]
+    if moves and (problems := problems_of(held, moves, brought, merged, uncompiled)):
+        raise DeployError(problems)
     _retire_domains(merged, source, domains, stamp)
     return merged
 
@@ -446,11 +474,11 @@ def _move_retired_domain(
         body = merged.pop(old)
         merged.setdefault(new, body)
     for p, body in merged.items():
-        merged[p] = _repointed(body, moved, domain, key)
+        merged[p] = _rekeyed(repointed(body, moved), domain, key)
 
 
-def _repointed(value: Any, moved: dict[str, str], domain: str, key: str) -> Any:
-    """``value`` with each moved table path and each reference to ``domain`` by id re-pointed."""
+def _rekeyed(value: Any, domain: str, key: str) -> Any:
+    """``value`` with each reference to ``domain`` by id re-pointed to ``key``."""
     if isinstance(value, dict):
         out: dict[str, Any] = {}
         for k, v in value.items():
@@ -459,12 +487,10 @@ def _repointed(value: Any, moved: dict[str, str], domain: str, key: str) -> Any:
             elif k in _DOMAIN_LISTS and isinstance(v, list):
                 out[k] = [key if m == domain else m for m in v]
             else:
-                out[k] = _repointed(v, moved, domain, key)
+                out[k] = _rekeyed(v, domain, key)
         return out
     if isinstance(value, list):
-        return [_repointed(v, moved, domain, key) for v in value]
-    if isinstance(value, str):
-        return moved.get(value, value)
+        return [_rekeyed(v, domain, key) for v in value]
     return value
 
 
@@ -504,7 +530,10 @@ def _chosen(
     """The paths the merge acts on, and those among them the selection required without naming."""
     if selection is None:
         return set(source) | set(target), []
-    named = set(selection)
+    # A table named by the target's own path for it is the one the source holds at another.
+    moves = renames(source, target)
+    renamed = set(moves.values())
+    named = {p if p in source else moves.get(p, p) for p in selection}
     for path in sorted(named):
         if path not in source and path not in target:
             raise MergeSelectionError(
@@ -522,8 +551,10 @@ def _chosen(
         path = queue.pop()
         for needed in sorted(requirements(path, source[path], source)):
             # What the target already holds is not carried for the selection's sake: the selection
-            # said which objects to bring, and the target's own version of the rest stays.
-            if needed in target or needed in chosen or needed not in source:
+            # said which objects to bring, and the target's own version of the rest stays. A table it
+            # holds at another path is not held at this one, whatever is: its rename is carried.
+            held = needed in target and needed not in renamed
+            if held or needed in chosen or needed not in source:
                 continue
             chosen.add(needed)
             pulled_in.append(needed)
@@ -546,6 +577,13 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         needs.update(ref["term"] for ref in body.get("class_term") or [])  # REQ-2130
         needs.update(g["term"] for g in body.get("groundings") or [])  # REQ-2281
         needs.update(link["target"] for link in body.get("meta_links") or [])
+        # REQ-2281 (amended 2026-12-29): what a generated view's SQL is written from.
+        needs.update(
+            kind_path(KIND_DIRS["metrics"], name)
+            for name in (body.get("view_metrics") or {}).get("metrics") or []
+        )
+        if body.get("golden_record"):
+            needs.update(_entity_terms(body["golden_record"]["entity"], source))
     elif kind == "data_products":
         if body.get("domain_id") is not None:
             needs.add(domain_path(body["domain_id"]))
@@ -567,6 +605,16 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         if body.get("term") is not None:  # REQ-2243: the term the metric names
             needs.add(body["term"])
     return needs
+
+
+def _entity_terms(entity: str, source: Tree) -> set[str]:
+    """The term file whose entity block is ``entity``: an entity's name is unique in the org."""
+    return {
+        path
+        for path, body in source.items()
+        if table_of(path) == "glossary_terms"
+        and any(block["name"] == entity for block in body.get("entity") or [])
+    }
 
 
 def _metric_tables(expression: str | None, source: Tree) -> set[str]:

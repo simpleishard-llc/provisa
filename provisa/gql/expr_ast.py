@@ -69,6 +69,10 @@ class Property(CypherExpr):
 
     obj: CypherExpr
     name: str
+    #: Written in a Cypher statement, whose names for a table's parameters are the plain ones only
+    #: (REQ-2518). A property another front end or the translator builds names the label's own
+    #: property or parameter column exactly.
+    written: bool = field(default=False, compare=False, repr=False, kw_only=True)
 
 
 @dataclass

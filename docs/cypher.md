@@ -40,8 +40,8 @@ Provisa translates a subset of openCypher to SQL via the `provisa/cypher/` modul
 | `(a)-[]->(b)-[]->(c)` | ✓ | Multi-hop chained JOINs |
 | `(n:DomainLabel)` | ✓ | Domain label → UNION ALL subquery over all types in the domain |
 | `(n:A\|B)` | ✓ | Label alternation → ad-hoc domain injected into label map; UNION ALL over matching types |
-| `shortestPath(…)` | ✓ | Flat JOIN for heterogeneous endpoints; WITH RECURSIVE CTE for same-type/self-referential |
-| `allShortestPaths(…)` | ✓ | Same as shortestPath without LIMIT 1 |
+| `shortestPath(…)` | ✓ | One shortest path of the data for each pair of ends (see [Behaviour notes](#behaviour-notes)); a CTE per hop, a flat JOIN where the model has one route between the two labels, `WITH RECURSIVE` between nodes of one label when neither end is narrowed |
+| `allShortestPaths(…)` | ✓ | Same as `shortestPath`, with every path of the shortest length for each pair |
 
 ### Expressions and Predicates
 
@@ -203,10 +203,11 @@ Rules:
 
 ## Protocol Access
 
-Cypher reaches the same governed pipeline over two transports:
+Cypher reaches the same governed pipeline over three transports:
 
-- **HTTP.** `POST /data/cypher` with a JSON body (`{"query": "...", "params": {...}}`). Returns typed rows, or `affected_rows` for writes. Graph variables in the `RETURN` clause serialize as JSON: nodes carry `id`, `label`, `tableLabel`, and `properties`; edges carry `identity`, `start`, `end`, `type`, `properties`, `startNode`, and `endNode`; paths carry `nodes`, `edges`, and `length`/`hops`. Registered commands are also callable here via `CALL fn(args) YIELD col1, col2`, and positional args map to the command's declared argument names in order.
-- **Bolt.** A Neo4j-compatible binary protocol server (PackStream codec, chunked framing) that lets Neo4j Browser, Bloom, and Bolt drivers run Cypher over the federated graph. It starts when `PROVISA_BOLT_PORT` is set to a non-zero value and is disabled by default; set `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY` for TLS. Bolt auth maps principal to user and database to role: `SHOW DATABASES` lists one entry per (view × role) pair, named `provisa_<role>` (business domains) or `provisa_ops_<role>` (with system/meta/ops domains); `:use` selects the active role and view. Relationships receive durable integer IDs via a `rel_ids` table, mirroring the `node_ids` design. Registered commands are callable with `CALL command(args)`, and positional args map to declared argument names in order; `CALL dbms.*` / `CALL db.*` procedures take precedence.
+- **HTTP.** `POST /data/cypher` with a JSON body (`{"query": "...", "params": {...}}`). Returns typed rows, or `affected_rows` for writes. Graph variables in the `RETURN` clause serialize as JSON: nodes carry `id`, `label`, `tableLabel`, and `properties`; edges carry `identity`, `start`, `end`, `type`, `properties`, `startNode`, and `endNode`; paths carry `nodes` and `edges`. Registered commands are also callable here via `CALL fn(args) YIELD col1, col2`, and positional args map to the command's declared argument names in order.
+- **Bolt.** A Neo4j-compatible binary protocol server (PackStream codec, chunked framing) that lets Neo4j Browser, Bloom, and Bolt drivers run Cypher over the federated graph. It starts when `PROVISA_BOLT_PORT` is set to a non-zero value and is disabled by default; set `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY` for TLS. Connect with `bolt://` or `neo4j://`; over TLS, `bolt+s://` or `neo4j+s://`. On `neo4j://` the driver asks for a routing table, and Provisa answers with one server, itself, at the address the driver connected to, so a proxy or a mapped container port works. A client that sends no address is given `PROVISA_HOSTNAME` (`server.hostname`) and the Bolt port; if that isn't set, the request fails and names the setting. Bolt auth maps principal to user and database to role: `SHOW DATABASES` lists one entry per (view × role) pair, named `provisa_<role>` (business domains) or `provisa_ops_<role>` (with system/meta/ops domains); `:use` selects the active role and view. Relationships receive durable integer IDs via a `rel_ids` table, mirroring the `node_ids` design. Registered commands are callable with `CALL command(args)`, and positional args map to declared argument names in order; `CALL dbms.*` / `CALL db.*` procedures take precedence. To move a large result into a data frame or a file, use Arrow Flight.
+- **Arrow Flight.** Sends the result as Arrow record batches, for data frames and files. See [Export large Cypher results with Arrow Flight](cypher-over-flight.md).
 
 ### Graph Analytics
 
@@ -393,9 +394,13 @@ Clear the session from the Cypher page (`DELETE /data/cypher/session`) or throug
 
 ### Behaviour notes
 
-5. **`shortestPath` on non-self-referential paths uses a flat JOIN with no hops ordering.** When the start and end types differ and the schema has no self-referential relationship, the translator emits a flat JOIN chain along the shortest schema path. That code path doesn't track hops, so it emits no `ORDER BY hops`. The result is the structurally shortest schema path. It may differ from the shortest path through the data across multiple rows.
+5. **`shortestPath` and `allShortestPaths` follow the data, not the model.** For each pair of ends, `shortestPath` gives one path of the fewest relationships that the data holds, and `allShortestPaths` gives every path of that length. Between two labels, every route of the model within the pattern's hop limit is searched, so two pairs can get paths through different relationship types and of different lengths. A `WHERE` on the path (`length(p) >= 2`) or a lower bound (`[*2..5]`) is met first, and the shortest path that meets it is the answer. The statement stays a flat JOIN where the model has a single route between the two labels and that route gives each pair no more than one path.
 
-6. **Multiple schema paths produce `UNION ALL`.** When two schema paths of equal hop count connect the same start and end types (e.g. `Person -[WORKS_AT]-> Company` and `Person -[MANAGES]-> Company`), both are emitted as `UNION ALL` branches. Deduplication of rows that appear in both branches is not performed.
+   A statement holds a limited number of reads (180). A search that needs more goes as many hops as they reach. If a longer path could still exist, the query fails with `variable-length path exceeded the maximum depth N`, where N is the hops it searched. A query that can't report that, such as one with `ORDER BY` or a search inside `CALL { }`, is refused before it runs. In both cases, write a hop limit (`[*..4]`) or name the relationship types to search less.
+
+   The search between two labels joins each hop to the next by the nodes' primary keys. A role that reads one of those keys masked is refused with `V005`, unless the statement is the flat JOIN.
+
+6. **Two relationships between the same nodes are two paths.** When `WORKS_AT` and `MANAGES` both join a person to a company, `allShortestPaths` returns a row for each. `shortestPath` returns one.
 
 7. **One `RelationshipMapping` per source→target pair and rel\_type combination.** If two GraphQL fields on the same source type produce the same `rel_type` string (after uppercasing) to the same target type, the second registration overwrites the first in `CypherLabelMap.relationships`. The relationship key includes source and target type names, so distinct source/target pairs with the same type name each get their own entry and are not affected.
 
@@ -407,6 +412,6 @@ Cypher expressions are parsed into an AST and lowered node-to-node to SQL (`prov
 
 9. **Labels are fixed; you cannot create object types through Cypher.** A label resolves to a known domain, a known object type or a qualified `domain:object_type`, which is the closed set the registered schema defines. Cypher never introduces a new label or type. You can create instances only of types already defined in a writable data source: `CREATE` writes rows into such a table (see §Writes) and can't define a new label or type. Both label forms are accepted and mean the same test, the postfix `n:Label` and the verbose `n IS :Label` (with its negation `n IS NOT :Label`). A qualified label is written `n:domain:object_type`.
 
-10. **`shortestPath` and `allShortestPaths` work only inside `MATCH`.** In a pattern (`MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person))`) they translate to a `WITH RECURSIVE` CTE and need labeled source and target nodes. They aren't supported in expression position, for example `RETURN shortestPath((a)-[*]->(b))` or `WHERE length(shortestPath((a)-[*]->(b))) < 5`. The recursive rewrite is driven off the `MATCH` clause, and there's no correlated subquery to carry it.
+10. **`shortestPath` and `allShortestPaths` work only inside `MATCH`.** In a pattern (`MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person))`) they translate to CTEs or a flat JOIN (see note 5) and need labeled source and target nodes. They aren't supported in expression position, for example `RETURN shortestPath((a)-[*]->(b))` or `WHERE length(shortestPath((a)-[*]->(b))) < 5`. The recursive rewrite is driven off the `MATCH` clause, and there's no correlated subquery to carry it.
 
 11. **List comprehensions, `REDUCE` and quantifiers run against list values; pattern comprehensions traverse.** `reduce(...)`, `all/any/none/single(...)` and the list comprehension `[x IN list | …]` work over a list expression and lower to the engine's higher-order list functions. They don't walk the graph themselves. The **pattern** comprehension `[(a)-[:R]->(b) WHERE p | e]` does traverse: its graph pattern is addressed as a correlated subquery, so its source is a traversal. To feed traversal results into the list forms, use `nodes(p)` / `relationships(p)` / `collect(...)`, or use a pattern comprehension directly.

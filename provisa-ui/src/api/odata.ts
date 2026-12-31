@@ -16,13 +16,13 @@
 
 import type { StatementWarning } from "./admin";
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { headerWarnings } from "../lib/statementWarnings";
 
 /** The service root, as provisa/api/odata/headers.py serves it. */
 export const SERVICE_ROOT = "/data/odata";
 
 /** The body annotation a read's statement warnings ride in, ahead of `value` (router.py). */
 const WARNINGS_ANNOTATION = "@Provisa.warnings";
-const WARNINGS_HEADER = "X-Provisa-Warnings";
 
 function roleHeaders(role: string, accept: string): Record<string, string> {
   return { Accept: accept, ...(role ? { "X-Provisa-Role": role } : {}) };
@@ -86,13 +86,6 @@ export function columnsOf(rows: Record<string, unknown>[]): string[] {
     for (const key of Object.keys(row)) if (!isAnnotation(key)) seen.add(key);
   }
   return [...seen];
-}
-
-function headerWarnings(resp: Response): StatementWarning[] {
-  const raw = resp.headers.get(WARNINGS_HEADER);
-  if (!raw) return [];
-  const parsed: unknown = JSON.parse(raw);
-  return Array.isArray(parsed) ? (parsed as StatementWarning[]) : [];
 }
 
 /** The warnings of a read, from its body annotation and its header: the same warnings, said

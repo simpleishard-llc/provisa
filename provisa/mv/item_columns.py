@@ -227,9 +227,30 @@ ONE_VALUE_FUNCTIONS = (
 ) - {"unnest"}
 
 
-def gives_one_column(item: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether the select item ``item`` is known to be exactly one column, in every engine."""
+def gives_one_column(
+    item: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    expands: bool = True,
+) -> bool:
+    """Whether the select item ``item`` is known to be exactly one column: in every engine, or, not
+    ``expands``, in PostgreSQL, where only a star of columns or of fields is several."""
+    if not expands:
+        held = item.unalias()
+        if isinstance(held, exp.Dot):
+            held = held.expression
+        return not isinstance(held.this if isinstance(held, exp.Column) else held, exp.Star)
     return all(_one_value(node) for node in item.walk(prune=lambda n: isinstance(n, _ROWS)))
+
+
+def is_quantifier(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is the ALL of a comparison with every value of an array (``a <> ALL(b)``),
+    which the parser reads as a call by that name, as it does not ``a = ANY(b)``."""
+    return (
+        isinstance(node, exp.Anonymous)
+        and node.name.lower() == "all"
+        and isinstance(node.parent, exp.Predicate)
+        and isinstance(node.parent, exp.Binary)
+        and node.parent.expression is node
+    )
 
 
 def _one_value(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
@@ -238,6 +259,8 @@ def _one_value(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUs
         return True
     if isinstance(node, exp.Star):  # COUNT(*) counts rows; any other star is columns
         return isinstance(node.parent, exp.Count) and not any(node.args.values())
+    if is_quantifier(node):
+        return True
     if isinstance(node, exp.Func):
         named = isinstance(node, (exp.Anonymous, exp.AnonymousAggFunc))
         names = {node.name.lower()} if named else {name.lower() for name in node.sql_names()}

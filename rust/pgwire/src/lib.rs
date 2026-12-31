@@ -1102,7 +1102,92 @@ fn column(plan: &Plan, j: usize, arr: &ArrayRef, ext: pyval::Ext, format: i32) -
     })
 }
 
-fn encode(batch: &RecordBatch, plan: &Plan, formats: &[i32], out: &mut Vec<u8>) -> R<usize> {
+/// How a result's rows go on the wire: the bytes ahead of each row's fields (its field count, then
+/// each field with its length: a DataRow and a binary COPY tuple hold the same).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Framing {
+    /// A DataRow message a row.
+    DataRow,
+    /// PostgreSQL's binary COPY, a CopyData message a row, as PostgreSQL sends it.
+    CopyRow,
+    /// PostgreSQL's binary COPY, a CopyData message a batch.
+    CopyBatch,
+}
+
+/// The start of a message of type `code`: the type and room for its length.
+fn open_message(code: u8, out: &mut Vec<u8>) -> usize {
+    let at = out.len();
+    out.push(code);
+    out.extend_from_slice(&[0; 4]);
+    at
+}
+
+/// Writes the length of the message opened at `at`, which ends where `out` does.
+fn close_message(at: usize, out: &mut [u8]) -> R<()> {
+    let len =
+        i32::try_from(out.len() - at - 1).map_err(|_| EncErr::Overflow("a message past PostgreSQL's 2 GiB".into()))?;
+    out[at + 1..at + 5].copy_from_slice(&len.to_be_bytes());
+    Ok(())
+}
+
+/// What a binary COPY starts with: its signature, no flags, no header extension.
+const COPY_HEADER: &[u8; 19] = b"PGCOPY\n\xff\r\n\0\0\0\0\0\0\0\0\0";
+/// What it ends with, where a tuple's field count would be.
+const COPY_TRAILER: [u8; 2] = (-1i16).to_be_bytes();
+
+/// A result's rows on the wire, written a batch at a time.
+struct RowWriter {
+    framing: Framing,
+    /// A COPY's header is still to be written: it goes in the message of its first row.
+    header_due: bool,
+}
+
+impl RowWriter {
+    fn new(framing: Framing) -> RowWriter {
+        RowWriter {
+            framing,
+            header_due: framing != Framing::DataRow,
+        }
+    }
+
+    fn header(&mut self, out: &mut Vec<u8>) {
+        if std::mem::take(&mut self.header_due) {
+            out.extend_from_slice(COPY_HEADER);
+        }
+    }
+
+    /// The messages of a batch's rows.
+    fn rows(&mut self, cols: &mut [Col], nrows: usize, out: &mut Vec<u8>) -> R<usize> {
+        out.reserve(nrows * (7 + cols.len() * 12));
+        if self.framing == Framing::CopyBatch {
+            let msg = open_message(b'd', out);
+            self.header(out);
+            for i in 0..nrows {
+                write_fields(cols, i, out)?;
+            }
+            close_message(msg, out)?;
+            return Ok(nrows);
+        }
+        let code = if self.framing == Framing::DataRow { b'D' } else { b'd' };
+        for i in 0..nrows {
+            let msg = open_message(code, out);
+            self.header(out);
+            write_fields(cols, i, out)?;
+            close_message(msg, out)?;
+        }
+        Ok(nrows)
+    }
+
+    /// The message a COPY ends with: its trailer, after its header where it had no row.
+    fn finish(&mut self, out: &mut Vec<u8>) -> R<()> {
+        let msg = open_message(b'd', out);
+        self.header(out);
+        out.extend_from_slice(&COPY_TRAILER);
+        close_message(msg, out)
+    }
+}
+
+fn encode(batch: &RecordBatch, plan: &Plan, formats: &[i32], rows: &mut RowWriter, out: &mut Vec<u8>) -> R<usize> {
     let ncols = batch.num_columns();
     if plan.bvs.len() != ncols {
         return Err(EncErr::Value(format!("{} types for {} columns", plan.bvs.len(), ncols)));
@@ -1118,15 +1203,16 @@ fn encode(batch: &RecordBatch, plan: &Plan, formats: &[i32], out: &mut Vec<u8>) 
         let format = formats.get(j).copied().unwrap_or(0);
         cols.push(column(plan, j, batch.column(j), ext, format)?);
     }
-    write_rows(&mut cols, nrows, out)
+    rows.rows(&mut cols, nrows, out)
 }
 
-/// The DataRow messages of a row result's rows (REQ-2195): `columns` each column's cells.
+/// The messages of a row result's rows (REQ-2195): `columns` each column's cells.
 fn encode_cells(
     columns: Vec<Vec<pyval::PyVal>>,
     nrows: usize,
     plan: &Plan,
     formats: &[i32],
+    rows: &mut RowWriter,
     out: &mut Vec<u8>,
 ) -> R<usize> {
     if plan.bvs.len() != columns.len() {
@@ -1153,7 +1239,7 @@ fn encode_cells(
             }
         })
         .collect();
-    write_rows(&mut cols, nrows, out)
+    rows.rows(&mut cols, nrows, out)
 }
 
 /// The value's cell: through its coercers, then its BVType's writer; false for a NULL cell.
@@ -1171,55 +1257,46 @@ fn write_value(mut v: pyval::PyVal, coercers: &[Coercer], bv: Bv, binary: bool, 
     Ok(true)
 }
 
-fn write_rows(cols: &mut [Col], nrows: usize, out: &mut Vec<u8>) -> R<usize> {
-    let ncols = cols.len();
-    out.reserve(nrows * (7 + ncols * 12));
-    let ncols16 = ncols as i16;
-    for i in 0..nrows {
-        let msg = out.len();
-        out.push(b'D');
+/// Row `i`'s fields: their count, then each with its length, -1 for NULL.
+fn write_fields(cols: &mut [Col], i: usize, out: &mut Vec<u8>) -> R<()> {
+    out.extend_from_slice(&(cols.len() as i16).to_be_bytes());
+    for col in cols.iter_mut() {
+        let p = out.len();
         out.extend_from_slice(&[0; 4]);
-        out.extend_from_slice(&ncols16.to_be_bytes());
-        for col in cols.iter_mut() {
-            let p = out.len();
-            out.extend_from_slice(&[0; 4]);
-            let written = match col {
-                Col::Fast(arr, enc) if !arr.is_null(i) => {
-                    enc(i, out)?;
-                    true
-                }
-                Col::Values {
-                    reader,
-                    coercers,
-                    bv,
-                    binary,
-                } if !reader.is_null(i) => write_value(reader.get(i)?, coercers, *bv, *binary, out)?,
-                Col::Cells {
-                    cells,
-                    coercers,
-                    bv,
-                    binary,
-                } if cells[i] != pyval::PyVal::None => write_value(
-                    std::mem::replace(&mut cells[i], pyval::PyVal::None),
-                    coercers,
-                    *bv,
-                    *binary,
-                    out,
-                )?,
-                _ => false,
-            };
-            if written {
-                let n = (out.len() - p - 4) as i32;
-                out[p..p + 4].copy_from_slice(&n.to_be_bytes());
-            } else {
-                out.truncate(p);
-                out.extend_from_slice(b"\xff\xff\xff\xff");
+        let written = match col {
+            Col::Fast(arr, enc) if !arr.is_null(i) => {
+                enc(i, out)?;
+                true
             }
+            Col::Values {
+                reader,
+                coercers,
+                bv,
+                binary,
+            } if !reader.is_null(i) => write_value(reader.get(i)?, coercers, *bv, *binary, out)?,
+            Col::Cells {
+                cells,
+                coercers,
+                bv,
+                binary,
+            } if cells[i] != pyval::PyVal::None => write_value(
+                std::mem::replace(&mut cells[i], pyval::PyVal::None),
+                coercers,
+                *bv,
+                *binary,
+                out,
+            )?,
+            _ => false,
+        };
+        if written {
+            let n = (out.len() - p - 4) as i32;
+            out[p..p + 4].copy_from_slice(&n.to_be_bytes());
+        } else {
+            out.truncate(p);
+            out.extend_from_slice(b"\xff\xff\xff\xff");
         }
-        let len = (out.len() - msg - 1) as i32;
-        out[msg + 1..msg + 5].copy_from_slice(&len.to_be_bytes());
     }
-    Ok(nrows)
+    Ok(())
 }
 
 /// The DataRow messages of every row of `batch`, each column encoded as the BVType named in
@@ -1240,7 +1317,7 @@ fn encode_batch<'py>(
     let formats = formats.unwrap_or_default();
     let out = py.allow_threads(|| {
         let mut out = Vec::new();
-        encode(&batch, &plan, &formats, &mut out).map(|_| out)
+        encode(&batch, &plan, &formats, &mut RowWriter::new(Framing::DataRow), &mut out).map(|_| out)
     })?;
     Ok(PyBytes::new(py, &out))
 }
@@ -1288,7 +1365,15 @@ fn encode_rows<'py>(
     let (columns, n) = read_cells(py, rows, types.len(), &kinds.unwrap_or_default())?;
     let out = py.allow_threads(|| {
         let mut out = Vec::new();
-        encode_cells(columns, n, &plan, &formats, &mut out).map(|_| out)
+        encode_cells(
+            columns,
+            n,
+            &plan,
+            &formats,
+            &mut RowWriter::new(Framing::DataRow),
+            &mut out,
+        )
+        .map(|_| out)
     })?;
     Ok(PyBytes::new(py, &out))
 }
@@ -1307,20 +1392,49 @@ fn encode_rows_stream<'py>(
     coercers: Option<Vec<Vec<String>>>,
     kinds: Option<Vec<Option<String>>>,
 ) -> PyResult<usize> {
-    let plan = Plan::new(&types, coercers)?;
     let formats = formats.unwrap_or_default();
+    let rows = RowWriter::new(Framing::DataRow);
+    stream_rows(py, batches, types, write, formats, coercers, kinds, rows)
+}
+
+/// Each of `batches`, a list of rows, written by `rows` and handed to `write`.
+#[cfg(feature = "python")]
+#[allow(clippy::too_many_arguments)]
+fn stream_rows(
+    py: Python<'_>,
+    batches: &Bound<'_, PyAny>,
+    types: Vec<String>,
+    write: &Bound<'_, PyAny>,
+    formats: Vec<i32>,
+    coercers: Option<Vec<Vec<String>>>,
+    kinds: Option<Vec<Option<String>>>,
+    mut rows: RowWriter,
+) -> PyResult<usize> {
+    let plan = Plan::new(&types, coercers)?;
     let kinds = kinds.unwrap_or_default();
-    let mut rows = 0;
+    let mut count = 0;
     let mut out = Vec::new();
     for batch in batches.try_iter()? {
         let (columns, n) = read_cells(py, &batch?, types.len(), &kinds)?;
         out.clear();
-        rows += py.allow_threads(|| encode_cells(columns, n, &plan, &formats, &mut out))?;
+        count += py.allow_threads(|| encode_cells(columns, n, &plan, &formats, &mut rows, &mut out))?;
         if !out.is_empty() {
             write.call1((PyBytes::new(py, &out),))?;
         }
     }
-    Ok(rows)
+    finish_copy(py, rows, write)?;
+    Ok(count)
+}
+
+/// The end of a COPY's stream, handed to `write`; a DataRow stream has none.
+#[cfg(feature = "python")]
+fn finish_copy(py: Python<'_>, mut rows: RowWriter, write: &Bound<'_, PyAny>) -> PyResult<()> {
+    if rows.framing != Framing::DataRow {
+        let mut out = Vec::new();
+        rows.finish(&mut out)?;
+        write.call1((PyBytes::new(py, &out),))?;
+    }
+    Ok(())
 }
 
 /// Streams every batch of a pyarrow RecordBatchReader (or any iterable of batches) through the
@@ -1337,19 +1451,83 @@ fn encode_stream<'py>(
     formats: Option<Vec<i32>>,
     coercers: Option<Vec<Vec<String>>>,
 ) -> PyResult<usize> {
-    let plan = Arc::new(Plan::new(&types, coercers)?);
     let formats = formats.unwrap_or_default();
-    let mut rows = 0;
+    let rows = RowWriter::new(Framing::DataRow);
+    stream_batches(py, batches, types, write, formats, coercers, rows)
+}
+
+/// Each of `batches`, an Arrow record batch, written by `rows` and handed to `write`.
+#[cfg(feature = "python")]
+fn stream_batches(
+    py: Python<'_>,
+    batches: &Bound<'_, PyAny>,
+    types: Vec<String>,
+    write: &Bound<'_, PyAny>,
+    formats: Vec<i32>,
+    coercers: Option<Vec<Vec<String>>>,
+    mut rows: RowWriter,
+) -> PyResult<usize> {
+    let plan = Arc::new(Plan::new(&types, coercers)?);
+    let mut count = 0;
     let mut out = Vec::new();
     for item in batches.try_iter()? {
         let batch = RecordBatch::from_pyarrow_bound(&item?)?;
         out.clear();
-        rows += py.allow_threads(|| encode(&batch, &plan, &formats, &mut out))?;
+        count += py.allow_threads(|| encode(&batch, &plan, &formats, &mut rows, &mut out))?;
         if !out.is_empty() {
             write.call1((PyBytes::new(py, &out),))?;
         }
     }
-    Ok(rows)
+    finish_copy(py, rows, write)?;
+    Ok(count)
+}
+
+#[cfg(feature = "python")]
+fn copy_writer(row_messages: bool) -> RowWriter {
+    RowWriter::new(if row_messages {
+        Framing::CopyRow
+    } else {
+        Framing::CopyBatch
+    })
+}
+
+/// PostgreSQL's `COPY ... TO STDOUT (FORMAT binary)` of Arrow record batches (REQ-2498): whole
+/// CopyData messages, handed to `write` a batch at a time before the next batch is pulled, then
+/// the trailer's. Each column is written in binary as encode_batch writes it. `row_messages`: a
+/// CopyData message a row, as PostgreSQL sends them (a client's row iterator reads a row from
+/// each); otherwise a message a batch. The header is in the first message. Returns the row count.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (batches, types, write, coercers=None, *, row_messages))]
+fn copy_stream<'py>(
+    py: Python<'py>,
+    batches: &Bound<'py, PyAny>,
+    types: Vec<String>,
+    write: &Bound<'py, PyAny>,
+    coercers: Option<Vec<Vec<String>>>,
+    row_messages: bool,
+) -> PyResult<usize> {
+    let formats = vec![1; types.len()];
+    let rows = copy_writer(row_messages);
+    stream_batches(py, batches, types, write, formats, coercers, rows)
+}
+
+/// copy_stream for a row result: each of `batches` a list of rows, encoded as encode_rows does.
+#[cfg(feature = "python")]
+#[pyfunction]
+#[pyo3(signature = (batches, types, write, coercers=None, kinds=None, *, row_messages))]
+fn copy_rows_stream<'py>(
+    py: Python<'py>,
+    batches: &Bound<'py, PyAny>,
+    types: Vec<String>,
+    write: &Bound<'py, PyAny>,
+    coercers: Option<Vec<Vec<String>>>,
+    kinds: Option<Vec<Option<String>>>,
+    row_messages: bool,
+) -> PyResult<usize> {
+    let formats = vec![1; types.len()];
+    let rows = copy_writer(row_messages);
+    stream_rows(py, batches, types, write, formats, coercers, kinds, rows)
 }
 
 /// RawDataRowBytes passthrough: rows a PostgreSQL source sent, each already a whole DataRow
@@ -1444,6 +1622,8 @@ fn pgwire_encoder(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(encode_stream, m)?)?;
     m.add_function(wrap_pyfunction!(encode_rows, m)?)?;
     m.add_function(wrap_pyfunction!(encode_rows_stream, m)?)?;
+    m.add_function(wrap_pyfunction!(copy_stream, m)?)?;
+    m.add_function(wrap_pyfunction!(copy_rows_stream, m)?)?;
     m.add_function(wrap_pyfunction!(forward_raw, m)?)?;
     m.add_function(wrap_pyfunction!(register_catalog_names, m)?)?;
     m.add_function(wrap_pyfunction!(zone_offsets, m)?)?;

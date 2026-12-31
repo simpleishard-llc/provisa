@@ -13,9 +13,8 @@ and label propagation are in :mod:`.communities`.
 
 A relationship counts each time it is projected: two between the same nodes are two votes, two
 shortest paths, two of a node's degree. A projected relationship carries its type alone, no weight.
-Where networkx or scipy answers as Neo4j does, it does the work; the rest is computed here. That is
-the ranks (Neo4j's own message passing, whose scores are not a distribution), betweenness and the
-k-core values (networkx reads parallel relationships as one).
+Where scipy answers as Neo4j does (the distances, the components), it does the work; the rest is
+computed here, over the arrays the projection is held as (:class:`.arrays.View`).
 """
 
 # Requirements: REQ-2448
@@ -24,16 +23,15 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections import Counter
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import permutations
 
-import networkx as nx
 import numpy as np
 from scipy.sparse import csgraph
 
 from provisa.api.errors import ApiError
+from provisa.graph_analytics.arrays import View
 from provisa.graph_analytics.catalog import Projection
 
 
@@ -49,12 +47,12 @@ class Ranked:
 
 def subgraph(
     projection: Projection, procedure: str, node_labels: list[str], relationship_types: list[str]
-) -> nx.MultiDiGraph:
+) -> View:
     """The projection's nodes carrying one of ``node_labels`` and its relationships of one of
     ``relationship_types`` between them (``*``: every one); a label or type it does not hold is
     refused by name, as Neo4j refuses it."""
     graph = projection.graph
-    held_labels = {label for _, labels in graph.nodes(data="labels") for label in labels}
+    held_labels = set(graph.labels())
     held_types = set(projection.orientations)
     for asked, held, what in (
         (node_labels, held_labels, "nodeLabels"),
@@ -72,32 +70,23 @@ def subgraph(
                 filter=what,
                 missing=missing,
             )
-    every_label = "*" in node_labels
-    every_type = "*" in relationship_types
-    nodes = [
-        n
-        for n, labels in graph.nodes(data="labels")
-        if every_label or set(labels) & set(node_labels)
-    ]
-    out = nx.MultiDiGraph()
-    out.add_nodes_from((n, graph.nodes[n]) for n in nodes)
-    out.add_edges_from(
-        (u, v, d)
-        for u, v, d in graph.edges(data=True)
-        if u in out and v in out and (every_type or d["type"] in relationship_types)
+    return View(
+        graph.view(
+            None if "*" in node_labels else node_labels,
+            None if "*" in relationship_types else relationship_types,
+        )
     )
-    return out
 
 
 # --- centrality ----------------------------------------------------------------------------------
 
 
 def _scores(nodes: list[int], values: np.ndarray) -> dict[int, float]:
-    return dict(zip(nodes, map(float, values)))
+    return dict(zip(nodes, values.tolist()))
 
 
 def _rank(
-    graph: nx.MultiDiGraph, damping: float, max_iterations: int, tolerance: float, article: bool
+    graph: View, damping: float, max_iterations: int, tolerance: float, article: bool
 ) -> Ranked:
     """Every node starts with ``1 - d`` and sends it. A node adds ``d`` times what it is sent to
     its score, and sends that change on when it is above ``tolerance``. A change is shared over
@@ -105,7 +94,7 @@ def _rank(
     nodes = list(graph)
     if not nodes:
         return Ranked({}, 0, True)
-    a = nx.to_scipy_sparse_array(graph, nodelist=nodes, dtype=float)
+    a = graph.matrix
     shared = a.sum(axis=1)
     if article:
         shared = shared + shared.mean()
@@ -122,30 +111,28 @@ def _rank(
     return Ranked(_scores(nodes, scores), max_iterations, False)
 
 
-def page_rank(
-    graph: nx.MultiDiGraph, damping_factor: float, max_iterations: int, tolerance: float
-) -> Ranked:
+def page_rank(graph: View, damping_factor: float, max_iterations: int, tolerance: float) -> Ranked:
     """Neo4j's PageRank: ``(1 - d) + d * sum(score / out-degree)`` over the nodes with a
     relationship to the node. A node with no outgoing relationship passes its score to none."""
     return _rank(graph, damping_factor, max_iterations, tolerance, article=False)
 
 
 def article_rank(
-    graph: nx.MultiDiGraph, damping_factor: float, max_iterations: int, tolerance: float
+    graph: View, damping_factor: float, max_iterations: int, tolerance: float
 ) -> Ranked:
     """PageRank with each score shared over the node's out-degree and the average out-degree, so
     a node with few relationships passes less of its score to each."""
     return _rank(graph, damping_factor, max_iterations, tolerance, article=True)
 
 
-def eigenvector(graph: nx.MultiDiGraph, max_iterations: int, tolerance: float) -> Ranked:
+def eigenvector(graph: View, max_iterations: int, tolerance: float) -> Ranked:
     """The power iteration, scores of length 1 after each step. As in Neo4j a step adds what a
     node is sent to the score it has, and what is sent is the score before it was brought to
     length 1: ``held`` is the score's share beside it, which falls as the scores grow."""
     nodes = list(graph)
     if not nodes:
         return Ranked({}, 0, True)
-    a = nx.to_scipy_sparse_array(graph, nodelist=nodes, dtype=float)
+    a = graph.matrix
     scores = np.full(len(nodes), len(nodes) ** -0.5)
     held = len(nodes) ** 0.5
     for iteration in range(1, max_iterations):
@@ -159,28 +146,33 @@ def eigenvector(graph: nx.MultiDiGraph, max_iterations: int, tolerance: float) -
     return Ranked(_scores(nodes, scores), max_iterations, False)
 
 
-def degree(graph: nx.MultiDiGraph, orientation: str) -> dict[int, float]:
+def degree(graph: View, orientation: str) -> dict[int, float]:
     """Each node's relationships: the outgoing (``NATURAL``), the incoming (``REVERSE``) or both."""
-    counted = {
-        "NATURAL": graph.out_degree,
-        "REVERSE": graph.in_degree,
-        "UNDIRECTED": graph.degree,
-    }[orientation]
-    return {node: float(count) for node, count in counted()}
+    out, into = graph.matrix.sum(axis=1), graph.matrix.sum(axis=0)
+    counted = {"NATURAL": out, "REVERSE": into, "UNDIRECTED": out + into}[orientation]
+    return _scores(graph.nodes, counted)
 
 
-def _distances(graph: nx.MultiDiGraph, nodes: list[int]) -> Iterator[np.ndarray]:
+#: The most nodes and relationships one call of scipy's search visits, over all of its rows. It holds
+#: the interpreter until it returns, so that no other thread of the worker runs: a quarter of a
+#: second at this many. 128 rows of 3,000,000 relationships held it for 10 s, and uvicorn's
+#: supervisor kills a worker that does not answer (docker-compose.app.yml).
+_VISITED_AT_ONCE = 10_000_000
+
+
+def _distances(graph: View, nodes: list[int]) -> Iterator[np.ndarray]:
     """The relationships on the shortest path from each node (a row) to each (a column), infinite
     where there is none; some rows at a time, all of them being too many to hold."""
     if not nodes:
         return
-    a = nx.to_scipy_sparse_array(graph, nodelist=nodes, dtype=float, format="csr")
-    for first in range(0, len(nodes), 128):
-        rows = np.arange(first, min(first + 128, len(nodes)))
+    a = graph.matrix
+    at_once = min(128, max(1, _VISITED_AT_ONCE // (len(nodes) + a.nnz)))
+    for first in range(0, len(nodes), at_once):
+        rows = np.arange(first, min(first + at_once, len(nodes)))
         yield csgraph.dijkstra(a, unweighted=True, indices=rows)
 
 
-def closeness(graph: nx.MultiDiGraph, wasserman_faust: bool) -> dict[int, float]:
+def closeness(graph: View, wasserman_faust: bool) -> dict[int, float]:
     """The nodes that reach a node over the sum of their distances to it; with
     ``wasserman_faust``, times the share of the graph's other nodes that they are."""
     nodes = list(graph)
@@ -196,7 +188,7 @@ def closeness(graph: nx.MultiDiGraph, wasserman_faust: bool) -> dict[int, float]
     return _scores(nodes, scores)
 
 
-def harmonic(graph: nx.MultiDiGraph) -> dict[int, float]:
+def harmonic(graph: View) -> dict[int, float]:
     """The sum of ``1 / distance`` from each node that reaches a node, over the number of the
     graph's other nodes."""
     nodes = list(graph)
@@ -208,29 +200,29 @@ def harmonic(graph: nx.MultiDiGraph) -> dict[int, float]:
     return _scores(nodes, near / max(len(nodes) - 1, 1))
 
 
-def _sampled(graph: nx.MultiDiGraph, size: int, seed: int | None) -> list[int]:
-    """``size`` nodes drawn at random, a node's chance in proportion to its out-degree."""
-    nodes = list(graph)
+def _sampled(graph: View, size: int, seed: int | None) -> list[int]:
+    """The positions of ``size`` nodes drawn at random, a node's chance in proportion to its
+    out-degree."""
+    nodes = range(len(graph))
     if size >= len(nodes):
-        return nodes
-    degrees = np.array([graph.out_degree(n) for n in nodes], dtype=float)
+        return list(nodes)
+    degrees = graph.matrix.sum(axis=1)
     # Exponential waiting times of these rates: the first ``size`` to arrive are such a draw.
     waits = np.random.default_rng(seed).exponential(size=len(nodes))
     arrives = np.divide(waits, degrees, out=np.full(len(nodes), np.inf), where=degrees > 0)
-    return [nodes[i] for i in np.argsort(arrives, kind="stable")[:size]]
+    return np.argsort(arrives, kind="stable")[:size].tolist()
 
 
 def betweenness(
-    graph: nx.MultiDiGraph, undirected: bool, sampling_size: int | None, sampling_seed: int | None
+    graph: View, undirected: bool, sampling_size: int | None, sampling_seed: int | None
 ) -> dict[int, float]:
     """Brandes' algorithm: over the shortest paths between each two nodes, the share that pass
     through a node. An undirected projection holds each relationship both ways, so each path is
     met twice and counted once. ``sampling_size`` takes the paths from that many nodes alone."""
-    targets = {n: Counter(v for _, v in graph.out_edges(n)) for n in graph}
-    scores = dict.fromkeys(graph, 0.0)
-    sources = (
-        list(graph) if sampling_size is None else _sampled(graph, sampling_size, sampling_seed)
-    )
+    targets = graph.counted()
+    scores = [0.0] * len(graph)
+    size = len(graph) if sampling_size is None else sampling_size
+    sources = _sampled(graph, size, sampling_seed)
     for source in sources:
         distance = {source: 0}
         paths: dict[int, int] = {source: 1}
@@ -252,14 +244,16 @@ def betweenness(
                 depends[last] += paths[last] * count / paths[node] * (1 + depends[node])
             if node != source:
                 scores[node] += depends[node]
-    return {n: s / 2 for n, s in scores.items()} if undirected else scores
+    if undirected:
+        scores = [score / 2 for score in scores]
+    return dict(zip(graph, scores))
 
 
 # --- components, triangles and cores ---------------------------------------------------------------
 
 
 def numbered(
-    graph: nx.MultiDiGraph, groups: Collection[Collection[int]], consecutive_ids: bool
+    graph: View, groups: Collection[Collection[int]], consecutive_ids: bool
 ) -> dict[int, int]:
     """Each node's group. A group is known by the position in the projection of its first node,
     or, with ``consecutive_ids``, by its rank among the groups in that order (0, 1, 2, ...)."""
@@ -273,63 +267,81 @@ def numbered(
     return {node: held[node] for node in graph}
 
 
-def weakly_connected_components(graph: nx.MultiDiGraph, consecutive_ids: bool) -> dict[int, int]:
+def weakly_connected_components(graph: View, consecutive_ids: bool) -> dict[int, int]:
     """Each node's component, its relationships read in either direction."""
-    return numbered(graph, list(nx.weakly_connected_components(graph)), consecutive_ids)
+    return _components(graph, "weak", consecutive_ids)
 
 
-def strongly_connected_components(graph: nx.MultiDiGraph, consecutive_ids: bool) -> dict[int, int]:
+def strongly_connected_components(graph: View, consecutive_ids: bool) -> dict[int, int]:
     """Each node's component: the nodes it reaches that reach it."""
-    return numbered(graph, list(nx.strongly_connected_components(graph)), consecutive_ids)
+    return _components(graph, "strong", consecutive_ids)
 
 
-def _shows(graph: nx.MultiDiGraph, triangle: tuple[int, ...], label_filter: Sequence[str]) -> bool:
+def _components(graph: View, connection: str, consecutive_ids: bool) -> dict[int, int]:
+    """Each node's component, known as :func:`numbered` knows a group."""
+    if not len(graph):
+        return {}
+    _count, component = csgraph.connected_components(graph.matrix, connection=connection)
+    _each, first, of = np.unique(component, return_index=True, return_inverse=True)
+    if consecutive_ids:
+        first = np.argsort(np.argsort(first))
+    return dict(zip(graph, first[of].tolist()))
+
+
+def _shows(graph: View, triangle: tuple[int, ...], label_filter: Sequence[str]) -> bool:
     """Whether each label of ``label_filter`` is carried by a node of ``triangle`` of its own."""
     return any(
-        all(label in graph.nodes[n]["labels"] for label, n in zip(label_filter, some))
+        all(label in graph.labels[n] for label, n in zip(label_filter, some))
         for some in permutations(triangle, len(label_filter))
     )
 
 
 def triangle_count(
-    graph: nx.MultiDiGraph, max_degree: int | None = None, label_filter: Sequence[str] = ()
+    graph: View, max_degree: int | None = None, label_filter: Sequence[str] = ()
 ) -> dict[int, int]:
     """The triangles each node is in. A node of a degree above ``max_degree`` is left out, as are
     its triangles, and answers -1."""
-    left_out = {n for n, d in graph.out_degree() if max_degree is not None and d > max_degree}
-    counts = {n: -1 if n in left_out else 0 for n in graph}
-    kept = nx.Graph(graph.subgraph(set(graph) - left_out))
-    for triangle in nx.all_triangles(kept):
-        if _shows(graph, triangle, label_filter):
-            for node in triangle:
-                counts[node] += 1
-    return counts
+    degrees = graph.degrees()
+    counts = [-1 if max_degree is not None and d > max_degree else 0 for d in degrees]
+    # Each node's neighbours further on in the projection: a triangle is met once, at its first.
+    later: list[set[int]] = [set() for _ in counts]
+    for node, led_to in enumerate(graph.counted()):
+        for other in led_to:
+            if node != other and counts[node] != -1 and counts[other] != -1:
+                later[min(node, other)].add(max(node, other))
+    for first, after in enumerate(later):
+        for second in after:
+            for third in after & later[second]:
+                if _shows(graph, (first, second, third), label_filter):
+                    for node in (first, second, third):
+                        counts[node] += 1
+    return dict(zip(graph, counts))
 
 
-def local_clustering_coefficient(
-    graph: nx.MultiDiGraph, triangles: dict[int, int]
-) -> dict[int, float]:
+def local_clustering_coefficient(graph: View, triangles: dict[int, int]) -> dict[int, float]:
     """The share of the pairs of a node's neighbours that are neighbours: each neighbour is one,
     however many relationships lead to it."""
     out: dict[int, float] = {}
+    led_to = graph.led_to()
     for node, count in triangles.items():
-        neighbours = len(set(graph.successors(node)) - {node})
+        neighbours = len(set(led_to[node]) - {node})
         out[node] = 2 * count / (neighbours * (neighbours - 1)) if neighbours > 1 else 0.0
     return out
 
 
-def k_core(graph: nx.MultiDiGraph) -> dict[int, int]:
+def k_core(graph: View) -> dict[int, int]:
     """Each node's core value: the largest ``k`` for which it is in a part of the graph where every
     node has ``k`` relationships. The node with the fewest left is taken out, again and again."""
-    links = {n: Counter(v for _, v in graph.out_edges(n) if v != n) for n in graph}
-    left = {n: held.total() for n, held in links.items()}
-    waiting = [(count, i, n) for i, (n, count) in enumerate(left.items())]
-    position = {n: i for i, n in enumerate(left)}
+    links = graph.counted()
+    for node, led_to in enumerate(links):
+        led_to.pop(node, None)
+    left = [sum(led_to.values()) for led_to in links]
+    waiting = [(count, node) for node, count in enumerate(left)]
     heapq.heapify(waiting)
     core = 0
     out: dict[int, int] = {}
     while waiting:
-        count, _, node = heapq.heappop(waiting)
+        count, node = heapq.heappop(waiting)
         if node in out or count != left[node]:
             continue  # counted again since it was put here
         core = max(core, count)
@@ -337,8 +349,8 @@ def k_core(graph: nx.MultiDiGraph) -> dict[int, int]:
         for other, joined in links[node].items():
             if other not in out:
                 left[other] -= joined
-                heapq.heappush(waiting, (left[other], position[other], other))
-    return {n: out[n] for n in graph}
+                heapq.heappush(waiting, (left[other], other))
+    return {n: out[i] for i, n in enumerate(graph)}
 
 
 # --- distributions ---------------------------------------------------------------------------------

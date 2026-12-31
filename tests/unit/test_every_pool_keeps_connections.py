@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -103,24 +105,58 @@ def test_the_control_plane_pool_keeps_its_connections(tmp_path):
     _keeps_and_closes(engine, 2)
 
 
+@contextmanager
+def _background_process(control_plane) -> Iterator[None]:
+    """A process of the server's own in the control plane's database while the block runs, which
+    pg_stat_activity lists beside the clients as it does an autovacuum worker. It is a parallel
+    worker, which a statement can start."""
+    import psycopg
+
+    dsn = control_plane.pg.dsn(control_plane.name)
+    with (
+        psycopg.connect(dsn, autocommit=True) as leader,
+        psycopg.connect(dsn, autocommit=True) as look,
+        ThreadPoolExecutor(1) as runner,
+    ):
+        leader.execute("SET debug_parallel_query = on")
+        runner.submit(leader.execute, "SELECT pg_sleep(60)")
+        try:
+            until = time.monotonic() + 30
+            workers = (
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND backend_type = 'parallel worker'"
+            )
+            while look.execute(workers).fetchone() != (1,):
+                assert time.monotonic() < until, "no background process started"
+                time.sleep(0.02)
+            yield
+        finally:
+            leader.cancel()
+
+
 def test_the_control_plane_pool_on_postgresql_keeps_its_connections(control_plane):
     """The same pool on the PostgreSQL control plane it runs on in production (pg_engine), its
-    sessions counted on the server."""
+    sessions counted on the server: the pool's own, by its application name, whatever else the
+    server runs in the database (Unit Tests run 52632249816 counted a sixth process)."""
     from sqlalchemy import text
 
-    engine = control_plane.engine(pool_size=2, max_overflow=8)
+    engine = control_plane.engine(
+        f"{control_plane.url}?application_name=pool-under-test", pool_size=2, max_overflow=8
+    )
     watcher = control_plane.engine(pool_size=1, max_overflow=0)
-    sessions = text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()")
+    sessions = text(
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+        " AND backend_type = 'client backend' AND application_name = 'pool-under-test'"
+    )
 
     def _sessions() -> int:
         # Each count in a transaction of its own: pg_stat_activity is read once per transaction.
         with watcher.connect() as conn:
             return conn.execute(sessions).scalar_one()
 
-    before = _sessions()
-    assert _opened_by_rounds(engine, _THREADS) == _THREADS
-    after = _sessions()
-    assert after - before == _THREADS
+    with _background_process(control_plane):
+        assert _opened_by_rounds(engine, _THREADS) == _THREADS
+        assert _sessions() == _THREADS
     _keeps_and_closes(engine, 2, held=0, measured=True)
 
 

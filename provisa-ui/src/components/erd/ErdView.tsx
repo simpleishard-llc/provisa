@@ -18,8 +18,9 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useScreenInputs } from "../../mcp/screenState";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Group, Loader, SegmentedControl, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, SegmentedControl, Stack, Text } from "@mantine/core";
 import { FilterInput } from "../admin/FilterInput";
+import { PageLoading } from "../PageLoading";
 import { OverCapHint } from "../provisa-graph/OverCapHint";
 import { useUrlFilter } from "../list/useUrlFilter";
 import { useTagAssignments } from "../../hooks/useTagQueries";
@@ -290,7 +291,7 @@ export function ErdView({
     );
   }
   if (tablesLoading || relationshipsLoading || domainsLoading || view === null) {
-    return <Loader size="sm" aria-label={t("erdModal.title")} />;
+    return <PageLoading />;
   }
   /** What goes with the reader to another page's ERD: what is drawn. The Schema page's links open the
    * item alone: a focus carried along could hide it. */

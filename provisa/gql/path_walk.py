@@ -341,8 +341,6 @@ class SessionWalkMixin:  # REQ-348
     _var_table: dict
     _domain_nodes: dict
     _recursive_ctes: list
-    _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-    _shortestpath_is_all: bool
     _path_vars: dict
     _cut_checks: list
     _varlen_rel_vars: dict
@@ -350,6 +348,7 @@ class SessionWalkMixin:  # REQ-348
     _ast: Any  # the statement translated (gql.ir.CypherAST)
     # path or relationship variable -> its walk's (nodes, relationships) lists, as RETURN names them
     _walk_trails: dict
+    _walk_hops: dict
     _all_rels_ends: dict
     _all_rels_mappings: list
     _all_rels_node_vars: set
@@ -903,6 +902,7 @@ class SessionWalkMixin:  # REQ-348
                     null_propagation=False, this=path_rels, expressions=[hop_rels.copy()]
                 )
             self._walk_trails[clause.variable] = (path_nodes, path_rels)
+            self._walk_hops.pop(clause.variable, None)
             self._path_vars[clause.variable] = (
                 nodes[0].variable or "",
                 nodes[-1].variable or "",
@@ -1083,22 +1083,6 @@ class SessionWalkMixin:  # REQ-348
         body: exp.Expression = exp.Union(this=seed, expression=step, distinct=False)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         self._recursive_ctes.append((cte_name, body))
 
-        walked: exp.Expression = exp.Table(this=exp.Identifier(this=cte_name))  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        if func == "allshortestpaths":
-            # The fewest hops between each pair of ends: every walk of that many.
-            fewest = exp.Window(
-                this=exp.Min(this=_col("hops")),
-                partition_by=[_col("src_id"), _col("cur_id")],
-            )
-            ranked = exp.select(exp.Star(), exp.alias_(fewest, "__fewest", quoted=True)).from_(
-                walked
-            )
-            walked = exp.Subquery(
-                this=exp.select(exp.Star())
-                .from_(exp.alias_(exp.Subquery(this=ranked), "_w", table=True))
-                .where(exp.EQ(this=_col("hops"), expression=_col("__fewest")))
-            )
-
         on: exp.Condition = exp.EQ(this=_col("src_id", alias), expression=src_id.copy())
         if same or tgt_bound:
             on = exp.and_(on, exp.EQ(this=_col("cur_id", alias), expression=tgt_id.copy()))
@@ -1131,7 +1115,11 @@ class SessionWalkMixin:  # REQ-348
                 self._held_end_conditions.append(same_trail)  # type: ignore[attr-defined]
         join_type = "LEFT" if clause.optional else "INNER"
         joins: list[dict[str, Any]] = [
-            {"table": exp.alias_(walked, alias), "on": on, "join_type": join_type}
+            {
+                "table": exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), alias),
+                "on": on,
+                "join_type": join_type,
+            }
         ]
         if tgt_from is not None and not tgt_bound:
             joins.append(
@@ -1150,10 +1138,35 @@ class SessionWalkMixin:  # REQ-348
                 self._walk_trails[rel.variable] = trail_cols
         if clause.variable:
             self._path_vars[clause.variable] = (src_node.variable, tgt_node.variable, True)
+            self._walk_hops.pop(clause.variable, None)
             if nodes is not None:
                 # The path: every node and relationship of the walk's trail.
                 self._walk_trails[clause.variable] = trail_cols
-        if func != "allpaths":
-            self._shortestpath_hops_col = _col("hops", alias)
-        self._shortestpath_is_all = func != "shortestpath"
+        # A walk of a carried list of relationships is one walk: there is none to choose from.
+        if func != "allpaths" and not carried:
+            from provisa.gql.shortest_per_pair import nearest
+
+            from_start = (src_from, exp.EQ(this=_col("src_id", alias), expression=src_id.copy()))
+            ends = {src_node.variable: [from_start]} if src_node.variable else {}
+            if tgt_node.variable and tgt_from is not None:
+                reached = exp.EQ(this=tgt_id.copy(), expression=_col("cur_id", alias))
+                ends[tgt_node.variable] = [from_start, (tgt_from, reached)]
+            at_start = exp.EQ(this=_col("cur_id", alias), expression=_col("src_id", alias))
+            nearest_rows = nearest(
+                self,
+                clause,
+                rel,
+                cte_name,
+                alias,
+                every=func == "allshortestpaths",
+                columns=(
+                    *("src_id", "cur_id", "hops"),
+                    *(("nodes", "rels") if nodes is not None else ()),
+                ),
+                pair=("src_id", "cur_id"),
+                least=min_hops,
+                loop=None if same else at_start,
+                ends=ends,
+            )
+            joins[0]["table"] = exp.alias_(nearest_rows, alias, table=True)
         return src_from, joins

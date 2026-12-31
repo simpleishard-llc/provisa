@@ -197,6 +197,34 @@ def test_live_lookup_404_is_absent_and_other_errors_raise():
         _account_answering(403).dm_lookup(PROVISA_SOURCE_TYPE, "q@provisa")
 
 
+@pytest.mark.parametrize(
+    ("place", "own"),
+    [
+        ("https://c.test", True),
+        ("https://other.test", False),
+        ("https://c.test:8443", False),
+        ("http://c.test", False),
+    ],
+)
+def test_a_listings_next_page_is_read_at_the_catalogs_own_address_only(place, own):
+    asked = []
+
+    def handler(request):
+        asked.append(str(request.url))
+        if len(asked) > 1:
+            return httpx.Response(200, json={"value": [{"id": "2"}]})
+        return httpx.Response(200, json={"value": [{"id": "1"}], "nextLink": f"{place}/terms?p=2"})
+
+    account = object.__new__(cleanup.HttpAccount)
+    account._http = httpx.Client(transport=httpx.MockTransport(handler))
+    if own:
+        assert [i["id"] for i in account._paged("https://c.test/terms")] == ["1", "2"]
+        return
+    with pytest.raises(cleanup.PurviewError, match="another address"):
+        account._paged("https://c.test/terms")
+    assert len(asked) == 1
+
+
 def test_table_has_a_row_per_object():
     rows, _ = cleanup.find_legacy(FakeAccount())
     table = cleanup.render_table(rows)

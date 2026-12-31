@@ -81,13 +81,47 @@ Schema browsing (`getTables`, `getColumns`, primary and foreign keys) is read fr
 
 Download [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (always the latest release) and add it to your tool's driver path.
 
-JDBC URL:
+The JDBC URL names the server's HTTP address. Put the `https://` address after `jdbc:provisa:` when the server has one:
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
 
-Authentication uses standard JDBC `user` / `password` properties. The driver exchanges them for a session token and sends it on every request; a refused sign-in fails the connection with the server's status and reason. Provisa derives the role from the signed-in identity. The optional `role` property (or `?role=` in the URL) asks to act as one role the user holds, or a comma-separated set of them; a role the user does not hold is refused. On a deployment with no auth provider there is no sign-in, and the user name is taken as the requested role.
+The second form is plain HTTP. With no port in the URL the driver takes Flight to be on 8815.
+
+| Property | Default | Description |
+| ----------- | --------- | ------------- |
+| `user`, `password` | none | Your Provisa sign-in |
+| `role` | none | The role to act as; omit it to let Provisa derive the role from your identity |
+| `flight_port` | the port beside the HTTP port | The Arrow Flight port. Set it when the URL names a port such as 443 |
+| `flight_tls` | follows the URL | Whether Flight uses TLS, `true` or `false`; an https URL means TLS |
+
+Set `role`, `flight_port` and `flight_tls` as connection properties or in the URL: `jdbc:provisa:https://<host>:443?flight_port=8815`.
+
+Authentication uses standard JDBC `user` / `password` properties. The driver exchanges them for a session token and sends it on every request. A refused sign-in fails the connection with the server's status and reason. Provisa derives the role from the signed-in identity. The optional `role` property (or `?role=` in the URL) asks to act as one role the user holds, or a comma-separated set of them; a role the user does not hold is refused. On a deployment with no auth provider there is no sign-in, and the user name is taken as the requested role.
+
+### Flight over TLS
+
+Your session token travels on the Flight connection, so the driver encrypts that connection whenever the URL is https. It checks the server's certificate and host name before it sends anything else.
+
+If the certificate doesn't check out, or the Flight port isn't serving TLS, opening the connection fails with the reason. The driver doesn't retry without TLS. If nothing is listening on the Flight port, queries go to the https address.
+
+Set `flight_tls=false` when an https API sits in front of a plaintext Flight port on a private network, or `flight_tls=true` when only the Flight port serves TLS.
+
+A server whose certificate comes from a private authority, or is self-signed, needs that authority in the trust store of the Java runtime your tool runs on. Import it into a trust store:
+
+```bash
+keytool -importcert -noprompt -alias provisa -file ca.pem \
+  -keystore provisa-trust.p12 -storetype PKCS12 -storepass changeit
+```
+
+Then name the store in your tool's Java options. One store covers both sign-in and Flight, and it takes the place of the runtime's own list of public authorities:
+
+```text
+-Djavax.net.ssl.trustStore=/path/to/provisa-trust.p12
+-Djavax.net.ssl.trustStorePassword=changeit
+```
 
 ### BI Tool Setup
 
@@ -95,14 +129,14 @@ Authentication uses standard JDBC `user` / `password` properties. The driver exc
 
 1. Manage → Drivers → Install Provisa JDBC
 2. Connect → Other Databases (JDBC)
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Enter your username and password when prompted
 
 **DBeaver** (the JDBC path; the pgwire path is above)
 
 1. Database → New Connection → JDBC
 2. Driver: add `provisa-jdbc.jar`
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Enter your username and password in the Authentication tab
 
 **Power BI.** Use the ODBC gateway with the Provisa JDBC-ODBC bridge (included in the installer).
@@ -124,7 +158,7 @@ pip install provisa-client
 ```python
 from provisa_client import ProvisaClient
 
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8001", token="provisa_pat_...", role="analyst")
 
 # Arrow Flight → pyarrow Table (high-throughput, streaming)
 table = client.flight("SELECT id, amount FROM sales.orders")
@@ -137,6 +171,10 @@ df = client.query_df("{ orders { id amount } }")
 ```
 
 See [docs/python-client.md](python-client.md) for the full reference including DB-API 2.0, SQLAlchemy dialect, and ADBC.
+
+### Cypher
+
+The same calls take Cypher. [Export large Cypher results with Arrow Flight](cypher-over-flight.md) covers the notebook magic, query parameters, raw tickets, reading batch by batch, and what a node or a path looks like in Arrow.
 
 ### Python (raw PyArrow)
 

@@ -126,6 +126,12 @@ export function entityHref(
   }
 }
 
+/** REQ-2425: where a metric's favorite opens: the Metrics page for who may edit there, else the
+ * Context group's, which shows the same metrics read-only (REQ-2259). */
+export function metricFavoriteHref(capabilities: string[], name: string): string {
+  return entityLink(capabilities, "metric", name) ?? `/context/metrics?metric=${q(name)}`;
+}
+
 /** The parameter naming the draft a link to a scan's review opens at. */
 export const REVIEW_DRAFT_PARAM = "findTermsDraft";
 

@@ -436,7 +436,7 @@ L'ereditarietà dei ruoli risolve la catena per tutte e tre. Se una risposta res
 
 ## Campionamento {: #sampling }
 
-Ogni ruolo riceve un campione dei risultati, 100 righe per impostazione predefinita, a meno che non abbia la capacità `full_results`. La dimensione si imposta con la variabile d'ambiente `PROVISA_SAMPLE_SIZE`.
+Ogni ruolo riceve un campione dei risultati, 100 righe per impostazione predefinita, a meno che non abbia la capacità `full_results`. La dimensione si imposta con `server.limits.default_row_limit` o con la variabile d'ambiente `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Registrazione di audit {: #audit-logging }
 

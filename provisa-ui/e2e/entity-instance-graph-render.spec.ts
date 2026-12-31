@@ -150,6 +150,7 @@ const RECORD = {
     ],
     hidden_count: 0,
     domains: ["finance"],
+    request_domains: [],
   },
   sources: [
     {
@@ -280,7 +281,15 @@ async function served(page: Page) {
   await page.route(
     (url) => url.pathname === "/admin/entities/company/golden",
     (route) =>
-      route.fulfill({ json: { views: [], hidden_count: 0, domains: ["finance"], built: true } }),
+      route.fulfill({
+        json: {
+          views: [],
+          hidden_count: 0,
+          domains: ["finance"],
+          request_domains: [],
+          built: true,
+        },
+      }),
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/record",

@@ -1410,6 +1410,8 @@ Catalog discovery (`list_flights`, `get_flight_info`, `get_schema`, and a ticket
 {"query": "{ customers { name email } }", "role": "analyst", "variables": {}}
 ```
 
+`variables` holds a GraphQL query's variables, or a Cypher query's parameters keyed by name without the `$`. For Cypher, see [Export large Cypher results with Arrow Flight](cypher-over-flight.md#a-raw-flight-ticket).
+
 **Usage (Python):**
 
 ```python

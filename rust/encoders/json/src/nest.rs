@@ -611,7 +611,7 @@ impl Cell {
                         Fast::Scratch
                     }
                 }
-                p @ (P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..)) if convert => {
+                p @ (P::Date(_) | P::Dt(_) | P::Time(_) | P::TimeTz(..) | P::InfDate(_) | P::InfDt(..)) if convert => {
                     scratch.clear();
                     pywrite::temporal_text(scratch, p);
                     Fast::Scratch

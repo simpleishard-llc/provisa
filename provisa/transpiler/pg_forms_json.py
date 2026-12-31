@@ -31,6 +31,7 @@ import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.row_fields import named_row
 
+from provisa.compiler.join_groups import joins_kept
 from provisa.core.pg_error import END, MARK, PostgresError, raising
 from provisa.transpiler import jsonb_equality
 from provisa.transpiler.form_templates import fill, template
@@ -1036,6 +1037,7 @@ def lowered(
             return exp.cast(udf, "JSON")
         return _udf(_DUCKDB[name], args, name, rewrite)
 
+    @joins_kept
     def rewrite(node: exp.Expr) -> exp.Expr:
         kind = type(node)
         if kind in (exp.JSONBExtract, exp.JSONBExtractScalar):

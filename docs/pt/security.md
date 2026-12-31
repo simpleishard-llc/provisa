@@ -436,7 +436,7 @@ A herança de papéis resolve a cadeia para as três. Se uma resposta retornar u
 
 ## Amostragem {: #sampling }
 
-Todo papel recebe uma amostra dos resultados, 100 linhas por padrão, a menos que tenha a capacidade `full_results`. Defina o tamanho com a variável de ambiente `PROVISA_SAMPLE_SIZE`.
+Todo papel recebe uma amostra dos resultados, 100 linhas por padrão, a menos que tenha a capacidade `full_results`. Defina o tamanho com `server.limits.default_row_limit` ou com a variável de ambiente `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Registro de auditoria {: #audit-logging }
 

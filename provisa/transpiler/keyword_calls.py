@@ -17,16 +17,24 @@ governance read the keyword and no column. A call names no column on any engine.
 
 DuckDB's are written by its generator (:data:`DUCKDB_TRANSFORMS`, provisa.transpiler.dialects), so
 every statement is, whatever writes it. The other engines' are written by the transpiler's last
-step (:func:`as_calls`)."""
+step (:func:`as_calls`).
+
+An engine names an unaliased result by the function as it is written there. One that another name
+of the function is written as (``now()`` as ``CURRENT_TIMESTAMP``) is given the name it was called
+by, PostgreSQL's name of it (:func:`named_as_called`)."""
 
 # Requirements: REQ-039
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
 from sqlglot import exp
+
+from provisa.transpiler.pg_syntax import CALLED, CALLED_AS
 
 #: Each keyword DuckDB would read as a column, by PostgreSQL's name of it, and the call with its
 #: value. ``current_user`` is a call already, given here its name as a result column.
@@ -69,6 +77,90 @@ def _names(qualifier: exp.Expr) -> tuple[str, ...] | None:
 def _is_a_result(node: exp.Expr) -> bool:
     """Whether ``node`` is an unaliased result column, which an engine names by its text."""
     return isinstance(node.parent, (exp.Select, exp.Returning)) and node.arg_key == "expressions"
+
+
+#: What the text of a statement holds where it calls a function pg_syntax keeps the called name of:
+#: that name, or the one sqlglot's PostgreSQL writes in its place.
+_CALLED_BY_NAME = re.compile(
+    r"\b(?:now|current_timestamp|variance|var_samp|(?:char_|character_)?length)\b", re.IGNORECASE
+)
+
+
+def named_as_called(
+    said: str, tree: exp.Expr, dialect: str, is_a_value: Callable[[exp.Expr], bool]
+) -> exp.Expr:
+    """``tree`` with each unaliased result PostgreSQL names by a call given, in place, the name the
+    statement calls it by, where sqlglot reads calls of several names as one node
+    (``pg_syntax.CALLED_AS``) and so writes another: ``now()``, and what passes its name on
+    (``now()::date``, ``variance(x) OVER ()``). Before any step writes the call as a form.
+
+    Left as they are: a query written where a value is (``is_a_value``), whose column nothing reads
+    by name; a result whose name another of its select has, for a reader that keeps a row by its
+    names would keep one of the two; and, on ClickHouse, one whose name the select reads elsewhere
+    (:func:`_captures`). ``said``: the statement's text, read for the mention test."""
+    # REQ-913: walk-test, decides only the walk
+    if not _CALLED_BY_NAME.search(said):
+        return tree
+    for holder in list(tree.find_all(exp.Select, exp.Returning)):
+        if is_a_value(holder):
+            continue
+        items = list(holder.expressions)
+        called = [_called(item) for item in items]
+        if not any(called):
+            continue
+        held = Counter(
+            (name or item.alias_or_name).lower() for name, item in zip(called, items, strict=True)
+        )
+        for name, item in zip(called, items, strict=True):
+            if name is None or held[name] > 1:
+                continue
+            if dialect == "clickhouse" and _captures(name, holder):
+                continue
+            alias = exp.Alias(alias=exp.to_identifier(name, quoted=True))
+            item.replace(alias)
+            alias.set("this", item)
+    return tree
+
+
+def _called(item: exp.Expr) -> str | None:
+    """The name PostgreSQL gives the unaliased result ``item`` where it is the one a call in it is
+    called by and sqlglot does not keep; None for any other."""
+    if isinstance(item, (exp.Alias, exp.Aliases, exp.Column, exp.Star)) or item.args.get("alias"):
+        return None
+    called = {
+        node.meta[CALLED_AS]
+        for node in item.find_all(*set(CALLED.values()))
+        if CALLED_AS in node.meta
+    }
+    # pg_catalog.now(), which sqlglot reads as a call of that name.
+    called |= {
+        name for call in item.find_all(exp.Anonymous) if (name := call.name.lower()) in CALLED
+    }
+    if not called:
+        return None
+    # Read here, as result_shape reads this package's modules.
+    from provisa.compiler.result_shape import UnnamedCall, _pg_column_name
+
+    try:
+        name = _pg_column_name(item)
+    except UnnamedCall:  # another call names the item, one of the marked calls in its arguments
+        return None
+    return name if name in called else None
+
+
+def _captures(name: str, select: exp.Expr) -> bool:
+    """Whether an alias ``name`` in ``select`` would be read, on ClickHouse, for a column the
+    select names: it reads an alias before a column in every clause. A sort key that is the name
+    alone is the alias to PostgreSQL too."""
+    return any(
+        column.name.lower() == name
+        and not (
+            isinstance(column.parent, exp.Ordered)
+            and isinstance(column.parent.parent, exp.Order)
+            and column.parent.parent.parent is select
+        )
+        for column in select.find_all(exp.Column)
+    )
 
 
 def _duckdb_sql(self: Any, node: exp.Expr) -> str:

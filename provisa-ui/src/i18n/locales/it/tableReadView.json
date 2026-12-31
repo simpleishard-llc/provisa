@@ -53,6 +53,10 @@
     "deleteConsequence": "La registrazione della tabella viene eliminata.",
     "withdrawConsequence": "Nessun ruolo la legge da alcuna interfaccia, nessun motore la collega e la sua replica viene rimossa. Definizione, autorizzazioni e relazioni restano, e Ripristina la riporta com'era.",
     "withdrawnNote": "Ritirata: nessun ruolo legge questa tabella finché non viene ripristinata. L'anteprima la legge ancora.",
-    "sourceWithdrawnNote": "La sua origine {{source}} è ritirata: nessun ruolo legge questa tabella finché l'origine non viene ripristinata."
+    "sourceWithdrawnNote": "La sua origine {{source}} è ritirata: nessun ruolo legge questa tabella finché l'origine non viene ripristinata.",
+    "generatedFrom": "SQL generato da",
+    "generatedFromEntities": "Le entità dell'organizzazione",
+    "generatedFromLibrary": "La biblioteca di riferimento",
+    "generatedFromMetrics": "Le sue metriche e dimensioni"
   }
 }

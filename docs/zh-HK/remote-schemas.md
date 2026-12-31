@@ -331,7 +331,7 @@ Mutation 方法是可提供的命令，計入 `available_mutations`；新增來�
 
 **OBJECT 類型欄位。** 當欄位對應至未受治理的內嵌 GQL OBJECT 或 OpenAPI 物件類型時，其 Provisa 類型為 `jsonb`。該欄位會儲存完整的巢狀 JSON blob。當宣告了子欄位（`gql_object_fields` 或 `object_fields`）時，`gql_object_columns` 對應表會於結構描述建構時填入。當查詢選取這些子欄位時，SQL 生成器會使用此對應表發出 `->>` 擷取運算式。
 
-**作為原生篩選器參數的必要引數。** 帶有非空值、無預設值引數的根查詢欄位，會為已註冊資料表注入額外欄位。這些欄位帶有 `native_filter_type: query_param`。Cypher 轉譯器會將 `WHERE n.id = $val` 重寫為 `WHERE n._nf_id = $val`，而 GraphQL 執行器則會將其識別為要傳遞至遠端端點的變數。
+**作為原生篩選器參數的必要引數。** 帶有非空值、無預設值引數的根查詢欄位，會為已註冊資料表注入額外欄位。這些欄位帶有 `native_filter_type: query_param`。在 Cypher 中，`WHERE n.id = $val` 為該引數賦值，GraphQL 執行器將其作為變數傳遞至遠端端點。
 
 ---
 

@@ -60,6 +60,22 @@ Il lavoro in background viene preso in carico job per job. Le costruzioni di rep
 
 ---
 
+## Un processo worker occupato {: #a-busy-worker-process }
+
+Un nodo può eseguire più processi worker sulle stesse porte. Un supervisore chiede a ciascuno, circa due volte al secondo, se risponde. Termina e sostituisce un worker che non risponde in tempo, e tutte le connessioni di quel worker vanno perse.
+
+Gli avvii di Provisa attendono 120 secondi: il container di `docker-compose.app.yml` e `start-ui-install.sh` con `PROVISA_WORKERS` impostato. Il valore predefinito di uvicorn, 5 secondi, è troppo breve, perché un worker non può rispondere mentre un singolo passo lungo trattiene l'interprete Python. Con una proiezione di grafo di 3.000.000 di relazioni in memoria, una garbage collection ha richiesto 5,2 secondi.
+
+Se avvii uvicorn con `--workers` per conto tuo, assegnagli lo stesso limite:
+
+```bash
+uvicorn main:app --workers 8 --timeout-worker-healthcheck 120
+```
+
+Un worker bloccato viene comunque sostituito, dopo 120 secondi. Fino ad allora i suoi client attendono e il supervisore non controlla nessun altro worker.
+
+---
+
 ## Connessioni a un'origine {: #connections-to-a-source }
 
 Ogni processo worker mantiene un proprio connection pool per ogni origine. Un pool apre al massimo `pool_max` connessioni, 10 per impostazione predefinita. Quando sono tutte occupate, la richiesta successiva attende che se ne liberi una.

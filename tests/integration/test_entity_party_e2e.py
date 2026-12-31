@@ -388,7 +388,13 @@ def test_a_domain_adopts_the_partys_records_as_golden_records(party):
         {"domain_id": "crm", "table_name": "golden_party", "refresh_interval": 900},
     )
     related = made.pop("relationships")
-    assert made == {"entity": "party", "domain_id": "crm", "table_name": "golden_party"}
+    # REQ-2516: the steward may materialize it, so it is made and no request stands in its place.
+    assert made == {
+        "entity": "party",
+        "domain_id": "crm",
+        "table_name": "golden_party",
+        "request": None,
+    }
     # REQ-2281 (amended 2026-12-25): the relationships made with it, there as the request returns.
     assert {(r["source"], r["name"], r["target"]) for r in related} == {
         ("customers", "IS_GOLDEN_PARTY", "golden_party"),

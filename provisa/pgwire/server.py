@@ -673,6 +673,11 @@ def _substitute_params(statement: ClientStatement, params: list | None) -> Clien
 def trust_mode(state: Any) -> bool:
     """Explicit unsecured mode (provider: none / no auth section): a sign-in's user names the
     roles it acts as, and there is no password to check."""
+    if state.auth_config is None:
+        from provisa.auth import sign_in_turned_on
+
+        # REQ-120: another worker's setup may have turned it on.
+        sign_in_turned_on.confirm_off(state)
     auth_config = state.auth_config
     if auth_config is None:
         if getattr(state, "auth_middleware_active", False):
@@ -4064,7 +4069,14 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             except RedirectSettingInvalid as exc:
                 self._send_pg_error("FATAL", "22023", str(exc))
                 return None
-            if self._trust_mode():
+            from provisa.auth.access_watch import Unconfirmed
+
+            try:
+                trusted = self._trust_mode()
+            except Unconfirmed as exc:
+                self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, str(exc))
+                return None
+            if trusted:
                 # As PostgreSQL's trust: no password is asked for, so a client holding none (a
                 # checker scanning through this endpoint, libpq with an empty password) connects.
                 return ctx if self._authenticate_trusted(ctx, params.get("user", "")) else None
@@ -4152,16 +4164,17 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
 
     def handle_md5_password(self, ctx: BVContext, payload: bytes) -> None:
         session = cast(ProvisaSession, ctx.session)
-        if session.standing is None and not self._trust_mode():
-            # REQ-2404: before anything of the credential is read. A SASL exchange keeps the one
-            # its first message took.
-            from provisa.auth import access_watch, standing
+        from provisa.auth import access_watch, standing
 
-            try:
+        try:
+            trusted = self._trust_mode()
+            if session.standing is None and not trusted:
+                # REQ-2404: before anything of the credential is read. A SASL exchange keeps the
+                # one its first message took.
                 session.standing = standing.begin(self._app_state())
-            except access_watch.Unconfirmed as exc:
-                self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, str(exc))
-                return
+        except access_watch.Unconfirmed as exc:
+            self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, str(exc))
+            return
         if self._sasl_offered:
             # REQ-1394: every SASL message arrives as a PASSWORD_MESSAGE, so the negotiation is
             # dispatched from here rather than from the vendored pre-auth loop.
@@ -4172,7 +4185,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
 
         _state = self._app_state()
 
-        if self._trust_mode():
+        if trusted:
             self._authenticate_trusted(ctx, username)
             return
         auth_config = _state.auth_config

@@ -19,13 +19,16 @@ one does not, so no key bound or join key is ever taken from a mask's value.
 
 from __future__ import annotations
 
+import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.api.errors import RowLevelFilterRequired
 from provisa.compiler.governed_relation import SOURCE_NAME, base_table, read_through, relations
 from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import apply_governance
 from provisa.federation.query_residency import join_key_column
+from provisa.pgwire import _pipeline
 from provisa.security.masking import MaskingRule, MaskType
 
 
@@ -98,3 +101,55 @@ def test_a_masked_join_key_binds_nothing():
     )
     (join,) = tree.args["joins"]
     assert join_key_column(join) is None
+
+
+def _bounds(sql: str, gov: GovernanceContext, monkeypatch) -> list:
+    """The row-level bounds of ``sql`` governed, ``orders`` replicated row by row."""
+    from types import SimpleNamespace
+
+    columns = [
+        SimpleNamespace(name=name, data_type=held, is_primary_key=name == "id")
+        for name, held in gov.all_columns[1]
+    ]
+    orders = SimpleNamespace(
+        source_id="shop", schema_name="sales", table_name="orders", columns=columns
+    )
+    monkeypatch.setattr(
+        _pipeline, "_row_materialize_tables_in_memory", lambda _state: {"orders": orders}
+    )
+    inputs = _pipeline._pk_bounds_inputs(_governed(sql, gov), None)
+    return [getattr(b, "values", None) or b.predicate for b in _pipeline._pk_bounds(inputs, None)]
+
+
+def _unruled(**masks: MaskingRule) -> GovernanceContext:
+    gov = _gov(**masks)
+    gov.rls_rules = {}
+    return gov
+
+
+def test_a_key_condition_that_reads_a_mask_is_no_bound(monkeypatch):
+    masked = "SELECT o.id FROM sales.orders o WHERE o.id IN (1, o.customer_id)"
+    with pytest.raises(RowLevelFilterRequired):
+        _bounds(masked, _unruled(customer_id=_ZERO), monkeypatch)
+    # The row rule is met by every row the relation serves, so it bounds the read by itself.
+    assert _bounds(masked, _gov(customer_id=_ZERO), monkeypatch) == ['"amount" > 4']
+
+
+def test_an_unqualified_name_the_relation_does_not_expose_is_not_its_key(monkeypatch):
+    joined = "SELECT o.amount FROM sales.orders o JOIN sales.customers c ON c.id = o.amount WHERE "
+    hidden = _unruled()
+    hidden.visible_columns = {1: frozenset({"customer_id", "amount"})}
+    with pytest.raises(RowLevelFilterRequired):
+        _bounds(joined + "id = 3", hidden, monkeypatch)
+    # One it alone exposes is its own.
+    assert _bounds(joined + "customer_id = 3", hidden, monkeypatch) == ['"customer_id" = 3']
+    alone = "SELECT o.amount FROM sales.orders o WHERE id = 3"
+    assert _bounds(alone, _unruled(), monkeypatch) == [((3,),)]
+
+
+@pytest.mark.parametrize("side", ["RIGHT", "FULL"])
+def test_a_join_that_keeps_a_governed_relation_whole_does_not_push_its_key_down(monkeypatch, side):
+    sql = "SELECT o.id FROM sales.customers c {} JOIN sales.orders o ON o.customer_id = c.id"
+    assert _bounds(sql.format("LEFT"), _unruled(), monkeypatch) == []
+    with pytest.raises(RowLevelFilterRequired):
+        _bounds(sql.format(side), _unruled(), monkeypatch)

@@ -60,6 +60,22 @@ Le travail d'arrière-plan est réclamé tâche par tâche. Les constructions de
 
 ---
 
+## Un processus worker occupé {: #a-busy-worker-process }
+
+Un nœud peut exécuter plusieurs processus workers sur les mêmes ports. Un superviseur demande à chacun, environ deux fois par seconde, s'il répond. Il arrête et remplace un worker qui ne répond pas à temps, et toutes les connexions que ce worker tenait sont perdues.
+
+Les lancements de Provisa attendent 120 secondes : le conteneur de `docker-compose.app.yml`, et `start-ui-install.sh` avec `PROVISA_WORKERS` défini. La valeur par défaut d'uvicorn, 5 secondes, est trop courte, car un worker ne peut pas répondre tant qu'une seule longue étape occupe l'interpréteur Python. Avec une projection de graphe de 3 000 000 de relations en mémoire, un passage du ramasse-miettes a pris 5,2 secondes.
+
+Si vous lancez vous-même uvicorn avec `--workers`, donnez-lui la même limite :
+
+```bash
+uvicorn main:app --workers 8 --timeout-worker-healthcheck 120
+```
+
+Un worker bloqué est toujours remplacé, au bout de 120 secondes. D'ici là, ses clients attendent et le superviseur ne vérifie aucun autre worker.
+
+---
+
 ## Connexions à une source {: #connections-to-a-source }
 
 Chaque processus worker garde son propre pool de connexions pour chaque source. Un pool ouvre au plus `pool_max` connexions, 10 par défaut. Quand toutes sont occupées, la requête suivante attend qu'une se libère.

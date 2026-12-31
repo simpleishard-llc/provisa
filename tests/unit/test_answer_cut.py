@@ -213,6 +213,7 @@ async def test_a_cut_fill_warns_has_no_fetch_time_and_is_fetched_again():
             cache_catalog=lambda: "memory", isolated_sync=isolated_sync
         ),
         source_catalogs={},
+        source_federation_hints={},
     )
     route = respx.get(f"{BASE}/pets").mock(
         side_effect=lambda request: httpx.Response(200, json=_pets(2))

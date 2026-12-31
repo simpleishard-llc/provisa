@@ -57,6 +57,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
   capabilities: [
     "environment_management",
     "environment_data",
+    "materialize_view", // REQ-2516: org_admin's alone among the standard roles
     "org_glossary_rw",
     "data_product_rw",
     // REQ-2219: the owner capabilities, with no list; data_product_owner comes from its parent
@@ -83,6 +84,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
     "table_registration",
     "create_relationship",
     "create_view",
+    "materialize_view",
     "approve_view",
     "approve_relationship",
     "access_config",

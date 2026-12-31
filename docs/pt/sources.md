@@ -386,7 +386,9 @@ Uma pasta compartilhada sem criptografia deve ser montada com bloqueios que alca
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-Qualquer fonte `files` também pode declarar um `crawl` em seu mapping, com as mesmas configurações listadas em [Wikipedia](#wikipedia): a fonte então lê páginas web primeiro e pousa cada tabela de dados HTML e cada arquivo de dados vinculado em seu diretório como uma tabela.
+Qualquer fonte `files` também pode declarar um `crawl` em seu mapping, com as mesmas configurações listadas em [Wikipedia](#wikipedia): a fonte então lê páginas web primeiro e pousa cada tabela de dados HTML e cada arquivo CSV, TSV, Excel, JSON, DOCX ou PPTX vinculado em seu diretório como uma tabela. Um rastreamento não pousa arquivos Parquet. Baixe o arquivo e registre-o como uma fonte `parquet`.
+
+Uma fonte `files` não lê um arquivo Parquet com uma coluna comprimida com Brotli, e as fontes `files` e `parquet` do motor Trino também não. A fonte é recusada com o arquivo e a coluna indicados, assim como aquela cujos arquivos Parquet o Provisa não consegue abrir para verificar. Grave o arquivo com zstd ou snappy, ou registre-o como uma fonte `parquet` no motor DuckDB.
 
 #### Pastas de trabalho do Excel {: #excel-workbooks }
 
@@ -618,7 +620,7 @@ Depois registre as tabelas que quiser na tela normal Register Table. Cada arquiv
 
 #### Wikipedia {: #wikipedia }
 
-A Wikipedia percorre as páginas que você indicar. Cada tabela de dados de uma página, e cada arquivo CSV, TSV, Excel, JSON ou Parquet vinculado, vira uma tabela da fonte. Como o Kaggle, ela se registra como fonte `files` com um `crawl` em seu mapping. Adicioná-la não registra nada: um steward registra as tabelas desejadas pela tela normal de Register Table.
+A Wikipedia percorre as páginas que você indicar. Cada tabela de dados de uma página, e cada arquivo CSV, TSV, Excel ou JSON vinculado, vira uma tabela da fonte. Como o Kaggle, ela se registra como fonte `files` com um `crawl` em seu mapping. Adicioná-la não registra nada: um steward registra as tabelas desejadas pela tela normal de Register Table.
 
 **Campos de configuração.**
 
@@ -663,7 +665,7 @@ Apenas tabelas que os editores marcam como tabelas de dados (`table.wikitable`) 
 | `generate_tables_from_html` | não definido | Se tabelas HTML viram tabelas |
 | `html_table_min_rows` | `2` | Menor número de linhas em uma tabela |
 | `html_table_max_rows` | não definido | Maior número de linhas em uma tabela |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | Tipos de arquivo vinculados que viram tabelas |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | Tipos de arquivo vinculados que viram tabelas |
 | `html_cache_ttl` | `1 days` | Por quanto tempo um rastreamento é mantido |
 | `max_html_size` | não definido | A maior página lida, por exemplo `10MB` |
 | `max_data_file_size` | não definido | O maior arquivo de dados lido, por exemplo `100MB` |

@@ -59,6 +59,7 @@
     "sparqlDropEdgeParameterized": "{{name}} leva a uma tabela cuja leitura exige argumentos, e um caminho não pode passar por ela. Nada foi adicionado.",
     "sparqlDropNoProperty": "Nenhuma classe deste resultado tem {{name}}. Nada foi adicionado.",
     "sparqlDropLeftOut": "Adicionados {{shown}} de {{total}} caminhos igualmente curtos; os outros foram omitidos.",
+    "cypherDropLeftOut": "Estes caminhos foram omitidos: {{routes}}.",
     "sparqlDropCut": "O resultado atingiu o seu LIMIT de {{limit}}: as linhas seguintes são omitidas.",
     "cypherPathNoKey": "Os caminhos entre {{from}} e {{to}} precisam da chave de cada nó, e um deles não tem.",
     "cypherDropNoLabel": "Os nós deste resultado não têm rótulo, e a consulta não tem nenhuma relação que lhes dê um: dê um rótulo a um nó e solte de novo. Nada foi adicionado.",

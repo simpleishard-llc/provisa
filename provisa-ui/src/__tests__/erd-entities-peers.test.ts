@@ -391,6 +391,39 @@ describe("lines cleared from behind boxes", () => {
     expect(at[1].y1 >= lineAtMiddle || at[1].y2 <= lineAtMiddle).toBe(true);
   });
 
+  it("moves no box farther than past the one in the way", () => {
+    // The demo's domains and entities, expanded, with a few tables more (maintainer, 2026-12-30: the
+    // domains stood a screen apart). A line nearly level with a box's side was cleared by moving an
+    // end hundreds of thousands of pixels away.
+    const boxes = [
+      [225.75, 240.25, 553.25, 487.25],
+      [122.25, 472.75, 515.75, 646.75],
+      [254.7, 38.25, 364.25, 176.75],
+      [19.25, 276.5, 309.25, 339.5],
+    ].map(([x1, y1, x2, y2]) => ({ x1, y1, x2, y2 }));
+    const lines = [
+      [1, 2, 312.5, 504, 312.75, 145.25],
+      [2, 0, 306.2, 69.75, 393, 271.5],
+      [0, 2, 393, 271.5, 306.2, 69.75],
+      [2, 3, 306.2, 69.75, 156.25, 308],
+      [3, 2, 70.75, 308, 306.2, 69.75],
+      [3, 2, 70.75, 308, 306.2, 69.75],
+      [2, 1, 306.2, 69.75, 456, 504],
+      [1, 3, 186, 504, 249.75, 308],
+    ].map(([from, to, ax, ay, bx, by]) => ({ from, to, a: { x: ax, y: ay }, b: { x: bx, y: by } }));
+    const wide = (at: BB[]) => Math.max(...at.map((b) => b.x2)) - Math.min(...at.map((b) => b.x1));
+    const high = (at: BB[]) => Math.max(...at.map((b) => b.y2)) - Math.min(...at.map((b) => b.y1));
+    const moves = clearLines(boxes, lines, 60);
+    const at = boxes.map((b, i) => ({
+      x1: b.x1 + moves[i].x,
+      x2: b.x2 + moves[i].x,
+      y1: b.y1 + moves[i].y,
+      y2: b.y2 + moves[i].y,
+    }));
+    expect(wide(at)).toBeLessThan(2 * wide(boxes));
+    expect(high(at)).toBeLessThan(2 * high(boxes));
+  });
+
   it("ends where the lines cannot all be drawn clear", () => {
     // Every box joined to every other: more than a plane holds uncrossed.
     const boxes = Array.from({ length: 12 }, (_, i) => box((i % 4) * 160, Math.floor(i / 4) * 100));

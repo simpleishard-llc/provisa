@@ -436,7 +436,7 @@ L'héritage des rôles résout la chaîne pour les trois. Si une réponse renvoi
 
 ## Échantillonnage {: #sampling }
 
-Chaque rôle reçoit un échantillon des résultats, 100 lignes par défaut, sauf s'il détient la capacité `full_results`. La taille se règle avec la variable d'environnement `PROVISA_SAMPLE_SIZE`.
+Chaque rôle reçoit un échantillon des résultats, 100 lignes par défaut, sauf s'il détient la capacité `full_results`. La taille se règle avec `server.limits.default_row_limit` ou avec la variable d'environnement `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Journalisation d'audit {: #audit-logging }
 

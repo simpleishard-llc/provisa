@@ -9,18 +9,19 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { Fragment, type ReactNode } from "react";
+import { Fragment } from "react";
 import { ActionIcon, Badge, Group, Stack, Text } from "@mantine/core";
 import { Pencil } from "lucide-react";
 import type { Metric, MetricDimension } from "../../types/admin";
 import { PanelActions } from "../../components/list/SplitPane";
 import { PanelDelete } from "../../components/list/PanelDelete";
 import { PanelDuplicate } from "../../components/list/PanelDuplicate";
+import { FavoriteButton } from "../../components/FavoriteButton";
 import { Tip } from "../../components/Tip";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { TagControl } from "../../components/TagControl";
 import { EntityLink } from "../../components/EntityLink";
-import { entityName } from "../../components/entityName";
+import { commaSeparated, entityName } from "../../components/entityName";
 import { EntryRoles } from "../../components/RestrictedToCell";
 import { MetricQueryLinks } from "./MetricQueryLinks";
 
@@ -41,15 +42,17 @@ interface MetricDetailPanelProps {
   onDelete: () => Promise<boolean | void>;
 }
 
-// A metric's Edit, Duplicate and Delete. In the page's detail panel they sit in its pinned head
+// A metric's star, Edit, Duplicate and Delete; read-only, the star alone. In the page's detail panel they sit in its pinned head
 // (PanelActions); the form's Save and Cancel take their place while it is open.
 function MetricActions({
+  readOnly,
   m,
   outOfReach,
   onEdit,
   onDuplicate,
   onDelete,
 }: {
+  readOnly: boolean;
   m: Metric;
   outOfReach: string[];
   onEdit: () => void;
@@ -68,52 +71,52 @@ function MetricActions({
     <PanelActions>
       <fieldset className="panel-action-set">
         <Group gap="xs">
-          <Tip text={blocked ?? t("metricsPage.editMetric", { name: m.name })} named={!blocked}>
-            {/* A disabled button takes no pointer: the tip is held by its wrapper. */}
-            <span>
-              <ActionIcon
-                aria-label={t("metricsPage.editMetric", { name: m.name })}
-                data-testid={`metric-detail-edit-${m.name}`}
+          {/* REQ-2425: whoever reads the metric keeps it. */}
+          <FavoriteButton
+            label={m.name}
+            target={{ kind: "metric", objectId: m.name }}
+            data-testid={`metric-detail-favorite-${m.name}`}
+          />
+          {!readOnly && (
+            <>
+              <Tip text={blocked ?? t("metricsPage.editMetric", { name: m.name })} named={!blocked}>
+                {/* A disabled button takes no pointer: the tip is held by its wrapper. */}
+                <span>
+                  <ActionIcon
+                    aria-label={t("metricsPage.editMetric", { name: m.name })}
+                    data-testid={`metric-detail-edit-${m.name}`}
+                    disabled={blocked !== null}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEdit();
+                    }}
+                  >
+                    <Pencil size={14} />
+                  </ActionIcon>
+                </span>
+              </Tip>
+              <PanelDuplicate
+                name={m.name}
+                onDuplicate={onDuplicate}
+                testId={`metric-detail-duplicate-${m.name}`}
+              />
+              <PanelDelete
+                itemKey={m.name}
+                title={t("metricsPage.deleteTitle")}
+                consequence={t("metricsPage.deleteConfirm", { name: m.name })}
+                ariaLabel={t("metricsPage.deleteMetric", { name: m.name })}
+                testId={`metric-detail-delete-${m.name}`}
+                confirmTestId="metric-delete-modal"
+                onDelete={onDelete}
                 disabled={blocked !== null}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onEdit();
-                }}
-              >
-                <Pencil size={14} />
-              </ActionIcon>
-            </span>
-          </Tip>
-          <PanelDuplicate
-            name={m.name}
-            onDuplicate={onDuplicate}
-            testId={`metric-detail-duplicate-${m.name}`}
-          />
-          <PanelDelete
-            itemKey={m.name}
-            title={t("metricsPage.deleteTitle")}
-            consequence={t("metricsPage.deleteConfirm", { name: m.name })}
-            ariaLabel={t("metricsPage.deleteMetric", { name: m.name })}
-            testId={`metric-detail-delete-${m.name}`}
-            confirmTestId="metric-delete-modal"
-            onDelete={onDelete}
-            disabled={blocked !== null}
-            tip={blocked ?? undefined}
-          />
+                tip={blocked ?? undefined}
+              />
+            </>
+          )}
         </Group>
       </fieldset>
     </PanelActions>
   );
-}
-
-/** Names on one line of text, comma-separated. */
-function commaSeparated(names: readonly ReactNode[]): ReactNode {
-  return names.map((name, i) => (
-    <Fragment key={i}>
-      {i > 0 && ", "}
-      {name}
-    </Fragment>
-  ));
 }
 
 /** The expression as written, each table and column it names a link to it (REQ-2259). */
@@ -195,15 +198,14 @@ export function MetricDetailPanel({
 
   return (
     <Stack gap="sm" data-testid={`metric-detail-${m.name}`}>
-      {!readOnly && (
-        <MetricActions
-          m={m}
-          outOfReach={outOfReach}
-          onEdit={onEdit}
-          onDuplicate={onDuplicate}
-          onDelete={onDelete}
-        />
-      )}
+      <MetricActions
+        readOnly={readOnly}
+        m={m}
+        outOfReach={outOfReach}
+        onEdit={onEdit}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+      />
       <MetricQueryLinks metric={m.name} dimensions={m.dimensions} actingRole={actingRole} />
       {/* Every value of the metric, under its form's labels. */}
       <DetailFields

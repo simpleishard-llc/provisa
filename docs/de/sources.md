@@ -386,7 +386,9 @@ Ein ohne Verschlüsselung gemeinsam genutzter Ordner muss mit Sperren gemountet 
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-Jede `files`-Quelle kann in ihrem Mapping auch ein `crawl` deklarieren, mit denselben Einstellungen, die unter [Wikipedia](#wikipedia) aufgeführt sind: Die Quelle liest dann zuerst Webseiten und landet jede HTML-Datentabelle und jede verlinkte Datendatei in ihrem Verzeichnis als Tabelle.
+Jede `files`-Quelle kann in ihrem Mapping auch ein `crawl` deklarieren, mit denselben Einstellungen, die unter [Wikipedia](#wikipedia) aufgeführt sind: Die Quelle liest dann zuerst Webseiten und landet jede HTML-Datentabelle und jede verlinkte CSV-, TSV-, Excel-, JSON-, DOCX- oder PPTX-Datei in ihrem Verzeichnis als Tabelle. Ein Crawl landet keine Parquet-Dateien. Laden Sie die Datei herunter und registrieren Sie sie als `parquet`-Quelle.
+
+Eine `files`-Quelle liest keine Parquet-Datei mit einer Brotli-komprimierten Spalte, ebenso wenig die `files`- und `parquet`-Quellen der Trino-Engine. Die Quelle wird abgelehnt, und die Datei und die Spalte werden genannt. Abgelehnt wird auch eine Quelle, deren Parquet-Dateien Provisa zur Prüfung nicht öffnen kann. Schreiben Sie die Datei mit zstd oder snappy, oder registrieren Sie sie als `parquet`-Quelle auf der DuckDB-Engine.
 
 #### Excel-Arbeitsmappen {: #excel-workbooks }
 
@@ -619,7 +621,7 @@ Registrieren Sie dann die gewünschten Tabellen auf dem normalen Register-Table-
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia crawlt die Seiten, die Sie benennen. Jede Datentabelle einer Seite und jede verlinkte CSV-, TSV-, Excel-, JSON- oder Parquet-Datei wird zu einer Tabelle der Quelle. Wie Kaggle registriert es sich als `files`-Quelle mit einem `crawl` in ihrem Mapping. Das Hinzufügen registriert nichts. Ein Steward registriert die gewünschten Tabellen über den normalen Register-Table-Bildschirm.
+Wikipedia crawlt die Seiten, die Sie benennen. Jede Datentabelle einer Seite und jede verlinkte CSV-, TSV-, Excel- oder JSON-Datei wird zu einer Tabelle der Quelle. Wie Kaggle registriert es sich als `files`-Quelle mit einem `crawl` in ihrem Mapping. Das Hinzufügen registriert nichts. Ein Steward registriert die gewünschten Tabellen über den normalen Register-Table-Bildschirm.
 
 **Einrichtungsfelder.**
 
@@ -664,7 +666,7 @@ Nur Tabellen, die Redakteure als Datentabellen markieren (`table.wikitable`), we
 | `generate_tables_from_html` | nicht gesetzt | Ob HTML-Tabellen zu Tabellen werden |
 | `html_table_min_rows` | `2` | Mindestzahl Zeilen einer Tabelle |
 | `html_table_max_rows` | nicht gesetzt | Höchstzahl Zeilen einer Tabelle |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | Verlinkte Dateitypen, die zu Tabellen werden |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | Verlinkte Dateitypen, die zu Tabellen werden |
 | `html_cache_ttl` | `1 days` | Wie lange ein Crawl aufbewahrt wird |
 | `max_html_size` | nicht gesetzt | Größte gelesene Seite, zum Beispiel `10MB` |
 | `max_data_file_size` | nicht gesetzt | Größte gelesene Datendatei, zum Beispiel `100MB` |

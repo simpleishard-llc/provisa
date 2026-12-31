@@ -49,6 +49,7 @@ import yaml
 from tests import source_login
 from tests.integration.mcp_pin import pinned_roles, principal_env, seat_principal
 from tests.launched_server import launch_server
+from tests.shipped_launch import worker_healthcheck_s
 from tests.python_listener import LISTENERS as HTTP_LISTENERS, listener_env as http_listener_env
 from provisa.core.port_lease import lease_ports
 
@@ -58,9 +59,10 @@ _PHASE_RE = re.compile(
     r"startup phase (?P<name>.+?)\s+\+\s*(?P<delta>[\d.]+)s \(total\s+(?P<total>[\d.]+)s\) "
     r"pid=(?P<pid>\d+)"
 )
-# How long the supervisor waits on a worker's ping answer. It also bounds how long a worker killed
-# with that ping unanswered goes unnoticed: the supervisor holds the pipe's other end open.
-WORKER_HEALTHCHECK_S = 120
+# How long the supervisor waits on a worker's ping answer, as the product ships. It also bounds how
+# long a worker killed with that ping unanswered goes unnoticed: the supervisor holds the pipe's
+# other end open.
+WORKER_HEALTHCHECK_S = worker_healthcheck_s()
 
 _READY_RE = re.compile(r"startup phase worker\s+ready pid=(\d+)")
 _TRANSPORTS = ("http", "pgwire", "flight", "grpc", "bolt", "mcp", "airport")
@@ -315,8 +317,7 @@ class WorkerBoot:
                 # uvicorn's default closes an idle connection after 5 s.
                 "--timeout-keep-alive",
                 "600",
-                # uvicorn's supervisor kills a worker that does not answer its ping within 5 s; on
-                # a machine other test sessions are loading, a worker's startup takes longer.
+                # uvicorn's supervisor kills a worker that does not answer its ping in time.
                 "--timeout-worker-healthcheck",
                 str(WORKER_HEALTHCHECK_S),
             ],

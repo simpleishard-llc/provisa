@@ -859,6 +859,7 @@ Eine Rolle ohne Capabilities kann nichts tun, auch nicht lesen, und führt keine
 | `command_execution` | Führt die der Rolle zugewiesenen Commands in den Domänen aus, die sie auflistet. Allein liest sie keine Daten. Die schreibgeschützten Katalog-Commands der Meta-Domäne brauchen stattdessen `catalog_read`. |
 | `no_aggregations` | Nimmt der Rolle Aggregatabfragen weg. |
 | `create_view` | Erstellt Sichten. |
+| `materialize_view` | Erstellt eine materialisierte Sicht, materialisiert eine Sicht oder ändert die Abfrage einer materialisierten Sicht, in jeder Domäne, zu der die Sicht gehört oder aus der sie liest. Eine materialisierte Sicht behält nur ihre eigenen Regeln; der Inhaber kann also Daten von den Regeln der gelesenen Tabellen lösen. Ohne dieses Recht wird das Speichern zu einer Anfrage, über die ein Inhaber entscheidet. |
 | `approve_view` | Genehmigt Sichten. |
 | `create_relationship` | Definiert Beziehungen zwischen Tabellen. |
 | `approve_relationship` | Genehmigt Beziehungen. |

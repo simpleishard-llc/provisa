@@ -271,9 +271,13 @@ def _metered_batches(batches):
     from provisa.core.egress import report
 
     org_id = current_org.get()
-    for batch in batches:
-        report(org_id, batch.nbytes)
-        yield batch
+
+    def _metered() -> Iterator[Any]:
+        for batch in batches:
+            report(org_id, batch.nbytes)
+            yield batch
+
+    return _metered()
 
 
 _WHERE_PRED_RE = re.compile(
@@ -493,6 +497,31 @@ def _command_name(command: Any, raw: bytes) -> str:  # REQ-2175
     if command is not None:
         return f"{type(command).__name__} is not served"
     return f"request of {len(raw)} bytes is not a Flight SQL command"
+
+
+def _ticket_budget(query: str, role_id: str, role: dict[str, Any]) -> tuple[float, str | None]:
+    """The seconds a ticket may take, its stream included, and what sets them when it is not
+    Flight's own request timeout (REQ-1905): for a Cypher ticket, its role's
+    ``max_query_time_ms`` where that is the tighter (REQ-1174), as at the pipeline terminal."""
+    from provisa.compiler.limits import role_max_query_time_ms
+
+    timeout = request_timeout_for("flight")
+    own = role_max_query_time_ms(role) if _is_cypher(query) and not is_sparql(query) else None
+    if own is None or own / 1000.0 >= timeout:
+        return timeout, None
+    return own / 1000.0, f"role {role_id!r} max_query_time_ms"
+
+
+def _ticket_variables(request: dict[str, object]) -> dict[str, object]:  # REQ-352
+    """The values of a Cypher query's parameters: the ticket's ``variables``, the option every
+    client sends a query's values in, whatever its language. One that is not an object is
+    refused by name."""
+    variables = request.get("variables")
+    if variables is None:  # the query was sent without values
+        return {}
+    if not isinstance(variables, dict):
+        raise _flight_error(f"ticket option variables must be a JSON object, not {variables!r}")
+    return variables
 
 
 def _ticket_as_of(request: dict[str, object]) -> str | None:  # REQ-1163
@@ -812,10 +841,13 @@ class ProvisaFlightServer(
         Mirrors pgwire's fail-closed reading of the same state: a live auth middleware with no
         resolved ``auth_config`` is a misconfiguration, and a secured server must never degrade
         to trust mode because its config went missing."""
+        from provisa.auth.access_watch import Unconfirmed
         from provisa.auth.bearer import auth_active
 
         try:
             return auth_active(self._state, "flight")
+        except Unconfirmed as exc:
+            raise flight.FlightUnavailableError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         except RuntimeError as exc:
             raise _flight_error(str(exc)) from exc
 
@@ -1830,7 +1862,7 @@ class ProvisaFlightServer(
             from provisa.core.read_refusal import ReadRefused
 
             try:
-                with request_budget(request_timeout_for("flight")):
+                with request_budget(*_ticket_budget(str(query_text), role_id, role)):
                     result = self._execute_with_role_cap(request, limiter, role_id, cap)
             except FlightDeadlineExceeded as exc:
                 raise _flight_error(str(exc), exc) from exc
@@ -2091,8 +2123,7 @@ class ProvisaFlightServer(
         if not request.get("role"):
             raise _flight_error("role is required")
         role_id = str(request["role"])
-        params_obj = request.get("params") or {}
-        params: dict[str, object] = params_obj if isinstance(params_obj, dict) else {}
+        params = _ticket_variables(request)
 
         ctx = self._state.contexts.get(role_id)
         if ctx is None:
@@ -2187,8 +2218,6 @@ class ProvisaFlightServer(
 
         translation = kept.planned_now(translate)
 
-        graph_vars = translation.graph_vars
-
         def numbered(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:  # REQ-394
             if not translation.node_ids:
                 return rows
@@ -2223,8 +2252,7 @@ class ProvisaFlightServer(
         except ValueError as exc:
             raise _flight_error(str(exc), exc) from exc
 
-        engine = getattr(self._state, "federation_engine", None)
-        if engine is None:
+        if getattr(self._state, "federation_engine", None) is None:
             raise _flight_error("Federation engine not connected")
 
         require_governed_plan(
@@ -2232,124 +2260,112 @@ class ProvisaFlightServer(
         )  # REQ-1176: verify at the last moment, before the engine executes
         if plan.materialize is not None:
             return self._delivered_stream(plan)
-        physical_sql = plan.physical_sql
-        if physical_sql is None:
-            # A statement the router did not send to the engine (DIRECT: one reachable source,
-            # or CACHE: answered before routing) carries no engine-physical SQL. Cypher
-            # assembles a buffered row result, so it runs through the pipeline terminal every
-            # buffered surface reaches — response cache, audit, egress cap and the source's own
-            # driver included, in one loop dispatch.
-            from provisa.pgwire._pipeline import _execute_plan
+        # REQ-074/REQ-1386: the audit row of a read streamed from its cursor is written here, when
+        # the stream ends or on the way out; a read answered whole has written its own.
+        try:
+            result, end = self._cypher_rows(plan)
+            return self._cypher_stream(plan, result, end, translation, numbered)
+        except Exception as exc:
+            from provisa.audit.pipeline import failed_status
 
-            # REQ-1905: the pipeline terminal checks the response cache inside itself, so the
-            # slot is taken around the whole call here (a HIT holds one for the lookup only).
-            _release_slot = self._acquire_stream_slot()
-            try:
-                direct = self._run_on_loop(_execute_plan(plan, self._state))
-            finally:
-                _release_slot()
-            return self._cypher_stream(
-                [dict(zip(direct.column_names, row, strict=False)) for row in direct.rows],
-                graph_vars,
-                plan.warnings,
-                numbered,
+            self._finalize_audit(plan, failed_status(exc))
+            raise
+
+    def _cypher_rows(self, plan) -> tuple[Any, Callable[[], None] | None]:  # REQ-1204
+        """A governed Cypher read's rows, and what gives back all the read holds (its cursor, its
+        permits, its stream slot) however it ends: streamed from the engine, or from the source's
+        own cursor. None with rows that are held whole already, and audited: a response-cache hit
+        (REQ-1897), and what only the pipeline terminal answers (an API table, a driver without a
+        cursor, a plan with work left to do on its rows)."""
+        from provisa.pgwire._pipeline import (
+            _execute_plan,
+            prepare_residency_and_check_cache,
+            streams_from_terminal,
+        )
+
+        streams = (
+            streams_from_terminal(plan, applies_columns=True)
+            and plan.temp is None
+            and plan.kept is None
+        )
+        if streams and plan.physical_sql is not None:
+            # REQ-1661, REQ-1887, REQ-1897: the cache is looked in first, and a table the read
+            # needs landed is landed only for a miss, in one run of the loop.
+            hit = self._run_on_loop(prepare_residency_and_check_cache(plan, self._state))
+            if hit is not None:
+                return hit, None
+            stream, end, _kept = self._engine_stream(
+                plan,
+                plan.exec_params or [],
+                lambda engine, statement, _kept: engine.execute_engine_sync(
+                    statement, authorization=plan_authorization(plan)
+                ),
             )
-        # REQ-1661: this govern-then-execute terminal never reaches _execute_plan, so its own
-        # ensure_resident call is the ONLY place a MATERIALIZED source this plan reads gets landed
-        # before the engine executes — mirrors the identical ENGINE-route bypass fixes in
-        # _do_get_sql_governed (this file) and provisa/pgwire/server.py.
-        # REQ-1865: a directly-bound row_materialize table must be keyed-fetched before the
-        # pushdown probe below runs, or a join where every table is row_materialize probes an
-        # empty replica end to end (see provisa/pgwire/server.py's identical fix for why).
-        # REQ-1887: folded into one _run_on_loop dispatch — see prepare_residency_and_check_cache.
-        # REQ-1897: this terminal bypasses _execute_plan_in_org entirely (that's the whole point --
-        # Flight drains the engine directly), so it needs its own cache-HIT check too — folded
-        # into this SAME dispatch (not a second hop) via prepare_residency_and_check_cache, which
-        # checks the cache FIRST and skips residency prep entirely on a HIT (nothing to land if the
-        # engine is never dialled). A hit is served in Flight's own native shape (the row-dict list
-        # below, same as a live execution builds) without ever touching the engine -- but still
-        # audited/egress-accounted, via check_response_cache's own finalize_audit call.
-        from provisa.pgwire._pipeline import prepare_residency_and_check_cache
+            return stream, end
+        if streams and not plan.writes_tables and self._reads_source_cursor(plan):
+            stream, end = self._source_stream(plan)
+            if getattr(stream, "cache_entry", None) is not None:
+                end()
+                return stream, None
+            return stream, end
+        # REQ-1905: the pipeline terminal checks the response cache inside itself, so the slot is
+        # taken around the whole call here (a HIT holds one for the lookup only).
+        release = self._acquire_stream_slot()
+        try:
+            return self._run_on_loop(_execute_plan(plan, self._state)), None
+        finally:
+            release()
 
-        cached = self._run_on_loop(prepare_residency_and_check_cache(plan, self._state))
-        if cached is not None:
-            raw_rows = [dict(zip(cached.column_names, row, strict=False)) for row in cached.rows]
-        else:
-            from provisa.federation.live_concurrency import acquire_plan_permits
+    def _cypher_stream(
+        self,
+        plan,
+        result: Any,
+        end: Callable[[], None] | None,
+        translation: Any,
+        numbered: Callable[[list[dict[str, Any]]], list[dict[str, Any]]],
+    ) -> (
+        flight.GeneratorStream
+    ):  # REQ-1204  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """``result``, a Cypher read's rows (:meth:`_cypher_rows`), as an Arrow stream sent as
+        they are read (:class:`provisa.api.flight.cypher_stream.CypherStream`)."""
+        from provisa.api.flight.cypher_stream import CypherStream
+        from provisa.api.flight.deadline import stream_within_deadline
+        from provisa.api.flight.stream_slots import SlotHeldBatches
+        from provisa.graph_analytics.node_numbers import whole_numbers
 
-            # REQ-1905: a MISS reaches the engine — hold a stream slot for the read.
-            _release_slot = self._acquire_stream_slot()
-            _permits = None
-            try:
-                # REQ-1909: this buffered drain holds the plan's live-read permits end to end.
-                _permits = acquire_plan_permits(self._state, plan)
-                # REQ-1882: the sync engine terminal runs on this handler thread (not a raw cursor,
-                # and not a second thread).
-                from provisa.pgwire._pipeline import engine_statement
-
-                res = engine.execute_engine_sync(
-                    engine_statement(plan, engine),
-                    authorization=plan_authorization(plan),
-                )
-                # REQ-1897: write-through to the raw-SQL response cache (stored as the drain ends,
-                # on this RPC's loop, still bound inside do_get).
-                from provisa.pgwire._pipeline import response_cache_tee
-
-                tee = response_cache_tee(plan, self._state, run=self._run_on_loop)
-                if tee is not None:
-                    res = tee.rows(res)
-                raw_rows = [dict(zip(res.column_names, row, strict=False)) for row in res.rows]
-            except Exception as exc:
-                from provisa.audit.pipeline import failed_status
-
-                self._finalize_audit(plan, failed_status(exc))  # REQ-074/REQ-1386
-                raise
-            finally:
-                if _permits is not None:
-                    _permits.release()
-                _release_slot()
-            plan.row_count = len(raw_rows)
-            if plan.row_limit is not None:
-                # REQ-1949: this read reaches neither the buffered chokepoint nor a stream's
-                # drain, so whether its row limit cut it is settled here -- before its audit
-                # row, and asked once (the cache's capture asked already where there is one).
+        def _settle(read: int) -> None:
+            # REQ-1949: whether the row limit cut the answer, by the rows read (the rows of one
+            # path are one row sent). What only the pipeline terminal answers settled its own.
+            if end is not None and plan.row_limit is not None:
                 from provisa.pgwire._pipeline import _stream_answer_whole
 
-                _stream_answer_whole(plan, len(raw_rows))
-            self._finalize_audit(plan, 200)  # REQ-074/REQ-1386
+                _stream_answer_whole(plan, read)
 
-        return self._cypher_stream(raw_rows, graph_vars, plan.warnings, numbered)
-
-    @staticmethod
-    def _cypher_stream(
-        raw_rows: list[dict[str, object]],
-        graph_vars: dict[str, Any],
-        warnings: list,
-        numbered: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] = lambda rows: rows,
-    ) -> flight.RecordBatchStream | flight.GeneratorStream:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """Assemble a Cypher result's rows into graph values and return them as an Arrow stream."""
-        from provisa.gql.assembler import assemble_rows, take_overrun, to_serializable
-        from provisa.gql.translator_types import GraphVarKind
-
-        assembled = assemble_rows(take_overrun(raw_rows), graph_vars)
-        serialized = numbered([to_serializable(r) for r in assembled])
-
-        if not serialized:
-            columns = [c for c, kind in graph_vars.items() if kind != GraphVarKind.CUT]
-            empty = {col: pa.array([], type=pa.utf8()) for col in columns}
-            _catalog = pa.table(empty)
-            _report_table(_catalog)
-            return record_batch_stream(_catalog, warnings)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-
-        col_names = list(serialized[0].keys())
-        col_data: dict[str, list[object]] = {c: [] for c in col_names}
-        for row in serialized:
-            for col in col_names:
-                val = row.get(col)
-                col_data[col].append(json.dumps(val) if isinstance(val, (dict, list)) else val)
-        _catalog = pa.table(col_data)
-        _report_table(_catalog)
-        return record_batch_stream(_catalog, warnings)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        ids = translation.node_ids
+        try:
+            rows = CypherStream(
+                result,
+                translation.graph_vars,
+                number=numbered,
+                whole_numbers=whole_numbers(translation.semantic, ids) if ids else frozenset(),
+                at_end=_settle,
+            )
+        except BaseException:
+            if end is not None:
+                end()
+            raise
+        batches: Any = rows
+        if end is not None:
+            batches = SlotHeldBatches(end, batches)
+            self._finalize_audit(plan, 200, defer_to_drain=True)
+            batches = _audited_arrow(plan, batches)
+        if end is not None or ids:
+            # REQ-1882: the cursor, and the lookup of node numbers, run on this RPC's loop as
+            # pyarrow pulls the stream after do_get returns.
+            batches = _hold_loop_for_stream(batches)
+        # REQ-1905: pulled after do_get returns; the stream stays under its deadline.
+        batches = stream_within_deadline(_pulled_in_temp_session(batches))
+        return _answered_stream(rows.schema, _metered_batches(batches), plan.warnings)
 
     def _execute_query(
         self, request: dict[str, object]
@@ -2561,11 +2577,7 @@ class ProvisaFlightServer(
             return self._delivered_stream(plan)
         # REQ-2131: column transforms are applied as the rows stream on the ENGINE stream
         # (_engine_arrow_through_cache) and the DIRECT stream (serve_stream_through_cache) below.
-        direct_stream = (
-            plan.route == Route.DIRECT
-            and self._state.source_pools.has(plan.source_id)
-            and self._state.source_pools.supports_stream(plan.source_id)
-        )
+        direct_stream = self._reads_source_cursor(plan)
         applies = plan.route == Route.ENGINE or direct_stream
         if not streams_from_terminal(plan, applies_columns=applies):
             # REQ-2002: the rows are embedded once read, in the pipeline terminal (its audit too).
@@ -2610,45 +2622,14 @@ class ProvisaFlightServer(
                     arrow_schema, batch_gen, role_id, plan.warnings
                 )  # REQ-1137
             elif plan.route == Route.DIRECT:
-                if self._state.source_pools.has(
-                    plan.source_id
-                ) and self._state.source_pools.supports_stream(plan.source_id):
+                if direct_stream:
                     # REQ-1190: a single-reachable-source scan streams via the source's server-side cursor,
                     # adapted to a lazy Arrow record-batch generator — never materialized on this transport
                     # (streaming-uniformity Defect 1). Mirrors the ENGINE streaming terminal above.
-                    from provisa.pgwire._pipeline import serve_stream_through_cache
-
-                    # REQ-1897: a decoded HIT is served through the same rows->Arrow adapter the
-                    # live stream uses (same path shape); a MISS streams the source teed into
-                    # the raw-SQL cache, stored on this RPC's held loop when the drain ends.
-                    # REQ-1905: opening the source's cursor (a cache MISS) takes a stream slot,
-                    # held until the stream is drained.
                     from provisa.api.flight.stream_slots import SlotHeldBatches
 
-                    _slot_releases: list[Callable[[], None]] = []
-
-                    def _open_rows():
-                        _slot_releases.append(self._acquire_stream_slot())
-                        return self._state.federation_engine.execute_native_stream(
-                            plan.handles(self._state),
-                            plan.source_id,
-                            plan.bound_statement(self._state.source_pools),
-                            run=current_connection_loop().run,
-                        )
-
-                    def _release_slot() -> None:
-                        for _release in _slot_releases:
-                            _release()
-
+                    stream, _release_slot = self._source_stream(plan)
                     try:
-                        stream = serve_stream_through_cache(
-                            plan,
-                            self._state,
-                            run=self._run_on_loop,
-                            check_rows=True,
-                            passthrough=None,
-                            open_rows=_open_rows,
-                        )
                         arrow_schema, batch_gen = self._as_declared_arrow(plan, stream)
                     except BaseException:
                         _release_slot()
@@ -2693,6 +2674,50 @@ class ProvisaFlightServer(
 
             self._finalize_audit(plan, failed_status(exc))  # REQ-1386: a refusal is a 403
             raise
+
+    def _reads_source_cursor(self, plan) -> bool:  # REQ-1190
+        """Whether ``plan`` reads one source whose driver has a cursor to stream from."""
+        return (
+            plan.route == Route.DIRECT
+            and self._state.source_pools.has(plan.source_id)
+            and self._state.source_pools.supports_stream(plan.source_id)
+        )
+
+    def _source_stream(self, plan) -> tuple[Any, Callable[[], None]]:  # REQ-1190
+        """A DIRECT read's rows from its source's server-side cursor, and what gives its stream
+        slot back. REQ-1897: a decoded HIT is answered in the shape its miss is; a MISS is teed
+        into the raw-SQL cache, stored on this RPC's held loop when the drain ends. REQ-1905:
+        opening the cursor (a MISS) takes the slot, held until the stream ends."""
+        from provisa.pgwire._pipeline import serve_stream_through_cache
+
+        releases: list[Callable[[], None]] = []
+
+        def _open_rows():
+            releases.append(self._acquire_stream_slot())
+            return self._state.federation_engine.execute_native_stream(
+                plan.handles(self._state),
+                plan.source_id,
+                plan.bound_statement(self._state.source_pools),
+                run=current_connection_loop().run,
+            )
+
+        def _release_slot() -> None:
+            for release in releases:
+                release()
+
+        try:
+            stream = serve_stream_through_cache(
+                plan,
+                self._state,
+                run=self._run_on_loop,
+                check_rows=True,
+                passthrough=None,
+                open_rows=_open_rows,
+            )
+        except BaseException:
+            _release_slot()
+            raise
+        return stream, _release_slot
 
     async def _native_read_in_slot(self, plan, params: list):  # REQ-1905
         """A buffered read of the plan's own source with ``params``, holding a stream slot for the
@@ -2744,9 +2769,7 @@ class ProvisaFlightServer(
         (REQ-1882) for the store the drain's end runs on it. The entry is the engine's read as it
         came, not the form streamed here, whose types hold less of it: every protocol's hit then
         answers what its own miss would (REQ-1867)."""
-        from provisa.codesource.columns_fold import apply as apply_columns
-        from provisa.executor.result import StreamingQueryResult
-        from provisa.pgwire._pipeline import check_response_cache_arrow, response_cache_tee
+        from provisa.pgwire._pipeline import check_response_cache_arrow
 
         async def _hit_or_prepare():
             table = await check_response_cache_arrow(plan, self._state)
@@ -2757,11 +2780,40 @@ class ProvisaFlightServer(
         cached_table = self._run_on_loop(_hit_or_prepare())
         if cached_table is not None:
             return cached_table, None, None
-        # REQ-1905: a MISS reaches the engine — take a stream slot now, and hold it until the
-        # lazy stream below is drained (pyarrow pulls it after do_get has returned).
+        # REQ-1905: a MISS reaches the engine: its stream slot is held until the lazy stream below
+        # is drained (pyarrow pulls it after do_get has returned).
         from provisa.api.flight.stream_slots import SlotHeldBatches
 
+        try:
+            stream, end, kept = self._engine_stream(
+                plan,
+                params,
+                lambda engine, statement, kept: engine.execute_engine_read(
+                    statement, kept=kept, authorization=plan_authorization(plan)
+                ),
+            )
+            try:
+                arrow_schema, batch_gen = self._as_declared_arrow(plan, stream)
+            except BaseException:
+                end()
+                raise
+        except RuntimeError as exc:
+            raise _flight_error(str(exc), exc) from exc
+        batch_gen = SlotHeldBatches(end, batch_gen)
+        if kept:
+            batch_gen = _hold_loop_for_stream(batch_gen)
+        return None, arrow_schema, batch_gen
+
+    def _engine_stream(
+        self, plan, params: list, read: Callable[[Any, Any, bool], Any]
+    ) -> tuple[Any, Callable[[], None], bool]:  # REQ-1905, REQ-1909
+        """An ENGINE read's rows as ``read(engine, statement, kept)`` opens them, holding a stream
+        slot and the plan's live-read permits; what ends the read; and whether its answer is
+        ``kept`` in the response cache (REQ-1897)."""
+        from provisa.codesource.columns_fold import apply as apply_columns
+        from provisa.executor.result import StreamingQueryResult
         from provisa.federation.live_concurrency import acquire_plan_permits
+        from provisa.pgwire._pipeline import engine_statement, response_cache_tee
 
         release = self._acquire_stream_slot()
         try:
@@ -2783,15 +2835,9 @@ class ProvisaFlightServer(
                 release()
 
         try:
-            from provisa.pgwire._pipeline import engine_statement
-
             engine = self._state.federation_engine
             tee = response_cache_tee(plan, self._state, run=run_on_connection_loop)
-            stream = engine.execute_engine_read(
-                engine_statement(plan, engine, params),
-                kept=tee is not None,
-                authorization=plan_authorization(plan),
-            )
+            stream = read(engine, engine_statement(plan, engine, params), tee is not None)
             if isinstance(stream, StreamingQueryResult):
                 closing.append(stream.close)
             if plan.columns is not None:
@@ -2801,17 +2847,10 @@ class ProvisaFlightServer(
                 stream = self._run_on_loop(apply_columns(stream, plan.columns.calls, self._state))
             if tee is not None:
                 stream = tee.rows(stream)
-            arrow_schema, batch_gen = self._as_declared_arrow(plan, permits.wrap_stream(stream))
-        except RuntimeError as exc:
-            _end()
-            raise _flight_error(str(exc), exc) from exc
+            return permits.wrap_stream(stream), _end, tee is not None
         except BaseException:
             _end()
             raise
-        batch_gen = SlotHeldBatches(_end, batch_gen)
-        if tee is not None:
-            batch_gen = _hold_loop_for_stream(batch_gen)
-        return None, arrow_schema, batch_gen
 
     def _do_get_graphql(  # REQ-143, REQ-144, REQ-145, REQ-146
         self, request: dict[str, object]

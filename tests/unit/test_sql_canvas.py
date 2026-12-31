@@ -373,8 +373,69 @@ def test_unticking_a_column_removes_only_it_and_the_last_untick_leaves_star():
     assert one == "SELECT i.id\nFROM pet_store.inquiries i -- c\nWHERE i.id > 1"
     none = _edit(one, op="toggleColumn", alias="i", column="id")
     assert none == "SELECT *\nFROM pet_store.inquiries i -- c\nWHERE i.id > 1"
-    back = _edit(none, op="toggleColumn", alias="i", column="status")
-    assert back == "SELECT i.status\nFROM pet_store.inquiries i -- c\nWHERE i.id > 1"
+    # ``*`` selects them all, so each is ticked again, and unticking one leaves the rest.
+    assert _ticked(none) == {"i": ["id", "pet_id", "status"]}
+    but = _edit(none, op="toggleColumn", alias="i", column="status")
+    assert but == "SELECT i.id, i.pet_id\nFROM pet_store.inquiries i -- c\nWHERE i.id > 1"
+
+
+# -- A STAR SELECTS EVERY COLUMN (REQ-2429, https://github.com/simpleishard-llc/provisa/issues/453)
+
+_JOINED = "FROM pet_store.inquiries i JOIN pet_store.pets p ON p.id = i.pet_id LIMIT 25"
+_INQUIRY = ["id", "pet_id", "status"]
+_PET = ["BirthDate", "breed_name", "clinic_id", "id", "price"]
+
+
+def _ticked(sql: str) -> dict[str, list[str]]:
+    """The columns the Canvas ticks on each card, sorted."""
+    out: dict[str, list[str]] = {}
+    for c in _canvas(sql)["columns"]:
+        out.setdefault(c["alias"], []).append(c["column"])
+    return {alias: sorted(columns) for alias, columns in out.items()}
+
+
+def test_a_star_ticks_every_column_of_the_tables_it_covers():
+    assert _ticked(f"SELECT * {_JOINED}") == {"i": _INQUIRY, "p": _PET}
+    assert _ticked(f"SELECT p.* {_JOINED}") == {"p": _PET}
+    assert _ticked(f"SELECT i.status, P.* {_JOINED}") == {"i": ["status"], "p": _PET}
+
+
+def test_a_column_out_of_a_star_leaves_every_other_selected():
+    after = _edit(f"SELECT * {_JOINED}", op="toggleColumn", alias="i", column="status")
+    assert after == f"SELECT i.id, i.pet_id, p.* {_JOINED}"
+    assert _ticked(after) == {"i": ["id", "pet_id"], "p": _PET}
+    after = _edit(f"SELECT i.*, p.price {_JOINED}", op="toggleColumn", alias="i", column="id")
+    assert after == f"SELECT i.pet_id, i.status, p.price {_JOINED}"
+
+
+def test_a_column_selected_by_name_and_by_a_star_goes_from_both():
+    sql = f"SELECT i.status, i.* {_JOINED}"
+    after = _edit(sql, op="toggleColumn", alias="i", column="status")
+    assert after == f"SELECT i.id, i.pet_id {_JOINED}"
+
+
+def test_a_column_of_a_table_no_star_covers_is_added_beside_it():
+    after = _edit(f"SELECT i.* {_JOINED}", op="toggleColumn", alias="p", column="price")
+    assert after == f"SELECT i.*, p.price {_JOINED}"
+
+
+def test_a_star_over_a_subquery_keeps_its_columns():
+    sql = "SELECT * FROM (SELECT 1 AS n) q CROSS JOIN pet_store.owners o"
+    after = _edit(sql, op="toggleColumn", alias="o", column="id")
+    assert after == "SELECT q.*, o.owner_name FROM (SELECT 1 AS n) q CROSS JOIN pet_store.owners o"
+
+
+def test_a_removed_table_takes_its_star_with_it_however_its_name_is_written():
+    sql = "SELECT i.status, P.* FROM pet_store.inquiries i JOIN pet_store.pets p ON p.id = i.pet_id"
+    after = _edit(sql, op="removeTable", alias="p")
+    assert after == "SELECT i.status FROM pet_store.inquiries i"
+
+
+def test_every_column_of_one_table_out_leaves_the_others():
+    sql = f"SELECT * {_JOINED}"
+    for column in _INQUIRY:
+        sql = _edit(sql, op="toggleColumn", alias="i", column=column)
+    assert sql == f"SELECT p.* {_JOINED}"
 
 
 def test_adding_a_table_joins_it_on_its_approved_relationship_after_the_last_join():
@@ -562,9 +623,16 @@ def test_a_batch_edits_its_first_statement_only():
 def test_a_column_published_under_another_name_is_drawn_and_written_by_the_right_name():
     sql = "SELECT o.owner_name FROM pet_store.owners o"
     assert _canvas(sql)["columns"] == [{"alias": "o", "column": "name"}]
-    unticked = _edit(sql, op="toggleColumn", alias="o", column="name")
-    assert unticked == "SELECT * FROM pet_store.owners o"
-    assert _edit(unticked, op="toggleColumn", alias="o", column="name") == sql
+    both = _edit(sql, op="toggleColumn", alias="o", column="id")
+    assert both == "SELECT o.owner_name, o.id FROM pet_store.owners o"
+    unticked = _edit(both, op="toggleColumn", alias="o", column="name")
+    assert unticked == "SELECT o.id FROM pet_store.owners o"
+    assert _edit(unticked, op="toggleColumn", alias="o", column="name") == (
+        "SELECT o.id, o.owner_name FROM pet_store.owners o"
+    )
+    assert (
+        _edit("SELECT * FROM pet_store.owners o", op="toggleColumn", alias="o", column="id") == sql
+    )
 
 
 def test_a_column_named_with_capitals_is_written_quoted_and_read_back():

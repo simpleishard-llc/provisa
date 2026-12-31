@@ -136,7 +136,7 @@ def _governed_property(nm: Any, prop: str) -> bool:
     return (
         prop.lower() in {name.lower() for name in names}
         or prop == NODE_KEY_PROPERTY
-        or nm.parameter_column(prop) is not None
+        or nm.written_parameter(prop) is not None
     )
 
 

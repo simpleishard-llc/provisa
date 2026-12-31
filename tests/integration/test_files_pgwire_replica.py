@@ -116,3 +116,26 @@ def _run(coro):
     import asyncio
 
     return asyncio.run(coro)
+
+
+def test_a_zstd_parquet_file_lands_and_a_brotli_one_is_refused(tmp_path: Path):
+    """CVE-2026-111497: the server's DuckDB is given no Brotli file, one that arrives while it
+    runs included; a zstd file is read as before."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from provisa.file_source.parquet_brotli import BrotliParquetRefused
+
+    held = pa.table({"id": [1, 2], "name": ["alpha", "beta"]})
+    pq.write_table(held, tmp_path / "items.parquet", compression="zstd")
+    replica = pr.ConnectorReplica(
+        Source(id="repl-parquet", type=SourceType.files, path=str(tmp_path))
+    )
+    try:
+        rows = _run(replica.load("items"))
+        assert sorted(rows, key=lambda r: r["id"]) == held.to_pylist()
+        pq.write_table(held, tmp_path / "later.parquet", compression="brotli")
+        with pytest.raises(BrotliParquetRefused, match="later.parquet"):
+            _run(replica.load("items"))
+    finally:
+        replica.close()

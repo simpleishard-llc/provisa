@@ -441,8 +441,9 @@ function passesThrough(a: Pt, b: Pt, box: Box): boolean {
  * `lines` runs behind a box neither of its ends is in. ELK bends a line round a box in its way; the
  * diagram draws it straight. For a line behind a box, the box or one of the line's two ends is moved
  * to put the line past a corner of the box, and what then stands too near is moved apart again: of
- * these moves, the one that leaves fewest lines behind boxes, then the least. Each move made leaves
- * fewer than before, so this ends (at LINES_TRIED at the latest); where none does, as among boxes joined too densely to draw apart, a line stays behind its box.
+ * these moves, none farther than past the box, the one that leaves fewest lines behind boxes, then
+ * the least. Each move made leaves fewer than before, so this ends (at LINES_TRIED at the latest);
+ * where none does, as among boxes joined too densely to draw apart, a line stays behind its box.
  */
 export function clearLines(boxes: Box[], lines: BoxLine[], gap: number): Pt[] {
   const apart = (moves: Pt[]): Pt[] =>
@@ -493,6 +494,12 @@ export function clearLines(boxes: Box[], lines: BoxLine[], gap: number): Pt[] {
       }
     return found;
   };
+  /** Whether a move takes `held` no farther than from one side of `box` to the other, clear of it. A
+   * line nearly level with the side it is to pass meets it only far off: a move there would stretch
+   * every line of the box moved. */
+  const within = (by: Pt, box: Box, held: Box): boolean =>
+    Math.abs(by.x) <= box.x2 - box.x1 + held.x2 - held.x1 + gap &&
+    Math.abs(by.y) <= box.y2 - box.y1 + held.y2 - held.y1 + gap;
   const far = (moves: Pt[]) => moves.reduce((sum, m) => sum + Math.abs(m.x) + Math.abs(m.y), 0);
 
   let moves = apart(boxes.map(() => ({ x: 0, y: 0 })));
@@ -507,6 +514,7 @@ export function clearLines(boxes: Box[], lines: BoxLine[], gap: number): Pt[] {
       if (tried++ === LINES_TRIED) return moves;
       let best: { moves: Pt[]; behind: number; far: number } | null = null;
       for (const [held, by] of ways(line, i, moves)) {
+        if (!within(by, boxes[i], boxes[held])) continue;
         const next = apart(moves.map((m, j) => (j === held ? end(m, by) : m)));
         const moved = new Set(
           next.flatMap((m, j) => (m.x === moves[j].x && m.y === moves[j].y ? [] : [j])),

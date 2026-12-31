@@ -37,6 +37,7 @@ from typing import cast
 import sqlglot
 
 from provisa.compiler.sql_literals import _NON_FINITE, UnencodableLiteral, literal_expr
+from provisa.compiler.join_groups import put_in_place
 from sqlglot import expressions as exp
 
 from provisa.core.ir_types import to_physical
@@ -275,5 +276,5 @@ async def localize_commands(
             source = _empty_source(alias, cols, types, dialect)
         else:
             source = _values_source(rows, alias, cols, types, dialect)
-        tbl.replace(source)
+        put_in_place(tbl, source)
     return True

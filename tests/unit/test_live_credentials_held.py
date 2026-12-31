@@ -347,7 +347,11 @@ def test_a_trino_catalogs_password_is_matched_until_the_catalog_is_dropped(monke
     monkeypatch.setattr("provisa.core.operator_floor.floor_setting", lambda _source: None)
     monkeypatch.setattr("provisa.jdbc_source.attach.attach_type", lambda *_a: None)
     trino.register_source(
-        None, SimpleNamespace(id="orders", username="svc"), PW, "acme_orders", made_at=1
+        None,
+        SimpleNamespace(id="orders", type="postgresql", username="svc"),
+        PW,
+        "acme_orders",
+        made_at=1,
     )
     _crowd(monkeypatch)
     assert _matched(PW)

@@ -26,6 +26,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import sqlglot.expressions as exp
+from provisa.compiler.join_groups import put_in_place
 from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core import pg_tsearch
@@ -1451,7 +1452,7 @@ def _sets(tree: exp.Expr) -> exp.Expr:
             alias = table.args.get("alias") or exp.TableAlias(this=exp.to_identifier(called[0]))
             sub = _rows_query(_COLUMNS[called[0]], rows).subquery("_r")
             sub.set("alias", alias.copy())
-            table.replace(sub)
+            put_in_place(table, sub)
     for select in list(tree.find_all(exp.Select)):
         projected = select.expressions
         if len(projected) != 1 or select.args.get("from_"):

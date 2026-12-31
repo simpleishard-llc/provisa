@@ -386,7 +386,9 @@ Una carpeta compartida sin cifrado debe montarse con bloqueos que lleguen a todo
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-Cualquier origen `files` también puede declarar un `crawl` en su mapping, con los mismos ajustes que se listan en [Wikipedia](#wikipedia): el origen lee entonces primero páginas web y deja cada tabla de datos HTML y cada archivo de datos enlazado en su directorio como una tabla.
+Cualquier origen `files` también puede declarar un `crawl` en su mapping, con los mismos ajustes que se listan en [Wikipedia](#wikipedia): el origen lee entonces primero páginas web y deja cada tabla de datos HTML y cada archivo CSV, TSV, Excel, JSON, DOCX o PPTX enlazado en su directorio como una tabla. Un rastreo no deja archivos Parquet. Descargue el archivo y regístrelo como un origen `parquet`.
+
+Un origen `files` no lee un archivo Parquet con una columna comprimida con Brotli, y tampoco lo hacen los orígenes `files` y `parquet` del motor Trino. El origen se rechaza indicando el archivo y la columna, y también se rechaza aquel cuyos archivos Parquet Provisa no puede abrir para comprobarlos. Escriba el archivo con zstd o snappy, o regístrelo como un origen `parquet` en el motor DuckDB.
 
 #### Libros de Excel {: #excel-workbooks }
 
@@ -618,7 +620,7 @@ Después registre las tablas que quiera en la pantalla normal Register Table. Ca
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia rastrea las páginas que usted indica. Cada tabla de datos de una página, y cada archivo CSV, TSV, Excel, JSON o Parquet enlazado, se convierte en una tabla del origen. Como Kaggle, se registra como un origen `files` con un `crawl` en su mapping. Agregarlo no registra nada: un steward registra las tablas deseadas mediante la pantalla normal de Register Table.
+Wikipedia rastrea las páginas que usted indica. Cada tabla de datos de una página, y cada archivo CSV, TSV, Excel o JSON enlazado, se convierte en una tabla del origen. Como Kaggle, se registra como un origen `files` con un `crawl` en su mapping. Agregarlo no registra nada: un steward registra las tablas deseadas mediante la pantalla normal de Register Table.
 
 **Campos de configuración.**
 
@@ -663,7 +665,7 @@ Solo las tablas que los editores marcan como tablas de datos (`table.wikitable`)
 | `generate_tables_from_html` | sin definir | Si las tablas HTML se convierten en tablas |
 | `html_table_min_rows` | `2` | Mínimo de filas de una tabla |
 | `html_table_max_rows` | sin definir | Máximo de filas de una tabla |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | Tipos de archivo enlazados que se convierten en tablas |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | Tipos de archivo enlazados que se convierten en tablas |
 | `html_cache_ttl` | `1 days` | Cuánto tiempo se conserva un rastreo |
 | `max_html_size` | sin definir | Página más grande que se lee, por ejemplo `10MB` |
 | `max_data_file_size` | sin definir | Archivo de datos más grande que se lee, por ejemplo `100MB` |

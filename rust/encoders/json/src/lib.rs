@@ -5,54 +5,32 @@
 //! the nesting (one-to-many and many-to-one), the values on REQ-1867's exact-values contract
 //! (a DECIMAL as a string of its digits, `infinity`, JSON only from json/jsonb columns, integers
 //! by engine type, JSON numbers with their digits) and the surface's envelope. They share one value
-//! model (`pyval`), conversion (`convert`) and writer (`pywrite`).
+//! model (`pyval`), conversion (`convert`) and writer (`pywrite`); the model, its readers and the
+//! graph shapes are the cells crate's (rust/encoders/cells), which the PackStream encoder reads too.
 
 mod convert;
 mod field;
-mod fmt;
 pub mod graph;
-mod json;
 pub mod kept;
-mod myraw;
 mod nest;
 mod odata;
-mod pgraw;
-mod printable;
-mod pyrows;
-mod pywrite;
-mod pyval;
-mod rows;
 pub mod sparql;
 mod surfaces;
-mod text;
+mod value;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use arrow::array::RecordBatch;
-use arrow::pyarrow::PyArrowType;
-use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyModule};
 
 use convert::{JsonPaths, Mode};
+use encoder_cells::python::{py_err, EncodeError, ODataRefused, ResponseRefused, ValueRefused};
+use encoder_cells::source::{RowBatches, Source};
+use encoder_cells::{fmt, json, myraw, pgraw, pyrows, pyval, pywrite, rows, text};
 use nest::Col;
-use pyval::{Error, Res, P};
-
-create_exception!(provisa._encoders.json, EncodeError, PyValueError, "The answer cannot be written (a 500).");
-create_exception!(provisa._encoders.json, ValueRefused, EncodeError, "JsonValueRefused(field, reason).");
-create_exception!(provisa._encoders.json, ResponseRefused, EncodeError, "JsonResponseRefused(reason).");
-create_exception!(provisa._encoders.json, ODataRefused, EncodeError, "QueryOptionRefused(status, code, message).");
-
-fn py_err(e: Error) -> PyErr {
-    match e {
-        Error::Value(m) => EncodeError::new_err(m),
-        Error::ValueRefused(f, r) => ValueRefused::new_err((f, r)),
-        Error::ResponseRefused(r) => ResponseRefused::new_err((r,)),
-        Error::ODataRefused(s, c, m) => ODataRefused::new_err((s, c, m)),
-    }
-}
+use pyval::Res;
 
 /// One column: `(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number,
 /// row_id, exact_decimals, json_decimals, built)`; `built` is None for a value that is parsed, else
@@ -111,105 +89,33 @@ fn run<'py>(py: Python<'py>, f: impl FnOnce() -> Res<Vec<u8>> + Send) -> PyResul
     }
 }
 
-/// A row result's batches handed to an encoder (REQ-2195): `RowBatches(batches, kinds=None)`,
-/// each batch a list of rows (each a sequence of its cells), `kinds` each column's engine type
-/// name (or None). The encoder reads the cells as they are, never through Arrow.
-#[pyclass(frozen, module = "provisa._encoders.json")]
-struct RowBatches {
-    batches: Py<PyAny>,
-    kinds: Vec<Option<String>>,
-}
-
-#[pymethods]
-impl RowBatches {
-    #[new]
-    #[pyo3(signature = (batches, kinds=None))]
-    fn new(batches: Py<PyAny>, kinds: Option<Vec<Option<String>>>) -> Self {
-        RowBatches { batches, kinds: kinds.unwrap_or_default() }
-    }
-
-    /// The rows the batches hold.
-    fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
-        let mut n = 0;
-        for batch in self.batches.bind(py).try_iter()? {
-            n += batch?.len()?;
-        }
-        Ok(n)
-    }
-}
-
-/// What an encoder reads: a result's Arrow batches, or a row result's cells.
-enum Source {
-    Arrow(Vec<RecordBatch>),
-    /// Each batch's columns' cells.
-    Rows(Vec<Vec<Vec<P<'static>>>>),
-    /// A PostgreSQL result read from libpq's buffer (REQ-2194), read when prepared: with the GIL
-    /// released, its cells as the row reader gives them, so prepared as rows are. It borrows the
-    /// PgBatches argument, which the call holds until it returns.
-    Pg(pgraw::PgRead),
-    /// REQ-2415: a MySQL result as the Rust driver holds it, its cells as the row reader gives
-    /// them, so prepared as rows are. It borrows the MyBatches argument, which the call holds.
-    My(myraw::MyRead),
-}
-
-impl<'py> FromPyObject<'py> for Source {
-    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
-        if let Ok(pg) = ob.downcast::<pgraw::PgBatches>() {
-            // REQ-2194: a PostgreSQL result read from libpq's buffer, cells as the row reader
-            // gives them, so it is prepared as rows are.
-            return Ok(Source::Pg(pg.get().read(ob.py())?));
-        }
-        if let Ok(my) = ob.downcast::<myraw::MyBatches>() {
-            return Ok(Source::My(my.get().read()));
-        }
-        let Ok(rows) = ob.downcast::<RowBatches>() else {
-            let batches: Vec<PyArrowType<RecordBatch>> = ob.extract()?;
-            return Ok(Source::Arrow(batches.into_iter().map(|b| b.0).collect()));
-        };
-        let rows = rows.get();
-        let cells = pyrows::Cells::new(ob.py())?;
-        let mut out = Vec::new();
-        for batch in rows.batches.bind(ob.py()).try_iter()? {
-            let batch = batch?;
-            let width = match batch.try_iter()?.next() {
-                Some(row) => row?.len()?,
-                None => continue,
-            };
-            out.push(cells.columns(&batch, width, &rows.kinds)?);
-        }
-        Ok(Source::Rows(out))
-    }
-}
-
-impl Source {
-    /// The batches' cells, as the surfaces read them.
-    fn prepare(self, spec: &[Col]) -> Res<Vec<nest::Batch>> {
-        match self {
-            Source::Arrow(batches) => nest::prepare(&batches, spec),
-            Source::Pg(read) => {
-                let mut kept = Vec::new();
-                for (columns, arena) in read.columns()? {
-                    let mut batches = Source::Rows(vec![columns]).prepare(spec)?;
-                    if let Some(b) = batches.first_mut() {
-                        b.keep = arena.into_vec();
-                    }
-                    kept.append(&mut batches);
+/// The cells of a source's batches, as the surfaces read them.
+fn prepare(source: Source, spec: &[Col]) -> Res<Vec<nest::Batch>> {
+    match source {
+        Source::Arrow(batches) => nest::prepare(&batches, spec),
+        Source::Pg(read) => {
+            let mut kept = Vec::new();
+            for (columns, arena) in read.columns()? {
+                let mut batches = prepare(Source::Rows(vec![columns]), spec)?;
+                if let Some(b) = batches.first_mut() {
+                    b.keep = arena.into_vec();
                 }
-                Ok(kept)
+                kept.append(&mut batches);
             }
-            Source::My(read) => Source::Rows(read.columns()?).prepare(spec),
-            Source::Rows(batches) => {
-                let mut kept = Vec::with_capacity(batches.len());
-                for mut columns in batches {
-                    // The plan's columns are the statement's first (as `prepare` reads a batch).
-                    if columns.len() < spec.len() {
-                        return pyval::err(format!("the row has {} columns, the plan {}", columns.len(), spec.len()));
-                    }
-                    columns.truncate(spec.len());
-                    kept.push(columns);
+            Ok(kept)
+        }
+        Source::My(read) => prepare(Source::Rows(read.columns()?), spec),
+        Source::Rows(batches) => {
+            let mut kept = Vec::with_capacity(batches.len());
+            for mut columns in batches {
+                // The plan's columns are the statement's first (as `nest::prepare` reads a batch).
+                if columns.len() < spec.len() {
+                    return pyval::err(format!("the row has {} columns, the plan {}", columns.len(), spec.len()));
                 }
-                nest::prepare_rows(kept, spec)
+                columns.truncate(spec.len());
+                kept.push(columns);
             }
+            nest::prepare_rows(kept, spec)
         }
     }
 }
@@ -230,7 +136,7 @@ fn encode_field<'py>(
 ) -> PyResult<FieldAnswer<'py>> {
     let spec = spec_of(columns);
     let r = py.allow_threads(|| {
-        let b = batches.prepare(&spec)?;
+        let b = prepare(batches, &spec)?;
         surfaces::graphql_field(&b, &spec, result_limit)
     });
     let (body, w) = r.map_err(py_err)?;
@@ -252,7 +158,7 @@ impl FieldWriter {
     fn push<'py>(&mut self, py: Python<'py>, batches: Source) -> PyResult<Bound<'py, PyBytes>> {
         let inner = &mut self.inner;
         run(py, || {
-            let b = batches.prepare(inner.spec())?;
+            let b = prepare(batches, inner.spec())?;
             inner.push(&b)
         })
     }
@@ -286,7 +192,7 @@ fn encode_aggregate<'py>(
 ) -> PyResult<Bound<'py, PyBytes>> {
     let spec = spec_of(columns);
     run(py, || {
-        let b = batches.prepare(&spec)?;
+        let b = prepare(batches, &spec)?;
         surfaces::graphql_aggregate(&b, &spec, &aggregate_alias)
     })
 }
@@ -303,7 +209,7 @@ fn encode_rest<'py>(
 ) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
     let spec = spec_of(columns);
     let r = py.allow_threads(|| {
-        let b = batches.prepare(&spec)?;
+        let b = prepare(batches, &spec)?;
         surfaces::rest(&b, &spec, aggregate_alias.as_deref())
     });
     let (body, w) = r.map_err(py_err)?;
@@ -320,7 +226,7 @@ fn encode_rest_csv<'py>(
 ) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
     let spec = spec_of(columns);
     let r = py.allow_threads(|| {
-        let b = batches.prepare(&spec)?;
+        let b = prepare(batches, &spec)?;
         surfaces::rest_csv(&b, &spec)
     });
     let (body, truncated) = r.map_err(py_err)?;
@@ -344,7 +250,7 @@ pub struct Document {
 impl Document {
     /// `write(batches) -> (bytes, [truncated path])`.
     fn write<'py>(&self, py: Python<'py>, batches: Source) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
-        let written = py.allow_threads(|| (self.writes)(&batches.prepare(&self.spec)?, &self.spec));
+        let written = py.allow_threads(|| (self.writes)(&prepare(batches, &self.spec)?, &self.spec));
         let (body, truncated) = written.map_err(py_err)?;
         Ok((PyBytes::new(py, &body), truncated))
     }
@@ -544,6 +450,7 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     m.add("ODataRefused", py.get_type::<ODataRefused>())?;
     m.add_class::<RowBatches>()?;
     m.add_class::<Document>()?;
+    m.add_class::<value::ValueWriter>()?;
     m.add_function(wrap_pyfunction!(holds_list_of, &m)?)?;
     m.add_function(wrap_pyfunction!(pyrows::prepare, &m)?)?;
     m.add_class::<pgraw::PgBatches>()?;

@@ -180,6 +180,7 @@
       "parameter_wrong_type": "Il parametro {{parameter}} accetta un valore di tipo {{type}}; '{{value}}' non lo è.",
       "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}",
       "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione.",
+      "view_not_built": "La vista {{view}} non è ancora stata costruita. Potrà essere letta al termine della sua prima costruzione.",
       "statement_not_served": "Questa istruzione non è supportata: lo sono solo una query, una scrittura di dati (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e le tabelle temporanee proprie della sessione."
     },
     "discovery": {
@@ -219,10 +220,10 @@
       "defined_table_range_invalid": "L'intervallo di tempo {{range}} non è un numero seguito da s, m, h o d, ad esempio 1h.",
       "defined_table_engine_reads_live": "Questo motore legge {{source_type}} con il proprio connettore, che non ha tabelle definite. Scegli la tabella dall'elenco.",
       "defined_table_registered": "La tabella {{table}} di questa origine è già registrata.",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Scegliere la tabella a cui corrisponde almeno un sistema.",
       "mdm_rule_stale": "La tabella o la sua entità è cambiata dopo questo suggerimento: {{what}} non c'è più. Eseguire di nuovo il rilevamento.",
-      "mdm_sql_refused": "L'SQL non è leggibile: {{reason}}"
+      "mdm_sql_refused": "L'SQL non è leggibile: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "La richiesta al modello non è riuscita: {{reason}}",
@@ -232,7 +233,8 @@
     "environments": {
       "in_use": "{{env}} è ancora riferito da {{count}} elemento/i. Rimuovi o modifica ciascuno, poi elimina di nuovo.",
       "owner_not_member": "{{user}} ha creato l'ambiente {{env}} ma non è membro di {{org}}; agire al suo interno come proprietario richiede l'appartenenza.",
-      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}} e non può agire su {{env}}."
+      "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}} e non può agire su {{env}}.",
+      "materialize_view_required": "Materializzare una vista, o modificare la query di una vista materializzata, richiede il diritto 'materialize_view' in ogni dominio a cui appartiene o da cui legge. Viste: {{views}}. Domini: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "L'ambiente si sta avviando. Sarà pronto tra circa cinque minuti.",
@@ -633,10 +635,17 @@
       "log_not_attached": "Il log non è stato collegato all'origine {{source}}: {{reason}}",
       "log_attached": "Il log di {{logs_source}} appartiene ora all'origine {{source}}",
       "table_is_a_sources_log": "La tabella '{{name}}' è il log dell'origine {{source}}: disattiva il log in quell'origine",
+      "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}",
+      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
       "trigger_agent_required": "Trigger {{trigger}}: un trigger di agente indica l'agente che avvia",
       "trigger_table_unread": "Trigger {{trigger}}: è su {{table}}, che il tuo ruolo {{role}} non legge. Un trigger di agente agisce come te, quindi è su una tabella che leggi",
-      "view_calls_agent": "Non salvato: la vista {{view}} chiama l'agente {{agent}}, e una vista non chiama alcun agente. Interroga l'agente nell'istruzione che legge la vista.",
-      "view_pivot_refused": "La vista '{{view}}' non è stata salvata. {{reason}}"
+      "materialize_view_required": "Materializzare la vista {{view}} richiede il diritto 'materialize_view' in ogni dominio a cui appartiene o da cui legge: {{domains}}",
+      "metric_rewrites_materialized": "Modificare la metrica {{metric}} cambierebbe la query delle viste materializzate {{views}}, il che richiede il diritto 'materialize_view' in ogni dominio a cui appartengono o da cui leggono.",
+      "view_sql_from_entity": "L'SQL della vista '{{view}}' è generato dall'entità '{{entity}}': modifica l'entità o crea una tua vista che la legga",
+      "view_sql_from_entities": "L'SQL della vista '{{view}}' è generato dalle entità dell'organizzazione: modifica l'entità o crea una tua vista che la legga",
+      "view_sql_from_library": "L'SQL della vista '{{view}}' è generato dalla biblioteca di riferimento: modifica i suoi documenti o crea una tua vista che la legga",
+      "view_sql_from_metrics": "L'SQL della vista '{{view}}' è generato dalle sue metriche: modificale, cambia le metriche e le dimensioni che la compongono o crea una tua vista che la legga",
+      "golden_record_materialized": "La vista '{{view}}' contiene i golden record dell'entità '{{entity}}', quindi resta materializzata; rimuovi la vista per smettere di adottarli"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -764,7 +773,9 @@
       "non_finite_number": "La risposta contiene un numero che JSON non può rappresentare: {{column}} vale {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean di un valore che potrebbe non convertirsi richiedono PostgreSQL 16 o successivo su questo motore.",
       "relationship_unread": "Non è stato possibile leggere una relazione, quindi i suoi archi non sono mostrati: {{statement}}: {{reason}}",
-      "_modelPartKept": "I dati del modello scritti da questa istruzione prima dell'errore sono conservati; ciò che ha scritto nella sessione del grafo è stato annullato."
+      "_modelPartKept": "I dati del modello scritti da questa istruzione prima dell'errore sono conservati; ciò che ha scritto nella sessione del grafo è stato annullato.",
+      "nested_too_deep": "La query è annidata troppo in profondità perché questo motore possa pianificarla. Ogni salto di un percorso aggiunge un livello: dai al percorso un limite di salti, o uno più basso.",
+      "too_many_stages": "La query ha più fasi di quante questo motore ne esegua in una query. Ogni salto di un percorso aggiunge fasi: dai al percorso un limite di salti più basso o indica meno tipi di relazione."
     },
     "requests": {
       "approver_outside_domains": "Il tuo diritto di approvare relazioni non raggiunge alcun dominio toccato da questa richiesta ({{domains}})",
@@ -1028,7 +1039,8 @@
     "import": {
       "include_outside_upload": "{{path}} è fuori dal progetto caricato; un progetto legge solo i propri file.",
       "filter_value_refused": "{{value}} non può essere un valore in un filtro di autorizzazione: un valore è una stringa, un numero, true, false, null, un elenco di questi o una variabile di sessione.",
-      "filter_operator_refused": "{{operator}} non è un operatore con cui si possa convertire un filtro di autorizzazione."
+      "filter_operator_refused": "{{operator}} non è un operatore con cui si possa convertire un filtro di autorizzazione.",
+      "materialize_view_required": "Materializzare una vista, o modificare la query di una vista materializzata, richiede il diritto 'materialize_view' in ogni dominio a cui appartiene o da cui legge. Viste: {{views}}. Domini: {{domains}}"
     },
     "relationship": {
       "name_taken": "Il nome '{{name}}' è già usato dalla relazione '{{held_by}}'. Assegnare un altro nome a questa.",
@@ -1209,23 +1221,23 @@
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
       "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
-      "approval_empty": "Di' con parole tue che cosa può fare senza chiedere",
-      "no_question": "Qui non c'è nessuna tua domanda in attesa come questa",
-      "question_names_no_change": "Questa domanda non chiede alcuna modifica",
-      "question_withheld": "Ciò di cui tratta questa domanda non è mostrato al tuo ruolo, quindi non può essere eseguita da qui",
-      "site_not_listed": "L'agente {{name}} non può essere incorporato in {{site}}: i suoi proprietari indicano i siti in cui può essere incorporato",
       "name_taken": "Non salvato: {{reason}}",
+      "no_widget": "La pagina di {{name}} non ha il blocco {{at}}",
+      "no_source": "Il blocco {{at}} della pagina di {{name}} non legge righe da una propria fonte",
+      "value_refused": "Un valore della pagina è stato rifiutato: {{reason}}",
+      "widget_refused": "I dati di questo widget sono stati negati: {{reason}}",
       "no_page": "L'agente {{name}} non ha una pagina: è chiamato come comando",
       "uses_itself": "Non salvato: l'agente userebbe se stesso: {{circle}}",
       "in_use": "Non eliminato: {{reason}}",
       "call_refused": "L'agente {{name}}: {{reason}}",
       "call_failed": "L'agente {{name}} non ha dato risposta: {{reason}}",
       "called_per_row": "L'agente {{name}} viene interrogato una volta, mai una volta per riga: chiamalo da solo o in FROM, con valori e senza colonne",
-      "no_widget": "La pagina di {{name}} non ha il blocco {{at}}",
-      "no_source": "Il blocco {{at}} della pagina di {{name}} non legge righe da una propria fonte",
-      "value_refused": "Un valore della pagina è stato rifiutato: {{reason}}",
-      "widget_refused": "I dati di questo widget sono stati negati: {{reason}}",
+      "site_not_listed": "L'agente {{name}} non può essere incorporato in {{site}}: i suoi proprietari indicano i siti in cui può essere incorporato",
       "plan_not_fixed": "Il piano non può essere fissato: {{reason}}",
+      "approval_empty": "Di' con parole tue che cosa può fare senza chiedere",
+      "no_question": "Qui non c'è nessuna tua domanda in attesa come questa",
+      "question_names_no_change": "Questa domanda non chiede alcuna modifica",
+      "question_withheld": "Ciò di cui tratta questa domanda non è mostrato al tuo ruolo, quindi non può essere eseguita da qui",
       "command_outside_domains": "Non salvato: il comando {{command}} è nel dominio {{domain}}, che non è uno dei domini dell'agente. Aggiungi {{domain}} in Altri domini oppure rimuovi il comando."
     },
     "improvement_request": {
@@ -1261,6 +1273,9 @@
       "term_not_offered": "Nessun termine in servizio che potete scegliere si chiama {{type}}.",
       "separate_taken": "Esiste già un termine chiamato {{name}}.",
       "bad_choice": "Scegliete un termine esistente, o uno separato, per un tipo di nome trovato nel testo."
+    },
+    "config": {
+      "materialize_view_required": "Materializzare una vista, o modificare la query di una vista materializzata, richiede il diritto 'materialize_view' in ogni dominio a cui appartiene o da cui legge. Viste: {{views}}. Domini: {{domains}}"
     }
   }
 }

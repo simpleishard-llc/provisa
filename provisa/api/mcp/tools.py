@@ -1124,7 +1124,9 @@ async def upsert_metric(  # REQ-1856
         async with _metrics_compiled(request, conn, saved={name}) as compiled:
             await metric_repo.upsert(conn, model.model_copy(update={"public": public}))
             await compiled.require(conn, saved={name})  # REQ-2438: refused, nothing is stored
-            regenerated = await regenerate_metric_views(conn, name)
+            regenerated = await regenerate_metric_views(
+                conn, name, identity=getattr(request.state, "identity", None)
+            )
     from provisa.api.admin.schema_helpers import _rebuild_schemas
 
     await _rebuild_schemas()
@@ -1648,6 +1650,9 @@ async def _queue_mcp_proposal(
     payload["_proposed_via"] = "mcp"
     payload["_proposed_role"] = role
 
+    from provisa.api.admin.materialize_right import request_type_of
+
+    request_type = request_type_of(request_type, payload)  # REQ-2516: a view's is its own type
     pool = state.model_db
     assert pool is not None
     async with pool.acquire() as conn:
@@ -1741,6 +1746,13 @@ async def propose_source(
     )
 
 
+def _registering_right(table_input: Any) -> str:
+    """The right registering ``table_input`` asks: a view's is authoring views (REQ-1327)."""
+    from provisa.api.admin.materialize_right import is_view
+
+    return "create_view" if is_view(table_input) else "table_registration"
+
+
 async def propose_table(
     state: Any,
     role: str,
@@ -1751,7 +1763,7 @@ async def propose_table(
     requested_by: str | None = None,
 ) -> dict:  # REQ-1792, REQ-1799
     """Queue a table to register from an already-registered source, for a human to approve —
-    UNLESS `role` already carries `table_registration` and `request` is available, in which case
+    UNLESS `role` already carries `table_registration` (a view: `create_view`) and `request` is available, in which case
     this returns a `confirm_required` result instead of queuing (REQ-1799) — see propose_source.
 
     `table` is a TableInput-shaped dict (required: source_id, domain_id, schema_name, table_name,
@@ -1770,16 +1782,15 @@ async def propose_table(
 
     refuse_object(f"Table {table_input.table_name!r}", {table_input.domain_id})  # REQ-2465
 
-    if request is not None and _role_has_capability(
-        state, role, "table_registration", request=request
-    ):
+    right = _registering_right(table_input)
+    if request is not None and _role_has_capability(state, role, right, request=request):
         return {
             "status": "confirm_required",
-            "capability": "table_registration",
+            "capability": right,
             "table": table,
             "reason": reason,
-            "message": (
-                "Your role already holds table_registration. Ask the user whether to register "
+            "message": client_text(
+                f"Your role already holds {right}. Ask the user whether to register "
                 "this table now instead of queuing it for someone else to approve; if they say "
                 "yes, call register_table_now with this same table and reason."
             ),
@@ -1835,8 +1846,6 @@ async def register_table_now(
     after propose_table told the model to ask the user for confirmation first (REQ-1799); see
     create_source_now for the trust model and why the same GraphQL resolver is reused verbatim."""
     require_role(role, state)
-    if not _role_has_capability(state, role, "table_registration", request=request):
-        raise PermissionError(f"role {role!r} does not hold table_registration")
     from provisa.api.admin.schema_common import _rebuild_table_input
     from provisa.api.admin.schema_mutation import Mutation
 
@@ -1844,6 +1853,9 @@ async def register_table_now(
         table_input = _rebuild_table_input(dict(table))
     except TypeError as exc:
         raise ValueError(f"malformed table proposal: {exc}") from exc
+    right = _registering_right(table_input)
+    if not _role_has_capability(state, role, right, request=request):
+        raise PermissionError(f"role {role!r} does not hold {right}")
     if not reason or not reason.strip():
         raise ValueError("reason is required — say why this is being created")
 

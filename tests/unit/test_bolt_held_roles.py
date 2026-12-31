@@ -348,9 +348,10 @@ class _Wire(_Recorded):
         super().__init__(version)
         self.records: list[list[Any]] = []
 
-    def send_record(self, values: list[Any], *, meter: bool = True) -> int:  # noqa: ARG002
-        self.records.append(values)
-        return 0
+    def send_records(self, rows: list[list[Any]], start: int, count: int) -> tuple[int, int]:
+        sent = rows[start : start + count]
+        self.records += sent
+        return len(sent), 0
 
     def send_failure(self, code: str, message: str) -> None:
         super().send_failure(code, message)
@@ -497,9 +498,11 @@ async def test_a_refused_sign_in_leaves_nobody_signed_in(again, members):
 
 def test_a_connection_keeps_only_its_wire_outside_the_sign_in():
     """A field added to the session belongs to the sign-in, which is replaced whole, unless it is
-    the connection's own."""
+    the connection's own. ``client_address`` is: HELLO names where the connection was made to, and
+    a LOGOFF and LOGON on it send no other (#450)."""
     session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
-    assert set(vars(session)) == {"writer", "bolt_version", "state", "_sign_in"}
+    own = {"writer", "bolt_version", "client_address", "state"}
+    assert set(vars(session)) == own | {"_sign_in"}
 
 
 # --- through the message loop ---------------------------------------------------------------------

@@ -238,8 +238,8 @@
       "ArtifactKind": "Report"
      }
     ],
-    "continuationUri": "https://api.powerbi.com/v1.0/myorg/admin/activityevents?continuationToken='%2BRID%3A244SAKlHY7YQAAAAAAAAAA%3D%3D'",
-    "continuationToken": "%2BRID%3A244SAKlHY7YQAAAAAAAAAA%3D%3D",
+    "continuationUri": "https://wabi-west-europe-e-primary-redirect.analysis.windows.net/v1.0/myorg/admin/activityevents?continuationToken='%2BRID%3A244SAKlHY7YGAAAAAAAAAA%3D%3D%23RT%3A1%23TRC%3A5%23FPC%3AAQYAAAAAAAAAFwAAAAAAAAA%3D'",
+    "continuationToken": "%2BRID%3A244SAKlHY7YGAAAAAAAAAA%3D%3D%23RT%3A1%23TRC%3A5%23FPC%3AAQYAAAAAAAAAFwAAAAAAAAA%3D",
     "lastResultSet": false
    },
    {

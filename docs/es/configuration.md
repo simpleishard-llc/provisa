@@ -859,6 +859,7 @@ Un rol sin capacidades no puede hacer nada, lecturas incluidas, y no ejecuta nin
 | `command_execution` | Ejecutar los comandos asignados al rol, en los dominios que lista. Sola, no lee ningún dato. Los comandos de catálogo de solo lectura del dominio meta necesitan `catalog_read` en su lugar. |
 | `no_aggregations` | Quitar al rol las consultas de agregación. |
 | `create_view` | Crear vistas. |
+| `materialize_view` | Crear una vista materializada, materializar una vista o cambiar la consulta de una materializada, en cada dominio al que la vista pertenece o que lee. Una vista materializada conserva solo sus propias reglas, así que quien tiene este derecho puede liberar datos de las reglas de las tablas que lee. Sin él, el guardado pasa a ser una solicitud que decide quien lo tenga. |
 | `approve_view` | Aprobar vistas. |
 | `create_relationship` | Definir relaciones entre tablas. |
 | `approve_relationship` | Aprobar relaciones. |

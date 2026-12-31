@@ -46,12 +46,12 @@ from provisa.core import request_deadline
 class FlightDeadlineExceeded(RuntimeError):
     """The Flight request's deadline passed."""
 
-    def __init__(self, timeout: float) -> None:
+    def __init__(self, timeout: float, setting: str | None = None) -> None:
         from provisa.core.limits import request_timeout_setting
 
         super().__init__(
             f"flight request exceeded its {timeout:g}s request deadline "
-            f"({request_timeout_setting('flight')})"
+            f"({setting or request_timeout_setting('flight')})"
         )
 
 
@@ -66,7 +66,7 @@ class _Budget:
         self.streaming = False
 
     def exceeded(self) -> FlightDeadlineExceeded:
-        return FlightDeadlineExceeded(self.deadline.timeout)
+        return FlightDeadlineExceeded(self.deadline.timeout, self.deadline.setting)
 
 
 _budget: contextvars.ContextVar[_Budget | None] = contextvars.ContextVar(
@@ -75,8 +75,9 @@ _budget: contextvars.ContextVar[_Budget | None] = contextvars.ContextVar(
 
 
 @contextmanager
-def request_budget(timeout: float) -> Generator[None]:
-    """Bind one deadline of ``timeout`` seconds for the enclosed Flight request."""
+def request_budget(timeout: float, setting: str | None = None) -> Generator[None]:
+    """Bind one deadline of ``timeout`` seconds for the enclosed Flight request. ``setting`` names
+    what sets it, when it is not Flight's own request timeout."""
     from provisa.core import process_mode
 
     process_mode.refuse_data_request("flight")  # REQ-1916: a coordinator serves no data
@@ -90,7 +91,7 @@ def request_budget(timeout: float) -> Generator[None]:
         # the setting. Flight words its own error (FlightDeadlineExceeded) from it.
         budget = _Budget(
             request_deadline.Deadline(
-                timeout, transport="flight", setting=request_timeout_setting("flight")
+                timeout, transport="flight", setting=setting or request_timeout_setting("flight")
             ),
             owned=True,
         )

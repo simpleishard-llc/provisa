@@ -198,7 +198,9 @@ neighbour never touches the box.
 - One hover state: the node hovered and what it brings forward lit (accent), the rest faded to
   20%. What a node brings forward is its own lines and their ends, unless the view says more
   (the lane diagram's paths along the lanes).
-- One selection state: a 2px accent border, a soft accent halo.
+- One selection state: a 2px accent border, a soft accent halo, and what the node brings forward lit
+  as on hover. The node the graph is about (`opensOn`) is selected as the graph opens and lights
+  nothing until it is hovered: it reaches most of the graph, whose lines would never be at rest.
 - Focus (a view's named nodes): the selection's look, and fitted into view, never zoomed past 1.5.
 - A filter (a view's matches): matches in accent, the rest dimmed to 15%.
 

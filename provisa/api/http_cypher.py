@@ -163,7 +163,7 @@ class ObservedCypher(ObservedStatement):
         kept = http_graphql.Field.of_cypher(
             b'{"columns":' + columns + b',"rows":',
             template_of(statement, slots),
-            plan.handles(state).get(plan.source_id).lender,
+            kept_reads.rows_run_of(plan, state),
             await _columns(planned, result),
             result.libpq_columns,
             exact=exact_decimals(),  # REQ-2171

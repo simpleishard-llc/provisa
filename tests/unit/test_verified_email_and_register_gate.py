@@ -22,7 +22,6 @@ needs user_management. Being signed in alone creates nothing.
 
 from __future__ import annotations
 
-import types
 
 import pytest
 from fastapi import FastAPI
@@ -191,9 +190,7 @@ def _app(role: str) -> FastAPI:
 def basic_deployment(monkeypatch):
     from provisa.api.app import state
 
-    monkeypatch.setattr(
-        state, "config", types.SimpleNamespace(auth={"provider": "basic"}), raising=False
-    )
+    monkeypatch.setattr(state, "auth_config", {"provider": "basic"}, raising=False)
     monkeypatch.setattr(state, "roles", _ROLE_RIGHTS, raising=False)
     monkeypatch.setattr(state, "admin_db", _ControlPlane(), raising=False)
     monkeypatch.setattr(state, "multitenancy", False, raising=False)

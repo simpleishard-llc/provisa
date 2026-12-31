@@ -59,6 +59,7 @@
     "sparqlDropEdgeParameterized": "{{name}} lleva a una tabla que necesita argumentos para leerse, y una ruta no puede pasar por ella. No se ha añadido nada.",
     "sparqlDropNoProperty": "Ninguna clase de este resultado tiene {{name}}. No se añadió nada.",
     "sparqlDropLeftOut": "Se añadieron {{shown}} de {{total}} rutas igual de cortas; las demás se omitieron.",
+    "cypherDropLeftOut": "Se omitieron estas rutas: {{routes}}.",
     "sparqlDropCut": "El resultado alcanzó su LIMIT de {{limit}}: las filas posteriores se omiten.",
     "cypherPathNoKey": "Las rutas entre {{from}} y {{to}} necesitan la clave de cada nodo, y uno de ellos no tiene.",
     "cypherDropNoLabel": "Los nodos de este resultado no tienen etiqueta y su consulta no tiene ninguna relación que les dé una: dé una etiqueta a un nodo y vuelva a soltar. No se añadió nada.",

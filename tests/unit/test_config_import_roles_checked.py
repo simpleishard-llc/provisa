@@ -40,8 +40,14 @@ HELD_ROLE = {
 }
 
 
+class _NoRows:
+    def fetchall(self) -> list:
+        return []
+
+
 class _Conn:
-    pass
+    async def execute_core(self, _statement: Any) -> _NoRows:
+        return _NoRows()  # the org holds no column transform and no code command (REQ-2516)
 
 
 class _Pool:

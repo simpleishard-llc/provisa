@@ -1,0 +1,21 @@
+# REQ-2194: the PackStream encoder, every RECORD a Bolt client is answered with. The rows of a read
+# are written from an engine's cells (encoder_cells) with no Python in the way, or from Python's own
+# rows through its Python module, provisa._encoders.packstream (rust/encoders). It builds without
+# Python.
+[package]
+name = "packstream_encoder"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "packstream_encoder"
+crate-type = ["rlib"]
+
+[features]
+python = ["dep:pyo3", "dep:arrow", "encoder_cells/python"]
+
+[dependencies]
+pyo3 = { version = "0.25", features = ["extension-module"], optional = true }
+arrow = { version = "56", default-features = false, optional = true }
+encoder_cells = { path = "../cells" }

@@ -60,6 +60,22 @@ provisa run --mode coordinator
 
 ---
 
+## 忙碌的 worker 程序 {: #a-busy-worker-process }
+
+一個節點可以在相同的連接埠上執行多個 worker 程序。監管程序大約每秒兩次詢問每個 worker 是否有回應。未及時回應的 worker 會被終止並替換，該 worker 持有的所有連線都會遺失。
+
+Provisa 自帶的啟動方式等待 120 秒：`docker-compose.app.yml` 的容器，以及設定了 `PROVISA_WORKERS` 的 `start-ui-install.sh`。uvicorn 預設的 5 秒太短，因為當某個耗時較長的步驟佔用 Python 直譯器時，worker 無法回應。記憶體中有一個包含 3,000,000 個關係的圖投影時，一次垃圾回收用了 5.2 秒。
+
+如果您自行使用 `--workers` 啟動 uvicorn，請為它設定相同的上限：
+
+```bash
+uvicorn main:app --workers 8 --timeout-worker-healthcheck 120
+```
+
+卡住的 worker 仍會在 120 秒後被替換。在此之前，它的用戶端會等待，監管程序亦不會檢查其他 worker。
+
+---
+
 ## 到數據來源的連線 {: #connections-to-a-source }
 
 每個 worker 程序為每個數據來源維護自己的連線集區。一個集區最多開啟 `pool_max` 個連線，預設為 10 個。當所有連線都被佔用時，下一個請求會等待空閒的連線。

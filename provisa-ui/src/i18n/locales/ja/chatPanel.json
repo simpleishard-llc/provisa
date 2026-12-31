@@ -32,7 +32,7 @@
       "sync": "各カタログが最後に同期されたのはいつ?",
       "requests": "確認を待っているリクエストはどれ?"
     },
-    "toggleTooltip": "Polly — データアシスタント",
+    "toggleTooltip": "Polly — データアシスタント。ドラッグで移動できます。",
     "notSetUpTitle": "Polly はまだ設定されていません",
     "needsVendor": "Polly がチャットするには、LLM ベンダーと認証情報の設定が必要です。",
     "needsVendorReason": "Polly がチャットするには、LLM ベンダーと認証情報の設定が必要です（{{reason}}）。",

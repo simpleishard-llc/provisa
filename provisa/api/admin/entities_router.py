@@ -135,9 +135,13 @@ def _require_steward(request: Request) -> None:
 
 
 def _is_steward(request: Request) -> bool:
+    return stewards(getattr(request.state, "identity", None))
+
+
+def stewards(identity: Any) -> bool:
+    """Whether ``identity`` may decide what the Entities domain holds."""
     from provisa.api.app import state
 
-    identity = getattr(request.state, "identity", None)
     return right_domain_refusal(identity, state, ENTITY_RIGHT, {ENTITIES_DOMAIN_ID}) is None
 
 
@@ -1061,10 +1065,10 @@ def _exclusion_row(e: dict, allowed: frozenset[str] | None, reads: Any) -> dict:
 
 async def _place_aliases(
     conn: "Connection", places: "Iterable[tuple[str | None, str | None, str | None]]"
-) -> dict[tuple[str | None, str | None, str | None], dict[str, str | None]]:
-    """The names SQL serves each place's table and column by, by the place (domain, table, column).
+) -> dict[tuple[str | None, str | None, str | None], dict[str, int | str | None]]:
+    """Each place's table id and the names SQL serves its table and column by, by the place (domain, table, column).
     A link or an exclusion keeps the place it came from after the table is gone, which then has no
-    alias, as the place of a whole key's exclusion, which names none, has none."""
+    id and no alias, as the place of a whole key's exclusion, which names none, has none."""
     from provisa.core.schema_org import registered_tables
 
     wanted = set(places)
@@ -1083,7 +1087,10 @@ async def _place_aliases(
     held = {p: (ids[p[:2]], cast(str, p[2])) for p in wanted if p[:2] in ids}
     aliases = await groundings.served_aliases(conn, held.values())
     return {
-        p: aliases[held[p]] if p in held else {"alias": None, "column_alias": None} for p in wanted
+        p: {"table_id": held[p][0], **aliases[held[p]]}
+        if p in held
+        else {"table_id": None, "alias": None, "column_alias": None}
+        for p in wanted
     }
 
 

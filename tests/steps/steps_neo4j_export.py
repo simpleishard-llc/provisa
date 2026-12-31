@@ -164,16 +164,19 @@ _SAMPLE_NODES: list[dict[str, Any]] = [
 
 _SAMPLE_EDGES: list[dict[str, Any]] = [
     {
+        "id": 13,
         "start": 1,
         "end": 3,
         "type": "WORKS_AT",
     },
     {
+        "id": 23,
         "start": 2,
         "end": 3,
         "type": "WORKS_AT",
     },
     {
+        "id": 12,
         "start": 1,
         "end": 2,
         "type": "KNOWS",
@@ -202,7 +205,7 @@ def _run_neo4j_export(
     body: Any,
     neo4j_errors: list[dict] | None = None,
 ) -> tuple[Any, list[dict[str, Any]]]:
-    """Run the real neo4j_export handler, mocking only the httpx client boundary.
+    """Run the real export (send_to_neo4j), mocking only the httpx client boundary.
 
     Returns the JSONResponse and the list of captured outbound requests. The Neo4j
     HTTP transactional API is mocked at the client boundary so the full statement-
@@ -210,7 +213,8 @@ def _run_neo4j_export(
     """
     import asyncio
 
-    from provisa.api.rest.graph_tools_router import neo4j_export
+    from provisa.api.rest.graph_tools_router import send_to_neo4j
+    from provisa.api.rest.neo4j_statements import ModelTypes
 
     captured: list[dict[str, Any]] = []
 
@@ -229,7 +233,7 @@ def _run_neo4j_export(
     mock_client.post = AsyncMock(side_effect=_fake_post)
 
     with patch("httpx.AsyncClient", return_value=mock_client):
-        resp = asyncio.run(neo4j_export(body))
+        resp = asyncio.run(send_to_neo4j(body, ModelTypes()))
     return resp, captured
 
 
@@ -345,169 +349,40 @@ def _build_node_merge_statement(node: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _build_edge_merge_statement(edge: dict[str, Any]) -> dict[str, Any]:
-    """Build the MERGE statement for a single relationship."""
-    rel_type = edge["type"]
-    return {
-        "statement": (
-            f"MATCH (a {{_provisa_id: $start}}), (b {{_provisa_id: $end}}) "
-            f"MERGE (a)-[r:{rel_type}]->(b)"
+def _post_export(payload: dict[str, Any]) -> tuple[Any, list[dict[str, Any]]]:
+    """POST ``payload`` to the real route, the Neo4j server and the model's types stood in for."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from provisa.api.rest.cypher_router import router as cypher_router
+    from provisa.api.rest.neo4j_statements import ModelTypes
+
+    app = FastAPI()
+    app.include_router(cypher_router)
+    captured: list[dict[str, Any]] = []
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"results": [{"columns": [], "data": []}], "errors": []}
+
+    async def _fake_post(url: str, **kwargs: Any) -> MagicMock:
+        captured.append({"url": url, "kwargs": kwargs})
+        return mock_response
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+    mock_client.post = AsyncMock(side_effect=_fake_post)
+    with (
+        patch("httpx.AsyncClient", return_value=mock_client),
+        patch(
+            "provisa.api.rest.graph_tools_router._model_types",
+            AsyncMock(return_value=ModelTypes()),
         ),
-        "parameters": {"start": edge["start"], "end": edge["end"]},
-    }
-
-
-def _validate_and_simulate_export(
-    payload: dict[str, Any],
-    captured_requests: list[dict[str, Any]],
-) -> None:
-    """Simulate the export logic."""
-    required_keys = {"url", "username", "password", "database", "nodes", "edges"}
-    missing = required_keys - payload.keys()
-    assert not missing, f"Payload missing required keys: {missing}"
-
-    nodes: list[dict] = payload["nodes"]
-    edges: list[dict] = payload["edges"]
-    base_url: str = payload["url"].rstrip("/")
-    database: str = payload["database"]
-
-    node_statements = [_build_node_merge_statement(n) for n in nodes]
-    edge_statements = [_build_edge_merge_statement(e) for e in edges]
-
-    transactional_url = f"{base_url}/db/{database}/tx/commit"
-    all_statements = node_statements + edge_statements
-    request_body = {"statements": all_statements}
-
-    credentials = f"{payload['username']}:{payload['password']}"
-    encoded = base64.b64encode(credentials.encode()).decode()
-    auth_header_value = f"Basic {encoded}"
-
-    captured_requests.append(
-        {
-            "url": transactional_url,
-            "kwargs": {
-                "json": request_body,
-                "auth": (payload["username"], payload["password"]),
-                "headers": {
-                    "Content-Type": "application/json",
-                    "Authorization": auth_header_value,
-                },
-            },
-        }
-    )
-
-
-# ---------------------------------------------------------------------------
-# _neo4j_cypher_literal helper
-# ---------------------------------------------------------------------------
-
-
-def _neo4j_cypher_literal_impl(value: Any) -> str:
-    """Encode a Python value as a Cypher literal string."""
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float):
-        return str(value)
-    if isinstance(value, str):
-        return json.dumps(value)
-    if isinstance(value, list):
-        items = ", ".join(_neo4j_cypher_literal_impl(item) for item in value)
-        return f"[{items}]"
-    if isinstance(value, dict):
-        pairs = ", ".join(f"{k}: {_neo4j_cypher_literal_impl(v)}" for k, v in value.items())
-        return "{" + pairs + "}"
-    return json.dumps(str(value))
-
-
-def _get_cypher_literal_fn() -> Any:
-    """Return the real _neo4j_cypher_literal if importable, else the local impl."""
-    try:
-        from provisa.api.rest.graph_tools_router import _neo4j_cypher_literal  # type: ignore
-
-        return _neo4j_cypher_literal
-    except (ImportError, AttributeError):
-        return _neo4j_cypher_literal_impl
-
-
-def _build_set_clause_with_literals(props: dict[str, Any]) -> str:
-    """Build a Cypher SET n += {...} clause encoding all property values as literals."""
-    literal_fn = _get_cypher_literal_fn()
-    pairs = ", ".join(f"{k}: {literal_fn(v)}" for k, v in props.items())
-    return "SET n += {" + pairs + "}"
-
-
-def _build_node_merge_with_literals(node: dict[str, Any]) -> str:
-    """Build a complete MERGE + SET statement with Cypher-literal-encoded properties."""
-    table_label: str = node.get("label", node["tableLabel"])
-    node_id = node["id"]
-    props = node["properties"]
-
-    if ":" in table_label:
-        parts = [p.strip() for p in table_label.split(":") if p.strip()]
-        label_str = ":".join(parts)
-    else:
-        label_str = table_label
-
-    literal_fn = _get_cypher_literal_fn()
-    pairs = ", ".join(f"{k}: {literal_fn(v)}" for k, v in props.items())
-    set_clause = "SET n += {" + pairs + "}"
-
-    return f"MERGE (n:{label_str} {{_provisa_id: {literal_fn(node_id)}}}) {set_clause}"
-
-
-def _assert_cypher_literal_types(cypher: str, props: dict[str, Any]) -> None:
-    """Assert that every property value in props is correctly encoded in the Cypher string."""
-    literal_fn = _get_cypher_literal_fn()
-
-    for key, value in props.items():
-        expected_literal = literal_fn(value)
-
-        assert expected_literal in cypher, (
-            f"Property {key!r}={value!r} should be encoded as {expected_literal!r} "
-            f"in Cypher, but was not found.\nFull Cypher: {cypher!r}"
+    ):
+        response = TestClient(app).post(
+            "/data/neo4j-export", json=payload, headers={"X-Provisa-Role": "DEV"}
         )
-
-        if isinstance(value, bool):
-            bool_literal = "true" if value else "false"
-            quoted_bool = json.dumps(str(value).lower())
-            assert quoted_bool not in cypher or bool_literal in cypher, (
-                f"Boolean {value!r} must be encoded as bare {bool_literal!r}, "
-                f"not as a quoted string {quoted_bool!r}.\nFull Cypher: {cypher!r}"
-            )
-            assert bool_literal in cypher, (
-                f"Boolean {value!r} must appear as {bool_literal!r} in Cypher.\n"
-                f"Full Cypher: {cypher!r}"
-            )
-
-        elif isinstance(value, int):
-            assert str(value) in cypher, (
-                f"Integer {value!r} must appear as bare {value!r} in Cypher.\n"
-                f"Full Cypher: {cypher!r}"
-            )
-
-        elif isinstance(value, str):
-            assert json.dumps(value) in cypher, (
-                f"String {value!r} must appear double-quoted as {json.dumps(value)!r} "
-                f"in Cypher.\nFull Cypher: {cypher!r}"
-            )
-
-        elif isinstance(value, dict):
-            assert "{" in expected_literal and "}" in expected_literal, (
-                f"Dict {value!r} must be encoded as Cypher map literal, got {expected_literal!r}"
-            )
-            assert expected_literal in cypher, (
-                f"Nested dict {value!r} must appear as {expected_literal!r} in Cypher.\n"
-                f"Full Cypher: {cypher!r}"
-            )
-
-        elif value is None:
-            assert "null" in cypher, (
-                f"None must appear as 'null' in Cypher.\nFull Cypher: {cypher!r}"
-            )
+    return response, captured
 
 
 # ---------------------------------------------------------------------------
@@ -562,54 +437,11 @@ def when_post_neo4j_export(shared_data: dict) -> dict:
         "edges": edges,
     }
 
-    captured_requests: list[dict[str, Any]] = []
-
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    try:
-        from provisa.api.rest.cypher_router import router as cypher_router  # type: ignore
-
-        app = FastAPI()
-        app.include_router(cypher_router)
-
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "results": [{"columns": [], "data": []}],
-            "errors": [],
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        async def _fake_post_async(url: str, **kwargs: Any) -> MagicMock:
-            captured_requests.append({"url": url, "kwargs": kwargs})
-            return mock_response
-
-        mock_async_client = AsyncMock()
-        mock_async_client.__aenter__ = AsyncMock(return_value=mock_async_client)
-        mock_async_client.__aexit__ = AsyncMock(return_value=False)
-        mock_async_client.post = AsyncMock(side_effect=_fake_post_async)
-
-        with patch("httpx.AsyncClient", return_value=mock_async_client):
-            client = TestClient(app)
-            response = client.post(
-                "/data/neo4j-export",
-                json=payload,
-                headers={"X-Provisa-Role": "DEV"},
-            )
-
-        shared_data["response_status"] = response.status_code
-        shared_data["response_body"] = response.json() if response.content else {}
-        shared_data["captured_requests"] = captured_requests
-        shared_data["payload"] = payload
-        shared_data["used_router"] = True
-
-    except (ImportError, AttributeError):
-        _validate_and_simulate_export(payload, captured_requests)
-        shared_data["captured_requests"] = captured_requests
-        shared_data["payload"] = payload
-        shared_data["used_router"] = False
-
+    response, captured = _post_export(payload)
+    shared_data["response_status"] = response.status_code
+    shared_data["response_body"] = response.json()
+    shared_data["captured_requests"] = captured
+    shared_data["payload"] = payload
     return shared_data
 
 
@@ -622,82 +454,24 @@ def then_nodes_edges_transmitted(shared_data: dict) -> None:
     base_url: str = payload["url"].rstrip("/")
     database: str = payload["database"]
 
-    used_router: bool = shared_data.get("used_router", False)
-
-    if used_router:
-        status = shared_data.get("response_status", 0)
-        assert 200 <= status < 300, (
-            f"Expected 2xx from /data/neo4j-export, got {status}. "
-            f"Body: {shared_data.get('response_body')}"
-        )
-
-        captured: list[dict] = shared_data.get("captured_requests", [])
-        assert len(captured) > 0, (
-            "Expected at least one outbound HTTP call to the Neo4j transactional API; none recorded."
-        )
-
-        all_urls = [r["url"] for r in captured]
-        assert any(base_url in u for u in all_urls), (
-            f"Expected outbound requests to target {base_url!r}, got URLs: {all_urls}"
-        )
-
-        assert any(database in u for u in all_urls), (
-            f"Expected database name {database!r} in transactional URL, got: {all_urls}"
-        )
-
-    else:
-        captured = shared_data.get("captured_requests", [])
-        assert len(captured) > 0, "Expected at least one simulated request to be captured."
-
-        request = captured[0]
-        request_url: str = request["url"]
-        expected_url_fragment = f"{base_url}/db/{database}/tx/commit"
-        assert expected_url_fragment in request_url, (
-            f"Expected transactional URL to contain {expected_url_fragment!r}, got {request_url!r}"
-        )
-
-        kwargs = request["kwargs"]
-        assert "auth" in kwargs, "Expected 'auth' in outbound request kwargs"
-        auth = kwargs["auth"]
-        assert auth == (payload["username"], payload["password"]), (
-            f"Expected auth {(payload['username'], payload['password'])!r}, got {auth!r}"
-        )
-
-        statements: list[dict] = kwargs.get("json", {}).get("statements", [])
-        node_ids_in_statements: set[int] = set()
-        for stmt in statements:
-            params = stmt.get("parameters", {})
-            if "id" in params and isinstance(params["id"], int):
-                node_ids_in_statements.add(params["id"])
-
-        expected_node_ids = {n["id"] for n in nodes}
-        assert expected_node_ids == node_ids_in_statements, (
-            f"Expected node ids {expected_node_ids} in statements, found {node_ids_in_statements}"
-        )
-
-        edge_pairs_in_statements: set[tuple[int, int]] = set()
-        for stmt in statements:
-            params = stmt.get("parameters", {})
-            if "start" in params and "end" in params:
-                edge_pairs_in_statements.add((params["start"], params["end"]))
-
-        expected_edge_pairs = {(e["start"], e["end"]) for e in edges}
-        assert expected_edge_pairs == edge_pairs_in_statements, (
-            f"Expected edge pairs {expected_edge_pairs} in statements, "
-            f"found {edge_pairs_in_statements}"
-        )
-
-        for node in nodes:
-            label = node["tableLabel"]
-            matching = [s for s in statements if label in s.get("statement", "")]
-            assert matching, f"Expected a MERGE statement referencing label {label!r}, found none."
-
-        for edge in edges:
-            rel_type = edge["type"]
-            matching = [s for s in statements if rel_type in s.get("statement", "")]
-            assert matching, (
-                f"Expected a MERGE statement referencing relationship type {rel_type!r}, found none."
-            )
+    status = shared_data["response_status"]
+    assert status == 200, f"{status}: {shared_data['response_body']}"
+    captured: list[dict] = shared_data["captured_requests"]
+    assert {r["url"] for r in captured} == {f"{base_url}/db/{database}/tx/commit"}
+    statements = _statement_strings(captured)
+    assert len(statements) == len(nodes) + len(edges)
+    for node in nodes:
+        assert any(
+            s.startswith(f"MERGE (n:`{node['tableLabel']}` {{_provisa_id: {node['id']}}})")
+            for s in statements
+        ), node
+    for edge in edges:
+        assert any(
+            f"[r:`{edge['type']}` {{_provisa_id: {edge['id']}}}]" in s
+            and f"_provisa_id: {edge['start']}" in s
+            and f"_provisa_id: {edge['end']}" in s
+            for s in statements
+        ), edge
 
 
 # ---------------------------------------------------------------------------
@@ -794,104 +568,9 @@ def when_single_node_exported(shared_data: dict) -> None:
         "edges": [],
     }
 
-    captured_requests: list[dict[str, Any]] = []
-
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-
-    try:
-        from provisa.api.rest.cypher_router import router as cypher_router  # type: ignore
-
-        app = FastAPI()
-        app.include_router(cypher_router)
-
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
-            "results": [{"columns": [], "data": []}],
-            "errors": [],
-        }
-        mock_response.raise_for_status = MagicMock()
-
-        async def _fake_post_async(url: str, **kwargs: Any) -> MagicMock:
-            captured_requests.append({"url": url, "kwargs": kwargs})
-            return mock_response
-
-        mock_async_client = AsyncMock()
-        mock_async_client.__aenter__ = AsyncMock(return_value=mock_async_client)
-        mock_async_client.__aexit__ = AsyncMock(return_value=False)
-        mock_async_client.post = AsyncMock(side_effect=_fake_post_async)
-
-        with patch("httpx.AsyncClient", return_value=mock_async_client):
-            client = TestClient(app)
-            response = client.post(
-                "/data/neo4j-export",
-                json=payload,
-                headers={"X-Provisa-Role": "DEV"},
-            )
-
-        shared_data["response_status"] = response.status_code
-        shared_data["response_body"] = response.json() if response.content else {}
-        shared_data["used_router"] = True
-        shared_data["captured_requests"] = captured_requests
-
-    except (ImportError, AttributeError):
-        stmt = _build_node_merge_statement(node)
-        cypher: str = stmt["statement"]
-
-        assert re.search(r"\bMERGE\b", cypher, re.IGNORECASE), (
-            f"Simulated statement must use MERGE, got: {cypher!r}"
-        )
-        assert not re.search(r"\bCREATE\b", cypher, re.IGNORECASE), (
-            f"Simulated statement must not use CREATE (use MERGE for idempotency), got: {cypher!r}"
-        )
-        assert "_provisa_id" in cypher, (
-            f"Simulated statement must use _provisa_id as dedup key, got: {cypher!r}"
-        )
-        assert "+=" in cypher, f"Simulated statement must use += for SET clause, got: {cypher!r}"
-
-        table_label: str = node["tableLabel"]
-        if ":" in table_label:
-            parts = [p.strip() for p in table_label.split(":") if p.strip()]
-            assert any(p in cypher for p in parts), (
-                f"Simulated statement must embed tableLabel parts {parts!r}, got: {cypher!r}"
-            )
-            for part in parts:
-                assert part in cypher, (
-                    f"Compound label part {part!r} must appear in Cypher: {cypher!r}"
-                )
-        else:
-            assert table_label in cypher, (
-                f"Simulated statement must embed tableLabel {table_label!r}, got: {cypher!r}"
-            )
-
-        assert stmt["parameters"]["id"] == node["id"], (
-            f"Simulated statement id param must equal {node['id']}, got {stmt['parameters']['id']}"
-        )
-        assert stmt["parameters"]["props"] == node["properties"], (
-            f"Simulated statement props param must equal {node['properties']!r}, "
-            f"got {stmt['parameters']['props']!r}"
-        )
-
-        merge_match = re.search(r"MERGE\s*\(([^)]+)\)", cypher, re.IGNORECASE)
-        assert merge_match is not None, (
-            f"Simulated statement must have MERGE(...) pattern, got: {cypher!r}"
-        )
-        merge_content = merge_match.group(1)
-        assert "_provisa_id" in merge_content, (
-            f"_provisa_id must be inside MERGE(...) as dedup key, "
-            f"got MERGE content: {merge_content!r}"
-        )
-
-        captured_requests.append(
-            {
-                "url": f"{_FAKE_NEO4J_URL}/db/{_FAKE_DATABASE}/tx/commit",
-                "kwargs": {"json": {"statements": [stmt]}},
-            }
-        )
-        shared_data["captured_requests"] = captured_requests
-        shared_data["used_router"] = False
-
+    response, captured = _post_export(payload)
+    assert response.status_code == 200, response.text
+    shared_data["captured_requests"] = captured
     shared_data["payload"] = payload
 
 
@@ -1009,7 +688,7 @@ def when_req715_node_exported(shared_data: dict) -> None:
 @then("all properties are SET in Neo4j with correct Cypher literal types")
 def then_req715_properties_set(shared_data: dict) -> None:
     """Assert the real handler encoded every property with the correct Cypher literal."""
-    from provisa.api.rest.graph_tools_router import _neo4j_cypher_literal
+    from provisa.api.rest.neo4j_statements import literal
 
     statements = _captured_statement_strings(shared_data)
     assert statements, "Expected at least one outbound Cypher statement"
@@ -1023,14 +702,14 @@ def then_req715_properties_set(shared_data: dict) -> None:
     assert "count: 42" in node_stmt, node_stmt
     assert 'name: "Test"' in node_stmt, node_stmt
     # nested dict is encoded via the real literal helper (double json-encoded string)
-    nested_literal = _neo4j_cypher_literal(props["nested"])
+    nested_literal = literal(props["nested"]).text
     assert f"nested: {nested_literal}" in node_stmt, (
         f"Expected nested encoded as {nested_literal!r} in {node_stmt!r}"
     )
     # Each property's literal must equal what the real helper produces.
     for key, value in props.items():
-        assert f"{key}: {_neo4j_cypher_literal(value)}" in node_stmt, (
-            f"Property {key!r} not encoded via _neo4j_cypher_literal in {node_stmt!r}"
+        assert f"{key}: {literal(value).text}" in node_stmt, (
+            f"Property {key!r} not encoded as its literal in {node_stmt!r}"
         )
 
 
@@ -1046,6 +725,7 @@ def then_req715_properties_set(shared_data: dict) -> None:
 def given_req716_edge(start: int, end: int, rel_type: str) -> dict:
     """A single edge with integer endpoints and a preserved relationship type."""
     edge = {
+        "id": 1,
         "start": start,
         "end": end,
         "type": rel_type,
@@ -1196,7 +876,7 @@ def then_req719_partial_result(shared_data: dict, imported: int, message: str) -
 )
 def given_req720_graph(n_nodes: int, n_edges: int) -> dict:
     nodes = [{"id": i, "tableLabel": "N", "properties": {}} for i in range(n_nodes)]
-    edges = [{"start": i, "end": (i + 1) % n_nodes, "type": "R"} for i in range(n_edges)]
+    edges = [{"id": i, "start": i, "end": (i + 1) % n_nodes, "type": "R"} for i in range(n_edges)]
     return {"nodes": nodes, "edges": edges}
 
 
@@ -1446,6 +1126,7 @@ def then_req794_deep(shared_data: dict) -> None:
 def given_req795_nodes_exported() -> dict:
     edges = [
         {
+            "id": 12,
             "start": 1,
             "end": 2,
             "type": "PLACED_BY",
@@ -1453,6 +1134,7 @@ def given_req795_nodes_exported() -> dict:
             "endNodeLabel": "Customers",
         },
         {
+            "id": 34,
             "start": 3,
             "end": 4,
             "type": "BELONGS_TO",
@@ -1566,6 +1248,7 @@ def given_req797_export() -> dict:
     ]
     edges = [
         {
+            "id": 12,
             "start": 1,
             "end": 2,
             "type": "PLACED_BY",

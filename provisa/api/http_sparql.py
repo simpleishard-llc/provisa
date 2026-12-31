@@ -170,7 +170,7 @@ class ObservedSparql(ObservedStatement):
         assert self.written_as is not None  # read() named it
         kept = http_graphql.Field.of_sparql(
             template_of(statement, slots),
-            plan.handles(state).get(plan.source_id).lender,
+            kept_reads.rows_run_of(plan, state),
             self.compiled.form,
             self.written_as,
             self.read_over.vocab.base,

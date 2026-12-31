@@ -83,9 +83,7 @@ def wired(monkeypatch):
     async def is_protected(admin_db, org_id, name, member_count):
         return name == "prod"
 
-    async def deploy_tree(
-        db, org_id, env, tree, *, ref, seed=False, base_sha=None, agent_right=None
-    ):
+    async def deploy_tree(db, org_id, env, tree, *, ref, seed=False, base_sha=None, **_rights):
         calls["deploy"].append((env, ref))
         return _report(env, ref)
 

@@ -53,6 +53,10 @@
     "deleteConsequence": "Die Registrierung der Tabelle wird gelöscht.",
     "withdrawConsequence": "Keine Rolle liest sie über irgendeine Schnittstelle, keine Engine bindet sie ein, und ihr Replikat wird entfernt. Definition, Berechtigungen und Beziehungen bleiben erhalten, und Zurückholen stellt sie unverändert wieder her.",
     "withdrawnNote": "Zurückgezogen: Keine Rolle liest diese Tabelle, bis sie zurückgeholt wird. Die Vorschau liest sie weiterhin.",
-    "sourceWithdrawnNote": "Ihre Quelle {{source}} ist zurückgezogen: Keine Rolle liest diese Tabelle, bis die Quelle zurückgeholt wird."
+    "sourceWithdrawnNote": "Ihre Quelle {{source}} ist zurückgezogen: Keine Rolle liest diese Tabelle, bis die Quelle zurückgeholt wird.",
+    "generatedFrom": "SQL erzeugt aus",
+    "generatedFromEntities": "Entitäten der Organisation",
+    "generatedFromLibrary": "Referenzbibliothek",
+    "generatedFromMetrics": "Ihre Metriken und Dimensionen"
   }
 }

@@ -438,7 +438,7 @@ masks:
 
 ## 采样 {: #sampling }
 
-每个角色得到的都是结果的样本，默认 100 行，除非它拥有 `full_results` 能力。用环境变量 `PROVISA_SAMPLE_SIZE` 设置样本大小。
+每个角色得到的都是结果的样本，默认 100 行，除非它拥有 `full_results` 能力。用 `server.limits.default_row_limit` 或环境变量 `PROVISA_DEFAULT_ROW_LIMIT` 设置样本大小。
 
 ## 审计日志 {: #audit-logging }
 

@@ -20,6 +20,7 @@ import {
   unpairedKeys,
   type RelForm,
 } from "./relationship-types";
+import { MaterializeRequestNotice } from "../requests/MaterializeRequestNotice";
 import { KeyColumnsSelect } from "./KeyColumnsSelect";
 import { KeyColumnSizes } from "./KeyColumnSizes";
 import { FormChecks, FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
@@ -35,6 +36,8 @@ interface AddRelationshipFormProps {
   problem: string;
   /** REQ-2249: a code resolver set being changed: its id and resolver kind stay as they are. */
   changingResolver?: boolean;
+  /** REQ-2516: saving the set makes its matches, a materialized view, or changes their query. */
+  rewritesMatches?: boolean;
   onSave: () => void;
   onCancel: () => void;
 }
@@ -54,9 +57,11 @@ export function AddRelationshipForm({
   onSave,
   onCancel,
   changingResolver = false,
+  rewritesMatches = false,
 }: AddRelationshipFormProps) {
   const { t } = useTranslation();
 
+  const resolverSource = tables.find((tbl) => tableRef(tbl) === form.sourceTableId);
   const tableOptions = tables.map((tbl) => ({ value: tableRef(tbl), label: tableRef(tbl) }));
   const sourceColumnOptions = (
     tables.find((tbl) => tableRef(tbl) === form.sourceTableId)?.columns ?? []
@@ -316,6 +321,16 @@ export function AddRelationshipForm({
             </FormChecks>
           </>
         )}
+        <MaterializeRequestNotice
+          view={
+            rewritesMatches && resolverSource && form.targetTableId
+              ? {
+                  domainId: resolverSource.domainId,
+                  reads: [form.sourceTableId, form.targetTableId],
+                }
+              : null
+          }
+        />
         <FormFooter
           panel
           problem={problem || undefined}

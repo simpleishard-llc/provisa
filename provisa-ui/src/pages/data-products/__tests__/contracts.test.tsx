@@ -22,6 +22,9 @@ import type { DataProduct } from "../../../types/admin";
 import type { OdcsContract } from "../../../api/dataProductContracts";
 import type { Offer } from "../../../api/dataProductOffers";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 vi.mock("../../../components/OwnerResolution", () => ({ OwnerResolutionInline: () => null }));
 vi.mock("../../../components/graph3d/OntologyGraph", () => ({
   OntologySnippet: () => null,

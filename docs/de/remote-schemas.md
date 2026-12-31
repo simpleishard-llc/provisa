@@ -329,7 +329,7 @@ Ad-hoc-Abfragen gegen externe Tabellen sind allein aufgrund der Rechte des Benut
 
 **OBJECT-typisierte Spalten.** Wenn eine Spalte einem nicht governance-pflichtigen Inline-GQL-OBJECT oder einem OpenAPI-Objekttyp entspricht, ist ihr Provisa-Typ `jsonb`. Die Spalte speichert den vollständigen verschachtelten JSON-Blob. Sind Unterfelder deklariert (`gql_object_fields` oder `object_fields`), wird die `gql_object_columns`-Zuordnung beim Schema-Build befüllt. Der SQL-Generator verwendet diese Zuordnung, um `->>`-Extraktionsausdrücke für Unterfelder zu erzeugen, wenn eine Abfrage diese auswählt.
 
-**Erforderliche Argumente als native Filterparameter.** Wurzel-Query-Felder mit Non-Null-Argumenten ohne Standardwert injizieren zusätzliche Spalten in die registrierte Tabelle. Diese Spalten tragen `native_filter_type: query_param`. Der Cypher-Übersetzer schreibt `WHERE n.id = $val` zu `WHERE n._nf_id = $val` um, und der GraphQL-Executor übernimmt sie als Variablen, die an den externen Endpunkt übergeben werden.
+**Erforderliche Argumente als native Filterparameter.** Wurzel-Query-Felder mit Non-Null-Argumenten ohne Standardwert injizieren zusätzliche Spalten in die registrierte Tabelle. Diese Spalten tragen `native_filter_type: query_param`. In Cypher gibt `WHERE n.id = $val` dem Argument seinen Wert, und der GraphQL-Executor übergibt ihn als Variable an den externen Endpunkt.
 
 ---
 

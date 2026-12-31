@@ -29,7 +29,7 @@ from provisa.compiler.naming import (
 )
 from provisa.compiler.drifted_columns import DriftedColumns, drifted
 from provisa.compiler.native_nested import NestedColumn, NestedColumns
-from provisa.compiler.native_subtype import SubtypeColumns
+from provisa.compiler.native_subtype import RegisteredColumns, SubtypeColumns
 from provisa.compiler.schema_types import physical_table_name
 import sqlglot.expressions as exp
 from graphql import GraphQLEnumType
@@ -940,6 +940,28 @@ def _columns_of_subtypes(
     return out
 
 
+def _registered_columns(
+    si: object,  # object-ok: circular-import boundary — SchemaInput imported inside function body
+    physical_map: dict[tuple[str, str], str],
+) -> RegisteredColumns:
+    """REQ-2171: the stored name of every column of each registered table that its relation holds,
+    keyed like ``_columns_of_subtypes``. Two sources' tables of one schema and name are one key: with
+    other columns, neither's are known by it."""
+    from provisa.compiler.schema_gen import SchemaInput
+    from provisa.compiler.stage2 import columns_held
+
+    assert isinstance(si, SchemaInput)
+    found: dict[tuple[str, str], set[frozenset[str]]] = {}
+    for td in si.tables:
+        key = (
+            td["schema_name"].lower(),
+            physical_table_name(physical_map, td["source_id"], td["table_name"]).lower(),
+        )
+        held = columns_held(td["id"], td.get("columns") or [], si.columns_outside_relation)
+        found.setdefault(key, set()).add(frozenset(c["column_name"].lower() for c in held))
+    return {key: names.pop() for key, names in found.items() if len(names) == 1}
+
+
 @functools.lru_cache(maxsize=4096)
 def _is_instant_type(data_type: str) -> bool:
     """Whether the stored column type ``data_type`` reads as a timestamptz. Kept per type string:
@@ -1046,6 +1068,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
     ctx.nested_columns = _nested_columns(si, physical_map)
     ctx.drifted_columns = _drifted_columns(si, physical_map)
     ctx.subtype_columns = _columns_of_subtypes(si, physical_map, lambda s: s.semantics is not None)
+    ctx.registered_columns = _registered_columns(si, physical_map)
     # Money too: an engine may hold it in its source's text form (transpiler.pg_money).
     ctx.read_columns = _columns_of_subtypes(
         si, physical_map, lambda s: s.base == "text" or s.semantics == "money"

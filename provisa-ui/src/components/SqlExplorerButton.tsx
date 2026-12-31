@@ -52,7 +52,9 @@ export function SqlExplorerButton({
     }
     try {
       const view = typeof viewTable === "function" ? await viewTable() : viewTable;
-      navigate("/sql", { state: { sql, viewTable: view } });
+      // REQ-2281: a generated view's SQL is changed at what generated it, so it opens to be read
+      // and run, with no view to save it back onto.
+      navigate("/sql", { state: { sql, viewTable: view?.generatedFrom ? undefined : view } });
     } catch (e) {
       notifications.show({ color: "red", message: e instanceof Error ? e.message : String(e) });
     }

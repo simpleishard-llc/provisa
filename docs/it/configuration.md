@@ -859,6 +859,7 @@ Un ruolo senza capability non può fare nulla, letture comprese, e non esegue al
 | `command_execution` | Esegue i comandi assegnati al ruolo, nei domini che elenca. Da sola, non legge alcun dato. I comandi di catalogo in sola lettura del dominio meta richiedono invece `catalog_read`. |
 | `no_aggregations` | Toglie al ruolo le query di aggregazione. |
 | `create_view` | Crea viste. |
+| `materialize_view` | Creare una vista materializzata, materializzare una vista o modificare la query di una vista materializzata, in ogni dominio a cui la vista appartiene o da cui legge. Una vista materializzata mantiene solo le proprie regole, quindi chi ha questo diritto può sottrarre dati alle regole delle tabelle lette. Senza questo diritto il salvataggio diventa una richiesta, decisa da chi lo possiede. |
 | `approve_view` | Approva viste. |
 | `create_relationship` | Definisce relazioni tra tabelle. |
 | `approve_relationship` | Approva relazioni. |

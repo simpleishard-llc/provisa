@@ -34,6 +34,8 @@ from provisa.compiler.cte_utils import (
     names_a_cte_in_scope,
 )
 from provisa.compiler.relation_columns import UNKNOWN, RegisteredColumns, columns_given
+from provisa.pgcatalog_core.pg17_procs import PROCS
+from provisa.transpiler.node_names import pg_call_name
 
 
 class NameNotBound(PermissionError):  # REQ-2204
@@ -155,7 +157,7 @@ def _exposed(node: exp.Expr) -> tuple[exp.Identifier | None, str]:
     return None, ""
 
 
-def _is_comma(join: exp.Join) -> bool:
+def is_comma(join: exp.Join) -> bool:
     """Whether ``join`` is a comma of FROM, which ends the join a later ON may read."""
     return not any(join.args.get(k) for k in ("on", "using", "kind", "side", "method"))
 
@@ -245,7 +247,7 @@ class _Walk:
         side = list(given)  # what an ON reads: its own join's two sides, not past a comma
         for join in joins or []:
             read = self._item(join.this, [*before, *given], held, around)
-            both = read if _is_comma(join) else [*side, *read]
+            both = read if is_comma(join) else [*side, *read]
             self._children(join, _Around(_Scope(both, held), around), but=("this",))
             if gives_columns(join):  # else nothing past its ON reads what it joined
                 side = both
@@ -412,7 +414,8 @@ def _named_in_a_write(read: _Read, registered: RegisteredColumns) -> None:
                 and not names_a_cte_in_scope(node)
             ):
                 continue  # a table's own columns are read through the table
-            if columns_given(node, registered).has_name(name):
+            given = columns_given(node, registered)
+            if given.has_name(name) or name in given.several:
                 return
     raise NameNotBound(
         f"[V006] {_said(read.column)!r} names no relation of the statement: a column is qualified "
@@ -589,13 +592,60 @@ def _one_column(node: exp.Expr) -> bool:
     return isinstance(body, exp.GenerateSeries) and not node.args.get("ordinality")
 
 
+#: The types PostgreSQL's functions return that may be a row: ``record``, and those its arguments
+#: say. ``upper`` and ``lower`` give the second of a range alone, whose bounds are values.
+_MAY_BE_ROWS = frozenset({2249, 2283, 5077})
+#: The functions of one value a row that name its column themselves, by their one OUT argument,
+#: whatever alias they are read under (``jsonb_array_elements(..) AS t`` gives ``t.value``).
+_NAMED_COLUMN: dict[str, str] = {
+    p[1]: p[21][p[20].index("o")]
+    for p in PROCS
+    if p[17] not in _MAY_BE_ROWS and p[20] is not None and p[20].count("o") == 1
+}
+#: The functions that give one value a row, whatever their arguments, in a column that has the name
+#: they are read under: PostgreSQL's, by its catalog, and DuckDB's ``range``.
+_OF_ONE_VALUE = (
+    frozenset(p[1] for p in PROCS)
+    - {p[1] for p in PROCS if p[17] in _MAY_BE_ROWS}
+    - _NAMED_COLUMN.keys()
+) | {"upper", "lower", "range"}
+
+
+def names_first_column(node: exp.Expr) -> bool:
+    """Whether ``node``'s alias is the name of its first column too: a function of one value a
+    row, beside which ``WITH ORDINALITY`` puts the row's number."""
+    if _columns_named(node):
+        return False
+    body = node.this if isinstance(node, (exp.Table, exp.Lateral)) else node
+    if isinstance(body, exp.Unnest):
+        return len(body.expressions) == 1
+    if isinstance(body, exp.GenerateSeries):
+        return True
+    return _catalog_function(node) in _OF_ONE_VALUE
+
+
+def names_own_column(node: exp.Expr) -> str | None:
+    """The name of ``node``'s one column where it is a function that names it itself, whatever its
+    alias (:data:`_NAMED_COLUMN`)."""
+    return None if _columns_named(node) else _NAMED_COLUMN.get(_catalog_function(node))
+
+
+def _catalog_function(node: exp.Expr) -> str:
+    """The name of the function ``node``, an item of FROM, calls, one of no other schema than
+    PostgreSQL's own; else ""."""
+    body = node.this if isinstance(node, (exp.Table, exp.Lateral)) else node
+    if not isinstance(body, exp.Func) or node.text("db").lower() not in ("", "pg_catalog"):
+        return ""
+    return pg_call_name(body)
+
+
 def rename_item(node: exp.Expr, was: str, name: str) -> None:
-    """``node``, an item of FROM read by ``was``, read by ``name``; the column of a function of
-    one keeps the name it had."""
+    """``node``, an item of FROM read by ``was``, read by ``name``; the column of a function that
+    had its name keeps it."""
     ident = exp.to_identifier(name, quoted=True)
     alias = node.args.get("alias")
     columns = list(alias.args.get("columns") or []) if isinstance(alias, exp.TableAlias) else []
-    if not columns and names_its_column(node):
+    if not columns and names_first_column(node):
         columns = [exp.to_identifier(was, quoted=True)]
     if isinstance(alias, exp.TableAlias):
         alias.set("this", ident)

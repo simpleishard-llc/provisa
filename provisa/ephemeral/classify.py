@@ -15,7 +15,9 @@ The governing rule: a governed model write needs an exact, unambiguous target --
 exactly one model table and no free label is a governed row write; any other node (a free label,
 no label, or two model tables) is an ephemeral node carrying every label given. A CREATE of
 governed parts alone is the governed write it is today; one mixing both splits, each part on its
-own path, as the parts written as statements of their own would be. A label resolves as the model's (a
+own path, as the parts written as statements of their own would be. A relationship is the model's
+by its type and the two tables it joins (REQ-665, amended 2026-12-29): one whose type the model
+has, but not from its first end's table to its second's, is the session's. A label resolves as the model's (a
 ``Domain:Table`` pair, or a table label) before the session's; a domain label otherwise is
 refused, since domains are sealed.
 
@@ -24,7 +26,7 @@ naming an existing ephemeral anchor, else the first free label (which creates it
 session's default anchor. Only ephemeral tables anchor.
 """
 
-# Requirements: REQ-2176, REQ-661, REQ-572
+# Requirements: REQ-2176, REQ-661, REQ-572, REQ-665
 
 from __future__ import annotations
 
@@ -122,12 +124,100 @@ class Created:
 @dataclass(frozen=True)
 class CreateKind:
     """Whether a CREATE is wholly the governed model write, each node it makes, and whether
-    each of its relationships is governed. A CREATE that is not wholly governed splits: each
-    governed part takes the governed path, the rest the session's."""
+    each of its relationships is governed: None for one an end of which the statement does not
+    settle the table of, which each row matched decides (write.rows_governed). A CREATE that is
+    not wholly governed splits: each governed part takes the governed path, the rest the
+    session's."""
 
     governed: bool
     created: tuple[Created, ...]
-    rels_governed: tuple[bool, ...] = ()
+    rels_governed: tuple[bool | None, ...] = ()
+    #: Whether each end of every undecided relationship is matched by one model table's label, so
+    #: only a node of another kind the session gives that label leaves it undecided.
+    labelled: bool = False
+
+
+@dataclass(frozen=True)
+class End:
+    """What a relationship's end may be, as far as the statement says: a row of one of the model
+    tables ``types`` (type names; None for any), and whether a node of the session's own. A
+    matched end's ``label``: the one model table its labels name."""
+
+    types: frozenset[str] | None
+    own: bool
+    label: str | None = None
+
+    @property
+    def settled(self) -> bool:
+        return self.types is not None and len(self.types) == 1 and not self.own
+
+    def may_be(self, type_name: str) -> bool:
+        return self.types is None or type_name in self.types
+
+
+def _tables(label_map: Any, label: str) -> frozenset[str]:
+    """Every model table (type name) a matched node's ``label`` may name: the node it is the key
+    of, or each one of that table label; and each table of the domain it is."""
+    canonical = label_map.canonical_label(label)
+    if canonical in label_map.nodes:
+        named = [canonical]
+    else:
+        named = label_map.nodes_by_table.get(canonical, [])
+    return frozenset(named) | frozenset(label_map.domains.get(canonical, []))
+
+
+def matched_end(labels: tuple[str, ...], label_map: Any, graph: Graph) -> End:
+    """What a node matched by ``labels`` (all of them; none: any node) may be. A model label the
+    session also gives to nodes of its own, or to another table's, may be read of those too."""
+    if of_session(labels, label_map, graph):
+        return End(frozenset(), True)
+    types: frozenset[str] | None = None
+    for label in labels:
+        named = _tables(label_map, label)
+        if named:
+            types = named if types is None else types & named
+    if not types:
+        return End(None, True)  # no label of the model's, or labels no one table has
+    others: set[str] = set()
+    own = False
+    for type_name in types:
+        held = graph.resolved.get(type_name)
+        if held is not None:
+            others |= set(held.tagged)
+            own = own or bool(held.anchors)
+    return End(types | others, own, next(iter(types)) if len(types) == 1 else None)
+
+
+def model_pairs(label_map: Any, rel_type: str, either: bool = False) -> set[tuple[str, str]]:
+    """The tables (type names) the model has a relationship ``rel_type`` from and to, one pair for
+    each mapping of that type, as the governed write reads them (WriteTranslator._junction).
+    ``either``: each the other way round too, for a relationship written with no direction."""
+    declared = list(label_map.aliases.get(rel_type, []))
+    if rel_type in label_map.relationships:
+        declared.append(label_map.relationships[rel_type])
+    named: dict[str, set[str]] = {}
+    for nm in label_map.nodes.values():
+        for name in (nm.type_name, nm.label):
+            named.setdefault(name, set()).add(nm.type_name)
+    pairs = {
+        (source, target)
+        for r in declared
+        for source in named.get(r.source_label, ())
+        for target in named.get(r.target_label, ())
+    }
+    return pairs | {(target, source) for source, target in pairs} if either else pairs
+
+
+def of_model(
+    label_map: Any, rel_type: str, source: End, target: End, either: bool = False
+) -> bool | None:
+    """Whether a relationship ``rel_type`` from ``source`` to ``target`` is the model's: it has
+    that type from the first's table to the second's (``either``: or from the second's to the
+    first's). None where the ends leave it open."""
+    pairs = model_pairs(label_map, rel_type, either)
+    if not any(source.may_be(s) and target.may_be(t) for s, t in pairs):
+        return False
+    return True if source.settled and target.settled else None
 
 
 def of_session(labels: tuple[str, ...], label_map: Any, graph: Graph) -> bool:
@@ -148,14 +238,14 @@ def classify_create(
 ) -> CreateKind:
     """The governing rule for a CREATE's ``pattern`` (``bound``: the variables its leading
     clauses bind, which it reaches back to rather than creates, each with its node's labels --
-    pattern.bound_by). A relationship is governed when it is the model's (a registered junction's
-    row, REQ-665) between governed ends: a node the statement matched, unless it is the session's
-    own, or a governed row it makes. One of a model type's name with an end of the session's is
-    the session's."""
+    pattern.bound_by). A relationship is governed when the model has its type from its first end's
+    table to its second's (:func:`of_model`, REQ-665), an end being a node the statement matched or
+    a governed row it makes; any other, one with an end of the session's own included, is the
+    session's."""
     created: list[Created] = []
     named: set[str] = set(bound)
     made: dict[str, Created] = {}
-    ends: list[bool] = []
+    ends: list[End] = []
     for i, node in enumerate(pattern.nodes):
         if node.variable is not None and node.variable in named:
             if node.labels or node.properties or node.has_map:
@@ -164,9 +254,9 @@ def classify_create(
                     f"labels or properties"
                 )
             ends.append(
-                made[node.variable].governed
+                _made_end(made[node.variable])
                 if node.variable in made
-                else not of_session(bound[node.variable], label_map, graph)
+                else matched_end(bound[node.variable], label_map, graph)
             )
             continue
         if node.variable is not None:
@@ -176,13 +266,27 @@ def classify_create(
         created.append(c)
         if node.variable is not None:
             made[node.variable] = c
-        ends.append(c.governed)
+        ends.append(_made_end(c))
     rels = tuple(
-        _model_type(label_map, r.rel_type) and ends[r.source] and ends[r.target]
+        of_model(label_map, r.rel_type, ends[r.source], ends[r.target], r.undirected)
         for r in pattern.rels
     )
     governed = all(c.governed for c in created) and all(rels)
-    return CreateKind(governed, tuple(created), rels)
+    labelled = all(
+        ends[end].label is not None
+        for r, decided in zip(pattern.rels, rels, strict=True)
+        if decided is None
+        for end in (r.source, r.target)
+    )
+    return CreateKind(governed, tuple(created), rels, labelled)
+
+
+def _made_end(created: Created) -> End:
+    """What a node the statement makes is as a relationship's end."""
+    if not created.governed:
+        return End(frozenset(), True)
+    [type_name] = created.labels.models
+    return End(frozenset({type_name}), False, type_name)
 
 
 def _model_type(label_map: Any, rel_type: str) -> bool:

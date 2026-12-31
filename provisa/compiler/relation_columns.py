@@ -30,6 +30,7 @@ from provisa.compiler.cte_utils import (
     relations_starred,
 )
 from provisa.compiler.naming import table_id_of
+from provisa.mv.item_columns import gives_one_column
 from provisa.transpiler.node_names import pg_call_name
 
 if TYPE_CHECKING:
@@ -52,18 +53,24 @@ _SYSTEM = frozenset({"ctid", "xmin", "xmax", "cmin", "cmax", "tableoid"})
 class Columns:
     """A relation's columns in order, each by every name it answers to: none for one whose name
     nothing says. ``whole``: whether these are all of them. ``other``: names it may answer to that
-    have no place in the order (a column not served, judged by its own rule)."""
+    have no place in the order (a column not served, judged by its own rule). ``several``: the
+    aliases of its select items that may be several columns, which an engine may name otherwise:
+    whether it has a column of one is not known."""
 
     named: tuple[frozenset[str], ...] = ()
     whole: bool = False
     other: frozenset[str] = frozenset()
+    several: frozenset[str] = frozenset()
 
     def under(self, listed: list[str], *, whole: bool = False) -> Columns:
         """These, the first of them under the names ``listed``; ``whole``: with no other."""
         if not listed:
             return self
-        named = (*(frozenset({n}) for n in listed), *self.named[len(listed) :])
-        return Columns(named, self.whole or whole, self.other)
+        renamed, kept = self.named[: len(listed)], self.named[len(listed) :]
+        gone = frozenset[str]().union(*renamed) - frozenset[str]().union(*kept)
+        several = self.several - gone
+        named = (*(frozenset({n}) for n in listed), *kept)
+        return Columns(named, self.whole or whole, self.other, several)
 
     def has(self, column: exp.Column, *, any_case: bool = False) -> bool | None:
         """Whether one is called what ``column`` is; None where nothing says. ``any_case``: in any
@@ -75,8 +82,9 @@ class Columns:
     def has_name(self, name: str, *, any_case: bool = False) -> bool | None:
         """:meth:`has`, of the folded ``name``."""
         key = folded(name)
-        if any(name in n or (any_case and key in map(folded, n)) for n in self.named):
-            return True
+        held = [n for n in self.named if name in n or (any_case and key in map(folded, n))]
+        if held:
+            return None if any(n <= self.several for n in held) else True
         known = self.whole and all(self.named) and key not in self.other and key not in _SYSTEM
         return False if known else None
 
@@ -164,23 +172,63 @@ def _outputs(query: exp.Expr, registered: RegisteredColumns, read: frozenset[int
     if not isinstance(query, exp.Select):
         return UNKNOWN
     named: list[frozenset[str]] = []
-    whole, other = True, frozenset[str]()
+    whole, other, several = True, frozenset[str](), frozenset[str]()
     for projection in query.expressions:
         if isinstance(projection, exp.Alias):
-            named.append(frozenset({folded_identifier(projection.args["alias"])}))
-        elif not projection.is_star:
-            column = isinstance(projection, exp.Column)
-            named.append(frozenset({folded_identifier(projection.this)} if column else ()))
-        else:
+            alias = frozenset({folded_identifier(projection.args["alias"])})
+            named.append(alias)
+            if not gives_one_column(projection.this):
+                several |= alias
+        elif isinstance(projection, exp.Dot) and projection.is_star:
+            whole = False  # the fields of a value, ``(x).*``: nothing says which
+        elif isinstance(projection, exp.Star) or (
+            isinstance(projection, exp.Column) and projection.is_star
+        ):
             star = projection.this if isinstance(projection, exp.Column) else projection
-            one = relation_named(projection) if isinstance(projection, exp.Column) else None
-            stood_for = [one] if isinstance(projection, exp.Column) else relations_starred(query)
             whole = whole and not any(star.args.values())  # ``* EXCLUDE`` and the like
+            if star.args.get("ilike"):
+                continue  # those a pattern picks: nothing says which
+            stood_for = (
+                [_row_starred(projection, query, registered, read)]
+                if isinstance(projection, exp.Column)
+                else relations_starred(query)
+            )
             for relation in stood_for:
                 given = UNKNOWN if relation is None else columns_given(relation, registered, read)
-                named += [n for n in given.named if not _left_out(star, n)]
+                kept = [n for n in given.named if not _left_out(star, n)]
+                named += kept
                 whole, other = whole and given.whole, other | given.other
-    return Columns(tuple(named), whole, other)
+                several |= {n for n in given.several if not _left_out(star, frozenset({n}))}
+                several |= {n for names in kept for n in names if folded(n) in _spread(star)}
+        else:
+            column = isinstance(projection, exp.Column)
+            named.append(frozenset({folded_identifier(projection.this)} if column else ()))
+    return Columns(tuple(named), whole, other, several)
+
+
+def _row_starred(
+    star: exp.Column, query: exp.Select, registered: RegisteredColumns, read: frozenset[int]
+) -> exp.Expr | None:
+    """The relation ``star`` (``x.*``) of ``query`` gives the columns of. None where nothing says:
+    no relation goes by the name, or only one of a statement around ``query`` does and one of its
+    own may have a column of that name, whose fields the star then is."""
+    one = relation_named(star)
+    own = relations_starred(query)
+    if one is None or any(one is relation for relation in own):
+        return one
+    name = folded_identifier(star.args["table"])
+    fields = any(columns_given(r, registered, read).has_name(name) is not False for r in own)
+    return None if fields else one
+
+
+def _spread(star: exp.Expr) -> frozenset[str]:
+    """The columns ``* REPLACE (item AS c)`` gives an item for that may be several columns, none of
+    them called ``c``; without letter case, as DuckDB compares them."""
+    return frozenset(
+        folded(item.alias)
+        for item in star.args.get("replace") or []
+        if not gives_one_column(item.this)
+    )
 
 
 def _left_out(star: exp.Expr, names: frozenset[str]) -> bool:

@@ -216,6 +216,48 @@ def test_a_crate_that_depends_on_others_carries_its_lock(tmp_path):
     assert check_lockfile(crate, "1.95.0", crate)["package"]["name"] == "rows"
 
 
+def _locked(source: str, *lines: str) -> str:
+    """A Cargo.lock of the crate itself, a path crate of its code (neither has a source, so
+    neither has a checksum) and ``dep`` from ``source``."""
+    own = "".join(f'\n[[package]]\nname = "{n}"\nversion = "0.1.0"\n' for n in ("rows", "member"))
+    dep = ['name = "dep"', 'version = "1.0.0"', f'source = "{source}"', *lines]
+    return "version = 4\n" + own + "\n[[package]]\n" + "\n".join(dep) + "\n"
+
+
+@pytest.mark.parametrize(
+    ("source", "lines"),
+    [
+        (REGISTRY, []),
+        ("sparse+https://cargo.acme.test/index/", []),
+        (REGISTRY, ['checksum = ""']),
+        ("git+https://github.com/acme/dep?tag=v1", []),
+        ("git+https://github.com/acme/dep?tag=v1#8f392032", []),
+    ],
+    ids=["registry", "sparse", "empty", "git-tag", "git-short-commit"],
+)
+def test_a_crate_its_lock_does_not_pin_is_refused_by_name(tmp_path, source, lines):
+    crate = _crate(tmp_path, '\n[dependencies]\ndep = "1"\n')
+    (crate / "Cargo.lock").write_text(_locked(source, *lines))
+    with pytest.raises(BundleRefused) as refused:
+        check_lockfile(crate, "1.95.0", crate)
+    assert refused.value.code == "codesource.unpinned_package"
+    assert "dep 1.0.0" in str(refused.value) and "Cargo.lock" in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("source", "lines"),
+    [
+        (REGISTRY, [f'checksum = "{"ab" * 32}"']),
+        ("git+https://github.com/acme/dep?tag=v1#8f392032fadf15b5e6b9b7b6add21875575d67af", []),
+    ],
+    ids=["checksum", "git-commit"],
+)
+def test_a_crate_its_lock_pins_is_built(tmp_path, source, lines):
+    crate = _crate(tmp_path, '\n[dependencies]\ndep = "1"\n')
+    (crate / "Cargo.lock").write_text(_locked(source, *lines))
+    assert check_lockfile(crate, "1.95.0", crate)["package"]["name"] == "rows"
+
+
 def test_a_crate_of_no_dependencies_needs_no_lock(tmp_path):
     assert check_lockfile(_crate(tmp_path, ""), "1.95.0", tmp_path)["package"]["name"] == "rows"
 
@@ -300,7 +342,8 @@ def test_a_crate_is_fetched_from_the_registrys_index_with_its_token(tmp_path):
     assert (root / "Cargo.toml").is_file()
     assert asked == [
         ("https://cargo.acme.test/index/config.json", {"Authorization": "tok-123"}),
-        ("https://dl.acme.test/crates/rows/1.2.3/download", {"Authorization": "tok-123"}),
+        # The index's answer names another server: the registry's token does not go there.
+        ("https://dl.acme.test/crates/rows/1.2.3/download", {}),
     ]
 
 

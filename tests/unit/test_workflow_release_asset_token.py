@@ -15,7 +15,8 @@ which uses GITHUB_TOKEN when it is set. Without it the requests are anonymous, l
 hour per runner address: Demo bundles run 46574087503 (job reproduce, setup-python's stage step)
 was refused with HTTP 403 by ``GET /repos/.../releases/tags/duckdb-ext-postgres_scanner-...``.
 These guards hold that each step running a stager, on the runner or in the NixOS guest, is given
-the job's token, and that its job may read the repository's contents."""
+the job's token, and that its job may read the repository's contents. The unit suite is one such
+stager: test_code_install_sandbox.py downloads Deno's release (Unit Tests run 52632249816, HTTP 403)."""
 
 from __future__ import annotations
 
@@ -40,6 +41,8 @@ STAGERS = re.compile(
 )
 TOKENS = {"${{ github.token }}", "${{ secrets.GITHUB_TOKEN }}"}
 _IN_THE_GUEST = "packaging/nixos/vm-run"
+# A command that runs tests/unit whole, or the tests a dispatch names.
+_RUNS_UNIT_TESTS = re.compile(r"\bpytest\b.*\s(?:tests/unit(?=\s|$)|\"\$\{tests\[@\]\}\")")
 
 
 def _load(path: Path) -> dict:
@@ -161,6 +164,41 @@ def test_every_job_running_a_stager_reads_contents():
         ):
             refused.append(f"{where} (callee)")
     assert refused == []
+
+
+def _unit_test_steps():
+    for path in WORKFLOWS:
+        body = _load(path)
+        for job, jbody in (body.get("jobs") or {}).items():
+            for step in jbody.get("steps") or []:
+                commands = _commands(str(step.get("run") or ""))
+                if any(_RUNS_UNIT_TESTS.search(c) and "--collect-only" not in c for c in commands):
+                    yield path.name, job, step, body, jbody
+
+
+def test_every_step_running_the_unit_tests_has_the_token():
+    """The variable is the one github_release.py reads: GH_TOKEN alone leaves it anonymous."""
+    steps = list(_unit_test_steps())
+    assert {wf for wf, *_ in steps} == {
+        "compiled-build.yml",
+        "focused-tests.yml",
+        "nightly-main.yml",
+        "nixos.yml",
+        "unit-tests.yml",
+    }
+    missing = [
+        f"{wf}:{job}:{step.get('name')}"
+        for wf, job, step, body, jbody in steps
+        if not _has_token(body.get("env"), jbody.get("env"), step.get("env"))
+    ]
+    assert missing == []
+
+
+def test_the_token_the_unit_tests_are_given_only_reads():
+    for wf, job, _step, body, jbody in _unit_test_steps():
+        scopes = jbody.get("permissions") or body["permissions"]
+        assert scopes["contents"] == "read", f"{wf}:{job}"
+        assert set(scopes.values()) <= {"read", "none"}, f"{wf}:{job}"
 
 
 def test_the_nixos_guest_receives_the_token():

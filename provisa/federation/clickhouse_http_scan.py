@@ -15,11 +15,14 @@ HTTP interface answers any ``SELECT ... FORMAT Parquet`` as a Parquet document. 
 a ClickHouse-sourced table in an engine statement is replaced, at query time, by
 ``read_parquet('<http://host:port/?query=...>')`` whose ClickHouse query:
 
-* projects only the columns the statement uses (all of them for ``*`` or a whole-row reference);
+* projects only the columns the statement uses (all of them for ``*``, ``COLUMNS(..)``, a whole-row
+  reference, a NATURAL join, which joins on every name both sides hold, or a list of other column
+  names);
 * carries every pushable literal predicate on that table — the top-level ``AND`` conjuncts of the
   table's own SELECT's WHERE and of its INNER/LEFT join's ON, classified by the same
   ``_literal_predicate_target`` REQ-1880 uses (equality, ``IN``, ``BETWEEN``, ranges), with bound
-  ``$N`` parameters inlined from the statement's parameters.
+  ``$N`` parameters inlined from the statement's parameters. None is carried below an ASOF or
+  POSITIONAL join or a sample, which pick their rows before the statement's conditions apply.
 
 Governance: the rewrite runs on the governed engine statement (RLS/masking already applied) and
 leaves every outer predicate in place — a pushed predicate is a copy, so the read can only narrow,
@@ -59,7 +62,14 @@ from urllib.parse import quote, urlencode
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.governed_relation import ReadThrough, keep_read_outputs, relation_of
+from provisa.compiler.cte_utils import relation_name, relations_around
+from provisa.compiler.governed_relation import (
+    ReadThrough,
+    StatementReads,
+    keep_read,
+    relation_of,
+)
+from provisa.compiler.join_groups import put_in_place
 from provisa.compiler.sql_rewrite import _literal_predicate_target, _split_and
 from provisa.federation import clickhouse_condition_cache
 
@@ -409,46 +419,190 @@ def _is_write_target(tbl: exp.Table) -> bool:
     return node is not None
 
 
-def _needed_columns(
-    tree: exp.Expr, tbl: exp.Table, select: exp.Select | None, rel: ClickHouseRelation
-) -> list[str]:
-    alias = tbl.alias_or_name.lower()
-    by_lower = {name.lower(): name for name, _ in rel.columns}
-    if select is not None:
-        for proj in select.expressions:
-            star = proj if isinstance(proj, exp.Star) else None
-            if isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star):
-                if not proj.table or proj.table.lower() == alias:
-                    star = proj.this
-            if star is not None:
-                return [name for name, _ in rel.columns]
-    wanted: set[str] = set()
-    for col in tree.find_all(exp.Column):
-        if isinstance(col.this, exp.Star):
+def _names_read_by(item: exp.Expr) -> list[exp.TableAlias]:
+    """Each alias a statement may name the columns of the FROM item ``item`` by, besides the name
+    of a table: its own alias, and that of each parenthesised join it stands in
+    (``(a JOIN b ON ..) AS g``)."""
+    out: list[exp.TableAlias] = []
+    node: exp.Expr | None = item
+    while isinstance(node, (exp.Table, exp.Subquery)):
+        alias = node.args.get("alias")
+        if isinstance(alias, exp.TableAlias):
+            out.append(alias)
+        node = node.parent
+        while isinstance(node, exp.Join):
+            # The item a join is written on stands beside it: that item's alias names only itself.
+            holder = node.parent
+            node = holder.parent if isinstance(holder, (exp.Table, exp.Subquery)) else holder
+    return out
+
+
+def _within(node: exp.Expr, ancestor: exp.Expr) -> bool:
+    above = node.parent
+    while above is not None and above is not ancestor:
+        above = above.parent
+    return above is not None
+
+
+def _shown(column: exp.Column, name: str, scope: exp.Expr) -> exp.Expr | None:
+    """The relation of ``scope`` or of a query nested in it that ``column`` reads by ``name``, the
+    nearest first. DuckDB compares names in any letter case."""
+    return next(
+        (
+            item
+            for item in relations_around(column)
+            if relation_name(item).lower() == name and _within(item, scope)
+        ),
+        None,
+    )
+
+
+def _columns_read(
+    tree: exp.Expr, item: exp.Table | exp.Subquery, columns: list[str]
+) -> set[str] | None:
+    """Which of ``columns``, those the FROM item ``item`` holds, its own SELECT and the queries
+    nested in it read, in lower case; None when they read them all. Nothing outside that SELECT
+    names a column of ``item``. A name that may be read is counted as read."""
+    select = item.parent_select
+    scope = tree if select is None else select
+    # A NATURAL join in the same FROM joins on every name both sides hold, and the names the
+    # other side holds are not known here.
+    joins = [j for j in scope.find_all(exp.Join) if j.parent_select is select]
+    if any(j.method.upper() == "NATURAL" for j in joins):
+        return None
+    for star in scope.find_all(exp.Star, exp.Columns):
+        if isinstance(star, exp.Star):
+            narrow = isinstance(star.parent, (exp.Count, exp.Column))  # count(*); t.*, read below
+        else:
+            of = star.this
+            narrow = isinstance(of, exp.Column) and isinstance(of.this, exp.Star)  # COLUMNS(t.*)
+        if not narrow and star.parent_select is select:
+            return None
+    names = {item.alias_or_name.lower(), *(a.name.lower() for a in _names_read_by(item))}
+    held = {name.lower() for name in columns}
+    read = {ident.name.lower() for join in joins for ident in join.args.get("using") or []} & held
+
+    def ours(column: exp.Column, name: str) -> bool:
+        if name not in names:
+            return False
+        shown = _shown(column, name, scope)
+        return shown is None or shown.parent_select is select
+
+    for column in scope.find_all(exp.Column):
+        if isinstance(item, exp.Subquery) and _within(column, item.this):
             continue
-        qualifier = col.table.lower()
-        if qualifier and qualifier != alias:
+        # ``c``, ``t.c``, and a field of a struct column: ``c.f``, ``t.c.f``, ``s.t.c.f``.
+        parts = [part.name.lower() for part in column.parts if not isinstance(part, exp.Star)]
+        if isinstance(column.this, exp.Star) and isinstance(column.parent, exp.Count):
+            continue  # count(t.*) counts rows, as count(*) does
+        if isinstance(column.this, exp.Star) and ours(column, column.table.lower()):
+            return None
+        first = parts[0]
+        if len(column.parts) == 1:
+            if first in held:
+                read.add(first)
+            elif ours(column, first):
+                return None  # DuckDB whole-row reference: SELECT t0 FROM ...
             continue
-        name = col.name.lower()
-        if not qualifier and name == alias and name not in by_lower:
-            return [n for n, _ in rel.columns]  # DuckDB whole-row reference: SELECT t0 FROM ...
-        if name in by_lower:
-            wanted.add(by_lower[name])
-    for join in tree.find_all(exp.Join):
-        for ident in join.args.get("using") or []:
-            if ident.name.lower() in by_lower:
-                wanted.add(by_lower[ident.name.lower()])
-    if not wanted:  # e.g. count(*): Parquet needs at least one column
-        return [rel.columns[0][0]]
-    return [name for name, _ in rel.columns if name in wanted]
+        if first in held:
+            shown = _shown(column, first, scope)
+            if shown is None or shown is item:
+                read.add(first)
+        read.update(
+            part for before, part in zip(parts, parts[1:]) if part in held and ours(column, before)
+        )
+    return read
+
+
+def _named_by_position(node: exp.Expr | None) -> bool:
+    """Whether a parenthesised join that ``node``, the parent of a FROM item, is of or stands in
+    goes by a column list, ``(a JOIN b ON ..) AS g(x, y)``."""
+    while isinstance(node, exp.Join):
+        # The item a join is written on stands beside it: that item's list names only its own.
+        holder = node.parent
+        node = holder.parent if isinstance(holder, (exp.Table, exp.Subquery)) else holder
+    return isinstance(node, exp.Subquery) and any(
+        alias.args.get("columns") for alias in _names_read_by(node)
+    )
+
+
+def _needed_columns(tree: exp.Expr, tbl: exp.Table, rel: ClickHouseRelation) -> list[str]:
+    every = [name for name, _ in rel.columns]
+    if _named_by_position(tbl.parent):
+        return every
+    listed = tbl.alias_column_names  # AS t(a, b): the first columns, by position
+    read = _columns_read(tree, tbl, [*listed, *every[len(listed) :]])
+    if read is None:
+        return every
+    needed = every[: len(listed)] + [n for n in every[len(listed) :] if n.lower() in read]
+    return needed or every[:1]  # e.g. count(*): Parquet needs at least one column
+
+
+def _read_through(tbl: exp.Table) -> ReadThrough | None:
+    """The governed relation that reads ``tbl``, where the names and rows of the statement around
+    it are the table's own: None when a level of it goes by a column list, which names its columns
+    by position, or is sampled, or when it stands in a join that goes by such a list."""
+    through = relation_of(tbl)
+    if through is None or _named_by_position(through.relation.parent):
+        return None
+    node: exp.Expr | None = tbl
+    while node is not through.relation:
+        assert node is not None  # ``tbl`` stands in the relation that reads it
+        node = node.parent
+        if isinstance(node, (exp.Subquery, exp.Select)) and (
+            node.args.get("sample") or node.alias_column_names
+        ):
+            return None
+    return through
+
+
+def _reads_a_field_of_a_level(relation: exp.Subquery) -> bool:
+    """Whether a level of the governed relation ``relation`` reads a struct column of the level
+    below by a field of it (``meta.k``), which :func:`keep_read` does not count as a read."""
+    held = {
+        output.alias_or_name.lower()
+        for level in relation.this.find_all(exp.Subquery)
+        if isinstance(level.this, exp.Select)
+        for output in level.this.expressions
+    }
+    return any(
+        part.name.lower() in held and _shown(column, part.name.lower(), relation) is None
+        for column in relation.this.find_all(exp.Column)
+        for part in column.parts[:-1]
+    )
+
+
+def _keep_read_outputs(tree: exp.Expr, through: ReadThrough) -> None:
+    """Drop, IN PLACE, the outputs of the governed relation ``through`` that ``tree`` does not
+    read, as :func:`_columns_read` finds them."""
+    relation = through.relation
+    if _reads_a_field_of_a_level(relation):
+        return
+    read = _columns_read(tree, relation, list(through.columns))
+    reads = StatementReads(relation.this)  # keep_read sets the relation's own reads aside
+    reads.using = {}
+    reads.method_joins = 1 if read is None else 0
+    for name in read or ():
+        reads.columns[("", name)] = reads.columns.get(("", name), 0) + 1
+    keep_read(tree, relation, through.alias, reads)
+
+
+def _picks_rows_first(select: exp.Select) -> bool:
+    """Whether ``select`` picks rows by what else its FROM holds before its conditions apply: an
+    ASOF join takes the nearest row, a POSITIONAL one the row at the same place, a sample some."""
+    return bool(select.args.get("sample")) or any(
+        join.method.upper() in ("ASOF", "POSITIONAL") and join.parent_select is select
+        for join in select.find_all(exp.Join)
+    )
 
 
 def _candidate_conjuncts(tbl: exp.Expr, select: exp.Select | None) -> list[exp.Expr]:
     """Top-level AND conjuncts that filter this table's rows wherever they appear: its SELECT's
     WHERE (every classified predicate is null-rejecting, so even a null-supplying side is safe), an
     INNER join's ON anywhere in the SELECT, and its own LEFT join's ON (it is the null-supplying
-    side there, so ON narrows only its own rows)."""
-    if select is None:
+    side there, so ON narrows only its own rows). None where fewer rows of the table would change
+    which of them the SELECT picks (:func:`_picks_rows_first`)."""
+    if select is None or _picks_rows_first(select):
         return []
     out: list[exp.Expr] = []
     where = select.args.get("where")
@@ -493,13 +647,16 @@ def _governed_conjuncts(through: ReadThrough) -> list[exp.Expr]:
 
 
 def _pushed_predicates(
-    tbl: exp.Table, select: exp.Select | None, rel: ClickHouseRelation, params: list | None
+    tbl: exp.Table, through: ReadThrough | None, rel: ClickHouseRelation, params: list | None
 ) -> list[exp.Expr]:
+    if tbl.alias_column_names:
+        return []  # AS t(a, b): a predicate names the columns otherwise than ClickHouse does
+    if tbl.args.get("sample"):
+        return []  # the sample is of the table's rows, not of those a predicate keeps
     alias = tbl.alias_or_name.lower()
     types = {name.lower(): (name, t) for name, t in rel.columns}
     pushed: list[exp.Expr] = []
-    through = relation_of(tbl)
-    conjuncts = _candidate_conjuncts(tbl, select)
+    conjuncts = _candidate_conjuncts(tbl, _own_select(tbl))
     if through is not None:
         conjuncts += _governed_conjuncts(through)
     for conjunct in conjuncts:
@@ -538,13 +695,18 @@ def clickhouse_query(
     return _ch(query), casts
 
 
-def _replacement(url: str, casts: list[tuple[str, str | None]], alias: str) -> exp.Expr:
-    """The DuckDB relation reading ``url``'s Parquet under ``alias``: the scan itself, or a
-    subquery casting each column DuckDB reads as text back to its type."""
+def _replacement(
+    url: str,
+    casts: list[tuple[str, str | None]],
+    alias: exp.TableAlias,
+    sample: exp.TableSample | None,
+) -> exp.Expr:
+    """The DuckDB relation reading ``url``'s Parquet under ``alias``, sampled as ``sample`` says:
+    the scan itself, or a subquery casting each column DuckDB reads as text back to its type."""
     scan = exp.Table(this=exp.ReadParquet(expressions=[exp.Literal.string(url)]))
-    named = exp.TableAlias(this=exp.to_identifier(alias, quoted=True))
     if not any(cast for _, cast in casts):
-        scan.set("alias", named)
+        scan.set("alias", alias)
+        scan.set("sample", sample)
         return scan
     cols = [
         exp.alias_(
@@ -556,7 +718,7 @@ def _replacement(url: str, casts: list[tuple[str, str | None]], alias: str) -> e
         else exp.column(n, quoted=True)
         for n, cast in casts
     ]
-    return exp.Subquery(this=exp.select(*cols).from_(scan), alias=named)
+    return exp.Subquery(this=exp.select(*cols).from_(scan), alias=alias, sample=sample)
 
 
 def _hits(
@@ -604,19 +766,19 @@ def rewrite(
     # Plan every read against the unmodified tree, then substitute.
     planned = []
     for tbl, rel in hits:
-        select = _own_select(tbl)
-        through = relation_of(tbl)
-        if through is None:
-            columns = _needed_columns(tree, tbl, select, rel)
-        else:
-            keep_read_outputs(tree, through)
-            columns = _needed_columns(through.relation, tbl, select, rel)
-        predicates = _pushed_predicates(tbl, select, rel, params)
+        through = _read_through(tbl)
+        if through is not None:
+            _keep_read_outputs(tree, through)
+        columns = _needed_columns(tree, tbl, rel)
+        predicates = _pushed_predicates(tbl, through, rel, params)
         ch_sql, casts = clickhouse_query(rel, columns, predicates, describe=describe)
         url = read_url(rel.base_url, ch_sql, deadline_s=deadline_s, settings=rel.settings)
         planned.append((tbl, url, casts))
     for tbl, url, casts in planned:
-        alias = tbl.alias_or_name
+        alias = exp.TableAlias(
+            this=exp.to_identifier(tbl.alias_or_name, quoted=True),
+            columns=[exp.to_identifier(name, quoted=True) for name in tbl.alias_column_names],
+        )
         if not tbl.alias:
             # An unaliased reference may qualify columns with its catalog/schema; the replacement
             # is aliased by the bare table name, so those qualifiers go.
@@ -626,5 +788,5 @@ def rewrite(
                 ):
                     col.set("db", None)
                     col.set("catalog", None)
-        tbl.replace(_replacement(url, casts, alias))
+        put_in_place(tbl, _replacement(url, casts, alias, tbl.args.get("sample")))
     return True

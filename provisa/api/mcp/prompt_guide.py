@@ -30,6 +30,11 @@ _NEEDS_END = "\x1f"
 _SEPARATOR = r"(?:, and |, or |, | and | or |/)"
 
 
+#: The admin action that names what table registration alone may do. ``registerTable`` does not: it
+#: creates views too, which other rights author and request (REQ-1327).
+TABLE_EDITOR = "deleteTable"
+
+
 def about(*names: str) -> str:
     """The start of a section about ``names`` that does not itself name them all."""
     return f"{CUT}{'|'.join(names)}{_NEEDS_END}"

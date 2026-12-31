@@ -72,7 +72,11 @@ def around():
     """A reaches C through B (real rows) and through P, a parameterized table: its read needs an
     argument, so P's rows are no rows a path can walk. C keeps a self-join through B's sibling so
     a walk between two nodes of one label takes the recursive form."""
-    p = dataclasses.replace(_node("P", "p"), native_filter_columns={"_nf_breed": "varchar"})
+    p = dataclasses.replace(
+        _node("P", "p"),
+        native_filter_columns={"_nf_breed": "varchar"},
+        parameter_names=(("_nf_breed", "_nf_breed"), ("breed", "_nf_breed")),
+    )
     lm = CypherLabelMap(
         nodes={"A": _node("A", "a"), "B": _node("B", "b"), "C": _node("C", "c"), "P": p},
         relationships={
@@ -147,7 +151,7 @@ def test_a_path_starting_on_a_parameterized_table_is_refused_by_name(around):
 
 def test_a_single_hop_to_a_parameterized_table_stays_a_join_of_its_own(around):
     # Not a path search: the query names the hop, and gives the argument itself.
-    assert '"p"' in _sql(around, "MATCH (a:A)-[:AP]-(x:P) WHERE x._nf_breed = 'x' RETURN a.name")
+    assert '"p"' in _sql(around, "MATCH (a:A)-[:AP]-(x:P) WHERE x.breed = 'x' RETURN a.name")
 
 
 @pytest.fixture

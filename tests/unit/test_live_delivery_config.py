@@ -216,6 +216,7 @@ def _result_of(stmt, empty):
             domain_id="default",
             table_name="orders",
             alias=None,
+            class_name=None,
             unique_constraints=[],
         )
         return definition

@@ -32,7 +32,7 @@
       "sync": "מתי כל קטלוג סונכרן לאחרונה?",
       "requests": "אילו בקשות ממתינות לבדיקה?"
     },
-    "toggleTooltip": "Polly, עוזר הנתונים שלכם",
+    "toggleTooltip": "Polly, עוזר הנתונים שלכם. גררו כדי להזיז.",
     "notSetUpTitle": "Polly עדיין לא הוגדר",
     "needsVendor": "כדי ש-Polly יוכל לשוחח, יש להגדיר ספק LLM ואישורי גישה.",
     "needsVendorReason": "כדי ש-Polly יוכל לשוחח, יש להגדיר ספק LLM ואישורי גישה ({{reason}}).",

@@ -16,6 +16,10 @@ from __future__ import annotations
 
 from sqlglot.dialects.postgres import Postgres
 
+from provisa.pgcatalog_core.pg_text import ProvisaPostgresTokenizer
+
 
 class Qdrant(Postgres):
     """PostgreSQL, under the name a Qdrant source's statements are written for."""
+
+    Tokenizer = ProvisaPostgresTokenizer

@@ -155,7 +155,7 @@ The table is a registered table, so governance needs no new code.
 **Surfaces:**
 - GraphQL root field with arguments.
 - SQL over pgwire, Flight SQL and JDBC (the `nf_args` path is shared).
-- Cypher: a label over the table, with `_nf_` conditions kept in WHERE (`cypher/translator_helpers.py:420`).
+- Cypher: a label over the table, with a condition on a parameter's plain name kept in WHERE (REQ-2518).
 - REST, JSON:API and gRPC: these are generated from the same schema. I have not checked that each one passes parameter-column arguments. The test plan covers each.
 
 **Profiler.** It refuses a table that has a required argument. `profiler/source.py:180` extends its `path_param` check to required `query_arg`s. A table with optional arguments only is profiled with every argument null.

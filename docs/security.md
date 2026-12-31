@@ -438,7 +438,7 @@ Role inheritance resolves the chain for all three. If a response returns a colum
 
 ## Sampling
 
-Every role gets a sample of the results, 100 rows by default, unless it holds the `full_results` capability. Set the size with the `PROVISA_SAMPLE_SIZE` environment variable.
+Every role gets a sample of the results, 100 rows by default, unless it holds the `full_results` capability. Set the size with `server.limits.default_row_limit` or the `PROVISA_DEFAULT_ROW_LIMIT` environment variable.
 
 ## Audit Logging
 

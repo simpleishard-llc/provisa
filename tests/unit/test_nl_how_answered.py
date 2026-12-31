@@ -233,7 +233,9 @@ async def test_stricts_languages_share_the_account_of_its_graphql(monkeypatch):
     graphql = "{ orders { id } }"
     compiled = sqlglot.parse_one("SELECT id FROM hr.employees", read="postgres")
 
-    async def _chain(nl_query, role, app_state, check=None, *, scope=None, paths="", context=None):
+    async def _chain(
+        nl_query, role, app_state, check=None, *, scope=None, paths="", context=None, tables=None
+    ):
         assert await check("graphql", graphql, None) is None
         assert await check("sql", "SELECT 1", compiled) is None
         return graphql, "SELECT 1", "MATCH (o:Sales:Orders) RETURN o", None

@@ -221,11 +221,18 @@ async def refresh_view(
 
 
 async def refresh_mv_command(args: dict, state: Any, role: str) -> list[dict]:
-    """The built-in ``provisa.refresh_mv(mv_id)``: the view refreshed as the caller, who needs the
-    table editor's right (table_registration), as the admin refresh asks."""
-    from provisa.api.admin.capabilities import require_capability_request
+    """The built-in ``provisa.refresh_mv(mv_id)``: the view refreshed as the caller, who needs what
+    the admin refresh asks: the table editor's right (table_registration), or the right to author
+    views in the view's own domain (REQ-2516)."""
+    from provisa.api.admin.materialize_right import refresh_refusal
+    from provisa.api.errors import ApiError
 
-    require_capability_request(await caller_request(state, role), "table_registration")
+    request = await caller_request(state, role)
+    refusal = await refresh_refusal(
+        getattr(request.state, "identity", None), state, str(args["mv_id"])
+    )
+    if refusal is not None:
+        raise ApiError(403, "auth.missing_capability", refusal)
     done = await refresh_view(state, str(args["mv_id"]))
     return [{"success": done["success"], "message": client_text(done["message"])}]
 

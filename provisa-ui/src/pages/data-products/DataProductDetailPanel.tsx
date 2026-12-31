@@ -24,6 +24,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { ActionIcon, Alert, Group, Loader, Stack, Text } from "@mantine/core";
 import { Pencil } from "lucide-react";
+import { entityName } from "../../components/entityName";
 import type { DataProduct, ListedTable, Relationship } from "../../types/admin";
 import { OwnerResolutionInline } from "../../components/OwnerResolution";
 import { Tip } from "../../components/Tip";
@@ -220,7 +221,7 @@ export function DataProductDetailPanel({
   const fields: DetailField[] = [
     { label: t("dataProductsTab.idLabel"), value: product.id },
     { label: t("dataProductsTab.nameLabel"), value: product.name },
-    { label: t("dataProductsTab.domainLabel"), value: product.domainId },
+    { label: t("dataProductsTab.domainLabel"), value: entityName("domain", product.domainId) },
     { label: t("dataProductsTab.versionLabel"), value: product.version },
     ...lifecycle.fields,
     {

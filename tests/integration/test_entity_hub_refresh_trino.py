@@ -190,9 +190,27 @@ def _links(built: SimpleNamespace, domain: str) -> dict[str, str]:
 
 
 def _values(built: SimpleNamespace) -> set[tuple]:
+    """Each value kept of a hub row; its source tables are told apart (:func:`_sources`)."""
+    from provisa.entities.model import SOURCE_ROLE
     from provisa.entities.served import values_table
 
-    rows = built.sql(f"SELECT hub_key, role, value FROM {built.stored(values_table(PARTY))}")
+    rows = built.sql(
+        f"SELECT hub_key, role, value FROM {built.stored(values_table(PARTY))} "
+        f"WHERE role <> '{SOURCE_ROLE}'"
+    )
+    assert len(set(rows)) == len(rows)
+    return set(rows)
+
+
+def _sources(built: SimpleNamespace) -> set[tuple]:
+    """Each table with a row matched to a hub row, once per column it was linked by."""
+    from provisa.entities.model import SOURCE_ROLE
+    from provisa.entities.served import values_table
+
+    rows = built.sql(
+        f"SELECT hub_key, value, source_ref FROM {built.stored(values_table(PARTY))} "
+        f"WHERE role = '{SOURCE_ROLE}'"
+    )
     assert len(set(rows)) == len(rows)
     return set(rows)
 
@@ -246,6 +264,17 @@ async def test_each_refresh_brings_the_hub_to_its_sources(built):
         (ada, "name", "ada byron"),
         (eve, "identifier", "eve@x.com"),
         (eve, "name", "eve"),
+    }
+    # Lee's row is gone from its source, so no table is told as a source of the retired hub row.
+    assert _sources(built) == {
+        (key, table, f"{table}.{column}")
+        for key, table in (
+            (bob, "customers"),
+            (bob, "accounts"),
+            (ada, "customers"),
+            (eve, "customers"),
+        )
+        for column in ("email", "name")
     }
 
     # A steward excludes a hub row: it stays, marked, at this refresh and the next.

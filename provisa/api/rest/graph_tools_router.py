@@ -10,7 +10,7 @@
 
 """Cypher graph-tools routes: relationship imputation + Neo4j export (REQ-392).
 
-POST /data/impute-relationships and /data/neo4j-export. Registered on the
+POST /data/impute-relationships, /data/neo4j-export and /data/neo4j-export/script. Registered on the
 shared cypher_router APIRouter. Extracted from cypher_router.py.
 """
 
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 
+from dataclasses import asdict
 from typing import Any
 
 from fastapi import Request
@@ -33,6 +34,13 @@ from provisa.core.schema_org import node_ids
 from provisa.api.json_response import AppJSONResponse as JSONResponse, loads
 from provisa.api.rest import cypher_router
 from provisa.api.rest.cypher_router import cypher_error, router
+from provisa.api.rest.neo4j_statements import (
+    ExportedEdge,
+    ExportedNode,
+    ModelTypes,
+    Statements,
+    statements,
+)
 from provisa.api.rest.cypher_exec import (  # noqa: F401
     _build_label_map,
     _execute_call_body,
@@ -256,71 +264,72 @@ async def _imputed(request: Request, body: ImputeRequest) -> JSONResponse:
     )
 
 
-class Neo4jExportRequest(BaseModel):
+class Neo4jGraph(BaseModel):
+    nodes: list[ExportedNode]
+    edges: list[ExportedEdge]
+
+
+class Neo4jExportRequest(Neo4jGraph):
     url: str
     username: str
     password: str
     database: str = "neo4j"
-    nodes: list[dict]
-    edges: list[dict]
 
 
-def _neo4j_cypher_literal(v: Any) -> str:
-    """Render a Python value as a Cypher literal."""
-    import json as _json
+async def _model_types(request: Request) -> ModelTypes | JSONResponse:  # REQ-715
+    """The registered types of the caller's graph: its model's and its graph session's. The
+    refusal, where its role has no model."""
+    from provisa.api.app import state
+    from provisa.api.rest import cypher_session
+    from provisa.compiler import temp_tables
+    from provisa.ephemeral import seam
 
-    if v is None:
-        return "null"
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, (int, float)):
-        return str(v)
-    if isinstance(v, str):
-        return _json.dumps(v)
-    return _json.dumps(_json.dumps(v))
+    role_id = _resolve_role_id(request, state)
+    ctx = state.contexts.get(role_id)
+    if ctx is None:
+        return cypher_error(
+            503, "data.no_schema_for_role", f"No schema for role '{role_id}'", role_id=role_id
+        )
+
+    async def types(_held: Any) -> ModelTypes:
+        model = _build_label_map(ctx, role_id, state)
+        return ModelTypes.of(seam.label_map(model, temp_tables.current()))
+
+    return await cypher_session.read(request, types)
+
+
+def _kept_as_text(written: Statements) -> list[dict[str, str]]:
+    return [asdict(k) for k in written.kept]
+
+
+@router.post("/data/neo4j-export/script")
+async def neo4j_export_script(request: Request, body: Neo4jGraph) -> JSONResponse:  # REQ-713
+    """The graph as a Cypher script: the statements ``/data/neo4j-export`` sends, for the user to
+    run. ``kept_as_text`` names what the script writes as text."""
+    types = await _model_types(request)
+    if isinstance(types, JSONResponse):
+        return types
+    written = statements(body.nodes, body.edges, types)
+    return JSONResponse(
+        content={"script": written.script(), "kept_as_text": _kept_as_text(written)}
+    )
 
 
 @router.post("/data/neo4j-export")
-async def neo4j_export(body: Neo4jExportRequest) -> JSONResponse:
+async def neo4j_export(request: Request, body: Neo4jExportRequest) -> JSONResponse:  # REQ-713
     """Forward graph nodes/edges to a Neo4j server via its HTTP transactional API."""
+    types = await _model_types(request)
+    if isinstance(types, JSONResponse):
+        return types
+    return await send_to_neo4j(body, types)
+
+
+async def send_to_neo4j(body: Neo4jExportRequest, types: ModelTypes) -> JSONResponse:
+    """``body``'s graph written to the server it names, its properties of ``types``."""
     import base64 as _base64
     import httpx as _httpx
 
-    statements: list[str] = []
-    # The labels an edge's MATCH looks nodes up by: each lookup is on _provisa_id, which without an
-    # index is a scan of the label per edge (a graph of a few thousand edges ran past the request).
-    matched_labels: set[str] = set()
-
-    for n in body.nodes:
-        table_label = n.get("tableLabel", "")
-        full_label = n.get("label", "")
-        # Domain-union nodes omit tableLabel; reconstruct from compound label "Domain:Table"
-        parts = full_label.split(":", 1) if ":" in full_label else [full_label]
-        effective_table = table_label or (parts[1] if len(parts) == 2 else full_label) or "Node"
-        effective_domain = parts[0] if len(parts) == 2 else ""
-        node_id = n.get("id")
-        props: dict = n.get("properties", {})
-        set_parts = ", ".join(f"{k}: {_neo4j_cypher_literal(v)}" for k, v in props.items())
-        set_str = f" SET n += {{{set_parts}}}" if set_parts else ""
-        label_str = (
-            f"`{effective_table}`:`{effective_domain}`"
-            if effective_domain and effective_domain != effective_table
-            else f"`{effective_table}`"
-        )
-        statements.append(f"MERGE (n:{label_str} {{_provisa_id: {node_id}}}){set_str}")
-
-    for e in body.edges:
-        start = e.get("start")
-        end = e.get("end")
-        rel_type = e.get("type", "REL")
-        src_label = e.get("startNodeLabel", "Node")
-        tgt_label = e.get("endNodeLabel", "Node")
-        matched_labels.update((src_label, tgt_label))
-        statements.append(
-            f"MATCH (a:`{src_label}` {{_provisa_id: {start}}}), "
-            f"(b:`{tgt_label}` {{_provisa_id: {end}}}) "
-            f"MERGE (a)-[:`{rel_type}`]->(b)"
-        )
+    written = statements(body.nodes, body.edges, types)
 
     http_url = body.url.rstrip("/") + f"/db/{body.database}/tx/commit"
     token = _base64.b64encode(f"{body.username}:{body.password}".encode()).decode()
@@ -333,19 +342,13 @@ async def neo4j_export(body: Neo4jExportRequest) -> JSONResponse:
     try:
         # REQ-2006: a held org exports to public destinations only, each request checked.
         async with _httpx.AsyncClient(event_hooks=sandbox_egress.endpoint_event_hooks()) as client:
-            if matched_labels:
+            if written.indexes:
                 # Schema changes are their own transaction: the lookups' index is made first, and
                 # said if it could not be (the export still runs, slower).
                 indexed = await client.post(
                     http_url,
                     json={
-                        "statements": [
-                            {
-                                "statement": f"CREATE INDEX IF NOT EXISTS FOR (n:`{label}`) "
-                                "ON (n._provisa_id)"
-                            }
-                            for label in sorted(matched_labels)
-                        ]
+                        "statements": [{"statement": statement} for statement in written.indexes]
                     },
                     headers={
                         "Authorization": f"Basic {token}",
@@ -361,7 +364,7 @@ async def neo4j_export(body: Neo4jExportRequest) -> JSONResponse:
                     )
             resp = await client.post(
                 http_url,
-                json={"statements": [{"statement": s} for s in statements]},
+                json={"statements": [{"statement": s} for s in written.data]},
                 headers={
                     "Authorization": f"Basic {token}",
                     "Content-Type": "application/json",
@@ -391,14 +394,21 @@ async def neo4j_export(body: Neo4jExportRequest) -> JSONResponse:
     for err in data.get("errors", []):
         errors.append(err.get("message", str(err)))
 
-    return _import_answer(len(statements), errors)
+    return _import_answer(len(written.data), errors, _kept_as_text(written))
 
 
-def _import_answer(statements: int, errors: list[str]) -> JSONResponse:
-    """How many of ``statements`` were imported, and why each other one was not: told as a client
-    is told an error's text, in this 200 (REQ-2087)."""
+def _import_answer(
+    statements: int, errors: list[str], kept_as_text: list[dict[str, str]]
+) -> JSONResponse:
+    """How many of ``statements`` were imported, and why each other one was not: told
+    as a client is told an error's text, in this 200 (REQ-2087); and what was written as
+    text."""
     from provisa.api.engine_error_names import client_value
 
     return JSONResponse(
-        content={"imported": statements - len(errors), "errors": client_value(errors)}
+        content={
+            "imported": statements - len(errors),
+            "errors": client_value(errors),
+            "kept_as_text": kept_as_text,
+        }
     )

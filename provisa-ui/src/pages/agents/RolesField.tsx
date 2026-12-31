@@ -11,6 +11,7 @@
 import { useTranslation } from "react-i18next";
 import { FormField, ReadRow } from "../../components/form/FormLayout";
 import { useFormRead } from "../../components/form/formRead";
+import type { RequiredFieldProps } from "../../components/form/useRequiredFields";
 import { MultiSelect } from "../../components/MultiSelect";
 import { RestrictedToCell } from "../../components/RestrictedToCell";
 import { RestrictedToInherited } from "../../components/RestrictedToInherited";
@@ -24,12 +25,15 @@ export function RolesField({
   onChange,
   choices,
   roles,
+  field,
 }: {
   value: string[];
   onChange: (roles: string[]) => void;
   /** The ids that can be chosen, and the roles as they inherit. */
   choices: readonly string[];
   roles: readonly RoleNode[];
+  /** What marks it when it is left empty; none where the form is read. */
+  field?: RequiredFieldProps;
 }) {
   const { t } = useTranslation();
   const read = useFormRead();
@@ -46,10 +50,18 @@ export function RolesField({
     );
   return (
     <>
-      <FormField size="medium" hint={t("agents.rolesHint")}>
+      <FormField
+        size="medium"
+        hint={t("agents.rolesHint")}
+        help={t("agents.rolesHelp")}
+        docs="define-an-agent/#name-domain-and-roles"
+      >
         <MultiSelect
           label={t("agents.roles")}
           required
+          {...field}
+          // Empty is not "all" here: an agent is saved with a role chosen.
+          placeholder=""
           options={withChosen(choices, value)}
           value={value}
           onChange={onChange}

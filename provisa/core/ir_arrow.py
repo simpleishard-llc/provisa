@@ -150,8 +150,8 @@ def column_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
     """An Arrow column's values as row values: ``to_pylist``, an interval, at any depth, the IR
     interval it is (ir_types.interval_value) rather than Arrow's own ``MonthDayNano``, an
     infinite date or timestamp the IR infinity it is (ir_types.infinite_date,
-    infinite_timestamp), which ``to_pylist`` cannot hold, and a timestamp in a zone in that zone
-    as zoneinfo and PostgreSQL write it (``_zoned_values``). A map, at any depth, is a dict, as a
+    infinite_timestamp), which ``to_pylist`` cannot hold, and a timestamp in a zone, at any
+    depth, in that zone as zoneinfo and PostgreSQL write it (``_zone``). A map, at any depth, is a dict, as a
     driver's own rows hold one, each key a dict cannot hold (a list, a struct) of the same form
     held as one it can (:func:`map_key`). A REAL a list, struct or map holds is the double its
     shortest text names (:func:`reals_as_written`). A date or timestamp Python's calendar
@@ -197,9 +197,18 @@ def _ir_interval(v: Any) -> Any:  # noqa: ANN401 — pyarrow.MonthDayNano
 
 def _nested_reader(t: pa.DataType) -> Callable[[Any], Any] | None:
     """What makes of ``to_pylist``'s value of ``t`` the one a row holds: each map (which it gives as
-    pairs) a dict, each interval the IR interval; None when ``t`` holds neither."""
+    pairs) a dict, each interval the IR interval, each timestamp in a zone in the one its type
+    names (:func:`_zone`); None when ``t`` holds none of them."""
     if pa.types.is_interval(t):
         return _ir_interval
+    if pa.types.is_timestamp(t) and t.tz is not None:
+        zone = _zone(t.tz)
+        return lambda v: v.astimezone(zone)
+    if pa.types.is_union(t):
+        # ClickHouse's value of a type that cannot be Nullable (an array, a map) or NULL is its
+        # Variant of that type and NULL: a value of the type it holds (arrow_type_name).
+        held = [f.type for f in t if not pa.types.is_null(f.type)]
+        return _nested_reader(held[0]) if len(held) == 1 else None
     if pa.types.is_dictionary(t):
         return _nested_reader(t.value_type)
     if _is_list(t):
@@ -385,10 +394,10 @@ _FIXED_OFFSET = re.compile(r"(?P<sign>[+-])(?P<hours>\d\d):(?P<minutes>\d\d)")
 
 def _zone(name: str) -> tzinfo:
     """The zone an Arrow timestamp column names, as PostgreSQL reads it: a fixed offset, else the
-    IANA zone by zoneinfo. pyarrow's own to_pylist takes pytz where it can import it, and pytz has
-    no daylight time after 2037, no transitions before 1901 and offsets rounded to the minute.
-    ``UTC``, the zone DuckDB's session writes, is the offset zero, as pyarrow reads it (the same
-    UTC as ``+00:00``), not a region: openCypher writes it ``Z`` and names no region.
+    IANA zone by zoneinfo. ``UTC``, the zone DuckDB's session writes, is the offset zero (the same
+    UTC as ``+00:00``), not a region: openCypher writes it ``Z`` and names no region. pyarrow's own
+    to_pylist takes it for the region (since 25.0.0; for pytz's UTC before), so a value of its is
+    brought to this zone wherever a column holds one.
     An unknown name raises (ZoneInfoNotFoundError)."""
     if name == "UTC":
         return timezone.utc
@@ -415,7 +424,7 @@ def _floor_to_micros(column: pa.Array | pa.ChunkedArray) -> pa.Array | pa.Chunke
 
 def _zoned_values(column: pa.Array | pa.ChunkedArray) -> list[Any]:
     """A timestamp column in a zone: each value the instant it holds, in that zone by zoneinfo (or
-    its fixed offset), never pytz's (``_zone``). A nanosecond value is floored to the microsecond
+    its fixed offset: ``_zone``). A nanosecond value is floored to the microsecond
     and never passes through pandas, whose range ends in 1677 and 2262; an infinite microsecond
     value is the IR infinity, in UTC."""
     zone = _zone(column.type.tz)
@@ -557,7 +566,7 @@ def _column(values: list[Any], declared: str | None) -> pa.Array:
 
 
 def _by_zoneinfo(value: datetime) -> datetime:
-    """A datetime in a pytz zone (pyarrow's to_pylist, DuckDB's rows) as the same instant in that
+    """A datetime in a pytz zone (DuckDB's rows) as the same instant in that
     zone by zoneinfo (``_zone``), whose rules PostgreSQL's agree with; pytz has no daylight time
     after 2037, no transitions before 1901 and offsets rounded to the minute. Any other value is
     itself."""

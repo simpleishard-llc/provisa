@@ -36,8 +36,14 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, update
 
-from provisa.core.env_merge import merge_model, plan_merge
-from provisa.core.env_deploy import AgentChangeRight, deploy_tree, plan_deploy
+from provisa.core.env_merge import MergeSelectionError, merge_model, plan_merge
+from provisa.core.env_deploy import (
+    AgentChangeRight,
+    DeployError,
+    MaterializeRight,
+    deploy_tree,
+    plan_deploy,
+)
 from provisa.core.environments import PROD
 from provisa.core.schema_admin import env_merge_requests, environments
 
@@ -219,10 +225,20 @@ async def effective_state(model_db: "Database", org_id: str, request: dict) -> s
     """The request's state including the one that is derived rather than stored.
 
     A decided request is never stale: rejection is final, and an applied merge already happened.
-    Only a request still waiting can be overtaken by its own source.
+    Only a request still waiting can be overtaken by its own source. One whose load is refused now
+    (a name something here has come to use) describes nothing that would happen, so it is stale.
     """
     if request["state"] not in (REQUESTED, APPROVED):
         return str(request["state"])
+    try:
+        described = await _still_described(model_db, org_id, request)
+    except (DeployError, MergeSelectionError):
+        described = False
+    return str(request["state"]) if described else STALE
+
+
+async def _still_described(model_db: "Database", org_id: str, request: dict) -> bool:
+    """Whether the request's report is what its load would do now. Raises what refuses the load."""
     if _is_deploy(request):
         # The tree is pinned to a sha, so what can have moved is the TARGET. Re-planning against
         # the same tree is what says whether the report still describes the deploy.
@@ -243,7 +259,7 @@ async def effective_state(model_db: "Database", org_id: str, request: dict) -> s
             removals=bool(request["removals"]),
             selection=request["selection"],
         )
-    return str(request["state"]) if current.as_dict() == request["report"] else STALE
+    return bool(current.as_dict() == request["report"])
 
 
 async def decide(
@@ -256,11 +272,13 @@ async def decide(
     decided_by: str,
     note: str | None = None,
     agent_right: AgentChangeRight | None = None,
+    view_right: MaterializeRight | None = None,
 ) -> dict:
     """Approve or reject a request, and on approval apply exactly what it described (REQ-1504).
 
     ``agent_right`` is the approver's, asked for every agent the apply changes (REQ-2465): the
-    approval is the write. One it refuses leaves the request waiting."""
+    approval is the write; ``view_right`` is theirs too, asked for the views it materializes
+    (REQ-2516). One either refuses leaves the request waiting."""
     request = await get_request(admin_db, org_id, request_id)
     if request is None:
         raise MergeRequestError(f"organization {org_id!r} has no merge request {request_id}")
@@ -288,7 +306,7 @@ async def decide(
         assert result is not None
         return result
 
-    if await effective_state(model_db, org_id, request) == STALE:
+    if not await _still_described(model_db, org_id, request):
         moved = request["target_env"] if _is_deploy(request) else request["source_env"]
         raise MergeRequestError(
             f"merge request {request_id} no longer describes the change it would perform — "
@@ -304,6 +322,7 @@ async def decide(
             ref=request["source_sha"],
             seed=bool(request["seed"]),
             agent_right=agent_right,
+            view_right=view_right,
         )
     else:
         # REQ-1548: a merge lands through the one apply, which carries no connection: a row new
@@ -316,6 +335,7 @@ async def decide(
             removals=bool(request["removals"]),
             selection=request["selection"],
             agent_right=agent_right,
+            view_right=view_right,
         )
     await _set(
         admin_db,

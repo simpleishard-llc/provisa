@@ -15,18 +15,25 @@ values, or with another table's column in a join. Each value is one call to the 
 other condition on it is refused here, by name, before anything is sent to the source.
 """
 
-# Requirements: REQ-1986
+# Requirements: REQ-1986, REQ-2518
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 #: The operator setting that caps the calls one statement makes to a parameterized table.
 CALLS_SETTING = "parameters.max_calls_per_statement"
 
 # One definition of an opaque parameter, for the binder and the metadata alike (REQ-1986).
-from provisa.core.parameters import REAL_COLUMN_KINDS, is_opaque  # noqa: E402,F401
+from provisa.core.parameters import (  # noqa: E402,F401
+    NF_PREFIX,
+    REAL_COLUMN_KINDS,
+    is_opaque,
+    is_stored_name,
+)
 
 
 class ParameterBindingRefused(ValueError):
@@ -35,8 +42,32 @@ class ParameterBindingRefused(ValueError):
 
     code: str = "data.parameter_binding_refused"
     params: dict[str, Any]
+    #: What a refusal naming a parameter was made with, that parameter's name first.
+    given: tuple[Any, ...] = ()
     #: What pgwire reports it as: invalid_parameter_value, the statement's own mistake.
     sqlstate: str = "22023"
+
+    def plainly(self) -> ParameterBindingRefused:
+        """This refusal naming its parameter by the plain name, the only one a Cypher statement
+        knows it by (REQ-2518); itself where it names none by its column's stored name."""
+        if not self.given or not is_stored_name(self.given[0]):
+            return self
+        return type(self)(self.given[0][len(NF_PREFIX) :], *self.given[1:])
+
+
+@contextmanager
+def refused_by_plain_name(cypher: bool) -> Iterator[None]:  # REQ-2518
+    """Raise a refusal of the statement bound within as its writer knows the parameter: by its
+    plain name for a ``cypher`` statement, as it is for any other language's."""
+    try:
+        yield
+    except ParameterBindingRefused as exc:
+        if not cypher:
+            raise
+        plain = exc.plainly()
+        if plain is exc:
+            raise
+        raise plain from exc
 
 
 class ParameterByEqualityOnly(ParameterBindingRefused):
@@ -51,6 +82,7 @@ class ParameterByEqualityOnly(ParameterBindingRefused):
             f"{parameter} IN (values), or a join on {parameter}. {form} gives it no value."
         )
         self.params = {"parameter": parameter, "form": form}
+        self.given = (parameter, form)
 
 
 class ParameterUnbound(ParameterBindingRefused):
@@ -64,6 +96,7 @@ class ParameterUnbound(ParameterBindingRefused):
             f"another. Give {parameter} a value on every branch."
         )
         self.params = {"parameter": parameter}
+        self.given = (parameter,)
 
 
 class ParameterConflict(ParameterBindingRefused):
@@ -77,6 +110,7 @@ class ParameterConflict(ParameterBindingRefused):
             f"{second!r}). Give it one value, or list the values with IN or OR."
         )
         self.params = {"parameter": parameter, "first": str(first), "second": str(second)}
+        self.given = (parameter, first, second)
 
 
 class ParameterCallsOverCap(ParameterBindingRefused):
@@ -180,6 +214,7 @@ class ParameterWrongType(ParameterBindingRefused):
             f"The parameter {parameter} takes a value of type {data_type}; {value!r} is not one."
         )
         self.params = {"parameter": parameter, "type": data_type, "value": str(value)}
+        self.given = (parameter, data_type, value)
 
 
 def check_value(parameter: str, data_type: str | None, value: Any) -> None:

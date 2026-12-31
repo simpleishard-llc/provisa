@@ -33,7 +33,7 @@ import copy
 import inspect
 import logging
 import time as _time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import Any, cast
 
 
@@ -1112,6 +1112,12 @@ def _row_kinds(rows: Any) -> list | None:  # noqa: ANN401 — a PlanRows
     return [None if t is None else str(t) for t in rows.column_types]
 
 
+# Bytes a streamed list's entry is joined up to: few enough entries that a kept list is read back in
+# a few steps, small enough that what an answer holds stays within its memory (REQ-2399): about four
+# entries are in flight (joined, sent, being written) beside the room held in the process.
+_LIST_ENTRY_BYTES = 384 * 1024
+
+
 def _part_entry(chunk: bytes) -> bytes:
     """The field writer's bytes as a part entry: the roots they close, without the list's
     brackets or the comma before them (the part's entries are joined by commas)."""
@@ -1204,9 +1210,9 @@ class _StreamedField:
         from the read's rows (at most the one row a key names, or the aggregate's)."""
         from provisa.cache.parts import ValueRoot
         from provisa.executor.json_encoders import (
-            _encoders,
             graphql_aggregate,
             graphql_field,
+            row_batches,
             single_row_body,
             written_by,
         )
@@ -1214,7 +1220,7 @@ class _StreamedField:
         compiled = self.compiled
         try:
             rows = await self.open()
-            batches = _encoders().RowBatches([b async for b in rows.batches if b], _row_kinds(rows))
+            batches = row_batches([b async for b in rows.batches if b], _row_kinds(rows))
         except (
             HTTPException,
             PermissionError,
@@ -1242,25 +1248,32 @@ class _StreamedField:
 
     async def rows(self) -> AsyncGenerator[bytes, None]:
         """A list root's rows as part entries, written by the field writer batch by batch as the
-        cursor gives them (REQ-2399). A failure before the first batch is written is the
+        cursor gives them (REQ-2399). libpq's batches are 1,000 rows, and the store takes and gives
+        an entry at a time: what they wrote is joined up to ``_LIST_ENTRY_BYTES``, so a long list
+        is a few entries. A read that fails part way gives what it wrote first. A failure before the first batch is written is the
         request's (:class:`~provisa.cache.parts.Unanswered`): its status and error are a buffered
         answer's."""
         from provisa.cache.parts import Unanswered
-        from provisa.executor.json_encoders import _encoded, _encoders, plan_tuples, written_by
+        from provisa.executor.json_encoders import (
+            _encoded,
+            _encoders,
+            plan_tuples,
+            row_batches,
+            written_by,
+        )
 
         compiled = self.compiled
         writer = _encoders().graphql.open_field(
             plan_tuples(compiled.columns, written_by(self.plan)), compiled.result_limit
         )
-        row_batches = _encoders().RowBatches
 
-        def push(batch: list[tuple], kinds: list | None) -> bytes:
+        def push(batch: Sequence[tuple], kinds: list | None) -> bytes:
             return _part_entry(_encoded(lambda: writer.push(row_batches([batch], kinds))))
 
         try:
             rows = await self.open()
             # PlanRows' batches are an async generator (the cursor's drain): closed below.
-            batches = cast(AsyncGenerator[list[tuple], None], rows.batches)
+            batches = cast(AsyncGenerator[Sequence[tuple], None], rows.batches)
             first = await anext(batches, None)
         except (
             HTTPException,
@@ -1279,20 +1292,30 @@ class _StreamedField:
                 entry = push(first, kinds) if first else b""
             except Exception as exc:
                 raise Unanswered(exc) from None  # refused as a buffered answer's encoding is
-            if entry:
-                yield entry
-            async for batch in batches:
-                if not batch:
-                    continue
-                entry = push(batch, kinds)
-                if entry:
-                    yield entry
-            tail, count, joined, truncated = _encoded(writer.finish)
+            held, size = ([entry], len(entry)) if entry else ([], 0)
+            try:
+                while True:
+                    if size >= _LIST_ENTRY_BYTES:
+                        entry, held, size = b",".join(held), [], 0
+                        yield entry
+                    batch = await anext(batches, None)
+                    if batch is None:
+                        break
+                    if batch and (entry := push(batch, kinds)):
+                        held.append(entry)
+                        size += len(entry)
+                tail, count, joined, truncated = _encoded(writer.finish)
+            except Exception:
+                if held:
+                    yield b",".join(held)  # the rows read before the failure are answered
+                raise
         finally:
             await batches.aclose()  # the cursor is closed however the rows end
         entry = _part_entry(tail)
         if entry:
-            yield entry
+            held.append(entry)
+        if held:
+            yield b",".join(held)
         self.recorded(count, joined, truncated)
 
 

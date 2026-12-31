@@ -149,37 +149,45 @@ async def test_bolt_sends_the_same_money_digits_whichever_reads_it():
     assert [str(r["amount"]) for r in rows] == [held, read, finer, "None"]
 
 
-def test_flight_answers_a_money_value_as_the_string_of_its_digits(monkeypatch):
+def _flight_table(raw: list[dict], kinds: dict):
+    """What Flight answers a Cypher read of ``raw`` with."""
+    import pyarrow as pa
+
+    from provisa.api.flight.cypher_stream import CypherStream
+
+    names = list(raw[0])
+    stream = CypherStream(
+        QueryResult(rows=[tuple(r[n] for n in names) for r in raw], column_names=names),
+        kinds,
+        number=lambda rows: rows,
+        whole_numbers=frozenset(),
+        at_end=lambda _read: None,
+    )
+    return pa.Table.from_batches(list(stream), stream.schema)
+
+
+def test_flight_answers_a_money_value_as_the_string_of_its_digits():
     # REQ-2171 states no Flight encoding for money; the Cypher stream writes a Decimal as its
     # exact digits (a utf8 column), and a node as its JSON text, its money the number the
     # engine's JSON held.
-    from provisa.api.flight import server
-
-    captured = {}
-    monkeypatch.setattr(server, "record_batch_stream", lambda t, w: captured.setdefault("t", t))
     raw = [{"price": Decimal("12.34"), "o": _NODE_TEXT}]
-    server.ProvisaFlightServer._cypher_stream(raw, {"o": GraphVarKind.NODE}, [])
-    table = captured["t"]
+    table = _flight_table(raw, {"o": GraphVarKind.NODE})
     assert str(table.schema.field("price").type) == "string"
     assert table.column("price").to_pylist() == ["12.34"]
     node = json.loads(table.column("o").to_pylist()[0])
     assert node["properties"]["price"] == 12.34
 
 
-def test_flight_serializes_a_decoded_map_node_holding_a_decimal(monkeypatch):
+def test_flight_serializes_a_decoded_map_node_holding_a_decimal():
     # REQ-1961: a node's sized-numeric property is the string of its exact digits, as at top level.
-    from provisa.api.flight import server
-
-    captured = {}
-    monkeypatch.setattr(server, "record_batch_stream", lambda t, w: captured.setdefault("t", t))
     node = {
         "id": "1",
         "label": "Order",
         "tableLabel": "Order",
         "properties": {"qty": Decimal("3.50")},
     }
-    server.ProvisaFlightServer._cypher_stream([{"o": node}], {"o": GraphVarKind.NODE}, [])
-    value = json.loads(captured["t"].column("o").to_pylist()[0])
+    table = _flight_table([{"o": node}], {"o": GraphVarKind.NODE})
+    value = json.loads(table.column("o").to_pylist()[0])
     assert value["properties"]["qty"] == "3.50"
 
 

@@ -96,9 +96,11 @@ def standalone_call(statement: ClientStatement, state, role_id: str) -> tuple[st
         if isinstance(tree, exp.Command) and tree.name.upper() == "CALL":
             from sqlglot.dialects.dialect import Dialect
 
+            from provisa.pgcatalog_core.pg_text import pg_tokens
+
             postgres = Dialect.get_or_raise("postgres")
             written = tree.expression.name
-            called = postgres.parser().parse(postgres.tokenize(written), written)
+            called = postgres.parser().parse(pg_tokens(written), written)
             if len(called) != 1 or called[0] is None:
                 return None
             tree = exp.select(called[0])

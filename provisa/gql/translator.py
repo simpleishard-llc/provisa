@@ -30,7 +30,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import re
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -80,9 +80,11 @@ from provisa.gql.path_expr import PathExprMixin
 from provisa.gql.terms import TermsMixin
 from provisa.gql.path_functions import PathFunctionsMixin
 from provisa.gql.path_walk import SessionWalkMixin
+from provisa.gql.shortest_by_length import SEARCHED, reads_itself
+from provisa.gql.shortest_per_pair import free_names
 from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
 from provisa.gql.correlated_call import CorrelatedCallMixin, union_imports
-from provisa.gql.group_by import GroupByMixin, _has_aggregate
+from provisa.gql.group_by import GroupByMixin, _columns_read, _has_aggregate
 from provisa.gql.readings import (
     OptionalStep,
     ReadingsMixin,
@@ -116,6 +118,7 @@ from provisa.core.builtin_commands import json_outputs, path_outputs
 from provisa.gql.given_lists import inline_given_lists
 from provisa.gql.left_out import leave_out
 from provisa.gql.mistakes import refuse_unserved_ends, unknown_label
+from provisa.gql.parameter_conditions import with_parameters
 from provisa.gql.translator_types import (
     AS_NODE,
     AS_NODE_ITEMS,
@@ -138,6 +141,7 @@ from provisa.gql.translator_union import (
     arm_place,
     each_value_once,
     holds_session_nodes,
+    key_names,
     of_one_type,
     typed_stage_name,
 )
@@ -820,37 +824,13 @@ def _reads_before_with(with_clause: WithClause) -> set[str]:  # REQ-347
     """The variables the WITH's WHERE reads that the WITH does not carry: openCypher's WHERE of a
     WITH sees the scope before the WITH as well as the names it gives (WithWhere7). A name a
     comprehension, quantifier, reduce or pattern comprehension binds is its own, not read."""
-    from provisa.gql.expr_ast import (
-        ListComprehension,
-        MapProjection,
-        PatternComprehension,
-        Quantifier,
-        Reduce,
-    )
-
     if with_clause.where is None:
         return set()
-    read: set[str] = set()
-    bound: set[str] = set()
-    for node in walk(with_clause.where.expression):
-        if isinstance(node, Variable):
-            read.add(node.name)
-        elif isinstance(node, MapProjection):
-            read.add(node.var)
-        elif isinstance(node, (ListComprehension, Quantifier)):
-            bound.add(node.var)
-        elif isinstance(node, Reduce):
-            bound.update((node.var, node.accumulator))
-        elif isinstance(node, PatternComprehension):
-            pattern = node.pattern
-            bound.update(p.variable for p in [*pattern.nodes, *pattern.rels] if p.variable)
-            if node.path_var:
-                bound.add(node.path_var)
     carried = {
         i.alias or (i.expression.name if isinstance(i.expression, Variable) else i.name)
         for i in with_clause.items
     }
-    return read - bound - carried
+    return free_names(with_clause.where.expression) - carried
 
 
 def _properties_read(node: Any, var: str) -> bool:
@@ -1077,6 +1057,30 @@ def _projected_name(item: "exp.Expr") -> exp.Identifier:
         return item.args["alias"]
     assert isinstance(item, exp.Column), "a RETURN item is named or a column"
     return exp.to_identifier(item.table) if isinstance(item.this, exp.Star) else item.this
+
+
+#: Meta of each column a grouping names of the row of a node of a union of labels: the node.
+_UNION_ROW = "provisa_union_row"
+
+
+def _group_by_keys(
+    rows: "exp.Expression",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    types: "Mapping[str | None, NodeMapping]",
+) -> None:
+    """A grouped WITH's rows of one type (of_one_type) carry the key of each node ``types`` gives
+    the type of, as an ungrouped WITH's star does: beside the columns it names of the node's row,
+    in its list and its grouping. A key is one node's, so the groups are the same."""
+    for select in rows.find_all(exp.Select):
+        held_in = {
+            c.meta[_UNION_ROW]: c.table
+            for c in select.expressions
+            if isinstance(c, exp.Column) and c.meta.get(_UNION_ROW) in types
+        }
+        for name, table in held_in.items():
+            for i, _ in enumerate(key_names(types[name])):
+                key = exp.column(f"__key{i}", table=table)
+                select.select(key, copy=False)
+                select.group_by(key.copy(), copy=False)
 
 
 #: The one row a statement that opens with an OPTIONAL MATCH starts from (_optional_start).
@@ -1337,9 +1341,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._stage_where: WhereClause | None = None
         # WITH RECURSIVE CTEs for self-referential variable-length paths
         self._recursive_ctes: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        # Set by PathFunctionsMixin when a recursive shortestPath is emitted
-        self._shortestpath_hops_col: exp.Expression | None = None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        self._shortestpath_is_all: bool = False
         # REQ-2135: the variables a triple binds → the column holding each one's RDF term
         self._term_vars: dict[str, exp.Expression] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # The columns the statement answers, where its readings carry ORDER BY keys beside them
@@ -1427,6 +1428,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # REQ-751: a session walk's path or relationship variable -> the walk's trail, its nodes'
         # and its relationships' lists (path_walk)
         self._walk_trails: dict[str, tuple[exp.Expression, exp.Expression]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        # REQ-348: a model walk's path variable -> the walk's own count of its hops
+        # (path_functions, shortest_by_length)
+        self._walk_hops: dict[str, exp.Expression] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-348: the node unions that name each node's graph identity (translator_union)
         self._graph_id_unions: set[str] = set()
         # path_var → (step_nodes, step_edges) for flat-JOIN paths
@@ -2048,16 +2052,49 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
     def _cut_column(self) -> "exp.Expr":
         """REQ-2135: 1 when any path bounded by the depth limit was cut there, else 0."""
-        cut = self._cut_checks[0]
-        for check in self._cut_checks[1:]:
-            cut = exp.Or(this=cut, expression=check)
         self._graph_vars[CUT_COLUMN] = GraphVarKind.CUT
-        return exp.alias_(
-            exp.Case(ifs=[exp.If(this=cut, true=exp.Literal.number(1))]).else_(
-                exp.Literal.number(0)
-            ),
-            alias=CUT_COLUMN,
+        # A shortest path search that stopped short says after how many hops, one more than them
+        # so that 1 is a walk cut at the depth limit (take_overrun).
+        ifs = [
+            exp.If(this=check, true=exp.Literal.number(check.meta[SEARCHED] + 1))
+            for check in self._cut_checks
+            if SEARCHED in check.meta
+        ]
+        walks = [check for check in self._cut_checks if SEARCHED not in check.meta]
+        if walks:
+            cut = walks[0]
+            for check in walks[1:]:
+                cut = exp.Or(this=cut, expression=check)
+            ifs.append(exp.If(this=cut, true=exp.Literal.number(1)))
+        return exp.alias_(exp.Case(ifs=ifs).else_(exp.Literal.number(0)), alias=CUT_COLUMN)
+
+    def _told_when_short(self, result: "exp.Select | exp.Union") -> "exp.Select | exp.Union":
+        """REQ-348: ``result`` with a row of its own where a shortest path search stopped short,
+        its cut column alone set: an answer of no rows has none to say it on."""
+        short = [check for check in self._cut_checks if SEARCHED in check.meta]
+        if not short:
+            return result
+        with_ = result.args.get("with_")
+        result.set("with_", None)
+        told = exp.select(
+            *(
+                self._cut_column()
+                if name.name == CUT_COLUMN
+                else exp.Alias(this=exp.null(), alias=name.copy())
+                for name in _answered_names(result)
+            )
+        ).where(exp.or_(*(check.copy() for check in short)))
+        found: list[exp.Expr] = []
+        for name in _answered_names(result):
+            column = exp.column(name.copy(), table="_found")
+            column.meta[ELEMENTS_BUILT] = True  # built by the rows it is read from
+            found.append(column)
+        rows = exp.select(*found).from_(
+            exp.alias_(exp.Subquery(this=result), alias="_found", table=True)
         )
+        both = exp.Union(this=rows, expression=told, distinct=False)
+        both.set("with_", with_)
+        return both
 
     def _fold_union_parts(self, result: "exp.Select | exp.Union") -> "exp.Select | exp.Union":
         """Fold UNION / UNION ALL parts into result. A part that carries the cut column and one
@@ -2150,13 +2187,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         order_exprs: list["exp.Expression"],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     ) -> "exp.Select | exp.Union":
         """Apply ORDER BY / LIMIT / OFFSET, wrapping in outer SELECT if needed."""
-        if self._shortestpath_hops_col is not None:
-            order_exprs = [
-                exp.Ordered(this=self._shortestpath_hops_col, nulls_first=False),
-                *order_exprs,
-            ]
-            if not self._shortestpath_is_all and self._ast.limit is None:
-                self._ast.limit = 1
         has_ordering = order_exprs or self._ast.limit is not None or self._ast.skip is not None
         of_whole_union = bool(self._ast.union_parts) and self._ast.modifiers_of_whole
         needs_outer = of_whole_union or bool(self._choice_sizes)
@@ -2322,14 +2352,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         defined = 0
         for (cte_name, cte_query), made in zip(stages, walks_by_stage, strict=True):
             for walk_name, walk_expr in self._recursive_ctes[defined:made]:
-                result = result.with_(walk_name, as_=walk_expr, recursive=True)
+                result = result.with_(walk_name, as_=walk_expr, copy=False)
             defined = made
             result = result.with_(cte_name, as_=cte_query)
             for typed_name, typed_query in typed.get(cte_name, []):
                 result = result.with_(typed_name, as_=typed_query)
         for cte_name, cte_expr in self._recursive_ctes[defined:]:
-            result = result.with_(cte_name, as_=cte_expr, recursive=True)
-        if self._recursive_ctes:
+            result = result.with_(cte_name, as_=cte_expr, copy=False)
+        if any(reads_itself(walk) for _name, walk in self._recursive_ctes):
             # The statement's WITH is recursive, whichever of its CTEs came first.
             result.args["with_"].set("recursive", True)
         return result, order_exprs
@@ -2360,7 +2390,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     earlier.setdefault(held.stage, {})[key] = (held, nm)
             carried = {held: read_as(held, p) for held, p in earlier.items()}
             names.add(name)
-            defined.setdefault(stage, []).append((name, of_one_type(stages[stage], drawn, carried)))
+            rows = of_one_type(stages[stage], drawn, carried)
+            types = {
+                (cu.drawn if cu.earlier is None else cu.earlier[0]): nm for cu, nm in picks.values()
+            }
+            _group_by_keys(rows, types)
+            defined.setdefault(stage, []).append((name, rows))
             return name
 
         def read_as(
@@ -2431,8 +2466,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             # Each part of a UNION orders, skips and limits its own rows before they are put
             # together (openCypher): its keys read its own variables, which the UNION has not.
             result = self._apply_order_limit(result, order_exprs)
+            told = self._told_when_short(result)
             if self._ast.union_parts:
-                result = self._fold_union_parts(_as_union_part(result, "_ub_first"))
+                # A part of two SELECTs is one relation, led by its own WITH.
+                part = _as_union_part if told is result else _in_subquery
+                told = self._fold_union_parts(part(told, "_ub_first"))
+            result = told
         return result
 
     def _mark_json_maps(self, result: "exp.Select | exp.Union") -> None:
@@ -3141,7 +3180,19 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         return self._lower_where(where)
 
     def _lower_where(self, where: WhereClause) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        return self._lower_expr(where.expression).transform(_timestamp_literal)
+        condition = with_parameters(where.expression, self.shared_parameter)
+        return self._lower_expr(condition).transform(_timestamp_literal)
+
+    def shared_parameter(self, var: str, name: str) -> Any:  # REQ-2518
+        """The parameter (``ParameterFact``) ``var.name`` names beside a result column; None where
+        it names no such one. A condition gives it a value where this statement reads the node's
+        table: rows a WITH carries, and an outer statement's, were read already."""
+        alias_nm = self._var_table.get(var)
+        nm = None if alias_nm is None else alias_nm[1]
+        if nm is None or var in self._cte_sources or var in self._lateral_bound:
+            return None
+        shared = nm.shared_parameter(name)
+        return None if shared is None else shared[1]
 
     def _row_count(self, value: int | CypherExpr, clause: str) -> int | exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """SKIP's or LIMIT's count as SQL: a whole number written, or an expression that reads no
@@ -3319,6 +3370,45 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             self._rel_var_endpoints[name], self._rel_var_forward_when.get(name), value
         )
 
+    def _carried_rel_value(self, name: str) -> exp.Expression:
+        """The typed relationship ``name`` as a WITH carries it: null where an OPTIONAL MATCH
+        matched none."""
+        value = self._typed_rel_value(name)
+        absent = self._temporal_context().relationship_absent(name)
+        if absent is None:
+            return value
+        return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=value)
+
+    def _grouped_graph_value(self, name: str, carried: bool) -> list[exp.Expression] | None:
+        """The grouping keys of the relationship or path ``name``, which is no column of the rows:
+        the columns its value is built from, which tell it apart and which the select list, and
+        an ORDER BY of a property of it, read. None for any other variable. ``carried``: a WITH
+        carries it."""
+        if name in self._varlen_rel_vars and not carried:
+            return _columns_read(self._varlen_rel_value(name))
+        if name in self._path_vars:
+            path = self._build_path_object(name)
+            # Null where an OPTIONAL MATCH matched none, whatever its columns hold there: its value
+            # alone puts those rows in one group.
+            return [path] if isinstance(path, exp.Case) else _columns_read(path)
+        if name not in self._rel_var_types:
+            return None
+        if name not in self._rel_var_endpoints:
+            return []
+        value = self._carried_rel_value(name) if carried else self._rel_value(name)
+        absent = self._temporal_context().relationship_absent(name)
+        if name not in self._rel_var_forward_when and absent is None:
+            return _columns_read(value)
+        # Matched either way, one relationship is met from both its ends, whose columns then differ;
+        # one an OPTIONAL MATCH did not match is null, whatever its near end is. The value alone is
+        # the same (graph_rewriter._grouped_below_json compares it).
+        via = self._rel_var_via.get(name)
+        kind = self._temporal_context().relationship_type(name)
+        assert kind is not None  # a pattern of named types binds it
+        of_value = [c for c in _columns_read(value) if isinstance(c, exp.Column)]
+        read = [] if via is None else [c for c in of_value if c.table == via[0]]
+        return [value, *read, kind]
+
     def _is_graph_element(self, name: str) -> bool:
         """Whether ``name`` is a node, relationship or path of the query."""
         return self._temporal_context().resolve_element_value(name) is not None
@@ -3403,6 +3493,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         """A node's row as the columns a grouping names: PostgreSQL groups by no row's star."""
         return [exp.column(c, table=held_in, quoted=True) for c in self._node_columns(nm)]
 
+    def _union_row_columns(self, name: str) -> list[exp.Column]:
+        """The row of the node ``name`` of a union of labels as the columns a grouping names."""
+        held_in = self._var_table[name][0]
+        row = [exp.column(c, table=held_in, quoted=True) for c in self._union_columns[name]]
+        for column in row:
+            column.meta[_UNION_ROW] = name
+        return row
+
     def _build_with_select_items(self, items: list[ReturnItem]) -> list[exp.Expr]:
         exprs: list[exp.Expr] = []
         split = self._carried_columns(items)
@@ -3455,12 +3553,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 # every relationship carries (its own properties beside it): a later pattern
                 # matches it again by it (translator_every_rel).
                 key = alias or bare
-                value = self._typed_rel_value(bare)
-                absent = self._temporal_context().relationship_absent(bare)
-                if absent is not None:
-                    # One an OPTIONAL MATCH matched none of goes on as null.
-                    none = exp.If(this=absent, true=exp.Null())
-                    value = exp.Case(ifs=[none], default=value)
+                value = self._carried_rel_value(bare)
                 exprs.append(exp.alias_(value, key, quoted=True))
                 exprs.append(
                     exp.alias_(
@@ -3488,6 +3581,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 held_in, meta = self._var_table[expr_text]
                 if expr_text in self._union_columns:
                     # A node of a union of labels goes on as its union's columns, read by name.
+                    if grouped:
+                        exprs.extend(self._union_row_columns(expr_text))
+                        continue
                     exprs.append(exp.Column(this=exp.Star(), table=exp.Identifier(this=held_in)))
                     continue
                 if expr_text in self._cte_sources and meta is None:

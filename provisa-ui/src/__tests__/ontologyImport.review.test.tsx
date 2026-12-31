@@ -34,6 +34,9 @@ vi.mock("../api/ontologyImport", async (importOriginal) => ({
 
 import { ImportReviewPanel } from "../components/admin/ontologyImport/ImportReviewPanel";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 const CONTRACT = { id: 9, name: "contract" } as GlossaryTermSummary;
 
 async function choose(testId: string, option: string) {

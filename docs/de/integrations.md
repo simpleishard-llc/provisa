@@ -86,11 +86,14 @@ Das Durchsuchen des Schemas (`getTables`, `getColumns`, Primär- und Fremdschlü
 
 Laden Sie [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) herunter (immer die neueste Version) und fügen Sie sie dem Treiberpfad Ihres Tools hinzu.
 
-JDBC-URL:
+Die JDBC-URL nennt die HTTP-Adresse des Servers. Hat der Server eine `https://`-Adresse, setzen Sie sie hinter `jdbc:provisa:`:
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
+
+Die zweite Form ist unverschlüsseltes HTTP. Ohne Port in der URL nimmt der Treiber Flight auf 8815 an. Bei einer https-URL nutzt auch die Flight-Verbindung TLS, und der Treiber prüft Zertifikat und Hostnamen des Servers.
 
 Die Authentifizierung nutzt die Standard-JDBC-Eigenschaften `user`/`password`. Der Treiber tauscht sie gegen ein Sitzungstoken und sendet es bei jeder Anfrage; eine abgelehnte Anmeldung lässt die Verbindung mit Status und Grund des Servers fehlschlagen. Provisa leitet die Rolle aus der angemeldeten Identität ab. Die optionale Eigenschaft `role` (oder `?role=` in der URL) bittet darum, als eine Rolle zu handeln, die der Benutzer hält, oder als eine kommagetrennte Menge solcher Rollen; eine Rolle, die der Benutzer nicht hält, wird abgelehnt. Auf einem Deployment ohne Auth-Provider gibt es keine Anmeldung, und der Benutzername wird als angeforderte Rolle genommen.
 
@@ -100,14 +103,14 @@ Die Authentifizierung nutzt die Standard-JDBC-Eigenschaften `user`/`password`. D
 
 1. Manage → Drivers → Provisa JDBC installieren
 2. Connect → Other Databases (JDBC)
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Geben Sie bei Aufforderung Ihren Benutzernamen und Ihr Passwort ein
 
 **DBeaver** (der JDBC-Pfad; der pgwire-Pfad steht oben)
 
 1. Database → New Connection → JDBC
 2. Treiber: `provisa-jdbc.jar` hinzufügen
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Geben Sie Ihren Benutzernamen und Ihr Passwort im Authentication-Tab ein
 
 **Power BI.** Nutzen Sie das ODBC-Gateway mit der Provisa-JDBC-ODBC-Brücke (im Installer enthalten).

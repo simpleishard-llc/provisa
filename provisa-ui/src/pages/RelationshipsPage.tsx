@@ -694,6 +694,7 @@ export function RelationshipsPage() {
         saving={rs.saving ? "new" : saving}
         problem={saveProblem}
         changingResolver={rs.changing}
+        rewritesMatches={rs.rewritesMatches}
         onSave={() => (form.targetType === "resolver" ? rs.save() : handleAdd())}
         onCancel={() => {
           setForm(EMPTY_FORM);

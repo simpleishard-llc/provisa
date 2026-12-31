@@ -228,7 +228,7 @@ async def test_the_only_stores_of_a_tables_columns_from_a_request_are_checked():
     from provisa.api.admin import schema_mutation, schema_mutation_ops
 
     for source in (
-        inspect.getsource(schema_mutation.Mutation.update_table),
+        inspect.getsource(schema_mutation.Mutation._update_table),
         inspect.getsource(schema_mutation_ops),
     ):
         assert source.index("table_hiding_refusal(") < source.index("table_repo.upsert(")

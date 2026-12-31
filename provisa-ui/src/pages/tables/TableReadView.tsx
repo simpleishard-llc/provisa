@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { ChartColumn, DatabaseZap, Eye, Pencil, ShieldCheck } from "lucide-react";
 import { Tip } from "../../components/Tip";
 import { SqlExplorerButton } from "../../components/SqlExplorerButton";
+import { FavoriteButton } from "../../components/FavoriteButton";
 import { ActionIcon, Badge, Box, Button, Group, Table, Text } from "@mantine/core";
 import { isPlatformSource } from "../../lib/platformSources";
 import type { NavigateFunction } from "react-router-dom";
@@ -51,6 +52,7 @@ import { TableEmbeddingLines } from "../../components/embedding/TableEmbeddingLi
 import { IdentityRead, LoadRead, QualityRead, QueryRead } from "./TableSectionsRead";
 import { dataProductField } from "./tableSectionFields";
 import { KeepsHistoryNote } from "./KeepsHistoryNote";
+import { definitionEdited } from "./generatedView";
 import { ComputedColumnRows } from "./ComputedColumnRows";
 
 /** How many cells a row of each column tab spans: the column's name and the tab's attributes. */
@@ -214,19 +216,27 @@ export function TableReadView({
       <fieldset className="panel-action-set">
         <Group justify="flex-start" wrap="wrap">
           <ReplicatingMark build={build} size="detail" />
+          {/* REQ-2425: a view is kept from its own page, where its favorite opens. */}
+          {viewsOnly && !table.withdrawn && (
+            <FavoriteButton
+              label={table.alias || table.tableName}
+              target={{ kind: "view", objectId: String(table.id) }}
+              data-testid="table-read-view-favorite"
+            />
+          )}
           {table.viewSql && (
             <SqlExplorerButton
               sql={table.viewSql}
               viewTable={table}
-              tip={t("tableReadView.editSqlTitle")}
+              tip={table.generatedFrom ? undefined : t("tableReadView.editSqlTitle")}
               data-testid="table-read-view-edit-sql"
             >
-              {viewsOnly
+              {viewsOnly && !table.generatedFrom
                 ? t("tableReadView.editSqlButton")
                 : t("tableReadView.openInExplorerButton")}
             </SqlExplorerButton>
           )}
-          {table.viewSql && onEditDefinition && registrar && (
+          {table.viewSql && onEditDefinition && registrar && definitionEdited(table) && (
             <Tip text={t("tableReadView.editDefinitionTitle")}>
               <Button
                 data-testid="table-read-view-edit-definition"

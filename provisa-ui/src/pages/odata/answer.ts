@@ -14,15 +14,10 @@
 // the results grid draws it.
 
 import type { StatementWarning } from "../../api/admin";
-
-/** The server's codes for "this answer was cut at a row limit" (compiler/row_limit.py). */
-const ROWS_CUT_CODES: ReadonlySet<string> = new Set([
-  "statement.rows_cut",
-  "statement.rows_cut_unchecked",
-]);
+import { rowsCutWarning } from "../../lib/statementWarnings";
 
 export function rowsCut(warnings: readonly StatementWarning[]): boolean {
-  return warnings.some((w) => ROWS_CUT_CODES.has(w.code));
+  return rowsCutWarning(warnings) !== undefined;
 }
 
 /** A row as the grid shows it: an expanded navigation property (an entity, or a list of them) as

@@ -71,24 +71,17 @@ from provisa.compiler.cte_utils import (
     folded_identifier,
     names_a_cte_in_scope,
     registered_spelling,
-    relations_of,
 )
 from provisa.compiler.definitions import NotAvailableHere
 
 from provisa.compiler.rls import (
-    RELATION_SAID,
-    SAID,
     Rule,
-    _said,
     _qualified_predicate,
     all_of,
     refuse_row_shadowed,
-    relation_of,
-    relation_said,
     any_of,
     cast_session_terms,
     every_row,
-    written_as_said,
 )
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
@@ -914,6 +907,34 @@ def hold_rows(
         _admit_row(gov, table_id, name, check, supplied, session_vars, kind=kind, label=label)
 
 
+def _matched_by_joins(
+    gov: "GovernanceContext", table_id: int, rule: Rule
+) -> set[str]:  # REQ-2188, REQ-039
+    """The registered columns of ``table_id`` that a join of ``rule`` may match by name, which the
+    rule names as no column: those its USING lists, whatever relation holds them, as a named column
+    is counted. A NATURAL join lists none, and matches what the physical tables hold, which the
+    model may not register: every column of a table the rule reads is counted for one."""
+    from provisa.compiler.stage2 import columns_in_order
+
+    joins = list(rule.find_all(exp.Join))
+    matched = {
+        _registered_column(gov, table_id, exp.Column(this=name.copy()))
+        for join in joins
+        for name in join.args.get("using") or []
+    }
+    if not any((join.args.get("method") or "").upper() == "NATURAL" for join in joins):
+        return matched
+    own = {name for name, _type in gov.all_columns.get(table_id, [])}
+    in_order = columns_in_order(gov)
+    for table in rule.find_all(exp.Table):
+        if names_a_cte_in_scope(table):
+            continue
+        held = in_order(table)
+        # A relation the model does not register may hold any name.
+        matched |= own if held is None else own.intersection(held)
+    return matched
+
+
 def _admit_new_values(
     tree: exp.Update,
     gov: "GovernanceContext",
@@ -935,6 +956,7 @@ def _admit_new_values(
     # read by it; a name of another relation is counted as it is written.
     read_by_place(read, columns_in_order(gov), bound=False)
     read_by_check = {_registered_column(gov, table_id, c) for c in read.find_all(exp.Column)}
+    read_by_check |= _matched_by_joins(gov, table_id, read)
     assignments: dict[str, exp.Expression] = {}
     for assignment in tree.expressions:
         if not isinstance(assignment, exp.EQ):
@@ -1004,45 +1026,10 @@ def _supplied(value: exp.Expression, params: list | None) -> exp.Expression | No
     return None
 
 
-#: REQ-039: the name a rule's references to its target are qualified by while it is bound, and
-#: what each relation of the rule's own is read by (numbered). Both begin with the reserved
-#: prefix, which no statement's text and no rule's may carry (REQ-266), so the client can neither
-#: choose nor shadow them.
+#: REQ-039: the name a rule's references to its target are qualified by while it is bound. It
+#: begins with the reserved prefix, which no statement's text and no rule's may carry (REQ-266),
+#: so the client can neither choose nor shadow it.
 TARGET = "_provisa_target"
-RULE_RELATION = "_provisa_rule"
-
-
-def _own_relations_reserved(rule: Rule) -> Rule:  # REQ-039
-    """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
-    in it -- read under a reserved name of its own, and each column that names one requalified to
-    it. Nothing the rule reads then answers to a name a client's statement may give the target, so
-    the rule's references to its row bind to the row under whatever alias the client chose. Which
-    relation a column names is :func:`rls.relation_of`'s to say, as on a read: beside
-    ``s.zones AS trips``, ``s.trips.id`` is no column of it. ``rule``'s tables are named by now
-    (``rls.name_tables_as_registered``), which that reading takes."""
-    rule = rule.copy()
-    columns = [(column, relation_of(column)) for column in rule.find_all(exp.Column)]
-    reserved: dict[int, str] = {}
-    for query in rule.find_all(exp.Select):
-        for item in relations_of(query):
-            if id(item) in reserved:
-                continue
-            name = f"{RULE_RELATION}_{len(reserved)}"
-            reserved[id(item)] = name
-            # A refusal quotes the relation as its author named it (REQ-266).
-            item.meta[RELATION_SAID] = relation_said(item)
-            alias = item.args.get("alias")
-            if isinstance(alias, exp.TableAlias):
-                alias.set("this", exp.to_identifier(name, quoted=True))
-            else:
-                item.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
-    for column, relation in columns:
-        if relation is not None and id(relation) in reserved:
-            column.meta.setdefault(SAID, _said(column))
-            column.set("table", exp.to_identifier(reserved[id(relation)], quoted=True))
-            column.set("db", None)
-            column.set("catalog", None)
-    return rule
 
 
 def over_target(
@@ -1051,7 +1038,7 @@ def over_target(
     """``rule``, a row rule on ``table_id``, bound to the row of the write's target ``table``: its
     references to its row -- bare, or qualified by a name the table goes by -- read the target
     under the alias the statement gives it, and every relation of the rule's own is read under a
-    reserved name (:func:`_own_relations_reserved`). The rule is bound as a read's is
+    reserved name (``rls.own_relations_reserved``). The rule is bound as a read's is
     (``stage2._own_rule``), under :data:`TARGET`, which nothing the client writes can name; a
     reference the rule makes to the client's own alias is no reference to its row, and is refused
     by name (``RuleNameUnanswered``). Only then do the row's references take the target's alias.
@@ -1062,14 +1049,11 @@ def over_target(
     rule is refused (:func:`rls.refuse_row_shadowed`)."""
     from provisa.compiler.stage2 import (  # noqa: PLC0415
         _alias_for,
-        _named_rule,
         _own_rule,
         as_governance_own,
     )
 
-    if written_as_said(rule):
-        rule = _named_rule(rule, gov)
-    bound = _own_rule(gov, table_id, _own_relations_reserved(rule), TARGET)
+    bound = _own_rule(gov, table_id, rule, TARGET)
     alias = _alias_for(table)
     for column in bound.find_all(exp.Column):
         qualifier = column.args.get("table")

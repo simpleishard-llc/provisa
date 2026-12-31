@@ -77,7 +77,7 @@ def _attachable(**settings) -> Source:
 
 def _replicated_only(**settings) -> Source:
     """A source Trino reaches only by replicating it."""
-    return Source(id="api", type=SourceType.grpc_remote, base_url="grpc://x.test:443", **settings)
+    return Source(id="api", type=SourceType.rss, base_url="https://x.test/feed.xml", **settings)
 
 
 def _table(source_id: str = "pg", **settings) -> SimpleNamespace:

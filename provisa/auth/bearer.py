@@ -53,6 +53,12 @@ def auth_active(state, surface: str) -> bool:
     """
     if getattr(state, "auth_config", None) is not None:
         return True
+    from provisa.auth import sign_in_turned_on
+
+    # REQ-120: another worker's setup may have turned it on.
+    sign_in_turned_on.confirm_off(state)
+    if state.auth_config is not None:
+        return True
     if getattr(state, "auth_middleware_active", False):
         raise RuntimeError(f"{surface} auth_config not configured")
     return False

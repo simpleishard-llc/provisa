@@ -19,7 +19,8 @@ scripts/build_sqlglot_compiled.py compiles with sqlglot's own modules in one myp
 on sqlglot's compiled build (sqlglot[c]) these classes are compiled subclasses of its compiled
 parsers: a compiled parser refuses an interpreted subclass, and ignores a method assigned to it.
 (A tokenizer is the exception: sqlglot's Tokenizer is interpreted and has ``__slots__``, which a
-compiled class can't subclass, so Provisa's is in dialects, on the core compiled here.)
+compiled class can't subclass, so Provisa's is in provisa.pgcatalog_core.pg_text, on the core
+provisa.pgcatalog_core.dollar_quotes compiles.)
 So it holds only classes and their overrides; what an override reads is a function of pg_syntax or
 semantic_dialect, which stay interpreted.
 
@@ -38,7 +39,6 @@ from sqlglot.parsers.oracle import OracleParser
 from sqlglot.parsers.postgres import PostgresParser
 from sqlglot.parsers.redshift import RedshiftParser
 from sqlglot.parsers.risingwave import RisingWaveParser
-from sqlglot.tokenizer_core import TokenizerCore
 from sqlglot.tokens import TokenType
 
 from provisa.transpiler import oracle_dialect, pg_syntax
@@ -268,20 +268,6 @@ class ProvisaOracleParser(OracleParser):
         **OracleParser.TYPE_LITERAL_PARSERS,
         exp.DType.TIMESTAMP: oracle_dialect.timestamp_literal,
     }
-
-
-class ProvisaPostgresTokenizerCore(TokenizerCore):
-    """sqlglot's tokenizer core, a ``$`` before a digit read as a placeholder's (REQ-913).
-
-    A dollar quote's tag follows an unquoted identifier's rules, so it never starts with a digit:
-    PostgreSQL reads ``$1,$2`` as two placeholders. sqlglot reads past the digit to the next ``$``
-    for a tag (``1,``) and takes the rest for a dollar quote."""
-
-    def _scan_string(self, start: str) -> bool:
-        if start == "$" and "0" <= self._peek <= "9":
-            self._add(TokenType.PARAMETER)
-            return True
-        return super()._scan_string(start)
 
 
 # The parsers of Provisa's PostgreSQL variants, each differing only in its FUNCTIONS table, which

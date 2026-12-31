@@ -53,6 +53,10 @@
     "deleteConsequence": "Se elimina el registro de la tabla.",
     "withdrawConsequence": "Ningún rol la lee por ninguna interfaz, ningún motor la conecta y se elimina su réplica. Su definición, permisos y relaciones se conservan, y Restituir la devuelve tal como estaba.",
     "withdrawnNote": "Retirada: ningún rol lee esta tabla hasta que se restituya. Su vista previa sigue leyéndola.",
-    "sourceWithdrawnNote": "Su origen {{source}} está retirado: ningún rol lee esta tabla hasta que se restituya el origen."
+    "sourceWithdrawnNote": "Su origen {{source}} está retirado: ningún rol lee esta tabla hasta que se restituya el origen.",
+    "generatedFrom": "SQL generado a partir de",
+    "generatedFromEntities": "Las entidades de la organización",
+    "generatedFromLibrary": "La biblioteca de referencia",
+    "generatedFromMetrics": "Sus métricas y dimensiones"
   }
 }

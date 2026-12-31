@@ -172,10 +172,17 @@ def _landed(value, data_type: str):
     cast = _DUCKDB_TYPES.get(data_type, data_type)
     if data_type == "VARBINARY":
         cast = "VARCHAR"  # a BYTES value is answered, and registered, as its hex text
-    (typed,) = duckdb.execute(f"SELECT CAST(? AS {cast})", [value]).fetchone()  # noqa: S608
+    [(typed,)] = duckdb.execute(f"SELECT CAST(? AS {cast})", [value]).fetchall()  # noqa: S608
     if isinstance(typed, datetime):
         return typed.replace(tzinfo=timezone.utc)  # Pinot's wall time is UTC
     return typed
+
+
+def test_typing_a_value_leaves_the_shared_default_connection_free():
+    # duckdb.execute() runs on the process's default connection. From DuckDB 2.0 a result not read
+    # to its end keeps it busy, and the next duckdb.sql() of any test in the process is refused.
+    assert _landed(1, "INTEGER") == 1
+    assert duckdb.sql("SELECT 2").fetchall() == [(2,)]
 
 
 def _same(left, right) -> bool:

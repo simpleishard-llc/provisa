@@ -232,6 +232,7 @@ def _openapi_state() -> SimpleNamespace:
         # topology (pet-store-pg is always registered too): the inlined read is still never
         # sent to it.
         source_types={API_SOURCE_ID: "openapi", "pgsrc": "postgresql"},
+        source_federation_hints={},
         source_dialects={API_SOURCE_ID: None, "pgsrc": "postgres"},
         source_dsns={},
         source_pools=handed(

@@ -9,7 +9,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import React, { useState, useCallback, useMemo, useRef } from "react";
+import React, { useState, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { X, Play, History, BarChart2 } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
 import { sql, PostgreSQL } from "@codemirror/lang-sql";
@@ -114,6 +114,19 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
   const [page, setPage] = useState(0);
   const resizingRef = useRef<{ col: string; startX: number; startW: number } | null>(null);
   const editorViewRef = useRef<EditorView | null>(null);
+  // REQ-2277: the dialog's own width decides whether the schema pane fits beside the editor: Polly
+  // narrows the dialog without narrowing the window. A body that reports no width has not been laid
+  // out.
+  const [body, setBody] = useState<HTMLDivElement | null>(null);
+  const [bodyWidth, setBodyWidth] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (body === null) return undefined;
+    const measure = () => setBodyWidth(body.clientWidth > 0 ? body.clientWidth : null);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [body]);
 
   const sqlSchema = useMemo(() => {
     const schema: Record<string, string[] | Record<string, string[]>> = {};
@@ -525,7 +538,7 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
             flexShrink: 0,
           }}
         >
-          <Group gap="0.75rem" wrap="nowrap">
+          <Group gap="0.25rem 0.75rem" style={{ flex: 1, minWidth: 0 }}>
             <Text fw={600} size="0.9rem" style={{ letterSpacing: "0.02em" }}>
               {t("sqlModelingModal.title")}
             </Text>
@@ -548,6 +561,7 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
             color="gray"
             aria-label={t("sqlModelingModal.close")}
             onClick={onClose}
+            style={{ flexShrink: 0 }}
             data-testid="sql-modeling-close"
           >
             <X size={14} />
@@ -555,8 +569,13 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
         </Group>
 
         {/* Body: sidebar + right pane */}
-        <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
+        <div
+          ref={setBody}
+          style={{ display: "flex", flex: 1, overflow: "hidden" }}
+          data-testid="sql-modeling-body"
+        >
           <SchemaSidebar
+            rowWidth={bodyWidth}
             domainGroups={domainGroups}
             expandedDomains={expandedDomains}
             toggleDomain={toggleDomain}
@@ -591,7 +610,9 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
               style={{
                 display: topTab === "sql" ? "flex" : "none",
                 flex: 1,
-                overflow: "hidden",
+                // Where the wrapped toolbars leave the results too little height, the pane scrolls.
+                overflowX: "hidden",
+                overflowY: "auto",
                 flexDirection: "column",
               }}
             >
@@ -599,7 +620,6 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                 {/* NL prompt bar */}
                 <Group
                   gap="0.5rem"
-                  wrap="nowrap"
                   style={{
                     padding: "0.4rem 0.75rem",
                     borderBottom: "1px solid var(--border)",
@@ -631,7 +651,7 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                       disabled={nlLoading}
                       aria-busy={nlLoading}
                       size="xs"
-                      style={{ flex: 1 }}
+                      style={{ flex: "1 1 12rem", minWidth: 0 }}
                       data-testid="sql-modeling-nl-input"
                     />
                   </Tip>
@@ -728,7 +748,6 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                 {/* Toolbar */}
                 <Group
                   gap="0.5rem"
-                  wrap="nowrap"
                   style={{
                     padding: "0.4rem 0.75rem",
                     borderBottom: "1px solid var(--border)",
@@ -792,10 +811,10 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                     w={120}
                     data-testid="sql-modeling-role"
                   />
-                  <div style={{ flex: 1 }} />
                   <Button
                     size="xs"
                     variant="default"
+                    style={{ marginInlineStart: "auto" }}
                     onClick={() => {
                       if (!required.validate(["sql"])) return;
                       handleExtractJoins();
@@ -808,7 +827,13 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
 
                 {/* Results tabs + content */}
                 <div
-                  style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}
+                  style={{
+                    flex: 1,
+                    minHeight: "16rem",
+                    display: "flex",
+                    flexDirection: "column",
+                    overflow: "hidden",
+                  }}
                 >
                   <Tabs
                     value={resultTab}
@@ -818,7 +843,6 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                   >
                     <Group
                       justify="space-between"
-                      wrap="nowrap"
                       style={{
                         borderBottom: "1px solid var(--border)",
                         flexShrink: 0,

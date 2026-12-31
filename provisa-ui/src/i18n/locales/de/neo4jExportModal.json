@@ -17,6 +17,7 @@
     "statementsImported_one": "{{count}} Anweisung importiert.",
     "statementsImported_other": "{{count}} Anweisungen importiert.",
     "errorsSuffix_one": " ({{count}} Fehler: {{first}})",
-    "errorsSuffix_other": " ({{count}} Fehler: {{first}})"
+    "errorsSuffix_other": " ({{count}} Fehler: {{first}})",
+    "keptAsText": "Als Text gespeichert, da Neo4j keinen Typ dafür hat: {{names}}"
   }
 }

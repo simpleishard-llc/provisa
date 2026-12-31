@@ -229,6 +229,7 @@ def _golden(
         "name_withheld": hub["display_name"] is None and hub["display_reason"] is None,
         "views": views,
         "hidden_count": adopted["hidden_count"],
+        "request_domains": adopted["request_domains"],
         "domains": adopted["domains"],
     }
 

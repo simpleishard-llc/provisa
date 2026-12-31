@@ -33,11 +33,12 @@ import type { DropNotice, GNode } from "../components/graph/graph-model";
 import type { SchemaRel } from "../components/graph/graph-schema-types";
 import {
   MAX_SCHEMA_HOPS,
+  MAX_SCHEMA_PATHS,
   shortestSchemaPaths,
   type SchemaStep,
 } from "../components/graph/schemaPath";
 import {
-  dropPath,
+  dropRoutes,
   labelsRead,
   noDropPath,
   pathThrough,
@@ -178,7 +179,7 @@ export function buildDropExpansion(
   const routes = branches.map((branch) => {
     const written = variablesByLabel(branch);
     const { vars, several } = variablesRead(written, scope);
-    const found = dropPath(schemaRels, [...vars.keys()], reachable, parameterized, scope);
+    const found = dropRoutes(schemaRels, [...vars.keys()], reachable, parameterized, scope);
     return { written, vars, several, found };
   });
   const held = [...new Set(routes.flatMap((r) => [...r.written.keys()]))];
@@ -200,7 +201,16 @@ export function buildDropExpansion(
       .filter((h): h is number => h !== null);
     return noPath(compoundLabel, held, hops.length > 0 ? Math.min(...hops) : null);
   }
-  return writtenParts(query, labelled, starts, (label) => label);
+  const { taken, leftOut } = routesTaken(branches, starts);
+  const names = [...new Set(leftOut.map(patternOf))].join("; ");
+  const notices: DropNotice[] =
+    names === "" ? [] : [{ key: "graphFrame.cypherDropLeftOut", values: { routes: names } }];
+  return writtenParts(
+    query,
+    { ...labelled, notices: [...labelled.notices, ...notices] },
+    taken,
+    (label) => label,
+  );
 }
 
 /**
@@ -419,6 +429,35 @@ interface DropStart {
   paths: SchemaStep<SchemaRel>[][];
 }
 
+/** ``route`` as Cypher writes it, so two of the same labels and other types are told apart. */
+const patternOf = (route: readonly SchemaStep<SchemaRel>[]): string =>
+  `(${route[0].from})${route.map((s) => `-[:${s.edge.type}]-(${s.to})`).join("")}`;
+
+/**
+ * The starts a drop adds of each branch's, and the paths it leaves out (REQ-1586, amended
+ * 2026-12-30). Every link one hop away is taken. Of longer paths each branch has its best, then its
+ * next while the drop has fewer than MAX_SCHEMA_PATHS: each is a part of the query, and the next
+ * drop's are added to every part. A branch that may write takes its first start alone.
+ */
+function routesTaken(branches: readonly string[], starts: DropStart[][]) {
+  const count = starts.map((of, b) => {
+    if (mayWrite(branches[b])) return Math.min(of.length, 1);
+    return of.length > 0 && of[0].paths[0].length === 1 ? of.length : Math.min(of.length, 1);
+  });
+  const more = (b: number) => !mayWrite(branches[b]) && count[b] < starts[b].length;
+  let total = count.reduce((sum, n) => sum + n, 0);
+  for (let round = 1; total < MAX_SCHEMA_PATHS && starts.some((_, b) => more(b)); round++)
+    starts.forEach((_, b) => {
+      if (total >= MAX_SCHEMA_PATHS || !more(b) || count[b] > round) return;
+      count[b]++;
+      total++;
+    });
+  return {
+    taken: starts.map((of, b) => of.slice(0, count[b])),
+    leftOut: starts.flatMap((of, b) => of.slice(count[b]).flatMap((s) => s.paths)),
+  };
+}
+
 /** ``query`` with what each of its branches adds, ``starts`` (none: its columns are nulls).
  * ``columnOf`` names a step's columns, by the label it reaches. */
 function writtenParts(
@@ -437,14 +476,17 @@ function writtenParts(
   });
 
   // One free (rel, target) variable pair per step of each path, the same names in every part so
-  // the parts return the same columns: a slot is a path's step counted from its end (the dropped
-  // label is the same column in every part), named on the first part that has it. Each path gets
+  // the parts return the same columns: a slot is a path's step counted from its end and, before the
+  // end, the label it reaches (the dropped label is the same column in every part, and a label on
+  // the way has a column named for it), named on the first part that has it. Each path gets
   // its own OPTIONAL MATCH: a single-hop pattern resolves one relationship mapping, so alternation
   // is not a spelling the translator accepts.
   const slots = new Map<string, Pair>();
   const counters = new Map<string, number>();
+  const slotKey = (path: number, fromEnd: number, label: string) =>
+    fromEnd === -1 ? `${path}.-1` : `${path}.${fromEnd}.${label}`;
   const slotOf = (path: number, fromEnd: number, label: string) => {
-    const key = `${path}.${fromEnd}`;
+    const key = slotKey(path, fromEnd, label);
     const known = slots.get(key);
     if (known) return known;
     const suffix = nameOf(columnOf(label));
@@ -476,7 +518,7 @@ function writtenParts(
       return `OPTIONAL MATCH (${anchor})${chain}`;
     });
     const keys = new Set(
-      paths.flatMap((steps, p) => steps.map((_, i) => `${p}.${i - steps.length}`)),
+      paths.flatMap((steps, p) => steps.map((s, i) => slotKey(p, i - steps.length, s.to))),
     );
     return { anchor, keys, lines };
   });
@@ -581,7 +623,18 @@ const NUMERIC_TYPES = new Set([
   "float8",
 ]);
 
-/** The WHERE clauses binding a parameterized node's native filter columns, for those given a value. */
+const BOOLEAN_TYPES = new Set(["boolean", "bool"]);
+
+/** ``v`` as a Cypher literal of ``type``: a number and true or false bare, anything else a string. */
+function cypherLiteral(v: string, type: string): string {
+  const base = (type ?? "").toLowerCase();
+  if (NUMERIC_TYPES.has(base)) return v;
+  if (BOOLEAN_TYPES.has(base) && /^(true|false)$/i.test(v)) return v.toLowerCase();
+  return `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+}
+
+/** The WHERE clauses giving a parameterized node's parameters their values, for those given one,
+ * each by its plain name: the only one Cypher knows (REQ-2518). */
 export function nativeFilterClauses(
   varName: string,
   filterColumns: { name: string; type: string }[],
@@ -589,11 +642,5 @@ export function nativeFilterClauses(
 ): string[] {
   return filterColumns
     .filter((col) => params[col.name] !== "")
-    .map(({ name, type }) => {
-      const v = params[name];
-      const lit = NUMERIC_TYPES.has((type ?? "").toLowerCase())
-        ? v
-        : `'${v.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
-      return `${varName}._nf_${name} = ${lit}`;
-    });
+    .map(({ name, type }) => `${varName}.${name} = ${cypherLiteral(params[name], type)}`);
 }

@@ -57,6 +57,7 @@
     "sparqlDropEdgeParameterized": "{{name}} führt zu einer Tabelle, die zum Lesen Argumente braucht, und über eine solche kann kein Pfad führen. Nichts wurde hinzugefügt.",
     "sparqlDropNoProperty": "Keine Klasse in diesem Ergebnis hat {{name}}. Nichts wurde hinzugefügt.",
     "sparqlDropLeftOut": "{{shown}} von {{total}} gleich kurzen Pfaden hinzugefügt; die übrigen wurden ausgelassen.",
+    "cypherDropLeftOut": "Diese Wege wurden weggelassen: {{routes}}.",
     "sparqlDropCut": "Das Ergebnis hat sein LIMIT von {{limit}} erreicht: Weitere Zeilen werden ausgelassen.",
     "cypherPathNoKey": "Die Pfade zwischen {{from}} und {{to}} brauchen den Schlüssel jedes Knotens, und einer von ihnen hat keinen.",
     "cypherDropNoLabel": "Die Knoten dieses Ergebnisses haben kein Label, und seine Abfrage hat keine Beziehung, die ihnen eines gibt: Geben Sie einem Knoten ein Label und ziehen Sie erneut. Nichts wurde hinzugefügt.",

@@ -21,6 +21,7 @@ from __future__ import annotations
 import functools
 
 import sqlglot.expressions as exp
+from provisa.compiler.join_groups import put_in_place
 from provisa.transpiler.node_names import pg_type_name
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
@@ -420,7 +421,7 @@ def _with_out_columns(tree: exp.Expr) -> exp.Expr:
     for table in list(tree.find_all(exp.Table)):
         named = one_column_function(table) or scalar_function_row(table)
         if named is not None:
-            table.replace(named)
+            put_in_place(table, named)
     for table in tree.find_all(exp.Table):
         call = table.this
         if not isinstance(call, exp.Anonymous) or table.alias_column_names:

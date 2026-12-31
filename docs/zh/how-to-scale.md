@@ -60,6 +60,22 @@ provisa run --mode coordinator
 
 ---
 
+## 繁忙的 worker 进程 {: #a-busy-worker-process }
+
+一个节点可以在相同的端口上运行多个 worker 进程。监管进程大约每秒两次询问每个 worker 是否有响应。未及时响应的 worker 会被终止并替换，该 worker 持有的所有连接都会丢失。
+
+Provisa 自带的启动方式等待 120 秒：`docker-compose.app.yml` 的容器，以及设置了 `PROVISA_WORKERS` 的 `start-ui-install.sh`。uvicorn 默认的 5 秒太短，因为当某个耗时较长的步骤占用 Python 解释器时，worker 无法响应。内存中有一个包含 3,000,000 个关系的图投影时，一次垃圾回收用了 5.2 秒。
+
+如果您自行使用 `--workers` 启动 uvicorn，请为它设置相同的上限：
+
+```bash
+uvicorn main:app --workers 8 --timeout-worker-healthcheck 120
+```
+
+卡住的 worker 仍会在 120 秒后被替换。在此之前，它的客户端会等待，监管进程也不会检查其他 worker。
+
+---
+
 ## 到数据源的连接 {: #connections-to-a-source }
 
 每个 worker 进程为每个数据源维护自己的连接池。一个连接池最多打开 `pool_max` 个连接，默认为 10 个。当所有连接都被占用时，下一个请求会等待空闲连接。

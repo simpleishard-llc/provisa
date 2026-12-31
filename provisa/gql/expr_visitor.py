@@ -28,6 +28,7 @@ import json
 import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from dataclasses import replace
 from typing import Any, Protocol, cast
 
 import sqlglot.expressions as exp
@@ -69,7 +70,12 @@ from provisa.gql.expr_ast import (
 from provisa.gql import spatial, temporal, vectors
 from provisa.gql.terms import axiom_table_iri
 from provisa.gql.translator_helpers import _and_all, _json_valued
-from provisa.gql.translator_types import NODE_ID_FUNCTIONS, UNION_NODE, CypherTranslateError
+from provisa.gql.translator_types import (
+    NODE_ID_FUNCTIONS,
+    UNION_NODE,
+    WRITTEN,
+    CypherTranslateError,
+)
 from provisa.transpiler.quantified_lists import uncast
 
 #: A regex's leading inline flags, which PostgreSQL takes only at the regex's start.
@@ -1024,7 +1030,7 @@ class ExprLowering:
             and node.obj.name.lower() == "properties"
             and len(node.obj.args) == 1
         ):
-            keyed = Property(obj=node.obj.args[0], name=node.name)
+            keyed = replace(node, obj=node.obj.args[0])
             if isinstance(keyed.obj, MapLiteral) or self._ctx.reads_map(keyed):
                 return self._lower_Property(keyed)  # properties(m) of a map is m (openCypher)
             if isinstance(keyed.obj, Variable) and (
@@ -1074,7 +1080,10 @@ class ExprLowering:
         if held is not None:  # REQ-2173: a date's, a time's or a date time's own parts
             zone = self._ctx.temporal_zone(node.obj)
             return temporal.value_property(held, self.lower(node.obj), node.name, zone)
-        return self._ctx.resolve_property(self.lower(node.obj), node.name)
+        read = self.lower(node.obj)
+        if node.written:
+            read.meta[WRITTEN] = True
+        return self._ctx.resolve_property(read, node.name)
 
     def _lower_LabelPredicate(self, node: LabelPredicate) -> exp.Expression:
         # A variable's label test is resolved by its name, wherever its row is held: lowered, a
@@ -2175,7 +2184,7 @@ class ExprLowering:
             and node.index.kind == "string"
         ):
             # m['k'] is m.k: the key's value as it is, not its JSON.
-            return self.lower(Property(obj=node.obj, name=str(node.index.value)))
+            return self.lower(Property(obj=node.obj, name=str(node.index.value), written=True))
         key = node.index
         if isinstance(key, FunctionCall) and key.name.lower() == "tostring" and len(key.args) == 1:
             key = key.args[0]

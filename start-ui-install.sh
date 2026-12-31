@@ -69,8 +69,12 @@ if [ -n "$IDP" ] && [ "$IDP" != "basic" ] && [ "$IDP" != "firebase" ]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# A later start knows this one for its own checkout's by its directory (own-processes.sh).
+cd "$SCRIPT_DIR"
 # REQ-2223: a virtual environment out of step with uv.lock stops the start here.
 "$SCRIPT_DIR/scripts/ensure-venv-in-step.sh" "$SCRIPT_DIR" || exit 1
+OWN_CHECKOUT="$SCRIPT_DIR"
+. "$SCRIPT_DIR/scripts/own-processes.sh"
 # A named demo's directory: this checkout's demo/named/<name>/, or -- for a published demo (REQ-2049)
 # -- its bundle, pulled from where the project publishes demos (PROVISA_DEMO_REGISTRY names another)
 # into $PROVISA_HOME/demos/<name>/<version>: `--demo weblogs` pulls its latest, `--demo
@@ -120,49 +124,6 @@ if [ -n "$DEMO_NAME" ]; then
 fi
 LOG_DIR="$SCRIPT_DIR/.logs"
 mkdir -p "$LOG_DIR"
-
-# Print PIDs holding a TCP port. macOS ships no `timeout` binary and `lsof -i`
-# can block while scanning a process whose fds are stuck on a hung mount — such
-# an lsof enters uninterruptible (U) state and ignores SIGKILL, so we must NOT
-# `wait` on it. Poll for completion up to ~3s, then move on (empty on timeout),
-# leaking the stuck lsof rather than hanging the script.
-lsof_pids() {
-  local port="$1" tmp lp _w
-  tmp=$(mktemp 2>/dev/null) || tmp="${TMPDIR:-/tmp}/.provisa-lsof.$$"
-  # -S 2: bound lsof's own kernel stat/readlink calls with a 2s alarm so a stalled
-  # network mount (smbfs) can't wedge it in uninterruptible (U) state — without this,
-  # lsof scanning a process with an fd on a hung SMB share becomes an unkillable zombie.
-  lsof -S 2 -bnP -i ":$port" -t >"$tmp" 2>/dev/null &
-  lp=$!
-  for _w in $(seq 1 6); do
-    kill -0 "$lp" 2>/dev/null || break
-    sleep 0.5
-  done
-  kill -9 "$lp" 2>/dev/null || true   # may be uninterruptible; never wait on it
-  cat "$tmp" 2>/dev/null || true
-  rm -f "$tmp" 2>/dev/null || true
-}
-
-# True (0) if something is listening on 127.0.0.1:$1. Uses an `nc -z` connect probe
-# (1s timeout) — it touches only the loopback socket, never the process/fd table, so
-# a stalled network mount (smbfs) cannot wedge it the way `lsof -i` can. This is the
-# preferred "is the port free yet?" check; lsof_pids() is reserved for the rare case
-# where we must map a still-occupied port to an unknown PID to evict it.
-port_in_use() {
-  local port="$1"
-  nc -z -G 1 127.0.0.1 "$port" >/dev/null 2>&1
-}
-
-# Wait up to $2 seconds for port $1 to become free, probing once per second without
-# scanning fds. Returns 0 when free, 1 on timeout.
-wait_port_free() {
-  local port="$1" secs="$2" _i
-  for _i in $(seq 1 "$secs"); do
-    port_in_use "$port" || return 0
-    sleep 1
-  done
-  ! port_in_use "$port"
-}
 
 # Running under WSL? (Windows kernel string leaks into /proc/version). This matters because Claude
 # Desktop runs on the Windows side, across the WSL VM boundary.
@@ -248,20 +209,13 @@ is_exfat() {
   esac
 }
 
-# Singleton: a second copy of this script would share ~/.provisa-server-version,
-# and each instance's version watcher cross-triggers backend restarts in the others
-# (restart storm). Kill any previous instance and the process group it owns
-# (backend + UI + watchers) before starting. A previous instance is a shell running this script
-# ("bash ./start-ui-install.sh --demo", as the shebang starts it), not any command line that only
-# mentions it: a `bash -c` launcher that starts the script (devcontainer-smoke's runCmd) has the
-# name in its arguments, and killing it killed the launcher (exit 137) before the script printed.
-_instance_re='^[^ ]*sh( -[^ c]+)* [^ ]*start-ui-install\.sh( |$)'
-for _other in $(pgrep -f "$_instance_re" 2>/dev/null); do
-  [ "$_other" = "$$" ] && continue
+# Singleton: a second copy of this script from this checkout would share its ports and its logs, and
+# each one's restarts would end the other's servers. End any previous instance and everything it started (backend + UI +
+# watchers) before starting. Another checkout's instance is left running: if it holds a port this
+# start needs, the port check below names it.
+for _other in $(own_launchers); do
   echo "Stopping previous start-ui-install.sh instance (PID $_other) and its services..."
-  kill -CONT "-$_other" 2>/dev/null || true   # un-stop the process group if suspended
-  kill -9 "-$_other" 2>/dev/null || true       # kill whole group: script + uvicorn + vite + watchers
-  kill -9 "$_other" 2>/dev/null || true         # and the leader directly, if not a group leader
+  own_end_tree "$_other"
 done
 
 # Load .env if present
@@ -278,6 +232,8 @@ fi
 "$SCRIPT_DIR/rust/ensure-local-build.sh" || exit 1
 
 export PROVISA_API_PORT="${PROVISA_API_PORT:-8001}"
+# The port vite serves the UI on (provisa-ui/vite.config.ts reads the same variable).
+export PROVISA_UI_PORT="${PROVISA_UI_PORT:-3000}"
 # The backend's gRPC, Arrow Flight and MCP ports (server.grpc_port / server.flight_port / mcp.port,
 # REQ-1913), set here so the startup banner prints the port the backend binds. MCP is on by
 # default in dev too (parity with the native tier) so the Explore -> MCP panel and the
@@ -509,23 +465,20 @@ export PROVISA_E2E_SHAREPOINT_CERT_HOST="${PROVISA_E2E_SHAREPOINT_CERT_HOST:-$SC
 mkdir -p "$PROVISA_E2E_FILE_LAKE_HOST" "$PROVISA_E2E_HIVE_WAREHOUSE_HOST"
 COMPOSE_FILES="-f docker-compose.core.yml -f docker-compose.dev-install.yml -f docker-compose.e2e-mounts.yml"
 
-# Kill any previously running backend BEFORE resetting the control-plane database.  The singleton
-# killer above (`kill -9 "-$_other"`) targets the old script's process GROUP, which only covers
-# it when the script IS the group leader (PGID == PID).  When launched from a non-interactive
-# shell (`nohup … & disown`), PGID belongs to the parent, so the group kill fails silently and
-# the old uvicorn survives into the demo-reset block below.  If reset then runs while that old
-# uvicorn is alive, `control_plane_pg reset` terminates its backend connections, the SQLAlchemy
-# pool reconnects to the freshly-created but uninitialised database, and the very next query
-# (`sources` table lookup during "reconcile landed tables") fails with
+# End this checkout's previous backend and UI BEFORE resetting the control-plane database: a backend
+# still alive during `control_plane_pg reset` reconnects to the freshly-created but uninitialised
+# database, and the new start fails with
 #   asyncpg.exceptions.UndefinedTableError: relation "sources" does not exist
-# followed by `Application startup failed. Exiting.`
-# Unconditional (no port_in_use guard): pkill is a no-op when nothing matches, and the guard
-# `nc -z -G 1` is macOS-only — on Linux it errors out and always returns "not in use".
-pkill -CONT -f "uvicorn main:app" 2>/dev/null || true
-for _pre_uvicorn in $(pgrep -f "uvicorn main:app" 2>/dev/null); do
-  pkill -9 -P "$_pre_uvicorn" 2>/dev/null || true
-  kill -9 "$_pre_uvicorn" 2>/dev/null || true
-done
+# They outlive their launcher when it was killed; and a dead reloader's worker, re-parented to PID 1,
+# is in no record, so it is found by the port it holds. A port held by anything else stops the start
+# here, before the reset: the control plane may be that server's.
+stop_previous_servers() {
+  echo "Stopping any previous UI/backend processes (ports $PROVISA_UI_PORT/$PROVISA_API_PORT)"
+  own_end_recorded
+  own_free_port "$PROVISA_API_PORT" "the backend's, PROVISA_API_PORT" || return 1
+  own_free_port "$PROVISA_UI_PORT" "the UI's, PROVISA_UI_PORT" || return 1
+}
+stop_previous_servers || exit 1
 
 if [ "$DEMO" = true ]; then
   # A demo is native and touches no Docker; its servers (petstore-mock, graphql-demo) run as host
@@ -754,34 +707,9 @@ if [ "$DEMO" = true ]; then
   _seed_petstore
 fi
 
-# Kill any existing UI and backend processes.
-# uvicorn --reload spawns a reloader parent + a multiprocessing-forked worker child.
-# The worker has a different cmdline so pattern-kill on "uvicorn main:app" misses it.
-# If the reloader is already dead the worker is re-parented to PID 1 — must kill by port.
-echo -n "Stopping any previous UI/backend processes (ports 3000/$PROVISA_API_PORT)"
-# A prior run suspended with Ctrl-Z leaves its backend + reload worker STOPPED
-# (T state) but still bound to port $PROVISA_API_PORT. SIGCONT first so they can actually
-# die, then kill every reloader AND its worker children (there may be several).
-pkill -CONT -f "uvicorn main:app" 2>/dev/null || true
-for _pid in $(pgrep -f "uvicorn main:app" 2>/dev/null); do
-  pkill -9 -P "$_pid" 2>/dev/null || true   # multiprocessing worker children
-  kill -9 "$_pid" 2>/dev/null || true       # the reloader itself
-done
-# Un-stop and kill any prior Vite/UI process group holding port 3000 by name (no fd
-# scan). Only fall back to the lsof PID-by-port lookup if the port is STILL held —
-# i.e. an orphan we can't match by command — so a normal restart never scans SMB.
-pkill -CONT -f "node.*vite" 2>/dev/null || true
-pkill -9 -f "node.*vite" 2>/dev/null || true
-port_in_use 3000 && lsof_pids 3000 | xargs kill -9 2>/dev/null || true
-# Same for the backend port: the uvicorn pattern-kill above handles the common case;
-# only probe-then-lsof if a straggler (e.g. a reload worker re-parented to PID 1) lingers.
-port_in_use "$PROVISA_API_PORT" && lsof_pids "$PROVISA_API_PORT" | xargs kill -9 2>/dev/null || true
-for _i in $(seq 1 10); do
-  port_in_use "$PROVISA_API_PORT" || break
-  echo -n "."
-  sleep 1
-done
-echo " OK"
+# Again just before the launch: the steps above can take minutes, and a server that took a port
+# meanwhile would answer the health checks below in place of this start's.
+stop_previous_servers || exit 1
 
 # Telemetry (ops) store — default embedded DuckDB (no separate process, no
 # startup delay). Set PROVISA_OPS_DB_URL to point telemetry at another store
@@ -903,6 +831,7 @@ start_headless_nodes() {
   local _i=0
   for _r in "${DEMO_HEADLESS_REGIONS[@]}"; do
     _i=$((_i + 1))
+    own_free_port "$((PROVISA_API_PORT + _i))" "the headless node of region $_r's" || exit 1
     env "${_BACKEND_ENV[@]}" PROVISA_REGION="$_r" \
       PROVISA_PGWIRE_PORT=0 PROVISA_MCP_PORT=0 PROVISA_BOLT_PORT=0 PROVISA_AIRPORT_PORT=0 \
       GRPC_PORT="$((50051 + 100 * _i))" FLIGHT_PORT="$((8815 + 100 * _i))" \
@@ -910,6 +839,7 @@ start_headless_nodes() {
         --timeout-graceful-shutdown 10 \
         >> "$LOG_DIR/backend-$_r.log" 2>&1 &
     HEADLESS_PIDS+=($!)
+    own_record "backend-$_r" "$!"
   done
 }
 
@@ -1003,7 +933,9 @@ start_backend() {
   # core at a time, so a load test on a multi-core host needs a worker per core to use them.
   local _serve_args=( --reload --reload-dir provisa --reload-dir config )
   if [ -n "${PROVISA_WORKERS:-}" ]; then
-    _serve_args=( --workers "$PROVISA_WORKERS" )
+    # The supervisor replaces a worker that does not answer its ping within this many seconds:
+    # uvicorn's default of 5 kills one that is busy (the reason is in docker-compose.app.yml).
+    _serve_args=( --workers "$PROVISA_WORKERS" --timeout-worker-healthcheck 120 )
     # The launch's identity and worker count, inherited by every worker (REQ-1900): the first
     # worker does the once-per-launch boot work (schema DDL, seeds, config apply) and records it
     # under this id, the others skip to their per-worker half and all start at the same time;
@@ -1034,6 +966,7 @@ start_backend() {
       --timeout-graceful-shutdown 10 \
       >> "$LOG_DIR/backend.log" 2>&1 &
   BACKEND_PID=$!
+  own_record backend "$BACKEND_PID"
   if [ "$FAULTHANDLER" = true ]; then
     echo "Backend pid $BACKEND_PID: kill -USR1 $BACKEND_PID dumps all thread stacks to $LOG_DIR/backend.log (reload children log their own pid there)"
   fi
@@ -1042,14 +975,12 @@ start_backend() {
 restart_backend() {
   echo ""
   echo "Restarting backend (Ctrl-R)..."
-  pkill -9 -P "$BACKEND_PID" 2>/dev/null || true
-  kill -9 "$BACKEND_PID" 2>/dev/null || true
+  own_end_recorded backend
   wait "$BACKEND_PID" 2>/dev/null || true
-  # We just killed BACKEND_PID and its workers by PID above; only reach for the
-  # fd-scanning lsof lookup if the backend port is somehow still held (orphan
-  # re-parented to PID 1). Probe with /dev/tcp first so the common path never scans SMB.
-  port_in_use "$PROVISA_API_PORT" && lsof_pids "$PROVISA_API_PORT" | xargs kill -9 2>/dev/null || true
-  wait_port_free "$PROVISA_API_PORT" 10 || true
+  if ! own_free_port "$PROVISA_API_PORT" "the backend's, PROVISA_API_PORT"; then
+    echo "Backend not restarted: free the port, then press Ctrl-R again."
+    return 0
+  fi
   start_backend
   echo "Backend restarted (PID $BACKEND_PID)."
 }
@@ -1131,7 +1062,7 @@ if [ -n "$DEMO_NAME" ] && [ -f "$_NAMED_DIR/setup.yaml" ]; then
   fi
 fi
 
-echo "Starting Provisa UI on port 3000..."
+echo "Starting Provisa UI on port $PROVISA_UI_PORT..."
 is_exfat "$SCRIPT_DIR/provisa-ui" && find "$SCRIPT_DIR/provisa-ui" -name "._*" -delete 2>/dev/null || true
 # Load nvm and switch to the Node version .nvmrc pins, installing it when it is missing.
 export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
@@ -1154,9 +1085,10 @@ start_ui() {
   VITE_AUTH_ENABLED="${IDP:+true}" npx vite --host 0.0.0.0 \
     >> "$LOG_DIR/ui.log" 2>&1 &
   UI_PID=$!
+  own_record ui "$UI_PID"
 }
 
-# Stream Vite's build output live while polling port 3000. Returns 0 when the
+# Stream Vite's build output live while polling its port. Returns 0 when the
 # dev server answers, 1 if the process died, 2 on timeout (still building).
 wait_for_ui() {
   echo "Building UI with Vite (live output below)..."
@@ -1164,7 +1096,7 @@ wait_for_ui() {
   UI_TAIL_PID=$!
   local rc=2
   for _i in $(seq 1 60); do
-    if curl -sf http://localhost:3000 > /dev/null 2>&1; then rc=0; break; fi
+    if curl -sf http://localhost:$PROVISA_UI_PORT > /dev/null 2>&1; then rc=0; break; fi
     if ! kill -0 "$UI_PID" 2>/dev/null; then rc=1; break; fi
     sleep 1
   done
@@ -1172,7 +1104,7 @@ wait_for_ui() {
   wait "$UI_TAIL_PID" 2>/dev/null || true
   UI_TAIL_PID=""
   case "$rc" in
-    0) echo "UI ready on http://localhost:3000 (PID $UI_PID)" ;;
+    0) echo "UI ready on http://localhost:$PROVISA_UI_PORT (PID $UI_PID)" ;;
     1) echo "UI dev server crashed — see $LOG_DIR/ui.log" ;;
     2) echo "UI still building after 60s — continuing; see $LOG_DIR/ui.log" ;;
   esac
@@ -1182,11 +1114,12 @@ wait_for_ui() {
 restart_ui() {
   echo ""
   echo "Restarting UI with clean Vite cache (Ctrl-U)..."
-  kill "$UI_PID" 2>/dev/null || true
+  own_end_recorded ui
   wait "$UI_PID" 2>/dev/null || true
-  pkill -9 -f "node.*vite" 2>/dev/null || true
-  # Only scan fds (lsof) if the port is still held after the name-based kill above.
-  port_in_use 3000 && lsof_pids 3000 | xargs kill -9 2>/dev/null || true
+  if ! own_free_port "$PROVISA_UI_PORT" "the UI's, PROVISA_UI_PORT"; then
+    echo "UI not restarted: free the port, then press Ctrl-U again."
+    return 0
+  fi
   # Clear Vite's compiled-config temp and dep-optimization cache so the next
   # start recompiles vite.config.ts and re-bundles deps from scratch.
   rm -rf "$SCRIPT_DIR/provisa-ui/node_modules/.vite-temp" \
@@ -1206,7 +1139,7 @@ echo ""
 if [ "$DEMO" = true ]; then
   echo "Provisa running (demo mode):"
   echo "  Backend: http://localhost:$PROVISA_API_PORT  (logs: tail -f $LOG_DIR/backend.log)"
-  echo "  UI:      http://localhost:3000"
+  echo "  UI:      http://localhost:$PROVISA_UI_PORT"
   echo "  Control plane (platform + tenant registries): ${CP_STORE_DESC:-unknown}"
   print_query_surfaces
   echo ""
@@ -1218,7 +1151,7 @@ if [ "$DEMO" = true ]; then
 else
   echo "Provisa running (install mode):"
   echo "  Backend: http://localhost:$PROVISA_API_PORT  (logs: tail -f $LOG_DIR/backend.log)"
-  echo "  UI:      http://localhost:3000"
+  echo "  UI:      http://localhost:$PROVISA_UI_PORT"
   echo "  Control plane (platform + tenant registries): ${CP_STORE_DESC:-unknown}"
   print_query_surfaces
   echo ""
@@ -1297,7 +1230,9 @@ fi
 # Watch ~/.provisa-server-version for mtime changes and send USR1 to restart backend.
 # Developer workflow: `touch ~/.provisa-server-version` after editing Python files on T9.
 _VERSION_FILE="${HOME}/.provisa-server-version"
-touch "$_VERSION_FILE" 2>/dev/null || true
+# Made once, never touched by a start: every checkout's watcher reads it, and a new mtime restarts
+# their backends.
+[ -e "$_VERSION_FILE" ] || touch "$_VERSION_FILE"
 # mtime lookup MUST be portable: `stat -f %m` is BSD/macOS. On Linux `stat -f` means
 # --file-system and prints filesystem info (Free/Available block counts) that fluctuate under any
 # disk activity — so on Linux it "changed" every poll and USR1-restarted the backend every 2s

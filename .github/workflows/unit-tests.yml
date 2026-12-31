@@ -98,6 +98,9 @@ jobs:
         # moves them, so slow neighbours in one file ran one after another on one worker for 7 to 11
         # minutes while the others were done, and a shard with an average load took 20:21 (run 51725024350).
         env:
+          # A release asset a test downloads is asked of GitHub's API with the job's read-only token: without
+          # one the runner address's 60 requests an hour answer 403 (tests/unit/test_workflow_release_asset_token.py).
+          GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: scripts/ci
           PROVISA_COLLECTED_IDS: ${{ github.workspace }}/ids.txt
           PROVISA_UNIT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}

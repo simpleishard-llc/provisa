@@ -23,6 +23,8 @@ fragment ColumnFields on TableColumnType {
       precision
     }
   }
+  masksCopiedFrom
+  readersCopiedFrom
   alias
   computedSqlAlias
   computedGqlAlias
@@ -255,6 +257,7 @@ query TagsQuery {
       value
       description
     }
+    sensitive
     requiresCitation
     required
     allowedDomains
@@ -346,6 +349,10 @@ fragment ListedTableFields on RegisteredTableType {
   sourceWithdrawn
   viewSql
   viewSqlWithheld
+  generatedFrom {
+    kind
+    entity
+  }
   materialize
   productIds
   dqContract
@@ -471,6 +478,10 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     apiEndpointError
     viewSql
     viewSqlWithheld
+    generatedFrom {
+      kind
+      entity
+    }
     dqContract
     profilerSourceId
     queryTemplate
@@ -1698,6 +1709,23 @@ fragment BulkDeleteResult on BulkDeleteResult {
 # REQ-2133: the built-in preflight a view's Hold on failing checks option applies.
 query HoldOnFailingChecksSource {
   holdOnFailingChecksSource
+}
+
+# REQ-2516: whether the caller's save of a materialized view would wait as a request.
+query MaterializeViewBecomesRequest(
+  $domainId: String!
+  $viewSql: String
+  $viewMetrics: ViewMetricsInput
+  $reads: [String!]
+  $tableId: Int
+) {
+  materializeViewBecomesRequest(
+    domainId: $domainId
+    viewSql: $viewSql
+    viewMetrics: $viewMetrics
+    reads: $reads
+    tableId: $tableId
+  )
 }
 
 # REQ-204: whether an approval hook is in force, for the table and source forms' approval flag.

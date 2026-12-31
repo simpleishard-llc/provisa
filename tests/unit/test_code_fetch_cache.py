@@ -175,8 +175,9 @@ def test_a_table_with_no_ttl_asks_its_code_every_read(state, worker):
 
 
 def test_a_code_source_not_built_in_is_not_kept(state):
-    """Only the built-in types the amendment names (openapi, graphql_remote) are kept."""
-    assert fetch_cache.FETCH_CACHED_TYPES == frozenset({"openapi", "graphql_remote"})
+    """Only the built-in types the amendment names (openapi, graphql_remote) are kept, and gRPC,
+    read live by default through its built-in code (REQ-2491 (4))."""
+    assert fetch_cache.FETCH_CACHED_TYPES == frozenset({"openapi", "graphql_remote", "grpc_remote"})
     assert (
         FetchCache("acme", "shop", _TYPES["shop"], "h1", "account-a").plan(_call(1, "orders"))
         is None

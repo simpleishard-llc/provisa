@@ -124,11 +124,17 @@ def against_base(
     the transaction that applies so that what is named is what that apply acts on.
     """
     from provisa.core.env_files import load as load_files
+    from provisa.core.env_identity import readdressed, renames
     from provisa.core.env_repo import files_at
 
-    return compare(
-        carried(load_files(files_at(org_id, base_sha))), carried(incoming), carried(current)
+    theirs = carried(incoming)
+    # A table under another alias on one side is still that table: each side is read at the paths
+    # the incoming model has, so two renames of one table are one conflict and one is none.
+    base, ours = (
+        readdressed(side, renames(theirs, side), theirs)
+        for side in (carried(load_files(files_at(org_id, base_sha))), carried(current))
     )
+    return compare(base, theirs, ours)
 
 
 async def detect(

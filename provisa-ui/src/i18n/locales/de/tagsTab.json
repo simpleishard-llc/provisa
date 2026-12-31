@@ -45,6 +45,8 @@
     "policy_hidden": "Ausgeblendet",
     "policy_optional": "Optional",
     "policy_required": "Erforderlich",
+    "sensitiveLabel": "Sensible Daten",
+    "sensitiveDesc": "Eine Spalte mit diesem Tag ist eine sensible Spalte. Wer ändert, wie sie verborgen wird, braucht das Recht sensitive_data. Zum Ein- oder Ausschalten ist dieses Recht in jeder Domäne nötig.",
     "requiredLabel": "Erforderlich",
     "requiredDesc": "Jedes Objekt der unter „Gilt für“ genannten Arten muss dieses Tag tragen. Fehlt es, erscheint das Objekt im Tag-Bericht als fehlend.",
     "createButton": "Tag erstellen",

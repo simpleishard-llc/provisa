@@ -422,11 +422,16 @@ export function planVault(a: VaultAnswers, t: TFunction): ModelPlan {
 // Creating the plan
 // ---------------------------------------------------------------------------------------------
 
+interface Registered {
+  success: boolean;
+  message: string;
+  requested?: boolean;
+}
+
 export interface CreateApi {
-  registerEntity: (
-    input: Record<string, unknown>,
-  ) => Promise<{ success: boolean; message: string }>;
-  registerFact: (input: Record<string, unknown>) => Promise<{ success: boolean; message: string }>;
+  /** ``requested``: it became a request (REQ-2516), so nothing is made of it yet. */
+  registerEntity: (input: Record<string, unknown>) => Promise<Registered>;
+  registerFact: (input: Record<string, unknown>) => Promise<Registered>;
   /** Every relationship in one action, each answering for itself, in the order given (REQ-1914). */
   createRelationships: (
     inputs: Record<string, unknown>[],
@@ -440,7 +445,7 @@ export interface CreatedTable {
   name: string;
   primitive: "entity" | "fact" | "relationship";
   role: Role;
-  status: "created" | "failed" | "notReached";
+  status: "created" | "requested" | "failed" | "notReached";
   message?: string;
   /** The tables a created fact or relationship relates to. */
   relatesTo: string[];
@@ -520,6 +525,7 @@ export async function createPlan(
   ];
   const out: CreatedTable[] = [];
   let stopped = false;
+  const waiting = new Set<string>(); // the tables that became requests: not there to relate yet
   for (const table of ordered) {
     const row: CreatedTable = {
       id: table.id,
@@ -538,8 +544,9 @@ export async function createPlan(
         table.primitive === "entity"
           ? await api.registerEntity(input)
           : await api.registerFact(input);
-      row.status = res.success ? "created" : "failed";
+      row.status = res.success ? (res.requested ? "requested" : "created") : "failed";
       if (!res.success) row.message = res.message;
+      if (row.status === "requested") waiting.add(row.name);
     } catch (e) {
       row.status = "failed";
       row.message = e instanceof Error ? e.message : String(e);
@@ -568,18 +575,22 @@ export async function createPlan(
     }
   }
   const relRows: CreatedTable[] = [];
+  const made: CreatedTable[] = [];
   const inputs: Record<string, unknown>[] = [];
   for (const { table, rel } of rels) {
     const source = names[table.id] ?? table.name;
     const target = targetName(rel.target, names);
-    relRows.push({
+    const relRow: CreatedTable = {
       id: `rel:${table.id}`,
       name: `${source} → ${target}`,
       primitive: "relationship",
       role: table.role,
       status: "notReached",
       relatesTo: [target],
-    });
+    };
+    relRows.push(relRow);
+    if (waiting.has(source) || waiting.has(target)) continue;
+    made.push(relRow);
     inputs.push(relationshipInput(virtual[source] ?? source, virtual[target] ?? target, rel));
   }
   out.push(...relRows);
@@ -587,13 +598,13 @@ export async function createPlan(
   // All of them in one action, built once; each relationship answers for itself (REQ-1914).
   try {
     const results = await api.createRelationships(inputs);
-    relRows.forEach((row, i) => {
+    made.forEach((row, i) => {
       row.status = results[i].success ? "created" : "failed";
       if (!results[i].success) row.message = results[i].message;
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    for (const row of relRows) {
+    for (const row of made) {
       row.status = "failed";
       row.message = message;
     }

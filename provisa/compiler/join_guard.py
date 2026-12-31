@@ -540,6 +540,15 @@ class _Resolver:
         self.view_instances: set[int] = set()  # each marked view's own instance
         self.view_edges: set[frozenset[int]] = set()  # a view's instance and its SQL's instances
         self._layouts: dict[int, _Layout] = {}  # a scope -> its columns, read once (_Layout)
+        # (scope, table, column) -> what resolve() and touched() trace it to. A statement whose
+        # CTEs each read those before them (a path search's steps) has twice as many ways back
+        # through them for each, all to the same answer. Kept only where the trace met no column
+        # it was already tracing: what a column of a recursive CTE is there depends on where the
+        # trace began. One that met none is on no such loop, so it is the same from anywhere.
+        self._resolved: dict[tuple[int, str, str], set[_Base]] = {}
+        self._touched: dict[tuple[int, str, str], set[int]] = {}
+        self._resolve_met = 0  # the times each has met a column it was already tracing
+        self._touched_met = 0
 
     def _layout(self, scope: Scope) -> _Layout:
         layout = self._layouts.get(id(scope))
@@ -689,8 +698,17 @@ class _Resolver:
         no registered table, and a name nothing in reach holds."""
         marker = (id(scope), column.table, column.name)
         if marker in seen:
+            self._resolve_met += 1
             return set()
-        seen = seen | {marker}
+        kept = self._resolved.get(marker)
+        if kept is None:
+            met = self._resolve_met
+            kept = self._resolve(scope, column, seen | {marker})
+            if self._resolve_met == met:
+                self._resolved[marker] = kept
+        return kept
+
+    def _resolve(self, scope: Scope, column: exp.Column, seen: frozenset) -> set[_Base]:
         if column.table:
             # A CTE the statement names without reading it in this FROM still relates its rows
             # to the rows around the reference: it is resolved as the CTE it names.
@@ -721,8 +739,17 @@ class _Resolver:
         value a CTE or a derived table computes, each instance that value is computed from."""
         marker = (id(scope), column.table, column.name)
         if marker in seen:
+            self._touched_met += 1
             return set()
-        seen = seen | {marker}
+        kept = self._touched.get(marker)
+        if kept is None:
+            met = self._touched_met
+            kept = self._touch(scope, column, seen | {marker})
+            if self._touched_met == met:
+                self._touched[marker] = kept
+        return kept
+
+    def _touch(self, scope: Scope, column: exp.Column, seen: frozenset) -> set[int]:
         plain = self.resolve(scope, column)
         if plain:
             return {b.instance for b in plain}

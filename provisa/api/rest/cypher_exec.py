@@ -118,7 +118,7 @@ async def _execute_call_body(
 
     plan = await _govern_and_route_compiled(
         # REQ-913: the semantic statement as the translator built it, with its values.
-        entry_statement(put.tree, resolved_params),
+        entry_statement(put.tree, resolved_params, cypher=True),
         role_id,
         # A CALL body is one fragment of a composed result, never a cache entry of its own.
         cache_hint=NO_CACHE_HINT,

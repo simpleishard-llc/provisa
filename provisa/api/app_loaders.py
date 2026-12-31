@@ -288,7 +288,7 @@ def _process_kafka_sources(
         # + CREATE CATALOG so it loads regardless of start order; native engines no-op).
         if register_catalogs:
             state.federation_engine.register_kafka_catalog(
-                ks, catalog_name_for_source(state, "kafka", source_id)
+                ks, catalog_name_for_source(state, "kafka", source_id, None)
             )
         for topic in ks.get("topics", []):
             topic_id = topic.get("id", "")
@@ -328,7 +328,9 @@ def fixed_catalog_for_engine(state: "AppState") -> str | None:
     return fixed_catalog_for(engine)
 
 
-def catalog_name_for_source(state: "AppState", source_type: str, source_id: str) -> str:  # REQ-1730
+def catalog_name_for_source(  # REQ-1730
+    state: "AppState", source_type: str, source_id: str, federation_hints: dict | None
+) -> str:
     """The physical catalog a registered source's tables resolve to under the ACTIVE engine.
 
     Order: (1) a fixed-catalog warehouse engine (see ``fixed_catalog_for_engine``) pins every
@@ -346,7 +348,12 @@ def catalog_name_for_source(state: "AppState", source_type: str, source_id: str)
     ATTACH_R/SCAN — vs FETCH, or no Trino connector at all) — a type can produce its rows by
     running a query on another engine while STILL having its own LIVE Trino connector
     (prometheus, whose rows Trino scrapes directly; google_sheets is the same case, ATTACH_R).
+
+    REQ-2491 (4): ``federation_hints`` are the source's own (None: its kind holds none). A Neo4j
+    or SPARQL source has a Trino catalog only when they ask for it to be read live; one read as a
+    copy has none, and is named under the materialize-store catalog as (2) names it.
     """
+    from provisa.codesource.languages import served_by_code
     from provisa.compiler.naming import org_prefixed_catalog
     from provisa.core.request_context import active_env, require_current_org
     from provisa.federation.connector_base import LIVE_IN_PLACE
@@ -372,7 +379,11 @@ def catalog_name_for_source(state: "AppState", source_type: str, source_id: str)
         from provisa.federation.trino_connectors import TRINO_CONNECTORS
 
         connector = TRINO_CONNECTORS.get(source_type)
-        if connector is None or connector.mechanism not in LIVE_IN_PLACE:
+        if (
+            connector is None
+            or connector.mechanism not in LIVE_IN_PLACE
+            or not served_by_code(source_type, federation_hints)
+        ):
             org_id = require_current_org()
             return engine_rt.materialize_store_target(org_id)[0]
     return org_prefixed_catalog(
@@ -434,7 +445,9 @@ def _populate_source_catalog_names(
         # The base name comes from the source id alone — that is what create_catalog physically
         # names the catalog (provisa/core/catalog.py:116) and what native engines attach by.
         # `src.database` is the remote database/tenant the connector talks to, not a catalog.
-        state.source_catalogs[src.id] = catalog_name_for_source(state, src.type.value, src.id)
+        state.source_catalogs[src.id] = catalog_name_for_source(
+            state, src.type.value, src.id, src.federation_hints
+        )
         state.source_dialects[src.id] = src.dialect or ""
         state.source_cache[src.id] = {
             "cache_enabled": src.cache_enabled,
@@ -442,6 +455,10 @@ def _populate_source_catalog_names(
         }
         if src.federation_hints:
             state.source_federation_hints[src.id] = dict(src.federation_hints)
+        else:
+            # A source that stopped asking to be read live (REQ-2491 (4)) asks for nothing here
+            # too, as update_source leaves it on the worker that saved it.
+            state.source_federation_hints.pop(src.id, None)
         if src.allowed_domains:
             state.source_allowed_domains[src.id] = list(src.allowed_domains)
 
@@ -1609,8 +1626,10 @@ async def _load_masking_rules(  # REQ-040, REQ-263, REQ-1677
     col_types_converted: dict[int, list[ColumnMetadata]],
     roles: list[dict],
     role_chains: dict[str, list[str]] | None = None,
+    tables: "Iterable[dict]" = (),
 ) -> None:
     """Load masking rules from table_columns and publish them as state.masking_rules.
+    ``tables``: the build's, whose views' times read from a masked column are masked with it.
 
     REQ-2059: each role reads a column through the first entry of its mask list the role holds
     (its chain, REQ-1677: the role and its ancestors); an entry with no mask, or none held, leaves
@@ -1715,6 +1734,10 @@ async def _load_masking_rules(  # REQ-040, REQ-263, REQ-1677
         masked.append((table_id, col_name, masks, data_type))
     masked = await _with_synthetic_masks(conn, masked, col_types_converted, rules)
     masked = await _with_ruled_masks(conn, masked, state.ruled_columns, col_types_converted, rules)
+    from provisa.mv.bitemporal_inherit import read_time_masks
+
+    faked = {(table_id, column) for (table_id, _role), cols in rules.items() for column in cols}
+    masked = [*masked, *read_time_masks(masked, faked, tables)]
     for role in roles:
         for key, cols in reader_masks(masked, role["id"], chains[role["id"]]).items():
             rules.setdefault(key, {}).update(cols)

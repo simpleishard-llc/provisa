@@ -32,7 +32,7 @@
       "sync": "每個目錄上次同步是甚麼時候？",
       "requests": "哪些要求在等待審查？"
     },
-    "toggleTooltip": "Polly，你的數據助手",
+    "toggleTooltip": "Polly，你的數據助手。拖曳即可移動。",
     "notSetUpTitle": "Polly 尚未設定",
     "needsVendor": "Polly 需要先設定 LLM 供應商和憑證才能對話。",
     "needsVendorReason": "Polly 需要先設定 LLM 供應商和憑證才能對話（{{reason}}）。",

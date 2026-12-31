@@ -86,7 +86,10 @@ def source_catalogs(cfg) -> dict[str, str]:
     """The catalog each source is read under, as boot sets ``state.source_catalogs``."""
     token = current_org.set(_BOOT.org_id)
     try:
-        catalogs = {s.id: catalog_name_for_source(_BOOT, s.type.value, s.id) for s in cfg.sources}
+        catalogs = {
+            s.id: catalog_name_for_source(_BOOT, s.type.value, s.id, s.federation_hints)
+            for s in cfg.sources
+        }
     finally:
         current_org.reset(token)
     catalogs[_ADMIN_SOURCE] = naming.source_to_catalog(_ADMIN_SOURCE)

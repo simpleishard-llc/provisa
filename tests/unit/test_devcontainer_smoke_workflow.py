@@ -29,6 +29,7 @@ WORKFLOW = REPO / ".github" / "workflows" / "devcontainer-smoke.yml"
 PATHS = [
     ".devcontainer/**",
     "start-ui-install.sh",
+    "scripts/own-processes.sh",
     "rust/build-local.sh",
     "rust/ensure-local-build.sh",
     "scripts/stage_duckdb_extensions.py",
@@ -93,11 +94,12 @@ def test_the_api_call_is_one_the_ui_server_forwards_and_that_needs_no_sign_in():
     assert '"/health",' in middleware
 
 
-def _instance_re() -> str:
-    script = (REPO / "start-ui-install.sh").read_text()
-    found = re.findall(r"^_instance_re='([^']+)'$", script, re.M)
+def _launcher_re() -> str:
+    script = (REPO / "scripts" / "own-processes.sh").read_text()
+    found = re.findall(r"^_own_launcher_re='([^']+)'$", script, re.M)
     assert len(found) == 1, found
-    assert 'for _other in $(pgrep -f "$_instance_re" 2>/dev/null); do' in script
+    assert 'for pid in $(pgrep -f "$_own_launcher_re"); do' in script
+    assert "for _other in $(own_launchers); do" in (REPO / "start-ui-install.sh").read_text()
     return found[0]
 
 
@@ -124,7 +126,7 @@ def test_the_scripts_singleton_stops_a_previous_copy_but_not_the_shell_that_laun
     try:
         time.sleep(1)
         listed = subprocess.run(
-            ["pgrep", "-f", _instance_re()], capture_output=True, text=True, check=False
+            ["pgrep", "-f", _launcher_re()], capture_output=True, text=True, check=False
         ).stdout.split()
         matched = {name for name, proc in procs.items() if str(proc.pid) in listed}
         # The launcher's own background copy is a copy too; the launcher is not.

@@ -17,6 +17,7 @@
     "statementsImported_one": "{{count}} स्टेटमेंट आयात किया गया।",
     "statementsImported_other": "{{count}} स्टेटमेंट आयात किए गए।",
     "errorsSuffix_one": " ({{count}} त्रुटि: {{first}})",
-    "errorsSuffix_other": " ({{count}} त्रुटियाँ: {{first}})"
+    "errorsSuffix_other": " ({{count}} त्रुटियाँ: {{first}})",
+    "keptAsText": "टेक्स्ट के रूप में रखा गया, क्योंकि Neo4j में इनके लिए कोई प्रकार नहीं है: {{names}}"
   }
 }

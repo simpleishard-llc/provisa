@@ -1063,8 +1063,10 @@ class TestDataChanges:
         standard = yaml.safe_load(
             resources.files("provisa.core").joinpath("standard_roles.yaml").read_text()
         )
-        # refresh_mv is Polly's alone: the admin refresh's right (schema_mutation.refresh_mv)
-        rights = {**RIGHTS_OF, "refresh_mv": frozenset({"table_registration"})}
+        # refresh_mv is Polly's alone: the admin refresh's rights (schema_mutation.refresh_mv), a
+        # view's author among them (REQ-2516)
+        refresh = frozenset({"table_registration", "create_view"})
+        rights = {**RIGHTS_OF, "refresh_mv": refresh}
         shipped = {f["name"]: f for f in declared()}
         for tool in _DATA_CHANGES:
             needs = rights[tool]

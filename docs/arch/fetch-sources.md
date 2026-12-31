@@ -87,4 +87,5 @@ already on PyPI, npm or Maven Central.
 | Stripe spec on `raw.githubusercontent.com` | read by the build-time bake script; the wheel ships the baked spec |
 | OpenLineage producer `github.com/provisa-dev/provisa` | an identifier in emitted events |
 | `api.github.com` in `provisa/core/env_remote.py` and the GitHub GraphQL brand | services you choose to connect |
+| `github.com` and `gist.github.com` in `provisa/node/install.py` | compared with the addresses in a code source's npm lockfile, to refuse a Git entry that is not at a whole commit |
 | UI links and vendored-file provenance comments | never fetched by the browser |

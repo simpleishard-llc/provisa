@@ -33,6 +33,9 @@ import { ApplyRefused, applyPreview, type ImportReview } from "../api/ontologyIm
 import { ApplyImportDialog } from "../components/admin/ontologyImport/ApplyImportDialog";
 import { TermReadView } from "../components/admin/TermReadView";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 /** The fixture with account approved as the same entity as the term "account". */
 const DECIDED: ImportReview = {
   ...REVIEW,

@@ -267,14 +267,14 @@ charset-normalizer==3.4.7 \
     --hash=sha256:edac0f1ab77644605be2cbba52e6b7f630731fc42b34cb0f634be1a6eface56a \
     --hash=sha256:fea24543955a6a729c45a73fe90e08c743f0b3334bbf3201e6c4bc1b0c7fa464
     # via requests
-chdb==4.2.0 ; sys_platform != 'win32' \
-    --hash=sha256:70aeea83cba1ff30861912710d44abd3d6032deff938c52f0e3ee03e24d4fbb3
+chdb==4.5.1 ; sys_platform != 'win32' \
+    --hash=sha256:5be90041f16a06f9641f96415277b069659e32635fd5a9e9496bacd993627ce9
     # via provisa
-chdb-core==26.5.0 ; sys_platform != 'win32' \
-    --hash=sha256:0004a5528287d3eec757a223e851a3b68a485675881a09bb4fa7b5116035b3c7 \
-    --hash=sha256:4902bdf2e58e49567dbfcb8d9b88607edf6d472f6c21f33c4674574e0444bd28 \
-    --hash=sha256:85ddbf675b4a070aa5abb79456b0a08643273dcf3977dc39f347c8acf846c804 \
-    --hash=sha256:a4b896feb536b75b0cae0612410e3cc93e8161d41eab9bd55720303aef1aa047
+chdb-core==26.11.1 ; sys_platform != 'win32' \
+    --hash=sha256:ba0a0575bc303b948e5b90a1ec1f1ae826cc1a96ea3c69f1a1f49882863816f6 \
+    --hash=sha256:d1da1f019a3f2785c688daea321b7c11ceb1160760b1566c0a36bce5ef41fe75 \
+    --hash=sha256:e24887b441f980f31b62d72b9894901ec756335af5ff7191ab17de368e57ff16 \
+    --hash=sha256:f7392dffe9ac1ffabd8aa5451cbbafa9fd426872340b588bfd71a78605a9c7f9
     # via chdb
 click==8.4.2 \
     --hash=sha256:9a6cea6e60b17ebe0a44c5cc636d94f09bd66142c1cd7d8b4cd731c4917a15f6 \
@@ -1339,15 +1339,15 @@ pure-sasl==0.6.2 \
     # via
     #   impyla
     #   thrift-sasl
-pyarrow==24.0.0 \
-    --hash=sha256:1617043b99bd33e5318ae18eb2919af09c71322ef1ca46566cdafc6e6712fb66 \
-    --hash=sha256:25ea65d868eb04015cd18e6df2fbe98f07e5bda2abefabcb88fce39a947716f6 \
-    --hash=sha256:295f0a7f2e242dabd513737cf076007dc5b2d59237e3eca37b05c0c6446f3826 \
-    --hash=sha256:3b13dedfe76a0ad2d1d859b0811b53827a4e9d93a0bcb05cf59333ab4980cc7e \
-    --hash=sha256:6165461f55ef6314f026de6638d661188e3455d3ec49834556a0ebbdbace18bb \
-    --hash=sha256:6233c9ed9ab9d1db47de57d9753256d9dcffbf42db341576099f0fd9f6bf4810 \
-    --hash=sha256:85fe721a14dd823aca09127acbb06c3ca723efbd436c004f16bca601b04dcc83 \
-    --hash=sha256:f7616236ec1bc2b15bfdec22a71ab38851c86f8f05ff64f379e1278cf20c634a
+pyarrow==26.0.1 \
+    --hash=sha256:217497a51fd41abb74502ba2f4900872e0944c226945c02ee8a1cb4f81df3392 \
+    --hash=sha256:40aea57ab8bd3cf35a11e604cd7d0c7436dc90d1ce9b88b6711ef2f1a232968e \
+    --hash=sha256:6c18167774fb599d42444b7ac558a893d49e750fb14232b538955e6f0d1d51ea \
+    --hash=sha256:73534fbda7f73cab0791b569b93112d4c9e1546cedd0f309d1f69889beb6a08f \
+    --hash=sha256:9379f0d1056cad6866c4697aec83a15830202ec7e0bd52f8bd508b316260fa61 \
+    --hash=sha256:93affcbd8a343e98dc19e9ec8fe17271ebf8fe98102d8b7454175074409f8b72 \
+    --hash=sha256:a2c5e9cec45b318917b630dc040cf197aef624d94866ab2c8e709708057123d2 \
+    --hash=sha256:c718bf97a92a6dea97fd1062c3b9f9e2e83cb9cc926e752289fa4ffff41738f9
     # via
     #   chdb
     #   chdb-core

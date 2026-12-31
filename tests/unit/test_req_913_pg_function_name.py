@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.result_shape import UnnamedCall, _pg_function_name, _pg_spelled_name
+from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 
 _HEAD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:[([]|$)")
 
@@ -145,7 +147,6 @@ _WRITTEN = [
     "percentile_cont(0.5) WITHIN GROUP (ORDER BY a)",
     "row_number() OVER (ORDER BY a)",
     "lead(a, 1) OVER (ORDER BY a)",
-    "now()",
     "current_date",
     "current_timestamp",
     "localtimestamp",
@@ -195,6 +196,12 @@ def test_written_calls_named_as_before(node: exp.Func) -> None:
         ("bool_and(a)", "bool_and"),
         ("date_trunc('day', ts)", "date_trunc"),
         ("current_date", "current_date"),
+        # Named by the call written, which the text of the node read of it does not hold.
+        ("now()", "now"),
+        ("current_timestamp", "current_timestamp"),
+        ("variance(a)", "variance"),
+        ("var_samp(a)", "var_samp"),
+        ("char_length(a)", "char_length"),
         ("ARRAY[1, 2]", "array"),
         ("lpad(a, 5, '0')", "lpad"),
         ("rpad(a, 5, '0')", "rpad"),
@@ -207,6 +214,26 @@ def test_written_calls_named_as_before(node: exp.Func) -> None:
 def test_postgres_names(item: str, name: str) -> None:
     (select,) = sqlglot.parse_one(f"SELECT {item}", read="postgres").selects
     assert _pg_function_name(select)[0] == name
+
+
+def test_a_clock_built_by_its_name_is_the_clock_as_written() -> None:
+    """A call of no arguments built by its name is the node its call as written is, by its name."""
+    built = exp.func("now", dialect="postgres")
+    assert type(built) is exp.CurrentTimestamp
+    assert _pg_function_name(built)[0] == "now"
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        lambda sql: transpile_to_duckdb(sql, generated=False),
+        lambda sql: transpile(sql, "clickhouse", generated=False),
+        lambda sql: transpile(sql, "trino", generated=False),
+    ],
+    ids=["duckdb", "clickhouse", "trino"],
+)
+def test_the_clock_of_pg_catalog_is_written_as_the_clock(written: Callable[[str], str]) -> None:
+    assert written("SELECT pg_catalog.now() AS v") == written("SELECT now() AS v")
 
 
 def test_name_comes_from_the_probe_not_the_values() -> None:

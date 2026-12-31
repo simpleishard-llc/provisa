@@ -331,7 +331,7 @@ Las consultas ad hoc sobre tablas remotas se permiten solo con los derechos del 
 
 **Columnas de tipo OBJECT.** Cuando una columna se mapea a un tipo OBJECT de GQL inline no gobernado o a un tipo de objeto de OpenAPI, su tipo Provisa es `jsonb`. La columna almacena el blob JSON anidado completo. Cuando se declaran subcampos (`gql_object_fields` u `object_fields`), el mapa `gql_object_columns` se puebla al momento de construir el esquema. El generador de SQL usa este mapa para emitir expresiones de extracción `->>` para los subcampos cuando una consulta los selecciona.
 
-**Argumentos obligatorios como parámetros de filtro nativo.** Los campos raíz de query con argumentos non-null y sin valor por defecto inyectan columnas adicionales en la tabla registrada. Estas columnas llevan `native_filter_type: query_param`. El traductor de Cypher reescribe `WHERE n.id = $val` como `WHERE n._nf_id = $val`, y el ejecutor de GraphQL las recoge como variables para pasar al endpoint remoto.
+**Argumentos obligatorios como parámetros de filtro nativo.** Los campos raíz de query con argumentos non-null y sin valor por defecto inyectan columnas adicionales en la tabla registrada. Estas columnas llevan `native_filter_type: query_param`. En Cypher, `WHERE n.id = $val` da al argumento su valor, y el ejecutor de GraphQL lo pasa al endpoint remoto como variable.
 
 ---
 

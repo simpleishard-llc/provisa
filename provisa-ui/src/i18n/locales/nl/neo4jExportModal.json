@@ -17,6 +17,7 @@
     "statementsImported_one": "{{count}} statement geïmporteerd.",
     "statementsImported_other": "{{count}} statements geïmporteerd.",
     "errorsSuffix_one": " ({{count}} fout: {{first}})",
-    "errorsSuffix_other": " ({{count}} fouten: {{first}})"
+    "errorsSuffix_other": " ({{count}} fouten: {{first}})",
+    "keptAsText": "Als tekst bewaard, omdat Neo4j er geen type voor heeft: {{names}}"
   }
 }

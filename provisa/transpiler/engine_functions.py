@@ -109,9 +109,25 @@ def _json_typed(node: exp.Expr, scope: _Scope) -> bool:
         return False
     if node.name in scope.items:
         return True
-    held = scope.ctes.get(node.table, {}) if node.table else scope.named
+    held = _columns_of(node, scope) if node.table else scope.named
     of = held.get(node.name)
     return of is not None and _json_typed(of, dataclasses.replace(scope, named={}))
+
+
+def _columns_of(column: exp.Column, scope: _Scope) -> dict[str, exp.Expr]:
+    """The columns of the relation ``column`` names -> their expressions: a derived table its own
+    SELECT reads (a GROUP BY's rows, provisa.transpiler.distinct_rows) or a WITH."""
+    select = column.find_ancestor(exp.Select)
+    if select is not None:
+        for source in (select.args.get("from_"), *(select.args.get("joins") or [])):
+            read = source.this if source is not None else None
+            if (
+                isinstance(read, exp.Subquery)
+                and read.alias == column.table
+                and isinstance(read.this, exp.Select)
+            ):
+                return _named(read.this)
+    return scope.ctes.get(column.table, {})
 
 
 def _named(select: exp.Select) -> dict[str, exp.Expr]:

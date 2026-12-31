@@ -917,7 +917,7 @@ class _Copies:
     async def index(self) -> None:
         """The runner's pass over what is due."""
         async with self.ledger.acquire() as conn:
-            due = await replica_indexes.due(conn)
+            due = await replica_indexes.due(conn, lambda: "store-a")
         for item in due:
             schema, table = item.address or self.at[item.key[2]]
             indexer = PostgresIndexer(self.dsn, schema=schema, table=table)

@@ -386,7 +386,9 @@ WHERE s._nf_k = 3
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-כל מקור `files` יכול גם להצהיר על `crawl` ב-mapping שלו, עם אותן הגדרות המפורטות תחת [Wikipedia](#wikipedia): המקור קורא תחילה דפי אינטרנט ומנחית כל טבלת HTML של נתונים וכל קובץ נתונים מקושר בספרייה שלו כטבלה.
+כל מקור `files` יכול גם להצהיר על `crawl` ב-mapping שלו, עם אותן הגדרות המפורטות תחת [Wikipedia](#wikipedia): המקור קורא תחילה דפי אינטרנט ומנחית כל טבלת HTML של נתונים וכל קובץ CSV, TSV, Excel, JSON, DOCX או PPTX מקושר בספרייה שלו כטבלה. סריקה אינה מנחיתה קובצי Parquet. הורידו את הקובץ ורשמו אותו כמקור `parquet`.
+
+מקור `files` אינו קורא קובץ Parquet שיש בו עמודה דחוסה ב-Brotli, וכך גם מקורות `files` ו-`parquet` של מנוע Trino. המקור נדחה תוך ציון שם הקובץ ושם העמודה, וכך נדחה גם מקור ש-Provisa אינה יכולה לפתוח את קובצי ה-Parquet שלו לבדיקה. כתבו את הקובץ עם zstd או snappy, או רשמו אותו כמקור `parquet` במנוע DuckDB.
 
 #### חוברות Excel {: #excel-workbooks }
 
@@ -618,7 +620,7 @@ Kaggle הוא אתר להורדת קובצי נתונים. ערכת נתונים
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia סורקת את הדפים שאתם מציינים. כל טבלת נתונים בדף, וכל קובץ CSV, TSV, Excel, JSON או Parquet מקושר, הופכים לטבלה של המקור. כמו Kaggle, הוא נרשם כמקור `files` עם `crawl` ב-mapping שלו. הוספתו אינה רושמת דבר: steward רושם את הטבלאות הרצויות דרך מסך Register Table הרגיל.
+Wikipedia סורקת את הדפים שאתם מציינים. כל טבלת נתונים בדף, וכל קובץ CSV, TSV, Excel או JSON מקושר, הופכים לטבלה של המקור. כמו Kaggle, הוא נרשם כמקור `files` עם `crawl` ב-mapping שלו. הוספתו אינה רושמת דבר: steward רושם את הטבלאות הרצויות דרך מסך Register Table הרגיל.
 
 **שדות ההגדרה.**
 
@@ -663,7 +665,7 @@ Provisa מכירה את כותרת "See also" של המהדורות האלה: `e
 | `generate_tables_from_html` | לא מוגדר | האם טבלאות HTML הופכות לטבלאות |
 | `html_table_min_rows` | `2` | מספר השורות המינימלי בטבלה |
 | `html_table_max_rows` | לא מוגדר | מספר השורות המרבי בטבלה |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | סוגי קבצים מקושרים שהופכים לטבלאות |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | סוגי קבצים מקושרים שהופכים לטבלאות |
 | `html_cache_ttl` | `1 days` | כמה זמן סריקה נשמרת |
 | `max_html_size` | לא מוגדר | הדף הגדול ביותר שנקרא, למשל `10MB` |
 | `max_data_file_size` | לא מוגדר | קובץ הנתונים הגדול ביותר שנקרא, למשל `100MB` |

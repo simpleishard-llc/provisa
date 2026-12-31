@@ -32,9 +32,9 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 
 from provisa.core.demo_bundles import store_namespaces
-import yaml
 
 pytestmark = [pytest.mark.integration]
 
@@ -111,6 +111,7 @@ def server(stack, tmp_path_factory):
         env={**stack.env, "PROVISA_DATA_DIR": str(home / "provisa")},
     )
     srv.start(timeout=400)
+    srv.await_first_builds()
     try:
         subprocess.run(
             [sys.executable, str(_REPO / "scripts" / "run_demo_setup.py"), str(_DEMO)]

@@ -465,10 +465,13 @@ class FederationEngine:  # REQ-840
         """Whether ``source`` asks to be read in place: ``reach: "scan"`` in its federation hints
         (REQ-1867), or a code source: in built mode its image on a remote host (REQ-2100), in dev
         mode its pgwire sidecar (REQ-2267) -- a built-in one (OpenAPI, remote GraphQL, OData)
-        included."""
-        if (getattr(source, "federation_hints", None) or {}).get("reach") == "scan":
+        included. REQ-2491 (4): a Neo4j or SPARQL source only by asking, else its refreshed copy."""
+        from provisa.codesource.languages import served_by_code
+
+        hints = getattr(source, "federation_hints", None)
+        if (hints or {}).get("reach") == "scan":
             return True
-        return source.type.value in ATTACHED_CODE_TYPES
+        return source.type.value in ATTACHED_CODE_TYPES and served_by_code(source.type.value, hints)
 
     def connector_for(self, source_type: str) -> Connector:
         if self.computes(source_type):
@@ -1831,10 +1834,16 @@ def _code_host_reach(engine: Any) -> tuple[frozenset[str], frozenset[str], froze
     (``refuse_built``: a Postgres engine sharing no identity directory). ``gated``: the part of
     ``dev_only`` that is refused for want of the identity, a subset of it. An attached code table
     is read live unless it is landed by its own settings (codesource.attach.answered_live)."""
-    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.languages import BUILTIN_TYPES, LIVE_BY_CHOICE_TYPES
     from provisa.federation.codehost_connectors import CodeHost
 
-    hosts = {t: c for t, c in engine.scan_connectors.items() if isinstance(c, CodeHost)}
+    # REQ-2491 (4): a type read live only by a source that asks (Neo4j, SPARQL) is a refreshed copy by
+    # default: the type is reached by its copy, its code host an opt-in reach of one source.
+    hosts = {
+        t: c
+        for t, c in engine.scan_connectors.items()
+        if isinstance(c, CodeHost) and t not in LIVE_BY_CHOICE_TYPES
+    }
     # REQ-2267: a built-in source (openapi, graphql_remote, odata) is always dev-mode and never
     # needs an identity directory; it is live whenever the engine's CodeHost connector can attach
     # built sources (``attaches_built``), even without ``identity_given`` (e.g. a Postgres engine

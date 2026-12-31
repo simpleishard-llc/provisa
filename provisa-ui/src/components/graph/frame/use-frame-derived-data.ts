@@ -11,8 +11,7 @@
 import { useMemo } from "react";
 import { componentNumbers } from "../graph-components";
 import type { GNode, GEdge, FrameData } from "../graph-model";
-
-type OverlayMap = Map<string, { nodes: Map<string, GNode>; edges: Map<string, GEdge> }>;
+import type { OverlayMap } from "./use-overlay-navigation";
 
 /** Everything GraphFrame derives from `frame` + the navigation overlays.
  *

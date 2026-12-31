@@ -438,7 +438,7 @@ La herencia de roles resuelve la cadena para las tres. Si una respuesta devuelve
 
 ## Muestreo {: #sampling }
 
-Cada rol recibe una muestra de los resultados, 100 filas de forma predeterminada, salvo que tenga la capacidad `full_results`. El tamaño se fija con la variable de entorno `PROVISA_SAMPLE_SIZE`.
+Cada rol recibe una muestra de los resultados, 100 filas de forma predeterminada, salvo que tenga la capacidad `full_results`. El tamaño se fija con `server.limits.default_row_limit` o con la variable de entorno `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Registro de auditoría {: #audit-logging }
 

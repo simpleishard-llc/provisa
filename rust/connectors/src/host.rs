@@ -329,12 +329,17 @@ async fn answer(
             _ => None,
         };
         let paged = match (&schema, source.is_table(name)) {
-            (Some(schema), true) => source.pages(name, context, schema.clone(), &asked).await,
+            (Some(schema), true) => {
+                source
+                    .pages(name, &given, keys, context, schema.clone(), &asked)
+                    .await
+            }
             _ => None,
         };
         if let Some(pages) = paged {
-            // REQ-2486, REQ-2487, REQ-2491: each page of a Trino, Cosmos DB, Elasticsearch, Druid
-            // or Pinot read is sent as it comes, never read whole first.
+            // REQ-2486, REQ-2487, REQ-2489, REQ-2491: each page of a Trino, Cosmos DB, Elasticsearch,
+            // Druid, Pinot, Qdrant or gRPC read, and each SCAN page of a Redis read, is sent as it
+            // comes, never read whole first.
             let mut pages = pages?;
             while let Some(batch) = pages.recv().await {
                 let batch = batch?;

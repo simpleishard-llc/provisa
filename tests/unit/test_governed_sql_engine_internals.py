@@ -125,6 +125,10 @@ _ENGINE_INTERNALS = [
     "SELECT path FROM duckdb_databases()",
     "SELECT * FROM read_csv('/etc/passwd')",
     'SELECT * FROM "/etc/hosts.csv"',
+    # An API source's kept copy, by its schema and by the engine's own database: on an engine whose
+    # SQL has no catalog the pipeline names one it put in itself the first way (REQ-2491).
+    'SELECT * FROM org_acme_api_cache."r_80425e5b9017ff36"',
+    'SELECT * FROM provisa.org_acme_api_cache."r_80425e5b9017ff36"',
     "SELECT o.id, (SELECT count(*) FROM duckdb_secrets()) AS n FROM sales.orders o",
     "SELECT o.id FROM sales.orders o JOIN duckdb_databases() d ON d.path = 'x'",
 ]

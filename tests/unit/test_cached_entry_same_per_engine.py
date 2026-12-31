@@ -311,6 +311,10 @@ _CLICKHOUSE = {
     "bytes": "SELECT arrayJoin([unhex('ff'), unhex('000000ff')]) AS v",
     "bytes_beside_text": "SELECT arrayJoin(['a', unhex('ff')]) AS v",
     "nullable_bytes": "SELECT arrayJoin([unhex('ff'), NULL]) AS v",
+    "utc_list": "SELECT [toDateTime64('2026-01-01 00:00:00.5', 3, 'UTC')] AS v",
+    "utc_list_or_null": "SELECT if(number = 0, [toDateTime64('2026-01-01 00:00:00.5', 3, 'UTC')],"
+    " NULL) AS v FROM numbers(2)",
+    "zoned_list": "SELECT [toDateTime64('2026-01-01 00:00:00.5', 3, 'Asia/Tokyo')] AS v",
 }
 
 
@@ -330,6 +334,7 @@ _CLICKHOUSE_MORE = _CLICKHOUSE | {
     "uint64": "SELECT toUInt64(18446744073709551615) AS v",
     "null": "SELECT NULL AS v",
     "zoned": "SELECT toDateTime64('2026-01-01 00:00:00.5', 3, 'Asia/Tokyo') AS v",
+    "utc": "SELECT toDateTime64('2026-01-01 00:00:00.5', 3, 'UTC') AS v",
 }
 #: What an encoder writes of the Arrow that the rows did not say: a map is an object to gRPC, a
 #: 32-bit float its own shortest digits to REST.

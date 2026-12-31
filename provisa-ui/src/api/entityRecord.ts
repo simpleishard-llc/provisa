@@ -90,7 +90,7 @@ export interface EntityRecord {
     /** The record has a name the reader may not read. */
     name_withheld: boolean;
     views: AdoptedView[];
-  } & Pick<GoldenRecords, "hidden_count" | "domains">;
+  } & Pick<GoldenRecords, "hidden_count" | "domains" | "request_domains">;
   sources: SourceRow[];
   /** As far as the reader may read the texts, the surest first. */
   mentions: TextMention[];

@@ -81,11 +81,14 @@ Provisa JDBC 驅動程式以 Arrow Flight 作為其底層傳輸方式。對於�
 
 下載 [provisa-jdbc.jar](https://provisa.dev/dl/jdbc)（永遠是最新版本），並將其加入你所使用工具的驅動程式路徑。
 
-JDBC 網址：
+JDBC 網址寫的是伺服器的 HTTP 位址。如果伺服器有 `https://` 位址，請將其寫在 `jdbc:provisa:` 之後：
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
+
+第二種形式是未加密的 HTTP。網址中沒有連接埠時，驅動程式會認為 Flight 在 8815 上。使用 https 網址時，Flight 連線亦使用 TLS，驅動程式會檢查伺服器的憑證及主機名稱。
 
 身分驗證使用標準的 JDBC `user` / `password` 屬性。驅動程式以它們換取一個工作階段權杖，並隨每個請求傳送；被拒絕的登入會以伺服器的狀態及原因令連線失敗。Provisa 從登入的身份推導角色。可選屬性 `role`（或 URL 中的 `?role=`）要求以使用者持有的一個角色執行，或以這類角色的逗號分隔集合執行；使用者並不持有的角色會被拒絕。在沒有身分驗證提供者的部署中沒有登入，使用者名稱會被當作所要求的角色。
 
@@ -95,14 +98,14 @@ jdbc:provisa://<host>:8815
 
 1. Manage → Drivers → Install Provisa JDBC
 2. Connect → Other Databases (JDBC)
-3. URL：`jdbc:provisa://localhost:8815`
+3. URL：`jdbc:provisa://localhost:8001`
 4. 於提示時輸入你的使用者名稱及密碼
 
 **DBeaver**（JDBC 路徑；pgwire 路徑請見上文）
 
 1. Database → New Connection → JDBC
 2. Driver：新增 `provisa-jdbc.jar`
-3. URL：`jdbc:provisa://localhost:8815`
+3. URL：`jdbc:provisa://localhost:8001`
 4. 於 Authentication 分頁輸入你的使用者名稱及密碼
 
 **Power BI**——使用 ODBC 閘道，並搭配安裝程式內附的 Provisa JDBC-ODBC 橋接器。

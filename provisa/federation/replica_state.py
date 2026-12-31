@@ -1662,20 +1662,33 @@ def _left(state: dict[str, Any]) -> tuple[Any, ...]:
     return tuple(_spec(s) for s in state["wanted"] if s["name"] not in settled)
 
 
-async def due_indexes(conn: "Connection") -> list[DueIndexes]:
-    """Each replica and view whose standing landing asked for an index that is neither built nor
-    failed."""
+async def due_indexes(conn: "Connection", store: "Callable[[], str]") -> list[DueIndexes]:
+    """Each replica in the store ``store`` identifies (``replica_builds.store_identity``), and
+    each view, whose standing landing asked for an index that is neither built nor failed. A
+    replica built in another store is that store's to index: there is no such table in this one,
+    and the failure recorded for it would keep the store that has it from building the index."""
     rows = (
         await conn.execute_core(
             select(
-                _t.source_id, _t.schema_name, _t.table_name, _t.for_region, _t.index_state
-            ).where(_t.index_state.is_not(None), _t.retired_at.is_(None))
+                _t.source_id,
+                _t.schema_name,
+                _t.table_name,
+                _t.for_region,
+                _t.index_state,
+                _t.built_store,
+            ).where(
+                _t.index_state.is_not(None),
+                _t.retired_at.is_(None),
+                _t.completed_at.is_not(None),
+            )
         )
     ).fetchall()
+    unbuilt = [(row, left) for row in rows if (left := _left(row.index_state))]
+    # Asked only when a replica has an index left to build: a deployment may have no store.
+    here = store() if unbuilt else None
     out: list[DueIndexes] = []
-    for row in rows:
-        left = _left(row.index_state)
-        if left:
+    for row, left in unbuilt:
+        if row.built_store == here:
             key = _key_of(row.source_id, row.schema_name, row.table_name, row.for_region)
             out.append(DueIndexes(key, row.index_state["for"], left))
     views = (

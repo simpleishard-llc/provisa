@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -357,20 +358,34 @@ async def _governed_plan(state: Any, mv: "MVDefinition", *, route_hint: str | No
     :func:`_direct_columns`)."""
     from provisa.core import region_admin
     from provisa.pgwire._pipeline import _govern_and_route
+    from provisa.pgwire.own_statement import hint_lines
     from provisa.transpiler.router import Route
 
     if mv.semantic_sql is not None:
-        semantic = _with_kept_inputs(state, mv, mv.semantic_sql)
+        semantic, named = mv.semantic_sql, _named_statement(state, mv, mv.semantic_sql)
+        if named is None:
+            semantic = _with_kept_inputs(state, mv, semantic)
     elif mv.join_pattern is not None:
-        semantic = await _join_semantic_sql(state, mv)
+        semantic, named = await _join_semantic_sql(state, mv), None
     else:
         raise ViewNotBuildable(mv.id, "it has no definition in the model's terms to govern")
+    reading: dict[str, Any] = {}
+    if named is not None:
+        # The tree is what is governed. Its text is the key its plan is kept by, with the digest of
+        # the definition: two may be written alike. What a hint line of the definition asks holds.
+        hints = hint_lines(semantic)
+        keyed = named.copy()
+        keyed.add_comments([hashlib.sha256(semantic.encode()).hexdigest()])
+        text = keyed.sql(dialect="postgres", normalize_functions=False)
+        semantic = text if hints is None else hints + text
+        reading["parsed"] = named.copy
     plan = await _govern_and_route(
         semantic,
         region_admin.ROLE,
         session_vars=region_admin.session_vars(state),
         route_hint=route_hint,
         building=mv.id,  # the view answers none of its own build
+        **reading,
     )
     if plan.route not in (Route.ENGINE, Route.DIRECT):
         raise ViewNotBuildable(
@@ -381,32 +396,70 @@ async def _governed_plan(state: Any, mv: "MVDefinition", *, route_hint: str | No
     return plan
 
 
-def _with_kept_inputs(state: Any, mv: "MVDefinition", semantic: str) -> str:
-    """REQ-2131 (amended 2026-11-16), REQ-2249: a view applying a column transform or calling a
-    code command is built once and stored, and a reader's row rules filter its stored rows: its
-    build keeps, beside its columns, every input column a role's row rule on one of its inputs
-    reads (``transform_view_rules``)."""
+def _named_statement(state: Any, mv: "MVDefinition", semantic: str) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+    """REQ-2131: the statement a build of the definition ``semantic`` runs where ``mv`` is read from
+    its stored rows and a computed column of it says no name: each is given the one the reader's
+    rules know it by (``view_read.names_stored``), and the input columns the rows keep are beside
+    them (:func:`_kept`). None for any other view. It is the statement's tree as the pipeline reads
+    its text (``sql_validator.READ``): a definition written in PostgreSQL's SQL again is not always
+    the one it was read from."""
+    import sqlglot
+
+    from provisa.compiler.sql_validator import READ
+    from provisa.mv.item_names import built_by_name
+    from provisa.mv.transform_view_rules import keep_rule_inputs
+    from provisa.mv.view_read import names_stored
+
+    named = names_stored(mv, state)
+    if named is None:
+        return None
+    # REQ-913: admin-rule a view's definition is the administrator's SQL, read where its build
+    # enters the pipeline.
+    tree = sqlglot.parse_one(semantic, read=READ)
+    # After the definition's own items, whose places the names are given by.
+    keep_rule_inputs(tree, *_kept(state, mv, semantic))
+    return built_by_name(tree, named, getattr(state, "column_transforms", None) or {})
+
+
+def _kept(
+    state: Any, mv: "MVDefinition", semantic: str
+) -> tuple[list[tuple[str, int, str]], Callable[[int, str], str]]:
+    """The input columns a build of ``mv`` keeps beside its own, and the name its definition reads
+    each by (``transform_view_rules.with_rule_inputs``)."""
     from provisa.compiler.stage2 import context_table_map, view_table_ids
-    from provisa.mv.transform_view_rules import kept_inputs, roles_rules, with_rule_inputs
+    from provisa.mv.transform_view_rules import kept_inputs, roles_rules
     from provisa.mv.view_inputs import model_definition
     from provisa.mv.view_read import lands_stored_read
     from provisa.pgwire._pipeline import view_commands
 
+    def as_named(_table_id: int, column: str) -> str:
+        return column
+
     transforms = getattr(state, "column_transforms", None) or {}
     commands = view_commands(state)
     if mv.view_table is None or not lands_stored_read(semantic, transforms, commands):
-        return semantic
+        return [], as_named
     # The inputs its readers find in it: the same definition, named by the model as theirs is.
-    definition = model_definition(mv.id, semantic, state.view_context, commands)
-    model, table_map = state.view_context, context_table_map(state.view_context)
-    kept = kept_inputs(definition, table_map, roles_rules(state))
+    model = state.view_context
+    definition = model_definition(mv.id, semantic, model, commands)
+    table_map = context_table_map(model)
     of_views = set(view_table_ids(table_map, state.view_sql_map).values())
 
     def written(table_id: int, column: str) -> str:
         # A view is read here under its body's own names, never its published ones.
         return column if table_id in of_views else model.rule_column_written(table_id, column)
 
-    return with_rule_inputs(semantic, kept, written)
+    return kept_inputs(definition, table_map, roles_rules(state)), written
+
+
+def _with_kept_inputs(state: Any, mv: "MVDefinition", semantic: str) -> str:
+    """REQ-2131 (amended 2026-11-16), REQ-2249: a view applying a column transform or calling a
+    code command is built once and stored, and a reader's row rules filter its stored rows: its
+    build keeps, beside its columns, every input column a role's row rule on one of its inputs
+    reads (``transform_view_rules``)."""
+    from provisa.mv.transform_view_rules import with_rule_inputs
+
+    return with_rule_inputs(semantic, *_kept(state, mv, semantic))
 
 
 async def _join_semantic_sql(state: Any, mv: "MVDefinition") -> str:

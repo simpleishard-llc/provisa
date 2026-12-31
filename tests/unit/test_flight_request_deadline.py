@@ -36,6 +36,9 @@ from tests.live_deadlines import live_deadlines
 
 class _State:
     def __init__(self, cap: int | None, request_timeout: float) -> None:
+        self.auth_config = None
+        self.auth_middleware_active = False
+        self.admin_db = None  # no control plane: no other worker shares one
         self.org_id = "default"
         self.roles = {"analyst": {}}
         self.rate_limiter = None
@@ -309,8 +312,9 @@ def test_a_tighter_deadline_the_caller_bound_is_kept(deadline_clock):
 
 
 def test_every_lazy_stream_do_get_returns_is_under_the_deadline():
-    """A lazy stream leaves do_get as a GeneratorStream in two places — the SQL routes' common
-    exit (engine AND direct-source streams) and the GraphQL engine stream. Both wrap."""
+    """A lazy stream leaves do_get as a GeneratorStream in three places — the SQL routes' common
+    exit (engine AND direct-source streams), the GraphQL engine stream and the Cypher stream
+    (REQ-1204). All wrap."""
     import inspect
 
     from provisa.api.flight import server
@@ -322,10 +326,30 @@ def test_every_lazy_stream_do_get_returns_is_under_the_deadline():
     # (REQ-2167); it is the one generator_stream call.
     assert src.count("generator_stream(") == 1
     assert (
-        src.count("_answered_stream(") == 4
-    )  # its def; the third call streams a materialized table
+        src.count("_answered_stream(") == 5
+    )  # its def; the fourth call streams a materialized table
     # Each is pulled under the deadline, and in the caller's Flight session (REQ-615).
     pulled = "stream_within_deadline(_pulled_in_temp_session(batch_gen))"
     flat = "".join(src.split())  # as the formatter wraps it or not
     assert f"_metered_batches({pulled})" in flat
     assert f"_answered_stream(arrow_schema,{pulled},plan.warnings" in flat
+    assert "batches=stream_within_deadline(_pulled_in_temp_session(batches))" in flat
+    assert "_answered_stream(rows.schema,_metered_batches(batches),plan.warnings)" in flat
+
+
+def test_a_cypher_ticket_is_held_to_its_roles_own_time_limit_where_that_is_tighter():
+    """REQ-1174: over the whole ticket, its stream included, and named by what sets it."""
+    from provisa.api.flight.server import _ticket_budget
+
+    _flight_timeout(30.0)
+    role = {"rate_limit": {"max_query_time_ms": 1500}}
+    cypher = "MATCH (o:Orders) RETURN o"
+    limit = (1.5, "role 'analyst' max_query_time_ms")
+    assert _ticket_budget(cypher, "analyst", role) == limit
+    assert _ticket_budget(cypher, "analyst", {}) == (30.0, None)
+    looser = {"rate_limit": {"max_query_time_ms": 60_000}}
+    assert _ticket_budget(cypher, "analyst", looser) == (30.0, None)
+    with flight_deadline.request_budget(*limit):
+        budget = flight_deadline._budget.get()
+        assert budget is not None
+        assert "1.5s request deadline (role 'analyst' max_query_time_ms)" in str(budget.exceeded())

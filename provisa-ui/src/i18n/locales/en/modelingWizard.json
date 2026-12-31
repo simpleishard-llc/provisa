@@ -227,8 +227,11 @@
       "status": {
         "created": "Created",
         "failed": "Refused",
-        "notReached": "Not created"
-      }
+        "notReached": "Not created",
+        "requested": "Requested"
+      },
+      "requested_one": "Sent {{count}} request. It waits for approval.",
+      "requested_other": "Sent {{count}} requests. They wait for approval."
     },
     "desc": {
       "none": "none",

@@ -215,6 +215,7 @@ class _Serving:
         self._unlogged: collections.deque[tuple[str, int, str, str, int]] = collections.deque()
         self._untraced: collections.deque[tuple[Any, ...]] = collections.deque()
         self._cancelling: threading.Thread | None = None
+        self._holding: threading.Thread | None = None
 
     # -- while the application serves -----------------------------------------------------------
 
@@ -231,6 +232,10 @@ class _Serving:
             target=self._cancel, name="http-graphql-cancels", daemon=True
         )
         self._cancelling.start()
+        self._holding = threading.Thread(
+            target=self._hold, args=(state,), name="http-graphql-sign-in", daemon=True
+        )
+        self._holding.start()
 
     async def stop(self) -> None:
         """Serve nothing more. Called once the servers have answered their last request."""
@@ -248,6 +253,9 @@ class _Serving:
         cancelling, self._cancelling = self._cancelling, None
         if cancelling is not None:
             cancelling.join()
+        holding, self._holding = self._holding, None
+        if holding is not None:
+            holding.join()
 
     def _moved(self) -> None:
         """Something a read may have been decided under has changed."""
@@ -490,10 +498,36 @@ class _Serving:
                 await self._look(state)
         finally:
             # Nothing is answered that nothing settles: every request is Python's from here.
-            with self._lock:
-                self._open = False
-                self.adapter.publish(None)
-                self._front = None
+            self._leave_to_python()
+
+    def _leave_to_python(self) -> None:
+        with self._lock:
+            self._open = False
+            self.adapter.publish(None)
+            self._front = None
+
+    def _hold(self, state: Any) -> None:
+        """Until the adapter stops: :meth:`_hold_unsecured`, on a thread of its own. How soon it
+        looks again is part of how long setup waits (``sign_in_turned_on.KNOWN_WITHIN_S``), so it
+        waits for no source and no control plane."""
+        try:
+            while not self._stopping.wait(kept_reads.TEND_S):
+                self._hold_unsecured(state)
+        finally:
+            self._leave_to_python()  # no kept read is answered that nothing holds
+
+    def _hold_unsecured(self, state: Any) -> None:
+        """End every kept read of a deployment with no sign-in unless this worker knows that it
+        is still off (REQ-120): the next request asks (``sign_in_turned_on.confirm_off``)."""
+        from provisa.auth import sign_in_turned_on
+
+        front = self._front
+        if front is None or front.secured or state.admin_db is None:
+            return
+        if any(len(org) for org in list(self._orgs.values())) and not (
+            sign_in_turned_on.still_off(state)
+        ):
+            model_epochs.moved()
 
     def _cancel(self) -> None:
         """Until the adapter stops: the statement of each run of Python's whose client left is
@@ -1529,10 +1563,8 @@ def _kept_field(
     cut_at = None if plan.row_limit is None else plan.row_limit.limit
     replicas = kept_reads.judged_replicas(plan)
     stats = _field_stats(answered, state) if shows_stats else None
-    handles = None if plan.route == Route.ENGINE else plan.handles(state)  # REQ-1914
-    driver = None if handles is None else handles.get(plan.source_id)
-    line = None if engine is None else engine.kept_line()
-    if line is not None or (handles is not None and kept_reads.run_by_python(driver)):
+    run = kept_reads.run_of(plan, state)
+    if isinstance(run, kept_reads.OnLine):
         assert _serving is not None  # _keep()
         how = (
             compiled.columns,
@@ -1541,19 +1573,17 @@ def _kept_field(
             compiled.result_limit,
             compiled.agg_alias if compiled.is_aggregate else None,
         )
-        if line is not None:
+        if engine is not None:
             read = _EngineRead.of(plan, engine, *how)
-            run_in = _serving.lines.line(line, line.pool_name)
         else:
-            assert handles is not None  # a DIRECT plan's
             # REQ-2152: whose names an error is told in.
             statement = replace(plan.direct, served=plan.ctx)
-            read = _DriverRead(driver, statement, handles.bind_style(plan.source_id), *how)
-            run_in = _serving.lines.line(driver, plan.source_id)
+            style = plan.handles(state).bind_style(plan.source_id)  # REQ-1914
+            read = _DriverRead(run.driver, statement, style, *how)
         return http_graphql.Field.by_python(
             dumps(compiled.root_field) + b":",
             template,
-            run_in,
+            _serving.lines.line(run.driver, run.name),
             read,
             list=kind == "rows",
             cut_at=cut_at,
@@ -1561,31 +1591,10 @@ def _kept_field(
             record=kept_reads.owed(record),
             stats=stats,
         )
-    if driver is not None and kept_reads.read_from_file(driver):
-        # REQ-2444: the adapter's own SQLite driver, on the statement Python's runs.
-        sql, _ = written.bind(tuple(values))
-        return http_graphql.Field.of_file(
-            dumps(compiled.root_field) + b":",
-            template,
-            kept_reads.opened_file(driver, sql, values),
-            sql,
-            plan_tuples(compiled.columns, written_by(plan)),
-            kind=kind,
-            limit=compiled.result_limit,
-            alias=compiled.agg_alias if compiled.is_aggregate else None,
-            to_one=to_one,
-            cut_at=cut_at,
-            replicas=replicas,
-            record=kept_reads.owed(record),
-            stats=stats,
-        )
-    # A PostgreSQL connection the adapter drives itself: lent by the engine's read pool, or by the
-    # source's own pool (REQ-1914). A source whose Python driver runs the statement lends none.
-    lender = state.federation_engine.lent_pool().lender if driver is None else driver.lender
     return http_graphql.Field(
         dumps(compiled.root_field) + b":",
         template,
-        lender,
+        run,
         plan_tuples(compiled.columns, written_by(plan)),
         answered.libpq_columns,
         kind=kind,

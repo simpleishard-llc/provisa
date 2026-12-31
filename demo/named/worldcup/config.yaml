@@ -118,7 +118,6 @@ sources:
       - xlsx
       - xls
       - json
-      - parquet
   description: 'Wikipedia: the List of FIFA World Cup finals and the six confederation articles, crawled at depth
     0; each data table becomes a table named by its page and caption'
 - id: kaggle_worldcup

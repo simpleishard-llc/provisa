@@ -859,6 +859,7 @@ A role with no capabilities can do nothing, reads included, and runs no command.
 | `command_execution` | Run the commands the role is assigned, in the domains it lists. Alone, it reads no data. The read-only catalog commands of the meta domain need `catalog_read` instead. |
 | `no_aggregations` | Take aggregate queries away from the role. |
 | `create_view` | Create views. |
+| `materialize_view` | Create a materialized view, make a view materialized, or change a materialized view's query, in every domain the view is in or reads. A materialized view keeps only its own rules, so a holder may release data from the rules of the tables it reads. Without this right the save becomes a request, decided by someone who holds it. |
 | `approve_view` | Approve views. |
 | `create_relationship` | Define relationships between tables. |
 | `approve_relationship` | Approve relationships. |
@@ -1270,6 +1271,95 @@ Only Always is a guarantee. Never and the Hot values are best effort. `load_prot
 The floor is judged by the tables a statement reads. A statement that reads no replica-served table keeps its direct route even when its source has other replicated tables.
 
 A replica is indexed on its declared primary key and on the columns its declared relationships join on, built after it lands. Where those indexes speed up joins, where to keep replicas and how to choose their freshness are in [Replicas](replicas.md).
+
+### Row-level replication
+
+A very large table is a poor fit for a replica of the whole table: the copy is slow to build, large to store, and most of it may never be read. Set `row_materialize: true` on such a table and Provisa copies only the rows that queries ask for.
+
+```yaml
+tables:
+  - source_id: orders-db
+    domain_id: sales
+    schema: shop
+    table: orders
+    row_materialize: true
+    cache_ttl: 300
+    columns:
+      - name: order_id
+        data_type: bigint
+        is_primary_key: true
+        visible_to: [analyst]
+      - name: region
+        data_type: varchar
+        visible_to: [analyst]
+      - name: amount
+        data_type: decimal(12,2)
+        visible_to: [analyst]
+```
+
+In the admin UI this is **Replicate row by row** on the table's edit form. The form offers it when the source's type can fetch rows by key.
+
+The first query for order 42 reads that row from the source and stores it. Later queries for order 42 read the stored row until its TTL passes. Nothing is copied ahead of time.
+
+#### What the table must declare
+
+- **A primary key.** Mark the column with `is_primary_key: true`. Provisa trusts the key you declare and does not check the source for duplicates.
+- **A `cache_ttl`**, on the table or on its source. The global default does not count.
+- **A source that can fetch rows by key.** See the table under [Which filters each source accepts](#which-filters-each-source-accepts).
+
+`row_materialize` cannot be combined with `materialize: true`. A table that breaks one of these rules is refused when the configuration loads and when the table is saved.
+
+#### When it applies
+
+Row-level replication is for a source the engine cannot attach. [What an engine changes](engines.md#what-an-engine-changes) lists what each engine attaches. Where the engine can attach the source, it reads the table live and ignores `row_materialize`.
+
+A query on a single source that Provisa sends straight to that source's own driver also reads live. The stored rows serve queries the engine runs, such as a join to a table in another source.
+
+#### Every query needs a filter
+
+When the engine runs a query that reads the table, the query has to narrow it in one of three ways:
+
+- **By key.** `order_id = 42`, `order_id IN (42, 43)`, or several such equalities joined by `OR`. A key of several columns needs one value for each column.
+- **By a join.** `FROM customers c JOIN orders o ON o.customer_id = c.id`. Provisa works out which `customer_id` values the join needs and fetches those orders. The row-level table is the one named after `JOIN`, it is joined once, its `ON` condition is one equality between two columns, and its primary key is a single column. A row-level table named after `FROM` needs a filter of its own.
+- **By another column.** `region = 'east' AND amount > 100`. The comparison is with a literal or a bound parameter, using `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `BETWEEN`, `LIKE` or `IS NULL`, combined with `AND`, `OR` and `NOT`.
+
+The filter belongs in the `SELECT` that names the table. A filter in an outer or nested query does not count.
+
+A query with no filter is refused before it runs, over every protocol. HTTP returns status 400 with the code `data.row_level_filter_required`:
+
+```text
+Table 'orders' is replicated row by row because it is large, so it is not read whole: add a filter on its columns, or join it on its key to a relation that is filtered.
+```
+
+A filter can still match most of the table. Provisa then fetches all of those rows, in batches, within the request's time limit.
+
+A materialized view cannot read a row-level table, because the table holds only the rows that queries have asked for.
+
+#### Which filters each source accepts
+
+| Source | By key or join | By another column |
+| --- | --- | --- |
+| SQL databases and warehouses read through their own driver, such as MySQL, Oracle, SQL Server, Snowflake and BigQuery | Yes | Yes |
+| PostgreSQL through PgBouncer | Yes | No |
+| Cassandra, Cosmos DB, Druid, Elasticsearch, Kafka, MongoDB, Neo4j, Pinot | Yes | No |
+| Redis | Yes, though each fetch scans all of the table's keys | No |
+| Delta Lake, Hive, Iceberg | Yes | No |
+| Files, SharePoint, Splunk, Salesforce, ServiceNow, Jira, CloudOps | Yes | No |
+| Remote GraphQL, remote gRPC, OpenAPI | By its key, when the key is a single column and the API has an operation that returns rows for a list of keys | No |
+
+A filter the source cannot apply is refused with the code `data.row_level_filter_not_pushable`. Filter on the key instead.
+
+#### Freshness
+
+A row fetched by its key, or by a join on the key, has its own age. A query reuses a stored row while it is younger than the reader's TTL, which is the table's `cache_ttl` or the role's `role_ttl`, whichever is longer. An older row is fetched again, and only that row. A key the source no longer has is removed from the store.
+
+A join on any other column goes by value. With `JOIN orders o ON o.customer_id = c.id`, the first query that needs customer 5 fetches all of customer 5's orders, and their age is the age of that fetch. An order of customer 5 that is already stored, because a query asked for it by its key, does not stand in for the rest. Once the fetch is older than the TTL, all of customer 5's orders are fetched again and replaced together.
+
+Rows fetched by another filter share the age of that fetch. The same filter with the same values is answered from the store until the TTL passes; a different filter goes to the source, even when it selects some of the same rows. Fetching a filter again replaces all the rows it selects in one step, so a reader sees either the old set or the new one.
+
+On a Kafka source, or a table with `change_signal: debezium` or `change_signal: kafka`, a change to a stored row has Provisa fetch that row again in the background. Reads by key, and joins on the key, therefore keep using a stored row after its TTL has passed. A change to a row nobody has asked for is ignored. Because of that, joins and filters on other columns still go by the TTL.
+
+With any other change signal, every read goes by the TTL. That includes `change_signal: native` on MongoDB, Cosmos DB and PostgreSQL: Provisa takes from those feeds that the table changed, not which row.
 
 ### Hot replication
 

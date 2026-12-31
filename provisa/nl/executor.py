@@ -178,7 +178,7 @@ async def _execute_cypher(
     from provisa.compiler.params import entry_statement
 
     plan = await _govern_and_route_compiled(
-        entry_statement(put.tree, []),
+        entry_statement(put.tree, [], cypher=True),
         role,
         state=app_state,
         # A read whose node ids are numbered as it is answered is answered inline.

@@ -174,6 +174,7 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
     async def _save() -> tuple[str, dict]:
         """Store the source, and have this worker follow it."""
         async with state.model_db.acquire() as conn:
+            mapping = await _saved_mapping(conn, source_id, method_overrides)
             await source_repo.save_row(
                 conn,
                 {
@@ -201,8 +202,9 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
                         "cache_ttl": str(cache_ttl),
                     },
                     "description": "",
+                    "mapping": mapping,
                 },
-                update_columns=["host", "description", "path", "federation_hints"],
+                update_columns=["host", "description", "path", "federation_hints", "mapping"],
             )
             if domain_id:
                 from provisa.core.repositories import domain as domain_repo
@@ -271,6 +273,30 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
     from provisa.api.org_runtime import saved_to_its_end
 
     return await saved_to_its_end(_save())
+
+
+async def _saved_mapping(conn, source_id: str, method_overrides: dict[str, str] | None) -> dict:
+    """REQ-2491: the source's mapping as this registration saves it: its stored one ({} for a new
+    source) with its method overrides, which its built-in code's tables are mapped with, and
+    without the record of the code an earlier save wrote (codesource.builtin.unwritten). The code
+    is written again from the source as saved now by the schema build that follows
+    (codesource.attach._prepared_dev_source), so a .proto refreshed at its path is the one served."""
+    from sqlalchemy import select
+
+    from provisa.codesource.builtin import unwritten
+    from provisa.grpc_remote.code_source import METHOD_OVERRIDES
+
+    row = (
+        await conn.execute_core(select(sources.c.mapping).where(sources.c.id == source_id))
+    ).fetchone()
+    mapping: dict = {}  # a source this registration adds holds no mapping yet
+    if row is not None and row.mapping:
+        mapping = unwritten(dict(row.mapping))
+    if method_overrides:
+        mapping[METHOD_OVERRIDES] = dict(method_overrides)
+    else:
+        mapping.pop(METHOD_OVERRIDES, None)  # a registration that overrides no method
+    return mapping
 
 
 def query_columns(query) -> tuple[list, list]:

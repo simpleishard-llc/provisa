@@ -204,7 +204,7 @@ class CypherTranslation:
         pipeline never changes the tree and copies it only to govern it (REQ-1877)."""
         from provisa.compiler.params import EntryStatement
 
-        return EntryStatement(self.semantic, self.text, tuple(values))
+        return EntryStatement(self.semantic, self.text, tuple(values), cypher=True)
 
 
 def parameter_shape(params: dict[str, Any]) -> list[tuple[str, ...]]:
@@ -268,7 +268,7 @@ class _ShapedTranslation(CypherTranslation):
         written = {
             number: self.lifted.written[nth] for number, nth in _lifted_numbers(self.shape).items()
         }
-        return EntryStatement(self.semantic, self.text, tuple(values), written)
+        return EntryStatement(self.semantic, self.text, tuple(values), written, cypher=True)
 
 
 def _lifted_names(count: int) -> list[str]:

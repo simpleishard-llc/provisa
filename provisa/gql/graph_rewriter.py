@@ -35,14 +35,19 @@ def apply_graph_rewrites(  # REQ-349, REQ-350
     label_map: CypherLabelMap,
 ) -> exp.Select | exp.Union:
     """Rewrite graph variable columns in SELECT to CAST(ROW(...) AS JSON), and take each DISTINCT
-    over values every engine can compare (_distinct_below_json).
+    and each GROUP BY over values every engine can compare (_distinct_below_json,
+    _grouped_below_json).
 
     Modifies and returns the sql_ast. Scalar columns are untouched.
     """
     rewritten = _build_graph_values(sql_ast, graph_vars, label_map)
     # Innermost first: a DISTINCT moved below its values copies the rows it reads.
     for select in reversed(list(rewritten.find_all(exp.Select))):
-        compared = _distinct_below_json(select)
+        compared = (
+            _grouped_below_json(select)
+            if select.args.get("group")
+            else _distinct_below_json(select)
+        )
         if compared is select:
             continue
         if select is rewritten:
@@ -145,8 +150,9 @@ def _build_graph_values(
                 new_expressions.append(sel_expr)
                 continue
             # So does a node a union's arm already carries as one value (translator_union), under
-            # the name an outer list gives another: RETURN nodes(p) AS n over a pattern's (n).
-            if kind == GraphVarKind.NODE and _is_json_builder(inner):
+            # the name an outer list gives another: RETURN nodes(p) AS n over a pattern's (n). And
+            # so are the nodes read from a path's JSON (nodes(p) of a path a WITH carries).
+            if kind == GraphVarKind.NODE and _json_type(inner, {}) is not None:
                 new_expressions.append(sel_expr)
                 continue
             out_alias = alias_name or graph_var
@@ -242,6 +248,12 @@ def _json_type(value: exp.Expr, held: dict[tuple[str, str], str]) -> str | None:
         items = to.expressions
         listed = to.this == exp.DataType.Type.ARRAY and items and items[0].this in json
         return distinct_rows.JSON_LIST if listed else None
+    if isinstance(value, exp.Array):
+        # [n, r], nodes(p) of a fixed path: a list of the elements' JSON.
+        listed = value.expressions and all(
+            _json_type(item, held) == distinct_rows.JSON for item in value.expressions
+        )
+        return distinct_rows.JSON_LIST if listed else None
     if isinstance(value, exp.Case):
         branches = [*(when.args["true"] for when in value.args["ifs"]), value.args.get("default")]
         types = (_json_type(branch, held) for branch in branches if branch is not None)
@@ -317,8 +329,8 @@ def _arms(query: exp.Expr | None) -> Iterator[exp.Select]:
 
 
 class _DistinctRows:
-    """The derived table a DISTINCT moves into: the values it compares, each once, and how the
-    SELECT over it reads each."""
+    """The derived table a DISTINCT or a GROUP BY moves over: the values it compares, each once,
+    and how the SELECT over it reads each."""
 
     def __init__(self, held: dict[tuple[str, str], str]) -> None:
         self._held = held
@@ -426,6 +438,69 @@ def _distinct_below_json(select: exp.Select) -> exp.Select:
         if kept is not None:
             outer.set(arg, kept)
     return outer
+
+
+def _grouped_below_json(select: exp.Select) -> exp.Select:
+    """A GROUP BY over JSON values (an untyped hop's relationship, a path a WITH carries,
+    startNode(r)) taken over a derived table that holds each as one column.
+
+    PostgreSQL has no equality for json, so a grouping by one was refused as a DISTINCT over one
+    was (_distinct_below_json), and is compared as jsonb the same way (distinct_rows). A value
+    built from several columns is grouped by as itself: a relationship matched either way is one
+    value whichever end a row met it from (REQ-347, REQ-349).
+    A SELECT this cannot move as a whole -- a star of a table in its list, a subquery in what it
+    returns, groups by or orders by -- is returned as it is.
+    """
+    group = select.args["group"]
+    held = _json_columns(select)
+    values = {key for key in group.expressions if _json_type(key, held) is not None}
+    if not values:
+        return select
+    parts = [p for p in (group, select.args.get("having"), select.args.get("order")) if p]
+    for part in [*select.expressions, *parts]:
+        if part.find(exp.Subquery, exp.Select, exp.Window) is not None:
+            return select
+        if any(isinstance(c.this, exp.Star) for c in part.find_all(exp.Column)):
+            return select
+    rows = _DistinctRows(held)
+    kinds = {type(value) for value in values}
+
+    def of_rows(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Column):
+            return node if _lambda_item(node) else rows.column(node)
+        return rows.read(node) if type(node) in kinds and node in values else node
+
+    projections = [
+        exp.alias_(p.copy().transform(of_rows), p.this.copy())
+        if isinstance(p, exp.Column)  # an unaliased column keeps its name
+        else p.copy().transform(of_rows)
+        for p in select.expressions
+    ]
+    by_name = {p.alias_or_name: p.unalias() for p in projections}
+
+    def ordered_by(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Column) and not node.table and node.name in by_name:
+            # The name of a value returned: ORDER BY reads it alone, an expression its value.
+            return node if isinstance(node.parent, exp.Ordered) else by_name[node.name].copy()
+        return of_rows(node)
+
+    outer = select.copy()
+    outer.set("expressions", projections)
+    for arg, read in (("group", of_rows), ("having", of_rows), ("order", ordered_by)):
+        if select.args.get(arg):
+            outer.set(arg, select.args[arg].copy().transform(read))
+    for arg in ("from_", "joins", "laterals", "where"):
+        outer.set(arg, None)
+    below = select.copy()
+    for arg in ("with_", "distinct", "group", "having", "order", "limit", "offset"):
+        below.set(arg, None)
+    below.set("expressions", rows.compared())
+    return outer.from_(
+        exp.Subquery(
+            this=below, alias=exp.TableAlias(this=exp.Identifier(this=distinct_rows.DISTINCT_ROWS))
+        ),
+        copy=False,
+    )
 
 
 def _build_row_cast(tbl: str, node_meta: NodeMapping, *, with_labels: bool) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__

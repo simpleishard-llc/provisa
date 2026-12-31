@@ -47,6 +47,7 @@
     "data_residency": "Indicar dónde residen los datos de una tabla, un origen o una vista materializada, para las regiones indicadas.",
     "notHeldByParent": "Ningún padre de este rol tiene esta capacidad.",
     "domainNotHeldByParent": "Ningún padre de este rol alcanza este dominio.",
-    "metric_owner": "Poseer métricas: editarlas o retirarlas, siempre que también se tenga el permiso de edición en cada dominio que leen, y transferir la propiedad."
+    "metric_owner": "Poseer métricas: editarlas o retirarlas, siempre que también se tenga el permiso de edición en cada dominio que leen, y transferir la propiedad.",
+    "materialize_view": "Materializar vistas: crear una vista materializada, materializar una vista o cambiar la consulta de una materializada. Una vista materializada conserva solo sus propias reglas, así que quien tiene este derecho puede liberar datos de las reglas de las tablas que lee."
   }
 }

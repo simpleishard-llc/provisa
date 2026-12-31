@@ -188,7 +188,7 @@ export function SchemaBrowser({
             insetInlineEnd: -13,
             top: "50%",
             transform: "translateY(-50%)",
-            // Under the splitter (z-index 2, explore.css): the splitter's grab area reaches 5px past
+            // Under the splitter (z-index 3, explore.css): the splitter's grab area reaches 5px past
             // the pane's edge, over the tab's inner edge, and must win there so the divider drags
             // at its middle; the rest of the tab still toggles (REQ-2277).
             zIndex: 1,

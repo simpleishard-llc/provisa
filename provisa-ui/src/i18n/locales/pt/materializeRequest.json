@@ -1,0 +1,10 @@
+{
+  "materializeRequest": {
+    "notice": "Materializar uma view exige os direitos create_view e materialize_view em todos os domínios a que ela pertence ou que lê, e você não tem todos eles. Salvar envia uma solicitação, e nada muda até que ela seja aprovada.",
+    "asks": "Solicita",
+    "create": "Criar uma view materializada",
+    "materialize": "Materializar uma view existente",
+    "query": "Alterar a consulta de uma view materializada",
+    "domains": "Domínios em que o direito é necessário"
+  }
+}

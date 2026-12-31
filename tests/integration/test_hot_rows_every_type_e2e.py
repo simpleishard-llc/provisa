@@ -15,7 +15,7 @@ gRPC, Bolt, SPARQL and Flight SQL as well. Each table is read joined to one of a
 the engine runs the read (REQ-236). A money column configured as its plain numeric is money on every
 one of them (REQ-2171, REQ-2320)."""
 
-# Requirements: REQ-230, REQ-232, REQ-236, REQ-1965, REQ-2171, REQ-2320
+# Requirements: REQ-230, REQ-232, REQ-236, REQ-1867, REQ-1965, REQ-2171, REQ-2320
 
 from __future__ import annotations
 
@@ -414,11 +414,11 @@ def _money(number: str, shown: str) -> dict[str, Any]:
 
 
 def _json(text: str) -> dict[str, Any]:
-    """What each surface answers of a JSON value: PostgreSQL's text of it, or the value where the
-    surface has one."""
+    """What each surface answers of a JSON value: the value where the surface has one (SQL over HTTP
+    writes a column typed json as its JSON, REQ-1867), or PostgreSQL's text of it."""
     value = json.loads(text)
     return {
-        "sql": text,
+        "sql": value,
         "graphql": value,
         "bolt": value,
         "pgwire": (114, value),

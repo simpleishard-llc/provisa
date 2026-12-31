@@ -34,9 +34,9 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 
 from provisa.core.demo_bundles import store_namespaces
-import yaml
 
 pytestmark = [pytest.mark.integration]
 
@@ -124,6 +124,7 @@ def server(stack, tmp_path_factory):
         env={**stack.env, "PROVISA_DATA_DIR": str(home / "provisa")},
     )
     srv.start(timeout=400)
+    srv.await_first_builds()
     try:
         yield srv
     finally:
@@ -177,7 +178,26 @@ def changed(server):
         timeout=600,
     )
     after = follow(server, lambda v: v == {"orders": 2, "crm": 2, "products": 4})
+    _mart_follows(server)
     return server, before, after
+
+
+def _mart_follows(server) -> None:
+    """The views over the satellites are rebuilt after them, the mart last: each is read from its
+    stored rows, so it holds the changes once its own build has them (REQ-1922)."""
+    deadline = time.monotonic() + _FOLLOW_S
+    while True:
+        [now] = query(
+            server,
+            'SELECT (SELECT COUNT(*) FROM "vault"."view_customer_as_known" '
+            "WHERE customer_hk = MD5('ALFKI')) AS known, "
+            '(SELECT address FROM "vault"."view_dim_customer" '
+            "WHERE customer_hk = MD5('ALFKI')) AS address",
+        )
+        if now == {"known": 3, "address": "Kurfürstendamm 21"}:
+            return
+        assert time.monotonic() < deadline, f"the mart did not follow the changes: {now}"
+        time.sleep(2)
 
 
 def test_the_hubs_and_links_hold_every_business_key_once(changed):

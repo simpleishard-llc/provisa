@@ -153,7 +153,7 @@ async def _load_config(tenant_db, _init_schema, platform_admin_db):
 
                 app_mod.state.federation_engine.register_kafka_catalog(
                     kafka_source,
-                    catalog_name_for_source(app_mod.state, "kafka", kafka_source["id"]),
+                    catalog_name_for_source(app_mod.state, "kafka", kafka_source["id"], None),
                 )
         finally:
             app_mod.state.federation_engine = prior_engine

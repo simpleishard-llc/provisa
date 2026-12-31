@@ -81,11 +81,14 @@ engine = create_engine("postgresql+asyncpg://alice:secret@localhost:5433/provisa
 
 הורידו את [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (תמיד הגרסה האחרונה) והוסיפו אותו לנתיב מנהלי ההתקן של הכלי שלכם.
 
-כתובת JDBC:
+כתובת ה-JDBC מציינת את כתובת ה-HTTP של השרת. אם לשרת יש כתובת `https://`, כתבו אותה אחרי `jdbc:provisa:`:
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
+
+הצורה השנייה היא HTTP לא מוצפן. ללא פורט בכתובת, הדרייבר מניח ש-Flight נמצא ב-8815. עם כתובת https גם חיבור ה-Flight משתמש ב-TLS, והדרייבר בודק את האישור ואת שם המארח של השרת.
 
 האימות משתמש בתכונות `user` / `password` הסטנדרטיות של JDBC. הדרייבר מחליף אותן בטוקן סשן ושולח אותו עם כל בקשה; כניסה שנדחתה מכשילה את החיבור עם הסטטוס והסיבה של השרת. Provisa גוזרת את התפקיד מהזהות שנכנסה. התכונה האופציונלית `role` (או `?role=` בכתובת) מבקשת לפעול בתפקיד אחד שהמשתמש מחזיק, או בקבוצה של תפקידים כאלה מופרדים בפסיקים; תפקיד שאין למשתמש נדחה. בפריסה ללא ספק אימות אין כניסה, ושם המשתמש מתקבל כתפקיד המבוקש.
 
@@ -95,14 +98,14 @@ jdbc:provisa://<host>:8815
 
 1. Manage → Drivers → Install Provisa JDBC
 2. Connect → Other Databases (JDBC)
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. הזינו את שם המשתמש והסיסמה כאשר תתבקשו
 
 **DBeaver** (נתיב JDBC; נתיב pgwire מופיע למעלה)
 
 1. Database → New Connection → JDBC
 2. Driver: הוסיפו את `provisa-jdbc.jar`
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. הזינו את שם המשתמש והסיסמה בלשונית Authentication
 
 **Power BI.** השתמשו בשער ODBC עם הגשר Provisa JDBC-ODBC (כלול במתקין).

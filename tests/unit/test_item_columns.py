@@ -223,15 +223,31 @@ def test_duckdb_gives_one_column_for_each_function_known(dept):
     assert answered > 300
 
 
+def _functions_duckdb_reads_a_value_by() -> set[str]:
+    with duckdb.connect() as con:  # a database of its own holds DuckDB's functions alone
+        names = con.execute(
+            "SELECT DISTINCT function_name FROM duckdb_functions() "
+            "WHERE function_type IN ('scalar', 'aggregate', 'macro') "
+            "AND regexp_matches(function_name, '^[a-z][a-z_0-9]*$') "
+            "AND NOT starts_with(function_name, 'collate_')"
+        ).fetchall()
+    return {name for (name,) in names}
+
+
 def test_every_function_duckdb_reads_a_value_by_is_known():
-    names = duckdb.sql(
-        "SELECT DISTINCT function_name FROM duckdb_functions() "
-        "WHERE function_type IN ('scalar', 'aggregate', 'macro') "
-        "AND regexp_matches(function_name, '^[a-z][a-z_0-9]*$') "
-        "AND NOT starts_with(function_name, 'collate_')"
-    ).fetchall()
+    names = _functions_duckdb_reads_a_value_by()
     assert names
-    assert {name for (name,) in names} - ONE_VALUE_FUNCTIONS == set()
+    assert names - ONE_VALUE_FUNCTIONS == set()
+
+
+def test_the_functions_read_are_duckdbs_own_whatever_the_shared_connection_holds():
+    """Another test's cast to INET loads that extension, html_escape with it, on the connection
+    every ``duckdb.sql`` of the process shares."""
+    duckdb.sql("CREATE MACRO of_another_test(x) AS x")
+    try:
+        assert "of_another_test" not in _functions_duckdb_reads_a_value_by()
+    finally:
+        duckdb.sql("DROP MACRO of_another_test")
 
 
 def test_no_function_the_parser_reads_as_a_table_is_known():

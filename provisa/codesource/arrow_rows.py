@@ -123,7 +123,9 @@ def _back(value: Any, field: pa.Field) -> Any:
 
 def column_values(column: pa.Array | pa.ChunkedArray, field: pa.Field) -> list[Any]:
     """A column a host sent, as the values the rest of Provisa takes."""
-    return [_back(value, field) for value in column.to_pylist()]
+    from provisa.core import ir_arrow
+
+    return [_back(value, field) for value in ir_arrow.column_values(column)]
 
 
 def table_of(batches: Iterable[bytes], schema: pa.Schema) -> pa.Table:
@@ -139,5 +141,6 @@ def rows_of(ipc: bytes) -> list[dict]:
     reader = pa.ipc.open_stream(pa.py_buffer(ipc))
     table = reader.read_all()
     schema = table.schema
-    fields = [schema.field(i) for i in range(len(schema))]
-    return [{f.name: _back(row[f.name], f) for f in fields} for row in table.to_pylist()]
+    names = schema.names
+    columns = [column_values(table.column(i), schema.field(i)) for i in range(len(schema))]
+    return [{n: c[i] for n, c in zip(names, columns, strict=True)} for i in range(table.num_rows)]

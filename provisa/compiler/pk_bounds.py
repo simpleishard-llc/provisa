@@ -10,37 +10,28 @@
 
 """Resolve concrete primary-key bounds for row-materialized tables (REQ-1865).
 
-Walks WHERE/JOIN-ON equality, IN-list, and OR-of-equalities predicates -- the same
-``exp.Where``-walking pattern ``provisa.compiler.nf_extractor`` and ``provisa.compiler.rls`` already
-use -- looking for a bounded PK-equality shape against any table named in ``row_materialized_tables``.
-A table with no resolvable bound is simply absent from the result (most statements don't touch a
-row-materialized table at all, and most that do aren't point lookups): never an error. See
-docs/arch/row_level_materializer_design.md section 3.
+A reference to such a table is read by the conditions of its own SELECT that decide which of its
+rows are in the answer (``scope_predicates``): equalities, IN lists and ORs of equalities on its key
+(``extract_key_bound``), or any filter over its own columns (``extract_filter_bound``). What a bound
+leaves out is never fetched, so a condition that is not wholly read, or that rows in the answer need
+not meet, is no bound. See docs/arch/row_level_materializer_design.md section 3.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+import uuid
+from dataclasses import dataclass, replace
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from provisa.core.models import Table
-
-
-@dataclass(frozen=True)
-class JoinEdge:
-    """A ``JOIN ... ON left.col = right.col`` equality (REQ-1865 key pushdown). Column-to-column
-    only -- an edge with a literal on either side is a bound, not an edge (``extract_pk_bounds``
-    already resolves those); this is for a row-materialize table reached ONLY through a chain of
-    FK joins, with no literal predicate naming it directly at all (e.g. bench_contains_edge joined
-    on order_id, with the literal bound sitting on customer_id three hops upstream)."""
-
-    left_table: str
-    left_column: str
-    right_table: str
-    right_column: str
 
 
 @dataclass(frozen=True)
@@ -72,6 +63,31 @@ def _flatten_or(
     return [expr]
 
 
+_OPERANDS = frozenset({"this", "expression"})
+
+#: The nodes a row-level bound may be made of (maintainer, 2026-10-05), each with every argument
+#: that is read of it. ``negate`` is IS NOT NULL and NOT LIKE, ``symmetric`` BETWEEN SYMMETRIC.
+_BOUND_NODES: dict[type[exp.Expr], frozenset[str]] = {
+    **{t: _OPERANDS for t in (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)},
+    exp.And: _OPERANDS,
+    exp.Or: _OPERANDS,
+    exp.Not: frozenset({"this"}),
+    exp.Paren: frozenset({"this"}),
+    exp.In: frozenset({"this", "expressions"}),
+    exp.Between: frozenset({"this", "low", "high", "symmetric"}),
+    exp.Like: _OPERANDS | {"negate"},
+    exp.Is: _OPERANDS | {"negate"},
+    exp.Column: frozenset({"this", "table", "db", "catalog"}),
+}
+
+
+def _is_read_whole(node: exp.Expr) -> bool:
+    """Whether every argument ``node`` was given is one read of it: one that is not may change
+    what it says, so nothing is taken from such a node."""
+    known = _BOUND_NODES.get(type(node))
+    return known is not None and all(name in known for name, held in node.args.items() if held)
+
+
 def _literal_value(e: exp.Expr, params: list[Any] | None = None) -> tuple[Any, bool]:
     """(value, resolved) -- resolved=False for anything not a concrete value (a subquery, a column
     reference, a function call): the caller must treat that predicate as unbounded, never guess a
@@ -96,9 +112,9 @@ def _literal_value(e: exp.Expr, params: list[Any] | None = None) -> tuple[Any, b
             return e.this, True
         raw = e.this
         try:
-            return (float(raw) if "." in str(raw) else int(raw)), True
-        except (TypeError, ValueError):
-            return None, False
+            return int(raw), True
+        except ValueError:
+            return Decimal(raw), True  # as it is written: a float would round it
     if isinstance(e, exp.Boolean):
         return bool(e.this), True
     if isinstance(e, exp.Null):
@@ -119,236 +135,363 @@ def _literal_value(e: exp.Expr, params: list[Any] | None = None) -> tuple[Any, b
     return None, False
 
 
-def _alias_map(ast: exp.Expr) -> dict[str, exp.Table]:
-    """alias (or bare table name when unaliased) -> the ``exp.Table`` node it names."""
-    out: dict[str, exp.Table] = {}
-    for t in ast.find_all(exp.Table):
-        out[t.alias_or_name] = t
-        out[t.name] = t
-    return out
-
-
-def _matches_pk_column(col: exp.Expr, aliases: set[str], pk_columns: tuple[str, ...]) -> str | None:
-    if not isinstance(col, exp.Column):
+def _matches_pk_column(
+    col: exp.Expr, name: str, pk_columns: tuple[str, ...], sole_table: bool
+) -> str | None:
+    """The key column ``col`` is of the table read by ``name``. An unqualified one is the table's
+    only when the table is the one relation its SELECT reads: a join could make it another's."""
+    if not isinstance(col, exp.Column) or not _is_read_whole(col) or col.name not in pk_columns:
         return None
-    if col.name not in pk_columns:
-        return None
-    table_ref = col.table
-    # An unqualified column reference is accepted only when exactly one candidate alias exists
-    # for this table (the common single-table-reference case); a qualified reference must match
-    # one of this table's known aliases.
-    if table_ref:
-        return col.name if table_ref in aliases else None
-    return col.name
+    return col.name if col.table == name or (sole_table and not col.table) else None
 
 
 def _match_pk_eq(
-    cond: exp.Expr, aliases: set[str], pk_columns: tuple[str, ...]
+    cond: exp.Expr, name: str, pk_columns: tuple[str, ...], sole_table: bool
 ) -> tuple[str | None, exp.Expr | None]:
     if not isinstance(cond, exp.EQ):
         return None, None
     left, right = cond.left, cond.right
-    col = _matches_pk_column(left, aliases, pk_columns)
+    col = _matches_pk_column(left, name, pk_columns, sole_table)
     if col is not None:
         return col, right
-    col = _matches_pk_column(right, aliases, pk_columns)
+    col = _matches_pk_column(right, name, pk_columns, sole_table)
     if col is not None:
         return col, left
     return None, None
 
 
 def _match_pk_in(
-    cond: exp.Expr, aliases: set[str], pk_columns: tuple[str, ...]
+    cond: exp.Expr, name: str, pk_columns: tuple[str, ...], sole_table: bool
 ) -> tuple[str | None, list[exp.Expr]]:
     if not isinstance(cond, exp.In):
         return None, []
-    col = _matches_pk_column(cond.this, aliases, pk_columns)
+    col = _matches_pk_column(cond.this, name, pk_columns, sole_table)
     if col is None:
         return None, []
     expressions = cond.args.get("expressions") or []
     return col, list(expressions)
 
 
-def _collect_predicates(ast: exp.Expr) -> list[exp.Expr]:
-    predicates: list[exp.Expr] = []
-    where = ast.find(exp.Where)
-    if where is not None:
-        predicates.append(where.this)
-    for join in ast.find_all(exp.Join):
-        on = join.args.get("on")
-        if on is not None:
-            predicates.append(on)
-    return predicates
+def _of_an_unmatched_row(term: exp.Expr) -> bool | None:
+    """What ``term``, a condition in the shapes a bound is taken from, says of the row an outer
+    join answers where it matched none: NULL in every column. Only ``IS NULL`` is true of one."""
+    if isinstance(term, exp.Paren):
+        return _of_an_unmatched_row(term.this)
+    if isinstance(term, exp.Not):
+        inner = _of_an_unmatched_row(term.this)
+        return None if inner is None else not inner
+    if isinstance(term, (exp.And, exp.Or)):
+        sides = (_of_an_unmatched_row(term.left), _of_an_unmatched_row(term.right))
+        decides = isinstance(term, exp.Or)  # TRUE decides an OR, FALSE an AND
+        if decides in sides:
+            return decides
+        return None if None in sides else not decides
+    if isinstance(term, exp.Is):
+        return not term.args.get("negate")  # IS NOT NULL
+    return None
 
 
-def scope_predicates(table: exp.Table | exp.Subquery) -> list[exp.Expr]:
-    """The WHERE and JOIN ... ON predicates of the SELECT that names ``table`` in its FROM or a
-    JOIN -- the only predicates that restrict which of that reference's rows are read (REQ-1915).
-    Empty when no SELECT encloses it."""
-    select = table.find_ancestor(exp.Select)
+#: The kinds of join whose rows are pairs their ON holds of, or the left rows with or without one.
+_JOIN_KINDS = frozenset({"", "INNER", "OUTER", "CROSS", "SEMI", "ANTI"})
+
+
+def _is_plain(join: exp.Join) -> bool:
+    """Whether what ``join`` answers is told by its side, its kind and its ON. An ASOF join is
+    not: it takes the nearest row, so a condition on its rows changes which one that is."""
+    method = (join.args.get("method") or "").upper()
+    return method in ("", "NATURAL") and (join.kind or "").upper() in _JOIN_KINDS
+
+
+def _is_group(item: exp.Expr) -> bool:
+    """Whether ``item``, of a FROM or a JOIN, is itself a join: ``(a JOIN b ON ..)``, or the ``a``
+    of ``x JOIN a JOIN b ON .. ON ..``."""
+    if item.args.get("joins") or not isinstance(item, exp.Subquery):
+        return bool(item.args.get("joins"))
+    return isinstance(item.this, exp.Table) or _is_group(item.this)
+
+
+def _select_of(node: exp.Expr) -> exp.Select | None:
+    """The SELECT ``node`` stands in."""
+    return node.find_ancestor(exp.Select)
+
+
+def scope_predicates(item: exp.Table | exp.Subquery) -> list[exp.Expr]:
+    """The conditions that decide which rows of ``item``, a reference in the FROM or a JOIN of a
+    SELECT, that SELECT reads: each top-level AND term of its WHERE and of its joins' ON that a row
+    must meet to be in the answer, and whose failing rows change nothing else in it (REQ-1915).
+    Empty when no SELECT encloses it.
+
+    An ON is no such condition of a side its join keeps whole: ``o LEFT JOIN c ON .. AND o.id = 1``
+    answers every row of ``o``. Where a join may answer ``item`` with a row it matched none for, a
+    term true of that row (``o.id IS NULL``) is none either: with the rows it leaves out not here,
+    more rows would match none. An item of a join in parentheses is taken for one so answered, and
+    the ON of the joins beside it there are not read."""
+    select = _select_of(item)
     if select is None:
         return []
-    predicates: list[exp.Expr] = []
+    if not all(_is_plain(j) for j in select.find_all(exp.Join) if _select_of(j) is select):
+        return []
+    held: exp.Expr = item
+    while not isinstance(held.parent, (exp.From, exp.Join)) or held.parent.parent is not select:
+        if held.parent is None or held.parent is select:
+            return []
+        held = held.parent
+    grouped = held is not item or _is_group(item)
+    here = isinstance(held.parent, exp.From)  # read by the joins gone through so far
+    unmatched = here and grouped  # and may be answered with a row it matched none for
+    terms: list[exp.Expr] = []
+
+    def take(condition: exp.Expr) -> None:
+        terms.extend(
+            t for t in _flatten_and(condition) if not (unmatched and _of_an_unmatched_row(t))
+        )
+
+    for join in select.args.get("joins") or []:
+        side = (join.side or "").upper()
+        on = join.args.get("on")
+        if join is held.parent:
+            unmatched = grouped
+            if on is not None and side in ("", "LEFT"):
+                take(on)
+            here, unmatched = True, unmatched or side in ("LEFT", "FULL")
+        elif here:
+            if on is not None and side in ("", "RIGHT") and (join.kind or "").upper() != "ANTI":
+                take(on)
+            unmatched = unmatched or side in ("RIGHT", "FULL")
     where = select.args.get("where")
     if where is not None:
-        predicates.append(where.this)
-    for join in select.args.get("joins") or []:
-        on = join.args.get("on")
-        if on is not None:
-            predicates.append(on)
-    return predicates
+        take(where.this)
+    return terms
 
 
-def extract_join_edges(ast: exp.Expr) -> list[JoinEdge]:
-    """Every ``JOIN ... ON left.col = right.col`` column-to-column equality in the statement
-    (REQ-1865 key pushdown). Symmetric candidates aren't de-duplicated or oriented -- the caller
-    walks edges in both directions during its fixpoint anyway."""
-    alias_map = _alias_map(ast)
-    edges: list[JoinEdge] = []
-    for join in ast.find_all(exp.Join):
-        on = join.args.get("on")
-        if on is None:
+def reads_alone(item: exp.Table | exp.Subquery) -> bool:
+    """Whether ``item`` is the one relation its SELECT reads, so that an unqualified column there
+    is its own."""
+    select = _select_of(item)
+    if select is None or select.args.get("joins") or select.args.get("laterals"):
+        return False
+    source = select.args.get("from_")
+    return source is not None and source.this is item and not _is_group(item)
+
+
+def pushes_key_down(join: exp.Join, statement: exp.Expr) -> bool:
+    """Whether the rows ``join`` reads of its item are those its ON names (REQ-1865), where the
+    join keys are asked of ``statement``'s own joins (``query_residency.pushdown_row_materialize``):
+    it is one of them, none of them is in parentheses, and it does not keep its item's side whole,
+    as a RIGHT or a FULL join does."""
+    if not isinstance(statement, exp.Select) or join.parent is not statement:
+        return False
+    source = statement.args.get("from_")
+    items = [j.this for j in statement.args.get("joins") or []]
+    if source is None or any(_is_group(i) for i in (source.this, *items)):
+        return False
+    return _is_plain(join) and (join.side or "").upper() in ("", "LEFT")
+
+
+#: A date and time as PostgreSQL and Python both read it, to the microsecond a key is held to.
+_DATE_AND_TIME = re.compile(
+    r"\d{4}-\d\d-\d\d([ T]\d\d:\d\d(:\d\d(\.\d{1,6})?)?)?([+-]\d\d(:?\d\d)?|Z)?"
+)
+
+
+def _whole_number(value: Any) -> int | None:
+    number = _decimal(value)
+    return int(number) if number is not None and number == number.to_integral_value() else None
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, str)):
+        return None
+    number = Decimal(str(value).strip())
+    return number if number.is_finite() else None
+
+
+def _double(value: Any) -> float | None:
+    number = _decimal(value)
+    return None if number is None else float(number)
+
+
+def _instant(value: Any) -> datetime | None:
+    """``value`` as a date and time, zoned or not as it was given."""
+    if isinstance(value, str):
+        if _DATE_AND_TIME.fullmatch(value.strip()) is None:
+            return None
+        return datetime.fromisoformat(value.strip())
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return datetime(value.year, value.month, value.day)
+    return value if isinstance(value, datetime) else None
+
+
+def _timestamp(value: Any) -> datetime | None:
+    at = _instant(value)
+    return at if at is not None and at.tzinfo is None else None
+
+
+def _timestamptz(value: Any) -> datetime | None:
+    # One that names no zone is in the session's, which is not known here.
+    at = _instant(value)
+    return at if at is not None and at.tzinfo is not None else None
+
+
+def _day(value: Any) -> date | None:
+    # A time beside the day is not dropped: beside a date column, only midnight equals one.
+    at = _timestamp(value)
+    return at.date() if at is not None and at == datetime(at.year, at.month, at.day) else None
+
+
+def _uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, str):
+        return uuid.UUID(value.strip())
+    return value if isinstance(value, uuid.UUID) else None
+
+
+#: A key column's IR type -> its value as the source holds it. A type not here (a single-precision
+#: number, a time, bytes) is compared by the source alone, through the filter.
+_KEY_VALUES: dict[str, Callable[[Any], Any]] = {
+    **dict.fromkeys(("smallint", "integer", "bigint"), _whole_number),
+    "numeric": _decimal,
+    "double": _double,
+    "text": lambda value: value if isinstance(value, str) else None,
+    "boolean": lambda value: value if isinstance(value, bool) else None,
+    "uuid": _uuid,
+    "date": _day,
+    "timestamp": _timestamp,
+    "timestamptz": _timestamptz,
+}
+
+
+def key_value(value: Any, data_type: str | None) -> Any | None:
+    """``value``, not NULL, as a value of a key column registered as ``data_type``, or None when
+    it is none of that type (REQ-1865): a row of the replica is found, and one gone from the source
+    dropped, by comparing keys, and ``'42'`` is not ``42`` there though PostgreSQL reads it so.
+
+    None too of a type whose own rule compares it: ``to_ir`` reads a type it does not know as
+    text, and a uniqueidentifier, a citext or an inet is not equal as its text is."""
+    from provisa.compiler.sql_types import is_integer_type, is_text_type
+    from provisa.core.ir_types import SUBTYPES, to_ir
+
+    if data_type is None or data_type.strip().lower() in SUBTYPES:
+        return None
+    if re.match(r"(bp|n)?char(acter)?\b(?!\s+varying)", data_type.strip().lower()):
+        return None  # compared by the source without the spaces it holds the value with
+    held_as = "bigint" if is_integer_type(data_type) else to_ir(data_type)
+    if held_as == "text" and not is_text_type(data_type):
+        return None
+    read = _KEY_VALUES.get(held_as)
+    try:
+        return None if read is None else read(value)
+    except (ValueError, InvalidOperation):
+        return None  # text that spells no value of the type
+
+
+def _key_values(exprs: list[exp.Expr], column: Any, params: list[Any] | None) -> set[Any] | None:
+    """The values of the key ``column`` that ``exprs``, what a condition compares it with, name,
+    or None when any of them is not read, or is no value of the column's type: the condition then
+    holds of rows it does not say. NULL is equal to no key, so it names none."""
+    values: set[Any] = set()
+    for expr in exprs:
+        value, read = _literal_value(expr, params)
+        if not read:
+            return None
+        if value is None:
             continue
-        for cond in _flatten_and(on):
-            if not isinstance(cond, exp.EQ):
-                continue
-            left, right = cond.left, cond.right
-            if not (isinstance(left, exp.Column) and isinstance(right, exp.Column)):
-                continue
-            left_table = alias_map.get(left.table) if left.table else None
-            right_table = alias_map.get(right.table) if right.table else None
-            if left_table is None or right_table is None:
-                continue
-            edges.append(
-                JoinEdge(
-                    left_table=left_table.name,
-                    left_column=left.name,
-                    right_table=right_table.name,
-                    right_column=right.name,
-                )
-            )
-    return edges
+        key = key_value(value, column.data_type)
+        if key is None:
+            return None
+        values.add(key)
+    return values
+
+
+def _key_condition(
+    cond: exp.Expr, name: str, keys: dict[str, Any], params: list[Any] | None, sole_table: bool
+) -> tuple[str, set[Any]] | None:
+    """The key column ``cond`` bounds and the values it names: ``key = value``, ``key IN (..)``,
+    or an OR made only of equalities on one key column. None for anything else -- an OR with any
+    other branch holds of rows whatever their key."""
+    if not _is_read_whole(cond):
+        return None
+    columns = tuple(keys)
+    if isinstance(cond, exp.Or):
+        found = [_match_pk_eq(c, name, columns, sole_table) for c in _flatten_or(cond)]
+    else:
+        found = [_match_pk_eq(cond, name, columns, sole_table)]
+    column = found[0][0]
+    exprs = [value for _column, value in found if value is not None]
+    if column is None:
+        column, exprs = _match_pk_in(cond, name, columns, sole_table)
+    elif any(other != column for other, _value in found):
+        return None
+    if column is None or not exprs:
+        return None
+    values = _key_values(exprs, keys[column], params)
+    return None if values is None else (column, values)
+
+
+def extract_key_bound(
+    table: "Table",
+    name: str,
+    predicates: list[exp.Expr],
+    params: list[Any] | None = None,
+    *,
+    sole_table: bool,
+) -> PkBound | None:
+    """The key values one reference to a row-level ``table``, read by ``name``, is read by: those
+    ``predicates`` (``scope_predicates``) name, each a literal or a bound parameter. None when
+    they name none.
+
+    ``params`` (REQ-1865 amendment) is the statement's own bind-parameter values, in bind order --
+    a Bolt/Cypher-transport statement's predicate is NEVER inlined as a literal (``customer_id =
+    $1``, the value bound out-of-band), unlike the SQL-transport's own literal-inlined text."""
+    keys = {c.name: c for c in table.columns if c.is_primary_key}
+    named: dict[str, set[Any]] = {key: set() for key in keys}
+    for pred in predicates:
+        for cond in _flatten_and(pred):
+            found = _key_condition(cond, name, keys, params, sole_table)
+            if found is not None:
+                named[found[0]] |= found[1]
+    if len(keys) == 1:
+        values = tuple((v,) for column in named.values() for v in column)
+    elif keys and all(len(column) == 1 for column in named.values()):
+        values = (tuple(next(iter(column)) for column in named.values()),)
+    else:
+        # A composite key is one point: values listed for each column do not say which pair up.
+        values = ()
+    if not values:
+        return None
+    return PkBound(
+        source_id=table.source_id,
+        schema_name=table.schema_name,
+        table_name=table.table_name,
+        pk_columns=tuple(keys),
+        values=values,
+    )
 
 
 def extract_pk_bounds(
     ast: exp.Expr,
     row_materialized_tables: dict[str, "Table"],
     params: list[Any] | None = None,
-    predicates: list[exp.Expr] | None = None,
 ) -> list[PkBound]:
-    """Walk WHERE/JOIN-ON equality and IN predicates; for every row-materialized table referenced,
-    resolve its PK columns' literal (or bound-PARAMETER, see ``params``) values. A table with no
-    resolvable bound is simply absent from the result -- never an error (most statements don't
-    touch a row-materialized table at all).
+    """The key bound of every row-materialized table ``ast`` reads by its key: the values each of
+    its references is read by (``extract_key_bound``), together. A table any reference reads
+    otherwise is absent from the result -- never an error (most statements don't touch a
+    row-materialized table at all).
 
     ``row_materialized_tables`` maps bare table_name -> the registered ``Table`` (row_materialize
-    already validated True with >=1 is_primary_key column, per ``Table._validate_row_materialize``).
-
-    ``params`` (REQ-1865 amendment) is the statement's own bind-parameter values, in bind order --
-    a Bolt/Cypher-transport statement's predicate is NEVER inlined as a literal (``customer_id =
-    $1``, the value bound out-of-band), unlike the SQL-transport's own literal-inlined text.
-    Without it, ``_literal_value`` cannot resolve a ``$N`` placeholder and every such statement
-    silently fell back to a full-table land, defeating row_materialize for that whole transport.
-
-    ``predicates`` (REQ-1915) replaces the statement-wide collection with the predicates of one
-    table reference's own SELECT (``scope_predicates``); ``ast`` then names just that reference."""
-    if not row_materialized_tables:
-        return []
-
-    alias_map = _alias_map(ast)
-    if predicates is None:
-        predicates = _collect_predicates(ast)
+    already validated True with >=1 is_primary_key column, per ``Table._validate_row_materialize``)."""
     bounds: list[PkBound] = []
-
     for table_name, table in row_materialized_tables.items():
-        pk_columns = tuple(c.name for c in table.columns if c.is_primary_key)
-        if not pk_columns:
-            continue
-        aliases = {alias for alias, node in alias_map.items() if node.name == table_name}
-        if not aliases:
-            continue
-
-        col_values: dict[str, set[Any]] = {pk: set() for pk in pk_columns}
-        resolved_any = False
-        for pred in predicates:
-            for cond in _flatten_and(pred):
-                col, val_expr = _match_pk_eq(cond, aliases, pk_columns)
-                if col is not None and val_expr is not None:
-                    value, ok = _literal_value(val_expr, params)
-                    if ok:
-                        col_values[col].add(value)
-                        resolved_any = True
-                    continue
-                col, val_exprs = _match_pk_in(cond, aliases, pk_columns)
-                if col is not None:
-                    for val_expr in val_exprs:
-                        value, ok = _literal_value(val_expr, params)
-                        if ok:
-                            col_values[col].add(value)
-                            resolved_any = True
-                    continue
-                if isinstance(cond, exp.Or):
-                    # An OR-chain of PK equalities (`pk = 1 OR pk = 2`) is the same bounded shape
-                    # as an IN-list -- BUT ONLY when every disjunct is itself a PK-equality. A
-                    # mixed OR (`pk = 1 OR status = 'x'`) is NOT bounded to pk=1: rows matching
-                    # `status = 'x'` regardless of pk also satisfy the real predicate, and the row
-                    # cache cannot represent that at all. Treating this as bounded would silently
-                    # under-populate the cache and the physical query would then silently return
-                    # too few rows -- a correctness bug, not a missed optimization. So: collect
-                    # candidate values into a LOCAL set first, and only merge them into
-                    # col_values (and set resolved_any) if EVERY disjunct resolved as a PK
-                    # equality on the SAME pk column; a single non-PK disjunct, OR a disjunct
-                    # naming a DIFFERENT pk column (e.g. `pk1 = 1 OR pk2 = 2` -- a disjunction,
-                    # not a composite point lookup), discards the whole OR for this table.
-                    or_col: str | None = None
-                    or_values: set[Any] = set()
-                    or_fully_resolved = True
-                    for sub in _flatten_or(cond):
-                        col, val_expr = _match_pk_eq(sub, aliases, pk_columns)
-                        if (
-                            col is None
-                            or val_expr is None
-                            or (or_col is not None and col != or_col)
-                        ):
-                            or_fully_resolved = False
-                            break
-                        value, ok = _literal_value(val_expr, params)
-                        if not ok:
-                            or_fully_resolved = False
-                            break
-                        or_col = col
-                        or_values.add(value)
-                    if or_fully_resolved and or_col is not None:
-                        col_values[or_col] |= or_values
-                        resolved_any = True
-
-        if not resolved_any:
-            continue
-
-        if len(pk_columns) == 1:
-            pk = pk_columns[0]
-            if not col_values[pk]:
-                continue
-            values = tuple((v,) for v in col_values[pk])
-        else:
-            # A composite PK only resolves to a safe bound when every column has exactly ONE
-            # resolved value each (a single point lookup) -- an independent IN-list per column
-            # does not decompose to a safe cross product without knowing which values pair
-            # together, so anything looser than singleton-per-column falls back (absent).
-            if any(len(col_values[pk]) != 1 for pk in pk_columns):
-                continue
-            values = (tuple(next(iter(col_values[pk])) for pk in pk_columns),)
-
-        bounds.append(
-            PkBound(
-                source_id=table.source_id,
-                schema_name=table.schema_name,
-                table_name=table.table_name,
-                pk_columns=pk_columns,
-                values=values,
+        refs = [ref for ref in ast.find_all(exp.Table) if ref.name == table_name]
+        found = [
+            extract_key_bound(
+                table, r.alias_or_name, scope_predicates(r), params, sole_table=reads_alone(r)
             )
-        )
-
+            for r in refs
+        ]
+        read = [bound for bound in found if bound is not None]
+        if read and len(read) == len(refs):
+            values = dict.fromkeys(v for bound in read for v in bound.values)
+            bounds.append(replace(read[0], values=tuple(values)))
     return bounds
 
 
@@ -377,11 +520,6 @@ class FilterBound:
         return self.where.sql(dialect="postgres")
 
 
-#: The predicate shapes a row-level filter may be made of (maintainer, 2026-10-05).
-_FILTER_COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
-_FILTER_CONNECTIVES = (exp.And, exp.Or, exp.Not, exp.Paren)
-
-
 def _filter_value(e: exp.Expr, params: list[Any] | None) -> exp.Expr | None:
     """``e`` as a literal the filter can carry: a literal as written, or a bound parameter
     resolved from ``params``. None for anything else (a column, a function, a subquery)."""
@@ -394,24 +532,21 @@ def _filter_value(e: exp.Expr, params: list[Any] | None) -> exp.Expr | None:
 
 
 def _filter_column(
-    e: exp.Expr, aliases: set[str], columns: frozenset[str], sole_table: bool
+    e: exp.Expr, name: str, columns: frozenset[str], sole_table: bool
 ) -> exp.Expr | None:
     """``e`` as one of the table's own columns, unqualified, or None when it is not one: a
-    qualified column must name one of the table's aliases; an unqualified one is the table's only
+    qualified column must name the table as it is read; an unqualified one is the table's only
     when the table is the one relation its SELECT reads (a join could make it another's)."""
-    if not isinstance(e, exp.Column) or e.name not in columns:
+    if not isinstance(e, exp.Column) or not _is_read_whole(e) or e.name not in columns:
         return None
-    if e.table:
-        if e.table not in aliases:
-            return None
-    elif not sole_table:
+    if e.table != name and (e.table or not sole_table):
         return None
     return exp.column(e.name, quoted=True)
 
 
 def _filter_term(
     cond: exp.Expr,
-    aliases: set[str],
+    name: str,
     columns: frozenset[str],
     sole_table: bool,
     params: list[Any] | None,
@@ -421,68 +556,53 @@ def _filter_term(
     those), reads another relation, or names a value that is not a literal or bound parameter."""
 
     def column(e: exp.Expr) -> exp.Expr | None:
-        return _filter_column(e, aliases, columns, sole_table)
+        return _filter_column(e, name, columns, sole_table)
+
+    def value(e: exp.Expr) -> exp.Expr | None:
+        return _filter_value(e, params)
+
+    def operands(e: exp.Expr) -> dict[str, Any]:
+        """``e``'s operands as the filter carries them, None for one it cannot."""
+        if isinstance(e, (exp.And, exp.Or)):
+            return {"this": term(e.this), "expression": term(e.expression)}
+        if isinstance(e, (exp.Not, exp.Paren)):
+            return {"this": term(e.this)}
+        if isinstance(e, exp.In):
+            values = [value(v) for v in e.expressions]
+            whole = values and all(v is not None for v in values)
+            return {"this": column(e.this), "expressions": values if whole else None}
+        if isinstance(e, exp.Between):
+            low, high = value(e.args["low"]), value(e.args["high"])
+            return {"this": column(e.this), "low": low, "high": high}
+        if isinstance(e, exp.Is):
+            null = e.expression.copy() if isinstance(e.expression, exp.Null) else None
+            return {"this": column(e.this), "expression": null}
+        if isinstance(e, exp.Like) or column(e.this) is not None:
+            return {"this": column(e.this), "expression": value(e.expression)}
+        return {"this": value(e.this), "expression": column(e.expression)}
 
     def term(e: exp.Expr) -> exp.Expr | None:
-        if isinstance(e, exp.Paren):
-            inner = term(e.this)
-            return None if inner is None else exp.Paren(this=inner)
-        if isinstance(e, (exp.And, exp.Or)):
-            left, right = term(e.left), term(e.right)
-            if left is None or right is None:
-                return None
-            return type(e)(this=left, expression=right)
-        if isinstance(e, exp.Not):
-            inner = term(e.this)
-            return None if inner is None else exp.Not(this=inner)
-        if isinstance(e, _FILTER_COMPARISONS):
-            for col_side, val_side in ((e.left, e.right), (e.right, e.left)):
-                col, val = column(col_side), _filter_value(val_side, params)
-                if col is not None and val is not None:
-                    left, right = (col, val) if col_side is e.left else (val, col)
-                    return type(e)(this=left, expression=right)
+        if isinstance(e, exp.Column) or not _is_read_whole(e):
             return None
-        if isinstance(e, exp.In):
-            col = column(e.this)
-            if col is None or e.args.get("query") is not None:
-                return None
-            values = [_filter_value(v, params) for v in e.args.get("expressions") or []]
-            if not values or any(v is None for v in values):
-                return None
-            return exp.In(this=col, expressions=values)
-        if isinstance(e, exp.Between):
-            col = column(e.this)
-            low = _filter_value(e.args["low"], params)
-            high = _filter_value(e.args["high"], params)
-            if col is None or low is None or high is None:
-                return None
-            return exp.Between(this=col, low=low, high=high)
-        if isinstance(e, exp.Like):
-            col, pattern = column(e.this), _filter_value(e.expression, params)
-            if col is None or pattern is None or e.args.get("escape") is not None:
-                return None
-            return exp.Like(this=col, expression=pattern)
-        if isinstance(e, exp.Is):
-            col = column(e.this)
-            if col is None or not isinstance(e.expression, exp.Null):
-                return None
-            return exp.Is(this=col, expression=exp.Null())
-        return None
+        read = operands(e)
+        if any(operand is None for operand in read.values()):
+            return None
+        return type(e)(**{**e.args, **read})  # with every flag it was given
 
     return term(cond)
 
 
 def extract_filter_bound(
     table: "Table",
-    aliases: set[str],
+    name: str,
     predicates: list[exp.Expr],
     params: list[Any] | None = None,
     *,
     sole_table: bool,
 ) -> FilterBound | None:
-    """The filter one reference to a row-level ``table`` is read through (REQ-1915): every
-    top-level AND term of its SELECT's WHERE and JOIN ... ON conditions that reads only this table's
-    own columns, with literals and bound parameters, in the accepted predicate set — ANDed, in
+    """The filter one reference to a row-level ``table``, read by ``name``, is read through
+    (REQ-1915): every term of ``predicates`` (``scope_predicates``) that reads only this table's own
+    columns, with literals and bound parameters, in the accepted predicate set — ANDed, in
     canonical PostgreSQL. None when no term qualifies: the reference is not filtered.
 
     A term that does not qualify (it reads another relation, or uses an operator outside the set)
@@ -492,7 +612,7 @@ def extract_filter_bound(
     terms: list[exp.Expr] = []
     for pred in predicates:
         for cond in _flatten_and(pred):
-            rewritten = _filter_term(cond, aliases, columns, sole_table, params)
+            rewritten = _filter_term(cond, name, columns, sole_table, params)
             if rewritten is not None:
                 terms.append(rewritten)
     if not terms:

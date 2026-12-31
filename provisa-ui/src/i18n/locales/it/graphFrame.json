@@ -59,6 +59,7 @@
     "sparqlDropEdgeParameterized": "{{name}} porta a una tabella la cui lettura richiede argomenti, e un percorso non può attraversarla. Non è stato aggiunto nulla.",
     "sparqlDropNoProperty": "Nessuna classe di questo risultato ha {{name}}. Non è stato aggiunto nulla.",
     "sparqlDropLeftOut": "Aggiunti {{shown}} percorsi su {{total}} ugualmente brevi; gli altri sono stati omessi.",
+    "cypherDropLeftOut": "Questi percorsi sono stati omessi: {{routes}}.",
     "sparqlDropCut": "Il risultato ha raggiunto il suo LIMIT di {{limit}}: le righe successive sono omesse.",
     "cypherPathNoKey": "I percorsi tra {{from}} e {{to}} richiedono la chiave di ogni nodo, e uno dei due non ne ha.",
     "cypherDropNoLabel": "I nodi di questo risultato non hanno un’etichetta e la sua query non ha alcuna relazione che gliene dia una: assegna un’etichetta a un nodo e rilascia di nuovo. Non è stato aggiunto nulla.",

@@ -436,7 +436,7 @@ masks:
 
 ## דגימה {: #sampling }
 
-כל תפקיד מקבל מדגם של התוצאות, 100 שורות כברירת מחדל, אלא אם יש לו היכולת `full_results`. את הגודל קובעים במשתנה הסביבה `PROVISA_SAMPLE_SIZE`.
+כל תפקיד מקבל מדגם של התוצאות, 100 שורות כברירת מחדל, אלא אם יש לו היכולת `full_results`. את הגודל קובעים ב-`server.limits.default_row_limit` או במשתנה הסביבה `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## יומן ביקורת {: #audit-logging }
 

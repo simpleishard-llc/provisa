@@ -19,12 +19,12 @@ the selected domains, so nothing of a domain outside them is sent to the model o
 A scope of ``None`` is no selection: the role's own surface, unchanged.
 """
 
-# Requirements: REQ-2253
+# Requirements: REQ-2253, REQ-603
 
 from __future__ import annotations
 
 from copy import copy
-from typing import TYPE_CHECKING, Any, Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Mapping
 
 if TYPE_CHECKING:
     from graphql import GraphQLSchema
@@ -149,17 +149,42 @@ def _required(type_node: Any) -> bool:
 
 
 def schema_within(schema: "GraphQLSchema", ctx: Any, scope: Scope) -> "GraphQLSchema":
-    """``schema`` with no type of a table outside ``scope``'s domains, and no field reaching one.
+    """``schema`` with no type of a table outside ``scope``'s domains, and no field reaching one."""
+    if scope is None:
+        return schema
+    return _schema_keeping(schema, ctx, lambda tm: tm.domain_id in scope)
+
+
+def schema_of_tables(schema: "GraphQLSchema", ctx: Any, types: Collection[str]) -> "GraphQLSchema":
+    """What a question naming the tables ``types`` (type names) is written from (REQ-603):
+    ``schema``'s query root, with no type of another table and no field reaching one. A question
+    is answered by a query, so the mutation and subscription roots are not in it."""
+    others = (schema.mutation_type, schema.subscription_type)
+    return _schema_keeping(
+        schema,
+        ctx,
+        lambda tm: tm.type_name in types,
+        without=frozenset(root.name for root in others if root is not None),
+    )
+
+
+def _schema_keeping(
+    schema: "GraphQLSchema",
+    ctx: Any,
+    kept_table: Callable[[Any], bool],
+    *,
+    without: frozenset[str] = frozenset(),
+) -> "GraphQLSchema":
+    """``schema`` with no type of a table ``kept_table`` refuses, none named in ``without``, and
+    no field reaching one.
 
     A generated type is its table's when the table's type name is its longest table-type-name
     prefix (``Orders``, ``OrdersWhere``, ``OrdersAggregate``, ``OrdersMetricsFields``...). Those
     types are dropped, then every field, argument, input field and union member naming a dropped
     type, then -- repeatedly -- any type left with nothing in it, and finally any type no root
-    reaches. A collision that drops an in-scope table's helper type only drops an optional
-    argument or field of it; it never leaves an out-of-scope table in.
+    reaches. A collision that drops a kept table's helper type only drops an optional
+    argument or field of it; it never leaves a refused table in.
     """
-    if scope is None:
-        return schema
     from graphql import build_ast_schema, parse, print_schema
     from graphql.language import (
         DocumentNode,
@@ -171,19 +196,19 @@ def schema_within(schema: "GraphQLSchema", ctx: Any, scope: Scope) -> "GraphQLSc
         UnionTypeDefinitionNode,
     )
 
-    domain_of = {tm.type_name: tm.domain_id for tm in table_metas(ctx)}
-    by_length = sorted(domain_of, key=len, reverse=True)
+    kept_of = {tm.type_name: kept_table(tm) for tm in table_metas(ctx)}
+    by_length = sorted(kept_of, key=len, reverse=True)
 
     def _outside(name: str) -> bool:
         owner = next((t for t in by_length if name.startswith(t)), None)
-        return owner is not None and domain_of[owner] not in scope
+        return owner is not None and not kept_of[owner]
 
     doc = parse(print_schema(schema))
     types: dict[str, Any] = {
         d.name.value: copy(d) for d in doc.definitions if isinstance(d, TypeDefinitionNode)
     }
     others = [d for d in doc.definitions if not isinstance(d, TypeDefinitionNode)]
-    removed = {name for name in types if _outside(name)}
+    removed = {name for name in types if name in without or _outside(name)}
 
     changed = True
     while changed:

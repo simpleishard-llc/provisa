@@ -859,6 +859,7 @@ roles:
 | `command_execution` | 在角色所列的網域中，運行指派給該角色的命令。單獨持有時不能讀取任何數據。meta 網域的唯讀目錄命令改為需要 `catalog_read`。 |
 | `no_aggregations` | 取消角色的聚合查詢。 |
 | `create_view` | 建立檢視。 |
+| `materialize_view` | 在檢視所屬或所讀取的每個網域中，建立具體化檢視、將檢視具體化，或更改具體化檢視的查詢。具體化檢視只保留自身的規則，因此擁有此權限的人可以使資料脫離所讀取資料表的規則。沒有此權限時，儲存會變為要求，由擁有該權限的人決定。 |
 | `approve_view` | 批准檢視。 |
 | `create_relationship` | 定義資料表之間的關係。 |
 | `approve_relationship` | 批准關係。 |

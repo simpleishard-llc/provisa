@@ -1,6 +1,6 @@
 # REQ-2267: the built-in connectors' code, in Rust: one program Provisa starts as such a source's
 # worker (provisa/codesource/worker.py's protocol), given the source's saved operations as data.
-# It serves OpenAPI and remote GraphQL sources.
+# It serves OpenAPI, remote GraphQL, Trino and gRPC (REQ-2491, over HTTP/2) sources.
 # Its own program, built from rust/encoders' workspace (one lock, one profile) and shipped in
 # provisa's wheel beside the extension module, as provisa/provisa-connectors.
 [package]
@@ -25,7 +25,7 @@ encoding_rs = "0.8"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 ruzstd = { version = "0.8", default-features = false, features = ["std"] }
 # The client connections alone, on tokio, with the TLS the compiled operations have (rustls, aws-lc).
-hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper = { version = "1", default-features = false, features = ["client", "http1", "http2"] }
 http-body-util = { version = "0.1", default-features = false }
 idna = "1"
 libc = "0.2"

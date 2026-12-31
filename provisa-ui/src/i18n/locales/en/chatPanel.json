@@ -32,7 +32,7 @@
       "sync": "When did each catalog last sync?",
       "requests": "Which requests are waiting for review?"
     },
-    "toggleTooltip": "Polly, your data assistant",
+    "toggleTooltip": "Polly, your data assistant. Drag to move.",
     "notSetUpTitle": "Polly isn't set up yet",
     "needsVendor": "Polly needs an LLM vendor and credential configured before it can chat.",
     "needsVendorReason": "Polly needs an LLM vendor and credential configured before it can chat ({{reason}}).",

@@ -18,11 +18,12 @@ entities it changed in the background, as a grounding change does."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Request
 
-from provisa.api.admin.capabilities import allowed_domains_request
+from provisa.api.admin.capabilities import allowed_domains_of
 from provisa.api.admin.entities_router import (
     _is_steward,
     _pool,
@@ -30,22 +31,54 @@ from provisa.api.admin.entities_router import (
     _refused_to,
     _require_reader,
     _require_steward,
+    stewards,
 )
 from provisa.api.errors import ApiError
 from provisa.entities import alias_review, groundings, store
 from provisa.entities.model import EntityRefused
 
 if TYPE_CHECKING:
+    from provisa.api._entity_admission import KeptReads
     from provisa.core.database import Connection
 
 router = APIRouter(prefix="/admin/entity-alias-review", tags=["admin"])
+
+
+@dataclass
+class _Reader:
+    """One of the roles the caller acts as, alone: what it reads, and the domains it reaches."""
+
+    reads: KeptReads
+    allowed: frozenset[str] | None
+    #: Whether a suggestion's evidence is shown because of it.
+    showed: bool = False
+
+
+async def _each_alone(conn: Connection, request: Request) -> list[_Reader]:
+    """Each of the caller's roles that is a steward by itself (REQ-2281, amended 2026-12-30): what
+    a person acting as several is shown is what one of them, alone, may be shown."""
+    from provisa.api._entity_admission import kept_reads
+    from provisa.api.app import state
+    from provisa.security.meta_role import acting_roles
+
+    identity, role = request.state.identity, request.state.role
+    members = acting_roles(state, role)
+    alone = {role: identity}
+    if members != (role,):
+        alone = {m: replace(identity, acting_roles=[m]) for m in members}
+    return [
+        _Reader(await kept_reads(conn, r), allowed_domains_of(i))
+        for r, i in alone.items()
+        if stewards(i)
+    ]
 
 
 @router.get("")
 async def review(request: Request) -> dict:
     """Every alias suggestion of every resolved entity, best first, each with the canonical names
     it may stand for, their scores and signals, and where it was seen, in the domains the caller
-    reaches and from columns it reads as they are; the names seen only elsewhere are counted. The
+    reaches and from columns it reads as they are; the names seen only elsewhere are counted. A
+    caller acting as several roles is shown what any one of them, alone, is. The
     suggestions are the stewards' to decide: another reader of the Entities domain is told it
     is not one of them, and no name."""
     return await suggested(request)
@@ -54,7 +87,7 @@ async def review(request: Request) -> dict:
 async def suggested(request: Request, name: str | None = None) -> dict:
     """:func:`review` of every resolved entity, or of ``name`` alone (REQ-2450)."""
     from provisa.api import _entity_tables
-    from provisa.api._entity_admission import ALIASED, NAMED, kept_reads
+    from provisa.api._entity_admission import ALIASED, NAMED
     from provisa.api._entity_text import load_settings
     from provisa.entities.text.builtin import BY_KEY
     from provisa.entities.text.found import found_texts, found_values
@@ -62,7 +95,6 @@ async def suggested(request: Request, name: str | None = None) -> dict:
     _require_reader(request)
     if not _is_steward(request):
         return {"can_decide": False, "suggestions": [], "hidden_count": 0}
-    allowed = allowed_domains_request(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
@@ -83,7 +115,7 @@ async def suggested(request: Request, name: str | None = None) -> dict:
                 against.setdefault(resolved, []).append(BY_KEY[key].entity)
         # A name kept as its type, or made a row of an entity (REQ-2282, amended 2026-12-26).
         found = [v for v in await found_values(c) if v["approved"] or v["resolved_to"]]
-        reads = await kept_reads(c, request.state.role)
+        readers = await _each_alone(c, request)
         scanned = await found_texts(c)
     # REQ-2281 (amended 2026-12-14): a name found in text records no text it came from, so it is
     # shown only to a steward reading every text it may have come from (scanned now or at a build)
@@ -92,15 +124,16 @@ async def suggested(request: Request, name: str | None = None) -> dict:
     for v in found:
         by_surface.setdefault(str(v["display_value"]), []).append(v)
 
-    def reads_found(surface: str) -> bool:
+    def reads_found(reads: KeptReads, surface: str) -> bool:
         """Whether the name written ``surface`` may be shown: as found for each type it is."""
         return all(reads.found_name(v, scanned) for v in by_surface[surface])
 
-    def admits(e: alias_review.Evidence, entity: str) -> bool:
+    def admits(reader: _Reader, e: alias_review.Evidence, entity: str) -> bool:
         """A conflicting column alias is its table's own two values, or names what a steward's alias
         stands for, shown where the entity's aliases are; any other evidence names a hub row, beside the text it was found in or the name a table holds."""
+        reads, allowed = reader.reads, reader.allowed
         if e.domain_id is None:  # a name found in text, seen in no domain
-            return reads.hub_names(entity) and reads_found(e.alias)
+            return reads.hub_names(entity) and reads_found(reads, e.alias)
         if allowed is not None and e.domain_id not in allowed:
             return False
         assert e.table_name is not None  # evidence seen in a domain names its table
@@ -110,6 +143,14 @@ async def suggested(request: Request, name: str | None = None) -> dict:
             )
         return reads.table(entity, e.domain_id, e.table_name, NAMED) and reads.hub_names(entity)
 
+    def shows(e: alias_review.Evidence, entity: str) -> bool:
+        """Whether one of the readers, alone, may be shown ``e``."""
+        for reader in readers:
+            if admits(reader, e, entity):
+                reader.showed = True
+                return True
+        return False
+
     out: list[dict] = []
     hidden = 0
     for _term_id, entity in listed:
@@ -118,11 +159,13 @@ async def suggested(request: Request, name: str | None = None) -> dict:
             entity, sorted(fed.get(entity.name, set())), texts
         )
         # A column alias's agreement is a share of the statements shown, never of those withheld.
-        reached = alias_review.agreed([e for e in evidence if admits(e, entity.name)])
+        reached = alias_review.agreed([e for e in evidence if shows(e, entity.name)])
         shown = alias_review.suggestions(entity, reached)
         hidden += len(alias_review.suggestions(entity, evidence)) - len(shown)
         out.extend(shown)
-    await reads.approved("ENTITY ALIAS SUGGESTIONS")
+    for reader in readers:
+        if reader.showed:
+            await reader.reads.approved("ENTITY ALIAS SUGGESTIONS")
     out.sort(key=lambda s: (-s["score"], s["entity"], s["alias"]))
     return {"can_decide": True, "suggestions": out, "hidden_count": hidden}
 

@@ -269,9 +269,14 @@ def saved(tmp_path, monkeypatch):
 
     monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
     org_files.folder("acme").mkdir(parents=True)
-    directory = builtin.code_directory("acme", "api-src")
-    (directory / "source.py").write_text("# as its save wrote\n")
-    return content_hash(directory)
+    written = tmp_path / "written"
+    written.mkdir()
+    (written / "source.py").write_text("# as its save wrote\n")
+    saved_as = content_hash(written)
+    directory = builtin.code_directory("acme", "api-src", saved_as)
+    directory.parent.mkdir(parents=True)
+    written.rename(directory)
+    return saved_as
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
@@ -343,6 +348,7 @@ def test_the_api_cache_of_an_attached_builtin_is_in_the_store_not_its_attach(mon
     state = SimpleNamespace(
         source_catalogs={"api-src": "org_acme__api_src", "pg-src": "org_acme__pg_src"},
         source_types={"api-src": "openapi", "pg-src": "postgresql"},
+        source_federation_hints={},
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(code_host_types=frozenset({"openapi"})),
             materialize_store_target=lambda org: ("postgresql", f"org_{org}_mv"),
@@ -350,6 +356,25 @@ def test_the_api_cache_of_an_attached_builtin_is_in_the_store_not_its_attach(mon
     )
     assert source_read_catalog(state, "api-src") == "postgresql"
     assert source_read_catalog(state, "pg-src") == "org_acme__pg_src"
+
+
+def test_a_neo4j_source_not_asking_to_be_read_live_caches_in_its_catalog(monkeypatch):
+    """REQ-2491 (4): a Neo4j source is attached only when it asks (``reach: scan``); one that
+    does not is a copy, cached in the catalog it is read through, as before its code host."""
+    from provisa.api_source.engine_cache import source_read_catalog
+
+    monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
+    state = SimpleNamespace(
+        source_catalogs={"copy": "org_acme__copy", "live": "org_acme__live"},
+        source_types={"copy": "neo4j", "live": "neo4j"},
+        source_federation_hints={"live": {"reach": "scan"}},
+        federation_engine=SimpleNamespace(
+            engine=SimpleNamespace(code_host_types=frozenset({"neo4j"})),
+            materialize_store_target=lambda org: ("postgresql", f"org_{org}_mv"),
+        ),
+    )
+    assert source_read_catalog(state, "copy") == "org_acme__copy"
+    assert source_read_catalog(state, "live") == "postgresql"
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)

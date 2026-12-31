@@ -185,6 +185,7 @@ const GOLDEN = {
   ],
   hidden_count: 1,
   domains: ["crm", "finance"],
+  request_domains: [],
   built: true,
 };
 

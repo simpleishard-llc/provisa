@@ -57,7 +57,7 @@ impl Adapter {
         sending: &mut Sending<'_>,
     ) -> Result<(u64, Duration), Short> {
         let read = &statement.read;
-        let ready = bind(&read.template, &read.run, values).ok_or(Short::Python(Why::Value))?;
+        let ready = bind(&read.template, &read.run.statements, values).ok_or(Short::Python(Why::Value))?;
         let mut source = Source::new(batch_rows, true);
         sending.text.extend_from_slice(&read.open);
         let (said, rows) = source.statement(&read.run, ready, read.cut_at, limits, sending).await.map_err(|stopped| {

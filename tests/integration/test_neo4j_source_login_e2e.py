@@ -190,7 +190,11 @@ def https_port(login_port, certificate) -> Iterator[int]:
         yield port
 
 
-def _source(source_id: str, port: int, **login: str) -> dict:
+#: Read live through its built-in code on every query (REQ-2491): asked for, and no landing TTL.
+_LIVE = {"federation_hints": {"reach": "scan"}, "cache_ttl": 0}
+
+
+def _source(source_id: str, port: int, **given: object) -> dict:
     return {
         "id": source_id,
         "type": "neo4j",
@@ -198,7 +202,7 @@ def _source(source_id: str, port: int, **login: str) -> dict:
         "port": port,
         "database": "neo4j",
         "cache_ttl": 300,
-        **login,
+        **given,
     }
 
 
@@ -232,12 +236,28 @@ def server(login_port, open_port, certificate, tmp_path_factory):
             ),
             _source("wrong-graph", login_port, username=user, password="${env:NEO4J_LOGIN_IT_BAD}"),
             _source("open-graph", open_port),
+            _source(
+                "live-graph",
+                login_port,
+                username=user,
+                password="${env:NEO4J_LOGIN_IT_PASSWORD}",
+                **_LIVE,
+            ),
+            _source(
+                "wrong-live-graph",
+                login_port,
+                username=user,
+                password="${env:NEO4J_LOGIN_IT_BAD}",
+                **_LIVE,
+            ),
         ],
         "domains": [{"id": "graph", "description": "neo4j login e2e"}],
         "tables": [
             _table("cfg-graph", "cfg_adopter"),
             _table("wrong-graph", "wrong_adopter"),
             _table("open-graph", "open_adopter"),
+            _table("live-graph", "live_adopter"),
+            _table("wrong-live-graph", "wrong_live_adopter"),
         ],
     }
     path = tmp_path_factory.mktemp("neo4j_login") / "config.yaml"
@@ -306,11 +326,15 @@ def _secret(srv, name: str, value: str) -> None:
     assert resp.status_code == 200, resp.text
 
 
-def _form(source_id: str, port: int, password: str, *, https: bool = False) -> str:
-    hints = json.dumps(json.dumps({"use_https": "true"})) if https else "null"
+def _form(
+    source_id: str, port: int, password: str, *, https: bool = False, live: bool = False
+) -> str:
+    held = {**({"use_https": "true"} if https else {}), **({"reach": "scan"} if live else {})}
+    hints = json.dumps(json.dumps(held)) if held else "null"
+    ttl = 0 if live else 300
     return (
         f'input: {{ id: "{source_id}", type: "neo4j", host: "localhost", port: {port}, '
-        f'database: "neo4j", username: "{_USER}", password: "{password}", cacheTtl: 300, '
+        f'database: "neo4j", username: "{_USER}", password: "{password}", cacheTtl: {ttl}, '
         f"federationHintsJson: {hints} }}"
     )
 
@@ -405,6 +429,76 @@ def test_an_edit_moves_the_tables_already_registered(server, login_port, https_p
             assert resp.status_code == 200, resp.text
             assert resp.json()["data"]["sql"] == _ROWS
             assert seen == []
+
+
+def _fetched_by_the_api_client(srv, table: str) -> int:
+    """How many reads of ``table`` the server's Python API client made (its copy path's line)."""
+    return srv.dump_stderr_debug().count(f"[MAT] REST fallback for {table}:")
+
+
+@contextmanager
+def _added(port: int):
+    """One more adopter in the Neo4j that requires a login; removed at the end."""
+
+    def _run(statement: str) -> None:
+        resp = httpx.post(
+            f"http://localhost:{port}/db/neo4j/tx/commit",
+            json={"statements": [{"statement": statement}]},
+            auth=(_USER, _PASSWORD),
+            timeout=60,
+        )
+        assert resp.status_code == 200 and resp.json()["errors"] == [], resp.text
+
+    _run(f"CREATE (:{_LABEL} {{adopter_id: 4, name: 'Late Comer'}})")
+    try:
+        yield {"adopter_id": 4, "name": "Late Comer"}
+    finally:
+        _run(f"MATCH (a:{_LABEL} {{adopter_id: 4}}) DELETE a")
+
+
+def _assert_read_live(srv, table: str, port: int) -> None:
+    """``table`` answers what its Neo4j holds now, read by its built-in code."""
+    resp = _sql(srv, table)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["sql"] == _ROWS
+    with _added(port) as added:
+        resp = _sql(srv, table)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["data"]["sql"] == [*_ROWS, added]
+    assert _fetched_by_the_api_client(srv, table) == 0
+
+
+def test_a_source_read_live_is_read_with_its_login(server, login_port):
+    """REQ-2491: the built-in code reads with the login the source holds, as the copy does."""
+    _assert_read_live(server, "live_adopter", login_port)
+
+
+def _assert_live_read_refused(srv, table: str) -> None:
+    """``table``'s live read is refused, told as the engine's error of any source it reads in place
+    is (REQ-2087, test_source_errors_told): by its condition, no word of the source's repeated."""
+    resp = _sql(srv, table)
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"] == "Failed to prepare COPY: the source refused the statement"
+
+
+def test_a_wrong_password_of_a_source_read_live_is_refused(server):
+    """The read is refused; the source's preview says it is the login, in plain words."""
+    _assert_live_read_refused(server, "wrong_live_adopter")
+    _assert_login_refused(_preview(server, "wrong-live-graph")["error"], "wrong-live-graph")
+
+
+def test_a_source_the_form_saves_live_is_read_with_its_login_as_last_edited(server, login_port):
+    """The login is the only thing the edit changes: the table registered before it is read with
+    the new one."""
+    _secret(server, "live_wrong", _WRONG)
+    _secret(server, "live_right", _PASSWORD)
+    wrong = _form("live-form", login_port, "${secret:live_wrong}", live=True)
+    _saved(server, f"createSource({wrong})")
+    _register(server, "live-form", "live_form_adopter")
+    _assert_live_read_refused(server, "live_form_adopter")
+    right = _form("live-form", login_port, "${secret:live_right}", live=True)
+    _saved(server, f"updateSource({right})")
+    _assert_read_live(server, "live_form_adopter", login_port)
 
 
 def test_a_source_with_https_ticked_is_read_over_https(server, https_port):

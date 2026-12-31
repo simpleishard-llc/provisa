@@ -287,13 +287,22 @@ def test_a_statement_reads_the_stored_views_whose_tables_it_names(control_plane)
 
 
 @pytest.mark.asyncio
-async def test_a_read_of_stored_rows_is_dated_by_the_regions_record(control_plane):
+async def test_a_read_of_stored_rows_is_dated_by_the_regions_record(control_plane, monkeypatch):
     """Whichever worker built the view last; a view each worker builds by its own build; and one
     with no completion time is not answered."""
     from provisa.federation.query_residency import ViewAgeUnknown, note_stored_views
     from provisa.mv.refresh import started_definition
     from tests.helpers import stand_in_plan
 
+    async def none_registered(_state):
+        return []
+
+    async def none_started(_state, _mvs):
+        return []
+
+    monkeypatch.setattr("provisa.federation.registry_view.registered_tables", none_registered)
+    monkeypatch.setattr("provisa.mv.view_rebuild.build_first", none_started)
+    monkeypatch.setattr("provisa.mv.view_rebuild.rebuild_stale", lambda _state, _mvs: [])
     db = control_plane.org()
     state = _own_state(db)
     plan = stand_in_plan(stored_views=("view-views.kept",))

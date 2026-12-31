@@ -52,6 +52,7 @@ from provisa.api.metadata_export.atlas import (
     PROVISA_TABLE_TYPE,
 )
 from provisa.api.metadata_export.purview import API_VERSION
+from provisa.security.next_address import same_server, server_of
 from tests.integration.purview_account import purview_account
 from tests.integration.metadata_export_server import (
     CLASS_TERM,
@@ -248,6 +249,9 @@ def _listed(http: httpx.Client, url: str, **params) -> list[dict]:
         items.extend(page.get("value", []))
         if not page.get("nextLink"):
             return items
+        # The client's token is on every request it makes.
+        if not same_server(url, page["nextLink"]):
+            raise RuntimeError(f"the listing names its next page at {server_of(page['nextLink'])}")
         response = http.get(page["nextLink"])
 
 

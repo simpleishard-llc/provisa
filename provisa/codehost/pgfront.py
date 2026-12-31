@@ -45,7 +45,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pyarrow as pa
-import sqlglot
 from buenavista import postgres as bv
 from buenavista.core import (
     BVType,
@@ -57,6 +56,9 @@ from buenavista.core import (
     wire_type_name,
 )
 from sqlglot import exp
+
+from provisa.pgcatalog_core import statements
+from provisa.pgcatalog_core.pg_text import pg_tokens
 
 # beside this program, in the image
 residual = importlib.import_module("residual")
@@ -290,11 +292,10 @@ def schemas_of(params: dict[str, str]) -> tuple[str, ...]:
 
 def split(text: str) -> list[str]:
     """A simple query's statements, at the semicolons outside its literals and comments."""
-    from sqlglot.dialects.postgres import Postgres
     from sqlglot.tokens import TokenType
 
     out, start = [], 0
-    for token in Postgres().tokenize(text):
+    for token in pg_tokens(text):
         if token.token_type == TokenType.SEMICOLON:
             out.append(text[start : token.start])
             start = token.end + 1
@@ -560,7 +561,7 @@ class FrontSession(Session):
             return SimpleQueryResult(name, _SHOWN.get(name.lower(), ""), BVType.TEXT)
         # REQ-913: client-statement -- the engine's statement enters the sidecar as PostgreSQL
         # text; parsed once here, and its read of a function hands residual the tree.
-        tree = sqlglot.parse_one(sql, read="postgres")
+        tree = statements.parse(sql)
         functions = {
             read for read in (self.catalog.reads(t) for t in tree.find_all(exp.Table)) if read
         }

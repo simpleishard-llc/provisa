@@ -96,8 +96,6 @@ _OF_ITS_OWN = (
     "_graph_vars",
     "_recursive_ctes",
     "_cut_checks",
-    "_shortestpath_hops_col",
-    "_shortestpath_is_all",
     "_answered",
     "_stage_orders",
     "_stage_prefix",

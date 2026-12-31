@@ -238,7 +238,7 @@ async def _call_block(
     if refusal is not None:
         return refusal
     plan = await _governed_plan(
-        entry_statement(semantic, values),
+        entry_statement(semantic, values, cypher=True),
         role_id,
         # A CALL block is one fragment of a composed result, never a cache entry of its own.
         cache_hint=NO_CACHE_HINT,
@@ -307,7 +307,8 @@ async def _execute_multi_call(
             return block
         rows_i, gvars_i, texts_i, ids_i = block
         node_id_columns |= ids_i
-        all_rows.append(rows_i)
+        # Each block says for itself whether a walk of it was cut: joined, one would hide another's.
+        all_rows.append(take_overrun(rows_i))
         # Its nodes and relationships are the one label map's, whichever block they are of.
         texts = replace(texts_i, columns=texts.columns | texts_i.columns)
         merged_graph_vars.update(gvars_i)
@@ -315,7 +316,6 @@ async def _execute_multi_call(
     combined: list[dict] = [{}]
     for rs in all_rows:
         combined = [{**a, **b} for a in combined for b in (rs or [{}])]
-    combined = take_overrun(combined)
 
     from provisa.executor.money_typing import (
         number_attributes,
@@ -1785,7 +1785,7 @@ async def _graph_counts(request: Request) -> JSONResponse:
         sql_tree, _, _ = result
         try:
             plan = await _govern_and_route_compiled(
-                entry_statement(make_semantic_sql(sql_tree, ctx), []),
+                entry_statement(make_semantic_sql(sql_tree, ctx), [], cypher=True),
                 role_id,
                 cache_hint=NO_CACHE_HINT,
                 sdl_joins=False,

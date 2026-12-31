@@ -100,7 +100,7 @@ export interface GraphSchemaDoc {
     pk_columns: string[];
     properties: string[];
     /** REQ-1986: the label's parameters, each by the property name a Cypher condition binds it
-     * under (``n._nf_<name>``). */
+     * under (``n.<name>``, REQ-2518). */
     native_filter_columns: { name: string; type: string }[];
   }[];
   relationship_types: {

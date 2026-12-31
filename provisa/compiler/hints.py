@@ -182,10 +182,40 @@ def extract_graphql_hints(query: str) -> dict[str, str]:  # REQ-277, REQ-278, RE
     return hints
 
 
+def _levels(recursive: Any) -> int | None:
+    """The levels of recursion a path's walk takes, one past its last hop: the engine looks once
+    more to see that nothing is left. Read from the walk's own hop limit (``t.hops < n``) and the
+    hop it starts at. None for a recursive query that is no such walk."""
+    from sqlglot import exp
+
+    body = recursive.this
+    if not isinstance(body, exp.Union):
+        return None
+    starts = [
+        int(hop.this.name)
+        for select in body.this.find_all(exp.Select)
+        for hop in select.selects
+        if hop.alias == "hops" and isinstance(hop.this, exp.Literal)
+    ]
+    limits = [
+        int(limit.expression.name)
+        for limit in body.expression.find_all(exp.LT)
+        if isinstance(limit.this, exp.Column)
+        and limit.this.name == "hops"
+        and isinstance(limit.expression, exp.Literal)
+    ]
+    if not starts or not limits:
+        return None
+    return max(limits) - min(starts) + 1
+
+
 def recursion_session_props(tree: Any) -> dict[str, str]:  # REQ-348
     """The engine session property a recursive statement runs with: ``max_recursion_depth``, the
-    maximum depth (graph.depth_limit) one past, as a walk with no upper bound goes one hop beyond
-    the maximum to tell whether it could go on. A statement with no recursive WITH needs none.
+    levels its deepest walk takes. Trino writes the recursion out to that depth when it plans the
+    statement, whatever the walk's own limit, so a short walk is given no more than it needs. A
+    walk with no upper bound carries the maximum depth (graph.depth_limit) one past as its limit,
+    to tell whether it could go on; a recursive query that is no path's walk takes the same. A
+    statement with no recursive WITH needs none.
 
     Trino reads the property; an engine with no such property ignores the session hints, its
     recursion bounded by the walk's own hop limit and visited-relationship check."""
@@ -193,6 +223,16 @@ def recursion_session_props(tree: Any) -> dict[str, str]:  # REQ-348
 
     from provisa.core import settings_registry
 
-    if not any(w.args.get("recursive") for w in tree.find_all(exp.With)):
+    levels: list[int | None] = [
+        _levels(cte)
+        for clause in tree.find_all(exp.With)
+        if clause.args.get("recursive")
+        for cte in clause.expressions
+        if any(read.name == cte.alias and not read.db for read in cte.this.find_all(exp.Table))
+    ]
+    if not levels:
         return {}
-    return {"max_recursion_depth": str(settings_registry.value("graph.depth_limit") + 1)}
+    known = [n for n in levels if n is not None]
+    if len(known) < len(levels):
+        known.append(settings_registry.value("graph.depth_limit") + 1)
+    return {"max_recursion_depth": str(max(known))}

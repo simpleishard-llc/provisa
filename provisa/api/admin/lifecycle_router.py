@@ -48,7 +48,7 @@ def _is_desktop_runtime() -> bool:
 
 @router.post("/shutdown")
 async def shutdown(request: Request) -> JSONResponse:
-    """Kill every Provisa process on this host: uvicorn backend + Vite UI dev server."""
+    """Stop this installation's servers: uvicorn backend + Vite UI dev server."""
     require_deployment_settings(request)  # REQ-1327
 
     if not _is_desktop_runtime():

@@ -2,6 +2,8 @@
 
 A replica is a copy of a source table that Provisa keeps in the engine's materialization store and reads instead of the source. Whether a table is replicated at all is set by [`replicate`](configuration.md#the-replicate-setting) and by what the engine can reach; see [What an engine changes](engines.md#what-an-engine-changes).
 
+This page is about replicas of whole tables. For a very large table, [row-level replication](configuration.md#row-level-replication) copies only the rows that queries ask for.
+
 ## Replicas are indexed
 
 Provisa indexes a replica the way the model uses its table.
@@ -86,6 +88,7 @@ The store is one lever among several, and they overlap. Settle the others first;
 | Lever | What it does | Where it helps |
 | --- | --- | --- |
 | Hot tables | A small lookup table is held in Redis and put into each query that reads it as an inline `VALUES` CTE (common table expression). | Joins to small lookups, on any store, because the rows travel inside the query. The target of a many-to-one relationship, or a table at or under `hot_tables.auto_threshold` rows (1,000 by default), is made hot when first read. `hot: true` forces a table in and `hot: false` keeps it out. |
+| Row-level replication | A table with `row_materialize: true` stores only the rows queries ask for, each until its TTL passes. Every query the engine runs on it needs a filter. | Very large tables on a source the engine cannot attach, read a few rows at a time. See [Row-level replication](configuration.md#row-level-replication). |
 | Materialized views you define | A view with `materialize: true` is stored and refreshed. A query that reads the view is answered from the stored rows when it is fresh and the reader sees it whole, meaning no input carries a row rule narrower than everything. | Aggregates over large tables. You decide which ones exist; none is created for you. See [Views](configuration.md#views-governed-computed-datasets). |
 | Relationship `materialize: true` | A cross-source relationship gets a stored, pre-joined parent-child view. A request whose join matches the pattern, fully or in part, is rewritten to read it, whether it arrives as SQL or as a query the compiler builds. | Joins on a store that builds no join indexes. See [Auto-Materialization](configuration.md#auto-materialization). |
 | Placement | Sources the engine can read live are read live; the rest are replicated. What ends up in the store follows from the engine you pick. | Choosing the engine decides most of what the store has to hold. |

@@ -567,7 +567,7 @@ mod tests {
     struct Idle;
 
     impl crate::core::Statements for Idle {
-        fn start(&self, _values: Vec<ops_bind::Value>, _until: std::time::Instant) -> Option<crate::core::Started> {
+        fn ready(self: Arc<Self>, _bound: ops_bind::Bound) -> Option<crate::core::Ready> {
             None
         }
 
@@ -591,7 +591,7 @@ mod tests {
         let field = Field {
             open: (*b"\"a\":").into(),
             template: Template::new(Arc::new(written), Arc::new([])).unwrap(),
-            run: Run::Python { statements: Arc::new(Idle), list: true },
+            run: Run { statements: Arc::new(Idle), encoder: Arc::new(crate::core::Texts { list: true }) },
             cut_at: None,
             replicas: vec![replica],
             recorder: None,

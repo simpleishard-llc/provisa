@@ -29,6 +29,14 @@ export function withBody(arrival: Promise<Response>): Promise<ResponseWithBody> 
   });
 }
 
+/** What the server answered each statement of a graph frame's query with, where that is a refusal: the
+ * frame's own answer is a 200 whatever its statements come to ("results": "each"). */
+export function refusedStatements(text: string): unknown[] {
+  const { results } = JSON.parse(text) as { results: { status: number }[] };
+  if (results.length === 0) throw new Error("the frame's query was answered with no statement");
+  return results.filter((r) => r.status !== 200);
+}
+
 /** An answer read in the test process: its status and its body. */
 export interface Answer {
   ok: boolean;

@@ -11,8 +11,7 @@
 """SelectBuilderMixin — SELECT clause and path object construction.
 
 Extracted from translator.py to stay under 1000 lines.
-Mixed into _Translator; relies on _var_table, _graph_vars, _path_vars,
-_shortestpath_hops_col, and _parse_expr.
+Mixed into _Translator; relies on _var_table, _graph_vars, _path_vars, and _parse_expr.
 """
 
 from __future__ import annotations
@@ -334,7 +333,6 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     _optional_paths: dict[str, list[exp.Expression]]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _carried_paths: set[str]
     _split_carried: dict[str, tuple[str, list[str]]]
-    _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _lm: CypherLabelMap
     _rel_var_types: dict
     _rel_var_type_exprs: dict
@@ -471,13 +469,14 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         if trail is not None:
             # REQ-751: a session walk's path, every node and relationship of its trail.
             nodes, rels = trail
+            # As JSON: a list is no value Trino's JSON_OBJECT takes (to_json is CAST AS JSON there).
             path = exp.Anonymous(
                 this="JSON_OBJECT",
                 expressions=[
                     exp.Literal.string("nodes"),
-                    nodes.copy(),
+                    exp.Anonymous(this="to_json", expressions=[nodes.copy()]),
                     exp.Literal.string("edges"),
-                    rels.copy(),
+                    exp.Anonymous(this="to_json", expressions=[rels.copy()]),
                 ],
             )
             # An OPTIONAL MATCH's walk that found nothing is no row of it (its LEFT JOIN's
@@ -558,12 +557,15 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             if src_var
             else exp.Identifier(this=src_id_col_name, quoted=True)
         )
-        if is_recursive and self._shortestpath_hops_col is not None:
+        if is_recursive:
             tgt_id: exp.Expression = exp.Column(
                 this=exp.Identifier(this="cur_id"),
                 table=exp.Identifier(this="_t"),
             )
-            length_val: exp.Expression = self._shortestpath_hops_col  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            length_val: exp.Expression = exp.Column(
+                this=exp.Identifier(this="hops"),
+                table=exp.Identifier(this="_t"),
+            )
         else:
             tgt_id = (
                 exp.Column(
@@ -776,6 +778,10 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     ) -> exp.Expr:
         """Emit SELECT expression for a bare relationship variable."""
         self._graph_vars[alias or expr_text] = graph_var_kind_edge
+        return exp.alias_(self._rel_value(expr_text), alias or expr_text)
+
+    def _rel_value(self, expr_text: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The relationship ``expr_text`` between labelled nodes, as RETURN answers it."""
         endpoints = getattr(self, "_rel_var_endpoints", {}).get(expr_text)
         if endpoints:
             _, _, tgt_alias, tgt_nm, _ = endpoints
@@ -797,7 +803,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 )
         else:
             edge_expr = exp.Null()
-        return exp.alias_(edge_expr, alias or expr_text)
+        return edge_expr
 
     def _select_node_var(
         self,
@@ -900,7 +906,12 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         alias: str | None,
         graph_var_kind_edge: "GraphVarKind",
     ) -> exp.Expr:
-        """Emit SELECT expression for a variable-length relationship variable (e.g. c from [c*..5]).
+        """Emit SELECT expression for a variable-length relationship variable (e.g. c from [c*..5])."""
+        self._graph_vars[alias or expr_text] = graph_var_kind_edge
+        return exp.alias_(self._varlen_rel_value(expr_text), alias or expr_text)
+
+    def _varlen_rel_value(self, expr_text: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The relationships of a variable-length hop, as RETURN answers them.
 
         Flat-join paths: JSON_ARRAY of edge objects from the resolved schema path steps.
         A session walk: the relationships of its trail (path_walk).
@@ -908,14 +919,13 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         """
         path_var = self._varlen_rel_vars[expr_text]
         path_step_info = getattr(self, "_path_steps", {}).get(path_var)
-        self._graph_vars[alias or expr_text] = graph_var_kind_edge
         trail = self._walk_trails.get(expr_text)
         if trail is not None:
             # REQ-751: a session walk's relationships, in the order it took them.
-            return exp.alias_(trail[1].copy(), alias or expr_text)
+            return trail[1].copy()
         if path_step_info is not None:
-            return exp.alias_(self._step_edges_json(path_step_info[1]), alias or expr_text)
-        return exp.alias_(exp.Null(), alias or expr_text)
+            return self._step_edges_json(path_step_info[1])
+        return exp.Null()
 
     def _step_edges_json(self, step_edges: list) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The relationships of a path's fixed steps, as a JSON array of edge objects."""

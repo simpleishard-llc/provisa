@@ -180,8 +180,13 @@ async def discover(found: Coordinator, password: str | None) -> dict[str, dict]:
     """The tables of the catalog (its schema, where the source names one), from Trino's
     information_schema, read with the source's credential (``password``: its value, read now)
     over Trino's client protocol: the statement POSTed to /v1/statement, each page its nextUri
-    names read in turn. TLS is verified against the system's certificate authorities."""
+    names read in turn. With a password, one that is not at the coordinator's own address is refused
+    by name, and the query it leaves open ended at the coordinator's own; without one there is no
+    credential to lose, and it is read where it is. TLS is verified against the system's
+    certificate authorities."""
     import httpx
+
+    from provisa.security.next_address import same_server, server_of
 
     auth = None
     if password is not None:
@@ -208,7 +213,22 @@ async def discover(found: Coordinator, password: str | None) -> dict[str, dict]:
             rows.extend(tuple(row) for row in page.get("data", []))  # a page may carry no rows
             if "nextUri" not in page:
                 break
-            answer = await client.get(page["nextUri"])
+            following = page["nextUri"]
+            if auth is not None and not same_server(found.server, following):
+                # Its server alone: the page's path holds the query's slug, which lets whoever has
+                # it read the query's result.
+                refused = ConfigRefused(
+                    f"the Trino source at {server_of(found.server)} names its next page at another "
+                    f"address, {server_of(following)}, which is not followed; behind a proxy, a "
+                    "coordinator names its own with http-server.process-forwarded=true"
+                )
+                page_path = httpx.URL(following).raw_path
+                try:
+                    await client.delete(httpx.URL(found.server).copy_with(raw_path=page_path))
+                except httpx.HTTPError as exc:
+                    raise refused from exc
+                raise refused
+            answer = await client.get(following)
     return tables_of(rows, found.schema)
 
 

@@ -348,6 +348,8 @@ PROTOCOL_MODULES = (
     "pgcatalog_core/relations.py",
     "pgcatalog_core/statements.py",
     "pgcatalog_core/array_text.py",
+    "pgcatalog_core/dollar_quotes.py",
+    "pgcatalog_core/pg_text.py",
 )
 #: REQ-2194: where the Linux provisa wheels are (PROVISA_WHEELHOUSE, else the build cache's
 #: ``wheels``): the front end writes its DataRows and binary COPY with the encoders

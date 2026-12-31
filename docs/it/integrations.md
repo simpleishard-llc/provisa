@@ -81,11 +81,14 @@ La navigazione dello schema (`getTables`, `getColumns`, chiavi primarie ed ester
 
 Scarica [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (sempre l'ultima versione) e aggiungilo al percorso dei driver del tuo strumento.
 
-URL JDBC:
+L'URL JDBC indica l'indirizzo HTTP del server. Se il server ha un indirizzo `https://`, scrivilo dopo `jdbc:provisa:`:
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
+
+La seconda forma è HTTP non cifrato. Senza porta nell'URL, il driver presume che Flight sia su 8815. Con un URL https anche la connessione Flight usa TLS, e il driver verifica il certificato e il nome host del server.
 
 L'autenticazione usa le proprietà JDBC standard `user` / `password`. Il driver le scambia con un token di sessione e lo invia a ogni richiesta; un accesso rifiutato fa fallire la connessione con lo stato e il motivo del server. Provisa ricava il ruolo dall'identità che ha effettuato l'accesso. La proprietà facoltativa `role` (o `?role=` nell'URL) chiede di agire come un ruolo che l'utente detiene, o un insieme di tali ruoli separati da virgole; un ruolo che l'utente non detiene viene rifiutato. Su un deployment senza provider di autenticazione non c'è accesso, e il nome utente viene preso come ruolo richiesto.
 
@@ -95,14 +98,14 @@ L'autenticazione usa le proprietà JDBC standard `user` / `password`. Il driver 
 
 1. Gestisci → Driver → Installa Provisa JDBC
 2. Connetti → Altri database (JDBC)
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Inserisci nome utente e password quando richiesto
 
 **DBeaver** (il percorso JDBC; il percorso pgwire è più sopra)
 
 1. Database → Nuova connessione → JDBC
 2. Driver: aggiungi `provisa-jdbc.jar`
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Inserisci nome utente e password nella scheda Autenticazione
 
 **Power BI.** Usa il gateway ODBC con il ponte Provisa JDBC-ODBC (incluso nel programma di installazione).

@@ -63,6 +63,10 @@ class Capability(str, Enum):  # REQ-042, REQ-060
     USAGE = "usage"
     APPROVE_RELATIONSHIP = "approve_relationship"
     CREATE_VIEW = "create_view"
+    # REQ-2516: materialize a view. A plain view follows its sources' rules as they change; a
+    # materialized one has only its own (REQ-1922), so its author releases data from its sources'
+    # rules. Asked beside create_view, in the view's domain and in that of every table it reads.
+    MATERIALIZE_VIEW = "materialize_view"
     COLUMN_GRANT = "column_grant"
     USER_MANAGEMENT = "user_management"
     # REQ-2219: set a principal's entitlement lists, per role grant and kind. Scoped by the roles

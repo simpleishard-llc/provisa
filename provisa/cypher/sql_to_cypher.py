@@ -245,7 +245,7 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         nm = label_map.nodes.get(type_names[0])
         if nm is None:
             return {}
-        return {sql_col: cypher_prop for cypher_prop, sql_col in nm.properties.items()}
+        return nm.properties_by_column()
 
     alias_prop_map: dict[str, dict[str, str]] = {
         sql_a: _prop_map_for_label(lbl) for sql_a, lbl in alias_label.items()
@@ -575,7 +575,7 @@ def _sources(
                 nm = next(
                     n for n in label_map.nodes.values() if label_map.display_label(n) == label
                 )
-                columns = {*nm.properties.values(), *key_list(nm.id_column)}
+                columns = {*nm.properties_by_column(), *key_list(nm.id_column)}
                 names = {
                     name
                     for meta in ctx.tables.values()  # type: ignore[attr-defined]

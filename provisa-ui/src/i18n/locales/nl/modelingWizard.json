@@ -227,8 +227,11 @@
       "status": {
         "created": "Gemaakt",
         "failed": "Geweigerd",
-        "notReached": "Niet gemaakt"
-      }
+        "notReached": "Niet gemaakt",
+        "requested": "Aangevraagd"
+      },
+      "requested_one": "{{count}} verzoek verzonden; het wacht op goedkeuring.",
+      "requested_other": "{{count}} verzoeken verzonden; ze wachten op goedkeuring."
     },
     "desc": {
       "none": "geen",

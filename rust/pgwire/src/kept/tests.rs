@@ -13,7 +13,7 @@ use arrow::datatypes::*;
 use arrow::record_batch::RecordBatch;
 
 use super::*;
-use crate::{encode, Plan};
+use crate::{encode, Framing, Plan, RowWriter};
 
 /// A result as libpq would give it: each column's oid, one format for all, the rows' cells.
 struct Fake {
@@ -86,7 +86,8 @@ fn arrow_binary(bv: &str, array: ArrayRef) -> Vec<Option<Vec<u8>>> {
     let schema = Schema::new(vec![Field::new("c", array.data_type().clone(), true)]);
     let batch = RecordBatch::try_new(Arc::new(schema), vec![array]).unwrap();
     let mut out = Vec::new();
-    encode(&batch, &Plan::new(&[bv.to_string()], None).unwrap(), &[1], &mut out).unwrap();
+    let plan = Plan::new(&[bv.to_string()], None).unwrap();
+    encode(&batch, &plan, &[1], &mut RowWriter::new(Framing::DataRow), &mut out).unwrap();
     cells(&out).into_iter().map(|mut row| row.remove(0)).collect()
 }
 

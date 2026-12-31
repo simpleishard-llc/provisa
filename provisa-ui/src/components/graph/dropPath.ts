@@ -13,8 +13,9 @@
 // passes through, starts at or ends on a label of a domain the Domains picker leaves out, nor one of
 // a system domain (meta, ontology, ops) unless the query or the drop is of that domain. Where the
 // nearest is one hop, every relationship joining the dropped label to a label of the result is
-// taken (REQ-1586, amended 2026-12-26): one start for each label it joins. Further than that it is
-// one path, from one label.
+// taken (REQ-1586, amended 2026-12-26): one start for each label it joins. Further than that a
+// SPARQL drop takes one path, from one label, and a Cypher drop its routes (dropRoutes,
+// amended 2026-12-30): the shortest through each table next to either end.
 
 import type { DropNotice } from "./graph-model";
 import type { SchemaNodeLabel } from "./graph-schema-types";
@@ -150,6 +151,90 @@ export function dropPath<E extends SchemaEdge>(
       paths: found.filter(([step]) => step.from === start),
     })),
   };
+}
+
+/** What names ``route`` whichever end it is walked from. */
+function routeKey(route: readonly SchemaStep<SchemaEdge>[]): string {
+  const walked = [route[0].from, ...route.flatMap((s) => [s.edge.join, s.to])];
+  const [there, back] = [walked, [...walked].reverse()].map((w) => JSON.stringify(w));
+  return there < back ? there : back;
+}
+
+/**
+ * ``dropPath`` for a drop that adds each path as rows of its own (REQ-1586, amended 2026-12-30).
+ * Where the nearest is further than one hop: the shortest path through each label next to either
+ * end, ties kept, within MAX_SCHEMA_HOPS. Both ends are asked alike, so two labels are joined the
+ * same way whichever of them is dropped. One start for each path, best first: those that share no
+ * neighbour of an end with one before them, then the shortest. The view adds as many as it takes.
+ */
+export function dropRoutes<E extends SchemaEdge>(
+  edges: readonly E[],
+  held: readonly string[],
+  targets: readonly string[],
+  parameterized: ReadonlySet<string>,
+  scope: PathScope,
+): DropPaths<E> | NoDropPath {
+  const nearest = dropPath(edges, held, targets, parameterized, scope);
+  if ("hops" in nearest) return nearest;
+  const first = nearest.starts[0].paths[0];
+  if (first.length === 1) return nearest;
+
+  const through = pathThrough(scope, [...held, ...targets]);
+  const starts = held.filter((l) => through.has(l));
+  const end = first[first.length - 1].to;
+  const without = (labels: readonly string[]) =>
+    new Set([...through].filter((l) => !labels.includes(l)));
+  const between = (from: readonly string[], to: string, by: ReadonlySet<string>) =>
+    shortestSchemaPaths(edges, from, [to], parameterized, by).paths;
+  const inner = without([...starts, end]);
+  const nextTo = (ends: readonly string[]) =>
+    [...inner].filter(
+      (l) =>
+        !parameterized.has(l) &&
+        edges.some(
+          (e) =>
+            (e.source === l && ends.includes(e.target)) ||
+            (e.target === l && ends.includes(e.source)),
+        ),
+    );
+  // The dropped label may be one the query holds (pets of one owner): a path then ends where it began.
+  const others = starts.filter((l) => l !== end);
+  const reach = (label: string) =>
+    between(starts, label, without(starts.includes(end) ? [] : [end]));
+  const leave = (label: string) => between([label], end, without(others));
+  /** Whether ``route`` passes each label on its way once, and neither of its ends. */
+  const straight = (route: SchemaStep<E>[]) => {
+    const way = route.slice(0, -1).map((s) => s.to);
+    return (
+      new Set([...way, route[0].from, end]).size === way.length + (route[0].from === end ? 1 : 2)
+    );
+  };
+  const direct = (paths: SchemaStep<E>[][]) => paths.filter((p) => p.length === 1);
+  const joined = (before: SchemaStep<E>[][], after: SchemaStep<E>[][]) =>
+    before.flatMap((b) => after.map((a) => [...b, ...a]));
+
+  const found = new Map<string, SchemaStep<E>[]>();
+  for (const route of [
+    ...nextTo(starts).flatMap((l) => joined(direct(reach(l)), leave(l))),
+    ...nextTo([end]).flatMap((l) => joined(reach(l), direct(leave(l)))),
+  ])
+    if (route.length <= MAX_SCHEMA_HOPS && straight(route)) found.set(routeKey(route), route);
+  const ordered = [...found]
+    .sort(([a, p], [b, q]) => p.length - q.length || (a < b ? -1 : 1))
+    .map(([, route]) => route);
+
+  const seen = { start: new Set<string>(), end: new Set<string>() };
+  const taken: SchemaStep<E>[][] = [];
+  for (const wanted of [2, 1, 0])
+    for (const route of ordered) {
+      const [nearStart, nearEnd] = [route[0].to, route[route.length - 1].from];
+      const fresh = Number(!seen.start.has(nearStart)) + Number(!seen.end.has(nearEnd));
+      if (taken.includes(route) || fresh < wanted) continue;
+      taken.push(route);
+      seen.start.add(nearStart);
+      seen.end.add(nearEnd);
+    }
+  return { starts: taken.map((route) => ({ start: route[0].from, paths: [route] })) };
 }
 
 /** The refusal of a drop no path within the selected domains joins, by name. */

@@ -46,7 +46,8 @@ from dataclasses import dataclass
 from typing import Any
 
 #: REQ-2267 (amended 2026-12-07): the built-in code source types whose attached reads are kept.
-FETCH_CACHED_TYPES = frozenset({"openapi", "graphql_remote"})
+#: REQ-2491: a gRPC source's attached reads too, as its Python client's answers were cached.
+FETCH_CACHED_TYPES = frozenset({"openapi", "graphql_remote", "grpc_remote"})
 
 #: The part of a fetch entry's key after its scope: what tells it from a response entry.
 _KEY_PREFIX = "fetch:"

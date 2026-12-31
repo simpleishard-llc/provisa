@@ -196,7 +196,12 @@ function GoldenRecord({
           {t("entitiesPage.hiddenSources", { count: golden.hidden_count })}
         </Text>
       )}
-      <AdoptGoldenRecords entity={record.entity} domains={golden.domains} onAdopted={onAdopted} />
+      <AdoptGoldenRecords
+        entity={record.entity}
+        domains={golden.domains}
+        requestDomains={golden.request_domains}
+        onAdopted={onAdopted}
+      />
     </PanelSection>
   );
 }

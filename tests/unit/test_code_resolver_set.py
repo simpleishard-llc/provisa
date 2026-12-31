@@ -85,6 +85,9 @@ class _Model:
         }
         self.calls: list[tuple[str, object]] = []
         self.refuse_edge: str | None = None
+        #: What a save's bridge answers: a caller without the right to materialize it (REQ-2516).
+        self.queued = False
+        self.asked: list[dict] = []
 
 
 @pytest.fixture
@@ -119,8 +122,15 @@ def model(monkeypatch) -> _Model:
     async def _get(conn, table_id):
         return next((t for t in m.tables.values() if t["id"] == table_id), None)
 
-    async def _register(info, view):
+    queued = MutationResult(
+        success=True, message="queued", code="schema.creation_request_queued", params={"id": 4}
+    )
+
+    async def _register(info, view, *, approved=False, notes=None):
         m.calls.append(("register", view))
+        m.asked.append(notes)
+        if m.queued and not approved:
+            return queued
         m.tables[view.table_name] = _table(3, view.table_name, [])
         return MutationResult(success=True, message="registered (id=3)")
 
@@ -130,8 +140,11 @@ def model(monkeypatch) -> _Model:
         return MutationResult(success=ok, message="saved" if ok else "refused")
 
     class _Single:
-        async def update_table(self, info, view):
+        async def _update_table(self, info, view, *, requested=None, notes=None):
             m.calls.append(("update", view))
+            m.asked.append(notes)
+            if m.queued and requested is None:
+                return queued
             return MutationResult(success=True, message="updated")
 
     async def _remove_where(conn, *where):
@@ -330,6 +343,21 @@ async def test_a_save_refused_part_way_leaves_nothing_of_the_set(model):
     assert not result.success
     assert _kinds(model) == ["register", "edge", "discard_edges", "discard_bridge"]
     assert model.calls[-1][1] == 3
+
+
+async def test_a_set_whose_bridge_waits_as_a_request_joins_nothing_yet(model):
+    """REQ-2516: the bridge is a materialized view. Without the right the whole set waits, and the
+    request keeps the form, which its approval saves in full."""
+    model.queued = True
+    result = await code_resolver.save(_INFO, _input(), creating=True)
+    assert result.code == "schema.creation_request_queued"
+    assert _kinds(model) == ["register"]
+    [asked] = model.asked
+    assert asked["_form"]["kind"] == "code_resolver"
+    assert asked["_form"]["input"]["id"] == "order_clips"
+    done = await code_resolver.save(_INFO, _input(), creating=True, approved=True)
+    assert done.success, done.message
+    assert _kinds(model) == ["register", "register", "edge", "mark", "mark"]
 
 
 async def test_a_change_saves_the_two_objects_through_their_updates(model):

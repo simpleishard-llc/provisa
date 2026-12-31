@@ -38,6 +38,7 @@ from typing import cast
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
+from provisa.compiler.join_groups import joins_kept
 from provisa.core.ir_types import SUBTYPES
 from provisa.pgcatalog_core.pg17 import FUNCTION_RETURNS, RELATION_CLASS, TYPES
 from provisa.pgcatalog_core.pg17_procs import (
@@ -1271,6 +1272,7 @@ def expand(tree: exp.Expr, facts: CatalogFacts) -> exp.Expr:
     needed: set[str] = set()
     on_the_engine = tree.find(exp.Table) is None
 
+    @joins_kept
     def rewrite(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Table) and isinstance(node.this, exp.Anonymous):
             return _relation_form(node, rewrite)

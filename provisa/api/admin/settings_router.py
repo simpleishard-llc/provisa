@@ -185,6 +185,38 @@ async def _refuse_sensitive_changes(request: Request, uploaded: dict) -> None:
         raise ApiError(403, "config.sensitive_data_required", refusal(changes))
 
 
+async def _refuse_materialized_views(request: Request, uploaded: dict) -> None:
+    """REQ-2516: a configuration that creates a materialized view, makes a view materialized or
+    changes a materialized view's query asks the right to, whoever may apply a configuration. What
+    start-up reads from the file is the operator's own and asks nothing."""
+    from provisa.api.admin.materialize_right import config_refusal
+    from provisa.api.app import state
+    from provisa.core.config_loader import parse_config_dict
+
+    standing = read_config().get("materialized_views") or []
+    stated = uploaded.get("materialized_views") or []
+    # A list declares views; a mapping is the deployment's settings for them (default_ttl).
+    declared = (
+        [v for v in stated if v not in standing]
+        if isinstance(stated, list) and isinstance(standing, list)
+        else (stated if isinstance(stated, list) else [])
+    )
+    config = parse_config_dict(uploaded)
+    assert state.model_db is not None, "a configuration is applied to the acting org's store"
+    async with state.model_db.acquire() as conn:
+        refusal = await config_refusal(
+            conn, getattr(request.state, "identity", None), state, config, declared
+        )
+    if refusal is not None:
+        raise ApiError(
+            403,
+            "config.materialize_view_required",
+            refusal.message,
+            views=refusal.views,
+            domains=refusal.domains,
+        )
+
+
 async def _refuse_agent_changes(request: Request, uploaded: dict) -> None:
     """REQ-2465: a configuration that creates or changes an agent, or a tag on one, asks the right
     to define one, whoever may apply a configuration."""
@@ -239,6 +271,7 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
     await _refuse_sensitive_changes(request, copy.deepcopy(uploaded))  # REQ-1943
     try:
         await _refuse_agent_changes(request, copy.deepcopy(uploaded))  # REQ-2465
+        await _refuse_materialized_views(request, copy.deepcopy(uploaded))  # REQ-2516
     except (ValueError, KeyError) as e:  # it does not parse, or names an unset reference
         return {"success": False, "message": client_text(str(e))}
     await accept_config(state, uploaded, updated_by=applied_by)  # REQ-2410

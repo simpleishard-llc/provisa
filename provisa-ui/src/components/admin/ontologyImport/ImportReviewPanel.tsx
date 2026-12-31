@@ -31,6 +31,7 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Ban, CheckCheck, Pencil, RotateCcw, Upload } from "lucide-react";
+import { domainNames } from "../../entityName";
 import {
   ITEM_KINDS,
   approveAlignment,
@@ -79,7 +80,7 @@ function ImportSummary({ review }: { review: ImportReview }) {
       fields={[
         { label: t("ontologyImport.colFile"), value: i.file_name },
         { label: t("ontologyImport.format"), value: t(`ontologyImport.format_${i.format}`) },
-        { label: t("ontologyImport.domains"), value: i.domains.join(", ") },
+        { label: t("ontologyImport.domains"), value: domainNames(i.domains) },
         { label: t("ontologyImport.imported"), value: when(i.imported_at, i.imported_by) },
         { label: t("ontologyImport.applied"), value: when(i.applied_at, i.applied_by) },
         {

@@ -53,6 +53,10 @@
     "deleteConsequence": "L'enregistrement de la table est supprimé.",
     "withdrawConsequence": "Aucun rôle ne la lit par aucune interface, aucun moteur ne l'attache et sa réplique est supprimée. Sa définition, ses autorisations et ses relations sont conservées, et Remettre la rétablit telle qu'elle était.",
     "withdrawnNote": "Retirée : aucun rôle ne lit cette table tant qu'elle n'est pas remise. Son aperçu la lit toujours.",
-    "sourceWithdrawnNote": "Sa source {{source}} est retirée : aucun rôle ne lit cette table tant que la source n'est pas remise."
+    "sourceWithdrawnNote": "Sa source {{source}} est retirée : aucun rôle ne lit cette table tant que la source n'est pas remise.",
+    "generatedFrom": "SQL généré à partir de",
+    "generatedFromEntities": "Les entités de l'organisation",
+    "generatedFromLibrary": "La bibliothèque de référence",
+    "generatedFromMetrics": "Ses métriques et dimensions"
   }
 }

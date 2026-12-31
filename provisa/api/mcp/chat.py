@@ -90,7 +90,7 @@ from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
 from provisa.api.mcp.polly_person import Person, person_of, profile, rights_held
-from provisa.api.mcp.prompt_guide import CUT, Guide, about, whole
+from provisa.api.mcp.prompt_guide import CUT, TABLE_EDITOR, Guide, about, whole
 from provisa.api.mcp.sql_quoting import is_sample, quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
 from provisa.llm.client import openai_tool_reasoning
@@ -1740,7 +1740,7 @@ _GUIDANCE = (
     "same turn 'to be sure' or 'to do it properly' — if you notice partway through that an "
     "earlier step in THIS turn was done correctly, that is not a reason to redo it; only redo a "
     "step that actually failed or returned something wrong.\n\n"
-    + about("createSource", "registerTable")
+    + about("createSource", TABLE_EDITOR)
     + "If asked to find, add, connect, or register a new data source, or a new table from an "
     "existing source: first check search_catalog/list_schemas to avoid proposing a duplicate. "
     "Then, for a topical data request (e.g. 'find me inflation data'), check this org's "
@@ -1753,11 +1753,11 @@ _GUIDANCE = (
     "tool errors because the token cannot be read, just tell them to enter it in that setting "
     "(Admin > Settings > Security), as the token itself or a reference to a secret they "
     "created, then retry. "
-    + about("createSource", "registerTable")
+    + about("createSource", TABLE_EDITOR)
     + "Only once GovData and Kaggle have both been checked and neither has a "
     "match, fall back to web_search/web_fetch to find real connection "
     "details (API base URL, auth scheme, official docs) for a brand-new external source. "
-    + about("createSource", "registerTable")
+    + about("createSource", TABLE_EDITOR)
     + "If more than one candidate was found (multiple GovData subjects, multiple Kaggle datasets, or a mix "
     "of both), you do not yet know which one the user wants — ask via present_choice (mode="
     "'single') listing each candidate, and WAIT for their answer. Then propose that ONE chosen "

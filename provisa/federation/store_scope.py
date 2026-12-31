@@ -141,7 +141,7 @@ async def drop_synthetic_table(dsn: str, schema: str, table: str) -> None:
     log.info("Dropped %s from synthetic dataset schema %s", table, schema)
 
 
-def _embedded_duckdb_file(dsn: str) -> str | None:
+def embedded_duckdb_file(dsn: str) -> str | None:
     """The file of an embedded DuckDB store, which only its broker opens (REQ-989: one writer per
     file, under the store's lock); None for a server store, written on a connection of its own."""
     from sqlalchemy.engine import make_url
@@ -159,7 +159,7 @@ async def _drop_in_store(dsn: str, statement: Callable[[str | None], exp.Expr]) 
 
     from sqlalchemy import text
 
-    path = _embedded_duckdb_file(dsn)
+    path = embedded_duckdb_file(dsn)
     if path is not None:
         from provisa.federation.materialize_broker import get_broker
 

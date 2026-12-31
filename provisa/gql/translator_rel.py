@@ -31,6 +31,7 @@ from provisa.gql.ir import (
     TriplePattern,
 )
 from provisa.gql.label_map import NodeMapping, RelationshipMapping
+from provisa.gql.translator_every_rel import JoinedEdge
 from provisa.gql.translator_helpers import (
     EitherWay,
     WAY_FORWARD,
@@ -214,6 +215,12 @@ class _RelJoinMixin:  # mixin for _Translator
         def _start_every_rel_match(self) -> None: ...
 
         def _start_every_rel_clause(self) -> None: ...
+
+        _joined_edge_of: dict[str, JoinedEdge]
+
+        def _match_joined_once(
+            self, edge: JoinedEdge, optional: bool, joins: list[dict]
+        ) -> None: ...
 
         def _group_every_rel_clause(self, clause: _MatchClause, joins: list[dict]) -> None: ...
 
@@ -859,6 +866,10 @@ class _RelJoinMixin:  # mixin for _Translator
         if from_expr is not None and self._bound_rel_hop(
             rel, src_node, tgt_node, clause, from_expr, joins, held_target, new_source
         ):
+            # A name in no joined edge is of a hop no relationship joins: it matched nothing, so
+            # there is no relationship for another hop to take again.
+            if rel.variable in self._joined_edge_of:
+                self._match_joined_once(self._joined_edge_of[rel.variable], clause.optional, joins)
             return from_expr, joins, True
 
         # Variable-length hops take a different path (path_functions) and carry the full list.
@@ -1080,6 +1091,19 @@ class _RelJoinMixin:  # mixin for _Translator
             self._chose_optional(matched)
         if id(candidates[0][0]) in self._alternation_types:
             self._name_alternation_types(rel, candidates[0][0], tgt_alias)
+        if joined:
+            _type, near, near_nm, far, far_nm, is_reversed, via = self._rel_step_endpoints[id(rel)]
+            edge = JoinedEdge(
+                candidates[0][0],
+                (near, near_nm, far, far_nm, is_reversed),
+                None if via is None else via[0],
+                self._rel_step_either_way[id(rel)] if _either_way(clause, candidates) else None,
+            )
+            self._match_joined_once(edge, clause.optional, joins)
+            if rel.variable:
+                self._joined_edge_of[rel.variable] = edge
+        elif rel.variable:
+            self._joined_edge_of.pop(rel.variable, None)  # What the name was before a WITH.
         return from_expr, joins, False
 
     def _bound_rel_hop(

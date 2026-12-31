@@ -42,6 +42,10 @@ there. It restarts nothing. The `--create` run creates each extension and report
 extension whose system library is missing on the server (`sqlite_fdw` needs libsqlite3,
 `mysql_fdw` needs the MySQL client library) is reported by name with the reason.
 
+To move to a newer `provisa-pg-ext`, run the same three steps. The running server keeps the
+`pg_duckdb` it started with until the restart, and the `--create` run then updates each extension
+the database already has. Run it once for each database that uses the extensions (`--database`).
+
 The bundles are built for **PostgreSQL 16 only**, on linux-x64 and darwin-arm64. Any other major
 or platform is refused before anything is written, and the message lists the bundles that exist.
 A managed service without filesystem access (Amazon RDS, Cloud SQL) cannot take them; use the

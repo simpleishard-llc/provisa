@@ -1375,3 +1375,70 @@ def test_a_subquery_related_to_a_view_with_no_relationship_is_refused():
     """The same subquery of d, which no relationship joins to the view, is refused."""
     sql = f"SELECT m.k FROM {_DIMENSION} AS m WHERE EXISTS (SELECT 1 FROM d WHERE d.k = m.k)"
     assert _marked_check(sql, _TO_DIMENSION)
+
+
+#: Statements in which one name means two things, by what a trace kept for one would say wrongly of
+#: the other: each statement, and the two sides of the condition it is refused for. In every one a
+#: condition the relationship allows comes first.
+_ONE_NAME_TWO_COLUMNS = {
+    "an alias of two union branches": (
+        "SELECT w.id FROM customers w JOIN visits v ON w.id = v.customer_id "
+        "UNION ALL SELECT w.id FROM orders w JOIN visits v ON w.id = v.customer_id",
+        ("orders.id", "visits.customer_id"),
+    ),
+    "an alias of two derived tables": (
+        "SELECT x.id FROM (SELECT w.id FROM customers w) x JOIN visits v ON x.id = v.customer_id "
+        "JOIN (SELECT w.id FROM orders w) y ON y.id = v.customer_id",
+        ("orders.id", "visits.customer_id"),
+    ),
+    "one subquery under two parents": (
+        "SELECT p.id FROM customers p WHERE EXISTS "
+        "(SELECT 1 FROM visits v WHERE v.customer_id = p.id) "
+        "UNION ALL SELECT p.id FROM orders p WHERE EXISTS "
+        "(SELECT 1 FROM visits v WHERE v.customer_id = p.id)",
+        ("orders.id", "visits.customer_id"),
+    ),
+    "a CTE inside another of its name": (
+        "WITH x AS (SELECT id FROM customers) SELECT x.id FROM x "
+        "JOIN visits v ON x.id = v.customer_id WHERE v.id IN "
+        "(WITH x AS (SELECT id FROM orders) SELECT v.id FROM x JOIN visits v ON x.id = v.customer_id)",
+        ("orders.id", "visits.customer_id"),
+    ),
+    "a bare name and a qualified one": (
+        "SELECT c.id FROM customers c WHERE EXISTS "
+        "(SELECT 1 FROM visits v WHERE v.customer_id = c.id AND id = c.id)",
+        ("customers.id", "visits.id"),
+    ),
+    "a star and a named column": (
+        "SELECT w.cid FROM (SELECT v.*, c.id AS cid FROM customers c JOIN visits v "
+        "ON c.id = v.customer_id AND c.id > 0) w JOIN customers d ON d.id = w.id",
+        ("customers.id", "visits.id"),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_ONE_NAME_TWO_COLUMNS))
+def test_a_kept_trace_answers_only_for_the_column_it_was_made_of(case):
+    sql, sides = _ONE_NAME_TWO_COLUMNS[case]
+    said = _v002(sql)
+    assert any(all(side in one for side in sides) for one in said), said
+
+
+def test_a_table_read_twice_is_two_reads_to_a_kept_trace():
+    """The second read of customers is related to nothing, though the first is to visits."""
+    joined = "SELECT a.id FROM customers a JOIN visits v ON a.id = v.customer_id"
+    assert _v002(joined) == []
+    assert _v002(f"{joined} JOIN customers b ON b.id > 0")
+
+
+@pytest.mark.parametrize("first", ["r.q > 0 AND {}", "{} AND r.q > 0"])
+def test_a_trace_a_recursive_cte_cut_short_is_not_kept(first):
+    """``p`` and ``q`` are each the other a step earlier, so ``p`` is an orders id as well. Traced
+    from ``q``, ``p`` stops where it comes back to ``q``, and has customers' id alone."""
+    sql = (
+        "WITH RECURSIVE r AS (SELECT c.id AS p, 7 AS q FROM customers c "
+        "UNION ALL SELECT 7 AS p, o.id AS q FROM orders o "
+        "UNION ALL SELECT r.q AS p, r.p AS q FROM r JOIN visits v ON {}) SELECT r.p FROM r"
+    ).format(first.format("r.p = v.customer_id"))
+    said = _v002(sql)
+    assert any("orders.id" in one and "visits.customer_id" in one for one in said), said

@@ -27,7 +27,8 @@ from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable, Owner
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
 from provisa.auth.standing import ReachInForce
 from provisa.auth.throttle import LockedOut
-from provisa.bolt.packstream import pack_message
+from provisa.bolt import answer
+from provisa.bolt.packstream import pack_message, pack_records
 from provisa.bolt.websocket import BoltWriter
 from provisa.compiler.directives import (
     NO_CACHE_HINT,
@@ -49,8 +50,12 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
 
-# Records sent between two looks at the request's deadline while a PULL streams (REQ-1905).
+# The most records written at once, between two looks at the request's deadline while a PULL streams
+# (REQ-1905).
 _DEADLINE_CHECK_ROWS = 256
+
+# How long a driver keeps a routing table: Neo4j's own default (dbms.routing_ttl, 300 seconds).
+_ROUTING_TTL_SECONDS = 300
 
 _BOLT_VERSION = "5.4"
 _SERVER_AGENT = f"Neo4j/{_BOLT_VERSION} (Provisa)"
@@ -85,6 +90,30 @@ _RESULT_ENDED = (
     "run the statement again"
 )
 _INTERNAL_ERROR_MESSAGE = "An internal error occurred; see the server log."
+
+
+class _NoAddress(Exception):
+    """The client named no address for the routing table, and the deployment has none set."""
+
+
+def _address_in(routing: Any) -> str | None:
+    """The address a driver's routing context says it connected to (``host:port``), or None."""
+    address = routing.get("address") if isinstance(routing, dict) else None
+    return address if isinstance(address, str) and address else None
+
+
+def _configured_address() -> str:
+    """The address the deployment says its Bolt listener is reached at."""
+    from provisa.core import settings_registry
+
+    hostname = settings_registry.resolve("server.hostname")
+    if hostname.source == "default":
+        raise _NoAddress(
+            "No address to route to: the client sent none in its routing context, and "
+            "server.hostname (PROVISA_HOSTNAME), the host clients reach this deployment at, is "
+            "not set. Set it, or connect with bolt://, which asks for no routing table."
+        )
+    return f"{hostname.value}:{settings_registry.value('server.bolt_port')}"
 
 
 def _scheme_of(meta: dict) -> str:
@@ -130,7 +159,7 @@ class _OpenResult:
     were pulled: its client pulls the rest by its qid (Bolt 4+)."""
 
     columns: list[str]
-    rows: list[list[Any]]
+    rows: list[list[Any]] | answer.Records
     redirect: dict | None
     offset: int
     deadline: request_deadline.Deadline | None
@@ -176,9 +205,10 @@ class _SignIn:
     role_id: str | None = None
     # db selected by the most recent BEGIN (explicit-tx path).
     tx_db: str | None = None
-    # Buffered result from last RUN: list of column-ordered value lists
+    # Buffered result from last RUN: list of column-ordered value lists, or its records as they
+    # are sent (REQ-2404)
     columns: list[str] = field(default_factory=list)
-    rows: list[list[Any]] = field(default_factory=list)
+    rows: list[list[Any]] | answer.Records = field(default_factory=list)
     # REQ-1194/REQ-1195: a materialize handle when the last RUN redirected to a sink instead of
     # buffering rows. Surfaced in the trailing PULL SUCCESS metadata — Bolt's side-channel.
     redirect: dict | None = None
@@ -213,6 +243,9 @@ class BoltSession:
         # The connection's own, whoever is signed in on it; everything else is the sign-in's.
         self.writer = writer
         self.bolt_version = bolt_version
+        # The address the client connected to, as its HELLO's routing context names it (a driver
+        # on neo4j:// sends one, on bolt:// none).
+        self.client_address: str | None = None
         self.state = State.AUTHENTICATION
         self._sign_in = _SignIn()
 
@@ -236,9 +269,8 @@ class BoltSession:
         from provisa.bolt.framing import write_message
         from provisa.core.egress import report
 
-        # REQ-1885: was an unconditional WARNING on every framed write (send_record fires once per
-        # streamed row) — downgraded to DEBUG and gated so a normal successful send costs nothing
-        # at production log levels.
+        # REQ-1885: DEBUG, and gated, so a normal successful send costs nothing at production log
+        # levels.
         if log.isEnabledFor(logging.DEBUG):
             log.debug("[BOLT] send tag=0x%02X len=%d", data[1] if len(data) >= 2 else 0, len(data))
         n = write_message(self.writer, data)
@@ -251,7 +283,7 @@ class BoltSession:
         return n
 
     def send_success(self, meta: dict | None = None) -> None:
-        self._send(pack_message(msg.SUCCESS, meta or {}))
+        self._send(pack_message(msg.SUCCESS, meta or {}, version=self.bolt_version))
 
     def send_failure(self, code: str, message: str) -> None:
         # REQ-2087, REQ-2152: every FAILURE's text as a client is told it on any transport --
@@ -341,8 +373,21 @@ class BoltSession:
     def send_ignored(self) -> None:
         self._send(pack_message(msg.IGNORED))
 
-    def send_record(self, values: list[Any], *, meter: bool = True) -> int:
-        return self._send(pack_message(msg.RECORD, values), meter=meter)
+    def send_records(
+        self, rows: list[list[Any]] | answer.Records, start: int, count: int
+    ) -> tuple[int, int]:
+        """Write at most ``count`` of ``rows`` from the one at ``start``, each a RECORD in the form
+        of the connection's Bolt version. Returns how many, and their bytes on the wire, which the
+        caller reports to the egress meter. A row that cannot be written ends them before it, and
+        raises when it is the first."""
+        if isinstance(rows, answer.Records):
+            data, sent = rows.packed(start, count)
+        else:
+            data, sent = pack_records(rows, start, count, self.bolt_version)
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug("[BOLT] send records=%d len=%d", sent, len(data))
+        self.writer.write(data)
+        return sent, len(data)
 
     # ── Auth ───────────────────────────────────────────────────────────────────
 
@@ -398,6 +443,11 @@ class BoltSession:
         # An import failure is a server fault, not an auth failure — propagate it.
         from provisa.api.app import state as app_state
 
+        if app_state.auth_config is None:
+            from provisa.auth import sign_in_turned_on
+
+            # REQ-120: another worker's setup may have turned it on.
+            sign_in_turned_on.confirm_off(app_state)
         if app_state.auth_config is None:
             if getattr(app_state, "auth_middleware_active", False):
                 # A real provider is active but its config is absent — misconfiguration.
@@ -895,6 +945,7 @@ class BoltSession:
 
         # Bolt 4.x: HELLO carries credentials; Bolt 5.x: HELLO has no credentials (LOGON follows)
         meta: dict = fields[0] if fields and isinstance(fields[0], dict) else {}
+        self.client_address = _address_in(meta.get("routing"))
         major, _ = self.bolt_version
         if major < 5:
             # Auth inline with HELLO
@@ -1383,6 +1434,7 @@ class BoltSession:
                                 roles=self._sign_in.roles,
                                 orgs=member_orgs,
                                 deliver=delivery,
+                                packed_for=self.bolt_version,
                             )
                     # The result is ready only now: not handed over once the deadline has passed.
                     deadline.check()
@@ -1507,33 +1559,29 @@ class BoltSession:
             self._sign_in.offset,
             len(self._sign_in.rows),
         )
-        # REQ-1885: send_record's per-row report() call is batched into one call per PULL below —
-        # egress metering (REQ-1452/REQ-1455) is a summed byte count with no per-row granularity
-        # requirement, so summing here and reporting once is equally correct and avoids taking the
-        # egress-meter lock per row. The per-row DEBUG log is gated the same way _send gates its own.
+        # REQ-1885: the bytes of a PULL's records are reported in one call below — egress metering
+        # (REQ-1452/REQ-1455) is a summed byte count with no per-row granularity requirement, so
+        # summing here and reporting once avoids taking the egress-meter lock per write.
         rows_sent = 0
         batch_bytes = 0
         deadline = self._sign_in.deadline
         timed_out = False
         try:
             while self._sign_in.offset < len(self._sign_in.rows):
-                if n != -1 and rows_sent >= n:
+                count = (
+                    _DEADLINE_CHECK_ROWS if n == -1 else min(n - rows_sent, _DEADLINE_CHECK_ROWS)
+                )
+                if count <= 0:
                     break
                 # REQ-1905: the record stream is part of the request. Checked as each run of
                 # records starts, so a PULL that arrives late sends none.
-                if (
-                    deadline is not None
-                    and rows_sent % _DEADLINE_CHECK_ROWS == 0
-                    and deadline.fired
-                ):
+                if deadline is not None and deadline.fired:
                     timed_out = True
                     break
-                row = self._sign_in.rows[self._sign_in.offset]
-                if log.isEnabledFor(logging.DEBUG):
-                    log.debug("[BOLT] PULL sending record row=%r", row)
-                batch_bytes += self.send_record(row, meter=False)
-                self._sign_in.offset += 1
-                rows_sent += 1
+                sent, size = self.send_records(self._sign_in.rows, self._sign_in.offset, count)
+                batch_bytes += size
+                self._sign_in.offset += sent
+                rows_sent += sent
         finally:
             # Reported even on a mid-batch exception, so bytes for rows actually written are never
             # dropped from the meter (matches the prior per-row report-immediately behavior).
@@ -1582,23 +1630,48 @@ class BoltSession:
             summary["stats"] = self._sign_in.stats
         self.send_success(summary)
 
-    def handle_route(self) -> None:
-        import logging as _logging
+    def handle_route(self, fields: list[Any]) -> None:
+        """ROUTE {routing context} [bookmarks] {db}: this server is the router, the reader and the
+        writer, at the address the client connected to. Behind a proxy or a mapped port only the
+        client knows the one that works."""
+        if self.state == State.FAILED:
+            self.send_ignored()
+            return
+        try:
+            # The order is the design's, not a guard against a missing value (REQ-802, #450): the
+            # client's own address always works; only a client that names none (a bolt:// HELLO,
+            # then a bare ROUTE) is told the deployment's, and with neither the request fails.
+            address = (
+                _address_in(fields[0] if fields else None)
+                or self.client_address
+                or _configured_address()
+            )
+        except _NoAddress as exc:
+            self.send_failure("Neo.ClientError.Request.Invalid", str(exc))
+            return
+        table: dict[str, Any] = {
+            "ttl": _ROUTING_TTL_SECONDS,
+            "servers": [
+                {"addresses": [address], "role": role} for role in ("ROUTE", "READ", "WRITE")
+            ],
+        }
+        database = self._routed_database(fields[2] if len(fields) > 2 else None)
+        if database is not None:
+            table["db"] = database
+        self.send_success({"rt": table})
 
-        _logging.getLogger("uvicorn.error").warning("[BOLT] ROUTE received")
-        self.send_success(
-            {
-                "rt": {
-                    "ttl": 300,
-                    "db": "neo4j",
-                    "servers": [
-                        {"addresses": ["localhost:17687"], "role": "WRITE"},
-                        {"addresses": ["localhost:17687"], "role": "READ"},
-                        {"addresses": [], "role": "ROUTE"},
-                    ],
-                }
-            }
-        )
+    @staticmethod
+    def _routed_database(extra: Any) -> str | None:
+        """The database a routing table is for: the one asked for -- a driver keeps the table under
+        the name it is told -- or the home database, which the driver then names in every RUN.
+        Under multi-tenancy ``neo4j`` names no org and such a RUN is refused (REQ-1235), so the
+        home database is left unnamed there and the driver's RUNs name none, as on bolt://."""
+        from provisa.api.app import state as app_state
+
+        asked = extra.get("db") if isinstance(extra, dict) else None
+        if asked:
+            return asked
+        return None if app_state.multitenancy else "neo4j"
 
     def handle_telemetry(self) -> None:
         self.send_success({})
@@ -2132,8 +2205,17 @@ async def _execute_cypher(
     deliver: Any = None,
     orgs: list[str] | None = None,
     internal: bool = False,
-) -> tuple[list[str], list[list[Any]], dict | None]:
+    packed_for: tuple[int, int] | None = None,
+    columnar: Any = None,
+) -> tuple[list[str], Any, dict | None]:
     """Run Cypher through the Provisa pipeline; return (columns, rows-of-values, redirect-handle).
+
+    ``packed_for``: the Bolt version of the client whose RUN this is. The rows of a governed read
+    may then be its records (``answer.Records``), packed from the engine's batches (REQ-2404); of
+    anything else, and with none given, they are values.
+
+    ``columnar`` (a ``graph_analytics.columnar.Reading`` or None): the rows of a governed read that
+    returns no node or relationship itself are then its columns (``columnar.Columns``, REQ-2448).
 
     ``internal``: a read the graph session's own write makes (REQ-2176), whose nodes and
     relationships keep their graph identities, as a read of a session holding ephemeral objects
@@ -2403,10 +2485,21 @@ async def _execute_cypher(
         serve_cached=True,
         sdl_joins=False,
     )
-    result = await _execute_plan(plan)
+    if columnar is not None and not graph_vars:
+        from provisa.graph_analytics.columnar import answered
+
+        found = await answered(plan, app_state, translation, columnar)
+        return found.names, found, None
+    if packed_for is None or internal or involved:
+        result = await _execute_plan(plan)
+    else:
+        result = await answer.read(plan, app_state, translation, packed_for)
+        if isinstance(result, tuple):
+            return (*result, None)
     if result.redirect is not None:
         # Materialized to a sink — no records stream; the handle rides the trailing SUCCESS metadata.
         return [], [], result.redirect
+    # What the encoder left to Python, or a caller that reads the values themselves.
     raw_rows = take_overrun(await money_digit_rows(result, plan.result_shape))
     assembled = assemble_rows(raw_rows, graph_vars)
     serializable = [to_serializable(r, keep_values=True) for r in assembled]  # REQ-2173

@@ -24,7 +24,7 @@ The decisions live in the [org admin's layer](access-model.md#three-layers-of-ad
 | Apply resource queues to a user group | Set `rate_limit` on a role. The `rate_limit.requests_per_second` field throttles request volume from that role. |
 | Limit result size per user tier | Set `max_rows` on a role. A LIMIT is injected on every result, even when the query names none. |
 | Decide which warehouse a copy lands in | Set [`region`](regions.md#region-homing-a-table-names-its-home) on the table. Only the named region builds and refreshes the replica; every other region reads from it in place. |
-| Write a transformation job | Define a [materialized view](configuration.md#materialized-views). A role with `create_view` defines it; one with `approve_view` approves it. The engine builds and refreshes it through the same governed pipeline. |
+| Write a transformation job | Define a [materialized view](configuration.md#materialized-views). A role with `create_view` and `materialize_view` defines it. With `create_view` alone, saving it sends a request that a holder of `materialize_view` decides. The engine builds and refreshes it through the same governed pipeline. |
 
 The engine does the movement. No pipeline code runs outside the platform.
 

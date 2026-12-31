@@ -14,7 +14,7 @@ Its own docker-compose.yml brings the crop insurer's Postgres up on a port of th
 a compose project of its own (db/init.sql generates the portfolio). A real Provisa server (DuckDB
 engine, its own control plane) loads the demo's config.yaml as is: the portfolio read live, and the
 three govdata tables landed from AskAmerica as TTL -1 replicas on their first read, each only the
-slice its landing filter names. The answer's view is read live and built; it shows what the demo
+slice its landing filter names. The answer's view is read and built again; it shows what the demo
 claims -- 2012, the season with the least rain, is the portfolio's worst year and the one the USDA
 puts most of the market's losses down to drought and heat -- and the demo's example queries, its
 tour's statements and its REST call answer rows.
@@ -38,10 +38,9 @@ from typing import Any
 
 import httpx
 import pytest
-
-from provisa.core.demo_bundles import store_namespaces
 import yaml
 
+from provisa.core.demo_bundles import store_namespaces
 from tests.integration.serving_wait import await_tables_serving
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_warehouse]
@@ -146,6 +145,7 @@ def server(stack, tmp_path_factory):
     # The govdata server mounts its schemas from object storage before it accepts a connection,
     # which takes minutes on a cold cache.
     srv.start(timeout=900)
+    srv.await_first_builds()
     try:
         # Each govdata table answers before the first read: each replica lands on its first read,
         # longer than one request lasts.
@@ -248,9 +248,9 @@ def test_a_season_with_indemnity_and_none_for_dry_weather_has_a_dry_share_of_zer
     assert by_year[2012]["dry_share"] > 0.5
 
 
-def test_the_answer_is_the_same_live_and_built(server):
+def test_the_answer_is_the_same_when_built_again(server):
     sql = f"SELECT county_fips, year, premium, indemnity FROM {_VIEW} ORDER BY county_fips, year"
-    live = query(server, sql)
+    first = query(server, sql)
     resp = _post(
         server,
         "/admin/graphql",
@@ -260,7 +260,7 @@ def test_the_answer_is_the_same_live_and_built(server):
         },
     )
     assert resp.json()["data"]["refreshMv"]["success"], resp.text
-    assert query(server, sql) == live
+    assert query(server, sql) == first
 
 
 @pytest.mark.parametrize(

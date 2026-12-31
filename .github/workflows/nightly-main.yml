@@ -130,6 +130,9 @@ jobs:
       # test_request_deadline_raise.py lands in a thread at any instant (the plugin's docstring).
       - name: Run unit tests with coverage per test
         env:
+          # A release asset a test downloads is asked of GitHub's API with the job's read-only token: without
+          # one the runner address's 60 requests an hour answer 403 (tests/unit/test_workflow_release_asset_token.py).
+          GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: scripts/ci
           PROVISA_UNIT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           PROVISA_UNIT_SECONDS: ${{ github.workspace }}/unit-seconds.json

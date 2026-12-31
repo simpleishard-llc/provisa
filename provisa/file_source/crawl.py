@@ -12,7 +12,7 @@
 
 A ``files`` source whose mapping carries ``crawl`` reads web pages before it looks for files:
 the file adapter follows links from the start URLs, and each HTML table and each linked data
-file (CSV, TSV, Excel, JSON, Parquet) lands in the source's directory as an ordinary file. From
+file (CSV, TSV, Excel, JSON) lands in the source's directory as an ordinary file. From
 there it is a table like any other file of the source, and nothing it offers is registered until
 a steward registers it.
 
@@ -51,6 +51,12 @@ CRAWL_SETTINGS: dict[str, str] = {
     "max_data_file_size": "maxDataFileSize",
 }
 
+#: The linked files a crawl lands where the source names none: the adapter's own list without
+#: Parquet. The adapter fetches and reads them itself, so no Parquet file's codecs can be checked
+#: before its DuckDB, with the unfixed Brotli decoder, reads it (CVE-2026-111497,
+#: ``parquet_brotli``).
+CRAWLED_EXTENSIONS: tuple[str, ...] = ("csv", "tsv", "json", "xls", "xlsx", "docx", "pptx")
+
 _LISTS = frozenset(
     {
         "start_urls",
@@ -88,6 +94,14 @@ def crawl_operand(source_id: str, mapping: dict | None) -> dict | None:
         operand[CRAWL_SETTINGS[name]] = value
     if not operand.get("startUrls"):
         raise InvalidCrawl(f"files source {source_id!r}: crawl.start_urls names no page")
+    extensions = operand.setdefault("allowedFileExtensions", list(CRAWLED_EXTENSIONS))
+    if any(str(e).lower().lstrip(".") == "parquet" for e in extensions):
+        raise InvalidCrawl(
+            f"files source {source_id!r}: a crawl does not land Parquet files: their compression "
+            "cannot be checked before the file adapter reads them, and it does not read Brotli "
+            "(CVE-2026-111497). Take parquet out of crawl.allowed_file_extensions, or download the "
+            "file and register it as a parquet source."
+        )
     return operand
 
 

@@ -645,7 +645,23 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         if changes:
             raise ApiError(403, "import.sensitive_data_required", refusal(changes))
 
+    from provisa.api.admin.materialize_right import config_refusal
+
     async with state.model_db.acquire() as conn:
+        try:
+            unheld = await config_refusal(
+                conn, getattr(request.state, "identity", None), state, config
+            )
+        except ValueError as exc:  # its metrics do not compile, so applying it is refused too
+            raise ApiError(400, "import.invalid_config", f"config is not valid: {exc}") from exc
+        if unheld is not None:
+            raise ApiError(  # REQ-2516
+                403,
+                "import.materialize_view_required",
+                unheld.message,
+                views=unheld.views,
+                domains=unheld.domains,
+            )
         # REQ-1327/REQ-1337: an imported role passes what the role forms ask, and carries only
         # rights its importer holds.
         await require_roles_definable(conn, request, config)

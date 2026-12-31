@@ -75,7 +75,7 @@ async def lee(deployment, monkeypatch):  # noqa: F811
     for module in (_platform_guard, orgs_router):
         monkeypatch.setattr(module, "platform_rights", lambda _identity: set(PLATFORM_RIGHTS))
     monkeypatch.setitem(state.auth_config, "bootstrap_superadmin", True)
-    state.config.auth = {"provider": "basic"}
+    monkeypatch.setitem(state.auth_config, "provider", "basic")
     tomorrow = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
     async with deployment.platform.acquire() as conn:
         await conn.execute_core(insert(orgs).values(id=_OTHER, name=_OTHER))

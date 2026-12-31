@@ -176,6 +176,11 @@ def test_the_row_named_inside_a_relation_going_by_its_alias_is_refused(row, alia
 
 #: The relations of a join group under an alias are read by their own names inside it.
 _IN_AN_ALIASED_GROUP = (
+    "EXISTS (SELECT 1 FROM (public.cells c JOIN public.cells orders ON c.id = orders.id "
+    "JOIN (SELECT z.id FROM public.cells z WHERE public.orders.id = 1) k ON k.id = c.id) g)"
+)
+#: ... and an ON of the group names them alone (REQ-263).
+_IN_ITS_ON = (
     "EXISTS (SELECT 1 FROM (public.cells c JOIN public.cells orders "
     "ON c.id = orders.id AND public.orders.id = 1) g)"
 )
@@ -186,3 +191,5 @@ _IN_AN_ALIASED_GROUP = (
 def test_the_row_named_beside_a_relation_going_by_the_targets_alias_is_refused(write, target):
     with pytest.raises(RuleNameUnanswered, match="the name the row is read under"):
         apply_governance(write.format(target), _gov(_IN_AN_ALIASED_GROUP), session_vars={})
+    with pytest.raises(RuleNameUnanswered, match="'public.orders.id', in an ON of a parenthesised"):
+        apply_governance(write.format(target), _gov(_IN_ITS_ON), session_vars={})

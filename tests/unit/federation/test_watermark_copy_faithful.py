@@ -14,10 +14,15 @@ holds what its source holds: an edited row as it is now, a deleted row not at al
 The source is a real DuckDB file read through the statements written for it, and the copy a real
 DuckDB or SQLite store, so each path is judged by what its store holds."""
 
-# Requirements: REQ-926
+# Requirements: REQ-926, REQ-1901
 
 from __future__ import annotations
 
+import asyncio
+import subprocess
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 
@@ -30,6 +35,7 @@ from provisa.events.handlers import make_source_land
 from provisa.executor.result import QueryResult
 from provisa.federation import delta, key_compare, store_writer
 from provisa.federation.key_compare import SourceAnsweredNoRows, SqlKeys, remove_gone
+from provisa.federation.materialize_broker import get_broker
 from tests.bound_statements import Binds
 from tests.helpers import DsnEngine
 
@@ -63,7 +69,8 @@ class _Copy:
 
     def __init__(self, source: _Source, tmp_path, *, columns=None, key=("id",), **table) -> None:
         self.source, self.columns, self.key = source, columns or _COLS, list(key)
-        self.dsn = f"duckdb:///{tmp_path / 'store.duckdb'}"
+        self.path = str(tmp_path / "store.duckdb")
+        self.dsn = f"duckdb:///{self.path}"
         given = {"delta": DeltaConfig(), "landing_filter": None, "watermark_column": "updated_at"}
         self.table = SimpleNamespace(table_name="orders", schema_name="main", **{**given, **table})
         self.cursor: Any = None
@@ -250,6 +257,140 @@ def test_a_delta_with_no_key_to_compare_is_copied_whole():
 )
 def test_which_keys_a_copy_is_compared_by(key, answer):
     assert key_compare.comparable(key) is answer
+
+
+@pytest.mark.parametrize(
+    ("columns", "ddl", "key", "rows"),
+    [
+        (_COLS, "id INTEGER, note TEXT, updated_at INTEGER", ["id"], "range, 'n' || range, range"),
+        (
+            [("note", "text"), ("seen", "timestamptz"), ("updated_at", "integer")],
+            "note TEXT, seen TIMESTAMPTZ, updated_at INTEGER",
+            ["note", "seen"],
+            "'n' || (range % 7), TIMESTAMPTZ '2026-01-01 00:00:00+00' + INTERVAL (range) SECOND, "
+            "range",
+        ),
+    ],
+    ids=["one-column", "text-and-instant"],
+)
+async def test_rows_deleted_from_several_ranges_of_keys_leave_the_copy(
+    tmp_path, columns, ddl, key, rows
+):
+    """More rows than one range of keys holds, so the copy's ranges are read by bound values."""
+    source = _Source(ddl)
+    source.sql(f"INSERT INTO orders SELECT {rows} FROM range(3000)")
+    copy = _Copy(source, tmp_path, columns=columns, key=key)
+    await copy.first_build()
+    source.sql("DELETE FROM orders WHERE updated_at IN (5, 1500, 2700)")
+    assert await copy.refresh() == 3
+    assert await copy.rows() == sorted(source.sql("SELECT * FROM orders"))
+
+
+# -- the store's one writer at a time (REQ-1901) ----------------------------------------------------
+
+_READS_THE_STORE = """
+import sys
+from provisa.federation.materialize_broker import get_broker
+
+def held(con):
+    print("held", flush=True)
+    sys.stdin.readline()
+
+get_broker(sys.argv[1])._run(held, read_only=True)
+"""
+
+
+@contextmanager
+def _read_by_another_worker(path: str) -> Iterator[subprocess.Popen]:
+    """Another process in the middle of a read of the store at ``path``, which ends when it is
+    written a line."""
+    other = subprocess.Popen(
+        [sys.executable, "-c", _READS_THE_STORE, path],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        assert other.stdout is not None
+        line = other.stdout.readline().strip()
+        assert line == "held", line + other.stdout.read()
+        yield other
+    finally:
+        other.kill()
+        other.communicate()
+
+
+async def _refreshed_after_the_read(copy: _Copy) -> int:
+    """What a refresh begun while another worker reads the store applies once that read ends."""
+    with _read_by_another_worker(copy.path) as other:
+        refresh = asyncio.create_task(copy.refresh())
+        done, _ = await asyncio.wait({refresh}, timeout=1)
+        assert not done, refresh.exception()
+        assert other.stdin is not None
+        other.stdin.write("\n")
+        other.stdin.flush()
+        return await refresh
+
+
+async def test_a_delta_waits_for_another_workers_read_of_the_store(tmp_path):
+    source = _orders()
+    copy = _Copy(source, tmp_path)
+    await copy.first_build()
+    source.sql("UPDATE orders SET note = 'edited', updated_at = 4 WHERE id = 2")
+    assert await _refreshed_after_the_read(copy) == 1
+    assert await copy.rows() == [(1, "a", 1), (2, "edited", 4), (3, "c", 3)]
+
+
+async def test_a_deleted_rows_comparison_waits_for_another_workers_read_of_the_store(tmp_path):
+    source = _orders()
+    copy = _Copy(source, tmp_path)
+    await copy.first_build()
+    source.sql("DELETE FROM orders WHERE id = 2")
+    assert await _refreshed_after_the_read(copy) == 1
+    assert await copy.rows() == [(1, "a", 1), (3, "c", 3)]
+
+
+@pytest.mark.parametrize(
+    ("change", "stale"),
+    [
+        ("UPDATE orders SET note = 'edited', updated_at = 4 WHERE id = 2", True),
+        ("DELETE FROM orders WHERE id = 2", True),
+        ("UPDATE orders SET note = note", False),
+    ],
+    ids=["edited", "deleted", "unchanged"],
+)
+async def test_a_worker_reads_the_table_again_only_after_a_delta_changed_it(
+    tmp_path, change, stale
+):
+    """A worker answers from its own copy of a store table until the store's record says the table
+    was written."""
+    source = _orders()
+    copy = _Copy(source, tmp_path)
+    await copy.first_build()
+    store = get_broker(copy.path)
+    _, read_at = store.fetch_arrow(_SCHEMA, _TABLE)
+    source.sql(change)
+    await copy.refresh()
+    assert store.holds(_SCHEMA, _TABLE, read_at) is not stale
+
+
+async def test_a_delta_that_fails_part_way_leaves_the_copy_as_it_was(tmp_path, monkeypatch):
+    from provisa.federation import store_connection
+
+    source = _orders()
+    copy = _Copy(source, tmp_path)
+    await copy.first_build()
+    before = await copy.rows()
+    source.sql("UPDATE orders SET note = 'edited', updated_at = 4 WHERE id = 2")
+
+    def fails(*_args: Any, **_kw: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store_connection, "_bulk_insert_rows", fails)
+    with pytest.raises(OSError, match="disk full"):
+        await copy.refresh()
+    assert await copy.rows() == before
 
 
 # -- the comparison ---------------------------------------------------------------------------------

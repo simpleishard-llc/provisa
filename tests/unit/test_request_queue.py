@@ -38,6 +38,15 @@ ROLES = {
     "developer": {"capabilities": ["create_view", "create_relationship"]},
 }
 
+#: A plain view as its author asks for it: what a request keeps is the save it was raised by.
+VIEW = {
+    "source_id": "__derived__",
+    "domain_id": "sales",
+    "schema_name": "views",
+    "table_name": "v",
+    "view_sql": "SELECT id FROM sales.orders",
+}
+
 MEMBERS = {
     "org_admin": [Principal("root", "Root", "root@x.test")],
     "steward": [Principal("alice", "Alice", "alice@x.test"), Principal("root", "Root", None)],
@@ -139,6 +148,8 @@ def raised(monkeypatch):
             mail=types.SimpleNamespace(provider="smtp", base_url="https://app.provisa.test")
         ),
     )
+    # What a view's save asks for is read against the org's column transforms (REQ-2131): none here.
+    monkeypatch.setattr("provisa.api.app.state", types.SimpleNamespace(column_transforms={}))
     monkeypatch.setattr(cr_repo, "create", _create)
     monkeypatch.setattr(rq, "_send", _send)
     monkeypatch.setattr(rq, "ProvisaAssignmentsResolver", lambda _db: _Resolver())
@@ -151,7 +162,7 @@ def raised(monkeypatch):
 
 
 async def test_a_request_records_its_environment_roles_members_and_unresolved_roles(raised):
-    rid = await rq.raise_request(AsyncMock(), "view", {"name": "v"}, "alice", state=raised.state)
+    rid = await rq.raise_request(AsyncMock(), "view", VIEW, "alice", state=raised.state)
     assert rid == 17
     assert raised.stored["environment"] == "dev"
     assert raised.stored["addressed_roles"] == ["auditor", "org_admin", "steward"]
@@ -162,13 +173,13 @@ async def test_a_request_records_its_environment_roles_members_and_unresolved_ro
 async def test_the_server_sets_the_deciding_right_by_type_never_the_requester(raised):
     # No capability is passed: a view request stores approve_view and is addressed to its holders,
     # not to the developer who may author a view.
-    await rq.raise_request(AsyncMock(), "view", {"name": "v"}, "alice", state=raised.state)
+    await rq.raise_request(AsyncMock(), "view", VIEW, "alice", state=raised.state)
     assert raised.stored["capability"] == "approve_view"
     assert "developer" not in raised.stored["addressed_roles"]
 
 
 async def test_email_delivery_tells_each_member_with_an_address_but_the_requester(raised):
-    await rq.raise_request(AsyncMock(), "view", {"name": "v"}, "alice", state=raised.state)
+    await rq.raise_request(AsyncMock(), "view", VIEW, "alice", state=raised.state)
     assert [to for to, _, _ in raised.sent] == ["root@x.test"]
     _, subject, body = raised.sent[0]
     assert "#17" in subject
@@ -178,20 +189,20 @@ async def test_email_delivery_tells_each_member_with_an_address_but_the_requeste
 
 async def test_events_only_sends_no_email(raised):
     raised.settings["requests"] = {"delivery": "events"}
-    await rq.raise_request(AsyncMock(), "view", {"name": "v"}, "bob", state=raised.state)
+    await rq.raise_request(AsyncMock(), "view", VIEW, "bob", state=raised.state)
     assert raised.sent == []
     assert raised.stored["addressed_members"]  # the row still names who may decide
 
 
 async def test_both_sends_email(raised):
     raised.settings["requests"] = {"delivery": "both"}
-    await rq.raise_request(AsyncMock(), "view", {"name": "v"}, "bob", state=raised.state)
+    await rq.raise_request(AsyncMock(), "view", VIEW, "bob", state=raised.state)
     assert sorted(to for to, _, _ in raised.sent) == ["alice@x.test", "root@x.test"]
 
 
 async def test_no_mail_provider_sends_nothing(raised):
     raised.state.config.mail.provider = ""
-    await rq.raise_request(AsyncMock(), "view", {"name": "v"}, "bob", state=raised.state)
+    await rq.raise_request(AsyncMock(), "view", VIEW, "bob", state=raised.state)
     assert raised.sent == []
 
 
@@ -216,7 +227,7 @@ def test_a_decision_link_names_only_approve_or_reject():  # REQ-1022
 
 
 async def test_the_notice_carries_approve_and_deny_links(raised):  # REQ-1022
-    await rq.raise_request(AsyncMock(), "view", {"name": "v"}, "alice", state=raised.state)
+    await rq.raise_request(AsyncMock(), "view", VIEW, "alice", state=raised.state)
     _, _, body = raised.sent[0]
     assert "Approve:\nhttps://acme.provisa.test/admin/requests?request=17&decide=approve" in body
     assert "Deny:\nhttps://acme.provisa.test/admin/requests?request=17&decide=reject" in body

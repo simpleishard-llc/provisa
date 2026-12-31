@@ -228,8 +228,12 @@
       "status": {
         "created": "נוצרה",
         "failed": "נדחתה",
-        "notReached": "לא נוצרה"
-      }
+        "notReached": "לא נוצרה",
+        "requested": "נשלחה בקשה"
+      },
+      "requested_one": "נשלחה בקשה {{count}}, הממתינה לאישור.",
+      "requested_two": "נשלחו {{count}} בקשות, הממתינות לאישור.",
+      "requested_other": "נשלחו {{count}} בקשות, הממתינות לאישור."
     },
     "desc": {
       "none": "אין",

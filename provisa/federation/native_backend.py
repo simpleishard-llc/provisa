@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from provisa.executor.session import EngineSession
 from provisa.federation.execution_auth import before_kept
 from provisa.federation.attach_connection import (
     AttachedElsewhere,
@@ -231,6 +232,9 @@ class NativeEngineBackend(EngineBackend):
     # terminal (``isolated_sync``). None: the engine's subclass declares none, and the cache
     # renders each value as a literal of the engine's dialect instead.
     _cache_bind_placeholder: str | None = None
+
+    # The session that terminal runs its statements on, as the runtime connection's driver needs.
+    _cache_session: type[EngineSession] = EngineSession
 
     #: REQ-913: whether this engine's runtime takes each statement as the
     #: :class:`BoundStatement` written from its lowered tree (``run(statement)``) rather than its
@@ -1647,7 +1651,7 @@ class NativeEngineBackend(EngineBackend):
         REQ-1901: an embedded DuckDB-file store is never ATTACHed on the runtime connection, so
         ``mat_store`` does not exist there; the session then runs every cache statement against
         the store through the store broker instead."""
-        from provisa.executor.session import EngineSession, StoreBrokerSession
+        from provisa.executor.session import StoreBrokerSession
 
         rt = self._runtime_for(state)
         rt.ensure_materialize_attached()
@@ -1655,7 +1659,7 @@ class NativeEngineBackend(EngineBackend):
         if broker is not None:
             yield StoreBrokerSession(broker)
             return
-        session = EngineSession(
+        session = self._cache_session(
             rt.connection, dialect=self.dialect, placeholder=self._cache_bind_placeholder
         )
         # Every runtime declares the lock its run() holds on this connection (``connection_lock``),

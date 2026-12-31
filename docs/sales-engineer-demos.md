@@ -162,7 +162,8 @@ These are the messages the scripts print, and what to do.
 | `UI dev server crashed — see .../.logs/ui.log` | The UI failed to build. Read `.logs/ui.log`, and check `node --version` against `.nvmrc`. |
 | `UI still building after 60s — continuing` | Not an error. Wait, then reload the page. |
 | `Warning: no GitHub token ... GovData subscriptions unavailable.` | Harmless. Only the optional government-data subscriptions need that token. |
-| `Stopping previous start-ui-install.sh instance` | The launcher runs one copy at a time and replaced an older one. |
+| `Stopping previous start-ui-install.sh instance` | The launcher runs one copy at a time from a checkout and replaced an older one. |
+| `Port 8001 (...) is held by a process this checkout (...) did not start; it is left running` | Another program, or another checkout's Provisa, has the port. Stop the process it names, then start again. |
 | Docker errors during `docker compose up` | The launcher stops at the first failing command. Start Docker Desktop and run the command it printed by hand to see the full error. |
 | `perf demo already seeded (...); skipping` | Normal with `--keep-data` after the first start. |
 | `rm` reports a permission error while removing `data/` | Files written by a container on Linux can belong to another user. Delete `demo/named/<name>/data` with `sudo`, then start again. |

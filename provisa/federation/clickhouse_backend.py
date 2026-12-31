@@ -78,11 +78,13 @@ class ClickHouseBackend(NativeEngineBackend):
     ) -> None:
         """ClickHouse has no transaction over two statements. The new rows are written into a
         table made as ``table`` is, whose partition of the key value then replaces ``table``'s in
-        one statement (``REPLACE PARTITION``, which with no such rows removes the partition): one
-        step a table."""
+        one statement (``REPLACE PARTITION``): one step a table. With no such rows the partition
+        is dropped, as ClickHouse from 26.11 replaces none from a table that holds none."""
         from provisa.federation.clickhouse_store import (
+            drop_partition_ddl,
             drop_table_ddl,
             replace_partition_ddl,
+            system_rows,
             table_like_ddl,
         )
         from provisa.federation.replica_target import build_table_name
@@ -96,15 +98,26 @@ class ClickHouseBackend(NativeEngineBackend):
 
         for rows in placed:
             database, name = rows.table.db, rows.table.name
+            if rows.rows is None:
+                await command(drop_partition_ddl((database, name), rows.value))
+                continue
             # One aside table per key value: entities of one domain are refreshed side by side.
             aside = build_table_name(f"{name}|{rows.key}|{rows.value}")
             table, beside = (database, name), (database, aside)
             await command(drop_table_ddl(beside))
             await command(table_like_ddl(beside, table))
-            if rows.rows is not None:
-                node = exp.table_(aside, db=database, quoted=True)
-                await command(runtime.render(runtime.engine_physical(rows.added_to(node))))
-            await command(replace_partition_ddl(table, rows.value, beside))
+            node = exp.table_(aside, db=database, quoted=True)
+            await command(runtime.render(runtime.engine_physical(rows.added_to(node))))
+            ((written,),) = await run(
+                lambda at=aside, db=database: system_rows(
+                    backend, "tables", "total_rows", database=db, name=at
+                )
+            )
+            await command(
+                replace_partition_ddl(table, rows.value, beside)
+                if written
+                else drop_partition_ddl(table, rows.value)
+            )
             await command(drop_table_ddl(beside))
 
     async def lays_out_placed_rows(self, state: Any, *, schema: str, table: str) -> bool:

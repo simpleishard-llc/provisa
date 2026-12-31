@@ -218,7 +218,15 @@ async def test_preview_never_writes(monkeypatch):
     assert called == []
 
 
+class _NoRows:
+    def fetchall(self) -> list:
+        return []
+
+
 class _FakeConn:
+    async def execute_core(self, _statement: object) -> _NoRows:
+        return _NoRows()  # the org holds no column transform and no code command (REQ-2516)
+
     async def fetch(self, _sql: str) -> list[dict]:
         return [{"kind": "model", "stamp": 1}]  # config_stamp.read_on
 

@@ -18,19 +18,20 @@ model data passes that data's rules. Each row it gives makes the patterns' new n
 relationships once, landed in the session's tables (:mod:`.store`).
 """
 
-# Requirements: REQ-2176
+# Requirements: REQ-2176, REQ-665
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from dataclasses import dataclass, replace
+from types import MappingProxyType
+from typing import Any, Awaitable, Callable, Mapping
 
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher import counters
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import pattern, store
-from provisa.ephemeral.classify import CreateKind, classify_create
+from provisa.ephemeral.classify import CreateKind, classify_create, model_pairs
 from provisa.ephemeral.pattern import CreatePattern
 from provisa.ephemeral.store import NewNode, NewRel, Writes
 
@@ -157,6 +158,148 @@ def _governed_row(node: pattern.NodeSpec, labels: tuple[str, ...]) -> str:
     return f"CREATE (n:{':'.join(labels)}{' {' + values + '}' if values else ''})"
 
 
+async def settled(
+    p: CreatePattern,
+    kind: CreateKind,
+    prefix: str,
+    params: dict[str, Any],
+    label_map: Any,
+    graph: store.Graph,
+    read: Read,
+) -> CreateKind:
+    """``kind`` with its undecided relationships the governed write's, where only a node of
+    another kind the session gives an end's label left them undecided and every row ``prefix``
+    matches is of the label's own table: the statement is then what it is without the session."""
+    if None not in kind.rels_governed or not kind.labelled:
+        return kind
+    ends = sorted(
+        {
+            var
+            for rel, governed in zip(p.rels, kind.rels_governed, strict=True)
+            if governed is None
+            for var in (p.nodes[rel.source].variable, p.nodes[rel.target].variable)
+            if var is not None
+        }
+        - {p.nodes[c.index].variable for c in kind.created}
+    )
+    rows = await read(f"{prefix} RETURN {', '.join(f'{v} AS _v_{v}' for v in ends)}", params)
+    if not all(map(all, rows_governed(p, kind, rows, label_map, graph))):
+        return kind
+    rels = tuple(True if g is None else g for g in kind.rels_governed)
+    return replace(
+        kind, governed=all(c.governed for c in kind.created) and all(rels), rels_governed=rels
+    )
+
+
+def _row_type(
+    p: CreatePattern, kind: CreateKind, end: int, row: dict[str, Any], label_map: Any, graph: Any
+) -> str | None:
+    """The model table (type name) a relationship's ``end`` is a row of in ``row``: the one it is
+    made in, or the one the node matched is of; None for a node of the session's own."""
+    var = p.nodes[end].variable
+    for c in kind.created:
+        if c.index == end or (var is not None and p.nodes[c.index].variable == var):
+            return c.labels.models[0] if c.governed else None
+    node_id, read_by = _identity(row[f"_v_{var}"], label_map, graph)
+    return None if node_id in graph.node_keys else read_by[0]
+
+
+def rows_governed(
+    p: CreatePattern,
+    kind: CreateKind,
+    rows: list[dict[str, Any]],
+    label_map: Any,
+    graph: store.Graph,
+) -> list[tuple[bool, ...]]:
+    """Whether each relationship each of ``rows`` makes is the model's (REQ-665, amended
+    2026-12-29): as the statement settled it, else by the tables of the two nodes the row
+    matched."""
+    pairs = {
+        j: model_pairs(label_map, rel.rel_type, rel.undirected)
+        for j, rel in enumerate(p.rels)
+        if kind.rels_governed[j] is None
+    }
+
+    def of_row(row: dict[str, Any], j: int, governed: bool | None) -> bool:
+        if governed is not None:
+            return governed
+        rel = p.rels[j]
+        source = _row_type(p, kind, rel.source, row, label_map, graph)
+        return (source, _row_type(p, kind, rel.target, row, label_map, graph)) in pairs[j]
+
+    return [tuple(of_row(row, j, g) for j, g in enumerate(kind.rels_governed)) for row in rows]
+
+
+#: A governed relationship: its type and the tables (type names) of its two ends.
+Joined = tuple[str, str | None, str | None]
+
+
+def directed(rel: pattern.RelSpec) -> str:
+    """The type of a relationship that is the model's, refused where it is written with no
+    direction, as the governed write refuses it."""
+    if rel.undirected:
+        raise CypherParseError(
+            f"a relationship MERGE of model data names its direction: (a)-[:{rel.rel_type}]->(b)"
+        )
+    return rel.rel_type
+
+
+def refuse_unwritable(joined: set[Joined], label_map: Any) -> None:
+    """Refuse a statement one of whose governed relationships no junction stores, in the governed
+    write's own words and before any of its parts is written."""
+    from provisa.cypher.write_translator import CypherWriteParseError, WriteTranslator
+
+    translator = WriteTranslator(label_map)
+    for rel_type, source, target in sorted(joined, key=repr):
+        assert source is not None and target is not None, "a governed relationship joins two rows"
+        try:
+            translator._junction(
+                rel_type, label_map.nodes[source].label, label_map.nodes[target].label
+            )
+        except CypherWriteParseError as exc:
+            raise CypherParseError(str(exc)) from exc
+
+
+def _properties_of(node: Any) -> dict[str, Any]:
+    from provisa.gql.assembler import Node
+
+    return node.properties if isinstance(node, Node) else node["properties"]
+
+
+def _governed_rel(
+    rel: pattern.RelSpec,
+    source: tuple[Any, dict[str, Any]],
+    target: tuple[Any, dict[str, Any]],
+    props: dict[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    """The governed write of one model relationship and its values: a CREATE between its two rows
+    (each its node mapping and properties), matched by their keys."""
+    values: dict[str, Any] = {}
+
+    def bind(prefix: str, held: dict[str, Any]) -> str:
+        items = []
+        for i, (name, value) in enumerate(held.items()):
+            values[f"{prefix}{i}"] = value
+            items.append(f"{name}: ${prefix}{i}")
+        return "{" + ", ".join(items) + "}"
+
+    def matched(var: str, nm: Any, held: dict[str, Any]) -> str:
+        columns = nm.key_columns if len(nm.key_columns) > 1 else (nm.id_column,)
+        key = {}
+        for prop in map(nm.property_of, columns):
+            if prop not in held:
+                raise CypherParseError(
+                    f"A {rel.rel_type} relationship joins a {nm.label} by its {prop}, which the "
+                    f"statement's row of it has not"
+                )
+            key[prop] = held[prop]
+        return f"MATCH ({var}:{nm.label} {bind(f'{var}_', key)})"
+
+    ends = f"{matched('a', *source)} {matched('b', *target)}"
+    given = f" {bind('r_', props)}" if props else ""
+    return f"{ends} CREATE (a)-[:{rel.rel_type}{given}]->(b)", values
+
+
 async def create(
     statement: str,
     params: dict[str, Any],
@@ -169,11 +312,12 @@ async def create(
     """Run ``statement`` when the governing rule does not make it wholly the governed write;
     None when it creates nothing or is the governed write (the governed path's, unchanged).
 
-    A CREATE mixing governed and session parts splits: each governed relationship goes to the
-    governed path first, as its own statement over the leading clauses; then, for each row the
-    leading clauses give, each governed row is written by the governed path and the session's
-    parts land in the session. The two paths are not one transaction: the outcome is the parts
-    written as statements of their own."""
+    A CREATE mixing governed and session parts splits: each governed relationship between nodes
+    the leading clauses match goes to the governed path first, as its own statement over them;
+    then, for each row they give, each governed row, and each governed relationship ending on
+    one, having properties or decided by the row matched, is written by the governed path and the
+    session's parts land in the session. The two paths are not one transaction: the outcome is
+    the parts written as statements of their own."""
     done = await create_bound(statement, params, label_map, session, state, read, governed_write)
     return None if done is None else done[0]
 
@@ -199,28 +343,34 @@ async def create_bound(
     prefix, p, bound = create.prefix, create.pattern, create.bound
     graph = store.graph(session)
     kind = classify_create(p, bound, label_map, graph)
+    kind = await settled(p, kind, prefix, params, label_map, graph, read)
     if kind.governed:
         return None
     if create.trailing is not None:
         raise CypherParseError(
             f"A CREATE of ephemeral objects ends its statement; it is followed by {create.trailing}"
         )
-    for rel, governed in zip(p.rels, kind.rels_governed, strict=True):
-        if governed:
-            source, target = p.nodes[rel.source].variable, p.nodes[rel.target].variable
-            await governed_write(
-                f"{prefix} CREATE ({source or ''})-[:{rel.rel_type}]->({target or ''})".strip(),
-                params,
-            )
     keep = keep or ()
     items = _items(p, kind, bound)
     reached = {n.variable for n in p.nodes if n.variable in bound}
     items += [f"{v} AS _v_{v}" for v in keep if v in bound and v not in reached]
     answer = await read(f"{prefix} RETURN {', '.join(items)}".strip(), params)
+    whole = {
+        j: (
+            f"{prefix} CREATE ({p.nodes[rel.source].variable})-[:{rel.rel_type}]->"
+            f"({p.nodes[rel.target].variable})",
+            params,
+        )
+        for j, rel in enumerate(p.rels)
+        if kind.rels_governed[j]
+        and not rel.properties
+        and p.nodes[rel.source].variable in bound
+        and p.nodes[rel.target].variable in bound
+    }
     created_at = {c.index: p.nodes[c.index].variable for c in kind.created}
     identify = frozenset(i for i, var in created_at.items() if var in keep)
     made, ids, rel_ids = await write_rows(
-        p, kind, answer, label_map, session, state, governed_write, identify
+        p, kind, answer, label_map, session, state, governed_write, identify, whole
     )
     node_at = {n.variable: i for i, n in reversed(list(enumerate(p.nodes))) if n.variable}
     rel_at = {r.variable: j for j, r in enumerate(p.rels) if r.variable}
@@ -255,31 +405,50 @@ async def write_rows(
     state: Any,
     governed_write: Write,
     identify: frozenset[int] = frozenset(),
+    whole: Mapping[int, tuple[str, dict[str, Any]]] = MappingProxyType({}),
 ) -> tuple[Created, list[RowIds], list[dict[int, str]]]:
     """Make ``p``'s nodes and relationships once per row (``rows``: what the leading clauses read,
-    as _items names it): each governed row through the governed write, the session's parts in the
-    session; a governed relationship is the caller's. Each row's node identities are given back,
-    a governed row's only when a session relationship ends on it or ``identify`` names it, and
+    as _items names it): each governed row and relationship through the governed write, the
+    session's parts in the session. ``whole``: the governed relationships, by their index, one
+    statement and its values write for every row. Each row's node identities are given back,
+    a governed row's only when a relationship ends on it or ``identify`` names it, and
     each row's session relationships' ids, by their index among the pattern's."""
     graph = store.graph(session)
     made = {p.nodes[c.index].variable: c.index for c in kind.created}
     created_at = {c.index for c in kind.created}
-    # The governed rows a session relationship ends on: only theirs need a graph identity.
+    # Every refusal is decided before any part is written.
+    governed_of = rows_governed(p, kind, rows, label_map, graph)
+    joined: set[Joined] = {
+        (
+            directed(rel),
+            _row_type(p, kind, rel.source, row, label_map, graph),
+            _row_type(p, kind, rel.target, row, label_map, graph),
+        )
+        for row, of_row in zip(rows, governed_of, strict=True)
+        for rel, is_governed in zip(p.rels, of_row, strict=True)
+        if is_governed
+    }
+    refuse_unwritable(joined, label_map)
+    for text, values in whole.values():
+        await governed_write(text, values)
+    # The governed rows a relationship ends on: only theirs need a graph identity.
     ended_on = {
         end if end in created_at else made.get(p.nodes[end].variable, -1)
-        for rel, governed in zip(p.rels, kind.rels_governed, strict=True)
-        if not governed
+        for j, rel in enumerate(p.rels)
+        if j not in whole
         for end in (rel.source, rel.target)
     } | identify
     writes = Writes()
     rows_written = 0
     every: list[RowIds] = []
     every_rel: list[dict[int, str]] = []
-    for row in rows:
+    for row, governed in zip(rows, governed_of, strict=True):
         ids: RowIds = {}
+        made_props: dict[int, dict[str, Any]] = {}
         rel_ids: dict[int, str] = {}
         for c in kind.created:
             props = {k: row[f"_n{c.index}_{k}"] for k, _ in p.nodes[c.index].properties}
+            made_props[c.index] = props
             if c.governed:
                 nm = label_map.nodes[c.labels.models[0]]
                 await governed_write(_governed_row(p.nodes[c.index], c.labels.written), props)
@@ -307,10 +476,24 @@ async def write_rows(
                     ids[i] = ids[made[var]]
                 continue
             ids[i] = _identity(row[f"_v_{var}"], label_map, graph)
+
+        def end_row(end: int) -> tuple[Any, dict[str, Any]]:
+            # A governed relationship's end: its node mapping, and its properties as made or read.
+            type_name = _row_type(p, kind, end, row, label_map, graph)
+            var = p.nodes[end].variable
+            at = end if end in made_props else made.get(var)
+            held = made_props[at] if at is not None else _properties_of(row[f"_v_{var}"])
+            return label_map.nodes[type_name], held
+
         for j, rel in enumerate(p.rels):
-            if kind.rels_governed[j]:
+            if j in whole:
                 continue
             props = {k: row[f"_r{j}_{k}"] for k, _ in rel.properties}
+            if governed[j]:
+                await governed_write(
+                    *_governed_rel(rel, end_row(rel.source), end_row(rel.target), props)
+                )
+                continue
             (source, from_labels), (target, to_labels) = ids[rel.source], ids[rel.target]
             rel_ids[j] = graph.new_id("r")
             writes.rels.append(

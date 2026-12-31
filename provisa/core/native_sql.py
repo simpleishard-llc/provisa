@@ -153,12 +153,13 @@ def _refuse_token(name: str, token: Any, previous: Any) -> None:
 def split(name: str, sql: str, dialect: str) -> list[NativeStatement]:
     """``sql`` as its statements, each with the arguments it names, split by the dialect's own
     tokenizer. A text it cannot read, or holding no statement, is refused."""
-    from sqlglot.dialects.dialect import Dialect
     from sqlglot.errors import SqlglotError
     from sqlglot.tokens import TokenType
 
+    from provisa.transpiler.dialects import tokens as dialect_tokens
+
     try:
-        tokens = Dialect.get_or_raise(dialect).tokenize(sql)
+        tokens = dialect_tokens(sql, dialect)
     except SqlglotError as exc:
         raise NativeSqlRefused(
             name, f"the text cannot be split into {dialect} statements: {exc}"

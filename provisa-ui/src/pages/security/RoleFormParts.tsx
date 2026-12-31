@@ -31,6 +31,7 @@ const ALL_CAPABILITIES: Capability[] = [
   "command_execution",
   "no_aggregations",
   "create_view",
+  "materialize_view",
   "approve_view",
   "create_relationship",
   "approve_relationship",

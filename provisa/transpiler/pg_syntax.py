@@ -33,7 +33,7 @@ taught to its parser here:
   ``COLLATE pg_catalog."C"``): sqlglot reads a schema-qualified one as a column, which governance
   then refuses as naming no relation (REQ-2204, psql's ``\\dt`` pattern)."""
 
-# Requirements: REQ-2167, REQ-423
+# Requirements: REQ-039, REQ-2167, REQ-423
 
 from __future__ import annotations
 
@@ -45,6 +45,7 @@ from sqlglot.time import format_time
 from sqlglot.tokens import Token, TokenType
 from sqlglot.trie import new_trie
 
+from provisa.core.domain_policy import trusted_mark
 from provisa.transpiler import interval_input
 from provisa.transpiler.sqlglot_nodes import NegativeInnerProduct  # noqa: F401 -- REQ-2242
 
@@ -328,6 +329,40 @@ def _to_char(args: list[exp.Expr], dialect: Any) -> exp.Expr:
     return call
 
 
+#: The key of a call's meta that holds the name the statement calls it by, which PostgreSQL names
+#: its column by, where sqlglot reads calls of several names as one node.
+CALLED_AS = trusted_mark("pg_called_as")  # REQ-039: keyed, as every mark read outside here is
+
+#: The names of such calls, and the node sqlglot reads each as.
+CALLED: dict[str, type[exp.Func]] = {
+    "now": exp.CurrentTimestamp,
+    "var_samp": exp.Variance,
+    "variance": exp.Variance,
+    "char_length": exp.Length,
+    "character_length": exp.Length,
+}
+
+
+class _CalledAs:
+    """What a function's entry in sqlglot's table is bound to, in the place of its node's class:
+    each call it builds holds the name it is called by. sqlglot reads the entry two ways:
+    ``exp.func`` builds a call of no arguments by what ``from_arg_list`` is bound to."""
+
+    def __init__(self, name: str, node: type[exp.Func]) -> None:
+        self._name = name
+        self._node = node
+
+    def _told(self, call: exp.Func) -> exp.Func:
+        call.meta[CALLED_AS] = self._name
+        return call
+
+    def __call__(self, **args: Any) -> exp.Func:
+        return self._told(self._node(**args))
+
+    def from_arg_list(self, args: list[exp.Expr]) -> exp.Func:
+        return self._told(self._node.from_arg_list(args))
+
+
 _TIME_TO_STR_SQL = Postgres.Generator.TRANSFORMS[exp.TimeToStr]
 
 
@@ -356,6 +391,8 @@ Postgres.Parser.FUNCTIONS["OVERLAPS"] = _overlaps
 Postgres.Parser.FUNCTIONS["TO_DATE"] = _formatted(exp.StrToDate)
 Postgres.Parser.FUNCTIONS["TO_TIMESTAMP"] = _to_timestamp
 Postgres.Parser.FUNCTIONS["TO_CHAR"] = _to_char
+for _name, _node in CALLED.items():
+    Postgres.Parser.FUNCTIONS[_name.upper()] = _CalledAs(_name, _node).from_arg_list
 Postgres.Parser.FUNCTION_PARSERS.pop("CONVERT", None)
 Postgres.Parser.FUNCTIONS["CONVERT"] = lambda args: exp.Anonymous(this="convert", expressions=args)
 Postgres.Parser.FUNCTION_PARSERS["JSON_OBJECT"] = _pg_json_object

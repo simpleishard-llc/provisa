@@ -12,6 +12,7 @@
 // holds, in one registerTable: the server applies all of them in one transaction, and a refusal
 // of any one registers nothing -- a profiler result table's row rules among them.
 
+import { REQUEST_QUEUED } from "../../hooks/useMaterializeBecomesRequest";
 import { vectorOf } from "./useVectorModels";
 import { useRegisterTable } from "../../hooks/useAdminQueries";
 import { writeGrantInputs } from "../../hooks/useWriteGrants";
@@ -24,8 +25,8 @@ import type { Registration } from "./draftTable";
 
 /** What a create came to: the table it registered, or the answer that refused a step. */
 export type CreateOutcome =
-  | { registered: { id: number } | null; refused?: undefined }
-  | { refused: MutationResult; registered?: undefined };
+  | { registered: { id: number } | null; refused?: undefined; requested?: MutationResult }
+  | { refused: MutationResult; registered?: undefined; requested?: undefined };
 
 /** The registration input for `draft`: the create step's input with every setting of the form. */
 export function registrationInput(
@@ -80,7 +81,8 @@ export function useCreateTable() {
   ): Promise<CreateOutcome> => {
     const result = await registerTable(registrationInput(draft, registration, cacheTtl));
     if (!result.success) return { refused: result };
-    // A request queued for approval registers nothing yet; registeredTable says so (null).
+    // A request queued for approval registers nothing yet.
+    if (result.code === REQUEST_QUEUED) return { registered: null, requested: result };
     return { registered: registeredTable(result) };
   };
 }

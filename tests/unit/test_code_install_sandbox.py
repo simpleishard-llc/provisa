@@ -585,6 +585,64 @@ def test_an_install_reaches_no_other_port_of_this_server_and_no_provisa_service(
         assert " 403 " in _ask(open_.port, asked)
 
 
+def _outward_address() -> str:
+    """This machine's own address on its network; no packet is sent."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))
+        return probe.getsockname()[0]
+
+
+@pytest.mark.parametrize(
+    "named", ["0.0.0.0", "0", "[::ffff:127.0.0.1]", "[::ffff:0.0.0.0]", "its own address"]
+)
+def test_an_install_reaches_this_machine_by_no_other_address(named):
+    """A server listening on every address of the machine, as Provisa's own may."""
+    from provisa.codesource.sandbox import install_proxy
+
+    host = _outward_address() if named == "its own address" else named
+    with socket.create_server(("0.0.0.0", 0)) as server:
+        port = server.getsockname()[1]
+        answer = _ask(install_proxy([]).port, f"CONNECT {host}:{port} HTTP/1.1\r\n\r\n")
+        assert " 403 " in answer
+        # The organisation's own registry there is still reached.
+        named_one = install_proxy([(host.strip("[]"), port)])
+        assert " 200 " in _ask(named_one.port, f"CONNECT {host}:{port} HTTP/1.1\r\n\r\n")
+
+
+# -- a lockfile's integrity, whatever the code's own settings ------------------------------------
+
+WRONG = "sha512-" + "A" * 86 + "=="
+
+
+def test_npm_checks_integrity_whatever_layout_the_code_asks_for(runtimes, tmp_path):
+    lock = json.loads(PUBLIC_LOCKS["node"]["package-lock.json"])
+    lock["packages"]["node_modules/left-pad"]["integrity"] = WRONG
+    files = {
+        "package.json": LEFT_PAD_MANIFEST,
+        "package-lock.json": json.dumps(lock),
+        ".npmrc": "install-strategy=linked\n",
+    }
+    with pytest.raises(BundleRefused, match="EINTEGRITY"):
+        _install_node(runtimes, "node", tmp_path, files)
+
+
+@pytest.mark.parametrize("setting", [False, "./other.lock"])
+def test_deno_installs_from_the_checked_lockfile_whatever_deno_json_names(
+    runtimes, tmp_path, setting
+):
+    lock = json.loads(PUBLIC_LOCKS["deno"]["deno.lock"])
+    other = json.dumps(lock)
+    lock["npm"]["left-pad@1.3.0"]["integrity"] = WRONG
+    files = {
+        "package.json": LEFT_PAD_MANIFEST,
+        "deno.json": json.dumps({"lock": setting}),
+        "deno.lock": json.dumps(lock),
+        "other.lock": other,
+    }
+    with pytest.raises(BundleRefused, match="checksum did not match"):
+        _install_node(runtimes, "deno", tmp_path, files)
+
+
 # -- an image's dependencies ----------------------------------------------------------------------
 
 

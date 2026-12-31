@@ -14,12 +14,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import secrets
 from typing import TYPE_CHECKING
 
 import bcrypt
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import func, insert, select
 
@@ -459,25 +460,58 @@ async def _store_domain_choice(
 async def _build_configured(cfg_path: "Path", cfg: dict) -> None:  # REQ-120, REQ-539
     """Write ``cfg``, whose auth section is what says the deployment is set up, and build on it.
     A build that fails leaves the deployment still to be set up: the config file and the auth in
-    force are put back as they were and the failure is raised, so setup can be run again."""
+    force are put back as they were and the failure is raised, so setup can be run again.
+    The same holds when the other workers could not be told. Once they were, or may have been, the
+    file stays whatever becomes of the request: they sign people in by it.
+
+    Returns once every other worker has the sign-in ``cfg`` configures, or refuses its callers
+    (``provisa/auth/sign_in_turned_on.py``)."""
     from provisa.api.admin._config_io import write_config
     from provisa.api.app import _load_and_build, state
+    from provisa.auth import sign_in_turned_on
     from provisa.auth.wiring import bind_auth_config
     from provisa.core.config_location import note_config_changed
+    from provisa.core.request_deadline import to_its_end
 
+    turns_on = _auth_enabled(cfg["auth"])
     before = cfg_path.read_bytes() if cfg_path.exists() else None
     auth_before = state.auth_config
-    write_config(cfg_path, cfg)
-    try:
-        await _load_and_build(str(cfg_path))
-    except BaseException:
+
+    def _undo() -> None:
         if before is None:
             cfg_path.unlink()
         else:
             cfg_path.write_bytes(before)
         note_config_changed()
         bind_auth_config(state, auth_before)
+
+    announcing = False
+
+    async def _announce_or_undo() -> None:
+        nonlocal announcing
+        announcing = True  # from here on this says whether the file goes back, not the request
+        try:
+            await sign_in_turned_on.announce(state)
+        except sign_in_turned_on.NotAnswered:
+            raise
+        except BaseException:
+            _undo()
+            raise
+
+    write_config(cfg_path, cfg)
+    try:
+        await _load_and_build(str(cfg_path))
+        if turns_on:
+            await to_its_end(_announce_or_undo())
+    except sign_in_turned_on.NotAnswered as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except BaseException:
+        if not announcing:
+            _undo()
         raise
+    if turns_on:
+        # Past the undo: the others have been told.
+        await asyncio.sleep(sign_in_turned_on.KNOWN_WITHIN_S)
 
 
 @router.post("/")

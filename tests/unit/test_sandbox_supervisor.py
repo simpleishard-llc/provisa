@@ -91,6 +91,19 @@ async def _probe(port: int) -> bool:
         return False
 
 
+#: How long a test waits for a ready child's answer: the supervisor's ready limit in these tests.
+_ANSWER_LIMIT_S = 20.0
+
+
+async def _live(port: int) -> int:
+    """The status a ready child answers ``/live`` with: one request, its error raised. Not
+    ``_probe``, whose one second is made for the supervisor's repeated readiness probe and runs
+    out while a loaded worker's event loop stalls (run 52768577105). A child that serves one
+    connection at a time never answers while a silent one is open, however long this waits."""
+    async with httpx.AsyncClient(timeout=_ANSWER_LIMIT_S) as client:
+        return (await client.get(f"http://127.0.0.1:{port}/live")).status_code
+
+
 async def _served(port: int) -> dict:
     async with httpx.AsyncClient(timeout=2.0) as client:
         return (await client.get(f"http://127.0.0.1:{port}/")).json()
@@ -125,7 +138,7 @@ def _supervisor(
         telemetry_root=tmp_path / "telemetry",
         pg_connections=max_children * child_connections(_POOL),
         starts_at_once=max_children,
-        ready_timeout_s=20.0,
+        ready_timeout_s=_ANSWER_LIMIT_S,
         restart_backoff_s=_BACKOFF_S,
         env={**os.environ, **(env or {})},
     )
@@ -142,7 +155,20 @@ async def test_a_child_answers_while_another_connection_sends_nothing(tmp_path):
     try:
         child = await supervisor.ensure(SANDBOX_A)
         with socket.create_connection(("127.0.0.1", child.port)):
-            assert await _probe(child.port)
+            assert await _live(child.port) == 200
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_a_childs_answer_survives_a_stalled_event_loop(tmp_path):
+    """A loaded worker's loop can stall past the readiness probe's one second. The probe then gives
+    up on its own timer although the child answered (run 52768577105), so what a ready child
+    answers is not read with the probe."""
+    supervisor = _supervisor(tmp_path)
+    try:
+        child = await supervisor.ensure(SANDBOX_A)
+        asyncio.get_running_loop().call_later(0.0, time.sleep, 1.5)
+        assert await _live(child.port) == 200
     finally:
         await supervisor.stop_all()
 

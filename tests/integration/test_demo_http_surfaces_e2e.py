@@ -668,24 +668,25 @@ def _rows_or_none(inst: Instance, query: str) -> list[dict] | None:
     return None if "error" in body else body["rows"]
 
 
-def _collect(rows: list[dict], nodes: dict[Any, dict], edges: dict[tuple, dict]) -> None:
+def _collect(rows: list[dict], nodes: dict[Any, dict], edges: dict[Any, dict]) -> None:
     def node(n: dict) -> None:
-        nodes.setdefault(
-            n["id"], {"id": n["id"], "tableLabel": n["tableLabel"], "properties": n["properties"]}
-        )
+        nodes.setdefault(n["id"], {k: n[k] for k in ("id", "label", "tableLabel", "properties")})
 
     for row in rows:
         for value in row.values():
             if not isinstance(value, dict):
                 continue
             if {"identity", "startNode", "endNode"} <= value.keys():
-                # Keyed as Neo4j's MERGE deduplicates: (start, end, type).
-                edges[(value["start"], value["end"], value["type"])] = {
+                edges[value["identity"]] = {
+                    "id": value["identity"],
                     "start": value["start"],
                     "end": value["end"],
                     "type": value["type"],
                     "startNodeLabel": value["startNode"]["tableLabel"],
                     "endNodeLabel": value["endNode"]["tableLabel"],
+                    "startLabel": value["startNode"]["label"],
+                    "endLabel": value["endNode"]["label"],
+                    "properties": value["properties"],
                 }
                 node(value["startNode"])
                 node(value["endNode"])
@@ -721,7 +722,7 @@ def test_the_demo_graph_exports_into_a_neo4j_server(instance):
     labels = [n["label"].split(":")[1] for n in schema.json()["node_labels"]]
     assert labels, schema.json()
     nodes: dict[Any, dict] = {}
-    edges: dict[tuple, dict] = {}
+    edges: dict[Any, dict] = {}
     with ThreadPoolExecutor(_DISCOVERY_CONCURRENCY) as pool:
         for rows in pool.map(
             lambda label: _rows_or_none(

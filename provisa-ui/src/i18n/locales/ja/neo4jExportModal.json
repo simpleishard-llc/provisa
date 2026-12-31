@@ -17,6 +17,7 @@
     "statementsImported_one": "{{count}} 件のステートメントをインポートしました。",
     "statementsImported_other": "{{count}} 件のステートメントをインポートしました。",
     "errorsSuffix_one": "（{{count}} 件のエラー: {{first}}）",
-    "errorsSuffix_other": "（{{count}} 件のエラー: {{first}}）"
+    "errorsSuffix_other": "（{{count}} 件のエラー: {{first}}）",
+    "keptAsText": "Neo4j に対応する型がないため、テキストとして保存: {{names}}"
   }
 }

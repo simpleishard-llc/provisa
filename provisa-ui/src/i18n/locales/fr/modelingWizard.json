@@ -228,8 +228,12 @@
       "status": {
         "created": "Créée",
         "failed": "Refusée",
-        "notReached": "Non créée"
-      }
+        "notReached": "Non créée",
+        "requested": "Demandée"
+      },
+      "requested_one": "{{count}} demande envoyée, en attente d'approbation.",
+      "requested_many": "{{count}} demandes envoyées, en attente d'approbation.",
+      "requested_other": "{{count}} demandes envoyées, en attente d'approbation."
     },
     "desc": {
       "none": "aucune",

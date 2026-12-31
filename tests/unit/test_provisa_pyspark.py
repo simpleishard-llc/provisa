@@ -235,6 +235,7 @@ def test_the_statement_command_is_the_flight_sql_message_provisa_reads():
 class _State:
     auth_config = None
     auth_middleware_active = False
+    admin_db = None  # no control plane: no other worker shares one
     multitenancy = False
     org_id = "default"
     settings_overrides: dict = {"derived_roles": []}

@@ -142,7 +142,7 @@ beforeEach(() => {
         },
       },
     },
-    names: { crm: { customers: { email: UNALIASED } } },
+    names: { crm: { customers: { email: { table_id: 1, ...UNALIASED } } } },
     hidden_count: 2,
   });
   graphApi.fetchStatingRelationships.mockResolvedValue({ relationships: [STAFF], hidden_count: 0 });
@@ -373,7 +373,14 @@ describe("EntitiesPage", () => {
           },
         },
       },
-      names: { crm: { customers: { email: UNALIASED, full_name: UNALIASED } } },
+      names: {
+        crm: {
+          customers: {
+            email: { table_id: 1, ...UNALIASED },
+            full_name: { table_id: 1, ...UNALIASED },
+          },
+        },
+      },
       hidden_count: 0,
     });
     openParty("references");

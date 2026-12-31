@@ -38,10 +38,25 @@ _StatsPiece = tuple[Literal["text", "elapsed", "elapsed whole", "rows", "joined"
 _FieldStats = tuple[list[_StatsPiece], list[_StatsPiece]]
 
 @final
+class Run:
+    """What gives a kept statement's rows, whichever front writes them."""
+
+    @staticmethod
+    def lent(lender: Lender[Any]) -> Run:
+        """On a connection ``lender`` lends: a PostgreSQL source's, or the PostgreSQL engine's."""
+
+    @staticmethod
+    def of_file(file: File) -> Run:
+        """From a SQLite ``file``, which the adapter reads itself (REQ-2444); its statement is
+        written with ``$1``, ``$2`` ... for its values. No Cypher or SPARQL answer is written of
+        one (ValueError)."""
+
+@final
 class Field:
     """One root field of a kept read. ``open`` is its place in the document, ``"name":``;
+    ``run`` what gives its rows (``kept_reads.run_of``);
     ``columns`` what ``json.graphql.encode_field`` takes; ``read`` each result column's type oid
-    and its kind for the reader; ``to_one`` the JSON of the warning of each nested path that matched
+    and its kind for the reader, None for a file's; ``to_one`` the JSON of the warning of each nested path that matched
     several rows for one parent; ``cut_at`` the row limit at which Python looks for another row;
     ``replicas`` the replicas its statement reads, each with what a request of it asks the replica
     facts and the warning of its old copy, cut where that says the time (REQ-2404);
@@ -52,9 +67,9 @@ class Field:
         cls,
         open: bytes,
         template: Template,
-        lender: Lender[Any],
+        run: Run,
         columns: list[Any],
-        read: list[tuple[int, int]],
+        read: list[tuple[int, int]] | None,
         *,
         kind: Literal["rows", "one", "aggregate"],
         limit: int | None,
@@ -69,7 +84,7 @@ class Field:
     def of_statement(
         open: bytes,
         template: Template,
-        lender: Lender[Any],
+        run: Run,
         columns: list[tuple[str, bool, bool]],
         read: list[tuple[int, int]],
         *,
@@ -86,7 +101,7 @@ class Field:
     def of_cypher(
         open: bytes,
         template: Template,
-        lender: Lender[Any],
+        run: Run,
         columns: list[tuple[str, str]],
         read: list[tuple[int, int]],
         *,
@@ -107,7 +122,7 @@ class Field:
     @staticmethod
     def of_sparql(
         template: Template,
-        lender: Lender[Any],
+        run: Run,
         form: Literal["SELECT", "ASK"],
         format: Literal["json", "xml", "csv", "tsv"],
         base: str,
@@ -126,7 +141,7 @@ class Field:
     @staticmethod
     def of_rest(
         template: Template,
-        lender: Lender[Any],
+        run: Run,
         columns: list[Any],
         read: list[tuple[int, int]],
         *,
@@ -144,7 +159,7 @@ class Field:
     @staticmethod
     def of_document(
         template: Template,
-        lender: Lender[Any],
+        run: Run,
         document: object,
         read: list[tuple[int, int]],
         *,
@@ -172,27 +187,6 @@ class Field:
         """A root field whose statement the source's Python driver runs (REQ-2404): each run is
         taken from ``line`` by a thread of Python's, given ``reader`` (what runs the statement and
         writes the field's text). ``list``: its answer is a list of rows."""
-
-    @staticmethod
-    def of_file(
-        open: bytes,
-        template: Template,
-        file: File,
-        sql: str,
-        columns: list[Any],
-        *,
-        kind: Literal["rows", "one", "aggregate"],
-        limit: int | None,
-        alias: str | None,
-        to_one: dict[str, str],
-        cut_at: int | None,
-        replicas: list[_Replica],
-        record: object | None,
-        stats: _FieldStats | None,
-    ) -> Field:
-        """A root field the adapter reads from a SQLite ``file`` itself (REQ-2444) with ``sql``,
-        whose values are ``$1``, ``$2`` ... as ``template`` holds them. The rest as the
-        constructor's."""
 
 @final
 class Job:

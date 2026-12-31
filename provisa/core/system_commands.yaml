@@ -680,7 +680,8 @@ functions:
 # every role inheriting it is granted it too; inside, the change asks that right of the caller again.
 - name: provisa.refresh_mv
   description: 'Refreshes the materialized view mv_id now, as the caller, who needs the table
-    editor''s right. One row: success, and message (the view''s own error when it failed).'
+    editor''s right, or the right to author views in the view''s own domain. One row: success, and
+    message (the view''s own error when it failed).'
   domain_id: meta
   kind: mutation
   impl_kind: builtin
@@ -693,6 +694,8 @@ functions:
   - name: mv_id
     type: text
   visible_to:
+  - developer
+  - sandbox
   - source_admin
   language_bindings:
     graphql:

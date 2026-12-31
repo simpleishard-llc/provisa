@@ -300,8 +300,13 @@ curl -X POST https://provisa.example.com/data/graphql \
 Scarica [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (sempre l'ultima release) e aggiungilo al percorso driver del tuo strumento BI.
 
 ```text
-jdbc:provisa://localhost:8815
+# Provisa installed on this machine
+jdbc:provisa://localhost:8000?flight_port=8815
+# a server with an https address
+jdbc:provisa:https://provisa.example.com
 ```
+
+L'URL indica la porta dell'API, dove il driver effettua l'accesso. `flight_port` è la porta Arrow Flight, da cui arrivano i risultati in streaming. Con un indirizzo https, entrambe le connessioni usano TLS.
 
 Autenticatevi con nome utente e password di Provisa, e il server vi assegna il ruolo.
 

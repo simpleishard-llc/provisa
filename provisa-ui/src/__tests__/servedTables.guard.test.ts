@@ -148,9 +148,9 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   // A read of related rows.
   "components/graph/frame/use-auto-impute.ts": ["useEffect"],
   // A query.
-  "components/graph/frame/use-overlay-navigation.ts": ["_fetchNeighbors"],
-  // An export.
-  "components/graph/graph-export.ts": ["exportToNeo4j"],
+  "components/graph/frame/use-overlay-navigation.ts": ["fetchNeighbourRows"],
+  // Sends the drawn graph to the person's own Neo4j, or reads it as a Cypher script (REQ-713).
+  "components/graph/graph-export.ts": ["_post"],
   // An export.
   "components/graph/sparqlExport.ts": ["fetchSparqlExport"],
   // A query.
@@ -194,7 +194,7 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   // A file held for its source.
   "pages/sources/sourceUpload.ts": ["uploadSourceFile"],
   // Queries.
-  "plugins/table-view.tsx": ["fetchServerCsv", "fetchPage"],
+  "plugins/table-view.tsx": ["fetchPage"],
   "api/actions.ts": ["testAction"],
   "api/admin.ts": [
     // The SQL of a suggested view and its counts: read, not saved.

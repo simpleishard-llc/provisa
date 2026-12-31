@@ -2485,8 +2485,6 @@ export interface SqlCanvasModel {
   /** Each select item that is no plain column and reads one table alone, on that table's card:
    * its name in the result (null when it has none), the columns it reads and its SQL. */
   expressions: { alias: string; name: string | null; reads: string; sql: string }[];
-  /** The aliases the select list reads with a star: no column of theirs is ticked. */
-  star: string[];
   metric: { name: string; dimensions: string[] } | null;
   /** What the Canvas cannot draw, read only: its kind (where, cte, select ...) and its SQL. */
   also: { kind: string; sql: string }[];

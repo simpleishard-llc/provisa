@@ -31,6 +31,9 @@ class ReadRefused(RuntimeError):
     the refusal and ``params`` what it is about (the table, and what is wrong with it)."""
 
     code: str = "query.read_refused"
+    #: What HTTP answers: the statement is good and may be sent again, unless a refusal says
+    #: that the statement is what has to change (400).
+    status: int = 503
     params: dict[str, str]
 
 

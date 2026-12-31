@@ -246,14 +246,26 @@ describe("agents on the Commands page", () => {
     expect(screen.queryByTestId("commands-agent-row-sales_desk")).not.toBeInTheDocument();
   });
 
-  it("creates one from its name, domain and roles, then opens it to be edited", async () => {
+  /** Picks the domain and the role on the form's first tab. */
+  const pickDomainAndRole = async () => {
+    // Other domains lists the same names, so each option is picked in its own field's list.
+    const pick = async (field: HTMLElement, name: string) => {
+      fireEvent.click(field);
+      await waitFor(() => expect(field).toHaveAttribute("aria-controls"));
+      const list = document.getElementById(field.getAttribute("aria-controls")!)!;
+      fireEvent.click(await within(list).findByRole("option", { name, hidden: true }));
+    };
+    await pick(screen.getByTestId("agent-domain"), "sales");
+    const roles = screen.getByRole("combobox", { name: /Roles/ });
+    expect(roles).not.toHaveAttribute("placeholder", "all"); // empty lets no one use it
+    await pick(roles, "seller");
+  };
+
+  it("creates one from its name, domain and roles alone, then opens it to be read", async () => {
     stored = [];
     open("/commands", { newAgent: true });
     fireEvent.change(await screen.findByTestId("agent-name"), { target: { value: "sales_desk" } });
-    fireEvent.click(screen.getByTestId("agent-domain"));
-    fireEvent.click(await screen.findByRole("option", { name: "sales", hidden: true }));
-    fireEvent.click(screen.getByRole("combobox", { name: /Roles/ }));
-    fireEvent.click(await screen.findByRole("option", { name: "seller", hidden: true }));
+    await pickDomainAndRole();
     save();
     await waitFor(() =>
       expect(api.saveAgentDefinition).toHaveBeenCalledWith({
@@ -263,7 +275,106 @@ describe("agents on the Commands page", () => {
         roles: ["seller"],
       }),
     );
-    expect(await screen.findByTestId("agent-form")).toBeInTheDocument();
+    expect(await screen.findByTestId("agent-read")).toBeInTheDocument();
+  });
+
+  it("creates one with every part of it filled in, in one save", async () => {
+    stored = [];
+    open("/commands", { newAgent: true });
+    fireEvent.click(await screen.findByTestId("agent-section-instructions"));
+    fireEvent.change(screen.getByTestId("agent-instructions"), {
+      target: { value: "Use net sales." },
+    });
+    fireEvent.click(screen.getByTestId("agent-section-command"));
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "sales_desk" } });
+    fireEvent.change(screen.getByTestId("agent-purpose"), { target: { value: "Sales" } });
+    await pickDomainAndRole();
+    expect(api.saveAgentDefinition).not.toHaveBeenCalled();
+    save();
+    await waitFor(() => expect(api.saveAgentDefinition).toHaveBeenCalledTimes(1));
+    expect(api.saveAgentDefinition).toHaveBeenCalledWith({
+      ...EMPTY_AGENT,
+      name: "sales_desk",
+      domainId: "sales",
+      roles: ["seller"],
+      purpose: "Sales",
+      instructions: "Use net sales.",
+    });
+  });
+
+  it("saves nothing without a name, domain and role, and shows what is missing", async () => {
+    open("/commands", { newAgent: true });
+    fireEvent.click(await screen.findByTestId("agent-section-instructions"));
+    expect(screen.queryByTestId("agent-name")).toBeNull();
+    save();
+    const name = await screen.findByTestId("agent-name");
+    await waitFor(() => expect(name).toHaveFocus());
+    for (const field of [
+      name,
+      screen.getByTestId("agent-domain"),
+      screen.getByRole("combobox", { name: /Roles/ }),
+    ])
+      expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(api.saveAgentDefinition).not.toHaveBeenCalled();
+  });
+
+  it("does not save an agent whose last role was taken away", async () => {
+    stored = [{ ...DESK, roles: [] }];
+    open("/commands?command=agent%3Asales_desk", { editAgent: "sales_desk" });
+    fireEvent.click(await screen.findByTestId("agent-section-instructions"));
+    save();
+    expect(await screen.findByRole("combobox", { name: /Roles/ })).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(api.saveAgentDefinition).not.toHaveBeenCalled();
+  });
+
+  it("asks for no page of a new agent until it has its name, domain and roles", async () => {
+    open("/commands", { newAgent: true });
+    fireEvent.click(await screen.findByTestId("agent-section-page"));
+    expect(await screen.findByTestId("agent-live-waiting")).toHaveTextContent(
+      "Give the agent a name, a domain and at least one role",
+    );
+    expect(screen.getByTestId("agent-start-layout")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("agent-section-command"));
+    fireEvent.change(screen.getByTestId("agent-name"), { target: { value: "new_desk" } });
+    await pickDomainAndRole();
+    expect(api.previewAgentPage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("agent-section-page"));
+    const live = await screen.findByTestId("agent-live-view");
+    expect(await within(live).findByTestId("agent-result-answer")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-live-waiting")).toBeNull();
+  });
+
+  it("leaves nothing behind when a new agent is cancelled", async () => {
+    open("/commands", { newAgent: true });
+    fireEvent.change(await screen.findByTestId("agent-name"), { target: { value: "new_desk" } });
+    fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
+    await waitFor(() => expect(screen.queryByTestId("agent-form")).toBeNull());
+    expect(api.saveAgentDefinition).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["command", /The domain the agent belongs to/, "name-domain-and-roles"],
+    [
+      "command",
+      /Functions, webhooks and other agents this agent may call/,
+      "other-domains-and-commands",
+    ],
+    ["steps", /One thing the agent does to answer/, "steps"],
+    ["instructions", /Instructions for one kind of task/, "instructions-and-skills"],
+    ["contract", /The named answers the agent returns/, "results"],
+    ["contract", /Values that change how the agent works/, "settings"],
+    ["page", /Results shows what the agent keeps up to date/, "page-layout"],
+  ])("explains a field of the tab %s behind a (?), with its docs: %s", async (tab, help, docs) => {
+    open("/commands", { newAgent: true });
+    fireEvent.click(await screen.findByTestId(`agent-section-${tab}`));
+    fireEvent.click(screen.getByRole("img", { name: help }));
+    expect(await screen.findByTestId("field-help-docs")).toHaveAttribute(
+      "href",
+      `/docs?page=define-an-agent/#${docs}`,
+    );
   });
 
   it("starts one as a copy of another, which is given its own name, domain and roles", async () => {
@@ -282,10 +393,7 @@ describe("agents on the Commands page", () => {
     expect(api.fetchAgentDefinition).toHaveBeenCalledWith("ask_your_data");
     expect(name).toHaveValue("");
     fireEvent.change(name, { target: { value: "my_questions" } });
-    fireEvent.click(screen.getByTestId("agent-domain"));
-    fireEvent.click(await screen.findByRole("option", { name: "sales", hidden: true }));
-    fireEvent.click(screen.getByRole("combobox", { name: /Roles/ }));
-    fireEvent.click(await screen.findByRole("option", { name: "seller", hidden: true }));
+    await pickDomainAndRole();
     save();
     await waitFor(() =>
       expect(api.saveAgentDefinition).toHaveBeenCalledWith({
@@ -303,7 +411,8 @@ describe("agents on the Commands page", () => {
   it("does not save a new agent over one of the same name", async () => {
     open("/commands", { newAgent: true });
     fireEvent.change(await screen.findByTestId("agent-name"), { target: { value: "sales_desk" } });
-    fireEvent.submit(document.getElementById("agent-create-form")!);
+    await pickDomainAndRole();
+    fireEvent.submit(screen.getByTestId("agent-form"));
     expect(
       await screen.findByText("An agent named sales_desk already exists."),
     ).toBeInTheDocument();
@@ -322,7 +431,7 @@ describe("agents on the Commands page", () => {
     fireEvent.click(screen.getByTestId("agent-add-skill"));
     const skill = within(screen.getByTestId("agent-skill-0"));
     fireEvent.change(skill.getByRole("textbox", { name: /Skill name/ }), {
-      target: { value: "month_end" },
+      target: { value: "month-end" },
     });
     fireEvent.change(skill.getByRole("textbox", { name: "SKILL.md" }), {
       target: { value: "Close the month." },
@@ -332,7 +441,7 @@ describe("agents on the Commands page", () => {
       expect(api.saveAgentDefinition).toHaveBeenCalledWith({
         ...DESK_SENT,
         instructions: "Use net sales.",
-        skills: [{ name: "month_end", files: { "SKILL.md": "Close the month." } }],
+        skills: [{ name: "month-end", files: { "SKILL.md": "Close the month." } }],
       }),
     );
   });

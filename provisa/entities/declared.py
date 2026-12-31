@@ -30,7 +30,12 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from provisa.core.schema_org import entity_groundings, glossary_term_refs, glossary_terms
+from provisa.core.schema_org import (
+    entity_groundings,
+    glossary_term_refs,
+    glossary_terms,
+    registered_tables,
+)
 from provisa.entities import groundings, store
 from provisa.entities.reading import in_one_reading
 from provisa.entities.model import (
@@ -262,7 +267,23 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
         raise
     except ValueError as exc:
         raise EntityDeclarationRefused(entity, str(exc)) from exc
+    await _settle_adopted(conn, entity)
     return entity
+
+
+async def _settle_adopted(conn: "Connection", entity: str) -> None:
+    """REQ-2281 (amended 2026-12-29, ADOPTION ADMITS THE ENTITY TO THE MODEL): ground each view
+    adopting ``entity`` by the entity as now declared; a configuration registers its views first."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    adopted = await conn.execute_core(
+        select(registered_tables.c.id, registered_tables.c.golden_record)
+        .where(registered_tables.c.golden_record.is_not(None))
+        .order_by(registered_tables.c.id)
+    )
+    for view in adopted.fetchall():
+        if view.golden_record["entity"] == entity:
+            await glossary_repo.resync_table_refs(conn, view.id)
 
 
 # -- reading back ----------------------------------------------------------------------------------

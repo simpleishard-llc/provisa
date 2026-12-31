@@ -25,6 +25,7 @@ import socket
 import ssl
 import threading
 
+import provisa._encoders.packstream as encoder  # pyright: ignore[reportMissingModuleSource]
 import provisa.bolt.messages as msg
 from provisa.bolt.framing import read_message
 from provisa.bolt.messages import (
@@ -191,7 +192,7 @@ async def _dispatch(session: BoltSession, message: BoltMessage) -> None:
     elif tag == msg.DISCARD:
         session.handle_discard(fields)
     elif tag == msg.ROUTE:
-        session.handle_route()
+        session.handle_route(fields)
     elif tag == msg.TELEMETRY:
         session.handle_telemetry()
     else:
@@ -292,6 +293,8 @@ def start_bolt_server(
 ) -> BoltListener:
     """Start the Bolt listener. Returns once it is bound; connections are served on their own
     threads, each on a loop that thread owns (REQ-1882)."""
+    # The encoder's lookups now, so the first answer does not pay for them (REQ-2403).
+    encoder.prepare()
     listener = BoltListener(host, port, ssl_ctx)
     log.info("[BOLT] listening on %s:%d (TLS=%s)", host, listener.port, ssl_ctx is not None)
     return listener

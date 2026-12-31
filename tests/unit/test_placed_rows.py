@@ -395,6 +395,14 @@ def test_clickhouse_removes_the_partition_of_a_key_with_no_new_rows(clickhouse):
     assert _links(clickhouse) == [("site", "kept")]
 
 
+def test_clickhouse_removes_the_partition_of_a_key_whose_new_rows_are_none(clickhouse):
+    placed = _placed(DB)
+    assert placed.rows is not None
+    none = placed.rows.copy().where(exp.false())  # type: ignore[attr-defined]
+    _place(clickhouse, PlacedRows(placed.table, placed.columns, placed.key, placed.value, none))
+    assert _links(clickhouse) == [("site", "kept")]
+
+
 def test_a_clickhouse_step_that_fails_leaves_the_rows_and_the_next_one_runs(clickhouse):
     with pytest.raises(Exception, match="no_such_stage"):
         _place(clickhouse, _placed(DB, stage="no_such_stage"))

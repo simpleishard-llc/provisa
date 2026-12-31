@@ -238,6 +238,20 @@ def test_a_row_level_sql_table_is_read_through_any_filter(tmp_path):
         assert _rows(resp) == [{"order_id": 2, "label": "West"}, {"order_id": 3, "label": "East"}]
         assert len(reads) == 1, reads
 
+        # REQ-1865: a join on a column that is not the key. The filter left order 3 of the east in
+        # the copy and not order 1: one cached row does not stand for the others of its region, so
+        # the region is asked for whole, once.
+        of_the_east = (
+            f"SELECT o.order_id FROM rowlevel.rl_regions r JOIN rowlevel.{_TABLE} o "
+            "ON o.region = r.region WHERE r.region = 'east' ORDER BY o.order_id"
+        )
+        resp, reads = read(of_the_east)
+        assert _rows(resp) == [{"order_id": 1}, {"order_id": 3}]
+        assert len(reads) == 1, reads
+        resp, reads = read(of_the_east)
+        assert _rows(resp) == [{"order_id": 1}, {"order_id": 3}]
+        assert reads == []
+
         # The same filter within its TTL is served from the copy, without reading the source: a
         # change made at the source since is not seen.
         with seed.cursor() as cur:

@@ -859,6 +859,7 @@ roles:
 | `command_execution` | 在它所列的域中运行分配给该角色的命令。单独持有时，它不读取任何数据。meta 域的只读目录命令则需要 `catalog_read`。 |
 | `no_aggregations` | 取消角色的聚合查询。 |
 | `create_view` | 创建视图。 |
+| `materialize_view` | 在视图所属或所读取的每个域中，创建物化视图、将视图物化，或更改物化视图的查询。物化视图只保留自身的规则，因此拥有此权限的人可以使数据脱离所读取表的规则。没有此权限时，保存会变为请求，由拥有该权限的人决定。 |
 | `approve_view` | 批准视图。 |
 | `create_relationship` | 定义表之间的关系。 |
 | `approve_relationship` | 批准关系。 |

@@ -436,7 +436,7 @@ masks:
 
 ## 取樣 {: #sampling }
 
-每個角色取得的都是結果的樣本，預設 100 列，除非它擁有 `full_results` 能力。以環境變數 `PROVISA_SAMPLE_SIZE` 設定樣本大小。
+每個角色取得的都是結果的樣本，預設 100 列，除非它擁有 `full_results` 能力。以 `server.limits.default_row_limit` 或環境變數 `PROVISA_DEFAULT_ROW_LIMIT` 設定樣本大小。
 
 ## 審計記錄 {: #audit-logging }
 

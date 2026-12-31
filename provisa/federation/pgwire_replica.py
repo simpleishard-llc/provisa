@@ -1478,6 +1478,7 @@ class ConnectorReplica:  # REQ-954/955/956
         return _source_type(self._source)
 
     def _ensure_server(self) -> PgwireServer:
+        self._refuse_brotli()
         with self._start_lock:
             return self._ensure_server_locked()
 
@@ -1534,6 +1535,14 @@ class ConnectorReplica:  # REQ-954/955/956
             server.stop()
             raise ServerRetired(self._source.id)
         return server
+
+    def _refuse_brotli(self) -> None:
+        """A files source's server is not given a Brotli Parquet file to read (CVE-2026-111497):
+        asked before each start or use of the server and before each statement on the source, since a file may arrive or be replaced while it runs."""
+        if self.source_type == "files":
+            from provisa.file_source.parquet_brotli import refuse_brotli
+
+            refuse_brotli(self._source, same_host=True)
 
     def start(self) -> None:
         """Start the server if it is not running; does not wait for it to listen."""
@@ -1616,7 +1625,9 @@ class ConnectorReplica:  # REQ-954/955/956
         """Raise if a server was started for the source and cannot be read through yet: not
         accepting connections (``SourceStillStartingError``), exited (``ServerExited``, with its
         log's end), or listening with its catalog still being prepared (:meth:`await_catalog`).
-        Starts no server and waits for nothing."""
+        A files source with a Brotli Parquet file is refused by name, its server started or not
+        (``ParquetRefused``). Starts no server and waits for nothing."""
+        self._refuse_brotli()
         server = self._server
         if server is None:
             return
@@ -2005,20 +2016,26 @@ def await_serving(source_id: str, source_type: str, timeout: float) -> None:
 def server_start_errors() -> tuple[type[BaseException], ...]:
     """What starting a source's server, or waiting for it, raises when the source cannot be
     read through it: the server is not serving, its bundle is not available for this host, its
-    configuration is incomplete, or (AskAmerica) its key is missing or refused. An engine's
-    attach treats each as "this table is not queryable now" — logged by name and skipped, so
-    one source's server never fails a statement that does not read it."""
+    configuration is incomplete or its crawl settings are refused (one saved before
+    CVE-2026-111497 may name Parquet), one of its files is refused, or (AskAmerica)
+    its key is missing or refused. An engine's attach treats each as "this table is not
+    queryable now" — logged by name and skipped, so one source's server never fails a statement
+    that does not read it."""
     from provisa.federation.askamerica import (
         AskAmericaKeyMissing,
         AskAmericaKeyRefused,
         AskAmericaUnavailable,
         BundleSeedMissing,
     )
+    from provisa.file_source.crawl import InvalidCrawl
+    from provisa.file_source.parquet_brotli import ParquetRefused
     from provisa.govdata.subjects import BundleSchemasChanged
     from provisa.runtime_deps.pgwire_bundles import BundleUnavailable
 
     return (
         ServerNotServing,
+        ParquetRefused,
+        InvalidCrawl,
         BundleSchemasChanged,
         BundleUnavailable,
         MissingConnectorConfig,

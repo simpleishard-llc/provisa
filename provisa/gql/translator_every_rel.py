@@ -20,7 +20,8 @@ same ``label|key`` text every node value carries (select_builder.node_identity) 
 second binding of its variable. A self-loop is that condition between the hop's two ends.
 
 Within one MATCH a relationship is matched once (openCypher's relationship uniqueness): two hops
-of it never bind the same edge. An OPTIONAL MATCH of several such hops is matched whole: its
+of it never bind the same edge, whether both are read from unions (_same_edge) or both as joins
+(_another_edge). An OPTIONAL MATCH of several such hops is matched whole: its
 hops are joined to each other inside one derived table, which the statement joins where every
 end it already holds agrees, so where it does not, each of its variables is null.
 
@@ -36,8 +37,18 @@ from typing import TYPE_CHECKING, cast
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.row_pairs import held_apart
 from provisa.gql.label_map import is_session_node
 from provisa.gql.select_builder import node_identity
+from provisa.gql.translator_helpers import (
+    EitherWay,
+    RelEndpoints,
+    _and_all,
+    _both,
+    _node_table_expr,
+    _via_table_expr,
+    via_column,
+)
 from provisa.gql.translator_union import (
     READS_NOTHING,
     CarriedUnion,
@@ -48,7 +59,17 @@ from provisa.gql.translator_types import CypherTranslateError
 
 if TYPE_CHECKING:
     from provisa.gql.ir import MatchClause, NodePattern, RelPattern
-    from provisa.gql.label_map import CypherLabelMap, NodeMapping
+    from collections.abc import Sequence
+
+    from provisa.gql.label_map import (
+        CypherLabelMap,
+        JunctionMapping,
+        NodeMapping,
+        RelationshipMapping,
+    )
+
+    #: A relationship's own source and target: each the alias and the mapping it is read by.
+    _Ends = tuple[tuple[str, NodeMapping], tuple[str, NodeMapping]]
 
 
 def _value_of(column: str, member: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -71,6 +92,67 @@ def _same_edge(left: str, right: str) -> exp.Expression:  # pyright: ignore[repo
     return exp.And(
         this=exp.EQ(this=_value_of(left, "id"), expression=_value_of(right, "id")),
         expression=exp.EQ(this=_value_of(left, "type"), expression=_value_of(right, "type")),
+    )
+
+
+@dataclass(frozen=True)
+class JoinedEdge:
+    """The relationship of a hop read as joins between two nodes of one table each."""
+
+    rm: "RelationshipMapping"
+    #: Its nodes, as the hop reads them.
+    ends: RelEndpoints
+    #: The alias of its junction's row; None for a foreign key.
+    via_alias: str | None
+    #: Where a row matched it forward, and backward, for one matched either way by one join.
+    either_way: EitherWay | None
+
+    def ways(self) -> "list[tuple[exp.Expression | None, _Ends]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Each way a row may read it: where it does (None: every row), and the relationship's own
+        source and target."""
+        src_alias, src_nm, tgt_alias, tgt_nm, is_reversed = self.ends
+        near, far = (src_alias, src_nm), (tgt_alias, tgt_nm)
+        along, against = ((far, near), (near, far)) if is_reversed else ((near, far), (far, near))
+        if self.either_way is None:
+            return [(None, along)]
+        return [(self.either_way[0], along), (self.either_way[1], against)]
+
+
+def _junction_ends(rm: "RelationshipMapping") -> tuple:
+    """What a junction's relationship joins: its two nodes' tables and the columns pairing them."""
+    assert rm.via is not None
+    nodes = (rm.source_label, rm.target_label, rm.join_source_column, rm.join_target_column)
+    return (*nodes, rm.via.source_columns, rm.via.target_columns)
+
+
+def _types_read(via: "JunctionMapping") -> frozenset[str] | None:
+    """The discriminator values of the junction's rows a hop reads; None where it reads any."""
+    if via.type_values:
+        return frozenset(via.type_values)
+    return None if via.type_value is None else frozenset({via.type_value})
+
+
+def _not_one_row(
+    table: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    alias: str,
+    columns: "Sequence[str]",
+    left: str,
+    right: str,
+) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """That ``left`` and ``right``, two reads of ``table``, agree on ``columns`` in no row of it.
+    Written as a filter over the same table (``table`` read as ``alias``), which decides which rows
+    appear and relates no two of them, as the relationship guard asks (REQ-603); a comparison of
+    the two reads with each other is a match of two rows no relationship registers. The pipeline
+    writes that comparison in its place once the statement is judged (row_pairs)."""
+    return cast(
+        "exp.Expression",
+        held_apart(
+            table,
+            [
+                (via_column(alias, column), via_column(left, column), via_column(right, column))
+                for column in columns
+            ],
+        ),
     )
 
 
@@ -159,6 +241,12 @@ class _EveryRelMixin:  # mixin for _Translator
         self._every_rel_count: int = getattr(self, "_every_rel_count", 0)
         #: The edge columns of the MATCH being read (relationship uniqueness): (column, clause).
         self._every_rel_edges: list[tuple[str, int]] = getattr(self, "_every_rel_edges", [])
+        #: The relationships of the MATCH being read that its hops read as joins.
+        self._joined_edges: list[JoinedEdge] = getattr(self, "_joined_edges", [])
+        #: Relationship variable -> the relationship a hop read as joins bound it to.
+        self._joined_edge_of: dict[str, JoinedEdge] = getattr(self, "_joined_edge_of", {})
+        #: How many tables the statement reads again to tell two relationships apart.
+        self._read_again_count: int = getattr(self, "_read_again_count", 0)
         #: id(NodePattern) -> the union column an anonymous node of the pattern was read into.
         self._every_rel_anon: dict[int, str] = getattr(self, "_every_rel_anon", {})
         #: The hops of the clause being read, and the union columns they introduced.
@@ -183,6 +271,108 @@ class _EveryRelMixin:  # mixin for _Translator
         """A new MATCH: its relationships are unique among themselves, not against earlier ones."""
         self._every_rel_state()
         self._every_rel_edges = []
+        self._joined_edges = []
+
+    def _match_joined_once(self, edge: JoinedEdge, optional: bool, joins: "list[dict]") -> None:
+        """Relationship uniqueness for ``edge``, whose hop's joins are the last of ``joins``: it is
+        none of the relationships the hops before it in the MATCH bound. A required MATCH's rows
+        are filtered; an ``optional`` one's hop matches no such relationship."""
+        apart = [
+            condition
+            for earlier in self._joined_edges
+            if (condition := self._another_edge(edge, earlier)) is not None
+        ]
+        self._joined_edges.append(edge)
+        if not optional:
+            self._held_end_conditions.extend(apart)
+        elif apart:
+            # That the hop reads another relationship is true of an earlier hop's nulls too, so it
+            # does not hold the join to that hop: its own condition does, or what it is held to
+            # (_optional_step_holds_earlier).
+            last = joins[-1]
+            joins[-1] = {**last, "own": last["on"], "on": _both(last["on"], _and_all(apart))}
+
+    def _another_edge(self, edge: JoinedEdge, earlier: JoinedEdge) -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """That ``edge`` is not the relationship ``earlier`` is; None where it never can be (of
+        another relationship of the model, another junction, or other types of one). A junction's
+        relationship is named by its row's own id where it has one, else, as id(r) names it, by
+        its type and its two ends."""
+        rm, other = edge.rm, earlier.rm
+        if rm.via is None or other.via is None:
+            return self._another_pair(edge, earlier) if rm == other else None
+        via, via_other = rm.via, other.via
+        assert edge.via_alias is not None and earlier.via_alias is not None
+        if (via.catalog_name, via.schema_name, via.table_name) != (
+            via_other.catalog_name,
+            via_other.schema_name,
+            via_other.table_name,
+        ):
+            return None
+        if via.identity_column is not None:
+            columns = [via.identity_column]
+        else:
+            if (_junction_ends(rm), via.type_column) != (
+                _junction_ends(other),
+                via_other.type_column,
+            ):
+                return None
+            types, types_other = _types_read(via), _types_read(via_other)
+            if types is not None and types_other is not None and not types & types_other:
+                return None
+            one_type = types == types_other and (types is None or len(types) == 1)
+            if one_type and (via.type_column is None or types is not None):
+                if rm.rel_type != other.rel_type:
+                    return None
+                columns = []
+            else:
+                assert via.type_column is not None
+                columns = [via.read_as(via.type_column)]
+            columns = [*via.source_reads, *via.target_reads, *columns]
+        again = self._read_again()
+        return _not_one_row(
+            _via_table_expr(via, again), again, columns, edge.via_alias, earlier.via_alias
+        )
+
+    def _another_pair(self, edge: JoinedEdge, earlier: JoinedEdge) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """That two hops of one foreign key read two pairs of rows, whichever way each reads it."""
+        apart: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        for when, ends in edge.ways():
+            for when_earlier, ends_earlier in earlier.ways():
+                either = [exp.not_(w.copy()) for w in (when, when_earlier) if w is not None]
+                either += self._ends_apart(edge.rm, ends, ends_earlier)
+                differ = cast("exp.Expression", exp.or_(*either) if either else exp.false())
+                apart.append(exp.paren(differ) if isinstance(differ, exp.Or) else differ)
+        return _and_all(apart)
+
+    def _ends_apart(
+        self, rm: "RelationshipMapping", ends: "_Ends", ends_earlier: "_Ends"
+    ) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """Each way two pairs of rows of the foreign key ``rm`` differ: in the end that has one
+        such relationship at most (the row that refers to the other's key), else in either end.
+        None where both pairs are read from the same rows."""
+        source, target = zip(ends, ends_earlier, strict=True)
+        if rm.target_expr is None and [rm.target_read] == key_names(target[0][1]):
+            told_by = [source]
+        elif (
+            rm.source_expr is None
+            and rm.source_constant is None
+            and [rm.source_read] == key_names(source[0][1])
+        ):
+            told_by = [target]
+        else:
+            told_by = [source, target]
+        differ: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        for (alias, nm), (alias_earlier, _nm) in told_by:
+            if alias != alias_earlier:
+                again = self._read_again()
+                table = _node_table_expr(nm, again)
+                differ.append(_not_one_row(table, again, key_names(nm), alias, alias_earlier))
+        return differ
+
+    def _read_again(self) -> str:
+        """The name of one more read of a table, which no pattern can write."""
+        self._read_again_count += 1
+        return f"__again_{self._read_again_count}"
 
     def _start_every_rel_clause(self) -> None:
         self._every_rel_state()

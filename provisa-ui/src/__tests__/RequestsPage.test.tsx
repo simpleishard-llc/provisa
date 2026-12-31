@@ -119,6 +119,16 @@ const MY_VIEW = {
   approve_refusal: OWN_REFUSAL,
 };
 
+// REQ-2516: a request to materialize a view says what was asked and where the right is needed.
+const MATERIALIZE = {
+  ...VIEW,
+  id: 7,
+  request_type: "materialized_view",
+  capability: "materialize_view",
+  payload: { table_name: "totals", _asked: "query", _domains: ["finance", "sales"] },
+  domains: ["finance", "sales"],
+};
+
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -133,7 +143,7 @@ function serve(approve: () => Response) {
       if (url.includes("/rejection-reasons")) return json({ relationship: ["duplicate"] });
       if (url.includes("/request-delivery")) return json({ delivery: "events" });
       if (url.endsWith("/approve")) return approve();
-      return json([DECIDABLE, MINE, ONE_SIDED, VIEW, VIEW_TO_RETRY, MY_VIEW]);
+      return json([DECIDABLE, MINE, ONE_SIDED, VIEW, VIEW_TO_RETRY, MY_VIEW, MATERIALIZE]);
     }),
   );
 }
@@ -186,6 +196,15 @@ describe("RequestsPage — a request is decided by the domains it touches", () =
     await expectFilterFindsEveryCell(screen.getByTestId("filter-input"), () =>
       screen.getByTestId("requests-list"),
     );
+  });
+
+  it("says what a request to materialize a view asks, and in which domains (REQ-2516)", async () => {
+    serve(() => json({}));
+    page();
+    const asked = await panel(7);
+    expect(asked).toHaveTextContent("Change a materialized view's query");
+    expect(asked).toHaveTextContent("finance, sales");
+    expect(within(asked).getByTestId("requests-approve-7")).toBeInTheDocument();
   });
 
   it("says nothing matches when the search empties the list", async () => {

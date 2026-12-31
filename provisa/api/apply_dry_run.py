@@ -146,7 +146,10 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     source_types = {sid: row["type"] for sid, row in sources.items() if row.get("type")}
     source_catalogs = {
         **state.source_catalogs,
-        **{sid: catalog_name_for_source(state, kind, sid) for sid, kind in source_types.items()},
+        **{
+            sid: catalog_name_for_source(state, kind, sid, sources[sid]["federation_hints"])
+            for sid, kind in source_types.items()
+        },
     }
     hints = {**state.source_federation_hints}
     hints.update({s.id: dict(s.federation_hints) for s in laid_over if s.federation_hints})

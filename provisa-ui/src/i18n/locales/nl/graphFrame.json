@@ -57,6 +57,7 @@
     "sparqlDropEdgeParameterized": "{{name}} leidt naar een tabel die om argumenten vraagt om te lezen, en een pad kan daar niet doorheen. Er is niets toegevoegd.",
     "sparqlDropNoProperty": "Geen enkele klasse in dit resultaat heeft {{name}}. Er is niets toegevoegd.",
     "sparqlDropLeftOut": "{{shown}} van {{total}} even korte paden toegevoegd; de andere zijn weggelaten.",
+    "cypherDropLeftOut": "Deze routes zijn weggelaten: {{routes}}.",
     "sparqlDropCut": "Het resultaat heeft zijn LIMIT van {{limit}} bereikt: rijen daarna zijn weggelaten.",
     "cypherPathNoKey": "De paden tussen {{from}} en {{to}} hebben de sleutel van elk knooppunt nodig, en een van beide heeft er geen.",
     "cypherDropNoLabel": "De knooppunten van dit resultaat hebben geen label, en de query heeft geen relatie die ze er een geeft: geef een knooppunt een label en zet opnieuw neer. Er is niets toegevoegd.",

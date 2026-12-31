@@ -39,6 +39,7 @@ vi.mock("../../components/graph3d/OntologyGraph", () => ({
 }));
 vi.mock("../../context/AuthContext", () => ({
   useAuth: () => ({
+    capabilities: [],
     userId: "vera",
     role: { id: "vet_lead", capabilities: [] },
     selectedRoles: [

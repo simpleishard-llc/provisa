@@ -27,6 +27,7 @@ from sqlalchemy import select
 
 from provisa.core.env_files import dump, load
 from provisa.core.env_deploy import DeployError, deploy_tree, plan_deploy
+from provisa.core.env_merge import merge_model
 from provisa.core.env_project import project
 from provisa.core.environments import org_schema
 from provisa.core.schema_org import (
@@ -209,6 +210,39 @@ class TestTheRoundTrip:
         await deploy_tree(org.db, org.id, None, await org.tree(), ref="deadbeef")
         after = {r["table_name"]: r["id"] for r in await org.rows(registered_tables)}
         assert after == before
+
+
+class TestATableUnderAnotherAlias:
+    """One source, schema and table name is one table, whatever path its alias gives its file."""
+
+    @pytest.mark.parametrize("load", ["merge", "deploy"])
+    @pytest.mark.parametrize(("source", "target"), [(ENV, None), (None, ENV)])
+    async def test_it_is_renamed_where_it_is_loaded(self, org, load, source, target):
+        await _seed(org)
+        held = {None: await org.rows(registered_tables)}
+        ids = await _seed(org, ENV, burn_serials=2)
+        held[ENV] = await org.rows(registered_tables, ENV)
+        await org.update(registered_tables, ids["customer"], ENV, alias="Buyer")
+        if load == "merge":
+            await merge_model(org.db, org.id, source, target)
+        else:
+            await deploy_tree(org.db, org.id, target, await org.tree(source), ref="deadbeef")
+
+        after = {r["table_name"]: r for r in await org.rows(registered_tables, target)}
+        before = {r["table_name"]: r["id"] for r in held[target]}
+        assert after["customers"]["alias"] == ("Buyer" if source == ENV else "Customer")
+        assert after["customers"]["id"] == before["customers"]
+        assert not after["customers"]["retired"]
+        (edge,) = await org.rows(relationships, target)
+        assert edge["target_table_id"] == before["customers"]
+
+    async def test_a_rename_is_undone(self, org):
+        ids = await _seed(org)
+        first = await org.tree()
+        await org.update(registered_tables, ids["customer"], alias="Buyer")
+        await deploy_tree(org.db, org.id, None, first, ref="deadbeef")
+        assert await org.tree() == first
+        assert {r["id"] for r in await org.rows(registered_tables)} == set(ids.values())
 
 
 class TestTheTreeIsRefusedWhole:

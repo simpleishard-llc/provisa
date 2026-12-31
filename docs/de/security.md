@@ -438,7 +438,7 @@ Die Rollenvererbung löst die Kette für alle drei auf. Gibt eine Antwort eine S
 
 ## Stichproben {: #sampling }
 
-Jede Rolle bekommt eine Stichprobe der Ergebnisse, standardmäßig 100 Zeilen, sofern sie nicht die Fähigkeit `full_results` hat. Die Größe stellen Sie mit der Umgebungsvariable `PROVISA_SAMPLE_SIZE` ein.
+Jede Rolle bekommt eine Stichprobe der Ergebnisse, standardmäßig 100 Zeilen, sofern sie nicht die Fähigkeit `full_results` hat. Die Größe stellen Sie mit `server.limits.default_row_limit` oder der Umgebungsvariable `PROVISA_DEFAULT_ROW_LIMIT` ein.
 
 ## Audit-Protokollierung {: #audit-logging }
 

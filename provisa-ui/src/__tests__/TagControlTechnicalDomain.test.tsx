@@ -31,6 +31,7 @@ const TECHNICAL: Tag = {
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],

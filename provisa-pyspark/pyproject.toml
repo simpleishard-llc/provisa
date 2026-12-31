@@ -3,9 +3,11 @@ name = "provisa-pyspark"
 version = "0.1.0"
 description = "Spark data source for Provisa: read governed Provisa tables as DataFrames over Arrow Flight SQL"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
-    "pyarrow>=16",
+    # CVE-2026-111497: the first release whose bundled Brotli decoder (1.2.1) is fixed. It has no
+    # wheel for Python 3.10, so requires-python starts at 3.11.
+    "pyarrow>=26.0.1",
 ]
 
 [project.optional-dependencies]

@@ -50,6 +50,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
+from provisa.security.next_address import headers_for, withheld
 from provisa.security.redaction import note_live_credential
 
 API = "https://api.github.com"
@@ -119,20 +120,34 @@ class ReleaseAsset:
         return cls(f"{owner}/{repo}", unquote(tag), unquote(name))
 
 
-def _headers(accept: str) -> dict[str, str]:
-    headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
+def _token() -> str | None:
+    """``GITHUB_TOKEN`` when it is set, given to central redaction where it is read (REQ-2087)."""
     token = os.environ.get("GITHUB_TOKEN")
     if token:
         note_live_credential("env:GITHUB_TOKEN", token, platform=True)
+    return token
+
+
+def _headers(accept: str, url: str) -> dict[str, str]:
+    """A request's headers to ``url``, an address the API may have answered: ``GITHUB_TOKEN`` is
+    sent to the API alone."""
+    headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
+    token = _token()
+    if token:
         headers["Authorization"] = f"Bearer {token}"
-    return headers
+    return headers_for(API, url, headers)
 
 
-def _refused(response: httpx.Response, what: str) -> ReleaseAssetHTTPError:
+def _refused(response: httpx.Response, asked: str, what: str) -> ReleaseAssetHTTPError:
+    """The refusal of the request for ``asked``, which may have been redirected from there."""
     # Without its query: a signed asset URL's query is its credential.
     url = str(response.request.url.copy_with(query=None))
+    signed = {"Authorization": ""} if _token() else {}
+    kept = withheld(API, asked, signed, response.status_code, fixed=True)
     return ReleaseAssetHTTPError(
-        f"{what}: {url} answered HTTP {response.status_code}", url, response.status_code
+        f"{what}: {url} answered HTTP {response.status_code}" + (f"; {kept}" if kept else ""),
+        url,
+        response.status_code,
     )
 
 
@@ -162,7 +177,7 @@ def _get(http: httpx.Client, url: str) -> httpx.Response:
     pauses = _gateway_pauses()
     while True:
         response = http.get(
-            url, headers=_headers("application/vnd.github+json"), timeout=LISTING_TIMEOUT
+            url, headers=_headers("application/vnd.github+json", url), timeout=LISTING_TIMEOUT
         )
         if response.status_code not in GATEWAY_STATUSES:
             return response
@@ -182,14 +197,16 @@ def _list_assets(http: httpx.Client, repo: str, tag: str) -> dict[str, str]:
             release_url,
         )
     if response.status_code != HTTPStatus.OK:
-        raise _refused(response, f"the release {tag} of {repo} could not be read")
+        raise _refused(response, release_url, f"the release {tag} of {repo} could not be read")
     release: dict[str, Any] = response.json()
     urls: dict[str, str] = {}
     page_url: str | None = f"{release['assets_url']}?per_page={_PAGE}"
     while page_url is not None:
         page = _get(http, page_url)
         if page.status_code != HTTPStatus.OK:
-            raise _refused(page, f"the assets of release {tag} of {repo} could not be listed")
+            raise _refused(
+                page, page_url, f"the assets of release {tag} of {repo} could not be listed"
+            )
         urls.update({asset["name"]: asset["url"] for asset in page.json()})
         following = page.links.get("next")
         page_url = following["url"] if following else None
@@ -223,7 +240,7 @@ def _open(asset: ReleaseAsset) -> Iterator[httpx.Response]:
         while True:
             # httpx drops the Authorization header on the redirect to the asset host (another origin).
             with http.stream(
-                "GET", api_url, headers=_headers("application/octet-stream")
+                "GET", api_url, headers=_headers("application/octet-stream", api_url)
             ) as response:
                 if response.status_code == HTTPStatus.OK:
                     yield response
@@ -231,7 +248,9 @@ def _open(asset: ReleaseAsset) -> Iterator[httpx.Response]:
                 response.read()
                 pause = next(pauses, None) if response.status_code in GATEWAY_STATUSES else None
                 if pause is None:
-                    raise _refused(response, f"{asset.name} of release {asset.tag} of {asset.repo}")
+                    raise _refused(
+                        response, api_url, f"{asset.name} of release {asset.tag} of {asset.repo}"
+                    )
             _pause(pause)
 
 

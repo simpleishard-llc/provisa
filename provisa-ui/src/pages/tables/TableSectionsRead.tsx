@@ -40,6 +40,7 @@ import {
   snapshotFields,
 } from "./loadReadFields";
 import { viewMetricsFields } from "./queryReadFields";
+import { generatedFromFields } from "./generatedView";
 import { QueryItLinks } from "../../components/QueryIt";
 import { useRelationshipSurfaces } from "../../components/relationships/useRelationshipSurfaces";
 import { tableAggregateLinks, tableQueryLinks } from "../../components/relationships/tableQueries";
@@ -433,6 +434,7 @@ export function QueryRead({
             },
           ]
         : []),
+    ...generatedFromFields(t, table),
     ...viewMetricsFields(t, table),
   ];
   return (

@@ -19,7 +19,11 @@ import { theme } from "../theme/theme";
 import i18n from "../i18n";
 import { PollyProvider } from "../context/PollyContext";
 import { FormLayout } from "../components/form/FormLayout";
-import { SuggestColumnAliases, TextProposal } from "../hooks/admin.graphql";
+import {
+  MaterializeViewBecomesRequest,
+  SuggestColumnAliases,
+  TextProposal,
+} from "../hooks/admin.graphql";
 import { toSnakeCase } from "../naming";
 
 // REQ-2361: the admin's column alias suggestion (naming.suggest_column_alias: a column's snake-case
@@ -62,6 +66,14 @@ const NO_TEXT_PROPOSAL: MockedResponse = {
   },
 };
 
+// REQ-2516: whether a materialized view's save would become a request, answered as for a holder of
+// the right. A test of the notice passes its own mock first.
+const MATERIALIZE_ALLOWED: MockedResponse = {
+  request: { query: MaterializeViewBecomesRequest, variables: () => true },
+  maxUsageCount: Number.POSITIVE_INFINITY,
+  result: { data: { materializeViewBecomesRequest: false } },
+};
+
 // Wraps components in the same MantineProvider + i18n runtime the app uses so
 // component tests exercise real theming and translated strings (REQ-1016). The
 // MockedProvider satisfies Apollo hooks (e.g. the REQ-1143 refresh-policy
@@ -83,7 +95,9 @@ function makeWrapper(
       <PollyProvider>{inForm ? <FormLayout>{children}</FormLayout> : children}</PollyProvider>
     );
     return (
-      <MockedProvider mocks={[...mocks, COLUMN_ALIAS_SUGGESTIONS, NO_TEXT_PROPOSAL]}>
+      <MockedProvider
+        mocks={[...mocks, COLUMN_ALIAS_SUGGESTIONS, NO_TEXT_PROPOSAL, MATERIALIZE_ALLOWED]}
+      >
         <MantineProvider theme={theme} defaultColorScheme="dark">
           <I18nextProvider i18n={i18n}>
             {browserRouter ? (

@@ -132,10 +132,10 @@ def _token_char_spans(sql: str) -> list[tuple[int, int]] | None:
     literal (the parser-differential where governance/params were toggled by text the engine treats as
     a string). Returns None if the SQL cannot be tokenized — the caller then FAILS SAFE (an
     unconfirmable directive is not honored)."""
-    import sqlglot
+    from provisa.pgcatalog_core.pg_text import pg_tokens
 
     try:
-        toks = sqlglot.tokenize(sql, read="postgres")
+        toks = pg_tokens(sql)
     except Exception:
         return None
     return [(t.start, t.end) for t in toks]
@@ -221,6 +221,9 @@ class EntryStatement:  # REQ-913, REQ-1877
     #: keeps its statement for a query asked again has its shape read once.
     memo: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
     implied: bool = False
+    #: REQ-2518: written in Cypher, which knows a parameter by its plain name only: a refusal of
+    #: the statement names it so.
+    cypher: bool = False
 
     def as_sent(self, text: str) -> str:
         """``text``, a form of this statement, with the values its caller wrote back in it."""
@@ -234,12 +237,20 @@ class EntryStatement:  # REQ-913, REQ-1877
         return list(self.params) or None
 
 
-def entry_statement(tree: Any, params: Sequence[object] | None) -> EntryStatement:  # noqa: ANN401
+def entry_statement(
+    tree: Any,  # noqa: ANN401 -- a sqlglot statement
+    params: Sequence[object] | None,
+    *,
+    cypher: bool = False,
+) -> EntryStatement:
     """``tree`` with ``params`` as the compiled pipeline entry takes it (:class:`EntryStatement`),
     for a tree built for this request: rendered here, once. A surface that keeps its tree keeps
-    its rendering with it and builds the :class:`EntryStatement` from both."""
+    its rendering with it and builds the :class:`EntryStatement` from both. ``cypher``: it was
+    written in Cypher (:attr:`EntryStatement.cypher`)."""
     implied = any(test.meta.get(IMPLIED_VALUE) for test in tree.find_all(exp.Is))
-    return EntryStatement(tree, tree.sql(dialect="postgres"), tuple(params or ()), implied=implied)
+    return EntryStatement(
+        tree, tree.sql(dialect="postgres"), tuple(params or ()), implied=implied, cypher=cypher
+    )
 
 
 def render_with_params(tree: Any, dialect: str = "postgres") -> str:  # noqa: ANN401

@@ -307,13 +307,13 @@ function withEndpoints(rest: string, endpoints: readonly string[]): string {
 }
 
 /**
- * The query Show children (``way`` "children") or Show parents ("parents") of a node of ``label``
- * runs: the node's relationships out of (into) it, the other end labelled from the schema within
+ * The query Show children (``way`` "children") or Show parents ("parents") of the nodes ``ids`` of
+ * ``label`` runs: their relationships out of (into) them, the other end labelled from the schema within
  * ``scope``, one MATCH per label pair, unioned. Null where no relationship within ``scope`` has one.
  */
 export function neighboursQuery(
   label: string,
-  id: number,
+  ids: readonly number[],
   way: "children" | "parents",
   schemaRels: readonly SchemaRel[],
   parameterized: ReadonlySet<string>,
@@ -322,7 +322,7 @@ export function neighboursQuery(
   const pattern = way === "children" ? `(n:${label})-[r]->(child)` : `(parent)-[r]->(n:${label})`;
   const other = way === "children" ? "child" : "parent";
   const done = labelEndpoints(
-    `MATCH ${pattern} WHERE id(n) IN [${id}] RETURN n, r, ${other}`,
+    `MATCH ${pattern} WHERE id(n) IN [${ids.join(", ")}] RETURN n, r, ${other}`,
     schemaRels,
     parameterized,
     scope,

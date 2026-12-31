@@ -44,11 +44,13 @@ from provisa.compiler.governed_relation import (
     read_through,
     reads_now,
 )
+from provisa.compiler.join_groups import groups_flattened
 from provisa.compiler.name_binding import bind_schema_qualified_columns
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.ir_types import EPOCH_UNITS
+from provisa.pgcatalog_core.pg_text import pg_tokens
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import RelationNames
@@ -57,8 +59,8 @@ if TYPE_CHECKING:
 def split_sql_statements(sql: str) -> list[str]:
     """Split a batch into statements on TOP-LEVEL semicolons ONLY, statement-aware.
 
-    Uses sqlglot's tokenizer so a ``;`` inside a string literal, quoted identifier, comment, or a
-    dollar-quoted block does NOT mis-split (a naive ``str.split(';')`` turns ``SELECT 'a;b'`` into two
+    Uses PostgreSQL's tokenizer (pg_text) so a ``;`` inside a string literal, quoted identifier,
+    comment, or a dollar-quoted block does NOT mis-split (a naive ``str.split(';')`` turns ``SELECT 'a;b'`` into two
     malformed fragments). Original statement text is preserved (sliced between top-level semicolon
     tokens, not re-rendered), so COPY/CTAS regex matching and governance see EXACTLY what executes —
     closing the parser-differential where the batch was tokenized one way for governance and another
@@ -79,7 +81,7 @@ def _split_kept(sql: str) -> tuple[str, ...]:
 
 
 def _split(sql: str) -> tuple[str, ...]:
-    tokens = sqlglot.tokenize(sql, read="postgres")
+    tokens = pg_tokens(sql)
     stmts: list[str] = []
     start = 0
     held = False  # the segment since the last ';' holds a token: comments are not tokens
@@ -643,6 +645,7 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
 
     # The alias pinned below hides the table's schema-qualified name from its column references.
     bind_schema_qualified_columns(tree)
+    groups_flattened(tree)  # the steps after this read a SELECT's relations off its FROM and joins
     quoted_aliases: set[str] = set()
 
     def _rewrite(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
@@ -748,13 +751,10 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             sample=node.args.get("sample"),
             # TRUNCATE ONLY t: without it PostgreSQL empties the tables that inherit from t too.
             only=node.args.get("only") if truncated else None,
+            # The JOINs the parser hangs on the ref: those of a join group it is the first item
+            # of, of ``a JOIN b JOIN c ON .. ON ..`` (``c`` on ``b``), of an UPDATE's FROM.
+            joins=node.args.get("joins"),
         )
-        if isinstance(node.parent, exp.Join):
-            # The JOINs written on a joined ref: ``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on
-            # ``b``. Those of a parenthesised group (a row rule's: a statement's is flattened or
-            # refused, stage2.parenthesised_join_tables) are not carried: ClickHouse reads a name
-            # of the group as the row's, and serves rows the rule excludes.
-            new_tbl.set("joins", node.args.get("joins"))
         if node.meta.get(RULE_FREE):
             new_tbl.meta[RULE_FREE] = True
         return new_tbl
@@ -1279,7 +1279,7 @@ def _physical_reads_marked(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:
 
     refuse_drifted_reads(tree, ctx.drifted_columns)
     translate_epoch_temporal_columns_tree(tree, ctx.epoch_columns)
-    mark_subtype_operations_tree(tree, ctx.subtype_columns)
+    mark_subtype_operations_tree(tree, ctx.subtype_columns, ctx.registered_columns)
     mark_subtype_comparisons_tree(tree, ctx.read_columns)
     mark_subtype_reads_tree(tree, ctx.read_columns)
     state_json_instants_tree(tree, ctx.instant_columns)

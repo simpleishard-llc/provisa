@@ -49,11 +49,9 @@ const OWN_NAME: ReadonlySet<string> = new Set([
 const NOT_YET_SWEPT: ReadonlySet<string> = new Set([
   // Admin pages (admin-pages-standard is rewriting them).
   "components/admin/OrgsTab.tsx: inv.role_id",
-  "components/admin/CacheManager.tsx: tbl.domainId",
   "components/admin/CacheManager.tsx: h.tableName",
   "components/admin/DebugTracePanel.tsx: r.role_id",
   "components/admin/LocalUsersTab.tsx: a.role_id",
-  "components/admin/LocalUsersTab.tsx: a.domain_id",
   "components/admin/SyntheticDatasetsPanel.tsx: r.table",
   "components/admin/ScheduledTasks.tsx: task.role",
   "components/entitlements/EntitlementGrants.tsx: g.role_id",
@@ -64,10 +62,7 @@ const NOT_YET_SWEPT: ReadonlySet<string> = new Set([
   "pages/LineagePage.tsx: c.classification",
   // Data products (product-consumer-view is rewriting them).
   "pages/data-products/offers/OfferCard.tsx: offer.role_id",
-  "pages/data-products/ProductHeader.tsx: product.domainId",
   "pages/data-products/tabs/ProfileTab.tsx: p.table",
-  "pages/DataProductsPage.tsx: p.domainId",
-  "pages/data-products/DataProductDetailPanel.tsx: product.domainId",
   // Work surfaces.
   "components/canvas/CanvasTableCard.tsx: ct.tableName",
   "components/graph/GraphStatsModal.tsx: s.source",
@@ -114,9 +109,9 @@ describe("every object name is a link (REQ-2277 rule 6)", () => {
     expect(plainNames("{ label: t('x.domain'), value: table.domainId },")).toEqual([
       "table.domainId",
     ]);
-    expect(
-      plainNames("<Text span>{label === undefined ? ct.tableName : label}</Text>"),
-    ).toEqual(["ct.tableName"]);
+    expect(plainNames("<Text span>{label === undefined ? ct.tableName : label}</Text>")).toEqual([
+      "ct.tableName",
+    ]);
     // Linked, the name is not plain text; a select's option is not a name shown.
     expect(
       plainNames('<Table.Td><EntityLink kind="source" id={r.sourceId}>{r.sourceId}</EntityLink>'),

@@ -39,6 +39,7 @@ from dataclasses import dataclass
 import httpx
 
 from provisa.api.metadata_export.purview import API_VERSION
+from provisa.security.next_address import same_server, server_of
 from tests.integration.cloud_run_tag import run_tags, run_token
 from tests.workflow_log import masked
 
@@ -207,6 +208,11 @@ def domains_named(creds: dict[str, str], name: str) -> list[dict]:
             items.extend(d for d in page.get("value", []) if d.get("name") == name)
             if not page.get("nextLink"):
                 return items
+            # The client's token is on every request it makes.
+            if not same_server(f"{catalog(creds)}/businessdomains", page["nextLink"]):
+                raise RuntimeError(
+                    f"the listing names its next page at {server_of(page['nextLink'])}"
+                )
             response = http.get(page["nextLink"])
 
 

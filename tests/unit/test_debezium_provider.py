@@ -13,8 +13,9 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -220,7 +221,8 @@ class TestWatchAsync:
         fake_module, _ = _make_aiokafka_module(messages)
 
         provider = _provider()
-        with patch.dict("sys.modules", {"aiokafka": fake_module}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aiokafka", fake_module)
             events = []
             async for ev in provider.watch("orders"):
                 events.append(ev)
@@ -241,7 +243,8 @@ class TestWatchAsync:
         fake_module, _ = _make_aiokafka_module(messages)
 
         provider = _provider()
-        with patch.dict("sys.modules", {"aiokafka": fake_module}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aiokafka", fake_module)
             events = []
             async for ev in provider.watch("orders"):
                 events.append(ev)
@@ -257,7 +260,8 @@ class TestWatchAsync:
         fake_module, _ = _make_aiokafka_module([tombstone])
 
         provider = _provider()
-        with patch.dict("sys.modules", {"aiokafka": fake_module}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aiokafka", fake_module)
             events = []
             async for ev in provider.watch("orders"):
                 events.append(ev)
@@ -274,7 +278,8 @@ class TestWatchAsync:
         fake_module, _ = _make_aiokafka_module(messages)
 
         provider = _provider()
-        with patch.dict("sys.modules", {"aiokafka": fake_module}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aiokafka", fake_module)
             events = []
             async for ev in provider.watch("orders"):
                 events.append(ev)
@@ -390,7 +395,8 @@ class TestAvroTopics:
         ]
         fake_module, _ = _make_aiokafka_module(messages)
         provider = _provider(registry=RegistrySettings(url="http://registry:8081"))
-        with patch.dict("sys.modules", {"aiokafka": fake_module}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aiokafka", fake_module)
             events = [event async for event in provider.watch("orders")]
 
         assert [(e.operation, e.row) for e in events] == [
@@ -412,7 +418,8 @@ class TestAvroTopics:
             [_avro_msg(4, {"before": None, "after": row, "op": "c", "ts_ms": None})]
         )
         provider = _provider(source_type="mysql")
-        with patch.dict("sys.modules", {"aiokafka": fake_module}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aiokafka", fake_module)
             with pytest.raises(SchemaRegistryRefusal) as refused:
                 _ = [event async for event in provider.watch("orders")]
         assert refused.value.code == "subscribe.avro_topic_without_registry"
@@ -429,7 +436,8 @@ class TestAvroTopics:
             [_make_msg({"op": "c", "before": None, "after": {"id": 9}, "ts_ms": 1700000000000})]
         )
         provider = _provider(registry=RegistrySettings(url="http://registry:8081"))
-        with patch.dict("sys.modules", {"aiokafka": fake_module}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aiokafka", fake_module)
             events = [event async for event in provider.watch("orders")]
         assert [(e.operation, e.row) for e in events] == [("insert", {"id": 9})]
 
@@ -452,7 +460,8 @@ class TestAvroTopics:
         monkeypatch.setattr(debezium_provider, "SchemaRegistry", _registry)
         fake_module, consumer = _make_aiokafka_module([])
         provider = _provider(registry=RegistrySettings(url="http://registry:8081"))
-        with patch.dict("sys.modules", {"aiokafka": fake_module}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aiokafka", fake_module)
             with pytest.raises(SchemaRegistryRefusal):
                 _ = [event async for event in provider.watch("orders")]
         assert made[0].closed

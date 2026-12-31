@@ -19,6 +19,7 @@ import os
 import subprocess
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -128,7 +129,17 @@ def _land(engine, name: str, rows: list[dict]) -> None:
             runtime_face, backend, None, _SCHEMA, name, _COLUMNS
         )
         await query_residency._land_row_cache(
-            runtime_face, backend, None, _SCHEMA, name, table, ["id"], _COLUMNS, rows, 300
+            runtime_face,
+            backend,
+            None,
+            _SCHEMA,
+            name,
+            table,
+            ["id"],
+            _COLUMNS,
+            rows,
+            300,
+            datetime.now(UTC),
         )
 
     asyncio.run(_run())

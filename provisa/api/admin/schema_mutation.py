@@ -165,6 +165,7 @@ from provisa.api.admin._query_api_registration import (  # REQ-2138
 from provisa.security.masking import MaskConstantNotText, MaskUnreachable
 from provisa.api.admin._fake_guard import FakeRefusedSave as _FakeRefusedSave
 from provisa.api.admin import schema_mutation_ops as _ops
+from provisa.api.admin.materialize_right import REQUEST_QUEUED, RewriteRefused, is_materialize
 from provisa.api.admin._text_embeddings import run as _run_embedding
 from provisa.api.admin._text_embeddings import set_paused as _set_embedding_paused
 
@@ -187,6 +188,7 @@ from provisa.api.admin.schema_common import (  # noqa: E402
     _rebuild_relationship_input,
     _rebuild_source_input,
     _rebuild_table_input,
+    _rebuilt,
     _resolve_admin_context,
     _register_source_on_engine,
     engine_unreachable,
@@ -213,6 +215,7 @@ from provisa.api.admin.schema_common import (  # noqa: E402
     _cache_prometheus_label_columns,
     _synthesize_mapping_dsl_tables,
     _upsert_source_with_domains,
+    request_payload,
     _another_govdata_source,
     _validate_govdata_api_key,
 )
@@ -1151,7 +1154,6 @@ async def _save_tag(
         reason_policy=input.reason_policy,
         expires_policy=input.expires_policy,
         param_policy=input.param_policy,
-        sensitive=input.sensitive,
         requires_citation=input.requires_citation,  # REQ-2208
         required=input.required,  # REQ-2208 (THE TAGS REPORT)
     )
@@ -1182,7 +1184,8 @@ async def _save_tag(
                 params={"tag": input.id},
             )
         was_sensitive = bool(existing is not None and existing["sensitive"])
-        if input.sensitive != was_sensitive:
+        model.sensitive = was_sensitive if input.sensitive is None else input.sensitive
+        if model.sensitive != was_sensitive:
             # REQ-1943: setting or clearing the Sensitive data option reveals or hides every
             # column carrying the tag -- in every domain, so the right must reach them all
             # (REQ-1944).
@@ -1409,7 +1412,9 @@ async def _save_metric(
                 # provenance and is not regenerated (config-path views regenerate on reload).
                 from provisa.api.admin._metric_views import regenerate_metric_views
 
-                regenerated = await regenerate_metric_views(cast("Connection", conn), input.name)
+                regenerated = await regenerate_metric_views(
+                    cast("Connection", conn), input.name, identity=_writer_identity(info)
+                )
             if owners_changed:
                 await _reload_owner_rows(cast("Connection", conn), owners_changed)
     except MetricNotCompiled as refused:  # REQ-2438
@@ -1421,6 +1426,13 @@ async def _save_metric(
         return _owner_refusal(refused, "metric", input.name)
     except RetiredNameTaken as taken:  # REQ-2248
         return retired_name_result(taken)
+    except RewriteRefused as refused:  # REQ-2516
+        return MutationResult(
+            success=False,
+            message=str(refused),
+            code="schema.metric_rewrites_materialized",
+            params={"metric": input.name, "views": refused.views},
+        )
     except ValueError as e:  # REQ-1317/1318: invalid expression / spec no longer compiles
         return MutationResult(success=False, message=str(e))
     # Always rebuild: state.metrics (raw-SQL `metrics.<name>` expansion) and the
@@ -1875,6 +1887,21 @@ async def _record_request_decision(
     )
 
 
+class _NeedsMaterializeRight(Exception):  # REQ-2516
+    """Raised in a save's transaction, so that nothing of it is stored: the caller does not hold the
+    right to materialize a view in every one of ``domains``."""
+
+    def __init__(self, domains: "frozenset[str]") -> None:
+        super().__init__(", ".join(sorted(domains)))
+        self.domains = domains
+
+
+def _writer_identity(info: StrawberryInfo) -> Any:
+    from provisa.api.admin.capabilities import _identity_from_info
+
+    return _identity_from_info(info)
+
+
 async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationResult:
     """Create what a creation request asks for, through the code the direct mutation uses.
 
@@ -1919,6 +1946,8 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         except MetricNotCompiled as refused:  # REQ-2438
             async with (await _get_pool()).acquire() as conn:
                 return await metric_refusal(info, cast("Connection", conn), refused)
+    if is_materialize(req):  # REQ-2516: on the approval's authority, by a holder of the right
+        return await materialize_view_request(info, req["payload"])
     if kind == "view":  # REQ-1327(5): on the approval's authority
         return await _ops.register_table(info, _rebuild_table_input(req["payload"]), approved=True)
     if kind == "table":  # REQ-1792: "table" is the MCP-proposal kind
@@ -1957,6 +1986,35 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         message=f"Unknown request type {kind!r}",
         code="schema.unknown_request_type",
         params={"type": kind},
+    )
+
+
+async def materialize_view_request(info: StrawberryInfo, payload: dict) -> MutationResult:
+    """A view created materialized as requested, or a stored one changed as requested (REQ-2516)."""
+    from provisa.api.admin import materialize_right as mr
+
+    input = _rebuild_table_input(payload)
+    made = payload.get(mr.FORM)
+    if made is not None and made["kind"] == mr.FACT:
+        return await _single()._register_fact(
+            info, _rebuilt(FactInput, made["input"]), approved=True
+        )
+    if made is not None:
+        from provisa.api.admin import code_resolver
+
+        return await code_resolver.save(
+            info,
+            _rebuilt(CodeResolverInput, made["input"]),
+            creating=made["creating"],
+            approved=True,
+        )
+    if payload[mr.ASKED] != mr.CREATE:
+        return await _single()._update_table(info, input, requested=payload)
+    golden = payload.get(mr.GOLDEN)
+    from provisa.core.models import GoldenRecord
+
+    return await _ops.register_table(
+        info, input, approved=True, golden_record=None if golden is None else GoldenRecord(**golden)
     )
 
 
@@ -3472,7 +3530,8 @@ async def _set_table_withdrawn(
 def _reached(input: Any, password_ref: str) -> Any:  # a codesource.builtin.Reached, or None
     """REQ-2486, REQ-2487: where a source being saved is reached, of a type whose built-in code
     is written from it (Trino, Elasticsearch; REQ-2491: Pinot, its broker named in its
-    federation hints); None for another."""
+    federation hints, gRPC, its namespace, TLS and import paths in them, and Qdrant, Neo4j
+    and SPARQL, checked at their save); None for another."""
     from provisa.codesource.builtin import reached_of
 
     row = {
@@ -4109,7 +4168,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             # Exceptions: a fixed-catalog warehouse engine (BigQuery/Fabric/Synapse) pins every source
             # to the one warehouse catalog instead; an adapter-fetched source under Trino resolves
             # through Trino's own materialize-store catalog (REQ-1730) — see catalog_name_for_source.
-            state.source_catalogs[input.id] = catalog_name_for_source(state, input.type, input.id)
+            state.source_catalogs[input.id] = catalog_name_for_source(
+                state, input.type, input.id, model.federation_hints
+            )
 
             # Provision on the bound engine (the engine makes a catalog; native engines no-op / attach lazily).
             # REQ-1695: under the org's vault -- the password it registers is now a reference into it.
@@ -4592,7 +4653,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             # Source id only — see the same derivation in create_source above for why `input.database`
             # (the remote database/tenant) is not a catalog name, the fixed-catalog exception, and the
             # adapter-fetched-under-Trino exception (REQ-1730).
-            state.source_catalogs[input.id] = catalog_name_for_source(state, input.type, input.id)
+            state.source_catalogs[input.id] = catalog_name_for_source(
+                state, input.type, input.id, model.federation_hints
+            )
 
             # REQ-1730: the source is provisioned again on the engine bound now -- the one it was saved
             # under, or another one swapped to since -- with the settings just saved.
@@ -5577,7 +5640,15 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         )
         if _no_domain is not None:
             return _no_domain
-        require_capability(info, "table_registration", domain_id=input.domain_id)
+        from provisa.api.admin.materialize_right import MAY_ASK_FOR_A_VIEW, is_view
+
+        # REQ-1327 (amended 2026-11-14 item 1): a view asks the right to author views, which
+        # registering it asks (_ops.register_table), and never table registration; a caller who
+        # may not even request one is refused here.
+        if is_view(input):
+            require_right_in_domains(info, MAY_ASK_FOR_A_VIEW, ())
+        else:
+            require_capability(info, "table_registration", domain_id=input.domain_id)
         from provisa.api.admin import _function_table as ft
         from provisa.api.admin._left_out import null_setting, register_left_out
         from provisa.api.admin._table_settings import null_refused
@@ -5593,7 +5664,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         operation = await ft.parameterized_operation(
             _state, input.source_id, input.schema_name, input.table_name
         )
-        if operation is not None:
+        if operation is not None and not is_view(input):
             return await ft.register_with_function(info, input, operation)
         return await _ops.register_table(info, input)
 
@@ -5604,30 +5675,49 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         """Several tables registered in one action, each by registerTable."""
         from provisa.api.admin._batch_registration import register_tables
 
+        from provisa.api.admin.materialize_right import MAY_ASK_FOR_A_VIEW, is_view
+
         # The right registerTable needs, asked once before any table is attempted; each table's
-        # domain is then checked by registerTable itself.
-        require_capability(info, "table_registration")
+        # domain is then checked by registerTable itself, as is the right to author a view.
+        if all(is_view(table) for table in inputs):
+            require_right_in_domains(info, MAY_ASK_FOR_A_VIEW, ())
+        else:
+            require_capability(info, "table_registration")
         return await register_tables(info, inputs)
 
     @strawberry.mutation
     async def register_entity(self, info: StrawberryInfo, input: "EntityInput") -> MutationResult:
-        """REQ-1164: entity sugar → lower to a (bitemporal, when historized) MV and register it."""
-        require_capability(info, "table_registration")
+        """REQ-1164: entity sugar → lower to a (bitemporal, when historized) MV and register it.
+        It is a view, so its registration asks what a view's does (REQ-1327, REQ-2516)."""
+        from provisa.api.admin.materialize_right import MAY_ASK_FOR_A_VIEW
         from provisa.api.admin.modeling_register import entity_table_input
 
+        require_right_in_domains(info, MAY_ASK_FOR_A_VIEW, ())
         return await _ops.register_table(info, entity_table_input(input))
 
     @strawberry.mutation
     async def register_fact(self, info: StrawberryInfo, input: "FactInput") -> MutationResult:
         """REQ-1164: fact sugar → lower to an aggregate MV + dimension relationships and register."""
+        from provisa.api.admin.materialize_right import MAY_ASK_FOR_A_VIEW
+
+        require_right_in_domains(info, MAY_ASK_FOR_A_VIEW, ())
+        return await _single()._register_fact(info, input)
+
+    async def _register_fact(
+        self, info: StrawberryInfo, input: "FactInput", *, approved: bool = False
+    ) -> MutationResult:
+        """:meth:`register_fact`; ``approved``: a request to make it, carried out (REQ-2516)."""
+        from provisa.api.admin import materialize_right
         from provisa.api.admin.modeling_register import fact_table_input
 
         from provisa.core.repositories import metric as metric_repo
 
         ti, rels, fact_metrics = fact_table_input(input)
-        res = await _ops.register_table(info, ti)
-        if not res.success:
-            return res
+        res = await _ops.register_table(
+            info, ti, approved=approved, notes=materialize_right.form(materialize_right.FACT, input)
+        )
+        if not res.success or res.code == REQUEST_QUEUED:
+            return res  # REQ-2516: queued, the fact is not there to link or measure yet
         # Relationships resolve tables by their VIRTUAL name (alias when set, else
         # table_name — find_by_table_name). Registration may auto-alias under the org
         # naming convention (dim_pet → dimPet), so resolve each side before linking.
@@ -5759,11 +5849,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         """Update an existing table or view: its alias, description, column metadata, computed
         columns (computedColumns: add, change or remove one) and a view's SQL (viewSql). A setting
         left out is kept as stored; null, or an empty list, clears it."""
-        from provisa.api.admin._hiding_guard import (
-            governance_sets,
-            refuse_governance_sets,
-            require_table_save,
-        )
+        from provisa.api.admin._hiding_guard import MAY_SAVE_A_TABLE
 
         # REQ-1531: a table stays in a domain; a save naming none is refused by name.
         _no_domain = table_domain_refusal(
@@ -5771,6 +5857,30 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         )
         if _no_domain is not None:
             return _no_domain
+        # A caller holding no right any part of a save asks; which one it does ask is
+        # require_table_save's question.
+        require_right_in_domains(info, MAY_SAVE_A_TABLE, ())
+        return await _single()._update_table(info, input)
+
+    async def _update_table(
+        self,
+        info: StrawberryInfo,
+        input: TableInput,
+        *,
+        requested: dict | None = None,
+        notes: dict | None = None,
+    ) -> MutationResult:
+        """:meth:`update_table`. ``requested``: the payload of a request to materialize a view that
+        a holder of the right has approved (REQ-2516), carried out on the approval's authority: its
+        author's own rights to the edit were judged when it was raised, and the version it was
+        raised at still has to be the stored one. ``notes``: what such a request keeps beside the
+        save (the form it is made through)."""
+        from provisa.api.admin._hiding_guard import (
+            governance_sets,
+            refuse_governance_sets,
+            require_table_save,
+        )
+
         _tagged = next((c.name for c in input.columns if c.supplied_tags is not None), None)
         if _tagged is not None:  # REQ-1923 (amended 2026-12-12)
             return MutationResult(
@@ -5793,9 +5903,19 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 code="schema.tags_at_registration",
                 params={"table": input.table_name, "column": _stated},
             )
-        _governance_sets = governance_sets(info, input)  # REQ-1958: of the input as sent
+        from provisa.api.admin import materialize_right
+
         _read_at = input.version
-        _editor, input = await require_table_save(info, input)  # REQ-1944
+        _sent = request_payload(input)  # REQ-2516: what a request to make this save keeps
+        if requested is None:
+            _governance_sets = governance_sets(info, input)  # REQ-1958: of the input as sent
+            _editor, input = await require_table_save(info, input)  # REQ-1944
+        else:
+            _governance_sets, _editor = [], True
+            async with (await _get_pool()).acquire() as _rconn:
+                input = await materialize_right.resolved_change(
+                    cast("Connection", _rconn), input, requested
+                )
         from provisa.api.admin._read_version import (
             removed_table,
             stale_table,
@@ -5812,6 +5932,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         _null = null_setting(input)
         if _null is not None:
             return null_refused(_null)
+        _asked: str | None = None  # REQ-2516: set once the save's own SQL is settled
         pool = await _get_pool()
         async with pool.acquire() as _hconn:
             _stored = await table_repo.get_by_name(
@@ -5890,7 +6011,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         require_move_rules,
                     )
 
-                    await require_current_domain(info, _conn, model)  # REQ-1531
+                    if requested is None:
+                        await require_current_domain(info, _conn, model)  # REQ-1531
                     from provisa.core.object_version import (
                         TABLE,
                         ObjectGone,
@@ -5934,6 +6056,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 params={"table": model.table_name},
                             )
                         )
+                    from provisa.api.admin._generated_view import generated_sql_refusal
+
+                    _generated_refusal = await generated_sql_refusal(_conn, model)  # REQ-2281
+                    if _generated_refusal is not None:
+                        raise TableSaveRefused(_generated_refusal)
                     from provisa.api.admin._query_api_registration import pipeline_table_refusal
 
                     _pipeline_refusal = await pipeline_table_refusal(_conn, model)  # REQ-1980
@@ -6039,6 +6166,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             raise TableSaveRefused(
                                 MutationResult(success=False, message=str(_mv_err))
                             )
+                    # REQ-2516: what the save needs the right to materialize views for, now that the
+                    # view's SQL is settled.
+                    _asked = materialize_right.asked(
+                        await materialize_right.as_landed(_conn, _stored),
+                        input.view_sql,
+                        input.materialize,
+                    )
                     _ttl_refusal = await landing_ttl_refusal(
                         _conn,
                         model.source_id,
@@ -6132,8 +6266,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         raise TableSaveRefused(_delta_refusal)
                     from provisa.api.admin._hiding_guard import table_hiding_refusal
 
-                    _hiding_refusal = await table_hiding_refusal(  # REQ-1943, REQ-1944
-                        info, _conn, model, editor=_editor
+                    _hiding_refusal = (
+                        await table_hiding_refusal(  # REQ-1943, REQ-1944
+                            info, _conn, model, editor=_editor
+                        )
+                        if requested is None
+                        else None
                     )
                     if _hiding_refusal is not None:
                         raise TableSaveRefused(_hiding_refusal)
@@ -6146,6 +6284,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
                         # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
                         # (amended 2026-12-09): a code table's tags with the code it was checked against.
+                        from provisa.mv import source_rules
+
+                        _rules_before = await source_rules.stored_rules(_conn)
                         table_id = await table_repo.upsert(
                             _conn,
                             model,
@@ -6153,6 +6294,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             manifest=await registration_manifest(_conn, model),
                             confirmed=input.confirmed,  # REQ-1969
                         )
+                        # REQ-1922: a column added to a materialized view, and each of one made so,
+                        # starts with its sources' masks and hidden columns.
+                        if table_id is not None:
+                            await source_rules.copy_source_rules(
+                                _conn, _rules_before, only=table_id
+                            )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (
                                 review_moved_relationships,
@@ -6342,6 +6489,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         stored_region=_stored_region,
                     )
                     await save_row_rules(info, _conn, input, model)
+                    if _asked is not None:
+                        # REQ-2516: after the save's own checks, so what is requested is a save they
+                        # allow. Its domains are read as the model stands with the save in it.
+                        _where = await materialize_right.domains_asked(_conn, input)
+                        _where |= {_stored["domain_id"]} if _stored is not None else set()
+                        if not materialize_right.holds(_writer_identity(info), _app_state, _where):
+                            raise _NeedsMaterializeRight(_where)
                     await save_carried_paging(_conn, input, table_id)
                     # REQ-2438: a rename or a dropped join leaves no metric that does not compile.
                     try:
@@ -6353,6 +6507,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         except TableSaveRefused as _refused:
             # The transaction rolled back: nothing of the save is stored.
             return _refused.result
+        except _NeedsMaterializeRight as _needs:  # REQ-2516: rolled back too
+            if requested is not None:
+                return materialize_right.refused(input.table_name, _needs.domains)
+            assert _stored is not None and _asked is not None  # a change to a stored view
+            return await materialize_right.queue_change(info, input, _sent, _stored, _asked, notes)
         if input.view_sql and input.materialize:
             try:
                 await _sync_view_mv(
@@ -7088,7 +7247,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 message="Request not found or already resolved",
                 code="schema.request_not_pending",
             )
-        if is_access_request(req):  # REQ-2340
+        if is_access_request(req) or is_materialize(req):  # REQ-2340, REQ-2516
             from provisa.api.admin.creation_requests_router import execute_request
 
             return await _decided_in_queue(
@@ -7160,7 +7319,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         pool = await _get_pool()
         async with pool.acquire() as conn:
             req = await cr_repo.get(cast("Connection", conn), request_id)
-        if req is not None and is_access_request(req):  # REQ-2340
+        if req is not None and (
+            is_access_request(req) or is_materialize(req)
+        ):  # REQ-2340, REQ-2516
             from provisa.api.admin import creation_requests_router as queue
 
             return await _decided_in_queue(
@@ -8309,9 +8470,15 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         """Trigger a manual refresh of a materialized view. ``full`` rebuilds every valid date of
         a view inheriting its versions, ignoring its watermark (REQ-2109). ``window`` builds the
         view sealed at that business day's close, by the calendar it names (REQ-2120)."""
-        require_capability(info, "table_registration")
+        from provisa.api.admin.materialize_right import MAY_REFRESH, refresh_refusal
         from provisa.api.app import state
         from provisa.api.data_change_commands import refresh_view
+
+        # REQ-2516: its author's to refresh, in the view's own domain
+        require_right_in_domains(info, MAY_REFRESH, ())
+        refusal = await refresh_refusal(_writer_identity(info), state, mv_id)
+        if refusal is not None:
+            raise PermissionError(refusal)
 
         # REQ-1008: the one refresh, which provisa.refresh_mv runs too.
         return MutationResult(**await refresh_view(state, mv_id, full=full, window=window))

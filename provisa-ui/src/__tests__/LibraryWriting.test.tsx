@@ -74,6 +74,9 @@ import { LibraryPage } from "../pages/library/LibraryPage";
 import { editorOf, languageOf, typeInto } from "../test-utils/codeEditor";
 import { IS_MAC } from "../components/modal/modalKeys";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 const URL_DOC = {
   id: 3,
   title: "Client onboarding policy",

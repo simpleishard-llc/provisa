@@ -1,0 +1,29 @@
+# REQ-2194: the cells every encoder of rust/encoders reads, and the graph shapes in them: an engine's
+# Arrow batches, libpq's and MySQL's results, a row result's Python rows, each as the one value type
+# (pyval::P). The JSON encoders (json) and the PackStream encoder (packstream) write them. It builds
+# without Python; its feature adds the readers of Python's rows and the classes Python hands over.
+[package]
+name = "encoder_cells"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "encoder_cells"
+crate-type = ["rlib"]
+
+[features]
+python = ["dep:pyo3", "arrow/pyarrow", "ops_mysqlexec/python"]
+
+[dependencies]
+pyo3 = { version = "0.25", features = ["extension-module"], optional = true }
+arrow = { version = "56", default-features = false, features = ["ffi"] }
+itoa = "1"
+ryu = "1"
+# REQ-2404: psycopg's libpq and the results the compiled execute reads (pgraw).
+ops_pgexec = { path = "../../ops/pgexec" }
+# REQ-2415: the results the MySQL driver reads (myraw).
+ops_mysqlexec = { path = "../../ops/mysqlexec" }
+pgwire_encoder = { path = "../../pgwire" }
+# The pgwire crate's chrono-tz (its IANA tables): a zone's canonical name for its repr.
+chrono-tz = { path = "../../pgwire/third_party/chrono-tz", default-features = false, features = ["std", "filter-by-regex"] }

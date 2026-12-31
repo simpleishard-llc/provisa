@@ -7,7 +7,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--page-gutter);
+  padding: var(--page-gutter) var(--page-gutter-side) var(--page-gutter-bottom);
   box-sizing: border-box;
   overflow: hidden;
   background: var(--bg);
@@ -90,7 +90,9 @@
 .explore-shell .split-pane__handle--vertical {
   margin-inline: -4px;
   position: relative;
-  z-index: 2;
+  /* Over the stacked panes' own handle (2), whose end it crosses: the crossing can be at this
+   * one's middle, where it is taken hold of. */
+  z-index: 3;
 }
 .split-pane__handle--horizontal {
   flex: 0 0 9px;

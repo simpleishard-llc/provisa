@@ -472,6 +472,31 @@ describe("a Data Vault's satellites are related to what they describe", () => {
     ]);
   });
 
+  it("a hub that became a request is shown requested, and nothing relates to it yet", async () => {
+    // REQ-2516: the caller may not materialize it, so there is no table to relate to.
+    const names = Object.fromEntries(plan.tables.map((x) => [x.id, x.name]));
+    const api = {
+      registerEntity: vi.fn(async (i: Record<string, unknown>) => ({
+        success: true,
+        message: "",
+        requested: i.name === "hub_customer",
+      })),
+      registerFact: vi.fn(async () => ({ success: true, message: "" })),
+      createRelationships: vi.fn(async (inputs: Record<string, unknown>[]) =>
+        inputs.map(() => ({ success: true, message: "" })),
+      ),
+      virtualNames: vi.fn(async () => ({})),
+    };
+    const rows = await createPlan(plan, names, api);
+    expect(rows.find((r) => r.name === "hub_customer")?.status).toBe("requested");
+    const related = rows.filter((r) => r.primitive === "relationship");
+    const toHub = related.filter((r) => r.name.includes("hub_customer"));
+    expect(toHub.length).toBeGreaterThan(0);
+    expect(toHub.every((r) => r.status === "notReached")).toBe(true);
+    const sent = api.createRelationships.mock.calls.flatMap(([inputs]) => inputs);
+    expect(sent).toHaveLength(related.length - toHub.length);
+  });
+
   it("a call that raises fails every relationship it carried, by its message", async () => {
     const names = Object.fromEntries(plan.tables.map((x) => [x.id, x.name]));
     const api = {

@@ -74,6 +74,7 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
 // REQ-2459: the ERD, drawn in the list's place, stood in for by what it is opened on.
 vi.mock("../../../components/erd/ErdView", () => import("../../../test-utils/erdViewStub"));
 
+import { entityHref } from "../../../lib/entityHref";
 import { EntitiesPage } from "../EntitiesPage";
 
 const EMAIL: TermGrounding = {
@@ -159,6 +160,7 @@ const PARTY: EntityDetail = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  auth.capabilities = ["glossary_read"];
   api.fetchGoldenRecords.mockResolvedValue({
     views: [],
     hidden_count: 0,
@@ -318,6 +320,51 @@ describe("EntityPanel Sources tab", () => {
     );
     expect(shown("entity-attributes")).toContain("buyers.nickname");
     expect(shown("entity-attributes")).toContain("customers.nick");
+  });
+
+  it("links every column it names to that column (REQ-2277)", async () => {
+    auth.capabilities = ["glossary_read", "table_registration"];
+    const FK: TermGrounding = {
+      ...EMAIL,
+      table_id: 3,
+      table_name: "playgroup_members",
+      column_name: "pet_id",
+      role: null,
+      source: false,
+      not_a_source: "foreign_key",
+      references: {
+        entity: "party",
+        relationship: "pets-in-playgroups",
+        table_name: "pets",
+        column_name: "id",
+        alias: null,
+        column_alias: null,
+        table_id: 9,
+      },
+    };
+    const attribute = PARTY.attributes[0];
+    const two = {
+      ...attribute,
+      columns: [attribute.columns[0], { ...attribute.columns[0], table_id: 2, column_name: "aka" }],
+    };
+    const { panel } = await sourcesTab({ ...PARTY, attributes: [two], groundings: [EMAIL, FK] });
+    const links = (testId: string) =>
+      within(within(panel).getByTestId(testId))
+        .getAllByRole("link")
+        .map((a) => [a.textContent, a.getAttribute("href")]);
+    const column = (table: number, name: string) => entityHref("column", name, table);
+    expect(links("entity-attribute-nickname")).toEqual([
+      ["customers.nick", column(1, "nick")],
+      ["customers.aka", column(2, "aka")],
+    ]);
+    expect(within(panel).getByTestId("entity-attribute-nickname").textContent).toContain(
+      "customers.nick, customers.aka",
+    );
+    expect(links("entity-canonical-list")).toEqual([["crm.customers.email", column(1, "email")]]);
+    expect(links("entity-referenced-by-3.pet_id")).toEqual([
+      ["crm.playgroup_members.pet_id", column(3, "pet_id")],
+      ["pets.id", column(9, "id")],
+    ]);
   });
 
   it("draws no Refers to this entity section when no foreign key references the entity", async () => {

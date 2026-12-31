@@ -47,6 +47,7 @@ def trust_state():
     state.schema_build_cache = {"column_types": {}}
     state.auth_config = None
     state.auth_middleware_active = False
+    state.admin_db = None  # no control plane: no other worker shares one
     state.multitenancy = False
     return state
 

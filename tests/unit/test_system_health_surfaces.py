@@ -52,6 +52,7 @@ _NO_ROW = {
     "/data/impute-relationships",
     "/data/ingest",
     "/data/neo4j-export",
+    "/data/neo4j-export/script",
     "/data/nl-to-sql",
     "/data/query",
     "/data/redirect",

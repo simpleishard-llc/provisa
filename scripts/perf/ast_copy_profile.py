@@ -110,7 +110,9 @@ def _hold_sources(state: Any, raw: dict) -> None:
     for src in raw["sources"]:
         sid, stype = src["id"], src["type"]
         state.source_types[sid] = stype
-        state.source_catalogs[sid] = catalog_name_for_source(state, stype, sid)
+        state.source_catalogs[sid] = catalog_name_for_source(
+            state, stype, sid, src.get("federation_hints")
+        )
         state.source_dialects[sid] = src.get("dialect") or ""
         state.source_cache[sid] = {
             "cache_enabled": src.get("cache_enabled", True),

@@ -173,6 +173,59 @@ class NodeMapping:
 
         return parameter_column(dict(self.parameter_names), name)
 
+    def written_parameter(self, name: str) -> str | None:
+        """The parameter column a property ``name`` written in Cypher binds: by any of its names
+        but the column's stored one (``_nf_petId``), which Cypher does not know (REQ-2518)."""
+        from provisa.core.parameters import is_stored_name
+
+        return None if is_stored_name(name) else self.parameter_column(name)
+
+    @functools.cached_property
+    def _shared_names(self) -> tuple[tuple[str, Any, frozenset[str]], ...]:
+        """Each parameter that has a name of a result column, as (that column's property, the
+        parameter's ``ParameterFact``, the spellings of its names)."""
+        from provisa.core.parameters import is_stored_name, plain_names
+
+        found = []
+        for fact in self.parameters:
+            if not is_stored_name(fact.column):
+                continue  # the parameter is itself the real column: one column, nothing shared
+            names = plain_names(fact)
+            for prop, sql_name in self.properties.items():
+                column = (prop, sql_name, self.physical_properties.get(prop, sql_name))
+                if any(c.lower() in names for c in column):
+                    found.append((prop, fact, frozenset(names)))
+                    break
+        return tuple(found)
+
+    def shared_parameter(self, name: str) -> tuple[str, Any] | None:
+        """The result column and the parameter that ``name``, written in Cypher, both names, as
+        (the column's property, the ``ParameterFact``): one thing, by one name (REQ-2518). None
+        for a name of only one of them. ``properties`` holds only what the role may see, so a
+        column it may not is never one."""
+        from provisa.core.parameters import canonical_name, is_stored_name
+
+        if not self._shared_names or is_stored_name(name):
+            return None
+        for prop, fact, names in self._shared_names:
+            if name == prop or (
+                name not in self.properties and {name.lower(), canonical_name(name).lower()} & names
+            ):
+                return prop, fact
+        return None
+
+    def properties_by_column(self) -> dict[str, str]:
+        """The property Cypher writes each column by, parameter columns included, those by the
+        plain name (REQ-2518)."""
+        by_column = {sql_name: prop for prop, sql_name in self.properties.items()}
+        shared = {fact.column: prop for prop, fact, _ in self._shared_names}
+        for fact in self.parameters:
+            if fact.column in shared:
+                by_column[fact.column] = shared[fact.column]
+            elif fact.column not in by_column:
+                by_column[fact.column] = _apply_cql_property(fact.name)
+        return by_column
+
     @property
     def required_parameters(self) -> list[str]:
         """The parameters its table's metadata states as required (REQ-1986), by the name a caller

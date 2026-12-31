@@ -386,7 +386,9 @@ A folder shared without encryption must be mounted with locks that reach every n
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-Any `files` source can also declare a `crawl` in its mapping, with the same settings listed under [Wikipedia](#wikipedia). The source then reads web pages first and lands each HTML data table and each linked data file in its directory as a table.
+Any `files` source can also declare a `crawl` in its mapping, with the same settings listed under [Wikipedia](#wikipedia). The source then reads web pages first and lands each HTML data table and each linked CSV, TSV, Excel, JSON, DOCX or PPTX file in its directory as a table. A crawl does not land Parquet files. Download the file and register it as a `parquet` source.
+
+A `files` source does not read a Parquet file with a Brotli-compressed column, and neither do the `files` and `parquet` sources of the Trino engine. The source is refused with the file and the column named, and so is one whose Parquet files Provisa cannot open to check. Write the file with zstd or snappy, or register it as a `parquet` source on the DuckDB engine.
 
 #### Excel workbooks
 
@@ -619,7 +621,7 @@ Then register the tables you want on the normal Register Table screen. Each file
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia crawls the pages you name. Each data table on a page, and each linked CSV, TSV, Excel, JSON or Parquet file, becomes a table of the source. Like Kaggle, it registers as a `files` source with a `crawl` in its mapping. Adding it registers nothing. A steward registers the tables wanted through the normal Register Table screen.
+Wikipedia crawls the pages you name. Each data table on a page, and each linked CSV, TSV, Excel or JSON file, becomes a table of the source. Like Kaggle, it registers as a `files` source with a `crawl` in its mapping. Adding it registers nothing. A steward registers the tables wanted through the normal Register Table screen.
 
 **Setup fields.**
 
@@ -664,7 +666,7 @@ Only tables that editors mark as data tables (`table.wikitable`) become tables, 
 | `generate_tables_from_html` | not set | Whether HTML tables become tables |
 | `html_table_min_rows` | `2` | Fewest rows in a table |
 | `html_table_max_rows` | not set | Most rows in a table |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | Linked file types that become tables |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | Linked file types that become tables |
 | `html_cache_ttl` | `1 days` | How long a crawl is kept |
 | `max_html_size` | not set | Largest page read, for example `10MB` |
 | `max_data_file_size` | not set | Largest data file read, for example `100MB` |

@@ -630,6 +630,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     # save when it is set, so the stored definition is kept.
     view_sql_withheld: str | None = None
     view_metrics: ViewMetricsType | None = None  # REQ-1318: metric-composed view spec
+    # REQ-2281: what writes the view's SQL, which is changed there; null for a view of one's own.
+    generated_from: ViewGeneratorType | None = None
     # REQ-1443: the data-quality contract this table's rows are the scan results of, verbatim.
     dq_contract: str | None = None
     # REQ-1934: the Data Profiler source this table is a member of.
@@ -897,6 +899,11 @@ class TableColumnType:  # REQ-040, REQ-041, REQ-393, REQ-399
     # search over it and a text written to it are embedded by.
     embedding: bool = False
     embedding_model: str | None = None
+    # REQ-1922: the source columns (schema.table.column) whose masks, and whose hidden roles, a
+    # materialized view's column started with; both are the view's own, for its owner to change.
+    # Null to a caller not shown the masks.
+    masks_copied_from: list[str] | None = strawberry.field(default_factory=list)
+    readers_copied_from: list[str] | None = strawberry.field(default_factory=list)
     is_primary_key: bool = False
     is_foreign_key: bool = False
     is_alternate_key: bool = False
@@ -1541,7 +1548,9 @@ class TagInput:  # REQ-1373
     reason_policy: str = "optional"  # hidden | optional | required
     expires_policy: str = "optional"
     param_policy: str = "none"  # REQ-1467: none | required
-    sensitive: bool = False  # REQ-1943: the Sensitive data option
+    # REQ-1943: the Sensitive data option. Left out (None), a saved tag keeps what it has; a new
+    # one is not sensitive.
+    sensitive: bool | None = None
     # REQ-2208: each assignment must cite a library document or section (a gap, never refused).
     requires_citation: bool = False
     # REQ-2208 (THE TAGS REPORT): required on every object of the kinds applies_to lists; the tags
@@ -2104,6 +2113,12 @@ class ViewMetricsType:  # REQ-1318: declarative metric-composed view spec (persi
     metrics: list[str]
     dimensions: list[str]
     filters: list[str] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class ViewGeneratorType:  # REQ-2281: what generates a view's SQL (_generated_view.Generator)
+    kind: str  # entity, entities, library or metrics
+    entity: str | None = None  # the entity an adopted golden record is made from
 
 
 @strawberry.input

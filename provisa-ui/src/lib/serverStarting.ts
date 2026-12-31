@@ -182,6 +182,7 @@ const READ_POSTS: ReadonlySet<string> = new Set([
   "/data/nl-to-sql",
   "/data/sparql/of-cypher",
   "/data/impute-relationships",
+  "/data/neo4j-export/script",
 ]);
 
 const LEADING_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/;

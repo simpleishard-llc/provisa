@@ -161,7 +161,7 @@ async def test_reconciles_only_materialized_and_skips_untyped(monkeypatch):
     backend = DuckDBBackend(build_duckdb_engine())
     rt = _FakeRuntime()
     backend._runtime = rt  # inject fake runtime (skip real duckdb build)
-    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote"), _src("pg", "postgresql")], tables=[])
+    cfg = SimpleNamespace(sources=[_src("api", "rss"), _src("pg", "postgresql")], tables=[])
     registered = [
         _rtbl("api", "events", [_rcol("id", "bigint", pk=True), _rcol("status", "text")]),
         _rtbl("pg", "users", [_rcol("id", "bigint", pk=True)]),  # ATTACH → VIRTUAL, not landed
@@ -220,7 +220,7 @@ async def test_keys_converge_with_the_tables_from_registration_and_relationships
     backend = DuckDBBackend(build_duckdb_engine())
     rt = _KeyedRuntime()
     backend._runtime = rt
-    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote")], tables=[])
+    cfg = SimpleNamespace(sources=[_src("api", "rss")], tables=[])
     registered = [
         {**_rtbl("api", "pets", [_rcol("id", "bigint", pk=True), _rcol("breed", "text")]), "id": 1},
         {
@@ -294,7 +294,7 @@ async def test_a_published_view_of_a_replica_lives_in_the_export_schema(monkeypa
     backend = DuckDBBackend(build_duckdb_engine())
     rt = _PublishingRuntime()
     backend._runtime = rt
-    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote")], tables=[])
+    cfg = SimpleNamespace(sources=[_src("api", "rss")], tables=[])
     registered = [{"id": 1, **_rtbl("api", "pets", [_rcol("id", "bigint", pk=True)])}]
 
     async def _rels(_conn):
@@ -330,7 +330,7 @@ async def test_a_catalog_export_is_handed_the_addresses_the_reconcile_published(
     backend = DuckDBBackend(build_duckdb_engine())
     rt = _PublishingRuntime()
     backend._runtime = rt
-    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote"), _src("pg", "postgresql")], tables=[])
+    cfg = SimpleNamespace(sources=[_src("api", "rss"), _src("pg", "postgresql")], tables=[])
     registered = [
         {"id": 1, **_rtbl("api", "pets", [_rcol("id", "bigint", pk=True)])},
         {"id": 2, **_rtbl("pg", "orders", [_rcol("id", "bigint", pk=True)])},  # read live
@@ -355,7 +355,7 @@ async def test_a_runtime_that_publishes_no_view_has_none_in_its_plan(monkeypatch
     backend = DuckDBBackend(build_duckdb_engine())
     rt = _KeyedRuntime()
     backend._runtime = rt
-    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote")], tables=[])
+    cfg = SimpleNamespace(sources=[_src("api", "rss")], tables=[])
     registered = [{"id": 1, **_rtbl("api", "pets", [_rcol("id", "bigint", pk=True)])}]
 
     async def _rels(_conn):
@@ -376,7 +376,7 @@ async def test_a_runtime_without_the_key_hook_gets_no_key_plan(monkeypatch):
     # tables reconcile and the keys stay out, by design.
     backend = DuckDBBackend(build_duckdb_engine())
     backend._runtime = _FakeRuntime()
-    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote")], tables=[])
+    cfg = SimpleNamespace(sources=[_src("api", "rss")], tables=[])
     registered = [{"id": 1, **_rtbl("api", "pets", [_rcol("id", "bigint", pk=True)])}]
     assert await backend.reconcile_landed_tables(_state(cfg, registered, monkeypatch)) == [
         ("api", "pets")
@@ -405,7 +405,7 @@ async def test_a_replica_re_created_empty_is_recorded_unbuilt_and_built_again(mo
     replicas held 0 rows of the thousands their builds recorded)."""
     backend = DuckDBBackend(build_duckdb_engine())
     backend._runtime = _RecreatingRuntime()
-    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote")], tables=[])
+    cfg = SimpleNamespace(sources=[_src("api", "rss")], tables=[])
     registered = [
         _rtbl("api", "events", [_rcol("id", "bigint", pk=True)]),
         _rtbl("api", "other", [_rcol("id", "bigint", pk=True)]),
@@ -440,7 +440,7 @@ async def test_a_landed_replica_is_left_for_the_build_that_replaces_it(monkeypat
     backend = DuckDBBackend(build_duckdb_engine())
     rt = _KeyedRuntime()
     backend._runtime = rt
-    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote")], tables=[])
+    cfg = SimpleNamespace(sources=[_src("api", "rss")], tables=[])
     pk = _rcol("id", "bigint", pk=True)
     registered = [
         _rtbl("api", "gained", [pk, _rcol("added", "text")]),
@@ -518,7 +518,7 @@ async def test_a_row_level_tables_row_cache_is_not_reconciled_as_a_whole_replica
     backend = DuckDBBackend(build_duckdb_engine())
     rt = _FakeRuntime()
     backend._runtime = rt
-    cfg = SimpleNamespace(sources=[_src("api", "grpc_remote")], tables=[])
+    cfg = SimpleNamespace(sources=[_src("api", "rss")], tables=[])
     by_key = _rtbl("api", "albums", [_rcol("id", "bigint", pk=True), _rcol("title", "text")])
     by_key["row_materialize"] = True
     whole = _rtbl("api", "events", [_rcol("id", "bigint", pk=True)])

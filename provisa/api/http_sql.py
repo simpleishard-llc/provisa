@@ -582,7 +582,7 @@ def _field(
     return http_graphql.Field.of_statement(
         b'{"data":{"sql":',
         template_of(statement, slots),
-        plan.handles(state).get(plan.source_id).lender,
+        kept_reads.rows_run_of(plan, state),
         list(zip(names, written.integers, written.jsons, strict=True)),
         result.libpq_columns,
         exact=exact_decimals(),  # REQ-2171

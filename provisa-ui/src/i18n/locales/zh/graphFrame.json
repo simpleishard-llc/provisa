@@ -57,6 +57,7 @@
     "sparqlDropEdgeParameterized": "{{name}} 通向一个读取时需要参数的表，路径无法经过这样的表。未添加任何内容。",
     "sparqlDropNoProperty": "此结果中没有类具有 {{name}}。未添加任何内容。",
     "sparqlDropLeftOut": "已添加 {{total}} 条等长路径中的 {{shown}} 条；其余已省略。",
+    "cypherDropLeftOut": "已省略以下路径：{{routes}}。",
     "sparqlDropCut": "结果已达到 LIMIT {{limit}}：之后的行已省略。",
     "cypherPathNoKey": "{{from}} 与 {{to}} 之间的路径需要每个节点的键，而其中一个没有。",
     "cypherDropNoLabel": "此结果的节点没有标签，其查询中也没有可为其提供标签的关系：请先为节点指定标签，再重新拖放。未添加任何内容。",

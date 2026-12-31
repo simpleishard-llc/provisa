@@ -216,22 +216,24 @@ def test_shortestpath_recursive_emits_with_recursive():
     assert "persons" in sql.lower()
 
 
-def test_shortestpath_recursive_order_by_hops_limit_1():
-    # shortestPath on self-referential path: ORDER BY hops + LIMIT 1
+def test_shortestpath_recursive_keeps_one_path_of_each_pair():
+    # Issue 448: the fewest hops of each pair of ends, never one row of the whole statement.
     lm = _make_label_map()
     ast = parse_cypher(
         "MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN a.name, b.name"
     )
     sql_ast, _, _ = cypher_to_sql(ast, lm, {})
     sql = sql_ast.sql(dialect="trino")
-    assert "ORDER BY" in sql.upper()
-    assert "hops" in sql.lower()
-    assert "LIMIT" in sql.upper()
-    assert "1" in sql
+    assert "WITH RECURSIVE" in sql.upper()
+    assert (
+        "ROW_NUMBER() OVER (PARTITION BY _t.src_id, _t.cur_type, _t.cur_id "
+        "ORDER BY _t.hops, _t.trail)" in sql
+    )
+    assert "LIMIT" not in sql.upper()
+    assert sql_ast.args.get("order") is None
 
 
-def test_allshortestpaths_recursive_order_by_no_extra_limit():
-    # allShortestPaths: ORDER BY hops but no LIMIT 1 injected
+def test_allshortestpaths_recursive_keeps_every_path_of_the_fewest_hops():
     lm = _make_label_map()
     ast = parse_cypher(
         "MATCH p = allShortestPaths((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN a.name, b.name"
@@ -239,9 +241,10 @@ def test_allshortestpaths_recursive_order_by_no_extra_limit():
     sql_ast, _, _ = cypher_to_sql(ast, lm, {})
     sql = sql_ast.sql(dialect="trino")
     assert "WITH RECURSIVE" in sql.upper()
-    assert "ORDER BY" in sql.upper()
-    assert "hops" in sql.lower()
+    assert "MIN(_t.hops) OVER (PARTITION BY _t.src_id, _t.cur_type, _t.cur_id)" in sql
+    assert "ROW_NUMBER" not in sql.upper()
     assert "LIMIT" not in sql.upper()
+    assert sql_ast.args.get("order") is None
 
 
 def test_shortestpath_recursive_indirect_cycle():
@@ -254,8 +257,8 @@ def test_shortestpath_recursive_indirect_cycle():
     sql = sql_ast.sql(dialect="trino")
     assert "WITH RECURSIVE" in sql.upper()
     assert "persons" in sql.lower()
-    assert "ORDER BY" in sql.upper()
-    assert "LIMIT" in sql.upper()
+    assert "PARTITION BY _t.src_id, _t.cur_type, _t.cur_id" in sql
+    assert "LIMIT" not in sql.upper()
 
 
 def test_shortestpath_recursive_cte_contains_hop_guard():

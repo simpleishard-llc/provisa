@@ -386,7 +386,9 @@ Una cartella condivisa senza cifratura deve essere montata con lock che raggiung
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-Qualsiasi origine `files` può anche dichiarare un `crawl` nel proprio mapping, con le stesse impostazioni elencate sotto [Wikipedia](#wikipedia): l'origine legge prima le pagine web e atterra ogni tabella di dati HTML e ogni file di dati collegato nella propria directory come tabella.
+Qualsiasi origine `files` può anche dichiarare un `crawl` nel proprio mapping, con le stesse impostazioni elencate sotto [Wikipedia](#wikipedia): l'origine legge prima le pagine web e atterra ogni tabella di dati HTML e ogni file CSV, TSV, Excel, JSON, DOCX o PPTX collegato nella propria directory come tabella. Una scansione non atterra file Parquet. Scarica il file e registralo come origine `parquet`.
+
+Un'origine `files` non legge un file Parquet con una colonna compressa con Brotli, e non lo fanno nemmeno le origini `files` e `parquet` del motore Trino. L'origine viene rifiutata indicando il file e la colonna, e lo è anche quella i cui file Parquet Provisa non può aprire per verificarli. Scrivi il file con zstd o snappy, oppure registralo come origine `parquet` sul motore DuckDB.
 
 #### Cartelle di lavoro Excel {: #excel-workbooks }
 
@@ -618,7 +620,7 @@ Poi registrate le tabelle che volete nella normale schermata Register Table. Ogn
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia scansiona le pagine che indichi. Ogni tabella di dati in una pagina, e ogni file CSV, TSV, Excel, JSON o Parquet collegato, diventa una tabella dell'origine. Come Kaggle, si registra come origine `files` con un `crawl` nel proprio mapping. Aggiungerla non registra nulla: uno steward registra le tabelle desiderate tramite la normale schermata Registra tabella.
+Wikipedia scansiona le pagine che indichi. Ogni tabella di dati in una pagina, e ogni file CSV, TSV, Excel o JSON collegato, diventa una tabella dell'origine. Come Kaggle, si registra come origine `files` con un `crawl` nel proprio mapping. Aggiungerla non registra nulla: uno steward registra le tabelle desiderate tramite la normale schermata Registra tabella.
 
 **Campi di configurazione.**
 
@@ -663,7 +665,7 @@ Solo le tabelle che i redattori contrassegnano come tabelle di dati (`table.wiki
 | `generate_tables_from_html` | non impostato | Se le tabelle HTML diventano tabelle |
 | `html_table_min_rows` | `2` | Numero minimo di righe in una tabella |
 | `html_table_max_rows` | non impostato | Numero massimo di righe in una tabella |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | Tipi di file collegati che diventano tabelle |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | Tipi di file collegati che diventano tabelle |
 | `html_cache_ttl` | `1 days` | Per quanto tempo una scansione viene conservata |
 | `max_html_size` | non impostato | La pagina più grande letta, ad esempio `10MB` |
 | `max_data_file_size` | non impostato | Il file di dati più grande letto, ad esempio `100MB` |

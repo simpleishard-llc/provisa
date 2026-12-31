@@ -18,10 +18,16 @@ once for the Fabric REST API (scope ``https://api.fabric.microsoft.com/.default`
   :data:`SCAN_BATCH` a call, ``GET admin/workspaces/scanStatus/{id}`` until it has succeeded, and
   ``GET admin/workspaces/scanResult/{id}``;
 - each semantic model's definition: Fabric ``POST workspaces/{ws}/semanticModels/{id}/getDefinition
-  ?format=TMSL``, a long running operation followed to its result where it answers 202;
+  ?format=TMSL``, a long running operation followed to its result where it answers 202, by the id
+  its ``x-ms-operation-id`` header gives (Microsoft: "can be used to construct the operation status
+  URL", learn.microsoft.com/en-us/rest/api/fabric/articles/long-running-operation);
 - the activity log: ``GET admin/activityevents`` one UTC day at a time (the API's own rule), each
-  day's pages followed by their ``continuationUri``, over the source's last ``activity_days``
-  days (at most :data:`ACTIVITY_DAYS_KEPT`, what Power BI keeps).
+  day's next page asked for by its ``continuationToken``, over the source's last
+  ``activity_days`` days (at most :data:`ACTIVITY_DAYS_KEPT`, what Power BI keeps).
+
+An answer's own addresses (``continuationUri``, ``Location``) are not followed: Power BI names a
+regional host in them (``wabi-...-redirect.analysis.windows.net``). Every request is made at the
+source's own address, which is where its credential is sent.
 
 Nothing is guessed: an answer that fails, or a scan or operation that does not finish within its
 bound, is refused by name.
@@ -35,6 +41,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -100,7 +107,8 @@ def _checked(resp: httpx.Response, what: str) -> httpx.Response:
 
 
 async def token(client: httpx.AsyncClient, settings: Settings, scope: str) -> str:
-    """A bearer token for the service principal, for ``scope``."""
+    """A bearer token for the service principal, for ``scope``. The request, whose body holds the
+    client secret, follows no redirect."""
     resp = await client.post(
         settings.token_url,
         data={
@@ -109,7 +117,13 @@ async def token(client: httpx.AsyncClient, settings: Settings, scope: str) -> st
             "client_secret": settings.client_secret,
             "scope": scope,
         },
+        follow_redirects=False,
     )
+    if resp.is_redirect:
+        raise PowerBIRefused(
+            f"the service principal's sign-in at {shown_address(settings.token_url)} answered "
+            f"{resp.status_code}, a redirect, which is not followed"
+        )
     body = _checked(resp, "the service principal's sign-in").json()
     if "access_token" not in body:
         raise PowerBIRefused("the service principal's sign-in answered no access_token")
@@ -202,16 +216,18 @@ async def definition(
     )
     if resp.status_code == 200:
         return resp.json()
-    if "Location" not in resp.headers:
-        raise PowerBIRefused(f"{what} answered {resp.status_code} with no Location")
-    location = resp.headers["Location"]
+    if "x-ms-operation-id" not in resp.headers:
+        raise PowerBIRefused(f"{what} answered {resp.status_code} with no x-ms-operation-id")
+    operation = (
+        f"{settings.fabric_url}/operations/{quote(resp.headers['x-ms-operation-id'], safe='')}"
+    )
     wait = _retry_after(resp)
     for _ in range(POLLS):
         await pause(wait)
-        state = _checked(await client.get(location, headers=headers), what)
+        state = _checked(await client.get(operation, headers=headers), what)
         status = state.json()["status"]
         if status == "Succeeded":
-            return _checked(await client.get(f"{location}/result", headers=headers), what).json()
+            return _checked(await client.get(f"{operation}/result", headers=headers), what).json()
         if status not in ("NotStarted", "Running"):
             raise PowerBIRefused(f"{what} ended {status}: {state.text}")
         wait = _retry_after(state)
@@ -227,6 +243,19 @@ def _days(now: datetime, days: int) -> list[tuple[str, str]]:
     return out
 
 
+def _next_page(settings: Settings, page: dict[str, Any], what: str) -> str | None:
+    """Where the page after ``page`` is asked for, None after the last: the source's own address
+    with the token alone, quoted, no date range beside it (Microsoft's sample:
+    learn.microsoft.com/en-us/fabric/enterprise/powerbi/service-admin-auditing). The token comes
+    percent-encoded and is sent as it came: only what is not encoded yet is."""
+    token = page.get("continuationToken")
+    if page.get("lastResultSet") is True or (token is None and page.get("continuationUri") is None):
+        return None
+    if token is None:
+        raise PowerBIRefused(f"{what} names a next page with no continuationToken")
+    return f"{settings.api_url}/admin/activityevents?continuationToken='{quote(token, safe='%')}'"
+
+
 async def activity(
     client: httpx.AsyncClient, settings: Settings, power_bi_token: str, now: datetime
 ) -> list[dict[str, Any]]:
@@ -234,22 +263,21 @@ async def activity(
     headers = {"Authorization": f"Bearer {power_bi_token}"}
     events: list[dict[str, Any]] = []
     for start, end in _days(now.astimezone(UTC), settings.activity_days):
+        what = f"the activity log from {start}"
         page = _checked(
             await client.get(
                 f"{settings.api_url}/admin/activityevents",
                 params={"startDateTime": start, "endDateTime": end},
                 headers=headers,
             ),
-            f"the activity log from {start}",
+            what,
         ).json()
         while True:
             events.extend(page["activityEventEntities"])
-            following = page.get("continuationUri")
-            if page.get("lastResultSet") is True or following is None:
+            following = _next_page(settings, page, what)
+            if following is None:
                 break
-            page = _checked(
-                await client.get(following, headers=headers), f"the activity log from {start}"
-            ).json()
+            page = _checked(await client.get(following, headers=headers), what).json()
     return events
 
 

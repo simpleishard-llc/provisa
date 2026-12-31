@@ -253,16 +253,30 @@ async def _column_types(result) -> list[str] | None:  # REQ-1961
     """The result's column types, parallel to its columns, as text; ``None`` when the engine reported
     none. The UI types a column's filter from them (REQ-1937). A registered integer column is
     listed as the ``integer`` its values are written as (:func:`_typed_rows`), not the engine's
-    decimal(10,0); any other column keeps the engine's type."""
+    decimal(10,0), and a column written as its JSON that the engine types otherwise as ``json``;
+    any other column keeps the engine's type."""
+    from provisa.compiler.sql_types import is_json_type
+
     types = result.column_types
     if types is None:
         return None
     integers = await _registered_integers(result)
-    return ["integer" if integer else str(t) for t, integer in zip(types, integers, strict=True)]
+    return [
+        "integer" if integer else "json" if json and not is_json_type(str(t)) else str(t)
+        for t, integer, json in zip(types, integers, await _json_columns(result), strict=True)
+    ]
 
 
 async def _registered_integers(result) -> list[bool]:  # REQ-1961
-    """For each result column, whether it is a registered column the model types integer.
+    """For each result column, whether it is a registered column the model types integer
+    (:func:`_registered_as`)."""
+    from provisa.compiler.sql_types import is_integer_type
+
+    return await _registered_as(result, is_integer_type)
+
+
+async def _registered_as(result, is_type) -> list[bool]:  # REQ-1961
+    """For each result column, whether it is a registered column whose type in the model ``is_type``.
 
     A result column that IS a registered column (``compiler.result_shape.RegisteredType``) is
     written as its registered type, whatever the engine read it as: Trino reads Oracle's
@@ -270,12 +284,11 @@ async def _registered_integers(result) -> list[bool]:  # REQ-1961
     for it (``ctx.integer_columns``). Matched by name, as every surface reads the shape
     (``federation.runtime_support.read_targets``). Any other column keeps the engine's type."""
     from provisa.compiler.result_shape import RegisteredType
-    from provisa.compiler.sql_types import is_integer_type
 
     shape = None if result.result_shape is None else await result.result_shape()
     by_name = dict(shape or [])
     return [
-        isinstance(declared := by_name.get(name), RegisteredType) and is_integer_type(declared)
+        isinstance(declared := by_name.get(name), RegisteredType) and is_type(declared)
         for name in result.column_names
     ]
 
@@ -294,24 +307,27 @@ async def _written_integers(result) -> list[bool]:  # REQ-1867, REQ-1961
     ]
 
 
-async def _json_columns(result) -> list[bool]:  # REQ-1965
-    """For each result column, whether it is written as the JSON its text holds: one the engine
-    types json or jsonb, unless it is written as an integer."""
+async def _json_columns(result) -> list[bool]:  # REQ-1867, REQ-1965
+    """For each result column, whether it is written as the JSON its text holds: a registered json
+    or jsonb column, whatever the engine types it (DuckDB types one it reads of a PostgreSQL source
+    VARCHAR, and the same one held hot JSON), or one the engine types so (a replica's array),
+    unless it is written as an integer."""
     from provisa.compiler.sql_types import is_json_type
 
     integers = await _written_integers(result)
+    registered = await _registered_as(result, is_json_type)
     types = result.column_types or [None] * len(result.column_names)
     return [
-        not integer and is_json_type(None if t is None else str(t))
-        for integer, t in zip(integers, types, strict=True)
+        not integer and (json or is_json_type(None if t is None else str(t)))
+        for integer, json, t in zip(integers, registered, types, strict=True)
     ]
 
 
 async def _typed_rows(result) -> list[list]:  # REQ-1867, REQ-1961
     """The result's rows, each integer column's value as the number it is, each element of an
-    array of decimals as a decimal is written (REQ-2171), and each value of a column the engine
-    types JSON that it hands over as its text (DuckDB's JSON) as the JSON that text holds, as the
-    answer's other formats write it (REQ-1965)."""
+    array of decimals as a decimal is written (REQ-2171), and each value of a JSON column
+    (:func:`_json_columns`) handed over as its text as the JSON that text holds, as the answer's
+    other formats write it (REQ-1965)."""
     from provisa.compiler.sql_types import ColumnRef
     from provisa.core.settings_catalog_responses import exact_decimals
     from provisa.executor.money_typing import decimal_arrays, decimal_elements
@@ -597,12 +613,11 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
                 cache_headers,
             )
         from provisa.compiler.sql_gen import ColumnRef
-        from provisa.compiler.sql_types import is_json_type
         from provisa.core.settings_catalog_responses import exact_decimals
 
-        # A column the engine types json or jsonb is written as its JSON (REQ-1867); a registered
-        # integer column as its number (REQ-1961).
-        types = result.column_types or [None] * len(result.column_names)
+        # A json or jsonb column is written as its JSON (REQ-1867); a registered integer column
+        # as its number (REQ-1961).
+        jsons = await _json_columns(result)
         integers = await _written_integers(result)
         exact = exact_decimals()
         columns = [
@@ -611,11 +626,11 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
                 column=c,
                 field_name=c,
                 nested_in=None,
-                json=is_json_type(t),
+                json=j,
                 integer=i,
                 exact_decimals=exact,
             )
-            for c, t, i in zip(result.column_names, types, integers, strict=True)
+            for c, j, i in zip(result.column_names, jsons, integers, strict=True)
         ]
         return _with_cache_headers(
             _format_response(result, columns, "sql", output_format), cache_headers

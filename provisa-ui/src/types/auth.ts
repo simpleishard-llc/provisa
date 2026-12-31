@@ -21,6 +21,7 @@ export type Capability =
   | "usage"
   | "approve_relationship"
   | "create_view"
+  | "materialize_view"
   | "column_grant"
   | "user_management"
   // REQ-2219: set a member's allow-list and deny-list entries within what user_management confers.

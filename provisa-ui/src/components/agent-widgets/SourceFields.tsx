@@ -42,7 +42,7 @@ export function SourceFields({
   const put = (changed: Partial<WidgetSource>) => onChange({ ...source!, ...changed });
   return (
     <>
-      <FormField size="medium">
+      <FormField size="medium" help={t("agents.dataSourceHelp")} docs="define-an-agent/#blocks">
         <Select
           label={t("agents.dataSource")}
           data={kinds}
@@ -68,7 +68,11 @@ export function SourceFields({
               onChange={(sql) => put({ sql })}
             />
           </FormField>
-          <FormField size="medium">
+          <FormField
+            size="medium"
+            help={t("agents.sourceValuesHelp")}
+            docs="define-an-agent/#blocks"
+          >
             <MultiSelect
               label={t("agents.sourceValues")}
               options={pageValueNames(agent.layout).map((v) => ({ id: v, label: v }))}
@@ -89,7 +93,7 @@ export function SourceFields({
         </FormField>
       )}
       {source !== null && source.kind === "metric" && (
-        <FormField size="medium">
+        <FormField size="medium" help={t("agents.sourceByHelp")} docs="define-an-agent/#blocks">
           <TagsInput
             label={t("agents.sourceBy")}
             value={source.by}
@@ -114,7 +118,12 @@ export function FiltersFields({
   const { t } = useTranslation();
   const columnOf = (name: string) => Object.entries(value).find(([, v]) => v === name)?.[0] ?? "";
   return pageValueNames(agent.layout).map((name) => (
-    <FormField size="medium" key={name}>
+    <FormField
+      size="medium"
+      key={name}
+      help={t("agents.filterColumnHelp")}
+      docs="define-an-agent/#blocks"
+    >
       <TextInput
         label={t("agents.filterColumn", { value: name })}
         value={columnOf(name)}
@@ -146,7 +155,7 @@ export function DataParameterField({
   const label = t(`agents.parameter_${parameter.name}`);
   if (parameter.type === "value")
     return (
-      <FormField size="medium">
+      <FormField size="medium" help={t("agents.parameter_keyHelp")} docs="define-an-agent/#blocks">
         <Select
           label={label}
           required={parameter.required}

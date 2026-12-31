@@ -331,6 +331,9 @@ function GraphCanvas({
   const typeName = useCallback((type: NodeType) => t(`provisaGraph.type.${type}`), [t]);
   const elements = useMemo(() => graphElements(graph, detail), [graph, detail]);
 
+  const [ownHover, setOwnHover] = useState<GraphHover | null>(null);
+  const hover = hoverProp === undefined ? ownHover : hoverProp;
+
   // Read when an event comes, so the drawing is not rebuilt when a handler changes.
   const latest = useRef({
     onNodeClick,
@@ -346,6 +349,9 @@ function GraphCanvas({
     options,
     places,
     opensOn,
+    selected,
+    hover,
+    neighbourhood,
     focused,
     onFocused,
     filter,
@@ -365,6 +371,9 @@ function GraphCanvas({
       options,
       places,
       opensOn,
+      selected,
+      hover,
+      neighbourhood,
       focused,
       onFocused,
       filter,
@@ -372,8 +381,6 @@ function GraphCanvas({
   });
 
   // ── hover ────────────────────────────────────────────────────────────────────────────────
-  const [ownHover, setOwnHover] = useState<GraphHover | null>(null);
-  const hover = hoverProp === undefined ? ownHover : hoverProp;
   const setHover = useCallback((h: GraphHover | null) => {
     setOwnHover(h);
     latest.current.onHover?.(h);
@@ -423,14 +430,39 @@ function GraphCanvas({
     marked.current.filter = filter !== null;
     markFilter(cy as unknown as CyInstance, filter);
   }, []);
-  /** The marks a draw starts without: the focus, the filter. */
+  /** Lights what is hovered or picked with what it brings forward, and fades the rest; a line
+   * hovered lights itself and its two ends. */
+  const applyHover = useCallback((cy: Core) => {
+    const { selected, opensOn, hover, neighbourhood } = latest.current;
+    const c = cy as unknown as CyInstance;
+    const near = (id: string) => (neighbourhood ? neighbourhood(id) : nearOf(c, id));
+    // The node the graph is about is selected as it opens, and reaches most of what is drawn: its
+    // selection is its border alone, and its paths are lit while it is hovered.
+    const picked = selected === opensOn ? null : selected;
+    const focus = hover?.kind === "node" ? hover.id : hover ? null : picked;
+    let lit: Neighbourhood | null = null;
+    if (focus !== null) lit = near(focus);
+    else if (hover) {
+      const e = cy.getElementById(hover.id);
+      lit = {
+        nodes: e.empty()
+          ? new Set()
+          : new Set([String(e.data("source")), String(e.data("target"))]),
+        links: new Set([hover.id]),
+      };
+    }
+    markHover(c, selected, lit);
+  }, []);
+  /** The marks a draw starts without: the focus, the filter, the selection and hover. A drawing is
+   * shown with them on it. */
   const applyMarks = useCallback(
     (cy: Core) => {
       marked.current = { focus: false, filter: false };
       applyFocus(cy, latest.current.focused);
       applyFilter(cy, latest.current.filter);
+      applyHover(cy);
     },
-    [applyFocus, applyFilter],
+    [applyFocus, applyFilter, applyHover],
   );
 
   // ── laying out ───────────────────────────────────────────────────────────────────────────
@@ -771,27 +803,10 @@ function GraphCanvas({
     const cy = cyRef.current;
     if (cy) applyFilter(cy, filter);
   }, [filter, drawnAt, applyFilter]);
-  // What is hovered or picked is lit with what it brings forward, and the rest fades; a line
-  // hovered lights itself and its two ends.
   useEffect(() => {
     const cy = cyRef.current;
-    if (!cy) return;
-    const c = cy as unknown as CyInstance;
-    const near = (id: string) => (neighbourhood ? neighbourhood(id) : nearOf(c, id));
-    const focus = hover?.kind === "node" ? hover.id : hover ? null : selected;
-    let lit: Neighbourhood | null = null;
-    if (focus !== null) lit = near(focus);
-    else if (hover) {
-      const e = cy.getElementById(hover.id);
-      lit = {
-        nodes: e.empty()
-          ? new Set()
-          : new Set([String(e.data("source")), String(e.data("target"))]),
-        links: new Set([hover.id]),
-      };
-    }
-    markHover(c, selected, lit);
-  }, [selected, hover, neighbourhood, drawnAt]);
+    if (cy) applyHover(cy);
+  }, [selected, opensOn, hover, neighbourhood, drawnAt, applyHover]);
 
   // ── the layered options that move nothing ────────────────────────────────────────────────
   const showOrphans = options?.showOrphans ?? true;

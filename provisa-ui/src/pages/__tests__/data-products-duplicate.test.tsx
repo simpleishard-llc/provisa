@@ -41,6 +41,7 @@ vi.mock("../../components/graph3d/OntologyGraph", () => ({
 }));
 vi.mock("../../context/AuthContext", () => ({
   useAuth: () => ({
+    capabilities: [],
     userId: "ada",
     role: { id: "admin", capabilities: [] },
     // REQ-1659: product read in every domain, so every product is listed whatever its status.

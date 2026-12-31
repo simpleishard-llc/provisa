@@ -28,7 +28,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")
 chdb = pytest.importorskip("chdb")
 
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime  # noqa: E402
-from tests.bound_statements import ch_authored  # noqa: E402
+from tests.bound_statements import ch, ch_authored  # noqa: E402
 
 _FILES = Path(__file__).parent.parent.parent / "demo" / "files"
 
@@ -254,3 +254,72 @@ async def test_whether_a_table_is_landed_is_read_from_system_tables():
         rt.close()
     with pytest.raises(Exception):  # noqa: B017 -- the engine's own error, whatever its class
         await rt.landed_table_exists(schema="lte", table="landed")
+
+
+async def test_a_keys_rows_replaced_with_none_are_read_back_as_gone(monkeypatch):
+    """REQ-2281: an entity whose refresh finds no rows leaves none, and every other entity's stay
+    (ClickHouse 26.11 refuses to replace a partition from a table that holds none)."""
+    from sqlglot import exp
+
+    from provisa.entities.sql_tree import create_table
+    from provisa.federation.engine import build_clickhouse_engine
+    from provisa.federation.execution_auth import run_as_system
+    from provisa.federation.placed_rows import PlacedRows, rows_replaced_by
+    from provisa.federation.runtime import EngineRuntime
+
+    rt = ClickHouseFederationRuntime.embedded()
+    engine = build_clickhouse_engine()
+    monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: rt)
+    monkeypatch.setattr(engine.backend, "_store_runtime", lambda: rt)
+    state = SimpleNamespace(view_sql_map={}, active_org_id="acme")
+    runtime = EngineRuntime(engine, state)
+    state.federation_engine = runtime
+    monkeypatch.setattr("provisa.api.app.state", state, raising=False)
+    columns = (("entity", "TEXT"), ("name", "TEXT"))
+    links = exp.table_("links", db="placed_none", quoted=True)
+    stage = exp.table_("stage", db="placed_none", quoted=True)
+    read = ch_authored("SELECT entity, name FROM placed_none.links ORDER BY entity, name")
+    try:
+        rt._backend.command("CREATE DATABASE placed_none")
+        for table in (links, stage):
+            create = rows_replaced_by(create_table(table, columns), "entity")
+            await run_as_system(runtime, runtime.engine_physical(create), "test")
+        rows = exp.select("entity", "name").from_(stage)
+        for left in (rows, None):  # a refresh that finds none, and an entity removed
+            rt._backend.command("INSERT INTO placed_none.links VALUES ('party', 'old')")
+            assert ("party", "old") in rt.run_sync(read).rows
+            await runtime.place_rows(
+                [PlacedRows(links, columns, "entity", "party", left)], reason="t"
+            )
+            rt._backend.command("INSERT INTO placed_none.links VALUES ('site', 'kept')")
+            assert set(rt.run_sync(read).rows) == {("site", "kept")}
+    finally:
+        rt._backend.command("DROP DATABASE IF EXISTS placed_none")
+        rt.close()
+
+
+async def test_a_time_is_read_back_to_the_microsecond_whatever_its_scale():
+    """REQ-2171: a Time64 of any scale is the time PostgreSQL holds, in rows and in Arrow."""
+    from datetime import time
+
+    import pyarrow as pa
+
+    rt = ClickHouseFederationRuntime.embedded()
+    try:
+        sql = ch(
+            "SELECT CAST('10:20:30' AS Time64(0)) AS s, CAST('10:20:30.120' AS Time64(3)) AS ms,"
+            " CAST('10:20:30.120001' AS Time64(6)) AS us,"
+            " CAST('23:59:59.000001999' AS Time64(9)) AS ns"
+        )
+        expected = (
+            time(10, 20, 30),
+            time(10, 20, 30, 120000),
+            time(10, 20, 30, 120001),
+            time(23, 59, 59, 1),
+        )
+        assert [tuple(r) for r in rt.run_sync(sql).rows] == [expected]
+        table = rt.run_arrow(sql)
+        assert {f.type for f in table.schema} == {pa.time64("us")}
+        assert tuple(table.to_pylist()[0].values()) == expected
+    finally:
+        rt.close()

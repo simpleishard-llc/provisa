@@ -48,6 +48,7 @@ import json
 from types import SimpleNamespace
 from typing import Any, cast
 
+from provisa.api.admin.materialize_right import REQUEST_QUEUED
 from provisa.api.engine_error_names import client_text
 from provisa.api.errors import ApiError
 
@@ -174,7 +175,8 @@ def _answered(result: Any, args: dict, status: str) -> list[dict]:
             "source_id": source_id,
             "schema_name": schema_name,
             "table_name": table_name,
-            "status": status,
+            # REQ-2516: a view it would materialize without the right is a request, not a change.
+            "status": "queued" if result.code == REQUEST_QUEUED else status,
             "message": client_text(result.message),
             "code": result.code,
         }

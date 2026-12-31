@@ -859,6 +859,7 @@ Un rôle sans capacités ne peut rien faire, lectures comprises, et n'exécute a
 | `command_execution` | Exécuter les commandes attribuées au rôle, dans les domaines qu'il liste. Seule, elle ne lit aucune donnée. Les commandes de catalogue en lecture seule du domaine meta ont besoin de `catalog_read`. |
 | `no_aggregations` | Retirer les requêtes d'agrégation au rôle. |
 | `create_view` | Créer des vues. |
+| `materialize_view` | Créer une vue matérialisée, matérialiser une vue ou modifier la requête d'une vue matérialisée, dans chaque domaine auquel la vue appartient ou qu'elle lit. Une vue matérialisée ne garde que ses propres règles ; le détenteur peut donc soustraire des données aux règles des tables lues. Sans ce droit, l'enregistrement devient une demande, tranchée par un détenteur. |
 | `approve_view` | Approuver des vues. |
 | `create_relationship` | Définir des relations entre tables. |
 | `approve_relationship` | Approuver des relations. |

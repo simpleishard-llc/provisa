@@ -302,7 +302,10 @@ def test_on_clickhouse_the_hub_update_reads_the_stage_once_and_leaves_duckdbs_ro
     chdb._backend.write = explained  # pyright: ignore[reportAttributeAccessIssue]
     asyncio.run(chdb.execute(transpile(tree, "clickhouse", generated=False), generated=True))
     assert len(plans) == 1, "the update is run as the table written again, by one statement"
-    reads = [line for line in plans[0].splitlines() if line.strip().startswith("ReadFrom")]
+    # ClickHouse from 26.11 draws the plan's tree in box characters.
+    reads = [
+        s for s in (n.strip(" │├└─") for n in plans[0].splitlines()) if s.startswith("ReadFrom")
+    ]
     assert len([line for line in reads if f"({CH_DB}.{stage.name})" in line]) == 1, plans[0]
     left, _ = chdb._backend.query(
         f"SELECT {', '.join(names)} FROM {CH_DB}.{hub.name} ORDER BY hub_key"

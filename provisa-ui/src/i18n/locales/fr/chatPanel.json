@@ -32,7 +32,7 @@
       "sync": "Quand chaque catalogue a-t-il été synchronisé pour la dernière fois ?",
       "requests": "Quelles requêtes attendent un examen ?"
     },
-    "toggleTooltip": "Polly, votre assistant de données",
+    "toggleTooltip": "Polly, votre assistant de données. Faites glisser pour la déplacer.",
     "notSetUpTitle": "Polly n'est pas encore configuré",
     "needsVendor": "Polly a besoin d'un fournisseur de LLM et d'identifiants configurés avant de pouvoir discuter.",
     "needsVendorReason": "Polly a besoin d'un fournisseur de LLM et d'identifiants configurés avant de pouvoir discuter ({{reason}}).",

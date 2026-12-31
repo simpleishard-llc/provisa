@@ -30,6 +30,7 @@ import type { ListedTable } from "../../types/admin";
 import { GovernedTableViewer } from "../GovernedTableViewer";
 import { CodeEditorField } from "../CodeEditorField";
 import { SqlExplorerButton } from "../SqlExplorerButton";
+import { FavoriteButton } from "../FavoriteButton";
 import { reportCellHref } from "../../lib/reportCellHref";
 import { useAuth } from "../../context/AuthContext";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
@@ -230,10 +231,16 @@ export function ReportsTab({ title }: { title: string }) {
       data-testid="report-pane"
       data-report={report.tableName}
     >
-      {report.sourceId === DERIVED_SOURCE_ID && (
-        <CapabilityGate capability="table_registration">
-          <PanelActions>
-            <fieldset className="panel-action-set">
+      <PanelActions>
+        <fieldset className="panel-action-set">
+          {/* REQ-2425: whoever reads the report keeps it. */}
+          <FavoriteButton
+            label={nameOf(report)}
+            target={{ kind: "report", objectId: String(report.id) }}
+            data-testid="report-favorite"
+          />
+          {report.sourceId === DERIVED_SOURCE_ID && (
+            <CapabilityGate capability="table_registration">
               {/* A custom report is a view: its SQL is edited in the Explorer, whose Update view
                   saves the whole row back, so the row is read in full on the press. */}
               <SqlExplorerButton
@@ -244,6 +251,10 @@ export function ReportsTab({ title }: { title: string }) {
               >
                 {t("tableReadView.editSqlButton")}
               </SqlExplorerButton>
+            </CapabilityGate>
+          )}
+          {report.sourceId === DERIVED_SOURCE_ID && (
+            <CapabilityGate capability="table_registration">
               <PanelDelete
                 itemKey={report.tableName}
                 title={t("reportsTab.delete")}
@@ -252,10 +263,10 @@ export function ReportsTab({ title }: { title: string }) {
                 testId={`report-delete-${report.tableName}`}
                 onDelete={() => handleDelete(report)}
               />
-            </fieldset>
-          </PanelActions>
-        </CapabilityGate>
-      )}
+            </CapabilityGate>
+          )}
+        </fieldset>
+      </PanelActions>
       <GovernedTableViewer
         key={report.id}
         table={report}

@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.join_groups import put_in_place
+
 #: Each dialect whose writer has no per-row sample. Each writes its own per-row random number in
 #: [0, 1) of SQLGlot's RAND (RAND(), RANDOM(), randCanonical(), DBMS_RANDOM.VALUE()).
 _UNSEEDED = frozenset(
@@ -66,10 +68,11 @@ def rows_sampled(tree: exp.Expr, dialect: str) -> exp.Expr:
         base = table.copy()
         base.set("sample", None)
         base.set("alias", None)
+        base.set("joins", None)
         kept = exp.LT(this=_per_row_random(dialect), expression=_fraction(sample))
         read = exp.select(exp.Star()).from_(base).where(kept)
         alias_name = alias.this.copy() if alias is not None else exp.to_identifier(base.name)
-        table.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=alias_name)))
+        put_in_place(table, exp.Subquery(this=read, alias=exp.TableAlias(this=alias_name)))
     return tree
 
 

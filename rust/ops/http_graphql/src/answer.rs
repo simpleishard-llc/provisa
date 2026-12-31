@@ -229,7 +229,7 @@ impl Adapter {
         let variables = Variables(&ask.body);
         let statements = fields
             .iter()
-            .map(|field| bind(&field.template, &field.run, &variables))
+            .map(|field| bind(&field.template, &field.run.statements, &variables))
             .collect::<Option<Vec<_>>>()
             .ok_or(Short::Python(Why::Value))?;
         // Whether a row limit cut the answer is said in its head, once every row is read: one that
@@ -484,12 +484,12 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
-    use ops_bind::{Bind, Binder, Coerce, Slot, Style, Template, Written};
+    use ops_bind::{Bind, Binder, Bound, Coerce, Slot, Style, Template, Written};
     use ops_pgexec::Cancelled;
     use ops_plans::{Destination, Epochs, ModelVersion, Room};
     use tokio::sync::mpsc;
 
-    use crate::core::{Cancel, Hold, Part, Recorder, Run, Started, Statements, Teller, Untold};
+    use crate::core::{Cancel, Hold, Part, Recorder, Run, Started, Statements, Teller, Texts, Untold};
     use crate::front::{Answers, Field, Org, Written as Pieces};
     use crate::rate::Rates;
 
@@ -538,14 +538,14 @@ mod tests {
     }
 
     impl Statements for Rows {
-        fn start(&self, _values: Vec<Value>, until: Instant) -> Option<Started> {
+        fn ready(self: Arc<Self>, _bound: Bound) -> Option<Ready> {
             let (give, parts) = mpsc::channel(2);
             let mut first = b"[".to_vec();
             first.resize(70_000, b' ');
             give.try_send(Part::Text(first, 2)).unwrap();
             let (warnings, joined) = (Vec::new(), Vec::new());
             give.try_send(Part::Done { text: b"1,2]".to_vec(), read: 2, rows: 2, warnings, joined }).unwrap();
-            Some(Started { parts, run: Box::new(Ended), taken_by: until })
+            Some(Box::new(move |asking| Some(Started { parts, run: Box::new(Ended), taken_by: asking.until }.reading())))
         }
 
         fn closed(&self) -> bool {
@@ -589,7 +589,7 @@ mod tests {
         let field = Field {
             open: (*b"\"a\":").into(),
             template: Template::new(Arc::new(written), Arc::new([])).unwrap(),
-            run: Run::Python { statements: Arc::new(Rows), list: true },
+            run: Run { statements: Arc::new(Rows), encoder: Arc::new(Texts { list: true }) },
             cut_at: None,
             replicas: Vec::new(),
             recorder: recorder(),

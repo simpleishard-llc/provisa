@@ -977,6 +977,15 @@ class AppState:
         self._active_runtime().owned_view_reads = value
 
     @property
+    def own_rules_views(self) -> set[str]:
+        """REQ-1922: the views declared materialized, each judged by its own rules alone."""
+        return self._active_runtime().own_rules_views
+
+    @own_rules_views.setter
+    def own_rules_views(self, value: set[str]) -> None:
+        self._active_runtime().own_rules_views = value
+
+    @property
     def view_registration_failure(self) -> Exception | None:
         """Why the last build's view registration registered nothing, or None when it ran."""
         return self._active_runtime().view_registration_failure
@@ -1901,8 +1910,14 @@ async def _load_and_build(
 
     await _load_org_settings(state._default_runtime())
 
+    # REQ-120: which announcement that sign-in was turned on the file read below is as new as.
+    from provisa.auth import sign_in_turned_on
+
+    turned_on = sign_in_turned_on.about_to_read_config(state.admin_db)
+
     path = Path(config_path)
     if not path.exists():
+        sign_in_turned_on.config_read(state.admin_db, turned_on)
         return
 
     # read_config_with_includes (not a bare yaml.safe_load) — config_path may be a wrapper file
@@ -1965,6 +1980,7 @@ async def _load_and_build(
     from provisa.auth.wiring import bind_auth_config
 
     bind_auth_config(state, raw_config.get("auth"))
+    sign_in_turned_on.config_read(state.admin_db, turned_on)
 
     # Load config into PG (and create the engine catalogs)
     from provisa.core.demo_secrets import launched_directory, resolving
@@ -3741,6 +3757,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.bitemporal_view_reads = model.bitemporal_view_reads
     _rt.stored_view_reads = model.stored_view_reads
     _rt.owned_view_reads = model.owned_view_reads  # REQ-2282
+    _rt.own_rules_views = model.own_rules_views  # REQ-1922
     _rt.stored_inputs = model.stored_inputs  # REQ-1914
     _rt.class_tables = model.class_tables
     _rt.refused_classes = model.refused_classes
@@ -3772,6 +3789,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
                 prod_rt.schema_build_cache.get("column_types", {}),
                 list(model.roles.values()),
                 model.role_chains,
+                prod_rt.schema_build_cache.get("tables", ()),
             )
         from provisa.entities.governance import carrying_held_masks
         from provisa.fakes.measured import measure_model as _measure_model
@@ -4136,7 +4154,7 @@ async def _rebuild_schemas_impl(
                 state.source_types[_sid] = _src_dict["type"]
             if _sid not in state.source_catalogs and _src_dict.get("type"):
                 state.source_catalogs[_sid] = catalog_name_for_source(
-                    state, _src_dict["type"], _sid
+                    state, _src_dict["type"], _sid, _src_dict["federation_hints"]
                 )
         # REQ-1921: withdrawn -- serves no role and is named by no context; kept only for its
         # steward's preview (admin/table_read.py).
@@ -4494,7 +4512,7 @@ async def _rebuild_schemas_impl(
 
         rls_rules = await _rls_repo.list_all(conn)
 
-        await _load_masking_rules(conn, col_types_converted, roles, role_chains_by_id)
+        await _load_masking_rules(conn, col_types_converted, roles, role_chains_by_id, tables)
         await _load_kept(conn)  # REQ-1942
         # REQ-1382: what the org records of its members, so a request's attributes resolve
         # without a read (provisa.auth.attributes).
@@ -5968,8 +5986,9 @@ def create_app() -> FastAPI:
         # region that cannot be reached or whose replica there is not built (REQ-1922), a
         # replica the read needs that could not be built (REQ-1661). 503: the statement is good
         # and the answer exists but cannot be given now; the body names the table and the reason.
+        # 400 where the refusal says the statement is what has to change.
         return _JSONResponse(
-            status_code=503,
+            status_code=exc.status,
             content={"detail": str(exc), "code": exc.code, "params": exc.params},
         )
 

@@ -386,7 +386,9 @@ WHERE s._nf_k = 3
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-任何 `files` 数据源也可以在其 mapping 中声明 `crawl`，设置与 [Wikipedia](#wikipedia) 下列出的相同：此时数据源会先读取网页，并将每个 HTML 数据表和每个链接的数据文件作为表落地到其目录中。
+任何 `files` 数据源也可以在其 mapping 中声明 `crawl`，设置与 [Wikipedia](#wikipedia) 下列出的相同：此时数据源会先读取网页，并将每个 HTML 数据表和每个链接的 CSV、TSV、Excel、JSON、DOCX 或 PPTX 文件作为表落地到其目录中。抓取不会落地 Parquet 文件。请下载该文件，并将其注册为 `parquet` 数据源。
+
+`files` 数据源不会读取含有 Brotli 压缩列的 Parquet 文件，Trino 引擎的 `files` 和 `parquet` 数据源也不会。该数据源会被拒绝，并指明文件和列；如果 Provisa 无法打开某数据源的 Parquet 文件进行检查，该数据源同样会被拒绝。请使用 zstd 或 snappy 写入该文件，或在 DuckDB 引擎上将其注册为 `parquet` 数据源。
 
 #### Excel 工作簿 {: #excel-workbooks }
 
@@ -619,7 +621,7 @@ Kaggle 是下载数据文件的平台。您添加的 Kaggle 数据集会注册�
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia 会抓取你指定的页面。页面上的每个数据表，以及每个链接的 CSV、TSV、Excel、JSON 或 Parquet 文件，都会成为该数据源的一张表。与 Kaggle 一样，它注册为 mapping 中带有 `crawl` 的 `files` 数据源。添加它不会注册任何表：由数据管理员通过常规的 Register Table 界面注册所需的表。
+Wikipedia 会抓取你指定的页面。页面上的每个数据表，以及每个链接的 CSV、TSV、Excel 或 JSON 文件，都会成为该数据源的一张表。与 Kaggle 一样，它注册为 mapping 中带有 `crawl` 的 `files` 数据源。添加它不会注册任何表：由数据管理员通过常规的 Register Table 界面注册所需的表。
 
 **设置字段。**
 
@@ -664,7 +666,7 @@ Provisa 知道这些语言版本的"See also"标题：`en`、`de`、`es`、`it`�
 | `generate_tables_from_html` | 未设置 | HTML 表是否成为表 |
 | `html_table_min_rows` | `2` | 表的最少行数 |
 | `html_table_max_rows` | 未设置 | 表的最多行数 |
-| `allowed_file_extensions` | `csv`、`tsv`、`xlsx`、`xls`、`json`、`parquet` | 会成为表的链接文件类型 |
+| `allowed_file_extensions` | `csv`、`tsv`、`xlsx`、`xls`、`json` | 会成为表的链接文件类型 |
 | `html_cache_ttl` | `1 days` | 抓取结果保留多久 |
 | `max_html_size` | 未设置 | 读取的最大页面，例如 `10MB` |
 | `max_data_file_size` | 未设置 | 读取的最大数据文件，例如 `100MB` |

@@ -17,10 +17,11 @@ A real psycopg connection and the bundled psql read the COPY from a small Postgr
 server on this machine, whose COPY is answered by the real CopyHandler. Planning, execution and
 the audit write stand in: what is under test is what goes on the wire."""
 
-# Requirements: REQ-585, REQ-883
+# Requirements: REQ-585, REQ-883, REQ-2498
 
 from __future__ import annotations
 
+import datetime as dt
 import socket
 import socketserver
 import struct
@@ -28,17 +29,37 @@ import subprocess
 import threading
 import types
 from collections.abc import Iterator
+from decimal import Decimal
 
 import psycopg
 import pyarrow as pa
 import pytest
 
-from provisa.executor.result import QueryResult
+from provisa.executor.result import ArrowResult, QueryResult
 from provisa.pgwire import copy_handler
 from provisa.transpiler.router import Route
 
 _ROWS = [(1, "ann"), (2, "bob\tcat"), (3, None)]
 _TYPES = ["INTEGER", "VARCHAR"]
+#: Columns the binary COPY once sent as their text: the engine's name of each type, its Arrow type
+#: and PostgreSQL's.
+_TYPED = [
+    ("price", "DECIMAL(10,2)", pa.decimal128(10, 2), "numeric"),
+    ("day", "DATE", pa.date32(), "date"),
+    ("at", "TIMESTAMP", pa.timestamp("us"), "timestamp"),
+    ("seen", "TIMESTAMP WITH TIME ZONE", pa.timestamp("us", "UTC"), "timestamptz"),
+    ("small", "SMALLINT", pa.int16(), "int2"),
+]
+_TYPED_ROWS = [
+    (
+        Decimal("1234.50"),
+        dt.date(2024, 3, 1),
+        dt.datetime(2024, 3, 1, 12, 0, 0, 7),
+        dt.datetime(2024, 3, 1, 12, tzinfo=dt.timezone.utc),
+        7,
+    ),
+    (None,) * 5,
+]
 _SSL_REQUEST = 80877103
 _GSSENC_REQUEST = 80877104
 
@@ -112,6 +133,8 @@ class _PgServer:
             "server_encoding": "UTF8",
             "client_encoding": "UTF8",
             "DateStyle": "ISO, MDY",
+            # psycopg's timestamptz loader reads it, and ends the process where a server sends none.
+            "TimeZone": "UTC",
             "integer_datetimes": "on",
             "standard_conforming_strings": "on",
         }
@@ -127,16 +150,22 @@ class _PgServer:
         self._server.server_close()
 
 
-def _stand_in_planning(monkeypatch, route: Route) -> None:
+def _stand_in_planning(monkeypatch, route: Route, rows: QueryResult, arrow: pa.Table) -> None:
     """The governed plan, its execution and its audit write stand in; the COPY's answer is
-    ``_ROWS`` from the pipeline (DIRECT) or as Arrow from the engine (ENGINE)."""
+    ``rows`` from the pipeline (DIRECT) or ``arrow``, the same rows, from the engine (ENGINE)."""
     from provisa.api import app
     from provisa.audit import context
     from provisa.federation import execution_auth, query_residency
     from provisa.pgwire import _pipeline, server
 
     plan = types.SimpleNamespace(
-        route=route, writes_tables=frozenset(), physical_sql="SELECT 1", row_count=0
+        route=route,
+        writes_tables=frozenset(),
+        physical_sql="SELECT 1",
+        row_count=0,
+        result_shape=None,
+        temp=None,
+        session_hints=None,
     )
     monkeypatch.setattr(_pipeline, "plan_pgwire_sql", lambda *a, **k: plan)
     monkeypatch.setattr(context, "with_audit_identity", lambda user, surface, planned: planned)
@@ -148,15 +177,14 @@ def _stand_in_planning(monkeypatch, route: Route) -> None:
     monkeypatch.setattr(
         _pipeline,
         "_execute_plan",
-        lambda p: QueryResult(rows=list(_ROWS), column_names=["id", "name"], column_types=_TYPES),
+        lambda p: rows,
     )
-    arrow = pa.table(
-        {
-            "id": pa.array([r[0] for r in _ROWS], pa.int32()),
-            "name": pa.array([r[1] for r in _ROWS], pa.string()),
-        }
+    engine = types.SimpleNamespace(
+        execute_engine_arrow=lambda statement, authorization: arrow,
+        execute_engine_sync=lambda statement, session_hints, authorization: ArrowResult(
+            arrow, column_types=rows.column_types, to_rows=pa.Table.to_pylist
+        ),
     )
-    engine = types.SimpleNamespace(execute_engine_arrow=lambda statement, authorization: arrow)
     monkeypatch.setattr(
         app, "state", types.SimpleNamespace(federation_engine=engine), raising=False
     )
@@ -168,7 +196,30 @@ def _stand_in_planning(monkeypatch, route: Route) -> None:
 
 @pytest.fixture(params=[Route.DIRECT, Route.ENGINE], ids=["pipeline", "engine"])
 def pg(request, monkeypatch) -> Iterator[_PgServer]:
-    _stand_in_planning(monkeypatch, request.param)
+    rows = QueryResult(rows=list(_ROWS), column_names=["id", "name"], column_types=_TYPES)
+    arrow = pa.table(
+        {
+            "id": pa.array([r[0] for r in _ROWS], pa.int32()),
+            "name": pa.array([r[1] for r in _ROWS], pa.string()),
+        }
+    )
+    _stand_in_planning(monkeypatch, request.param, rows, arrow)
+    served = _PgServer()
+    yield served
+    served.close()
+
+
+@pytest.fixture(params=[Route.DIRECT, Route.ENGINE], ids=["pipeline", "engine"])
+def typed_pg(request, monkeypatch) -> Iterator[_PgServer]:
+    """The server, its COPY answering ``_TYPED_ROWS``."""
+    names = [name for name, *_ in _TYPED]
+    rows = QueryResult(
+        rows=list(_TYPED_ROWS), column_names=names, column_types=[t for _, t, _, _ in _TYPED]
+    )
+    arrow = pa.table(
+        {n: pa.array([r[i] for r in _TYPED_ROWS], a) for i, (n, _, a, _) in enumerate(_TYPED)}
+    )
+    _stand_in_planning(monkeypatch, request.param, rows, arrow)
     served = _PgServer()
     yield served
     served.close()
@@ -228,6 +279,15 @@ def test_psycopg_reads_binary_rows(pg):
             copy.set_types(["int4", "text"])
             rows = list(copy.rows())
     assert rows == list(_ROWS)
+
+
+def test_psycopg_reads_each_type_from_its_binary_form(typed_pg):
+    """numeric, dates and timestamps are read by the client's binary loaders (REQ-2498)."""
+    with _connect(typed_pg) as conn, conn.cursor() as cur:
+        with cur.copy("COPY (SELECT * FROM t) TO STDOUT (FORMAT binary)") as copy:
+            copy.set_types([pg_type for *_, pg_type in _TYPED])
+            rows = list(copy.rows())
+    assert rows == _TYPED_ROWS
 
 
 def test_psql_reads_the_copy(pg):

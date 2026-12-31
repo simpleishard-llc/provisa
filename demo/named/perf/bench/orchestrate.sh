@@ -10,7 +10,7 @@
 #
 # Full duckdb/pg/trino benchmark sweep: for each engine, start `start-ui-install.sh --demo perf`
 # fresh with PROVISA_ENGINE set, wait for readiness, run run_benchmark.py + the Artillery
-# saturation test, then stop Provisa (SIGINT — the same signal Ctrl+C sends, so its own
+# saturation test, then stop Provisa (SIGTERM, so its own
 # `trap cleanup EXIT INT TERM` (start-ui-install.sh:830) tears everything down properly) before
 # moving to the next engine.
 #
@@ -44,6 +44,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 LOG_DIR="$SCRIPT_DIR/orchestrate-logs"
 mkdir -p "$LOG_DIR"
+OWN_CHECKOUT="$REPO_ROOT"
+. "$REPO_ROOT/scripts/own-processes.sh"
 
 API_PORT="${PROVISA_API_PORT:-8001}"
 HTTP_BASE_URL="http://localhost:$API_PORT"
@@ -205,11 +207,13 @@ stop_provisa() {
   if ! kill -0 "$pid" 2>/dev/null; then
     return 0
   fi
-  kill -INT "$pid" 2>/dev/null || true
+  # Not SIGINT: a job this script starts with & begins with SIGINT ignored, and bash cannot trap a
+  # signal ignored on entry, so the cleanup never ran and every stop ended in the SIGKILL below.
+  kill -TERM "$pid" 2>/dev/null || true
   local deadline=$(( $(date +%s) + 60 ))
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "start-ui-install.sh did not exit within 60s of SIGINT — sending SIGKILL"
+      echo "start-ui-install.sh did not exit within 60s of SIGTERM — sending SIGKILL"
       kill -9 "$pid" 2>/dev/null || true
       break
     fi
@@ -218,30 +222,26 @@ stop_provisa() {
   wait "$pid" 2>/dev/null || true
 }
 
-# Kill any Provisa left running from a previous ungraceful stop (e.g. this script killed
+# End any Provisa this checkout left running from a previous ungraceful stop (e.g. this script killed
 # mid-round) or a manual start the caller forgot about — makes every round start from a known
-# state regardless of what was running before. Tries start-ui-install.sh's own processes by name
-# first (SIGINT, so its real cleanup trap runs — Docker teardown etc., not just the process), then
-# falls back to whatever still holds the API port, same as start-ui-install.sh's own startup does
-# for itself (see its "Stopping any previous UI/backend processes" step).
+# state regardless of what was running before. start-ui-install.sh gets SIGTERM first, so its real
+# cleanup trap runs (Docker teardown etc., not just the process); then whatever of this checkout's
+# still holds the API port is ended. Another checkout's server is left running, and one that holds
+# the API port ends this sweep, named (scripts/own-processes.sh).
 kill_stale_instance() {
-  local stale_pids
-  stale_pids="$(pgrep -f 'start-ui-install\.sh' || true)"
+  local stale_pids pid
+  stale_pids="$(own_launchers)"
   if [ -n "$stale_pids" ]; then
     echo "Found a Provisa instance already running (pid(s): $stale_pids) — stopping it first..."
-    echo "$stale_pids" | xargs -r kill -INT 2>/dev/null || true
+    for pid in $stale_pids; do kill -TERM "$pid" 2>/dev/null || true; done
     local deadline=$(( $(date +%s) + 30 ))
-    while [ -n "$(pgrep -f 'start-ui-install\.sh' || true)" ] && [ "$(date +%s)" -lt "$deadline" ]; do
+    while [ -n "$(own_launchers)" ] && [ "$(date +%s)" -lt "$deadline" ]; do
       sleep 2
     done
-    pgrep -f 'start-ui-install\.sh' | xargs -r kill -9 2>/dev/null || true
+    for pid in $(own_launchers); do own_end_tree "$pid"; done
   fi
-  local port_pids
-  port_pids="$(lsof -ti ":$API_PORT" 2>/dev/null || true)"
-  if [ -n "$port_pids" ]; then
-    echo "Port $API_PORT still held (pid(s): $port_pids) — killing"
-    echo "$port_pids" | xargs -r kill -9 2>/dev/null || true
-  fi
+  own_end_recorded
+  own_free_port "$API_PORT" "the API's, PROVISA_API_PORT" || exit 1
 }
 
 # CPU steal-time logging (Linux only — steal time is a hypervisor-visibility concept `vmstat`
@@ -313,7 +313,7 @@ for engine in "${ENGINES[@]}"; do
   # own script directory — invoking it by absolute path alone while cwd is still bench/ breaks
   # those (confirmed live: "FileNotFoundError: db/init.sql").
   # exec (not just a plain invocation) so the subshell's process image becomes start-ui-install.sh
-  # itself — $! then captures the actual script's pid, so stop_provisa's SIGINT reaches its real
+  # itself — $! then captures the actual script's pid, so stop_provisa's SIGTERM reaches its real
   # `trap cleanup EXIT INT TERM` directly rather than an intermediate subshell wrapper.
   engine_env "$engine"
   start_noop_collector

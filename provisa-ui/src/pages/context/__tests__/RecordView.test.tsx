@@ -130,6 +130,7 @@ const BOB: EntityRecord = {
     name_withheld: false,
     views: [VIEW],
     hidden_count: 0,
+    request_domains: [],
     domains: [],
   },
   sources: [

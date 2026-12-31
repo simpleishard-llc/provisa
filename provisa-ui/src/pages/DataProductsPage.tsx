@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { entityName } from "../components/entityName";
 import { PageTitle } from "../components/PageTitle";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -845,7 +846,7 @@ export function DataProductsPage() {
                             </Table.Td>
                             <Table.Td>
                               <Text size="xs" truncate="end">
-                                {p.domainId}
+                                {entityName("domain", p.domainId)}
                               </Text>
                             </Table.Td>
                             <Table.Td>

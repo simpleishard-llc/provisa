@@ -586,6 +586,71 @@ def test_a_store_started_again_at_another_port_is_followed_at_the_next_open(
     assert asyncio.run(_held(second_plane, node, now))
 
 
+def _write_at_the_schema_build(plane, machine: Machine, source_id: str) -> Path:
+    """The code of a built-in source written from its row at a schema build (REQ-2491,
+    ``builtin.write_from_tables``), which the model does not record: the file naming its store.
+    Neo4j has no such connector yet: its file stands for any other's."""
+    from types import SimpleNamespace
+
+    from provisa.codesource import builtin
+
+    row = asyncio.run(_sources(plane, machine.org))[source_id]
+    if row["type"] in builtin.TABLE_WRITTEN_TYPES:
+        mapping: dict = {}
+        builtin.write_from_tables(
+            source_id, row["type"], mapping, row, [], SimpleNamespace(org_id=machine.org)
+        )
+        code = builtin.code_directory(machine.org, source_id, mapping["content_hash"])
+    else:
+        code = builtin.code_directory(machine.org, source_id, "0" * 64)
+        code.mkdir(parents=True, exist_ok=True)
+        (code / "source.json").write_text(
+            json.dumps({"url": f"http://{row['host']}:{row['port']}"})
+        )
+    (written,) = code.iterdir()
+    return written
+
+
+@pytest.mark.parametrize(
+    ("prepared", "source_id", "port_env"),
+    [
+        ("sonnets", "vectors", "SONNETS_QDRANT_PORT"),
+        ("reviews", "purchases", "REVIEWS_NEO4J_HTTP_PORT"),
+    ],
+    indirect=["prepared"],
+)
+def test_code_written_at_a_schema_build_goes_with_the_address_it_was_written_for(
+    built, control_plane, second_plane, tmp_path, monkeypatch, source_id, port_env
+):
+    """Docker Image run 52735260266: the sonnets' template was refused for its Qdrant source's
+    code, which named the build's store and which no record in the model said was there."""
+    written = _write_at_the_schema_build(control_plane, built, source_id)
+    assert f"127.0.0.71:{built.stores[port_env]}" in written.read_text()
+
+    export = _export(control_plane, built, tmp_path / "templates", monkeypatch)
+    node = _node(tmp_path, built.demo, second_plane, export, monkeypatch)
+    code = node.data / "orgs" / node.org / "code" / "builtin" / source_id
+    assert not code.exists()
+
+    # The build of the template's runtime on the node writes it for the node's own store.
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    written = _write_at_the_schema_build(second_plane, node, source_id)
+    assert f"127.0.0.72:{node.stores[port_env]}" in written.read_text()
+    assert asyncio.run(_held(second_plane, node, built.marks)) == []
+
+    # An open that moves nothing leaves the code the template's runtime is serving.
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    assert written.is_file()
+
+    # A store started again elsewhere takes the code written for its old address with it.
+    node.stores = _stores(node.demo, "127.0.0.72", 62321, "nodekey")
+    node.up()
+    asyncio.run(demo_templates.serve_ready(node.demo))
+    assert not code.exists()
+    written = _write_at_the_schema_build(second_plane, node, source_id)
+    assert f"127.0.0.72:{node.stores[port_env]}" in written.read_text()
+
+
 @pytest.mark.parametrize("prepared", ["reviews"], indirect=True)
 def test_a_replica_not_built_from_the_templates_model_is_refused(
     built, control_plane, tmp_path, monkeypatch

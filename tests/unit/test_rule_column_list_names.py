@@ -60,8 +60,40 @@ _CLICKHOUSE = [
     f"INSERT INTO s.zones VALUES {_ZONE_ROWS}",
 ]
 
+#: A name read inside a derived table beside ``p`` and inside ``o``, by the relation it is read of.
+_BESIDE = (
+    "id IN (SELECT o.id FROM s.trips o WHERE {test} (SELECT 1 FROM s.trips p,"
+    " (SELECT 1 AS one FROM {read} WHERE fare > 15) AS q))"
+)
 _SWAPPED = "s.trips AS t(fare, id)"
 _ROWS: list[tuple[str, list[int]]] = [
+    # A derived table with no name: the rule gives it one of its own.
+    (
+        "id IN (SELECT id FROM (SELECT id, name FROM s.zones) WHERE EXISTS"
+        " (SELECT 1 FROM s.zones AS y(k, n) WHERE y.k = 1 AND name = 'b'))",
+        [2],
+    ),
+    (
+        "id IN (SELECT q FROM (SELECT z.id AS q, z.id AS fare FROM s.zones z) WHERE EXISTS"
+        " (SELECT 1 FROM s.trips AS t(a, b) WHERE t.a = fare AND t.b > 15))",
+        [2],
+    ),
+    (
+        "id IN (SELECT q FROM (SELECT z.id AS q, z.id AS name FROM s.zones z) WHERE EXISTS"
+        " (SELECT 1 FROM s.zones AS y(a, b) WHERE y.a = name AND y.b = 'b'))",
+        [2],
+    ),
+    (
+        "id IN (SELECT q.a FROM (SELECT * FROM (SELECT id FROM s.trips), s.zones z) AS q(a, b, n)"
+        " WHERE q.b = 1)",
+        [1, 2, 3, 10, 20],
+    ),
+    # A name a nearer relation goes by too.
+    (
+        "id IN (SELECT z.id FROM s.zones z WHERE EXISTS (SELECT 1 FROM s.trips AS t(x, y),"
+        " (SELECT 2 AS q) AS z WHERE t.x = z.q AND name = 'b'))",
+        [2],
+    ),
     # A name a USING join merges, read inside a query over a listed table.
     (
         "id IN (SELECT a.id FROM s.trips a JOIN s.zones z USING (id) WHERE EXISTS"
@@ -263,6 +295,7 @@ _ROWS: list[tuple[str, list[int]]] = [
         " (SELECT 1 FROM s.trips AS t(i, f) WHERE t.i = v.a AND f > 15))",
         [2],
     ),
+    ("id IN (SELECT v.a FROM (VALUES (1), (2)) AS v(a) WHERE v.a = 1)", [1]),
     # The row's own columns.
     ("EXISTS (SELECT 1 FROM s.trips AS t(fare, id) WHERE fare = trips.id AND id > 5)", [1, 2]),
     ("EXISTS (SELECT 1 FROM s.trips AS t(x, y) WHERE x = id AND y > 5)", [1, 2]),
@@ -273,6 +306,13 @@ _ROWS: list[tuple[str, list[int]]] = [
     ),
     ("EXISTS (SELECT 1 FROM s.zones AS z(fare, id) WHERE z.fare = trips.id AND id = 'b')", [2]),
     ("NOT EXISTS (SELECT 1 FROM s.trips AS t(a) WHERE fare > 15)", []),
+    ("EXISTS (SELECT 1 FROM s.trips AS t(a) WHERE fare > 15)", [1, 2, 3, 10, 20]),
+    # A column after a short list, where relations further out hold the name too.
+    *[
+        (_BESIDE.format(test=test, read=read), ids)
+        for test, ids in [("EXISTS", [1, 2, 3, 10, 20]), ("NOT EXISTS", [])]
+        for read in ["s.trips AS t(a)", "(SELECT * FROM s.trips) AS t(a)"]
+    ],
     # An output with no name is known not to be the one read.
     (
         "id IN (SELECT t.i FROM s.trips AS t(i, f) WHERE EXISTS"
@@ -500,15 +540,6 @@ _ORDERED_BY_AN_EXPRESSION = [
 #: Each names something not known to be one column.
 _REFUSED = [
     *_ORDERED_BY_AN_EXPRESSION,
-    # Read of a derived table with no name to qualify by.
-    "id IN (SELECT id FROM (SELECT id, name FROM s.zones) WHERE EXISTS"
-    " (SELECT 1 FROM s.zones AS y(k, n) WHERE y.k = 1 AND name = 'b'))",
-    "id IN (SELECT q FROM (SELECT z.id AS q, z.id AS fare FROM s.zones z) WHERE EXISTS"
-    " (SELECT 1 FROM s.trips AS t(a, b) WHERE t.a = fare AND t.b > 15))",
-    "id IN (SELECT q FROM (SELECT z.id AS q, z.id AS name FROM s.zones z) WHERE EXISTS"
-    " (SELECT 1 FROM s.zones AS y(a, b) WHERE y.a = name AND y.b = 'b'))",
-    "id IN (SELECT q.a FROM (SELECT * FROM (SELECT id FROM s.trips), s.zones z) AS q(a, b, n)"
-    " WHERE q.b = 1)",
     # A join in parentheses.
     "id NOT IN (SELECT g.fare FROM (s.trips AS t(fare, id) CROSS JOIN (SELECT 1 AS one) AS o)"
     " AS g WHERE g.id > 15)",
@@ -550,9 +581,6 @@ _REFUSED = [
     # A star of a relation outside its SELECT.
     "id IN (SELECT t.id FROM s.trips AS t WHERE EXISTS (SELECT 1 FROM s.trips AS t(i, f),"
     " LATERAL (SELECT t.*) AS q(a, b) WHERE q.b = 20))",
-    # A name a nearer relation goes by too.
-    "id IN (SELECT z.id FROM s.zones z WHERE EXISTS (SELECT 1 FROM s.trips AS t(x, y),"
-    " (SELECT 2 AS q) AS z WHERE t.x = z.q AND name = 'b'))",
     # A derived table PostgreSQL shows no other item of its FROM.
     "id IN (SELECT t.i FROM s.trips AS t(i, f), (SELECT z.id AS q FROM s.zones z"
     " WHERE z.id = t.i) AS l WHERE l.q = t.i)",
@@ -633,6 +661,18 @@ async def test_a_lateral_read(monkeypatch, postgres, rule, ids):
     assert lists._duckdb(read, _DDL) == ids
     text = await _written(monkeypatch, rule, "postgres")
     assert _ids(postgres.execute(text).fetchall()) == ids
+
+
+@pytest.mark.asyncio
+async def test_a_name_no_column_of_a_whole_list_has_is_read_further_out(monkeypatch, postgres):
+    """``t(a, b)`` renames every column of the table, so ``fare`` is ``o``'s. ClickHouse runs no
+    correlated read of this shape."""
+    rule = _BESIDE.format(test="EXISTS", read="s.trips AS t(a, b)")
+    assert lists._saved(monkeypatch, rule, _TRIPS) is None
+    read = await lists._physical(monkeypatch, rule, _TRIPS)
+    assert lists._duckdb(read, _DDL) == [2]
+    text = await _written(monkeypatch, rule, "postgres")
+    assert _ids(postgres.execute(text).fetchall()) == [2]
 
 
 @pytest.mark.parametrize("rule", _REFUSED)

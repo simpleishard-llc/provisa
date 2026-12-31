@@ -141,8 +141,8 @@ def test_a_view_answers_a_nested_query_as_its_tables(con, case):  # noqa: F811
 
 
 _CLICKHOUSE = [
-    "CREATE DATABASE public ENGINE = Memory",
-    "CREATE DATABASE mv ENGINE = Memory",
+    "CREATE DATABASE public",
+    "CREATE DATABASE mv",
     "CREATE TABLE public.orders(id Int32, customer_id Nullable(Int32), region Nullable(String),"
     " amount Nullable(Int32), flag Nullable(Int32)) ENGINE = Memory",
     "INSERT INTO public.orders VALUES (1,10,'us',5,1),(2,10,'us',7,0),(3,11,'EU',9,1),"

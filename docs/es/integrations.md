@@ -81,11 +81,14 @@ La exploración del esquema (`getTables`, `getColumns`, claves primarias y forá
 
 Descargue [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (siempre la última versión) y agréguelo a la ruta de drivers de su herramienta.
 
-URL JDBC:
+La URL JDBC indica la dirección HTTP del servidor. Si el servidor tiene una dirección `https://`, póngala después de `jdbc:provisa:`:
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
+
+La segunda forma es HTTP sin cifrar. Sin puerto en la URL, el controlador supone que Flight está en 8815. Con una URL https, la conexión Flight también usa TLS, y el controlador comprueba el certificado y el nombre de host del servidor.
 
 La autenticación usa las propiedades JDBC estándar `user` / `password`. El controlador las cambia por un token de sesión y lo envía en cada solicitud; un inicio de sesión rechazado hace fallar la conexión con el estado y el motivo del servidor. Provisa deriva el rol de la identidad con la que se inició sesión. La propiedad opcional `role` (o `?role=` en la URL) pide actuar como un rol que tiene el usuario, o un conjunto separado por comas de ellos; un rol que el usuario no tiene se rechaza. En un despliegue sin proveedor de autenticación no hay inicio de sesión, y el nombre de usuario se toma como el rol solicitado.
 
@@ -95,14 +98,14 @@ La autenticación usa las propiedades JDBC estándar `user` / `password`. El con
 
 1. Administrar → Drivers → Instalar Provisa JDBC
 2. Conectar → Otras bases de datos (JDBC)
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Ingrese su nombre de usuario y contraseña cuando se le solicite
 
 **DBeaver** (la vía JDBC; la vía pgwire está más arriba)
 
 1. Base de datos → Nueva conexión → JDBC
 2. Driver: agregue `provisa-jdbc.jar`
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Ingrese su nombre de usuario y contraseña en la pestaña de autenticación
 
 **Power BI.** Use la puerta de enlace ODBC con el puente Provisa JDBC-ODBC (incluido en el instalador).

@@ -377,6 +377,7 @@ CREATE TABLE IF NOT EXISTS table_columns (
     fake_stable  BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-1494
     fake_stable_version INTEGER,  -- REQ-1494: the portable definition version a stable fake is pinned to
     synthetic_rule TEXT,  -- REQ-1494, REQ-1939: laid over the fake, for synthetic generation
+    rules_from JSONB,  -- REQ-1922: the source columns a materialized view's column's rules were copied from
     fake_why JSONB,  -- REQ-2094: why the column's fake and synthetic rule are what they are
     embedding    BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-421, REQ-1919
     embedding_model TEXT,  -- REQ-421
@@ -1341,6 +1342,9 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_id INTEGER
 -- configuration declared it or a person grounded it. A derived grounding whose term is not
 -- curated is a draft: the config export does not state it and it goes with its table.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_derived BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-2141 (A SQL ALIAS IS NO CLASS): the business name the table had before its alias was first
+-- edited: its Class is proposed from that name, whatever the alias says since. NULL = never edited.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_name TEXT;
 -- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): TRUE when a person took technical off this
 -- table of a technical domain, bringing it back into the ontology; the removal sticks.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN NOT NULL DEFAULT FALSE;
@@ -3763,7 +3767,9 @@ CREATE TABLE IF NOT EXISTS reference_collections (
     -- REQ-2389: a crawl's link depth, the schemes and hosts it follows, its own sign-in
     depth            INTEGER NOT NULL DEFAULT 0,
     follow_schemes   JSONB NOT NULL DEFAULT '[]',
+    -- the list of hosts a crawl was given before it took an expression; only read
     follow_hosts     JSONB NOT NULL DEFAULT '[]',
+    follow_host_pattern TEXT,
     sign_in          JSONB,
     tenant_id        UUID
 );
@@ -3771,6 +3777,7 @@ CREATE TABLE IF NOT EXISTS reference_collections (
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS depth INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_schemes JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_hosts JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_host_pattern TEXT;
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS sign_in JSONB;
 
 CREATE TABLE IF NOT EXISTS reference_documents (

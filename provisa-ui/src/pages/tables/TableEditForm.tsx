@@ -37,6 +37,7 @@ import { discoversColumns, isCheckerSource } from "./tableSectionFields";
 import { DiscoverColumnsField } from "./DiscoverColumnsField";
 import { TableIdentitySection } from "./TableIdentitySection";
 import { TableAssociationsSection } from "./TableAssociationsSection";
+import { MaterializeRequestNotice } from "../../components/requests/MaterializeRequestNotice";
 import { TableLoadSection } from "./TableLoadSection";
 import { TableQuerySection } from "./TableQuerySection";
 import { TableQualitySection } from "./TableQualitySection";
@@ -224,6 +225,27 @@ export function TableEditForm({
         <Alert color="blue" data-testid="table-edit-hiding-only">
           {t("tableEditForm.hidingOnlyNote")}
         </Alert>
+      )}
+      {isView && !hidingOnly && (
+        <MaterializeRequestNotice
+          view={
+            editingTable.materialize
+              ? {
+                  domainId: editingTable.domainId,
+                  ...(editingTable.viewMetrics
+                    ? {
+                        viewMetrics: {
+                          metrics: editingTable.viewMetrics.metrics,
+                          dimensions: editingTable.viewMetrics.dimensions,
+                          filters: editingTable.viewMetrics.filters,
+                        },
+                      }
+                    : { viewSql: editingTable.viewSql }),
+                  tableId: savedTable?.id ?? null,
+                }
+              : null
+          }
+        />
       )}
       {/* The same seven sections as the read view, when the table is created and when it is
           edited. To a caller who may change only how columns are hidden the first five show

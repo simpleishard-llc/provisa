@@ -8,6 +8,7 @@ use arrow::datatypes::{DataType, Field, Float64Type, Int64Type, Schema};
 use chrono::{TimeZone, Utc};
 
 use crate::body;
+use crate::http::Headers;
 use crate::rows::{at_path, items, Column, Rows, Type, BATCH};
 use crate::url::Url;
 use crate::value::{dumps, parse, Form, Value};
@@ -232,4 +233,50 @@ fn a_document_that_is_not_an_openapi_sources_is_refused() {
         read(r#"{"type": "odata"}"#).unwrap(),
         "source type \"odata\" is not one served"
     );
+}
+
+#[test]
+fn a_refused_address_is_taken_to_the_sources_own_server_without_its_login() {
+    let own = Url::parse("https://api.test:8443").unwrap();
+    let other = Url::parse("http://u:p@[::1]:9/v1/q/slug?x=1").unwrap();
+    assert_eq!(other.server(), "http://[::1]:9");
+    assert_eq!(own.server(), "https://api.test:8443");
+    let taken = own.at_own_server(&other);
+    assert_eq!(taken.to_string(), "https://api.test:8443/v1/q/slug?x=1");
+    assert!(own.same_server(&taken) && taken.login().is_none());
+}
+
+#[test]
+fn a_refusal_elsewhere_says_which_credential_was_withheld() {
+    let own = Url::parse("https://api.test/v1").unwrap();
+    let other = Url::parse("https://other.test/v1?token=t").unwrap();
+    let mut headers = Headers::default();
+    headers.set("Accept", "application/json");
+    assert_eq!(crate::http::withheld(&own, &other, &headers, 401), None);
+    headers.set("X-Api-Key", "value-1");
+    assert_eq!(crate::http::withheld(&own, &other, &headers, 404), None);
+    assert_eq!(crate::http::withheld(&own, &own, &headers, 401), None);
+    for status in [401, 403] {
+        let said = crate::http::withheld(&own, &other, &headers, status).unwrap();
+        assert!(said.contains("X-Api-Key") && said.contains("https://other.test is not"));
+        assert!(said.contains("https://api.test") && !said.contains("value-1"));
+    }
+}
+
+#[test]
+fn an_address_is_at_the_sources_own_server_by_its_scheme_host_and_port() {
+    let source = Url::parse("https://api.test/v1").unwrap();
+    let own = |address: &str| source.same_server(&Url::parse(address).unwrap());
+    assert!(own("https://api.test/v2?p=2"));
+    assert!(own("https://API.test:443/"));
+    for elsewhere in [
+        "https://other.test/v1",
+        "https://api.test:8443/v1",
+        "http://api.test/v1",
+        "http://api.test:443/v1",
+        "https://api.test@other.test/v1",
+        "/v1",
+    ] {
+        assert!(!own(elsewhere), "{elsewhere}");
+    }
 }

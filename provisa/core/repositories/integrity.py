@@ -584,10 +584,16 @@ def names_in_sql(sql: str) -> tuple[set[str], set[str]]:
     return {name for _, name in said}, metric_names
 
 
-def _said_in_sql(sql: str) -> tuple[set[Said], set[str]]:
+def tables_in_sql(sql: str) -> set[Said]:
+    """The tables a SQL text names, each with what qualifies it (:meth:`TableNames.include`).
+    Read as a view's or a row filter's save reads it. ``ValueError`` for text that does not parse."""
+    return _said_in_sql(sql, read="postgres")[0]
+
+
+def _said_in_sql(sql: str, read: str | None = None) -> tuple[set[Said], set[str]]:
     """:func:`names_in_sql`, each relation with what qualifies it."""
     try:
-        statement = sqlglot.parse_one(sql)
+        statement = sqlglot.parse_one(sql, read=read)
     except SqlglotError as e:
         raise ValueError(f"SQL could not be parsed, so what it reads is unknown: {e}") from e
     relations: set[Said] = set()
