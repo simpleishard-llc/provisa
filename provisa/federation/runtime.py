@@ -898,18 +898,20 @@ class EngineRuntime:  # REQ-825, REQ-840
         """Land a source's ``rows`` into the materialization store through the write face — delegated
         to the backend so an embedded single-connection store (DuckDB, REQ-989) writes through the
         engine's own connection instead of a second connection onto the same file."""
-        return await self._backend.land_source_table(
-            self._state,
-            schema=schema,
-            table=table,
-            columns=columns,
-            rows=rows,
-            change_signal=change_signal,
-            watermark_column=watermark_column,
-            pk_columns=pk_columns,
-            match_floor=match_floor,
-            shape=shape,
-        )
+        # REQ-2087: the rows are not yet read by the role's rules.
+        with source_errors(of_a_role=True):
+            return await self._backend.land_source_table(
+                self._state,
+                schema=schema,
+                table=table,
+                columns=columns,
+                rows=rows,
+                change_signal=change_signal,
+                watermark_column=watermark_column,
+                pk_columns=pk_columns,
+                match_floor=match_floor,
+                shape=shape,
+            )
 
     @property
     def takes_arrow(self) -> bool:
@@ -926,9 +928,10 @@ class EngineRuntime:  # REQ-825, REQ-840
     ) -> None:
         """Append ``batch`` to the store table ``schema.table`` as the bound engine's store takes
         a bulk load, no value of it written into a statement (REQ-990, REQ-2404)."""
-        await self._backend.append_arrow(
-            self._state, schema=schema, table=table, columns=columns, batch=batch
-        )
+        with source_errors(of_a_role=True):  # REQ-2087, as land_source_table
+            await self._backend.append_arrow(
+                self._state, schema=schema, table=table, columns=columns, batch=batch
+            )
 
     def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:
         """Where the replica of a source table lives in the bound engine's store (REQ-1912) —

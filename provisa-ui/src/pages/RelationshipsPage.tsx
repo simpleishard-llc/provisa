@@ -63,6 +63,7 @@ import { AddRelationshipForm } from "../components/relationships/AddRelationship
 import { useRelationshipLinkActions } from "../components/relationships/useRelationshipLinkActions";
 import { RelationshipRow } from "../components/relationships/RelationshipRow";
 import { RelationshipDetail } from "../components/relationships/RelationshipDetail";
+import { relationshipSectionOf } from "../components/relationships/relationshipSections";
 import { SplitPane } from "../components/list/SplitPane";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, shownBy } from "../components/list/leftOut";
@@ -726,6 +727,9 @@ export function RelationshipsPage() {
   ) : selectedRel ? (
     <RelationshipDetail
       rel={selectedRel}
+      // REQ-2366: the open tab is in the address, the same in the read view and the edit form.
+      section={relationshipSectionOf(detail.tab)}
+      onSection={detail.setTab}
       editingRel={editingRel}
       setEditingRel={setEditingRel}
       // A line of the system's own (the ERD draws them), and a generated relationship (REQ-2281),

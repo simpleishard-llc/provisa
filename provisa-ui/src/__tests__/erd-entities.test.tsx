@@ -169,6 +169,7 @@ function Relationships() {
       {rel && (
         <RelationshipRead
           rel={rel}
+          section="join"
           junction={ENTITY_TABLES.tables.find((t) => t.id === rel.viaTableId)}
           tableDomainById={{}}
           domainsEnabled={false}

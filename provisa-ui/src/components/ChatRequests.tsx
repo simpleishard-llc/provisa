@@ -14,6 +14,7 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Alert,
   Box,
   Button,
   Checkbox,
@@ -274,6 +275,13 @@ export function ChatDialogs({
         polly={polly}
       >
         <FormLayout>
+          {confirmState?.refused !== undefined && (
+            <FormField size="full">
+              <Alert color="yellow" data-testid="chat-confirm-refused" style={WRAP}>
+                {confirmState.refused}
+              </Alert>
+            </FormField>
+          )}
           <FormField size="full">
             <Text size="sm">{confirmState?.message}</Text>
           </FormField>
