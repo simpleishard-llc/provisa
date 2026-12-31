@@ -17,7 +17,7 @@ Each target language gets a distinct system prompt with:
   - Prior compiler error for self-correction on retry
 """
 
-# Requirements: REQ-355, REQ-356, REQ-358, REQ-2473
+# Requirements: REQ-355, REQ-356, REQ-358, REQ-2427, REQ-2473
 
 from __future__ import annotations
 
@@ -38,6 +38,32 @@ NEEDS_A_VALUE = (
     "states the value, and otherwise read another table that lists such rows."
 )
 
+#: REQ-2427, THE COLUMNS OF AN ANSWER: what an answer shows is the role's rights and the question's
+#: words, never the model's choice. The schema each prompt carries lists what the role is served.
+EVERY_COLUMN: dict[NlTarget, str] = {
+    "sql": (
+        "Columns: when the question names no columns of what it asks for, select every column the "
+        "schema lists for that table, in its order, and never leave one out or choose among "
+        "them. When it names columns, select those. An aggregate or a grouping selects only what "
+        "it groups by and computes."
+    ),
+    "graphql": (
+        "Fields: when the question names no fields of what it asks for, select every field the "
+        "SDL lists on that type, in its order, and never leave one out or choose among them: "
+        "each scalar field, and each nested record with all of its own fields. Leave out only "
+        "the fields whose names begin with an underscore, and a relationship to another type "
+        "the question does not ask for. When it names fields, select those. An aggregate or a "
+        "grouping selects only what it groups by and computes."
+    ),
+    "cypher": (
+        "Properties: when the question names no properties of what it asks for, return every "
+        "property the schema lists for that node, each by name and in its order, and never leave "
+        "one out or choose among them; leave out only those whose names begin with an "
+        "underscore. When it names properties, return those. An aggregate or a grouping returns "
+        "only what it groups by and computes."
+    ),
+}
+
 _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
     "cypher": (
         "Generate a read-only Cypher query (no CREATE, MERGE, SET, DELETE, DETACH, REMOVE).\n"
@@ -51,6 +77,7 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
         "do not invent or guess labels.\n"
         "For aggregations like COUNT, use WITH + RETURN.\n"
         f"{NEEDS_A_VALUE} Such a table's root field in the SDL has a required argument.\n"
+        f"{EVERY_COLUMN['cypher']}\n"
         "Cypher can express everything SQL can and more — always generate a Cypher query. "
         "Never respond NOT_APPLICABLE.\n"
         "Return only the Cypher query — no explanation, no markdown fences."
@@ -58,6 +85,7 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
     "graphql": (
         "Generate a GraphQL query (read-only, no mutations or subscriptions).\n"
         "Use only fields and types present in the schema SDL below.\n"
+        f"{EVERY_COLUMN['graphql']}\n"
         "The query must select exactly ONE root field — one question is one query. When the "
         "question spans two tables, reach the second through a nested relationship field on the "
         "first, or group/aggregate over the relationship; never list two tables side by side as "
@@ -107,6 +135,7 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
         "(e.g. if the SDL defines 'type ps_users', the SQL table name is ps_users).\n"
         "Do NOT prefix table names with any schema or catalog (no 'public.', no catalog qualifiers).\n"
         "Use only tables and columns present in the schema SDL below.\n"
+        f"{EVERY_COLUMN['sql']}\n"
         "Do not use vendor-specific syntax; write standard SQL (postgres dialect).\n"
         "SQL can express everything GraphQL and Cypher can and more (GROUP BY, aggregates, joins, "
         "window functions) — always generate a SQL query. Never respond NOT_APPLICABLE.\n"

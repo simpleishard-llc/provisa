@@ -50,7 +50,12 @@ import {
   type ChartChoices,
   sourceOf,
 } from "../../components/agent-widgets/pageValues";
-import { PartOfRows, RowsChart, type RowsResult } from "../../components/agent-widgets/RowsChart";
+import {
+  LeftOutColumns,
+  PartOfRows,
+  RowsChart,
+  type RowsResult,
+} from "../../components/agent-widgets/RowsChart";
 import { SideFold } from "../../components/collapsible/SideFold";
 import { HowAnswered } from "../nl/HowAnswered";
 import { ResultTable } from "../nl/ResultTable";
@@ -342,6 +347,7 @@ function TableBlock(props: BlockProps) {
             madeBy={r.made_by}
             {...tableKept(props.of, props.block)}
           />
+          <LeftOutColumns result={r} />
           <PartOfRows result={r} />
         </>
       )}

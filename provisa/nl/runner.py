@@ -1305,7 +1305,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             return None
         key = (source, query if source == target else strict_graphql[0])
         account = accounts[key]
-        return None if account is None else account.to_dict(sent[source], key[1])
+        return None if account is None else account.to_dict(sent[source], key[1], nl_query)
 
     async def _governed(target: NlTarget, query: str, own: Any = None) -> str | None:
         """``own``: the SQL tree Provisa wrote ``query`` from (strict's compiled GraphQL), run as
