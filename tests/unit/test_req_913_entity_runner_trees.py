@@ -158,6 +158,7 @@ def _built(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[exp.Expr]]:
             lambda s: runner.read_weights(s, "comp'any", DOMAINS, ["o'neil", "acme", "acme"])
         ),
         "blocks": _read(lambda s: runner.read_blocks(s, "comp'any", DOMAINS)),
+        "held": _read(lambda s: runner.read_held(s, "comp'any", DOMAINS)),
         "column_aliases": _read(lambda s: runner.read_column_aliases(s, "comp'any", DOMAINS)),
         "hub_rows": _through_entity_store(
             monkeypatch, lambda: _entity_text._hub_rows(None, "comp'any"), []
@@ -263,6 +264,7 @@ async def _every_read(store: EngineStore) -> None:
     await runner.read_vetoes(store, "company", DOMAINS)
     await runner.read_weights(store, "company", DOMAINS, ["acme"])
     await runner.read_blocks(store, "company", DOMAINS)
+    await runner.read_held(store, "company", DOMAINS)
     await runner.read_column_aliases(store, "company", DOMAINS)
 
 

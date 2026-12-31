@@ -77,6 +77,7 @@ ENTITY: dict[str, Any] = {
     "name_frequency_threshold": 0.05,
     "blocking_keys": ["phonetic", "prefix:3"],
     "block_size_limit": 50,
+    "hub_size_limit": 60,
     "closed": True,
 }
 
@@ -356,7 +357,9 @@ async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypa
     async with _store(control_plane, monkeypatch) as conn:
         await _apply(conn, _raw(plain))
         # The design default limit is stored, and written back as the number it is.
-        assert _blocks(await store_model(conn)) == [{**plain, "block_size_limit": 1000}]
+        assert _blocks(await store_model(conn)) == [
+            {**plain, "block_size_limit": 1000, "hub_size_limit": 1000}
+        ]
 
 
 @pytest.mark.parametrize(
@@ -537,7 +540,7 @@ async def test_a_keyed_entity_is_declared_by_its_authoritative_key_alone(
         # The authoritative source is the keyed entity's one canonical source.
         assert entity["canonical"] == [{"table_id": inquiries, "column_name": "id"}]
         model = await store_model(conn)
-        assert _blocks(model) == [{**KEYED, "block_size_limit": 1000}]
+        assert _blocks(model) == [{**KEYED, "block_size_limit": 1000, "hub_size_limit": 1000}]
         await _apply(conn, with_store_model(raw, model))
         assert await _grounded(conn) == {("inquiries", "id", "key", None, None)}
 
@@ -709,7 +712,14 @@ async def test_an_entity_a_steward_edits_through_the_api_is_written_back_as_edit
         await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         await _apply(conn, _raw(ENTITY))
     await entities_router.update_entity(
-        _request({"disclosure": "count", "fuzzy_threshold": None, "block_size_limit": 75}),  # type: ignore[arg-type]
+        _request(
+            {
+                "disclosure": "count",
+                "fuzzy_threshold": None,
+                "block_size_limit": 75,
+                "hub_size_limit": 80,
+            }
+        ),  # type: ignore[arg-type]
         "party",
     )
     await entities_router.add_alias(
@@ -721,6 +731,7 @@ async def test_an_entity_a_steward_edits_through_the_api_is_written_back_as_edit
     expected = {k: v for k, v in ENTITY.items() if k != "fuzzy_threshold"}
     expected |= {
         "block_size_limit": 75,
+        "hub_size_limit": 80,
         # REQ-2281 (amended 2026-12-04): an alias is kept as written.
         "aliases": [{"alias": "Bob", "canonical": "Robert"}, *ENTITY["aliases"]],
     }

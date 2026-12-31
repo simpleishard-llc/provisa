@@ -94,6 +94,9 @@ WEIGHTS_TABLE = "entity_name_weights"
 #: REQ-2374: the name of each domain's blocks table: the blocks of its rows past their entity's
 #: block size limit, never compared, in the store, never served; Context Health reads it.
 BLOCKS_TABLE = "entity_blocks"
+#: REQ-2375: the name of each domain's held table: the hub rows holding a row of its that gather too
+#: much to merge, held for a steward, in the store, never served; Context Health reads it.
+HELD_TABLE = "entity_held"
 #: REQ-2281 (amended 2026-12-03): the name of each domain's column alias table: the aliases its
 #: alias columns hold, each with the names it maps to, in the store, never served; Context Health
 #: and the text scanner's vocabulary read it.
