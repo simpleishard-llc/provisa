@@ -169,7 +169,7 @@ Ein Segmented Control oben im Entity/Fact-Formular wechselt zwischen **Entity (d
 | Domain | ja | Domain, zu der die MV gehört |
 | Entity key | ja | Komma-getrennte Schlüsselspalte(n), z. B. `id` |
 | Attributes | nein | Komma-getrennte Attributspalten, z. B. `name, region, tier` |
-| History | nein | `none` / `scd2` / `snapshot`; Standard ist `none` |
+| Keep history (Time Travel) | nein | `Off` oder `Bitemporal`; Standard ist `Off` |
 | Valid time | mit History | Die Spalte mit dem Datum, das Ihr Unternehmen dem Datensatz gibt |
 | Recorded time | mit History | Die Spalte mit dem Zeitpunkt, zu dem diese Version erfasst oder geändert wurde |
 
@@ -640,6 +640,42 @@ GROUP BY "order_id", "customer_id"
 Das Modell entscheidet nicht über die Methodik. Grain, Konformität, SCD-Wahl und die
 Hub/Satellite-Aufteilung bleiben Entscheidungen des Modellierers. Provisa führt sie aus.
 
+## Berechnete Spalten {: #computed-columns }
+
+Eine **berechnete Spalte** ist ein Wert, der aus den anderen Spalten derselben Zeile ermittelt wird, etwa ein vollständiger Name oder ein Nettobetrag. Sie schreiben sie einmal an der Tabelle, und jede Abfrage, die sie liest, bekommt dieselbe Definition.
+
+Öffnen Sie die Tabelle auf der Seite Tables, bearbeiten Sie sie und wählen Sie **Computed column** in ihrem Abschnitt Columns. Geben Sie der Spalte einen Namen und einen Ausdruck und speichern Sie dann die Tabelle. In einer Konfigurationsdatei führen Sie sie unter der Tabelle auf:
+
+```yaml
+tables:
+  - source_id: sales-pg
+    domain_id: sales
+    schema: public
+    table: orders
+    columns:
+      - name: amount
+      - name: discount
+    computed_columns:
+      - name: net_amount
+        expression: "amount - coalesce(discount, 0)"
+      - name: is_large
+        expression: "net_amount > 10000"
+```
+
+Der Ausdruck ist PostgreSQL-SQL, gleich welche Datenbank die Tabelle enthält. Er kann eine andere berechnete Spalte verwenden, wie `is_large` es hier tut. Aggregate, Fensterfunktionen, Subqueries und Spalten anderer Tabellen werden beim Speichern abgelehnt, ebenso zwei Spalten, die voneinander abhängen. Ein Aggregat über viele Zeilen gehört in eine [Metrik](#metrics).
+
+Sie lesen eine berechnete Spalte in SQL über ihren Namen, wie jede gespeicherte: in der Select-Liste, einem Filter, einem Join, einer Gruppierung oder einer Sortierung. Sie ist schreibgeschützt.
+
+```sql
+SELECT is_large, sum(net_amount)
+FROM sales.orders
+GROUP BY is_large;
+```
+
+Der Wert wird aus dem berechnet, was Ihre Rolle lesen kann. Ist eine verwendete Spalte für Sie maskiert, sieht der Ausdruck den maskierten Wert. Ist diese Spalte für Sie verborgen, ist es die berechnete auch. Eine Regel kann auch die berechnete Spalte selbst maskieren oder verbergen.
+
+Provisa sendet den Ausdruck an die Quelle, wenn die Quelle ihn exakt auswerten kann. Sonst berechnet ihn die Engine aus den Spalten, die sie liest. `EXPLAIN` sagt für jede berechnete Spalte, welches von beiden geschehen ist. In der [Lineage](lineage.md) erscheint die berechnete Spalte als eigener Schritt zwischen den gespeicherten Spalten und dem, was sie liest, mit ihrem Ausdruck an der Linie.
+
 ## Metriken {: #metrics }
 
 Eine **Metrik** ist eine benannte, gesteuerte Aggregatdefinition ohne eigene Granularität. Die Granularität, also die Dimensionen, nach denen das Aggregat aufgeschlüsselt wird, legt der Aufrufer zur Abfragezeit fest und nicht bei der Definition. Das unterscheidet eine Metrik von einer Sicht. Eine Sicht legt die Granularität beim Erstellen fest, eine Metrik bleibt offen, bis sie abgefragt wird.
@@ -654,9 +690,10 @@ Eine **Metrik** ist eine benannte, gesteuerte Aggregatdefinition ohne eigene Gra
 | `description` | nein | Menschenlesbare Geschäftsdefinition |
 | `ai_context` | nein | Text für KI-Konsumenten; projiziert auf MCP-Tools, pg_description, GraphQL-Dokumentation und Ossie-Export |
 | `visible_to` | nein | Rollenliste; Standard ist `["*"]` (alle Rollen) |
+| `public` | nein | `true` führt die Metrik in jeder Domäne auf statt nur in den Domänen, zu denen ihre Tabellen gehören. Es gewährt nichts: `visible_to` entscheidet weiterhin, wer sie liest. Standard ist `false` |
 | `from_fact` | — | Wird automatisch gesetzt, wenn die Metrik aus einem Fact-Measure generiert wurde |
 
-Spaltenverweise im Ausdruck müssen mit ihrer Tabelle qualifiziert sein (`orders.amount`, nicht nur `amount`). Eine unqualifizierte Spalte ist beim Expandieren der Metrik ein harter Fehler, und nichts lässt sie mit einer Warnung durch.
+Spaltenverweise im Ausdruck müssen mit ihrer Tabelle qualifiziert sein (`orders.amount`). Eine unqualifizierte Spalte ist beim Expandieren der Metrik ein harter Fehler, und nichts lässt sie mit einer Warnung durch.
 
 Das Metrik-Repository validiert den Ausdruck bei jedem Schreibvorgang. Ein Ausdruck, der nicht
 geparst werden kann oder keine Aggregatfunktion enthält, wird abgelehnt; er wird niemals
@@ -758,11 +795,7 @@ auf eine Zeile, um ein schreibgeschütztes Detailpanel aufzuklappen; klicken Sie
 Inline-Erstellungskarte oberhalb der Tabelle. Die Löschbestätigung ist der einzige Dialog auf
 der Seite.
 
-Das Erstellungs-/Bearbeitungsformular bietet einen Drei-Wähler-Builder für Fact-basierte
-Metriken: Wählen Sie die Quell-Fact-Tabelle (gefiltert auf `modelingRole=fact`), eine
-Measure-Spalte und eine Aggregatfunktion (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`). Der Datentyp
-wird automatisch abgeleitet: `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type`
-(der Typ der Measure-Spalte). Das Ausdrucks-Textfeld bleibt das Hintertürchen für beliebige Ausdrücke.
+Das Erstellungs-/Bearbeitungsformular bietet einen Drei-Wähler-Builder für Fact-basierte Metriken: Wählen Sie die Quell-Fact-Tabelle (gefiltert auf `modelingRole=fact`), eine Measure-Spalte und eine Aggregatfunktion (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`). Der Datentyp wird automatisch abgeleitet: `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type` (der Typ der Measure-Spalte). Für alles andere geben Sie den Ausdruck selbst ein.
 
 ## Wechsel zwischen Engines {: #moving-between-engines }
 

@@ -118,6 +118,7 @@ Beide Views haben eine Zeile pro Entitätsdatensatz in Betrieb. Ausgeschlossene 
 - `hub_key`, der Schlüssel des Datensatzes und der Primärschlüssel der View;
 - `display_name`;
 - `aliases`, die normalisierten Namen, die seine Quellen tragen, verbunden durch `; `;
+- `sources`, die Tabellen mit einer zugeordneten Zeile, verbunden durch `, `;
 - eine Spalte pro Kennungsart, etwa `lei`;
 - eine Spalte pro Attribut mit dessen überlebendem Wert;
 - `authoritative_key`, für eine verschlüsselte Entität.

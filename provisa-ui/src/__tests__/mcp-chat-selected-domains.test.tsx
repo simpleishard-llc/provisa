@@ -13,6 +13,7 @@
 // chat panel's hook and the Explore page) send useViewDomains() as a list; no narrowing sends
 // none, so the server keeps the role's whole surface.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, screen, waitFor } from "@testing-library/react";
 import { useNavigate } from "react-router-dom";
@@ -71,6 +72,8 @@ const ctx = {
   runMutation: vi.fn(),
   runAdminMutation: vi.fn(),
   chooseFile: vi.fn(),
+  refusals: new RefusedChanges(),
+  refusedBefore: String,
   changed: vi.fn(),
   refuse: () => null,
 };

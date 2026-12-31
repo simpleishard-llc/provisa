@@ -62,6 +62,8 @@
     "howSentTerms_one": "{{count}} शब्द की परिभाषा",
     "howSentTerms_other": "{{count}} शब्दों की परिभाषाएँ",
     "howSentPassages_one": "संदर्भ लाइब्रेरी का {{count}} अंश",
-    "howSentPassages_other": "संदर्भ लाइब्रेरी के {{count}} अंश"
+    "howSentPassages_other": "संदर्भ लाइब्रेरी के {{count}} अंश",
+    "leftOut": "नहीं दिखाए गए कॉलम: {{columns}}",
+    "leftOutOf": "{{table}} ({{columns}})"
   }
 }

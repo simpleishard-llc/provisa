@@ -118,6 +118,7 @@ Entrambe le viste hanno una riga per ogni record dell'entità in servizio. I rec
 - `hub_key`, la chiave del record e la chiave primaria della vista;
 - `display_name`;
 - `aliases`, i nomi normalizzati che le sue fonti portano, uniti da `; `;
+- `sources`, le tabelle con una riga abbinata a esso, unite da `, `;
 - una colonna per tipo di identificatore, come `lei`;
 - una colonna per attributo, con il suo valore superstite;
 - `authoritative_key`, per un'entità con chiave.

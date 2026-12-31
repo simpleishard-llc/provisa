@@ -2483,14 +2483,18 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
 
     # -- reads lent a connection, as a direct PostgreSQL read is (REQ-2404) ----------------
 
-    def lends(self, statement: BoundStatement) -> bool:
+    def lends(self, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """Whether ``statement`` is read through the pool that lends its connections to the
         compiled adapter too (:meth:`lent_read`): one statement whose tree states it returns at
         most one batch (the read :meth:`run_sync` reads whole) and that names no in-place
         Databricks view, which is pointed at its table's snapshot before each statement
-        (:meth:`refresh_live_relations`)."""
+        (:meth:`refresh_live_relations`). ``streamed``: its reader takes the rows as they come, a
+        batch at a time (``DirectResultStream``), so any number of them."""
         most = _stated_bound(statement)
-        if most is None or most > _STREAM_BATCH_ROWS:
+        if streamed:
+            if not isinstance(statement.lowered, exp.Query):
+                return False
+        elif most is None or most > _STREAM_BATCH_ROWS:
             return False
         with self._dbx_lock:
             lowered = statement.text.lower()

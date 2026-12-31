@@ -24,6 +24,7 @@ from sqlalchemy import (
     String,
     bindparam,
     case,
+    cast as _sa_cast,
     delete as _delete,
     func as _sa_func,
     insert as _insert,
@@ -1795,6 +1796,23 @@ def _virtually_named(table_name: str) -> "ColumnElement[bool]":
     return (registered_tables.c.alias == table_name) | (
         (registered_tables.c.alias.is_(None)) & (registered_tables.c.table_name == table_name)
     )
+
+
+async def find_named_or_numbered(conn: "Connection", given: str) -> dict | None:  # REQ-2114
+    """The registered table a change through the admin API names: by the name
+    :func:`find_by_table_name` reads, or by its id. A name is read first, so a table named with
+    another table's id is the one meant. For a change made now, never for a declaration: an id is
+    one installation's own."""
+    named = await find_by_table_name(conn, given)
+    if named is not None:
+        return named
+    # REQ-2114: compared as text, so only the id as it is written is an id.
+    found = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(_sa_cast(registered_tables.c.id, String) == given)
+        )
+    ).fetchone()
+    return None if found is None else await get(conn, found.id)
 
 
 async def find_member(conn: "Connection", name: str, domain_id: str) -> dict | None:  # REQ-1634

@@ -247,7 +247,8 @@ class Client:
         return head
 
     def asked(self, query: str, pull: int = -1, **given: Any) -> tuple[Any, list[bytes]]:
-        """What the RUN was answered, and the records of the PULLs of ``pull`` each."""
+        """What the RUN was answered, with the notifications of the last PULL, and the records of
+        the PULLs of ``pull`` each."""
         (ran,) = self.said(msg.RUN, query, given, {})
         told = unpack(ran[2:]) if ran[1] == msg.SUCCESS else ran
         if ran[1] != msg.SUCCESS:
@@ -258,8 +259,10 @@ class Client:
             *sent, end = self.said(msg.PULL, {"n": pull})
             records += sent
             assert end[1] == msg.SUCCESS, end
-            if not unpack(end[2:]).get("has_more"):
-                return told, records
+            summary = unpack(end[2:])
+            if not summary.get("has_more"):
+                # REQ-1949: whether the row limit cut it is known at its end.
+                return {**told, "at_the_end": summary.get("notifications")}, records
 
 
 def _from_rows(boot: WorkerBoot, rows: bool) -> dict[str, int]:
@@ -523,7 +526,7 @@ def test_an_answer_cut_at_a_row_cap_below_its_size_is_the_one_from_rows(server, 
     assert before == after
     assert how in _ways(engine, query)
     assert len(after[1]) == 2
-    assert [n["title"] for n in after[0]["notifications"]] == ["statement.rows_cut"]
+    assert [n["title"] for n in after[0]["at_the_end"]] == ["statement.rows_cut"]
     assert recorded[0] == recorded[1]
 
 
@@ -531,7 +534,7 @@ def test_an_answer_cut_at_the_row_limit_says_so(server):
     with Client(server, "analyst", (5, 4)) as client:
         told, records = client.asked("MATCH (m:Many) RETURN m.id AS id")
     assert len(records) == 100
-    assert [n["title"] for n in told["notifications"]] == ["statement.rows_cut"]
+    assert [n["title"] for n in told["at_the_end"]] == ["statement.rows_cut"]
 
 
 def test_records_are_sent_from_any_row_to_the_end_of_its_batch():

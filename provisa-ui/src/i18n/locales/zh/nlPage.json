@@ -62,6 +62,8 @@
     "howSentTerms_one": "{{count}} 个术语的定义",
     "howSentTerms_other": "{{count}} 个术语的定义",
     "howSentPassages_one": "参考资料库的 {{count}} 个段落",
-    "howSentPassages_other": "参考资料库的 {{count}} 个段落"
+    "howSentPassages_other": "参考资料库的 {{count}} 个段落",
+    "leftOut": "未显示的列：{{columns}}",
+    "leftOutOf": "{{table}}（{{columns}}）"
   }
 }
