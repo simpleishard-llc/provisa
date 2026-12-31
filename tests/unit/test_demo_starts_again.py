@@ -12,7 +12,8 @@
 configuration (app.py, is_demo: rebuild_from_config), and between two starts the boot records the
 keys each source declares (startup_seed._resolve_pk_from_sources, REQ-2170). A key's ref follows
 its table's Class, so a file grounding a column its source declares UNIQUE to a term of its own
-was refused at the second start: v0.1.0-alpha.524 did not start again on its own database.
+was refused on a database where the column was a key already: v0.1.0-alpha.524 did not start on
+one v0.1.0-alpha.521 had laid out.
 
 Each shipped configuration is started as a deployment starts it, on a real control plane (embedded
 PostgreSQL), with the keys its own data files declare: twice, and once on the database an earlier
@@ -31,6 +32,7 @@ import sqlglot
 import sqlglot.expressions as exp
 from sqlalchemy import select
 
+from provisa.core import demo_secrets
 from provisa.core.config_loader import (
     parse_config,
     parse_config_dict,
@@ -44,6 +46,8 @@ from provisa.core.schema_org import (
     registered_tables,
     table_columns,
 )
+from provisa.core.secrets import resolve_secrets
+from provisa.core.secrets_store import bound_to_values
 from provisa.discovery import declared_keys as keys_module
 from provisa.discovery.declared_keys import DeclaredKeys, UniqueKey
 from provisa.executor.pool import SourcePool
@@ -123,10 +127,11 @@ async def start(plane, monkeypatch):  # noqa: F811
         scripts.clear()
         scripts.update(_script_keys(folder))
         async with plane.acquire() as conn:
-            await rebuild_from_config(config, conn)
+            with bound_to_values("default", demo_secrets.declared(folder)):
+                await rebuild_from_config(config, conn)
         for source in config.sources:
             if source.type.value == "sqlite" and not pool.has(source.id):
-                path = Path(source.path)
+                path = Path(resolve_secrets(source.path))
                 assert path.exists(), path
                 await pool.add(source.id, "sqlite", "", 0, str(path), "", "", made_at=0)
         await startup_seed._resolve_pk_from_sources()
@@ -251,6 +256,18 @@ async def test_the_demo_starts_on_the_database_an_earlier_release_laid_out(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("earlier", _EARLIER, ids=lambda p: p.stem)
 async def test_an_earlier_releases_file_starts_twice(start, earlier):
-    """The file a release shipped, under this code: which of them the second start refused."""
     for _start in range(2):
         await start(parse_config(earlier), _REPO / "config")
+
+
+@pytest.mark.asyncio
+async def test_each_releases_file_starts_on_the_database_of_the_one_before(start):
+    """One database upgraded release by release, as cloud's was. A file that grounded users.email
+    to a term of its own finds it a key on the customer class since the first of them."""
+    for release in _EARLIER:
+        for _start in range(2):
+            await start(parse_config(release), _REPO / "config")
+        assert (await _groundings()).get(("users", "email")) in (
+            None,  # 521 grounds no email
+            ("identifier", "customer"),
+        )
