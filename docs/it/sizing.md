@@ -11,15 +11,15 @@ Una singola esecuzione di dimensionamento è composta da più esecuzioni di benc
 | Esecuzione | Che cosa cambia | Che cosa fornisce |
 |---|---|---|
 | Baseline | Nulla: una colonna, una riga, nessun filtro, nessun join, senza cache | Il costo di base di una richiesta |
-| Esecuzioni per parametro | Un parametro di richiesta alla volta: campi, filtri, righe, join sulla stessa origine, join tra origini | Il costo che ciascun parametro aggiunge per unità |
+| Esecuzioni di richiesta | Una parte della richiesta alla volta: campi, filtri, righe, join sulla stessa origine, join tra origini | Il costo che ciascuna parte aggiunge per unità |
 | Esecuzioni di join tra origini | I valori del join tra origini, una volta con entrambi i lati letti dal vivo, una con entrambi da repliche, una con uno per tipo | Il costo di un join tra origini in base a come sono letti i suoi lati e il punto di pareggio tra lati live e lati replica |
 | Esecuzioni della cache | Ogni richiesta aderisce alla cache delle risposte, poi nessuna | Il costo di un hit e di un miss della cache |
 | Esecuzioni di replicazione | Un'origine letta dal vivo, poi da una replica | La frequenza oltre la quale una replica costa meno |
 | Esecuzioni dei worker | Processi worker e richieste in volo per worker | Worker per core fisico, richieste in volo per worker, quanto fornisce un core |
 
-Le esecuzioni per parametro, della cache e di replicazione sono eseguite per trasporto e per origine, e una volta per ogni motore di federazione indicato. Le esecuzioni dei worker sono eseguite per trasporto.
+Le esecuzioni di richiesta, della cache e di replicazione sono eseguite per trasporto e per origine, e una volta per ogni motore di federazione indicato. Le esecuzioni dei worker sono eseguite per trasporto.
 
-Per costo si intende qui il tempo di CPU di Provisa per richiesta, in millisecondi. Le esecuzioni per parametro non usano la cache, quindi il costo di un parametro non include mai l'effetto della cache.
+Per costo si intende qui il tempo di CPU di Provisa per richiesta, in millisecondi. Le esecuzioni di richiesta non usano la cache, quindi ciò che misurano non include mai l'effetto della cache.
 
 Dalle esecuzioni, `bench_report.py` adatta un modello di costo per motore, trasporto e origine: un costo di base più un costo per campo, filtro, riga e join, con un join tra origini costato in base a come sono letti i suoi due lati. Quando il motore gira come server a sé e la CPU del suo container è misurata, anche il motore ha un modello di costo. `sizing_guide.py` trasforma il report nella guida. Dato un contratto che descrive il tuo carico, dimensiona anche quel carico.
 
@@ -159,9 +159,9 @@ Quando puoi, esegui il generatore di carico su una macchina separata, così che 
   --setup acme.yaml --server-cpu-url http://10.0.0.5:9555/ --output-dir results/first
 ```
 
-L'agente risponde con una sola cifra, la stessa che legge `--server-pid`: `GET /` restituisce `{"pid": ..., "cpu_seconds": ...}`, i secondi di CPU cumulativi del processo server e dei suoi worker. Ogni altro percorso risponde 404 e ogni altro metodo viene rifiutato. Passa a un'esecuzione uno solo tra `--server-pid` e `--server-cpu-url`, mai entrambi.
+L'agente risponde con una sola cifra, la stessa che legge `--server-pid`: `GET /` restituisce `{"pid": ..., "cpu_seconds": ...}`, i secondi di CPU cumulativi del processo server e dei suoi worker. Ogni altro percorso risponde 404 e ogni altro metodo viene rifiutato. Passate a un'esecuzione `--server-pid` oppure `--server-cpu-url`.
 
-`--listen` è obbligatorio, perché l'agente non ha un indirizzo predefinito. Associalo a un indirizzo privato raggiungibile solo dal generatore di carico, mai a un'interfaccia pubblica, e fermalo (Ctrl+C) quando le esecuzioni sono finite.
+`--listen` è obbligatorio, perché l'agente non ha un indirizzo predefinito. Associalo a un indirizzo privato raggiungibile solo dal generatore di carico, e fermalo (Ctrl+C) quando le esecuzioni sono finite.
 
 ### 2. Pianificare le esecuzioni {: #2-plan-the-runs }
 
@@ -174,11 +174,11 @@ L'agente risponde con una sola cifra, la stessa che legge `--server-pid`: `GET /
   --engines pg,duckdb --engine-container pg=perf-engine-postgresql-1
 ```
 
-- `--physical-cores`: i core fisici del server, non i suoi thread hardware. Su Linux, `lscpu` mostra i core per socket e i socket; moltiplicali. Lo strumento non lo deduce mai.
+- `--physical-cores`: i core fisici del server. I thread hardware non contano. Su Linux, `lscpu` mostra i core per socket e i socket; moltiplicali. Lo strumento non lo deduce mai.
 - `--shared-host`: `yes` quando le tue origini o il generatore di carico girano sull'host del server. Competono allora con Provisa per i suoi core, e la guida lo segnala.
 - `--workers` e `--request-threads`: i processi worker e le richieste in volo per worker da provare. Indica entrambi o nessuno.
 - `--replication` e `--ttl`: aggiungono le esecuzioni live e replica per ogni origine, con la replica aggiornata ogni `--ttl` secondi. Anche le esecuzioni di join tra origini che leggono da repliche richiedono `--ttl`.
-- `--engines`: i motori di federazione da misurare, `pg` per default. Ogni esecuzione per parametro è pianificata una volta per motore; il motore si imposta all'avvio del server, quindi le esecuzioni di ciascun motore richiedono di riavviare il server con quel motore.
+- `--engines`: i motori di federazione da misurare, `pg` per default. Ogni esecuzione di richiesta è pianificata una volta per motore; il motore si imposta all'avvio del server, quindi le esecuzioni di ciascun motore richiedono di riavviare il server con quel motore.
 - `--engine-container`: `ENGINE=CONTAINER` per un motore che gira come server nel proprio container, la cui CPU ogni esecuzione riporta. Ometti un motore che gira dentro Provisa (DuckDB).
 
 Il piano scrive un contratto per esecuzione e un `manifest.json`. Un'esecuzione che la distribuzione non può servire, come join su gRPC o una tabella che un trasporto non espone, è elencata nel manifest con il motivo. Non viene mai scartata in silenzio.
@@ -200,7 +200,7 @@ Da un altro host, usa `--server-cpu-url` al posto di `--server-pid`. Un'esecuzio
 
 Aggiungi `--apply-replication` a ogni esecuzione la cui voce del manifest ha `"apply_replication": true` (le esecuzioni di replicazione e quelle di join tra origini). Imposta la replicazione dichiarata dal contratto dell'esecuzione e la ripristina al termine.
 
-Ogni esecuzione porta un `server_env` nel manifest, e il server deve girare con esso. Quello di un'esecuzione per parametro è il suo motore, `{"PROVISA_ENGINE": "duckdb"}`; esegui tutte le esecuzioni di un motore, poi riavvia il server con il successivo. Quello di un'esecuzione dei worker aggiunge i suoi worker e il limite di richieste in volo, per esempio `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`. `PROVISA_WORKERS` è il numero di processi worker e `PROVISA_REQUEST_THREADS` imposta `concurrency.request_threads`, le richieste in volo che ogni worker esegue contemporaneamente. Attendi che ogni worker sia in servizio (`/health` riporta `workers.ready` su `workers.expected`) prima di avviare l'esecuzione.
+Ogni esecuzione porta un `server_env` nel manifest, e il server deve girare con esso. Quello di un'esecuzione di richiesta è il suo motore, `{"PROVISA_ENGINE": "duckdb"}`; esegui tutte le esecuzioni di un motore, poi riavvia il server con il successivo. Quello di un'esecuzione dei worker aggiunge i suoi worker e il limite di richieste in volo, per esempio `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`. `PROVISA_WORKERS` è il numero di processi worker e `PROVISA_REQUEST_THREADS` imposta `concurrency.request_threads`, le richieste in volo che ogni worker esegue contemporaneamente. Attendi che ogni worker sia in servizio (`/health` riporta `workers.ready` su `workers.expected`) prima di avviare l'esecuzione.
 
 ### 4. Costruire il report {: #4-build-the-report }
 
@@ -225,14 +225,14 @@ Senza `--setup` la guida contiene solo le sezioni di tuning. Con esso, la guida 
 
 La guida chiude questa sezione con una riga, per esempio: **12 core fisici, 24 processi worker, 2 richieste in volo per worker.** Sopra, una tabella mostra ogni trasporto e origine: la quota di richieste, la media di campi, filtri, righe e join, la quota di cache hit e la CPU che costa una richiesta.
 
-Una richiesta costa il modello di costo alle medie dei suoi parametri in caso di miss e il costo di hit misurato in caso di hit. La CPU di Provisa al secondo di un trasporto, divisa per quanto fornisce un core fisico, dà i suoi core fisici. La guida li somma tra i trasporti e arrotonda per eccesso. I worker sono i core per il maggior numero di worker per core richiesto da uno qualsiasi dei trasporti. Le richieste in volo per worker sono allo stesso modo il massimo richiesto da uno qualsiasi. Un'unica impostazione serve tutti.
+Una richiesta costa il modello di costo alle medie di campi, filtri, righe e join del carico di lavoro in caso di miss e il costo di hit misurato in caso di hit. La CPU di Provisa al secondo di un trasporto, divisa per quanto fornisce un core fisico, dà i suoi core fisici. La guida li somma tra i trasporti e arrotonda per eccesso. I worker sono i core per il maggior numero di worker per core richiesto da uno qualsiasi dei trasporti. Le richieste in volo per worker sono allo stesso modo il massimo richiesto da uno qualsiasi. Un'unica impostazione serve tutti.
 
 Lo strumento non dimensiona nulla che non abbia misurato. Una parte del carico per cui le esecuzioni non hanno un modello interrompe il dimensionamento con un messaggio che la nomina:
 
 - un motore che le esecuzioni non hanno misurato
 - un trasporto senza esecuzioni dei worker
 - un'origine senza modello di costo su quel trasporto
-- un parametro che le esecuzioni non hanno variato (variarlo, poi rieseguire)
+- una parte della richiesta che le esecuzioni non hanno variato (aggiungere esecuzioni che la variano, poi rieseguire)
 - un suggerimento di instradamento (`direct` o `federated`) su un'origine
 - un'impostazione di replicazione o un TTL diversi da quelli misurati
 - cache hit quando le esecuzioni non hanno cifre sulla cache
@@ -245,7 +245,7 @@ Il fattore di capacità è il numero di richieste al secondo che un core fisico 
 
 ### Quanto costa una richiesta {: #what-a-request-costs }
 
-Per ogni motore, trasporto e origine, affiancati: il costo di base di una richiesta senza cache, il costo che ogni campo, filtro, riga e join aggiunge e quanto bene il modello si adatta alle misurazioni (R², dove 1 è un adattamento perfetto). Un join tra origini ha tre costi, in base a come sono letti i suoi due lati: entrambi live, entrambi da repliche o uno per tipo. Un trattino significa che le esecuzioni non hanno variato quel parametro. Dove il motore gira come server a sé, una seconda tabella riporta allo stesso modo la CPU del motore, quindi una richiesta servita dal motore, come un join tra origini, vi mostra il proprio tempo motore. Usa queste cifre per vedere quanto costerebbe una modifica delle tue richieste prima di farla. Due campi in più per ogni richiesta, per esempio, aggiungono il doppio del costo per campo.
+Per ogni motore, trasporto e origine, affiancati: il costo di base di una richiesta senza cache, il costo che ogni campo, filtro, riga e join aggiunge e quanto bene il modello si adatta alle misurazioni (R², dove 1 è un adattamento perfetto). Un join tra origini ha tre costi, in base a come sono letti i suoi due lati: entrambi live, entrambi da repliche o uno per tipo. Un trattino significa che le esecuzioni non hanno variato quella parte. Dove il motore gira come server a sé, una seconda tabella riporta allo stesso modo la CPU del motore, quindi una richiesta servita dal motore, come un join tra origini, vi mostra il proprio tempo motore. Usa queste cifre per vedere quanto costerebbe una modifica delle tue richieste prima di farla. Due campi in più per ogni richiesta, per esempio, aggiungono il doppio del costo per campo.
 
 ### Che cosa aggiungono a una query le funzionalità di Provisa {: #what-provisas-features-add-to-a-query }
 
@@ -284,8 +284,8 @@ Provisa esegue un'istruzione direttamente sulla sua origine solo quando supera o
 |-------|------------|
 | one source | l'istruzione legge più di un'origine, a meno che condividano un database e un login |
 | dialect | il dialetto dell'origine non può scrivere un costrutto dell'istruzione, compreso l'accesso a percorsi JSON e una funzione di espressione SQL che non può scrivere |
-| access path | il tipo di origine non ha un driver diretto (MongoDB, Cassandra, Redis, Neo4j, SQLite, JDBC, lakehouse, Kafka e pochi altri) |
-| not forced | un floor dell'operatore mette una tabella su una replica, l'istruzione legge colonne fittizie, o vale uno dei motivi qui sotto |
+| access path | il tipo di origine non ha un driver diretto (MongoDB, Cassandra, Redis, Neo4j, JDBC, lakehouse, Kafka e pochi altri) |
+| not forced | un floor dell'operatore mette una tabella su una replica, l'istruzione legge colonne fittizie, un file SQLite è remoto o risponderebbe all'istruzione diversamente dal motore, o vale uno dei motivi qui sotto |
 | complete dataset | l'origine ha un proxy e questo non può pianificare la lettura come dataset completo della tabella |
 
 "Not forced" fallisce anche quando una vista materializzata risponde all'istruzione, quando l'istruzione legge righe caricate, e quando un'origine non ha una connessione diretta sul nodo che serve la richiesta. Un suggerimento `route=engine` la manda al motore senza i controlli. Un suggerimento `route=direct` li prova e viene ignorato, con il motivo, quando uno fallisce.
@@ -295,6 +295,8 @@ Sulla route del motore, il motore esegue l'istruzione sulle righe che ha caricat
 Un caso rifiuta invece di leggere un'origine per intero. Un'origine solo live (oggi, Qdrant) non ha replica. Quando il motore risponde a un'istruzione su una di esse, legge dal vivo la parte di quella tabella e consegna le righe. La parte sono le colonne della tabella, le condizioni che toccano solo quella tabella (comprese le sue regole di riga), e un ordinamento per similarità con il suo `LIMIT` quando la tabella è letta da sola nel suo `SELECT`. Una parte senza condizione e senza top-k leggerebbe l'intera tabella, una replica con un altro nome. Provisa la rifiuta e nomina la tabella. Aggiungi una condizione sulla tabella, oppure un `LIMIT` con un ordinamento per similarità.
 
 #### Viste materializzate {: #materialized-views }
+
+Una vista materializzata aiuta soprattutto con una query semplice su un join costoso. Più la query è complessa in partenza, o più la governance vi aggiunge, meno è probabile che corrisponda a una vista. Una query che non corrisponde legge le tabelle di base.
 
 Provisa associa una vista dopo la governance, sull'istruzione che porta già le regole di riga e le maschere del ruolo. Le concessioni proprie della vista non vengono consultate. Una vista dà velocità senza cambiare ciò che un ruolo vede.
 

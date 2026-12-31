@@ -136,7 +136,7 @@ flowchart TD
 | **Materialize** | Quelle hat keinen Federation-Connector; zuerst nach S3/PG abrufen und cachen |
 | **Mutation** | Ein Schreibvorgang: der eigene Treiber der Quelle, wenn sie einen hat; sonst die Engine, über einen Connector, der die Quelle schreibt |
 
-Das Routing verbraucht die Ausgabe der Post-Governance-Optimierungsstufe, nie das vor der Optimierung geregelte SQL. Governance kann Quellen HINZUFÜGEN (RLS-Subquery-Prädikate); die Optimierungsstufe kann sie ENTFERNEN (Hot-Table-VALUES-CTE-Inlining, API-Cache-Rewrites, Union-Branch-Pruning). Eine föderierte Abfrage, die nach dem Inlining zu einer einzigen Live-Quelle kollabiert, wird daher als direkt neu geroutet.
+Das Routing verbraucht die Ausgabe der Post-Governance-Optimierungsstufe. Governance kann Quellen HINZUFÜGEN (RLS-Subquery-Prädikate); die Optimierungsstufe kann sie ENTFERNEN (Hot-Table-VALUES-CTE-Inlining, API-Cache-Rewrites, Union-Branch-Pruning). Eine föderierte Abfrage, die nach dem Inlining zu einer einzigen Live-Quelle kollabiert, wird daher als direkt neu geroutet.
 
 ### Multi-Root-Abfragen {: #multi-root-queries }
 
@@ -188,7 +188,7 @@ Die Optimierungsstufe schreibt die geregelte Anweisung so um, dass es auf jeder 
 
 ### Planen und routen {: #plan-and-route }
 
-Die Federation-Engine ist der Standard; das Routing liest die optimierten Quellen, nie die geregelten. Eine Anweisung läuft nur dann direkt auf ihrer Quelle, wenn sie alle sechs Gatter der Reihe nach besteht. Das erste Gatter, das sie nicht besteht, benennt den Grund.
+Die Federation-Engine ist das Standardziel, und das Routing liest die optimierten Quellen. Eine Anweisung läuft nur dann direkt auf ihrer Quelle, wenn sie alle sechs Gatter der Reihe nach besteht. Das erste Gatter, das sie nicht besteht, benennt den Grund.
 
 | Gatter | Was wird geprüft |
 |---|---|
@@ -361,11 +361,13 @@ Zugangsdaten für Cloud-Storage reisen in den `federation_hints` der Quelle (sie
 
 ### Columnar-Materialisierungs-Writes {: #columnar-materialization-writes }
 
-`Connection.bulk_copy` in `provisa/core/database.py` wählt den schnellsten Bulk-Ingest-Pfad pro Store-Dialekt: binäres `COPY` (asyncpg `copy_records_to_table`) für PostgreSQL-Stores und ein einzelnes vorbereitetes `executemany`-Statement für alle anderen relationalen Stores. Der eingebettete DuckDB-Store landet über `land_duckdb_native` in `store_connection.py`: ein `executemany`-Aufruf für den gesamten Batch, nie eine Pro-Zeile-Schleife.
+`Connection.bulk_copy` in `provisa/core/database.py` wählt den schnellsten Bulk-Ingest-Pfad pro Store-Dialekt: binäres `COPY` (asyncpg `copy_records_to_table`) für PostgreSQL-Stores und ein einzelnes vorbereitetes `executemany`-Statement für alle anderen relationalen Stores. Der eingebettete DuckDB-Store landet über `land_duckdb_native` in `store_connection.py`: ein `executemany`-Aufruf für den gesamten Batch.
 
 ## Große-Ergebnis-Umleitung {: #large-result-redirect }
 
 Ergebnisse, die einen Zeilenschwellenwert überschreiten, werden statt inline zurückgegeben zu S3-kompatiblem Storage (MinIO) umgeleitet.
+
+Eine GraphQL-Antwort in JSON über HTTP ist die Ausnahme. Sie wird in jeder Größe inline gestreamt und nur umgeleitet, wenn die Anfrage es verlangt. Provisa schreibt die Liste jedes Root-Felds nach Redis, während die Zeilen eintreffen, und streamt den Rumpf dann von dort. Siehe [Redis für große GraphQL-Antworten dimensionieren](configuration.md#size-redis-for-large-graphql-answers).
 
 ### Redirect-Modi {: #redirect-modes }
 
@@ -395,10 +397,10 @@ Eine Datei, die älter als `redirect.ttl` ist, wird mit 404 beantwortet und gel�
 | Header | Effekt |
 | -------- | -------- |
 | `X-Provisa-Redirect-Format: <mime>` | Umleitung in diesem Format (impliziert Erzwingung, sofern kein Schwellenwert gesetzt) |
-| `X-Provisa-Redirect-Threshold: N` | Nur umleiten, wenn das Ergebnis N Zeilen überschreitet |
-| `X-Provisa-Redirect: true` | Umleitung mit Standardformat erzwingen |
+| `X-Provisa-Redirect-Threshold: N` | Umleiten, wenn das Ergebnis mehr als N Zeilen hat, sonst inline antworten; N darf die Schwelle des Betreibers nicht überschreiten |
+| `X-Provisa-Redirect: true` | Umleitung bei jeder Größe erzwingen, im Standardformat, sofern keines genannt ist |
 
-Diese Header implementieren clientgesteuerte Umleitung.
+Diese Header setzen die vom Client gesteuerte Umleitung um. Sie gelten für `/data/graphql`, `/data/sql`, `/data/rest`, `/data/jsonapi` und `/data/cypher`. Die Header für Format und Schwelle brauchen keinen weiteren Header. gRPC nimmt dieselben Namen als Aufruf-Metadaten, und Bolt nimmt `provisa_redirect`, `provisa_redirect_format` und `provisa_redirect_threshold` als Transaktions-Metadaten. In GraphQL bewirkt `@redirect(format:, threshold:)` an der Operation dasselbe wie die Header.
 
 **Antwort:**
 
@@ -581,7 +583,7 @@ Die Refresh-Schleife läuft alle 30 Sekunden, prüft `get_due_for_refresh()` und
 | `api_source/` | REST-/GraphQL-/gRPC-API-Quellen mit PG-Cache |
 | `kafka/` | Kafka-Topic-Quellen, Sink, Schema Registry |
 | `auth/` | Pluggable Auth-Provider, Middleware, Rollenzuordnung |
-| `core/` | Konfiguration, Modelle, DB, Repositories, Secrets; Rollenmodell unterstützt `parent_role_id` und `flatten_roles()` für rekursive Rollenvererbung |
+| `core/` | Konfiguration, Modelle, DB, Repositories, Secrets; das Rollenmodell unterstützt `parents` und `flatten_roles()` für die Rollenvererbung; `standard_roles.yaml` definiert die Standardrollen |
 | `hasura_v2/` | Hasura-v2-Metadaten-→-Provisa-Konfigurationskonverter |
 | `ddn/` | Hasura-DDN-Supergraph-→-Provisa-Konfigurationskonverter |
 | `mongodb/` | MongoDB-Quell-Connector |
@@ -608,7 +610,7 @@ Die Admin-Strawberry-GraphQL-API ist unter `/admin/graphql` (HTTP-Port 8001) ein
 
 Die Einstellungen gelten **pro Organisation**: Die Wahl jeder Organisation liegt über der Deployment-Konfiguration und gilt ab der nächsten Anfrage, ohne Neustart.
 
-**Modellzuweisungen pro Operation.** Sieben Operationen haben jeweils einen konfigurierbaren Vendor und Model-String:
+**Modellzuweisungen pro Operation.** Acht Operationen haben jeweils einen konfigurierbaren Vendor und Model-String:
 
 | Operation | Was sie antreibt |
 | --------- | -------------- |
@@ -619,6 +621,7 @@ Die Einstellungen gelten **pro Organisation**: Die Wahl jeder Organisation liegt
 | `table_selection` | Auswahl der Tabellen für den NL-Prompt |
 | `mcp_chat` | Die Tool-Use-Schleife des Chat-Assistenten-Panels |
 | `glossary_term_finding` | Begriffe finden. Es hat keinen Standard: Ein Scan wird abgelehnt, bis eines gewählt ist |
+| `library_pdf_structure` | Das Lesen eines unstrukturierten PDF- oder Klartextdokuments in der Referenzbibliothek. Es hat keinen Standard: siehe [Ein unstrukturiertes PDF lesen](#reading-an-unstructured-pdf) |
 
 Das Vendor-Feld akzeptiert jeden `aisuite`-kompatiblen Vendor (`anthropic`, `openai`, `groq`, `mistral`, `cohere` und andere) oder einen lokalen Endpunkt (`ollama`, `lmstudio`). Ein leerer Model-String entfernt den Override der Organisation und kehrt zum Deployment-Standard zurück.
 
@@ -627,6 +630,50 @@ Das Vendor-Feld akzeptiert jeden `aisuite`-kompatiblen Vendor (`anthropic`, `ope
 **Vektormodell-Registry.** Eine Liste von Embedding-Modellen (Felder: `id`, `provider`, `dimensions`, optional `api_key_env` und `base_url`, Flag `enabled`). Vollständiger Listenersatz: Jeder Eintrag muss `id`, `provider` und `dimensions` haben, sonst wird der Schreibvorgang mit `400` abgelehnt.
 
 **API-Schlüssel.** Der LLM-API-Schlüssel jedes Anbieters wird verschlüsselt über `provisa.core.org_secrets` gespeichert (siehe unten). Die Antwort auf `GET` sagt nur, ob für jeden Anbieter ein Schlüssel gesetzt ist, und gibt den Wert nie zurück. Ein leerer String für einen Anbieter löscht seinen Schlüssel. Bei einer Installation mit einer Organisation nutzen Aufrufe dieses Anbieters dann die Umgebungsvariable des Deployments. Auf einem Server mit vielen Organisationen hat der Anbieter keinen Schlüssel, und seine Aufrufe werden abgelehnt. Siehe [Woher ein KI-Schlüssel kommt](secrets.md#where-an-ai-key-comes-from).
+
+
+### Ein unstrukturiertes PDF lesen {: #reading-an-unstructured-pdf }
+
+Dieser Abschnitt behandelt neben PDFs auch Klartextdokumente (`.txt`).
+
+Ein PDF mit Lesezeichen, fortlaufenden Überschriftsnummern oder Überschriften, die sich deutlich vom Fließtext abheben, wird allein nach den Regeln der Referenzbibliothek gelesen. Klartext wird nach denselben Regeln gelesen, mit den Merkmalen, die er tragen kann: eine kurze, allein stehende Zeile, durchgehende Großbuchstaben, eine durch eine Reihe von `=` oder `-` unterstrichene Zeile, eine mit Doppelpunkt endende Zeile über einem eingerückten Block und Leerzeilen zwischen Blöcken. Ein Dokument ohne all das wird nach Position gelesen, und seine Abschnitte sind Schätzungen. Bei einem solchen Dokument kann das Modell der Org entscheiden, wie es gelesen wird.
+
+Dem Modell werden eine Auswahl der Zeilen des Dokuments und die Leseregeln gezeigt, und es antwortet mit dem Leseprofil des Dokuments:
+
+- wo das Inhaltsverzeichnis verläuft, oder dass es keines gibt;
+- wo das Register verläuft, oder dass es keines gibt;
+- was jede Überschriftsebene kennzeichnet.
+
+PDF und Klartext unterscheiden sich darin, wie das Profil diese Angaben verortet:
+
+|  | PDF | Klartext |
+|---|---|---|
+| Jede Beispielzeile trägt | ihre Seite, Text, Stil (Größe, fett, kursiv, Schriftart, Großbuchstaben), Überschriftsnummer und ob sie allein steht | ihre Zeilennummer, Text, Merkmale, Wortzahl, ob sie einen Block eröffnet, und Überschriftsnummer |
+| Inhaltsverzeichnis und Register werden verortet nach | Seite | Zeile |
+| Eine Überschriftsebene wird gekennzeichnet durch | Größe, fett, kursiv, durchgehende Großbuchstaben, Überschriftsnummer, Schriftart | durchgehende Großbuchstaben, Überschriftsnummer, Unterstreichung (`=` oder `-`), Alleinstehen, Doppelpunkt über einem eingerückten Block, Höchstzahl an Wörtern |
+
+Ebene 1 eines PDFs kann zum Beispiel fett, 14 pt und in Großbuchstaben sein und Ebene 2 mit 1.2 nummeriert und fett. Ebene 1 eines Klartexts kann in Großbuchstaben stehen und mit `=` unterstrichen sein und Ebene 2 mit 1.2 nummeriert.
+
+Die Regeln wenden dieses Profil dann auf jede Zeile an. Inhaltsverzeichnis und Register bleiben wie in jedem anderen Dokument aus den Abschnitten und Passagen heraus. Ein Profil, das nicht zum Dokument passt, wird nicht verwendet, und die Regeln lesen das Dokument allein. Ein Profil passt nicht, wenn:
+
+- eine Überschriftsebene ein Merkmal nennt, das das Format nicht trägt, etwa eine Schriftgröße im Klartext;
+- es sein Inhaltsverzeichnis oder Register im Klartext nach Seite oder in einem PDF nach Zeile verortet;
+- sein Inhaltsverzeichnis oder Register über das Ende des Dokuments hinausläuft;
+- sich sein Inhaltsverzeichnis und sein Register überschneiden;
+- es weder Inhaltsverzeichnis noch Register noch eine Überschriftsebene nennt;
+- es jede Seite oder Zeile auslässt;
+- eine Überschriftsebene den Stil des Fließtexts hat, ohne eine Überschriftsnummer, die sie unterscheidet;
+- keine Zeile des Dokuments den Stil einer Überschriftsebene hat;
+- es mehr als ein Drittel der Textzeilen zu Überschriften macht.
+
+Das Profil wird mit dem Dokument nach dessen Inhalt gespeichert, daher wird eine unveränderte Datei nie erneut gesendet, und ihre Abschnitte bleiben über erneute Scans hinweg gleich. Ein Steward kann das Profil im Detailpanel des Dokuments korrigieren: Die Korrektur eines PDFs gibt Seiten und Schriftstile an, die eines Klartexts Zeilen und Textmerkmale. Die Korrektur wird auf dieselbe Weise geprüft und ersetzt das Profil des Modells, bis sich die Datei ändert.
+
+Zwei Einstellungen unter **Admin → AI Models** schalten es ein:
+
+- ein Modell für `library_pdf_structure`, das keinen Standard hat;
+- **Read the structure of unstructured PDFs and plain text with this model** (`library.pdf_structure_by_model` in `PUT /admin/ai-models`), standardmäßig aus.
+
+Das Modell wird nur zu einem PDF oder Klartext gefragt, in dem die Regeln keine Struktur finden, und nur, solange beides gesetzt ist. Sonst lesen die Regeln das Dokument allein. Jedes andere Format wird allein nach den Regeln gelesen. Ein benanntes Modell, dessen Anbieter keinen Schlüssel hat, lässt die Indexierung des Dokuments mit dem Grund scheitern, ebenso ein fehlgeschlagener Modellaufruf: Die Regeln springen dann nicht ein.
 
 ## Verschlüsselte Secrets pro Organisation {: #per-org-encrypted-secrets }
 
@@ -681,7 +728,7 @@ Vier Hintergrundschleifen starten während der App-Lifespan (`api/app.py`):
 | --------- | ---------- | --------- |
 | MV-Refresh-Schleife | 30 s | Pollt `get_due_for_refresh()`, führt CTAS oder DELETE+INSERT auf veralteten materialisierten Sichten aus |
 | Hot-Replikations-Auswertung | `replication.hot_interval` | Befördert eine Tabelle, deren Anweisungszahl ihren Schwellenwert überschritten hat, und fordert ihr Replikat an; stuft eine herab, die unter die Hälfte gefallen ist. Läuft in dem einen Prozess, der die Scheduler-Sperre hält |
-| Hot-Table-Loader | konfigurierbar | Lädt kleine Referenztabellen in den In-Memory-Cache für Zugriff unter einer Millisekunde |
+| Hot-Table-Auffrischung | `hot_tables.refresh_interval` | Liest jede im Speicher gehaltene Tabelle erneut aus ihrer Quelle und verwirft jede, die sich nicht lesen lässt. Läuft in jedem Worker, über dessen eigene Zeilen |
 | API-Source-Poller | Intervall pro Quelle | Ruft entfernte REST-/GraphQL-/gRPC-Quellen erneut ab und cacht sie neu |
 
 ### Hot-Tabellen und bei Last replizierte Tabellen {: #hot-tables-and-replicated-when-busy-tables }
@@ -693,6 +740,12 @@ Vier Hintergrundschleifen starten während der App-Lifespan (`api/app.py`):
 | Cold | Entfernte Quelle | Standard | 50–500 ms |
 
 Eine Tabelle liegt in höchstens einer der beiden: Eine Tabelle, die die Hot-Stufe verwaltet, wird nicht wegen Last repliziert.
+
+Eine kleine Tabelle, die die Engine liest, wird standardmäßig aus dem Speicher beantwortet. Die erste Anweisung, die die Engine über eine Tabelle mit höchstens `hot_tables.auto_threshold` Zeilen (standardmäßig 1.000) ausführt, oder über die ebenso kleine Zieltabelle einer Beziehung, etwa in einem Join mit der Tabelle einer anderen Quelle, lädt sie ganz in den Speicher des Workers, der den Lesezugriff bedient hat. Spätere Anweisungen, die die Engine dort ausführt, werden aus diesen Zeilen beantwortet. Eine Anweisung, die direkt an ihre eigene Quelle geht, lädt nichts und liest die aktuellen Zeilen aus dieser Quelle, auch während die Tabelle im Speicher liegt.
+
+- **Ein Schreibvorgang über Provisa** zeigt sich beim nächsten Lesezugriff auf jedem Worker. Der Schreibvorgang ändert eine Marke, die für die Tabelle im gemeinsamen Redis geführt wird, oder in der Control Plane, wenn das Deployment kein gemeinsames Redis oder die Plattform mehrere Regionen hat. Ein Worker prüft die Marke, bevor er aus dem Speicher antwortet, und liest die Quelle, wenn sie sich geändert hat. Die Prüfung ist ein Roundtrip zu diesem Store für jede Anweisung, die aus einer im Speicher gehaltenen Tabelle beantwortet wird.
+- **Eine Änderung an der Quelle außerhalb von Provisa** zeigt sich nach dem Auffrischungsintervall, `hot_tables.refresh_interval` (wenn nicht gesetzt, die Standardlebensdauer einer materialisierten Sicht, 300 Sekunden).
+- **Um es für eine Tabelle auszuschalten**, setzen Sie `hot: false` an der Tabelle in der Konfigurationsdatei. `hot: true` lädt die Tabelle beim Serverstart und beantwortet jeden Lesezugriff auf sie aus dem Speicher. Keine Tabelle wird über `hot_tables.max_rows` (wenn nicht gesetzt, die obige Größengrenze) oder `hot_tables.max_bytes` hinaus gehalten.
 
 ## Metadaten-Import (Hasura v2 / DDN) {: #metadata-import-hasura-v2-ddn }
 
@@ -742,7 +795,7 @@ Eine Rolle benennt die Rollen, von denen sie erbt, der Reihe nach in `parents`. 
 
 **Eigenschaften.** Eine Eigenschaft (Rate-Limit, `max_rows`, ein Sitzungswert) stammt von der Rolle selbst, sonst vom ersten Vorfahren, der sie setzt, gesucht per Tiefensuche in der deklarierten Reihenfolge der übergeordneten Rollen.
 
-Eine übergeordnete Rolle muss existieren, darf nur einmal benannt werden, nicht die Rolle selbst sein und keinen Zyklus schließen. Eine Rolle, von der andere Rollen erben, kann nicht gelöscht werden, bis alle Kindrollen umgehängt wurden.
+Eine übergeordnete Rolle muss existieren und genau einmal genannt sein. Eine Rolle kann weder direkt noch über einen Zyklus ihre eigene übergeordnete Rolle sein. Eine Rolle, von der andere Rollen erben, kann nicht gelöscht werden, bis alle Kindrollen umgehängt wurden.
 
 Die Standardrollen sind in `core/standard_roles.yaml` definiert, werden bei jedem `init_schema` in jedes Modellschema geschrieben (`db.assert_standard_roles`) und von den Admin-Oberflächen und dem Config-Loader abgelehnt. Jede ist eine Aufgabe: `viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin` und `platform_admin`. Eine Anfrage handelt mit den Rollen, die sie nennt, jede geprüft als in der Umgebung zugewiesen, in der sie bedient wird; mehrere Rollen handeln als eine Meta-Rolle, die Vereinigung ihrer Rechte (`security/meta_role.py`). Weil Rollen und Zuweisungen Zeilen im Schema jeder Umgebung sind, ergibt sich, was eine Person in einer Umgebung darf, nur aus dem, was dort zugewiesen ist, und keine Umgebung überschreibt ein Recht. Die Sandbox-Rolle, die ein „Try it Out"-Besucher hält, ist eine Vereinigung von Standardrollen; der Besucher liest die Spalten einer kopierten Demo über die Berechtigungen, die `viewer` oder `data_steward` nennen, die die Sandbox erbt.
 

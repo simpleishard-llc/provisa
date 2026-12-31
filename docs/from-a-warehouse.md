@@ -8,7 +8,7 @@ In a traditional data warehouse, a data engineering team operates a pipeline. Th
 - Workload management and resource queues protect the warehouse from busy periods; off-peak batch windows push heavy loads to quieter times.
 - Transformation jobs turn raw tables into the views and aggregates analysts consume.
 
-Provisa handles the same work as declarations. You write down what you want; the engine decides when to move data, where to put it, and how much load to place on each source.
+Provisa handles the same work as declarations. You write down what you want, and the engine works out when to move data and where to put it.
 
 The decisions live in the [org admin's layer](access-model.md#three-layers-of-administration). Capabilities enforce the boundary between that layer and the platform: the platform admin holds no data capability, and beyond deciding the orgs and their org admins it never touches an org's data or members. Within the org, the layers are defaults carried by the standard roles, and each standard role does one job. A small org's admin may hold all of them. A larger org assigns the jobs separately: Source admin to whoever registers sources and tables, Developer to whoever builds the model, Data writer to the pipelines that load data. Because what you may do in an environment comes from the roles assigned there, a data engineer can hold Developer and Source admin in a development environment and Analyst in production.
 
@@ -32,11 +32,11 @@ The engine does the movement. No pipeline code runs outside the platform.
 
 Each freshness setting is a trade-off between how current the data is and how much load lands on the source.
 
-By default, a source is read live. Every query hits it directly, so data is as fresh as the source allows — and every request adds load. For a small table queried occasionally this is fine.
+By default, a source is read live. Every query hits it directly, so data is as fresh as the source allows. The price is that every request adds load. For a small table queried occasionally this is fine.
 
 **Replicate** keeps a copy in the engine's store. After the initial build, only scheduled refreshes hit the source; queries read the copy. Staleness is the refresh interval, governed by `cache_ttl` and the source's change signal. `replicate: 0` (Always) copies every table in the source; Hot-N promotes a table automatically once traffic passes the threshold. When a source needs insulation from query load, replicate it.
 
-**Load-protected** goes further. The source is never read live at all. Queries always serve the last materialized snapshot, and the scheduler refreshes it only on its gates — `off_peak_window`, a `cache_ttl` cadence, or a change signal. At least one gate is required. For fragile or rate-limited upstream systems, `load_protected` keeps the query path entirely away from the source.
+**Load-protected** goes further. The source is never read live at all. Queries always serve the last snapshot, and the scheduler refreshes it when a gate allows: an `off_peak_window`, a `cache_ttl` cadence or a change signal. You declare at least one. For fragile or rate-limited upstream systems, `load_protected` keeps the query path entirely away from the source.
 
 **Response cache.** When `cache_ttl` is set and a query opts in with `@cached`, repeat queries are answered from cache without touching any source. The result is at most `cache_ttl` seconds old.
 
@@ -47,7 +47,7 @@ By default, a source is read live. Every query hits it directly, so data is as f
 | Setting | What it limits |
 | --- | --- |
 | `rate_limit.requests_per_second` | Requests per second from one role, across all instances |
-| `max_rows` | Rows in any single result — a LIMIT injected by the engine |
+| `max_rows` | Rows in any single result, by a LIMIT added to the statement |
 
 See [Freshness and load: who decides](configuration.md#freshness-and-load-who-decides) for the full precedence rules.
 
@@ -60,7 +60,7 @@ The org admin controls the settings above, plus who holds which role.
 - Role definitions (capabilities, parents) and role assignments
 - Outbound syncs, package registries, and AI model configuration
 
-Residency grants — `data_residency` capability and `residency_values` on roles — belong to the data steward, who decides what each role may see. The org admin controls placement (a table's or source's home region); the steward controls which regions a role may be assigned.
+Residency grants (the `data_residency` capability, and `residency_values` on roles) belong to the data steward, who decides what each role may see. The org admin controls placement (a table's or source's home region); the steward controls which regions a role may be assigned.
 
 ## Delegating registration work
 
@@ -75,7 +75,7 @@ Assign both to a data engineer role and the team can connect sources and configu
 
 ## Three layers at a glance
 
-The [Access Model — Three layers of administration](access-model.md#three-layers-of-administration) page describes all three layers. For a data engineer coming from a warehouse, the most relevant split is between the org admin, who sets up sources and governs load, and the data steward, who registers tables and controls data access.
+The [Access Model: three layers of administration](access-model.md#three-layers-of-administration) page describes all three layers. For a data engineer coming from a warehouse, the most relevant split is between the org admin, who sets up sources and governs load, and the data steward, who registers tables and controls data access.
 
 - The **platform admin** sets up infrastructure. Capabilities enforce its boundary with the org: no data access, no org members, no model.
 - The **org admin** connects sources, manages load, sets placement, defines roles, and assigns members.
