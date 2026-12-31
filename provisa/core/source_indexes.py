@@ -939,10 +939,16 @@ async def read_copies(state: Any) -> None:
 
 def _copied(state: Any, addresses: Collection[tuple[str, str]]) -> set[int] | None:
     """The registered tables whose copies are at ``addresses``. None when one is no table's own: a
-    stored view's answers reads of the tables it is built from, which do not name it."""
+    stored view's answers reads of the tables it is built from, which do not name it. Every view is
+    a table of the derived source, and an entity view is stored at the replica address of its own
+    registration (``entities.views.stored_target``)."""
+    from provisa.core.models import DERIVED_SOURCE_ID
+
     backend = state.federation_engine.engine.backend
     left, found = set(addresses), set()
     for table in state.tables:
+        if table["source_id"] == DERIVED_SOURCE_ID:
+            continue
         at = backend.replica_address(
             state,
             source_id=table["source_id"],

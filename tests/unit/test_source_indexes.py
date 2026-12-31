@@ -33,6 +33,7 @@ from sqlalchemy import insert, select, update
 from provisa.api import model_reload
 from provisa.api.org_runtime import OrgRuntime
 from provisa.core import config_stamp, config_watch, model_epochs, source_indexes, sync_pool
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import mv_build_state
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
@@ -1031,6 +1032,29 @@ async def test_a_copy_s_change_ends_the_kept_reads_of_its_table_alone(copies, mo
         assert heard == ["all", "all"]
     else:
         assert heard == [{2}, {2}] and model_epochs.current() == before
+
+
+@pytest.mark.parametrize("copies", ["view"], indirect=True)
+async def test_a_view_stored_where_a_table_s_replica_would_be_ends_every_kept_read(
+    copies, monkeypatch
+):
+    """An entity view is stored at the replica address of its own registration
+    (``entities.views.stored_target``), and is a view all the same."""
+    held, _con = copies
+    held.state.tables = [
+        {"id": 7, "source_id": DERIVED_SOURCE_ID, "schema_name": "crm", "table_name": "person"}
+    ]
+    at = held.engine.engine.backend.replica_address(
+        held.state, source_id=DERIVED_SOURCE_ID, schema_name="crm", table_name="person"
+    )
+    held.at["p"] = (at.schema, at.table)
+    heard: list[Any] = []
+    monkeypatch.setattr(held.runtime, "served", True)
+    monkeypatch.setattr(model_epochs, "_watcher", lambda: heard.append("all"))
+    monkeypatch.setattr(model_epochs, "_tables_watcher", lambda ids: heard.append(set(ids)))
+    await held.land("p", "a")
+    await source_indexes.read_copies(held.state)
+    assert heard == ["all"]
 
 
 async def test_a_server_has_settled_once_it_has_read_its_copies_indexes_as_built(copies):
