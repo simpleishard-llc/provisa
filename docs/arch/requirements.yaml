@@ -98412,16 +98412,69 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: engineering-standards-principles
   priority: MUST
   type: constraint
-  description: 'Maintainer 2026-12-09 (product definition): Provisa is a data control plane: a compiler and runtime
-    that turns the components you already have into a vendor-neutral data fabric, deployable on-prem or in the
-    cloud. This replaces "a compiler and runtime for building your data control plane": Provisa is the control
-    plane; what the customer ends up with is the data fabric. Every place that defines the product says this: the
-    site footer on every page, the home page hero lead, meta descriptions and FAQ, the README opening and its
-    translations, and the opening of docs/architecture.md and its translations. "Data fabric" stays out of the
-    home page headline, which targets developers ("connect a, b and c, query in 5 minutes"). Category mapping: the
-    closest analyst category is the AI context platform (enterprise context layer); data fabric is the
-    architecture under it; Provisa is not positioned as a converged data management platform. (Amended 2026-12-09, maintainer: "what''s most interesting is that you build hybrids") The definition is now: Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric, on-prem, in the cloud, or spanning both under one model. This replaces "deployable on-prem or in the cloud" in every place listed above, meta descriptions included; "hybrid", like "data fabric", stays out of the home page headline. A /why/data-fabric page states the target state at a high level: it leads with sovereignty (data and compute stay in their jurisdiction: one model across clusters, a table''s home region builds its replica, readers elsewhere get only the rows their rules allow, a read the home region cannot serve is refused rather than routed elsewhere, every audit record names the region that answered; installs on the customer''s infrastructure with no call home; the org egress rule governs outbound connections; the model, not a vendor catalog or warehouse, holds the meaning, so leaving a provider is configuration); then hybrid placement: each workload placed where it serves best on performance, cost, security and sovereignty, one model keeping the rules the same everywhere; then cost levers (compute runs where the data is, raw data crosses a region once, the cheapest engine that serves each workload, caching and replicas keep repeat reads off the expensive engine, low switching cost). These are levers the customer sets, not an optimizer: the page says Provisa lets you optimize, never that it optimizes for you, and states no cost figure until one is measured on a named demo. (Amended 2026-12-10, HOME PAGE HERO LEAD:) Maintainer 2026-12-10: the home page hero lead reads exactly: Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric. Declare your sources, relationships and access rules once, and every tool, from psql and Tableau to GraphQL and your AI agent, gets the same data under the same rules. The hero lead no longer carries the on-prem, in the cloud, or spanning both clause; the footer, meta descriptions, FAQ, README and architecture openings keep it. (Amended 2026-12-10, HOME PAGE HERO LEAD, FINAL; supersedes the same-day HOME PAGE HERO LEAD amendment:) Maintainer 2026-12-10: the home page hero lead reads exactly: Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric with an AI Context layer. Declare your sources, relationships and access rules once, and every tool, from psql and Tableau to GraphQL and your AI agent, gets the same data under the same rules. The hero lead does not carry the on-prem, in the cloud, or spanning both clause; the footer, meta descriptions, FAQ, README and architecture openings keep it. (Amended 2026-12-14, maintainer; HOME PAGE HERO LEAD, replaces the final hero lead of 2026-12-10) The home page hero lead reads exactly "You should be free to choose your databases, your engine and your tools, and to change your mind. Describe your data and its access rules once. Every tool you use gets the same data under the same rules." The hero lead no longer carries the product definition; the footer, the meta descriptions, the FAQ, the README and the architecture openings keep it. (Amended 2026-12-14, maintainer; HOME PAGE DEFINITION BAND, adds to HOME PAGE HERO LEAD of the same day) The hero lead stays as that amendment words it. The category definition stands on its own in a band directly under the hero, in larger type than the lead, and reads exactly "Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric with an AI Context layer." So the headline says what you can do in 5 minutes, the lead says why you would want it, and the band says what Provisa is.'
-
+  description: 'Maintainer 2026-12-09 (product definition): Provisa is a data control plane: a compiler
+    and runtime that turns the components you already have into a vendor-neutral data fabric, deployable
+    on-prem or in the cloud. This replaces "a compiler and runtime for building your data control plane":
+    [SUPERSEDED by REQ-2388 amendment, 2026-12-31 -- the new line says what Provisa is. Kept here for history;
+    do not implement against it.] Provisa is the control plane; what the customer ends up with is the data
+    fabric. [END SUPERSEDED BLOCK] Every place that defines the product says this: the site footer on every
+    page, the home page hero lead, meta descriptions and FAQ, the README opening and its translations, and
+    the opening of docs/architecture.md and its translations. "Data fabric" stays out of the home page headline,
+    which targets developers ("connect a, b and c, query in 5 minutes"). Category mapping: the closest analyst
+    category is the AI context platform (enterprise context layer); data fabric is the architecture under
+    it; Provisa is not positioned as a converged data management platform. (Amended 2026-12-09, maintainer:
+    "what''s most interesting is that you build hybrids") The definition is now: Provisa is a data control
+    plane: a compiler and runtime that turns the components you already have into a vendor-neutral data
+    fabric, on-prem, in the cloud, or spanning both under one model. This replaces "deployable on-prem or
+    in the cloud" in every place listed above, meta descriptions included; "hybrid", like "data fabric",
+    stays out of the home page headline. A /why/data-fabric page states the target state at a high level:
+    it leads with sovereignty (data and compute stay in their jurisdiction: one model across clusters, a
+    table''s home region builds its replica, readers elsewhere get only the rows their rules allow, a read
+    the home region cannot serve is refused rather than routed elsewhere, every audit record names the region
+    that answered; installs on the customer''s infrastructure with no call home; the org egress rule governs
+    outbound connections; the model, not a vendor catalog or warehouse, holds the meaning, so leaving a
+    provider is configuration); then hybrid placement: each workload placed where it serves best on performance,
+    cost, security and sovereignty, one model keeping the rules the same everywhere; then cost levers (compute
+    runs where the data is, raw data crosses a region once, the cheapest engine that serves each workload,
+    caching and replicas keep repeat reads off the expensive engine, low switching cost). These are levers
+    the customer sets, not an optimizer: the page says Provisa lets you optimize, never that it optimizes
+    for you, and states no cost figure until one is measured on a named demo. (Amended 2026-12-10, HOME
+    PAGE HERO LEAD:) Maintainer 2026-12-10: the home page hero lead reads exactly: Provisa is a data control
+    plane: a compiler and runtime that turns the components you already have into a vendor-neutral data
+    fabric. Declare your sources, relationships and access rules once, and every tool, from psql and Tableau
+    to GraphQL and your AI agent, gets the same data under the same rules. The hero lead no longer carries
+    the on-prem, in the cloud, or spanning both clause; the footer, meta descriptions, FAQ, README and architecture
+    openings keep it. (Amended 2026-12-10, HOME PAGE HERO LEAD, FINAL; supersedes the same-day HOME PAGE
+    HERO LEAD amendment:) Maintainer 2026-12-10: the home page hero lead reads exactly: Provisa is a data
+    control plane: a compiler and runtime that turns the components you already have into a vendor-neutral
+    data fabric with an AI Context layer. Declare your sources, relationships and access rules once, and
+    every tool, from psql and Tableau to GraphQL and your AI agent, gets the same data under the same rules.
+    The hero lead does not carry the on-prem, in the cloud, or spanning both clause; the footer, meta descriptions,
+    FAQ, README and architecture openings keep it. (Amended 2026-12-14, maintainer; HOME PAGE HERO LEAD,
+    replaces the final hero lead of 2026-12-10) The home page hero lead reads exactly "You should be free
+    to choose your databases, your engine and your tools, and to change your mind. Describe your data and
+    its access rules once. Every tool you use gets the same data under the same rules." The hero lead no
+    longer carries the product definition; the footer, the meta descriptions, the FAQ, the README and the
+    architecture openings keep it. (Amended 2026-12-14, maintainer; HOME PAGE DEFINITION BAND, adds to HOME
+    PAGE HERO LEAD of the same day) The hero lead stays as that amendment words it. [SUPERSEDED by REQ-2388
+    amendment, 2026-12-31 -- the new line says what Provisa is. Kept here for history; do not implement
+    against it.] The category definition stands on its own in a band directly under the hero, in larger
+    type than the lead, and reads exactly "Provisa is a data control plane: a compiler and runtime that
+    turns the components you already have into a vendor-neutral data fabric with an AI Context layer." [END
+    SUPERSEDED BLOCK] So the headline says what you can do in 5 minutes, the lead says why you would want
+    it, and the band says what Provisa is. (Amended 2026-12-31, maintainer: "in front, keep vendor-neutral,
+    leave architecture.md for now"; WHAT PROVISA IS, IN ONE LINE) The definition is now two sentences. The
+    first says what Provisa is, and reads exactly "Provisa is a vendor-neutral, AI-native data fabric, built
+    for mixed workloads (operational and analytical, reads and writes)." The control plane sentence follows
+    it and says how: a data control plane, a compiler and runtime that turns the components you already
+    have into that fabric, on-prem, in the cloud, or spanning both under one model. The band under the home
+    page hero, in larger type than the lead, is the first sentence alone; it no longer names an AI Context
+    layer. The README opening and "The mechanism" of the how-it-works page carry both. The home page meta
+    description and the footer note on every page open with the first sentence and then say in their own
+    words what builds the fabric or what comes from it. Under the home page heading "A data control plane."
+    the text says "that fabric" and does not repeat the band. Unchanged: the home page title, headline,
+    hero lead and FAQ, and docs/architecture.md with its translations, which keep the control plane sentence
+    until the maintainer says otherwise. "Data fabric" stays out of the headline.'
 - id: REQ-2389
   status: accepted
   target: 2027-Q2
@@ -102414,3 +102467,130 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then the words the editors offer follow it with no list edited by hand'
   related_reqs:
   - REQ-2473
+- id: REQ-2526
+  status: proposed
+  target: 2027-Q1
+  group: 10. UI & Admin Surfaces
+  category: MCP & AI Integration
+  feature: mcp-server-connect
+  priority: SHOULD
+  type: behavioral
+  value: An agent answers only from data whose quality checks its author trusts, and says so when they
+    fail.
+  description: 'Maintainer 2026-12-31 (relates to REQ-2479, REQ-1443, REQ-2465): "an interesting step
+    in the agent might be a quality check"; "checking the data". AN AGENT CAN CHECK ITS DATA BEFORE IT
+    ANSWERS. (Lead, the detail:) (1) A check is a kind of step, beside query, command, text and model.
+    It reads the latest results of the data quality checks on the tables its author names; the results
+    are the ordinary rows of the checker sources, and it keeps no store of its own. (2) A check has one
+    of three outcomes: passed, failed, could not be checked. The author chooses which checks count and,
+    for each, what a failure does: the agent answers and says what is wrong, or it declines and names
+    the check. Provisa applies the choice; no model decides it. (3) When every check passed the agent
+    goes on, and the step shows what was checked and when. (4) The step reads as the person who asks,
+    and a capability never widens what they may read. Results they may not read and a table with no check
+    are both COULD NOT BE CHECKED: the agent answers and says that the data could not be checked, never
+    which check or why, so a failure they may not see looks the same as no result. (5) The author names
+    the tables; an agent whose model picks its own tables is checked on the named ones only, and the page
+    says so. (6) A declined run is a result, not an error: a caller that is a program or another agent
+    receives it with the check''s outcome. (7) A check before a model step needs plans that hold a model
+    step beside others, which REQ-2479 describes and which is not built yet. Maintainer 2026-12-31 (features
+    session): "yes, send the cuts and build order to the lead". BUILD ORDER: those plans (REQ-2479) first,
+    then this check, then the check of the text (REQ-2527).'
+  scenario: 'Given an agent whose first step checks the table orders and declines when the check orders_complete
+    fails
+
+    When the latest result of orders_complete passed and a person asks
+
+    Then the agent answers and shows what was checked and when
+
+
+    Given the latest result of orders_complete failed
+
+    When a person who may read the results asks
+
+    Then the agent does not answer and names orders_complete
+
+
+    Given a check whose failure the author set to be said
+
+    When it failed
+
+    Then the agent answers and says what is wrong
+
+
+    Given a person who may not read the results
+
+    When they ask
+
+    Then the agent answers and says that the data could not be checked, and no check is named'
+  related_reqs:
+  - REQ-2479
+  - REQ-2465
+  - REQ-1443
+  - REQ-2152
+- id: REQ-2527
+  status: proposed
+  target: 2027-Q1
+  group: 10. UI & Admin Surfaces
+  category: MCP & AI Integration
+  feature: mcp-server-connect
+  priority: SHOULD
+  type: behavioral
+  value: An agent's text says what it should, and no more than its data supports.
+  description: 'Maintainer 2026-12-31 (relates to REQ-2526, REQ-2479): "same with check the prose as well
+    though."; "you are looking for expected elements, overclaiming, etc." AN AGENT CAN CHECK ITS TEXT
+    BEFORE IT IS SHOWN. (Lead, the detail:) (1) A check of the text is a kind of step that follows the
+    step that wrote it. It looks for two things. (2) EXPECTED ELEMENTS: the author lists what the text
+    must contain, such as the period covered or the source. A data check that did not pass (REQ-2526)
+    is always on the list, so a text that does not mention it fails, in the words the reader may be shown.
+    (3) OVERCLAIMING: the text says more than the data supports, such as a cause where the rows show two
+    things moving together, all where rows were cut off or withheld, or a forecast given as fact. A model
+    judges this in a call of its own, apart from the one that wrote the text, given the text, what the
+    run read and the author''s list, and nothing the person who asks may not read; the author may choose
+    its provider and model as for any model step. It returns each finding with the words it is about.
+    (4) The author chooses what a failure does: the text is written once more with the findings named
+    and, if it fails again, is shown with its findings listed, which is the default (maintainer 2026-12-31:
+    agree), or held back, which the author can choose; or either is done at once, without a rewrite. A
+    held-back text leaves the other results of the agent as they are and says why it is missing. (5) A
+    text that is checked is shown when its check is done and is not streamed before. (6) The findings
+    are shown with the step. A judgment can miss things, and the page and the docs say so: a text that
+    passed was checked, not proven. (7) It needs a step after a model step, which REQ-2479 describes and
+    which is not built yet. Figures are not checked here: Provisa puts rows and figures in place and the
+    model never copies them (REQ-2479). Maintainer 2026-12-31 (features session): "yes, send the cuts
+    and build order to the lead". BUILD ORDER: the plans of REQ-2479, then REQ-2526, then this.'
+  scenario: 'Given an agent whose model step writes a summary and whose next step checks it
+
+    When the summary fails and the one written again fails too
+
+    Then it is shown with its findings listed
+
+
+    Given the author chose that a text failing twice is held back
+
+    When the second text fails too
+
+    Then it is held back and the agent''s rows are still shown with the reason
+
+
+    Given the author expects the period to be named
+
+    When the summary does not name it
+
+    Then the check fails and says which element is missing
+
+
+    Given rows that show two figures rising together
+
+    When the summary says that one caused the other
+
+    Then the check reports it with those words
+
+
+    Given a summary with a check
+
+    When a person asks in Chat
+
+    Then no part of the summary is shown before its check is done'
+  related_reqs:
+  - REQ-2526
+  - REQ-2479
+  - REQ-2465
