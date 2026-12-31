@@ -381,12 +381,16 @@ def _trim_table(
     if scope.governance and not scope.whole and table.view_sql is not None:
         shown = judge.shown(table.view_sql, lambda table_id: scope.served.get(table_id, set()))
         table.view_sql, table.view_sql_withheld = shown.sql, shown.withheld
+        if shown.withheld is not None:  # REQ-1922: nor named as what its columns' rules came from
+            for column in table.columns:
+                column.masks_copied_from = column.readers_copied_from = None
     if not scope.governance:
         table.view_sql = None
         table.write_grants = None  # REQ-2074: who may write is governance, as who may read is
         for column in table.columns:
             column.visible_to = None
             column.masks = None
+            column.masks_copied_from = column.readers_copied_from = None
     return table
 
 

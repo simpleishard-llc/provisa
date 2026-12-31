@@ -109,6 +109,7 @@ async def settled(_request: Request) -> JSONResponse:
     from provisa.api import model_reload
     from provisa.api.app import rebuild_in_progress, state
     from provisa.auth.wiring import resolve_default_org_id
+    from provisa.core import config_stamp
     from provisa.core.request_context import current_org
 
     current_org.set(resolve_default_org_id(state.config))
@@ -116,7 +117,9 @@ async def settled(_request: Request) -> JSONResponse:
     if not checking:
         await model_reload.catch_up_within(state._active_runtime(), 30)
     await asyncio.to_thread(_read_access, state)
-    model = (await model_reload.health())["model"]
+    rt = state._active_runtime()
+    stored = await config_stamp.read(rt.model_db)
+    model = {"loaded": rt.model_stamp, "stored": stored[config_stamp.MODEL]}
     waits_on = {
         "checks": checking or _checks["asked"] != _checks["ended"],
         "model": model["loaded"] != model["stored"],

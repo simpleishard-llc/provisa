@@ -31,7 +31,7 @@ from tests.sql_text import extract_nf_args
 from provisa.compiler.stage2 import GovernanceContext
 from tests.sql_text import apply_governance
 from provisa.mv.bitemporal import READ_COLUMNS, BitemporalSpec
-from provisa.mv.bitemporal_inherit import with_inherited_read_columns
+from provisa.mv.bitemporal_inherit import read_time_masks, with_inherited_read_columns
 
 
 def _gov() -> GovernanceContext:
@@ -112,6 +112,44 @@ def test_an_inherited_view_answers_the_read_columns_granted_as_its_key():
     assert all(c["visible_to"] == ["ops"] for c in added.values())
     assert all(c["data_type"] == "timestamp" for c in added.values())
     assert added["recorded_at"]["description"] != "The day"
+
+
+def _timed() -> dict:
+    """An inherited view whose key is not its valid time, which fewer may read."""
+    row = {
+        "id": 7,
+        "columns": [
+            {"column_name": "account", "data_type": "varchar", "visible_to": ["ops", "audit"]},
+            {"column_name": "changed", "data_type": "date", "visible_to": ["ops"]},
+        ],
+    }
+    spec = BitemporalSpec(key=("account",), mode="delta", valid_column="changed")
+    return with_inherited_read_columns(row, spec)
+
+
+def test_the_times_read_from_the_valid_time_are_granted_as_it_is():
+    granted = {c["column_name"]: c["visible_to"] for c in _timed()["columns"][2:]}
+    assert granted == {
+        "source_from": ["ops"],
+        "source_to": ["ops"],
+        "recorded_at": ["ops", "audit"],
+    }
+
+
+def test_the_times_read_from_a_masked_valid_time_are_masked():
+    month = {"to": ["ops"], "mask": {"type": "truncate", "precision": "month"}}
+    fixed = {"to": None, "mask": {"type": "constant", "value": "x"}}
+    account = (7, "account", [fixed], "varchar")
+    whole = {"to": None, "mask": {"type": "constant", "value": None}}
+    masked = [account, (7, "changed", [month, fixed], "date")]
+    times = ("source_from", "source_to")
+    assert read_time_masks(masked, set(), [_timed()]) == [
+        (7, name, [month, whole], "timestamp") for name in times
+    ]
+    assert read_time_masks([account], set(), [_timed()]) == []
+    assert read_time_masks([], {(7, "changed")}, [_timed()]) == [
+        (7, name, [whole], "timestamp") for name in times
+    ]
 
 
 def test_a_view_already_holding_a_read_column_is_given_only_the_others():

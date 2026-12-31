@@ -377,6 +377,7 @@ CREATE TABLE IF NOT EXISTS table_columns (
     fake_stable  BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-1494
     fake_stable_version INTEGER,  -- REQ-1494: the portable definition version a stable fake is pinned to
     synthetic_rule TEXT,  -- REQ-1494, REQ-1939: laid over the fake, for synthetic generation
+    rules_from JSONB,  -- REQ-1922: the source columns a materialized view's column's rules were copied from
     fake_why JSONB,  -- REQ-2094: why the column's fake and synthetic rule are what they are
     embedding    BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-421, REQ-1919
     embedding_model TEXT,  -- REQ-421

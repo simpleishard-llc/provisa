@@ -151,6 +151,8 @@
     "selectTitle": "Objects this merge would carry",
     "selectHelp": "Tick objects to merge only those. Leave every box unticked to merge the whole model.",
     "pulledIn": "Also carried, because the selection requires them:",
+    "regenerated": "The SQL of these generated views is written again from what generates it in the target:",
+    "keptGenerated": "These views are generated, so the SQL the remote gave them is not used. To keep that SQL, put it in a view with another name:",
     "rebuild": "Rebuild",
     "rebuilt": "Committed {{env}}'s model to the repository again.",
     "rebuildFailed": "{{env}} is still drifted, because the commit did not land.",

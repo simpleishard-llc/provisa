@@ -217,9 +217,8 @@ def hub():
 
 @pytest.fixture(scope="module")
 def server(hub, proxy, tmp_path_factory):
-    from tests.integration.isolated_server import IsolatedServer
-
     from provisa.core.port_lease import lease_ports, lease_run
+    from tests.integration.isolated_server import IsolatedServer
 
     home = tmp_path_factory.mktemp("customer360_demo")
     # The entity-resolution code source reads its tables over a Flight listener minted for each
@@ -243,6 +242,7 @@ def server(hub, proxy, tmp_path_factory):
         },
     )
     srv.start(timeout=400)
+    srv.await_first_builds()
     try:
         yield srv
     finally:

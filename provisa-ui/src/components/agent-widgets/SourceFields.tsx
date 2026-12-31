@@ -18,6 +18,7 @@ import { CodeEditorField } from "../CodeEditorField";
 import { FormField } from "../form/FormLayout";
 import { MultiSelect } from "../MultiSelect";
 import { Select, TagsInput } from "../Select";
+import { useTables } from "../../hooks/useTableQueries";
 import { pageValueNames } from "../../pages/agents/agentDraft";
 
 /** A data widget's source (REQ-2465): a view, a metric or an entity by its name, or a query kept in
@@ -34,6 +35,7 @@ export function SourceFields({
   onChange: (value: WidgetSource | null) => void;
 }) {
   const { t } = useTranslation();
+  const { tables } = useTables({ inPage: true });
   const source = value ?? null;
   const kinds = [
     ...(parameter.required ? [] : [{ value: "", label: t("agents.source_none") }]),
@@ -63,6 +65,7 @@ export function SourceFields({
             <CodeEditorField
               label={t("agents.sourceSql")}
               language="sql"
+              tables={tables}
               required
               value={source.sql}
               onChange={(sql) => put({ sql })}

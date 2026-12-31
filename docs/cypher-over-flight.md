@@ -135,7 +135,7 @@ A batch holds at most 8,192 rows. One with no rows carries only warnings about t
 | You want to | Use |
 | --- | --- |
 | Load a large result into pandas, Polars, DuckDB or a Parquet file | Flight |
-| Work in Neo4j Browser or Bloom, or keep code written for a Neo4j driver | [Bolt](cypher.md#protocol-access) |
+| Work in Neo4j Browser or Bloom, or keep code written for a Neo4j driver | [Bolt](cypher.md#connect) |
 | Get nodes, relationships and paths as a driver's own objects | Bolt |
 
 Flight suits results made of columns. If you mean to walk a graph object by object, Bolt gives you typed values where Flight gives you JSON text.

@@ -387,6 +387,10 @@ export interface TableColumn {
   visibleTo: string[] | null;
   // The ordered mask list (null when not shown to the caller): the first entry a reader holds applies.
   masks: MaskEntry[] | null;
+  /** REQ-1922: the source columns whose masks a materialized view's column started with. */
+  masksCopiedFrom?: string[] | null;
+  /** REQ-1922: the source columns whose hidden roles it started with. */
+  readersCopiedFrom?: string[] | null;
   alias: string | null;
   computedSqlAlias: string;
   computedGqlAlias: string;

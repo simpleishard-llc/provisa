@@ -362,9 +362,7 @@ def views_as_tables(raw: dict) -> dict:
             from provisa.mv.bitemporal import with_read_columns
 
             entry["columns"] = with_read_columns(
-                entry["columns"],
-                list(entry["business_key"]),
-                entry.get("recorded_time"),
+                entry["columns"], entry.get("valid_time"), entry.get("recorded_time")
             )
         tables.append(entry)
     return raw
@@ -2564,6 +2562,10 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_replicate(config)
     _validate_landing_ttl(config)
     failed_feeds = await _check_change_feeds(config)
+    from provisa.mv import source_rules
+
+    # REQ-1922: a demo rebuild makes its views anew, so none of their columns was there before.
+    rules_before = source_rules.Stored() if replace else await source_rules.stored_rules(conn)
     await _upsert_tables(conn, engine, config, openapi_specs, replace=replace)
     # REQ-1986 (amended 2026-12-08): a parameterized table with no read declared has its read
     # derived, named as the table as registered, and registered with the config's own commands.
@@ -2571,6 +2573,8 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     await _load_after_tables(
         conn, config, refs_before=refs_before, defer_unregistered=defer_unregistered
     )
+    # REQ-1922: once the tags and column rules its sources are masked by are in place.
+    await source_rules.copy_source_rules(conn, rules_before, declared=config.tables)
     if compiled is not None:
         await compiled.require(conn, saved={m.name for m in config.metrics})
     return failed_feeds

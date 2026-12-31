@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 from provisa.api_source.openapi_endpoint import normalize_op_id
 from provisa.core.ir_types import measured_type
 from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.mv.source_rules import copied_from
 from provisa.api.admin._table_reads import TableReads
 from provisa.api.admin.types import (
     ComputedColumnType,
@@ -461,6 +462,8 @@ async def _fetch_table_with_columns(
             column_name=r["column_name"],
             visible_to=list(r["visible_to"]),
             masks=mask_entry_types(r["masks"]),
+            masks_copied_from=copied_from(r["rules_from"], "masks"),
+            readers_copied_from=copied_from(r["rules_from"], "readers"),
             alias=r.get("alias"),
             computed_sql_alias=r.get("alias") or apply_sql_name(r["column_name"]),
             computed_gql_alias=r.get("alias")

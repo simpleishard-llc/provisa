@@ -6284,6 +6284,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
                         # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
                         # (amended 2026-12-09): a code table's tags with the code it was checked against.
+                        from provisa.mv import source_rules
+
+                        _rules_before = await source_rules.stored_rules(_conn)
                         table_id = await table_repo.upsert(
                             _conn,
                             model,
@@ -6291,6 +6294,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             manifest=await registration_manifest(_conn, model),
                             confirmed=input.confirmed,  # REQ-1969
                         )
+                        # REQ-1922: a column added to a materialized view, and each of one made so,
+                        # starts with its sources' masks and hidden columns.
+                        if table_id is not None:
+                            await source_rules.copy_source_rules(
+                                _conn, _rules_before, only=table_id
+                            )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (
                                 review_moved_relationships,

@@ -25,7 +25,9 @@ import pytest
 
 from provisa.api.errors import ApiError
 from provisa.graph_analytics import algorithms, catalog, communities
+from provisa.graph_analytics.arrays import View
 from provisa.graph_analytics.catalog import Projection
+from tests.unit.gds_graphs import compiled_graph, nodes_of, view
 from tests.unit.test_gds_procedures import (  # noqa: F401
     _call,
     _known,
@@ -151,6 +153,11 @@ def _graph(relationships, *, undirected: bool = False, nodes=()) -> nx.MultiDiGr
     return graph
 
 
+def _view(relationships, **as_held) -> View:
+    """:func:`_graph`, as an algorithm is given it."""
+    return view(_graph(relationships, **as_held))
+
+
 class _Held:
     """A graph held as projection ``g`` of the caller, and calls of an algorithm over it."""
 
@@ -165,7 +172,7 @@ class _Held:
             self._state,
             Projection(
                 name="g",
-                graph=self._graph,
+                graph=compiled_graph(self._graph),
                 projected={"nodeProjection": {}, "relationshipProjection": {}},
                 configuration={},
                 orientations={"LINK": "UNDIRECTED" if self._undirected else "NATURAL"},
@@ -187,7 +194,7 @@ class _Held:
 
     async def property(self, name: str) -> dict:
         held = await catalog.get(self._state, "g")
-        return {self._names[n]: p[name] for n, p in held.graph.nodes(data="properties")}
+        return {self._names[n]: of["properties"][name] for n, of in nodes_of(held.graph).items()}
 
     async def listed(self) -> dict:
         (row,) = await _call(self._state, "analyst", "CALL gds.graph.list('g')")
@@ -686,6 +693,7 @@ class TestOverTheCallersModel:
         graph = _graph(["pq", "qr", "rp", "rs", "sq"], undirected=True)
         for name, label in zip("pqrs", ("Pet", "Vet", "Vet", "Shop")):
             graph.nodes[name]["labels"] = (label,)
+        graph = view(graph)
         count = algorithms.triangle_count
         assert count(graph) == {"p": 1, "q": 2, "r": 2, "s": 1}
         assert count(graph, label_filter=["Pet"]) == {"p": 1, "q": 1, "r": 1, "s": 0}
@@ -696,9 +704,9 @@ class TestOverTheCallersModel:
 # --- against networkx, on random graphs ------------------------------------------------------------
 
 
-def _random(seed: int, *, directed: bool) -> tuple[nx.Graph, nx.MultiDiGraph]:
+def _random(seed: int, *, directed: bool) -> tuple[nx.Graph, View]:
     graph = nx.gnp_random_graph(60, 0.05, seed=seed, directed=directed)
-    return graph, _graph(list(graph.edges()), undirected=not directed, nodes=graph)
+    return graph, _view(list(graph.edges()), undirected=not directed, nodes=graph)
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -715,7 +723,7 @@ def test_centrality_matches_networkx(seed):
 @pytest.mark.parametrize("seed", range(5))
 def test_eigenvector_converges_to_networkxs(seed):
     graph = nx.barabasi_albert_graph(40, 3, seed=seed)
-    ranked = algorithms.eigenvector(_graph(list(graph.edges()), undirected=True), 5000, 1e-13)
+    ranked = algorithms.eigenvector(_view(list(graph.edges()), undirected=True), 5000, 1e-13)
     assert ranked.did_converge
     assert ranked.scores == pytest.approx(nx.eigenvector_centrality_numpy(graph), abs=1e-9)
 
@@ -754,17 +762,17 @@ def test_leidens_communities_are_connected(seed):
 
 def test_leidens_communities_are_connected_where_a_split_gains_less_than_the_tolerance():
     graph = nx.gnm_random_graph(3000, 4500, seed=1)
-    found = communities.leiden(_graph(list(graph.edges()), undirected=True), 10, 1.0, 0.01, 1e-4, 1)
+    found = communities.leiden(_view(list(graph.edges()), undirected=True), 10, 1.0, 0.01, 1e-4, 1)
     assert all(nx.is_connected(graph.subgraph(c)) for c in found.levels[-1])
 
 
 def test_each_relationship_between_the_same_nodes_counts():
     # By hand: a - b twice and b - c once, so b has 3 relationships and the pair a, b two each.
-    held = _graph(["ab", "ab", "bc"], undirected=True)
+    held = _view(["ab", "ab", "bc"], undirected=True)
     assert algorithms.degree(held, "NATURAL") == {"a": 2, "b": 3, "c": 1}
     assert algorithms.k_core(held) == {"a": 2, "b": 2, "c": 1}
     # s to t: two paths by u, whose first step is doubled, and one by v.
-    held = _graph(["su", "su", "ut", "sv", "vt"])
+    held = _view(["su", "su", "ut", "sv", "vt"])
     assert algorithms.betweenness(held, False, None, None) == pytest.approx(
         {"s": 0, "u": 2 / 3, "t": 0, "v": 1 / 3}
     )
@@ -772,7 +780,7 @@ def test_each_relationship_between_the_same_nodes_counts():
 
 @pytest.mark.parametrize("nodes", ["", "ab"])
 def test_a_graph_with_no_relationship(nodes):
-    held = _graph([], nodes=nodes)
+    held = _view([], nodes=nodes)
     zeros = dict.fromkeys(nodes, 0)
     assert algorithms.article_rank(held, 0.85, 20, 1e-7).scores == pytest.approx(
         dict.fromkeys(nodes, 0.15)
@@ -793,7 +801,7 @@ def test_a_distance_search_works_in_pieces(monkeypatch):
     """REQ-1900: scipy holds the interpreter for a whole call, and a worker that does not answer
     its supervisor meanwhile is killed. A call takes fewer rows of a larger graph."""
     ring = [(n, (n + 1) % 50) for n in range(50)]  # 100 nodes and relationships
-    held = _graph(ring)
+    held = _view(ring)
     asked: list[int] = []
     search = algorithms.csgraph.dijkstra
 

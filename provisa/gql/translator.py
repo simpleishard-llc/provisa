@@ -30,7 +30,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import re
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -84,7 +84,7 @@ from provisa.gql.shortest_by_length import SEARCHED, reads_itself
 from provisa.gql.shortest_per_pair import free_names
 from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
 from provisa.gql.correlated_call import CorrelatedCallMixin, union_imports
-from provisa.gql.group_by import GroupByMixin, _has_aggregate
+from provisa.gql.group_by import GroupByMixin, _columns_read, _has_aggregate
 from provisa.gql.readings import (
     OptionalStep,
     ReadingsMixin,
@@ -141,6 +141,7 @@ from provisa.gql.translator_union import (
     arm_place,
     each_value_once,
     holds_session_nodes,
+    key_names,
     of_one_type,
     typed_stage_name,
 )
@@ -1056,6 +1057,30 @@ def _projected_name(item: "exp.Expr") -> exp.Identifier:
         return item.args["alias"]
     assert isinstance(item, exp.Column), "a RETURN item is named or a column"
     return exp.to_identifier(item.table) if isinstance(item.this, exp.Star) else item.this
+
+
+#: Meta of each column a grouping names of the row of a node of a union of labels: the node.
+_UNION_ROW = "provisa_union_row"
+
+
+def _group_by_keys(
+    rows: "exp.Expression",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    types: "Mapping[str | None, NodeMapping]",
+) -> None:
+    """A grouped WITH's rows of one type (of_one_type) carry the key of each node ``types`` gives
+    the type of, as an ungrouped WITH's star does: beside the columns it names of the node's row,
+    in its list and its grouping. A key is one node's, so the groups are the same."""
+    for select in rows.find_all(exp.Select):
+        held_in = {
+            c.meta[_UNION_ROW]: c.table
+            for c in select.expressions
+            if isinstance(c, exp.Column) and c.meta.get(_UNION_ROW) in types
+        }
+        for name, table in held_in.items():
+            for i, _ in enumerate(key_names(types[name])):
+                key = exp.column(f"__key{i}", table=table)
+                select.select(key, copy=False)
+                select.group_by(key.copy(), copy=False)
 
 
 #: The one row a statement that opens with an OPTIONAL MATCH starts from (_optional_start).
@@ -2365,7 +2390,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     earlier.setdefault(held.stage, {})[key] = (held, nm)
             carried = {held: read_as(held, p) for held, p in earlier.items()}
             names.add(name)
-            defined.setdefault(stage, []).append((name, of_one_type(stages[stage], drawn, carried)))
+            rows = of_one_type(stages[stage], drawn, carried)
+            types = {
+                (cu.drawn if cu.earlier is None else cu.earlier[0]): nm for cu, nm in picks.values()
+            }
+            _group_by_keys(rows, types)
+            defined.setdefault(stage, []).append((name, rows))
             return name
 
         def read_as(
@@ -3340,6 +3370,45 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             self._rel_var_endpoints[name], self._rel_var_forward_when.get(name), value
         )
 
+    def _carried_rel_value(self, name: str) -> exp.Expression:
+        """The typed relationship ``name`` as a WITH carries it: null where an OPTIONAL MATCH
+        matched none."""
+        value = self._typed_rel_value(name)
+        absent = self._temporal_context().relationship_absent(name)
+        if absent is None:
+            return value
+        return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=value)
+
+    def _grouped_graph_value(self, name: str, carried: bool) -> list[exp.Expression] | None:
+        """The grouping keys of the relationship or path ``name``, which is no column of the rows:
+        the columns its value is built from, which tell it apart and which the select list, and
+        an ORDER BY of a property of it, read. None for any other variable. ``carried``: a WITH
+        carries it."""
+        if name in self._varlen_rel_vars and not carried:
+            return _columns_read(self._varlen_rel_value(name))
+        if name in self._path_vars:
+            path = self._build_path_object(name)
+            # Null where an OPTIONAL MATCH matched none, whatever its columns hold there: its value
+            # alone puts those rows in one group.
+            return [path] if isinstance(path, exp.Case) else _columns_read(path)
+        if name not in self._rel_var_types:
+            return None
+        if name not in self._rel_var_endpoints:
+            return []
+        value = self._carried_rel_value(name) if carried else self._rel_value(name)
+        absent = self._temporal_context().relationship_absent(name)
+        if name not in self._rel_var_forward_when and absent is None:
+            return _columns_read(value)
+        # Matched either way, one relationship is met from both its ends, whose columns then differ;
+        # one an OPTIONAL MATCH did not match is null, whatever its near end is. The value alone is
+        # the same (graph_rewriter._grouped_below_json compares it).
+        via = self._rel_var_via.get(name)
+        kind = self._temporal_context().relationship_type(name)
+        assert kind is not None  # a pattern of named types binds it
+        of_value = [c for c in _columns_read(value) if isinstance(c, exp.Column)]
+        read = [] if via is None else [c for c in of_value if c.table == via[0]]
+        return [value, *read, kind]
+
     def _is_graph_element(self, name: str) -> bool:
         """Whether ``name`` is a node, relationship or path of the query."""
         return self._temporal_context().resolve_element_value(name) is not None
@@ -3424,6 +3493,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         """A node's row as the columns a grouping names: PostgreSQL groups by no row's star."""
         return [exp.column(c, table=held_in, quoted=True) for c in self._node_columns(nm)]
 
+    def _union_row_columns(self, name: str) -> list[exp.Column]:
+        """The row of the node ``name`` of a union of labels as the columns a grouping names."""
+        held_in = self._var_table[name][0]
+        row = [exp.column(c, table=held_in, quoted=True) for c in self._union_columns[name]]
+        for column in row:
+            column.meta[_UNION_ROW] = name
+        return row
+
     def _build_with_select_items(self, items: list[ReturnItem]) -> list[exp.Expr]:
         exprs: list[exp.Expr] = []
         split = self._carried_columns(items)
@@ -3476,12 +3553,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 # every relationship carries (its own properties beside it): a later pattern
                 # matches it again by it (translator_every_rel).
                 key = alias or bare
-                value = self._typed_rel_value(bare)
-                absent = self._temporal_context().relationship_absent(bare)
-                if absent is not None:
-                    # One an OPTIONAL MATCH matched none of goes on as null.
-                    none = exp.If(this=absent, true=exp.Null())
-                    value = exp.Case(ifs=[none], default=value)
+                value = self._carried_rel_value(bare)
                 exprs.append(exp.alias_(value, key, quoted=True))
                 exprs.append(
                     exp.alias_(
@@ -3509,6 +3581,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 held_in, meta = self._var_table[expr_text]
                 if expr_text in self._union_columns:
                     # A node of a union of labels goes on as its union's columns, read by name.
+                    if grouped:
+                        exprs.extend(self._union_row_columns(expr_text))
+                        continue
                     exprs.append(exp.Column(this=exp.Star(), table=exp.Identifier(this=held_in)))
                     continue
                 if expr_text in self._cte_sources and meta is None:

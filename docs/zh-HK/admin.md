@@ -14,7 +14,7 @@ Authorization: Bearer <token>
 
 ### 個人存取權杖 {: #personal-access-tokens }
 
-凡是接受 bearer 權杖的地方都接受個人存取權杖，本端點亦不例外。你自己簽發及撤銷自己的權杖，因為權杖是持有者本人的憑證。所以它位於管理介面中你的使用者資料頁，與退出組織、刪除帳戶並列，而不在管理員頁面下。管理員從不代他人簽發權杖。
+凡是接受 bearer 權杖的地方都接受個人存取權杖，本端點亦不例外。你自己簽發及撤銷自己的權杖，因為權杖是持有者本人的憑證。所以它位於管理介面中你的使用者資料頁，與退出組織、刪除帳戶並列。管理員從不代他人簽發權杖。
 
 | 路由 | 作用 |
 | ------- | -------- |
@@ -54,6 +54,31 @@ PUT  /admin/settings
 設定介面涵蓋大型結果重新導向、預設取樣與行數上限、回應快取 TTL、命名慣例、關係外部索引鍵自動追蹤、具體化儲存區 DSN、聯邦引擎記憶體（`jvm_heap_gb`、`query_max_memory`、`query_max_memory_per_node`、`query_max_total_memory`、`fault_tolerant_execution`、`fault_tolerant_task_memory`、`exchange_spool_dir`），以及完整的 OpenTelemetry 追蹤管線調校介面。遠端 GraphQL 的走訪上限與溫層／讀取快取設定亦一併公開。
 
 **連接器伺服器**卡片為每個附有隨附伺服器的連接器（File Crawler、SharePoint、Salesforce、ServiceNow、Cloud Inventory、Splunk、AskAmerica）命名一個資料夾，其中存放為此主機建置的伺服器套件包（`connectors.<connector>.bundle_dir`，環境變數 `PROVISA_PGWIRE_BUNDLE_<CONNECTOR>`）。為空時，連接器伺服器從固定的 `simpleishard-llc/calcite` release 取得。已設定時，資料夾依原樣使用：其啟動程式必須位於 `bin/pgwire-<connector>`；沒有該啟動程式的資料夾將阻止連接器伺服器啟動，並顯示指出該設定的錯誤 — release 不會在其位置被取得。該設定在每次連接器伺服器啟動時讀取。
+
+**JSON 中的十進位數。** Admin → Settings 的 **Responses** 卡片上的 `responses.exact_decimals` 決定十進位數在 JSON 答案中如何書寫。它預設關閉。
+
+| `responses.exact_decimals` | 保存 12.5 的 `numeric(10,2)` | 用戶端怎樣做 |
+| --- | --- | --- |
+| 關閉 | `12.50` | 把它作為數字讀取。像 JavaScript 那樣以 double 讀取數字的用戶端，會在大約 15 位數字之後捨入。 |
+| 開啟 | `"12.50"` | 讀取精確的數字，並在需要數字的地方轉換該字串。 |
+
+兩種方式下的數字相同：都是 PostgreSQL 所寫的數字，帶有欄位小數位數的零，沒有指數。`NaN` 和無限大在兩種方式下都是字串。這種形式適用於 GraphQL、`/data/sql`、透過 HTTP 的 Cypher、REST、JSON:API 和事件串流，既適用於頂層，也適用於巢狀的物件和清單內部。設定關閉時，GraphQL 結構描述和 OpenAPI 文件把十進位數宣告為 `Float` 或 `number`，開啟時宣告為 `String` 或 `string`，因此更改之後需要重新產生由它們產生的用戶端。
+
+以下內容保留自己的形式：
+
+- OData 和 RDF 書寫其標準規定的形式。
+- gRPC、Bolt、Arrow Flight 和 pgwire 不以 JSON 回答，也沒有改變。
+- 由你自己的 SQL 建構的 JSON（`to_json`、`json_build_object`、`json_agg`）是 PostgreSQL 的 JSON。
+- 設定關閉時，MCP 工具結果把十進位數寫成與它最接近的 double。
+- Cypher 查詢整體傳回的節點或關係（`RETURN n`），在兩種方式下都把其屬性寫成數字。`RETURN n.amount` 遵循該設定。
+
+更改適用於下一個請求，在一個值下快取的答案絕不會在另一個值下給出。Admin → Settings 會要求你確認。在沒有人登入的地方（`auth.provider: none`），請在設定檔中或用 `PROVISA_EXACT_DECIMALS` 設定它：
+
+```yaml
+server:
+  responses:
+    exact_decimals: true
+```
 
 安全態勢 `security.mode`（`standard` | `high`）在重新啟動時生效：
 
@@ -195,7 +220,7 @@ mutation {
 
 Confidence 是模型自己的評級，模型沒有指名該欄位對時為空。Jev 是 Jev 的重新評分，沒有設定 Jev 金鑰時為空。Score 是一對欄位所擁有的數字的幾何平均，因此模型或 Jev 給出的強烈否定會拉低很強的 key match。只有 Score 決定清單的排序，以及哪些行一開始就被勾選為接受。有兩類行一開始絕不會被勾選：僅憑 key match 評分的行，以及可能純屬巧合的行，即兩個欄位都是各自資料表的整數 id（`id` 或 `<table>_id`）、讀到的每個值都不重複，且模型沒有指名該欄位對。兩張 id 都從 1 開始遞增的資料表會以這種方式重疊，但它們之間並沒有任何關係。
 
-結果是一個標準清單。預設顯示 Score 為 10% 或以上的欄位對，每一欄（分數、基數、來源資料表、目標資料表和對應的欄位名稱）都有自己的篩選器。更改 Score 門檻或任何其他篩選器可以調整檢視。每一行顯示證據的發現；數據管家接受候選即可把它登記為關係，或拒絕它，使它不再出現在以後的執行中。
+結果是一個標準清單。預設顯示 Score 為 10% 或以上的欄位對，從分數、基數到對應的欄位名稱，每一欄都有自己的篩選器。更改 Score 門檻或任何其他篩選器可以調整檢視。每一行顯示證據的發現；數據管家接受候選即可把它登記為關係，或拒絕它，使它不再出現在以後的執行中。
 
 **範圍。** 探索只在網域篩選器中目前選取的網域內進行。它檢查甚麼、提出甚麼，都限於這些網域。
 
@@ -283,40 +308,70 @@ mutation {
 
 ### 圖形數據來源註冊 {: #graph-source-registration }
 
-Neo4j 與 SPARQL 數據來源經 REST 端點註冊（而非 GraphQL 管理 API）：
+用管理 GraphQL API 註冊 Neo4j 或 SPARQL 數據來源及其資料表，與 Sources 表單和 Register Table 表單的做法相同。每張資料表都帶有產生其行的查詢。
 
 **Neo4j：**
 
-```bash
+```graphql
 # 1. Register the Neo4j source
-curl -X POST http://localhost:8001/admin/sources/neo4j \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "graph", "host": "neo4j", "port": 7474, "database": "neo4j"}'
+mutation {
+  createSource(input: {
+    id: "graph"
+    type: "neo4j"
+    host: "neo4j"
+    port: 7473
+    database: "neo4j"
+    username: "reader"
+    password: "${secret:graph_password}"
+    federationHintsJson: "{\"use_https\": \"true\"}"
+    cacheTtl: 300
+  }) {
+    success
+    message
+  }
+}
+```
 
+`use_https` 是表單上的 HTTPS 核取方塊。省略它時，請求及其帶有的憑證會透過普通 http 傳輸。在設定中宣告的數據來源可以在 `federation_hints` 下接受它，或以 `https://` 位址作為 `base_url`，但不能兩者都用。
+
+```graphql
 # 2. Preview a Cypher query (validates scalar projections)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/preview \
-  -H "Content-Type: application/json" \
-  -d '{"cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age"}'
-
-# 3. Register a table (runs preview+validate automatically)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "people", "cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age", "ttl": 300}'
+query {
+  neo4jPreview(
+    sourceId: "graph"
+    cypher: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+  ) {
+    rows
+    columns { name dataType }
+    error
+  }
+}
 ```
 
-**SPARQL：**
-
-```bash
-# 1. Register the SPARQL source
-curl -X POST http://localhost:8001/admin/sources/sparql \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "kg", "endpoint_url": "http://fuseki:3030/ds/sparql"}'
-
-# 2. Register a table (probes endpoint and infers columns)
-curl -X POST http://localhost:8001/admin/sources/sparql/kg/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "products", "sparql_query": "SELECT ?name ?category WHERE { ?p a :Product ; :name ?name ; :category ?category . }", "ttl": 600}'
+```graphql
+# 3. Register a table
+mutation {
+  registerTable(input: {
+    sourceId: "graph"
+    domainId: "people"
+    schemaName: "neo4j"
+    tableName: "people"
+    queryTemplate: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+    cacheTtl: 300
+    columns: [
+      { name: "name", dataType: "text", visibleTo: ["analyst"] }
+      { name: "age", dataType: "integer", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
+}
 ```
+
+**SPARQL：** 相同的呼叫，使用 `type: "sparql"`，以端點 URL 作為 `host`，以 `SELECT` 查詢作為資料表的 `queryTemplate`。它的預覽是 `sparqlPreview(sourceId, query)`。
+
+更改位址或憑證的 `updateSource` 會讓該數據來源上已註冊的每張資料表隨之移動。沒有任何資料表需要重新註冊。
 
 註冊之後，這些表便出現在 GraphQL 結構描述中，可像任何其他數據來源一樣查詢。
 
@@ -358,7 +413,7 @@ POST /admin/ossie/import
 
 **匯出**（`GET /admin/ossie`）在每次請求時都從即時的受治理模型建構 Ossie YAML 文件。不做任何快取，所以文件永遠不會過時。回應為 `text/yaml`，帶有 `Content-Disposition: attachment` 標頭。文件是一個模型，根部包含 `version`、`name`、`datasets`、`relationships` 及 `metrics`。表變為 `dataset` 物件，欄變為 `field` 物件，關係對應為 Ossie 的 `relationship` 物件。沒有任何表的模型會以 `422` 被拒絕。
 
-**匯入**（`POST /admin/ossie/import`）接受 YAML 或 JSON 格式的 Ossie 文件，並自行識別格式。它剖析文件，以 JSON 物件傳回擬議的表、關係及指標登錄。不會登錄任何東西。它只讀取扁平的文件形態，把模型包在 `semantic_model` 中的文件會被點名拒絕。在管理介面中，審閱頁面讓你在發生任何變更之前接受或刪減這些提議。
+**匯入**（`POST /admin/ossie/import`）接受 YAML 或 JSON 格式的 Ossie 文件，並自行識別格式。它剖析文件，以 JSON 物件傳回擬議的表、關係及指標登錄。不會登錄任何東西。它只讀取扁平的文件形態，把模型包在 `semantic_model` 中的文件會被拒絕。在管理介面中，審閱頁面讓你在發生任何變更之前接受或刪減這些提議。
 
 ### 物件儲存 {: #object-storage }
 
@@ -377,7 +432,7 @@ GET  /admin/platform/orgs/{org_id}/storage
 PUT  /admin/platform/orgs/{org_id}/storage
 ```
 
-`PUT` 註冊該組織自己的儲存 DSN（靜態加密；GET 絕不回傳）。一經設定，該組織的具體化便落在它自己的貯體中，不再計入平台配額。送出 `storage_url: null` 會清除設定，把該組織移回平台儲存區。
+`PUT` 註冊該組織自己的儲存 DSN（靜態加密）。`GET` 絕不回傳它。一經設定，該組織的具體化便落在它自己的貯體中，不再計入平台配額。送出 `storage_url: null` 會清除設定，把該組織移回平台儲存區。
 
 ### 組織加密 {: #org-encryption }
 
@@ -393,6 +448,26 @@ PUT  /admin/org-encryption
 ## GraphiQL
 
 管理 API 隨附 GraphiQL，可在瀏覽器中經 `GET /admin/graphql` 開啟。用它可瀏覽完整的管理結構描述並試用呼叫。
+
+## 管理儀表板 {: #admin-dashboard }
+
+Admin 下的第一個頁面告訴你有沒有需要修復的地方，以及系統的使用情況。頂部的開關把時段設為最近 24 小時、7 天或 30 天。
+
+**Needs attention** 只在有事需要處理時出現。它會警告審計儲存區沒有接收記錄、有記錄缺失或仍在等待寫入，或者部署只有一名平台管理員。每項警告都有一個按鈕，開啟可以修復它的頁面。
+
+**System health** 為聯邦引擎、中繼資料資料庫、快取、重新整理具體化檢視的迴圈以及各協定各設一個圖磚。如果某個協定已停止，它的圖磚會指明是哪一個。圖磚連結到其詳情，完整的表在下方。
+
+**Model** 統計你的數據來源、網域、資料表、檢視、關係、角色和行級安全規則。
+
+**Use** 把該時段與前一個時段比較：
+
+| 卡片 | 顯示的內容 |
+| --- | --- |
+| 查詢 | 執行了多少條陳述式，每小時一條柱 |
+| 快取命中率 | 可快取的讀取中由快取回答的比例，以及最常未命中的查詢 |
+| 第 95 百分位的查詢時間 | 95% 的陳述式在多長時間內完成，以及最慢的數據來源 |
+
+這些數字來自查詢審計記錄。該記錄關閉時沒有可統計的內容，卡片會說明這一點。讀取它們需要 `observability` 權限，程式可以從 `GET /admin/dashboard/usage?period=7d` 取得它們。
 
 ## ops 網域的管理檢視 {: #ops-domain-management-views }
 
@@ -447,7 +522,7 @@ ORDER BY day DESC, query_count DESC;
 
 ### 標籤的用途 {: #what-tags-are-for }
 
-標籤是你套用於資料表、欄位、數據來源、角色、列規則或其他物件的具名標記。它記錄該物件承擔甚麼義務、誰對它負責，以及它處於甚麼狀態。每個指派都可以帶有理由、引用的政策章節、到期日和參數。
+標籤是你套用於模型物件的具名標記，物件可以是數據來源、網域、資料表、欄位、關係、命令、命令輸出欄位、數據產品、詞彙表術語、列規則、角色、指標或智能體，也可以是資料庫文件或其中的一個章節。它記錄該物件承擔甚麼義務、誰對它負責，以及它處於甚麼狀態。每個指派都可以帶有理由、引用的政策章節、到期日和參數。
 
 **臨時工作流程。** 工作流程標籤是一組有序的步驟，每個步驟帶有一名受派人。把標籤指派給物件，物件就停在第一步。受派人完成它，物件就移到下一步。各步驟記錄誰在何時採取了行動並附上備註，因此歷史就是該工作流程的審計軌跡。例如：一個 `pending-steward-review` 工作流程有兩個步驟，先 `open` 後 `reviewed`。把它套用於每張沒有網域擁有者的資料表。標籤報表顯示每張資料表目前所處的步驟，並標出逾期的資料表。
 
@@ -455,11 +530,13 @@ ORDER BY day DESC, query_count DESC;
 
 **開發狀態。** 標籤是可查詢的數據。詞彙表術語缺失的欄位上的 `needs-docs` 生命週期標籤，會與其他每個標籤指派一起顯示在 `tags_report` 中。你可以用 SQL 查詢它，向 Polly 詢問，或從 Cypher 瀏覽器中的資料表走到它。
 
+**按標籤尋找資料表。** 在 Tables 和 Views 頁面的篩選框中輸入 `tag:NAME`，可列出帶有某個標籤的資料表：`tag:fact`、`tag:entity_links`、`tag:pii`。Provisa 推導出的標籤和人們指派的標籤都會符合，無論在資料表上還是在它的任何欄位上。在前面加上 `-` 可排除這些資料表，在兩項之間加上 `or` 可接受其中任何一項。篩選框旁邊的標籤選單會替你寫出這段文字。選擇一個標籤即可加入它，再次選擇即可移除。**Not generated** 會加入 `-tag:entity_links -tag:library`，從而排除 Provisa 產生的檢視。
+
 ### 標籤報表 {: #tags-report }
 
 使用 `tags_report` 來監控工作流程進度、追蹤開發狀態，並找出缺少必需標籤或引用已偏移的物件。
 
-`tags_report` 為每個物件上的每個標籤各有一行。對於標籤所適用的種類的物件，每個缺少的必需標籤也各有一行。Polly 和 MCP 用戶端從元資料表 `meta.tag_instances` 讀取相同的資料列。該報表涵蓋有人指派的標籤、欄位從其詞彙表術語繼承的標籤、Provisa 從物件已註冊狀態推導出的標籤，以及其中每一個所引用的資料庫章節。它目前尚未顯示證明、關卡或每個標籤背後的人員，並且只顯示當前狀態。
+`tags_report` 為每個物件上的每個標籤各有一行。對於標籤所適用的種類的物件，每個缺少的必需標籤也各有一行。Polly 和 MCP 用戶端從元資料表 `meta.tag_instances` 讀取相同的資料列。該報表涵蓋有人指派的標籤、欄位從其詞彙表術語繼承的標籤、Provisa 從物件已註冊狀態推導出的標籤，以及其中每一個所引用的資料庫章節。其中不包含證明、關卡和每個標籤背後的人員，並且只顯示當前狀態。
 
 每一行帶有物件的種類、id、網域和擁有者。它的名稱來自上次模型建構的名稱表，對於該表沒有命名的種類（例如角色）則為空。這一行還帶有標籤的定義、該標籤是否為必需，以及其指派是否必須引用資料庫章節。被指派的行還有參數、理由、到期日、目的、覆核日期，以及誰在何時指派的。
 
@@ -467,7 +544,7 @@ ORDER BY day DESC, query_count DESC;
 
 Provisa 在每次你讀取報表時計算引用欄位和狀態，且不儲存其中任何一項。`citations_broken` 計算已不存在的被引用章節。`citations_drifted` 計算在被引用之後文字已改變的章節。標籤要求引用而指派沒有引用時，`citation_missing` 為 true。一旦到期日已過，`expired` 即為 true。帶有其中任何一項的行、`missing` 行，或其標籤定義引用了已改變章節的行，狀態為 `needs attention`，`status_reason` 會列出原因。其他每一行都是 `clean`。
 
-只有在標籤管理介面會向你顯示該指派時，你才會看到一行。資料表、欄位、關係、命令、數據產品或列規則上的標籤，需要物件所涉及的每個網域。數據來源上的標籤，如果數據來源指明了允許的網域，則需要其中一個。詞彙表術語或資料庫文件上的標籤，按該術語或文件的讀取方式來讀取。列規則上的標籤還需要 `access_config` 權利。角色上的標籤需要 `user_management`，除非該角色是你自己的。指標上的標籤需要該指標的角色清單指名你的角色。
+只有在標籤管理介面會向你顯示該指派時，你才會看到一行。資料表、欄位、關係、命令、數據產品或列規則上的標籤，需要物件所涉及的每個網域。網域上的標籤需要該網域。數據來源上的標籤，如果數據來源指明了允許的網域，則需要其中一個。詞彙表術語或資料庫文件上的標籤，按該術語或文件的讀取方式來讀取。列規則上的標籤還需要 `access_config` 權利。角色上的標籤需要 `user_management`，除非該角色是你自己的。指標上的標籤需要該指標的角色清單指名你的角色。
 
 按 `base_tag_id` 分組可以看到每個標籤的品質，按 `domain_id` 或 `object_key` 分組則可以看到那裏有甚麼需要處理。
 
@@ -534,7 +611,7 @@ WHERE d.title = 'Privacy policy';
 
 ## 表預覽 {: #table-preview }
 
-在 Tables 頁面展開任一資料表的資料列。**Identity** 部分會為資料表所開放的每個查詢介面顯示一個連結，使用與數據產品的 Access 部分和關係詳情面板相同的圖示和元件。每個連結都會打開該介面的 Explore 編輯器，附帶一條針對該資料表、帶有列數上限、使用角色所見名稱、可直接執行的查詢。資料表未開放的介面不顯示連結。
+在 Tables 頁面展開任一資料表的資料列。**Identity** 部分會為資料表所開放的每個查詢介面顯示一個連結，使用你在數據產品的 Access 部分和關係詳情面板中看到的圖示。每個連結都會打開該介面的 Explore 編輯器，附帶一條針對該資料表、帶有列數上限、使用角色所見名稱、可直接執行的查詢。資料表未開放的介面不顯示連結。
 
 **Preview** 按鈕會打開一個 90% 寬度的強制回應視窗，顯示該資料表當下受治理的數據。
 
