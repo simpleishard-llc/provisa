@@ -145,6 +145,11 @@ def write_refusal(exc: Exception, surface: str) -> Response:
     (``cypher``, ``sparql``); a refusal the app answers by name is raised on to its handler."""
     from provisa.api.errors import ApiError
     from provisa.api.rest.cypher_router import cypher_error
+    from provisa.compiler.write_admission import (
+        ReturningNotSupported,
+        WriteFormNotSupported,
+        WriteNotSupported,
+    )
     from provisa.core.parameter_binding import ParameterBindingRefused
     from provisa.core.read_refusal import ReadRefused
     from provisa.cypher.params import CypherParamError
@@ -160,6 +165,13 @@ def write_refusal(exc: Exception, surface: str) -> Response:
         return cypher_error(400, f"{surface}.refused", str(exc), reason=str(exc))
     if isinstance(exc, PermissionError):
         return cypher_error(403, f"{surface}.permission_denied", str(exc), reason=str(exc))
-    if isinstance(exc, (ApiError, ReadRefused)):
+    by_name = (
+        ApiError,
+        ReadRefused,
+        WriteNotSupported,
+        WriteFormNotSupported,
+        ReturningNotSupported,
+    )
+    if isinstance(exc, by_name):
         raise exc  # REQ-1350: a refusal by name is answered by the app's handler for it
     return cypher_error(500, f"{surface}.write_failed", f"Write failed: {exc}", error=str(exc))

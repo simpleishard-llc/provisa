@@ -11,9 +11,10 @@
 """E2E (REQ-2268): a tagged table or column has a direct TAGGED edge to its tag in the Cypher graph,
 read over HTTP and over Bolt on a booted server, and changed by nothing but the tags.
 
-Two domains: sales.orders (email), and people.staff (id, listed to every role; salary). The
-configuration tags both tables and the salary "approved"; a signed-in steward then tags orders.email.
-One role reads sales alone."""
+Two domains: sales.orders (email; home_address; margin, no value of which the reader is served), and
+people.staff (id, listed to every role; salary). The configuration tags both tables, the salary and
+the margin "approved", and the term home_address means "pii"; a signed-in steward then tags
+orders.email. One role reads sales alone."""
 
 # Requirements: REQ-2268, REQ-1585
 
@@ -116,6 +117,8 @@ def _config() -> dict:
                 [
                     {"name": "id", "data_type": "integer", "visible_to": both},
                     {"name": "email", "data_type": "varchar", "visible_to": both},
+                    {"name": "home_address", "data_type": "varchar", "visible_to": both},
+                    {"name": "margin", "data_type": "integer", "visible_to": [_ADMIN]},
                 ],
             ),
             _table(
@@ -133,7 +136,22 @@ def _config() -> dict:
             ),
         ],
         "tags": [{"id": "approved", "description": "Approved", "applies_to": ["table", "column"]}],
+        "glossary_terms": [
+            {"name": "home address", "definition": "Where a person lives", "domains": ["sales"]}
+        ],
         "tag_assignments": [
+            {
+                "tag_id": "pii",
+                "object_type": "term",
+                "term": "home address",
+                "reason": "an address identifies a person",
+            },
+            {
+                "tag_id": "approved",
+                "object_type": "column",
+                "table_ref": f"{ref}.orders",
+                "column_name": "margin",
+            },
             {"tag_id": "approved", "object_type": "table", "table_ref": f"{ref}.orders"},
             {"tag_id": "approved", "object_type": "table", "table_ref": f"{ref}.staff"},
             {
@@ -190,7 +208,8 @@ async def server(tmp_path_factory):
             f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE",
             f"CREATE SCHEMA {_SCHEMA}",
             *source_login.grant_statements(_SCHEMA),
-            f"CREATE TABLE {_SCHEMA}.orders (id int PRIMARY KEY, email text)",
+            f"CREATE TABLE {_SCHEMA}.orders (id int PRIMARY KEY, email text, "
+            "home_address text, margin int)",
             f"CREATE TABLE {_SCHEMA}.staff (id int PRIMARY KEY, salary int)",
         ):
             await conn.execute(statement)
@@ -270,7 +289,7 @@ async def _over_bolt(server, query: str, role: str) -> list[dict]:
 _SURFACES = {"http": _over_http, "bolt": _over_bolt}
 _surfaces = pytest.mark.parametrize("surface", list(_SURFACES))
 
-#: The requirement's own statement, of the tag this model has.
+#: The requirement's statement, of a tag of this model, by the label the graph serves a tag under.
 _SCENARIO = "MATCH (c)-[t:TAGGED]->(g:Tags {name: 'approved'}) RETURN c, t, g"
 
 
@@ -282,7 +301,7 @@ def _named(rows: list[dict]) -> list[str]:
 @_surfaces
 async def test_the_edge_reaches_every_tagged_table_and_column(server, surface):
     rows = await _SURFACES[surface](server, _SCENARIO, _ADMIN)
-    assert _named(rows) == ["email", "orders", "salary", "staff"], rows
+    assert _named(rows) == ["email", "margin", "orders", "salary", "staff"], rows
     assert {r["g"]["name"] for r in rows} == {"approved"}
 
 
@@ -298,10 +317,26 @@ async def test_the_edge_says_who_applied_the_tag_when_and_its_origin(server, sur
 
 
 @_surfaces
-async def test_a_role_gets_only_the_tags_of_what_it_reads(server, surface):
-    """staff is listed to the role: its name and its listed column, never its salary."""
+@pytest.mark.parametrize("role", [_ADMIN, _READER])
+async def test_the_edge_names_the_glossary_term_a_column_has_its_tag_through(server, surface, role):
+    rows = await _SURFACES[surface](server, _SCENARIO.replace("approved", "pii"), role)
+    [edge] = [r["t"] for r in rows if r["c"].get("columnName") == "home_address"]
+    assert edge["term"] == "home address", edge
+    assert edge["origin"] == "person", edge
+
+
+@_surfaces
+async def test_a_role_gets_only_the_tags_of_what_its_catalog_shows(server, surface):
+    """staff is listed to the role: its name and its listed column, never its salary. Of a table it
+    reads the catalog names every column, the margin it is served no value of too; an edge is seen
+    exactly where its column's node is."""
     rows = await _SURFACES[surface](server, _SCENARIO, _READER)
-    assert _named(rows) == ["email", "orders", "staff"], rows
+    assert _named(rows) == ["email", "margin", "orders", "staff"], rows
+    nodes = await _SURFACES[surface](
+        server, "MATCH (c:TableColumns) RETURN c.columnName AS name", _READER
+    )
+    shown = {r["name"] for r in nodes}
+    assert {"email", "margin"} <= shown and "salary" not in shown, shown
 
 
 async def test_the_junction_names_no_column_the_role_is_not_told_of(server):
@@ -324,7 +359,7 @@ async def test_the_two_steps_through_the_assignment_still_answer(server, surface
         "RETURN c.columnName AS name",
         _ADMIN,
     )
-    assert sorted(r["name"] for r in rows) == ["email", "salary"]
+    assert sorted(r["name"] for r in rows) == ["email", "margin", "salary"]
 
 
 _WRITES = {
