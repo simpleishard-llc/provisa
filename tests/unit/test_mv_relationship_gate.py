@@ -229,6 +229,22 @@ def test_relationship_present_forward():
     assert relationship_present(rels, 1, "cust_id", 2, "id")
 
 
+def test_a_relationship_through_a_junction_is_present_on_its_two_joins_alone():
+    """Issue 466: pets are related to vets through pet_visits, never on their own ids."""
+    rel = {
+        "source_table_id": 1,
+        "source_column": "id",
+        "target_table_id": 2,
+        "target_column": "id",
+        "via_table_id": 3,
+        "via_source_column": "pet_id",
+        "via_target_column": "vet_id",
+    }
+    assert relationship_present([rel], 1, "id", 3, "pet_id")
+    assert relationship_present([rel], 2, "id", 3, "vet_id")
+    assert not relationship_present([rel], 1, "id", 2, "id")
+
+
 def test_relationship_present_reverse_orientation():
     rels = [_rel(2, "id", 1, "cust_id")]
     assert relationship_present(rels, 1, "cust_id", 2, "id")

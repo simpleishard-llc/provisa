@@ -93,6 +93,7 @@ function drawn(aliases: string[], type: SqlJoinType | null): SqlCanvasModel {
           })),
     joinTypes: type === null ? [] : [type],
     columns: [],
+    renamed: [],
     expressions: [],
     metric: null,
     also: [],

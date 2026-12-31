@@ -128,6 +128,42 @@ def joinables(ctx: CompilationContext) -> list[Joinable]:
     return list(held.values())
 
 
+@dataclass(frozen=True)
+class JunctionWay:
+    """One way a relationship joins a table to another through its junction table: the first
+    table's key and the junction's columns it is joined to, then the junction's columns the
+    second is joined to and its key."""
+
+    junction: int
+    start_key: tuple[str, ...]
+    junction_start: tuple[str, ...]
+    junction_end: tuple[str, ...]
+    end_key: tuple[str, ...]
+
+
+def junction_ways(ctx: CompilationContext, start: int, end: int) -> set[JunctionWay]:
+    """The ways the registered relationships through a junction table (REQ-1586) join table
+    ``start`` to table ``end``, each once however many relationships declare it (one per type of
+    the junction's rows) and from whichever end."""
+    by_type = {meta.type_name: meta.table_id for meta in ctx.tables.values()}
+    ways: set[JunctionWay] = set()
+    for (type_name, _), jm in ctx.joins.items():
+        source, target = by_type.get(type_name), jm.target.table_id
+        if jm.via is None or not jm.registered or _computed(jm):
+            continue
+        key, far_key = key_list(jm.source_column), key_list(jm.target_column)
+        near, far = tuple(jm.via.source_columns), tuple(jm.via.target_columns)
+        along = JunctionWay(jm.via.table.table_id, key, near, far, far_key)
+        back = JunctionWay(jm.via.table.table_id, far_key, far, near, key)
+        if (source, target) == (start, end):
+            # A table related to itself is joined the same from either end: one way, not two.
+            if back not in ways:
+                ways.add(along)
+        elif (source, target) == (end, start):
+            ways.add(back)
+    return ways
+
+
 def _computed(jm: JoinMeta) -> bool:
     return (
         jm.source_constant is not None

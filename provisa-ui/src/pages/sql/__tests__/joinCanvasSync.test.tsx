@@ -74,6 +74,7 @@ function drawn(
     ],
     joinTypes: [type as SqlJoinType],
     columns,
+    renamed: [],
     expressions: [],
     metric: null,
     also: [{ kind: "where", sql: "WHERE p.price > 1000" }],
@@ -185,6 +186,38 @@ describe("REQ-2429 an expression of one table is a row of its card", () => {
     fireEvent.mouseUp(rows("p")[0]);
     await new Promise((done) => setTimeout(done, 0));
     expect(canvasApi.edit).not.toHaveBeenCalled();
+  });
+});
+
+describe("REQ-2429 a renamed column is its own row", () => {
+  it("is ticked and counted, reads as every name it is selected as, and unticks as a column", async () => {
+    const renamed: SqlCanvasModel = {
+      ...drawn([
+        { alias: "p", column: "id" },
+        { alias: "p", column: "price" },
+      ]),
+      renamed: [{ alias: "p", column: "id", names: ["pet_id", "key"] }],
+    };
+    canvasApi.read.mockResolvedValue(renamed);
+    canvasApi.edit.mockResolvedValue({ sql: SCENARIO, canvas: SCENARIO_DRAWN });
+    render(<Page initial={TICKED} />);
+    const card = within(await screen.findByTestId("canvas-table-card-p"));
+    expect(col("p", "id")).toHaveAttribute("aria-checked", "true");
+    expect(within(col("p", "id")).getByTestId("canvas-table-card-col-as")).toHaveTextContent(
+      /^as pet_id, key$/,
+    );
+    expect(within(col("p", "price")).queryByTestId("canvas-table-card-col-as")).toBeNull();
+    expect(within(col("i", "id")).queryByTestId("canvas-table-card-col-as")).toBeNull();
+    expect(card.getByTestId("canvas-table-card-all")).toHaveTextContent("(2 of 3)");
+    expect(card.queryByTestId("canvas-table-card-expression")).toBeNull();
+    fireEvent.click(col("p", "id"));
+    await waitFor(() =>
+      expect(canvasApi.edit).toHaveBeenCalledWith(TICKED, {
+        op: "toggleColumn",
+        alias: "p",
+        column: "id",
+      }),
+    );
   });
 });
 
@@ -385,6 +418,56 @@ describe("REQ-2429 the Canvas shows the SQL", () => {
     // jsdom places the canvas at the page's origin: the drop is its content's (450, 500).
     expect(card.style.left).toBe(`${450 - CARD_W / 2}px`);
     expect(card.style.top).toBe(`${500 - CARD_HEADER_H / 2}px`);
+  });
+
+  it("the junction table a drop brings with it stands clear of the drop and of the drawn card", async () => {
+    const visits = table(3, "pet_visits", ["pet_id", "vet_id"]);
+    const alone: SqlCanvasModel = {
+      ...SCENARIO_DRAWN,
+      tables: [{ alias: "i", tableId: 2, group: 0, unjoined: false }],
+      joins: [],
+    };
+    const through: SqlCanvasModel = {
+      ...alone,
+      tables: ["i:2", "pet_visits:3", "p:1"].map((t) => {
+        const [alias, id] = t.split(":");
+        return { alias, tableId: Number(id), group: 0, unjoined: false };
+      }),
+    };
+    canvasApi.read.mockResolvedValue(alone);
+    canvasApi.edit.mockResolvedValue({ sql: SCENARIO, canvas: through });
+    render(
+      <JoinCanvas
+        tables={[inquiries, pets, visits]}
+        metrics={[]}
+        sql="SELECT i.status FROM pet_store.inquiries i"
+        onSqlChange={() => undefined}
+        domains={null}
+        active
+      />,
+    );
+    await screen.findByTestId("canvas-table-card-i");
+    const canvas = screen.getByTestId("join-canvas");
+    const drop = createEvent.drop(canvas, {
+      dataTransfer: { getData: (key: string) => (key === "tableId" ? "1" : "") },
+    });
+    Object.defineProperties(drop, { clientX: { value: 400 }, clientY: { value: 200 } });
+    fireEvent(canvas, drop);
+    const box = (alias: string) => {
+      const { left, top, height } = screen.getByTestId(`canvas-table-card-${alias}`).style;
+      return { x: parseFloat(left), y: parseFloat(top), h: parseFloat(height) };
+    };
+    await screen.findByTestId("canvas-table-card-pet_visits");
+    expect(box("p")).toMatchObject({ x: 400 - CARD_W / 2, y: 200 - CARD_HEADER_H / 2 });
+    const middle = box("pet_visits");
+    for (const other of [box("p"), box("i")]) {
+      const apart =
+        middle.x >= other.x + CARD_W ||
+        other.x >= middle.x + CARD_W ||
+        middle.y >= other.y + other.h ||
+        other.y >= middle.y + middle.h;
+      expect(apart).toBe(true);
+    }
   });
 
   it("an answer for a statement no longer in the editor is not drawn", async () => {

@@ -17,7 +17,12 @@ have none and the path there is."""
 from __future__ import annotations
 
 from provisa.compiler.sql_validator import ValidationViolation
-from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
+from provisa.gql.label_map import (
+    CypherLabelMap,
+    JunctionMapping,
+    NodeMapping,
+    RelationshipMapping,
+)
 from provisa.nl.paths import relationship_hints
 
 
@@ -108,3 +113,83 @@ def test_only_a_refusal_naming_two_tables_is_answered():
         "sales.orders and sales.customers are related along a registered relationship: "
         "JOIN sales.customers ON orders.customer_id = customers.id"
     ]
+
+
+def _through(type_value: str | None = None) -> CypherLabelMap:
+    whole = (("integer", "integer"),)
+    treated = _rel("TREATED_BY", "Pets", "Vets", "id", "id")
+    treated.via = JunctionMapping(
+        catalog_name="pg",
+        schema_name="public",
+        table_name="pet_visits",
+        type_name="PetVisits",
+        source_columns=("pet_id",),
+        target_columns=("vet_id",),
+        source_types=whole,
+        target_types=whole,
+        type_column=None if type_value is None else "kind",
+        type_value=type_value,
+        junction_domain_id="sales",
+    )
+    return CypherLabelMap(
+        nodes={"Pets": _node("Pets", 1, "pets"), "Vets": _node("Vets", 2, "vets")},
+        relationships={"TREATED_BY": treated},
+    )
+
+
+def test_a_pair_related_through_a_junction_is_given_both_its_joins():
+    """Issue 466: the model is never told to join the two ends on their own ids."""
+    [there] = relationship_hints(_through(), [_v002(1, 2)], _sql)
+    assert there.endswith(
+        "JOIN sales.pet_visits ON pets.id = pet_visits.pet_id "
+        "JOIN sales.vets ON pet_visits.vet_id = vets.id"
+    )
+    [back] = relationship_hints(_through("check-up"), [_v002(2, 1)], _sql)
+    assert back.endswith(
+        "JOIN sales.pet_visits ON vets.id = pet_visits.vet_id AND pet_visits.kind = 'check-up' "
+        "JOIN sales.pets ON pet_visits.pet_id = pets.id"
+    )
+
+
+def test_the_generators_prompt_gives_both_joins_too():
+    from types import SimpleNamespace
+
+    from provisa.api.data.endpoint_dev import _build_relevant_type_names, _build_schema_block
+    from provisa.compiler.sql_types import JoinMeta, JunctionMeta, TableMeta
+
+    assert "PetVisits" in _build_relevant_type_names({"Pets", "Vets"}, _through(), {})
+    pets, vets, visits = (
+        TableMeta(
+            table_id=n,
+            field_name=name,
+            type_name=type_name,
+            source_id="pg",
+            catalog_name="pg",
+            schema_name="public",
+            table_name=name,
+            domain_id="sales",
+        )
+        for n, name, type_name in ((1, "pets", "Pets"), (2, "vets", "Vets"), (3, "visits", "V"))
+    )
+    whole = (("integer", "integer"),)
+    join = JoinMeta(
+        source_column="id",
+        target_column="id",
+        source_column_type="integer",
+        target_column_type="integer",
+        target=vets,
+        cardinality="one-to-many",
+        via=JunctionMeta(
+            table=visits,
+            source_columns=("pet_id",),
+            target_columns=("vet_id",),
+            source_types=whole,
+            target_types=whole,
+        ),
+    )
+    ctx = SimpleNamespace(aggregate_columns={}, physical_to_sql={}, joins={("Pets", "vets"): join})
+    block, _columns = _build_schema_block([pets], {"Pets"}, ctx, _sql, [], None)
+    assert (
+        "Approved JOIN: sales.visits ON pets.id = visits.pet_id "
+        "JOIN sales.vets ON visits.vet_id = vets.id"
+    ) in block

@@ -72,6 +72,7 @@ class Model:
             target,
             "id",
             card="one-to-many",
+            field=f"{target}Through{via}",
             via=JunctionMeta(
                 table=self.ctx.tables[via],
                 source_columns=(source_fk,),
@@ -410,3 +411,57 @@ async def test_the_endpoint_answers_for_the_acting_role_and_refuses_one_table(mo
         with pytest.raises(ApiError) as said:
             await table_routes_endpoint(request, **refused, x_provisa_role=None)
         assert said.value.status_code == 400
+
+
+# --- issue 466: dropping a table related through a junction table ---------------------------------
+
+
+def _drop(model: Model, sql: str, name: str) -> str:
+    from provisa.api.data.sql_canvas import edit_statement
+
+    edit = {"op": "addTable", "tableId": model.ids[name], "type": "left"}
+    return edit_statement(sql, model.ctx, edit)
+
+
+def test_a_table_related_through_a_junction_brings_the_junction_with_it():
+    model = Model("pets", "pet_visits", "vets")
+    model.junction("pets", "pet_visits", "vets", "pet_id", "vet_id")
+    dropped = _drop(model, _drop(model, "", "pets"), "vets")
+    assert "pets.id = pet_visits.pet_id" in dropped
+    assert "pet_visits.vet_id = vets.id" in dropped
+    assert dropped.count("LEFT JOIN") == 2 and "CROSS JOIN" not in dropped
+    # From the other end, the same two joins.
+    back = _drop(model, _drop(model, "", "vets"), "pets")
+    assert "vets.id = pet_visits.vet_id" in back and "pet_visits.pet_id = pets.id" in back
+
+
+def test_a_junction_already_drawn_is_joined_and_not_added_again():
+    model = Model("pets", "pet_visits", "vets")
+    model.junction("pets", "pet_visits", "vets", "pet_id", "vet_id")
+    visits = _drop(model, _drop(model, "", "pets"), "pet_visits")
+    dropped = _drop(model, visits, "vets")
+    assert dropped.count("pet_visits ON") == 1 and dropped.count("LEFT JOIN") == 2
+
+
+def test_a_table_dropped_beside_itself_is_joined_through_both_sides_of_its_junction():
+    model = Model("pets", "pet_companions")
+    model.junction("pets", "pet_companions", "pets", "pet_id", "companion_pet_id")
+    dropped = _drop(model, _drop(model, "", "pets"), "pets")
+    assert "pets.id = pet_companions.pet_id" in dropped
+    assert "pet_companions.companion_pet_id = pets_2.id" in dropped
+
+
+def test_tables_related_through_two_junctions_are_left_to_the_reader():
+    model = Model("pets", "pet_visits", "pet_calls", "vets")
+    model.junction("pets", "pet_visits", "vets", "pet_id", "vet_id")
+    model.junction("pets", "pet_calls", "vets", "pet_id", "vet_id")
+    dropped = _drop(model, _drop(model, "", "pets"), "vets")
+    assert dropped.endswith("CROSS JOIN shop.vets")
+    assert "pet_visits" not in dropped and "pet_calls" not in dropped
+
+
+def test_a_path_no_one_relationship_declares_is_not_walked_on_a_drop():
+    """REQ-2506: finding a way through other tables is what "How do these connect?" is for."""
+    model = _chain("pets", "breeds", "assignments")
+    dropped = _drop(model, _drop(model, "", "pets"), "assignments")
+    assert "CROSS JOIN" in dropped and "breeds" not in dropped

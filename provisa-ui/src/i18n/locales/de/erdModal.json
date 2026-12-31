@@ -40,7 +40,7 @@
     "focusEntities": "Entitäten: {{names}}",
     "focusMissing": "Nicht gefunden: {{names}}",
     "showAll": "Alle anzeigen",
-    "showWithdrawn": "Zurückgezogene anzeigen",
+    "showWithdrawn": "Zurückgezogene",
     "filterPlaceholder": "Tabellen nach Name, Domäne, Quelle oder Tag filtern",
     "overCap": "Die Auswahl enthält {{tables}} Tabellen, mehr als die {{cap}}, die das Diagramm zeichnet. Wählen Sie weniger Domänen aus oder filtern Sie die Tabellen.",
     "overCapEntities": "Die Auswahl enthält {{boxes}} Entitäten und Tabellen, mehr als die {{cap}}, die das Diagramm zeichnet. Wählen Sie weniger Domänen aus oder filtern Sie.",

@@ -100,7 +100,7 @@ describe("REQ-2174: the ERD and parameterized tables", () => {
     const box = screen.getByTestId("erd-include-parameterized") as HTMLInputElement;
     expect(box.checked).toBe(false);
     expect(screen.getByTestId("erd-include-parameterized")).toHaveAccessibleName(
-      "Include parameterized tables (2)",
+      "Parameterized tables (2)",
     );
     expect(screen.queryByText(/hidden/)).toBeNull();
   });
@@ -111,7 +111,7 @@ describe("REQ-2174: the ERD and parameterized tables", () => {
     expect(drawn()).toBe("t:1,t:2,t:3,t:4");
     expect(screen.getByTestId("drawn-lines").textContent).toBe("2");
     expect(screen.getByTestId("erd-include-parameterized")).toHaveAccessibleName(
-      "Include parameterized tables",
+      "Parameterized tables",
     );
     unmount();
 
@@ -126,7 +126,7 @@ describe("REQ-2174: the ERD and parameterized tables", () => {
     open([3]);
     expect(drawn()).toBe("t:1,t:2,t:3");
     expect(screen.getByTestId("erd-include-parameterized")).toHaveAccessibleName(
-      "Include parameterized tables (1)",
+      "Parameterized tables (1)",
     );
   });
 

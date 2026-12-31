@@ -36,7 +36,7 @@
     "overCap": "This view holds {{count}} nodes, over the {{cap}} the graph draws. Select fewer domains, or use the filter.",
     "overCapDomains": "Select domains",
     "overCapFilter": "Filter",
-    "includeParameterized": "Include parameterized tables",
+    "includeParameterized": "Parameterized tables",
     "includeViews": "Include views",
     "standing": {
       "source": "Source of the entity",

@@ -36,7 +36,7 @@
     "overCap": "Questa vista contiene {{count}} nodi, oltre i {{cap}} che il grafo disegna. Seleziona meno domini o usa il filtro.",
     "overCapDomains": "Seleziona domini",
     "overCapFilter": "Filtra",
-    "includeParameterized": "Includi tabelle parametrizzate",
+    "includeParameterized": "Tabelle parametrizzate",
     "includeViews": "Includi viste",
     "standing": {
       "source": "Origine dell’entità",

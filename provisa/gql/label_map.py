@@ -297,6 +297,8 @@ class JunctionMapping:  # REQ-1586
     #: TableMeta.original_table_name); "" where ``table_name`` is the registered name.
     registered_table_name: str = ""
     published: Published = ()
+    #: The junction table's own domain, which a statement naming the table writes.
+    junction_domain_id: str | None = None
 
     def read_as(self, column: str) -> str:
         """The name a read of the junction writes its stored ``column`` by."""
@@ -1377,6 +1379,7 @@ def _junction_mapping(
         type_attribute=via.type_attribute,
         label_source=via.label_source,
         label_fixed=via.label_fixed,
+        junction_domain_id=via.table.domain_id,
         registered_table_name=via.table.original_table_name,
         published=published,
     )

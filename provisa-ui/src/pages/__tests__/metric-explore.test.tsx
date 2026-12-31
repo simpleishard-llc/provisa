@@ -36,6 +36,7 @@ const EMPTY_CANVAS: SqlCanvasModel = {
   joins: [],
   joinTypes: [],
   columns: [],
+  renamed: [],
   expressions: [],
   metric: null,
   also: [],
@@ -400,6 +401,7 @@ describe("JoinCanvas join removal", () => {
       { alias: "orders", tableId: 1, group: 0, unjoined: !withJoin },
       { alias: "customers", tableId: 2, group: withJoin ? 0 : 1, unjoined: !withJoin },
     ],
+    renamed: [],
     expressions: [],
     columns: [
       { alias: "orders", column: "customer_id" },

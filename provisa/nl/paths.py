@@ -19,13 +19,20 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
+
+from sqlglot import exp
 
 if TYPE_CHECKING:
     from graphql import GraphQLSchema
 
     from provisa.compiler.sql_validator import ValidationViolation
-    from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
+    from provisa.gql.label_map import (
+        CypherLabelMap,
+        JunctionMapping,
+        NodeMapping,
+        RelationshipMapping,
+    )
 
 #: The longest path offered: past it, a question is not asking to combine the two tables.
 MAX_HOPS = 4
@@ -65,7 +72,7 @@ def relationship_hints(
             continue
         hints.append(
             f"{named(left)} and {named(right)} are related along a registered relationship: "
-            + " ".join(_joins(label_map, min(paths, key=len), named))
+            + " ".join(_joins(label_map, min(paths, key=len), named, sql_domain))
         )
     return hints
 
@@ -74,16 +81,73 @@ def _joins(
     label_map: "CypherLabelMap",
     hops: Iterable["RelationshipMapping"],
     named: Callable[["NodeMapping"], str],
+    sql_domain: Callable[[str | None], str],
 ) -> list[str]:
     """The JOIN clauses that walk ``hops``, each table named as ``named`` writes it."""
     joins = []
     for hop in hops:
         source, target = label_map.nodes[hop.source_label], label_map.nodes[hop.target_label]
-        joins.append(
-            f"JOIN {named(target)} ON {source.table_name}.{hop.join_source_column} = "
-            f"{target.table_name}.{hop.join_target_column}"
+        joins += hop_joins(
+            (source.table_name, hop.join_source_column),
+            (named(target), target.table_name, hop.join_target_column),
+            junction_named(hop, sql_domain),
         )
     return joins
+
+
+class _Junction(Protocol):
+    """What :func:`hop_joins` reads of a junction, a mapping's or a relationship's own."""
+
+    @property
+    def source_columns(self) -> tuple[str, ...]: ...
+    @property
+    def target_columns(self) -> tuple[str, ...]: ...
+    @property
+    def type_column(self) -> str | None: ...
+    @property
+    def type_value(self) -> str | None: ...
+
+
+def on_key(left: str, left_key: Iterable[str], right: str, right_key: Iterable[str]) -> str:
+    """The equalities joining ``left`` to ``right`` on the whole of a key."""
+    pairs = zip(left_key, right_key, strict=True)
+    return " AND ".join(f"{left}.{a} = {right}.{b}" for a, b in pairs)
+
+
+def hop_joins(
+    source: tuple[str, str],
+    target: tuple[str, str, str],
+    via: "tuple[str, str, _Junction] | None",
+) -> list[str]:
+    """The JOIN clauses of one relationship: ``source`` is (its name, its key), ``target`` (as
+    FROM names it, its name, its key). A relationship through a junction (``via``: as FROM names
+    it, its name, the junction) is two joins, one on each of its foreign keys: its ends' own keys
+    are never equated (REQ-1586)."""
+    from provisa.compiler.sql_types import key_list
+
+    name, key = source
+    target_ref, target_name, target_key = target
+    if via is None:
+        on = on_key(name, key_list(key), target_name, key_list(target_key))
+        return [f"JOIN {target_ref} ON {on}"]
+    via_ref, via_name, junction = via
+    near = on_key(name, key_list(key), via_name, junction.source_columns)
+    if junction.type_column and junction.type_value:
+        # One table carries relationships of several types: this one's rows alone.
+        value = exp.Literal.string(junction.type_value).sql(dialect="postgres")
+        near += f" AND {via_name}.{junction.type_column} = {value}"
+    far = on_key(via_name, junction.target_columns, target_name, key_list(target_key))
+    return [f"JOIN {via_ref} ON {near}", f"JOIN {target_ref} ON {far}"]
+
+
+def junction_named(
+    hop: "RelationshipMapping", sql_domain: Callable[[str | None], str]
+) -> "tuple[str, str, JunctionMapping] | None":
+    """``hop``'s junction as :func:`hop_joins` takes it, None where it has none."""
+    if hop.via is None:
+        return None
+    name = hop.via.registered_name
+    return f"{sql_domain(hop.via.junction_domain_id)}.{name}", name, hop.via
 
 
 def _shortest(
@@ -371,8 +435,9 @@ def paths_first(
     root = None if schema is None else _best_root(schema, types)
     hops = [hop for segment in segments for hop in segment]
     walked = {t for hop in hops for t in (hop.source_label, hop.target_label)}
+    walked |= {hop.via.type_name for hop in hops if hop.via is not None}
     first = label_map.nodes[segments[0][0].source_label]
-    joins = [j for segment in segments for j in _joins(label_map, segment, named)]
+    joins = [j for segment in segments for j in _joins(label_map, segment, named, sql_domain)]
     return ConnectingPath(
         graphql="" if root is None else _root_sentence(root, "the question names"),
         cypher=(

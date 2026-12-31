@@ -15,7 +15,14 @@ import { useTranslation } from "react-i18next";
 import { buildSemanticMetricSql } from "./sqlHelpers";
 import { JoinLabel } from "./JoinLabel";
 import { ConnectPanel, type ConnectAsk } from "./ConnectPanel";
-import { drawnAliases, isOnCanvas, placeRoute, type Box, type Point } from "./tableRoutes";
+import {
+  drawnAliases,
+  freeSpot,
+  isOnCanvas,
+  placeRoute,
+  type Box,
+  type Point,
+} from "./tableRoutes";
 import { Tip } from "../../components/Tip";
 import { CanvasTableCard } from "../../components/canvas/CanvasTableCard";
 import { CARD_W, CARD_HEADER_H, COL_ROW_H, columnsTop } from "../../components/canvas/geometry";
@@ -472,9 +479,31 @@ export function JoinCanvas({
     // By id: two domains may each hold a table of one name.
     const tableId = Number(e.dataTransfer.getData("tableId"));
     if (!tableById.has(tableId)) return;
-    void edit({ op: "addTable", tableId, type: joinType }, (added) =>
-      added.map((tb) => [tb.alias, at]),
-    );
+    void edit({ op: "addTable", tableId, type: joinType }, (added) => {
+      // The server may add the junction table that relates it to a drawn one, before it.
+      const dropped = added.findLast((tb) => tb.tableId === tableId);
+      const boxes: Box[] = drawnTables.map((d) => ({
+        x: d.x,
+        y: d.y,
+        w: CARD_W,
+        h: cardHeight(d.tbl.columns.length + d.expressions.length),
+      }));
+      const size = (id: number) => ({
+        w: CARD_W,
+        h: cardHeight(tableById.get(id)?.columns.length ?? 0),
+      });
+      const taken = [...boxes, { ...at, ...size(tableId) }];
+      const between = {
+        x: (at.x + Math.max(...boxes.map((b) => b.x))) / 2,
+        y: (at.y + Math.max(...boxes.map((b) => b.y))) / 2,
+      };
+      return added.map((tb): [string, Point] => {
+        if (tb === dropped) return [tb.alias, at];
+        const spot = freeSpot(between, size(tb.tableId), taken, MARGIN);
+        taken.push({ ...spot, ...size(tb.tableId) });
+        return [tb.alias, spot];
+      });
+    });
   };
 
   const handleStartConnect = useCallback(
@@ -865,6 +894,15 @@ export function JoinCanvas({
                 const selected = new Set(
                   d.tbl.columns.map((c) => c.columnName).filter((c) => ticked.has(c.toLowerCase())),
                 );
+                const names = new Map(
+                  (model === null ? [] : model.renamed)
+                    .filter((r) => r.alias === d.alias)
+                    .flatMap((r) =>
+                      d.tbl.columns
+                        .filter((c) => c.columnName.toLowerCase() === r.column.toLowerCase())
+                        .map((c): [string, string[]] => [c.columnName, r.names]),
+                    ),
+                );
                 return (
                   <CanvasTableCard
                     key={d.alias}
@@ -890,6 +928,7 @@ export function JoinCanvas({
                     onAskConnect={d.unjoined ? () => askLoose(d.alias) : undefined}
                     selection={{
                       selected,
+                      names,
                       onToggle: (column) =>
                         void edit({ op: "toggleColumn", alias: d.alias, column }),
                       onSetAll: (cols) => {

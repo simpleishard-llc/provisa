@@ -226,20 +226,53 @@ RENAMED = (
 )
 
 
-def test_an_expression_that_reads_one_table_is_a_row_of_its_card():
+def test_a_renamed_column_is_ticked_on_its_own_row_with_the_name_it_is_selected_as():
     canvas = _canvas(RENAMED)
-    assert canvas["expressions"] == [
-        {"alias": "p", "name": "pet_id", "reads": "id", "sql": '"p"."id" AS "pet_id"'},
-        {
-            "alias": "p",
-            "name": "breed",
-            "reads": "breed_name",
-            "sql": '"p"."breed_name" AS "breed"',
-        },
-        {"alias": "i", "name": "inquiry_id", "reads": "id", "sql": '"i"."id" AS "inquiry_id"'},
+    assert canvas["expressions"] == []
+    assert {(c["alias"], c["column"]) for c in canvas["columns"]} == {
+        ("p", "id"),
+        ("p", "breed_name"),
+        ("i", "id"),
+        ("i", "status"),
+    }
+    assert canvas["renamed"] == [
+        {"alias": "p", "column": "id", "names": ["pet_id"]},
+        {"alias": "p", "column": "breed_name", "names": ["breed"]},
+        {"alias": "i", "column": "id", "names": ["inquiry_id"]},
     ]
-    assert canvas["columns"] == [{"alias": "i", "column": "status"}]
     assert canvas["also"] == [{"kind": "on", "sql": '"i"."status" IS NULL'}]
+
+
+@pytest.mark.parametrize(
+    ("items", "names"),
+    [
+        ("p.id AS a, p.id AS b", ["a", "b"]),
+        ("p.id, p.id AS pet_id", ["id", "pet_id"]),
+        ("*, p.id AS pet_id", ["id", "pet_id"]),
+        ("p.id AS id", None),
+        ("upper(p.breed_name) AS id", None),
+    ],
+)
+def test_every_name_a_column_is_selected_as_is_told_once(items, names):
+    canvas = _canvas(f"SELECT {items} FROM pet_store.pets p")
+    told = [] if names is None else [{"alias": "p", "column": "id", "names": names}]
+    assert canvas["renamed"] == told
+
+
+def test_a_column_published_under_another_name_is_not_renamed_by_it():
+    assert _canvas("SELECT o.owner_name FROM pet_store.owners o")["renamed"] == []
+    [told] = _canvas("SELECT o.owner_name AS who FROM pet_store.owners o")["renamed"]
+    assert told == {"alias": "o", "column": "name", "names": ["who"]}
+
+
+def test_unticking_a_column_takes_it_out_under_every_name():
+    only = "SELECT p.price, p.id, p.id AS pet_id, p.id AS b FROM pet_store.pets p"
+    gone = _edit(only, op="toggleColumn", alias="p", column="id")
+    assert gone == "SELECT p.price FROM pet_store.pets p"
+    renamed = "SELECT p.id AS x FROM pet_store.pets p"
+    assert _edit(renamed, op="toggleColumn", alias="p", column="id") == (
+        "SELECT * FROM pet_store.pets p"
+    )
 
 
 def test_an_expression_with_no_name_or_unqualified_columns_is_a_row_too():
@@ -275,20 +308,24 @@ def test_an_expression_no_one_table_owns_stays_listed(item):
 
 
 def test_unticking_expressions_removes_each_from_the_select_list_alone():
-    first, second, _third = _canvas(RENAMED)["expressions"]
+    before = (
+        "SELECT p.id, upper(p.breed_name) AS loud, p.price > 5 AS dear, p.price "
+        "FROM pet_store.pets p"
+    )
+    first, second = _canvas(before)["expressions"]
     # Both told of the statement as drawn, the second made on what the first left.
-    one = _edit(RENAMED, op="removeExpression", alias="p", sql=first["sql"])
+    one = _edit(before, op="removeExpression", alias="p", sql=first["sql"])
     two = _edit(one, op="removeExpression", alias="p", sql=second["sql"])
-    assert one == RENAMED.replace('"p"."id" AS "pet_id", ', "")
-    assert two == one.replace('"p"."breed_name" AS "breed", ', "")
+    assert one == before.replace("upper(p.breed_name) AS loud, ", "")
+    assert two == one.replace("p.price > 5 AS dear, ", "")
 
 
 def test_unticking_the_only_expression_leaves_star_and_one_of_two_alike_the_other():
-    only = "SELECT p.id AS x FROM pet_store.pets p"
-    gone = _edit(only, op="removeExpression", alias="p", sql="p.id AS x")
+    only = "SELECT p.price + 1 AS x FROM pet_store.pets p"
+    gone = _edit(only, op="removeExpression", alias="p", sql="p.price + 1 AS x")
     assert gone == "SELECT * FROM pet_store.pets p"
-    twice = "SELECT p.id AS x, p.id AS x FROM pet_store.pets p"
-    assert _edit(twice, op="removeExpression", alias="p", sql="p.id AS x") == only
+    twice = "SELECT p.price + 1 AS x, p.price + 1 AS x FROM pet_store.pets p"
+    assert _edit(twice, op="removeExpression", alias="p", sql="p.price + 1 AS x") == only
 
 
 def test_an_expression_no_longer_in_the_statement_is_refused():

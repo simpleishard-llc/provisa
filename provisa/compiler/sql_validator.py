@@ -489,7 +489,7 @@ class RegisteredJoins:  # REQ-603, REQ-1586
 
     keys: frozenset[RelationshipKey]  #: :func:`relationship_keys`
     pairs: frozenset[tuple[int, int, str, str]]  #: :func:`column_pairs` of ``keys``
-    related: frozenset[tuple[int, int]]  #: the tables a pair of ``pairs`` is between
+    related: frozenset[tuple[int, int]]  #: the tables a relationship is registered between
     composite: CompositeKeys
     computed: frozenset[tuple[int, int, str, str]]  #: :func:`computed_joins`, its first
     constants: frozenset[tuple[int, int, str, str]]  #: :func:`computed_joins`, its second
@@ -503,6 +503,7 @@ class RegisteredJoins:  # REQ-603, REQ-1586
         computed: Collection[tuple[int, int, str, str]] = (),
         constants: Collection[tuple[int, int, str, str]] = (),
         read_from: tuple[Any, ...] = (),
+        junction_ends: Collection[tuple[int, int]] = (),
     ) -> RegisteredJoins:
         from provisa.compiler.join_guard import composite_keys
 
@@ -510,7 +511,7 @@ class RegisteredJoins:  # REQ-603, REQ-1586
         return cls(
             keys=frozenset(keys),
             pairs=pairs,
-            related=frozenset((a, b) for a, b, _, _ in pairs),
+            related=frozenset((a, b) for a, b, _, _ in pairs) | frozenset(junction_ends),
             composite=composite_keys(keys),
             computed=frozenset(computed),
             constants=frozenset(constants),
@@ -521,7 +522,11 @@ class RegisteredJoins:  # REQ-603, REQ-1586
 def _registered_joins(ctx: CompilationContext) -> RegisteredJoins:
     computed, constants = computed_joins(ctx)
     return RegisteredJoins.of(
-        relationship_keys(ctx), computed, constants, read_from=(ctx.tables, ctx.joins)
+        relationship_keys(ctx),
+        computed,
+        constants,
+        read_from=(ctx.tables, ctx.joins),
+        junction_ends=_junction_ends(ctx),
     )
 
 
@@ -1133,7 +1138,7 @@ def relationship_keys(
 ) -> set[tuple[int, int, tuple[str, ...], tuple[str, ...]]]:
     """The keys the registered relationships join on: (table, table, columns, columns), each in
     both directions, the two lists paired positionally; a junction-backed relationship as its two
-    legs and its end-to-end pair (REQ-1586). A key of more than one column is joined on all of
+    legs alone (REQ-1586): its ends' own keys hold unrelated values. A key of more than one column is joined on all of
     it (join_guard). Keys of unequal length are a malformed declaration and are refused."""
     type_to_meta = {meta.type_name: meta for meta in ctx.tables.values()}
     keys: set[tuple[int, int, tuple[str, ...], tuple[str, ...]]] = set()
@@ -1160,13 +1165,26 @@ def relationship_keys(
             # (computed_joins), not an equality of the two columns it is computed from.
             continue
         source_key, target_key = key_list(jm.source_column), key_list(jm.target_column)
-        add(src.table_id, jm.target.table_id, source_key, target_key)
         via = jm.via
-        if via is not None:
-            via_id = via.table.table_id
-            add(src.table_id, via_id, source_key, tuple(via.source_columns))
-            add(via_id, jm.target.table_id, tuple(via.target_columns), target_key)
+        if via is None:
+            add(src.table_id, jm.target.table_id, source_key, target_key)
+            continue
+        via_id = via.table.table_id
+        add(src.table_id, via_id, source_key, tuple(via.source_columns))
+        add(via_id, jm.target.table_id, tuple(via.target_columns), target_key)
     return keys
+
+
+def _junction_ends(ctx: CompilationContext) -> set[tuple[int, int]]:
+    """The two tables each junction-backed relationship relates, in both directions: a
+    relationship is registered between them, though no join of theirs is (REQ-1586)."""
+    by_type = {meta.type_name: meta.table_id for meta in ctx.tables.values()}
+    ends = {
+        (by_type[type_name], jm.target.table_id)
+        for (type_name, _), jm in ctx.joins.items()
+        if jm.via is not None and type_name in by_type
+    }
+    return ends | {(b, a) for a, b in ends}
 
 
 def approved_joins(ctx: CompilationContext) -> set[tuple[int, int, str, str]]:
@@ -1190,8 +1208,7 @@ def column_pairs(
 def canvas_joins(ctx: CompilationContext) -> list[tuple[int, str, int, str]]:
     """The joins a join canvas draws (the SQL page's): :func:`approved_joins`, each pair of
     columns once as (table, column, table, column) with the lower (table, column) first, less a
-    column equal to itself -- a junction relationship's own end-to-end pair, which joins nothing;
-    its two foreign-key joins are its lines."""
+    column equal to itself, a table's relationship to its own row, which joins nothing."""
     out: set[tuple[int, str, int, str]] = set()
     for a_table, b_table, a_col, b_col in approved_joins(ctx):
         if (a_table, a_col) == (b_table, b_col):

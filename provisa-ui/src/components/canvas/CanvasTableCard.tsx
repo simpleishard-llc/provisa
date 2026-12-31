@@ -24,6 +24,8 @@ export interface ColumnSelection {
   onToggle: (colName: string) => void;
   /** Every column selected (``cols`` all of them) or none (``cols`` empty). */
   onSetAll: (cols: string[]) => void;
+  /** REQ-2429: the names a column is selected as, for each selected under another than its own. */
+  names?: ReadonlyMap<string, string[]>;
 }
 
 /** An expression of the select list that reads this table alone. */
@@ -305,6 +307,8 @@ export function CanvasTableCard({
       {tbl.columns.map((col) => {
         const selected = selection?.selected.has(col.columnName) ?? false;
         const toggle = () => selection?.onToggle(col.columnName);
+        const names = selection?.names?.get(col.columnName);
+        const as = names === undefined ? null : `as ${names.join(", ")}`;
         return (
           <div
             key={col.columnName}
@@ -322,6 +326,7 @@ export function CanvasTableCard({
                   onKeyDown: (e: React.KeyboardEvent) => activate(e, toggle),
                 }
               : {})}
+            title={as === null ? undefined : `${col.columnName} ${as}`}
             data-testid={`canvas-table-card-col-${col.columnName}`}
             style={{ ...rowStyle, cursor: selection ? "pointer" : undefined }}
           >
@@ -350,11 +355,25 @@ export function CanvasTableCard({
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
-                flex: 1,
+                flex: as === null ? 1 : "0 1 auto",
               }}
             >
               {col.columnName}
             </Text>
+            {as !== null && (
+              <Text
+                span
+                c="var(--text-muted)"
+                fz="0.72rem"
+                ff="monospace"
+                truncate
+                // The column's own name gives way last: the alias takes the room left.
+                style={{ flex: "1 1 0", minWidth: "40%", marginInlineStart: 5 }}
+                data-testid="canvas-table-card-col-as"
+              >
+                {as}
+              </Text>
+            )}
             {col.dataType && (
               <Text
                 span

@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 import sqlglot
 from sqlglot import exp
@@ -513,28 +513,26 @@ def relationship_present(
     """Whether an approved relationship already connects this table/column pair (either direction).
 
     A relationship row is orientation-agnostic for gate purposes: ``a.x -> b.y`` satisfies a join
-    written either way. ``target_column`` may be None on a function-target relationship; such a row
-    never matches a column equi-join dependency."""
-    for rel in relationships:
-        s_id, t_id = rel.get("source_table_id"), rel.get("target_table_id")
-        s_col, t_col = rel.get("source_column"), rel.get("target_column")
-        if t_id is None or t_col is None:
-            continue
-        forward = (
-            s_id == left_table_id
-            and s_col == left_column
-            and t_id == right_table_id
-            and t_col == right_column
-        )
-        reverse = (
-            s_id == right_table_id
-            and s_col == right_column
-            and t_id == left_table_id
-            and t_col == left_column
-        )
-        if forward or reverse:
-            return True
-    return False
+    written either way. A relationship through a junction table connects each end to the junction,
+    never the two ends' own keys (REQ-1586). ``target_column`` may be None on a function-target
+    relationship; such a row never matches a column equi-join dependency."""
+    join = (left_table_id, left_column), (right_table_id, right_column)
+    return any(join in (leg, leg[::-1]) for rel in relationships for leg in _legs(rel))
+
+
+def _legs(rel: dict) -> list[tuple[tuple[Any, Any], tuple[Any, Any]]]:
+    """The joins ``rel`` approves, each as its two (table, column) sides."""
+    source = rel["source_table_id"], rel["source_column"]
+    target = rel.get("target_table_id"), rel.get("target_column")
+    if target[0] is None or target[1] is None:
+        return []
+    via = rel.get("via_table_id")
+    if via is None:
+        return [(source, target)]
+    return [
+        (source, (via, rel["via_source_column"])),
+        ((via, rel["via_target_column"]), target),
+    ]
 
 
 async def evaluate_gate(

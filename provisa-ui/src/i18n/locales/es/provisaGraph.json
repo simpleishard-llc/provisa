@@ -36,7 +36,7 @@
     "overCap": "Esta vista contiene {{count}} nodos, más de los {{cap}} que dibuja el gráfico. Seleccione menos dominios o use el filtro.",
     "overCapDomains": "Seleccionar dominios",
     "overCapFilter": "Filtrar",
-    "includeParameterized": "Incluir tablas parametrizadas",
+    "includeParameterized": "Tablas parametrizadas",
     "includeViews": "Incluir vistas",
     "standing": {
       "source": "Origen de la entidad",

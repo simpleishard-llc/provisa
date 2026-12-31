@@ -36,7 +36,7 @@
     "overCap": "התצוגה כוללת {{count}} צמתים, יותר מ-{{cap}} שהגרף מצייר. בחרו פחות דומיינים, או השתמשו בסינון.",
     "overCapDomains": "בחירת דומיינים",
     "overCapFilter": "סינון",
-    "includeParameterized": "לכלול טבלאות עם פרמטרים",
+    "includeParameterized": "טבלאות עם פרמטרים",
     "includeViews": "לכלול תצוגות (Views)",
     "standing": {
       "source": "מקור של הישות",

@@ -36,7 +36,7 @@
     "overCap": "Diese Ansicht enthält {{count}} Knoten, mehr als die {{cap}}, die das Diagramm zeichnet. Wählen Sie weniger Domänen aus oder verwenden Sie den Filter.",
     "overCapDomains": "Domänen auswählen",
     "overCapFilter": "Filtern",
-    "includeParameterized": "Parametrisierte Tabellen einbeziehen",
+    "includeParameterized": "Parametrisierte Tabellen",
     "includeViews": "Sichten einbeziehen",
     "standing": {
       "source": "Quelle der Entität",

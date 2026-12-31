@@ -40,7 +40,7 @@ from provisa.compiler.naming import table_id_of
 from provisa.compiler.sql_types import CompilationContext
 from provisa.compiler.sql_validator import READ, relationship_keys
 from provisa.compiler.stage2 import context_table_map
-from provisa.compiler.table_paths import Route, joinables
+from provisa.compiler.table_paths import Route, joinables, junction_ways
 from provisa.pgcatalog_core.pg17_overloads import PG_KEYWORDS
 from provisa.pgcatalog_core.pg_text import pg_tokens
 
@@ -442,14 +442,22 @@ def _sole_reader(
     return owners[0]
 
 
+def _own_name(
+    ctx: CompilationContext, relations: list[_Relation], alias: str, stored: str, name: str
+) -> bool:
+    """Whether ``name`` is the name a statement writes column ``stored`` of ``alias`` by."""
+    rel = relations[_relation_index(relations, alias)]
+    assert rel.table_id is not None  # only a registered table's columns are named
+    return ctx.written(rel.table_id, stored).lower() == name.lower()
+
+
 def _expression(owner: _Relation, item: exp.Expr) -> dict:
     """Select item ``item`` as a row of its table's card: the name it is selected as (none where
-    the statement gives none), what it reads (a renamed column by its name alone), and its SQL."""
-    inner = item.unalias()
+    the statement gives none), what it reads, and its SQL."""
     return {
         "alias": owner.alias,
         "name": item.alias if isinstance(item, exp.Alias) else None,
-        "reads": inner.name if isinstance(inner, exp.Column) else inner.sql(dialect=DIALECT),
+        "reads": item.unalias().sql(dialect=DIALECT),
         "sql": item.sql(dialect=DIALECT),
     }
 
@@ -650,6 +658,7 @@ def _empty_canvas() -> dict[str, Any]:
         "joins": [],
         "joinTypes": [],
         "columns": [],
+        "renamed": [],
         "expressions": [],
         "metric": None,
         "also": [],
@@ -674,8 +683,9 @@ def _clauses_also(select: exp.Select, skip: frozenset[str] = frozenset()) -> lis
 def canvas_of(sql: str, ctx: CompilationContext) -> dict:
     """What the Canvas draws of ``sql``: ``{"tables", "joins", "joinTypes", "columns",
     "metric", "also", "editable", "error"}``, and its ``expressions``: each select item
-    that is no plain column and reads one table alone. ``columns`` are those selected, each one a
-    ``*`` covers among them. ``joinTypes`` holds each type the
+    that is no column and reads one table alone. ``columns`` are those selected, each one a
+    ``*`` covers among them; ``renamed`` holds each one selected under another name than its own,
+    with every name it is selected as (``names``). ``joinTypes`` holds each type the
     statement's joins have, once; tables of
     one ``group`` are joined to each other, and a table's ``unjoined`` says that no join ties it to
     the rest (REQ-2506). A statement that does not parse answers its ``error``
@@ -726,9 +736,14 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
     out["joinTypes"] = sorted({str(_join_type(j)) for j in _joins_of(select) if _typed(j)})
     also += [_also("relation", r.node) for r in relations if r.table_id is None]
     columns: list[dict] = []
+    named: dict[tuple[str, str], list[str]] = {}
     for e in select.expressions:
         starred = _starred(e, relations)
         if starred is not None:
+            for r in starred:
+                if r.table_id is not None:
+                    for name, stored in _columns_of(ctx, r.table_id).items():
+                        named.setdefault((r.alias, stored), []).append(name)
             columns += [
                 {"alias": r.alias, "column": stored}
                 for r in starred
@@ -736,13 +751,15 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
                 for stored in _columns_of(ctx, r.table_id).values()
             ]
             continue
-        if isinstance(e, exp.Column):
-            owner = _owner(e, relations, ctx)
+        read = e.unalias()
+        if isinstance(read, exp.Column):
+            owner = _owner(read, relations, ctx)
             stored = None
             if owner is not None:
-                stored = _stored(ctx, owner, e.name)
+                stored = _stored(ctx, owner, read.name)
             if owner is not None and stored is not None:
                 columns.append({"alias": owner.alias, "column": stored})
+                named.setdefault((owner.alias, stored), []).append(e.alias_or_name)
                 continue
         reader = _sole_reader(e, relations, ctx)
         if reader is not None:
@@ -750,6 +767,11 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
             continue
         also.append(_also("select", e))
     out["columns"] = columns
+    out["renamed"] = [
+        {"alias": alias, "column": stored, "names": list(dict.fromkeys(names))}
+        for (alias, stored), names in named.items()
+        if any(not _own_name(ctx, relations, alias, stored, name) for name in names)
+    ]
     keys = _approved_keys(ctx)
     joins: list[dict] = []
     for join in _joins_of(select):
@@ -915,6 +937,45 @@ def _join_condition(
     return None
 
 
+def _junction_route(
+    new_id: int, relations: list[_Relation], ctx: CompilationContext
+) -> dict | None:
+    """REQ-2506, REQ-1586: the route joining a new table, through a relationship's junction table,
+    to the first drawn table one relates it to. Nothing where that table and the new one are
+    related in more than one such way: which is meant is the reader's to say (``Not connected``)."""
+    served = set(context_table_map(ctx).values())
+    for rel in relations:
+        if rel.table_id is None:
+            continue
+        ways = {
+            way
+            for way in junction_ways(ctx, rel.table_id, new_id)
+            if way.junction in served  # one the role is not served cannot be written
+        }
+        if not ways:
+            continue
+        if len(ways) > 1:
+            return None
+        (way,) = ways
+        return {
+            "tables": [
+                {"tableId": rel.table_id, "alias": rel.alias},
+                {"tableId": way.junction, "alias": None},
+                {"tableId": new_id, "alias": None},
+            ],
+            "steps": [
+                {
+                    "from": 0,
+                    "to": 1,
+                    "fromColumns": way.start_key,
+                    "toColumns": way.junction_start,
+                },
+                {"from": 1, "to": 2, "fromColumns": way.junction_end, "toColumns": way.end_key},
+            ],
+        }
+    return None
+
+
 def _join_words(kind: str) -> str:
     """The words that write a join of type ``kind``."""
     if kind not in _JOIN_TYPES:
@@ -941,6 +1002,9 @@ def _add_table(sql: str, ctx: CompilationContext, table_id: int, kind: str) -> s
         named = alias
     cond = _join_condition(named, table_id, relations, ctx)
     if cond is None:
+        through = _junction_route(table_id, relations, ctx)
+        if through is not None:
+            return _RouteEdit(sql, ctx, {**through, "type": kind}).result()
         clause = f"\nCROSS JOIN {written.sql(dialect=DIALECT)}"
     else:
         clause = f"\n{words} {written.sql(dialect=DIALECT)} ON {cond.sql(dialect=DIALECT)}"
@@ -1052,8 +1116,8 @@ def _star_without(
 
 
 def _toggle_column(sql: str, ctx: CompilationContext, alias: str, column: str) -> str:
-    """``sql`` with ``alias``'s ``column`` out of the select list where it is selected, by name or
-    by a ``*``, else in it. The last one out leaves ``*``: a statement selects something."""
+    """``sql`` with ``alias``'s ``column`` out of the select list where it is selected, by name,
+    under another name or by a ``*``, else in it. The last one out leaves ``*``: a statement selects something."""
     tree, layout, relations = _drawn(sql, ctx)
     rel = relations[_relation_index(relations, alias)]
     if rel.table_id is None:
@@ -1062,9 +1126,9 @@ def _toggle_column(sql: str, ctx: CompilationContext, alias: str, column: str) -
     held = [
         i
         for i, e in enumerate(tree.expressions)
-        if isinstance(e, exp.Column)
-        and e.name.lower() == name.lower()
-        and _owner(e, relations, ctx) is rel
+        if isinstance(read := e.unalias(), exp.Column)
+        and read.name.lower() == name.lower()
+        and _owner(read, relations, ctx) is rel
     ]
     rewritten: list[tuple[int, int, str]] = []
     for i, e in enumerate(tree.expressions):

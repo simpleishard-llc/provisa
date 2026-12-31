@@ -2482,7 +2482,10 @@ export interface SqlCanvasModel {
   /** Each type the statement's joins have, once. */
   joinTypes: SqlJoinType[];
   columns: { alias: string; column: string }[];
-  /** Each select item that is no plain column and reads one table alone, on that table's card:
+  /** Each column of ``columns`` selected under another name than its own, with every name it is
+   * selected as. */
+  renamed: { alias: string; column: string; names: string[] }[];
+  /** Each select item that is no column and reads one table alone, on that table's card:
    * its name in the result (null when it has none), the columns it reads and its SQL. */
   expressions: { alias: string; name: string | null; reads: string; sql: string }[];
   metric: { name: string; dimensions: string[] } | null;

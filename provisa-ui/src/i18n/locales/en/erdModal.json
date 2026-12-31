@@ -40,7 +40,7 @@
     "focusEntities": "Entities: {{names}}",
     "focusMissing": "Not found: {{names}}",
     "showAll": "Show all",
-    "showWithdrawn": "Show withdrawn",
+    "showWithdrawn": "Withdrawn",
     "filterPlaceholder": "Filter tables by name, domain, source or tag",
     "overCap": "The selection holds {{tables}} tables, over the {{cap}} the diagram draws. Select fewer domains, or filter the tables.",
     "overCapEntities": "The selection holds {{boxes}} entities and tables, over the {{cap}} the diagram draws. Select fewer domains, or filter.",

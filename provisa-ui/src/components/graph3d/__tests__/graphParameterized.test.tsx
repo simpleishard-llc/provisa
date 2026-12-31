@@ -127,7 +127,7 @@ describe("REQ-2174: graphs and parameterized tables", () => {
     expect(drawnOf("column")).toEqual(["c:10:email"]);
     expect((screen.getByTestId("x-include-parameterized") as HTMLInputElement).checked).toBe(false);
     expect(screen.getByTestId("x-include-parameterized")).toHaveAccessibleName(
-      "Include parameterized tables (1)",
+      "Parameterized tables (1)",
     );
     expect(screen.queryByText(/hidden/)).toBeNull();
   });
@@ -139,7 +139,7 @@ describe("REQ-2174: graphs and parameterized tables", () => {
     await waitFor(() => expect(drawnOf("table")).toEqual(["t:10", "t:11"]));
     expect(drawnOf("column")).toEqual(["c:10:email", "c:11:temp"]);
     expect(screen.getByTestId("x-include-parameterized")).toHaveAccessibleName(
-      "Include parameterized tables",
+      "Parameterized tables",
     );
     unmount();
 

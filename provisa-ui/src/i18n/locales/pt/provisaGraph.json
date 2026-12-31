@@ -36,7 +36,7 @@
     "overCap": "Esta visualização contém {{count}} nós, acima dos {{cap}} que o grafo desenha. Selecione menos domínios ou use o filtro.",
     "overCapDomains": "Selecionar domínios",
     "overCapFilter": "Filtrar",
-    "includeParameterized": "Incluir tabelas parametrizadas",
+    "includeParameterized": "Tabelas parametrizadas",
     "includeViews": "Incluir exibições",
     "standing": {
       "source": "Fonte da entidade",

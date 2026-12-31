@@ -14,7 +14,7 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Checkbox, Group, Switch } from "@mantine/core";
+import { Button, Checkbox, Group } from "@mantine/core";
 import { Select } from "../Select";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { DocsTarget } from "../docsTarget";
@@ -116,7 +116,7 @@ export function GraphOptionsBar({
       </Group>
       {showWithdrawn && (
         <Group gap="xs" h={30} align="center" wrap="nowrap">
-          <Switch
+          <Checkbox
             size="xs"
             label={t("erdModal.showWithdrawn")}
             checked={showWithdrawn.shown}

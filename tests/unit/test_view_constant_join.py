@@ -21,7 +21,10 @@ gains nothing from this."""
 
 from __future__ import annotations
 
+import dataclasses
+
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
+from provisa.compiler.sql_types import JunctionMeta
 from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.view_expand import VIEW_MARK
@@ -208,3 +211,34 @@ def test_a_filter_on_a_value_computed_over_a_union_view_relates_nothing():
     validated = expand_view_refs(read, views, mark=True)
     messages = [v.message for v in validate_sql(validated, ctx, gov, _ROLE, []) if v.code == "V002"]
     assert messages == []
+
+
+def test_a_saved_view_joining_a_junctions_two_ends_is_refused_and_one_through_it_is_not():
+    """Issue 466: line and theme are related through evokes alone, never on their own ids."""
+    line, theme, evokes = _meta(1, "line"), _meta(2, "theme"), _meta(3, "evokes")
+    text = (("varchar", "varchar"),)
+    ctx = CompilationContext()
+    ctx.tables = {"line": line, "theme": theme, "evokes": evokes}
+    ctx.joins = {
+        ("Line", "themes"): dataclasses.replace(
+            _join(theme, "id", "id"),
+            via=JunctionMeta(
+                table=evokes,
+                source_columns=("line_id",),
+                target_columns=("theme_id",),
+                source_types=text,
+                target_types=text,
+            ),
+        )
+    }
+    gov = GovernanceContext()
+    gov.table_map = {"line": 1, "theme": 2, "evokes": 3, "themed": 4}
+    gov.all_columns = {tid: [(c, "varchar") for c in cols] for tid, cols in _COLUMNS.items()}
+
+    def refused(view: str) -> list[str]:
+        read = expand_view_refs("SELECT id FROM themed", {"themed": view}, mark=True)
+        return [v.message for v in validate_sql(read, ctx, gov, _ROLE, []) if v.code == "V002"]
+
+    assert refused("SELECT l.id FROM line l JOIN theme t ON t.id = l.id")
+    through = "SELECT l.id FROM line l JOIN evokes e ON e.line_id = l.id JOIN theme t ON t.id = e.theme_id"
+    assert refused(through) == []

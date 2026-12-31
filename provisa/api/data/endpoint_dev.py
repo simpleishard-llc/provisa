@@ -948,6 +948,8 @@ async def _run_table_selection(
 
 
 def _build_multihop_lines(selected_types: set[str], lm, sql_domain_fn) -> list[str]:
+    from provisa.nl.paths import hop_joins, junction_named
+
     multihop_lines: list[str] = []
     _seen_path_keys: set[tuple[str, ...]] = set()
     for src_tn in selected_types:
@@ -966,19 +968,27 @@ def _build_multihop_lines(selected_types: set[str], lm, sql_domain_fn) -> list[s
             if path_key in _seen_path_keys:
                 continue
             _seen_path_keys.add(path_key)
-            node_chain = [src_nm] + [lm.nodes[r.target_label] for r in shortest]
-            hops_str = " → ".join(
-                f"{sql_domain_fn(n.domain_id)}.{n.table_name}" for n in node_chain
-            )
+            chain = [f"{sql_domain_fn(src_nm.domain_id)}.{src_nm.table_name}"]
+            for r in shortest:
+                through = junction_named(r, sql_domain_fn)
+                if through is not None:
+                    chain.append(through[0])
+                n = lm.nodes[r.target_label]
+                chain.append(f"{sql_domain_fn(n.domain_id)}.{n.table_name}")
+            hops_str = " → ".join(chain)
             multihop_lines.append(f"Multi-hop path ({len(shortest)} hops): {hops_str}")
             for r in shortest:
                 s_nm = lm.nodes[r.source_label]
                 t_nm = lm.nodes[r.target_label]
-                multihop_lines.append(
-                    f"  JOIN {sql_domain_fn(t_nm.domain_id)}.{t_nm.table_name}"
-                    f" ON {s_nm.table_name}.{r.join_source_column}"
-                    f" = {t_nm.table_name}.{r.join_target_column}"
-                )
+                target = f"{sql_domain_fn(t_nm.domain_id)}.{t_nm.table_name}"
+                multihop_lines += [
+                    f"  {join}"
+                    for join in hop_joins(
+                        (s_nm.table_name, r.join_source_column),
+                        (target, t_nm.table_name, r.join_target_column),
+                        junction_named(r, sql_domain_fn),
+                    )
+                ]
     return multihop_lines
 
 
@@ -998,6 +1008,8 @@ def _build_relevant_type_names(selected_types: set[str], lm, user_nodes: dict) -
                 for r in path:
                     hop_type_names.add(r.source_label)
                     hop_type_names.add(r.target_label)
+                    if r.via is not None:
+                        hop_type_names.add(r.via.type_name)
     return selected_types | hop_type_names
 
 
@@ -1012,6 +1024,7 @@ def _build_schema_block(
     """``scope`` (REQ-2253): no approved join to a table outside the selected domains is listed;
     ``None`` lists every join of the role's surface."""
     from provisa.compiler.sql_rewrite import semantic_table_name
+    from provisa.nl.paths import hop_joins
 
     schema_lines: list[str] = []
     table_columns: dict[str, set[str]] = {}
@@ -1030,10 +1043,19 @@ def _build_schema_block(
         for (src_type, _), jm in ctx.joins.items():
             if src_type == tbl.type_name and (scope is None or jm.target.domain_id in scope):
                 tgt_sql = semantic_table_name(jm.target)
-                schema_lines.append(
-                    f"  Approved JOIN: {sql_domain_fn(jm.target.domain_id)}.{tgt_sql} "
-                    f"ON {tbl_sql}.{jm.source_column} = {tgt_sql}.{jm.target_column}"
+                through = None
+                if jm.via is not None:
+                    via_table = jm.via.table
+                    if scope is not None and via_table.domain_id not in scope:
+                        continue
+                    via_sql = semantic_table_name(via_table)
+                    through = (f"{sql_domain_fn(via_table.domain_id)}.{via_sql}", via_sql, jm.via)
+                joins = hop_joins(
+                    (tbl_sql, jm.source_column),
+                    (f"{sql_domain_fn(jm.target.domain_id)}.{tgt_sql}", tgt_sql, jm.target_column),
+                    through,
                 )
+                schema_lines.append(f"  Approved JOIN: {' '.join(joins).removeprefix('JOIN ')}")
 
     schema_block = "\n".join(schema_lines)
     if multihop_lines:

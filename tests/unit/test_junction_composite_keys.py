@@ -100,9 +100,8 @@ def test_every_pair_of_each_composite_leg_is_approved_in_both_directions():
         (3, 2, "q", "y"),
         (2, 3, "x", "p"),
         (2, 3, "y", "q"),
-        (1, 2, "a", "x"),
-        (1, 2, "b", "y"),
     } <= approved
+    assert not any({a, b} == {1, 2} for a, b, *_ in approved), "the two ends are never equated"
     assert not any("," in col for *_, c1, c2 in approved for col in (c1, c2))
 
 
@@ -113,6 +112,78 @@ def test_sql_joining_through_the_junction_on_the_whole_key_is_approved():
         "JOIN right_t r ON r.x = k.p AND r.y = k.q"
     )
     assert _guard(sql, ctx, gov) == []
+
+
+def test_joining_the_two_ends_on_their_own_keys_is_refused():
+    """Issue 466: pets.id = vets.id pairs rows the junction does not."""
+    ctx, gov = _model()
+    direct = "SELECT l.name FROM left_t l JOIN right_t r ON r.x = l.a AND r.y = l.b"
+    said = _guard(direct, ctx, gov)
+    assert said and all("left_t" in s and "right_t" in s for s in said), said
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(l:Left_t)-[:LINKED_TO]->(r:Right_t)",
+        "(r:Right_t)<-[:LINKED_TO]-(l:Left_t)",
+        "(l:Left_t)-[:LINKED_TO]-(r:Right_t)",
+        "(l:Left_t)-[]->(r:Right_t)",
+        "(l:Left_t)-[:LINKED_TO*1..2]->(r:Right_t)",
+        "(l:Left_t)-[:LINKED_TO]->(r)",
+    ],
+)
+def test_a_cypher_pattern_over_the_relationship_is_its_two_joins_and_passes(pattern):
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.label_map import CypherLabelMap
+    from provisa.gql.translator import cypher_to_sql
+
+    whole = (("integer", "integer"),)
+    ctx, gov = _model(
+        JunctionMeta(
+            table=_meta(3, "link"),
+            source_columns=("sa",),
+            target_columns=("p",),
+            source_types=whole,
+            target_types=whole,
+            label_source="fixed",
+            label_fixed="LINKED_TO",
+        ),
+        source_column="a",
+        target_column="x",
+    )
+    join = ctx.joins[("Left_t", "rights")]
+    ctx.joins[("Left_t", "rights")] = dataclasses.replace(
+        join, registered=True, cypher_alias="LINKED_TO"
+    )
+    ctx.aggregate_columns = {tid: [(c, "integer") for c in cols] for tid, cols in _COLS.items()}
+    lowered, _, _ = cypher_to_sql(
+        parse_cypher(f"MATCH {pattern} RETURN l.name"),
+        CypherLabelMap.from_schema(ctx, domain_access=["*"]),
+        {},
+    )
+    said = [
+        v.message
+        for v in tables_outside_relationships(
+            lowered, gov, registered_joins(ctx), {m.table_id: m for m in ctx.tables.values()}
+        )
+    ]
+    assert said == [], lowered.sql(dialect="postgres")
+
+
+def test_a_relationship_of_their_own_on_the_same_columns_approves_the_ends():
+    ctx, gov = _model()
+    through = ctx.joins[("Left_t", "rights")]
+    ctx.joins[("Left_t", "twin")] = dataclasses.replace(through, via=None)
+    direct = "SELECT l.name FROM left_t l JOIN right_t r ON r.x = l.a AND r.y = l.b"
+    assert _guard(direct, ctx, gov) == []
+
+
+def test_the_ends_of_a_junction_stay_related_tables():
+    """Two tables of one remote source are left to its own model only where no relationship is
+    registered between them here: one through a junction is."""
+    ctx, _ = _model()
+    assert {(1, 2), (2, 1)} <= registered_joins(ctx).related
 
 
 def test_a_mismatched_pair_is_refused_by_name():
@@ -160,8 +231,6 @@ def test_a_single_column_junction_is_unchanged():
         target_column="x",
     )
     assert approved_joins(ctx) == {
-        (1, 2, "a", "x"),
-        (2, 1, "x", "a"),
         (1, 3, "a", "sa"),
         (3, 1, "sa", "a"),
         (3, 2, "p", "x"),
