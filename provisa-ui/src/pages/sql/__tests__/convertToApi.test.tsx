@@ -204,7 +204,8 @@ describe("ConvertToApiModal", () => {
     );
     fireEvent.click(await screen.findByTestId("sql-convert-tab-sparql"));
     const none = await screen.findByTestId("sql-convert-none-sparql");
-    expect(none).toHaveTextContent("No SPARQL equivalent. No IRI base is set.");
+    expect(none).toHaveTextContent("No SPARQL equivalent.");
+    expect(none).toHaveTextContent("No IRI base is set.");
     expect(none.querySelector("code")).toBeNull();
     const clause = screen.getByTestId("sql-convert-none-grpc").querySelector("code");
     expect(clause).toHaveTextContent("ORDER BY id");
