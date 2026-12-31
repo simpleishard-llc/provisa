@@ -3348,11 +3348,23 @@ async def _put_ref(conn: "Connection", ref_id: int, from_term_id: int, to_term_i
     return from_term_id in await _settle_terms(conn, {from_term_id}, domains_before=domains_before)
 
 
-async def place_key(conn: "Connection", table_id: int, column_name: str) -> None:
-    """Put a key's ref on the Class it follows (REQ-2141), where a curated Property still holds
-    it: the column was grounded there before it was a key, and a resync moves no ref off a
-    curated term (:func:`rehome_keys`)."""
-    follows = (await _key_targets(conn, table_id))[column_name]
+async def derived_term(conn: "Connection", table_id: int, column_name: str) -> int | None:
+    """The term derivation puts the column's ref on (:func:`_held_targets`): the Class it keys or
+    names, or its source column's; None for a column that is a Property's."""
+    return (await _held_targets(conn, table_id)).get(column_name)
+
+
+async def place_derived(
+    conn: "Connection", table_id: int, column_name: str, to_term_id: int
+) -> None:
+    """Put the column's ref on ``to_term_id``, the Class it keys or the term derivation gives it,
+    where a curated term still holds it: the column became a key, or its table's Class changed,
+    after it was grounded there, and a resync moves no ref off a curated term
+    (:func:`rehome_keys`). For no other term, which :func:`move_ref` moves a ref to or refuses."""
+    assert to_term_id in {
+        await derived_term(conn, table_id, column_name),
+        (await _key_targets(conn, table_id)).get(column_name),
+    }
     held = (
         await conn.execute_core(
             select(glossary_term_refs.c.id, glossary_term_refs.c.term_id).where(
@@ -3361,8 +3373,8 @@ async def place_key(conn: "Connection", table_id: int, column_name: str) -> None
             )
         )
     ).one()
-    if held.term_id != follows:
-        await _put_ref(conn, held.id, held.term_id, follows)
+    if held.term_id != to_term_id:
+        await _put_ref(conn, held.id, held.term_id, to_term_id)
 
 
 async def ground_command_column(

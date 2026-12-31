@@ -147,7 +147,8 @@ def _shipped(path: str, monkeypatch):
     for name, value in demo_environment(config).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(config.parent))
-    return parse_config_dict(read_config_with_includes(config))
+    with bound_to_values("default", demo_secrets.declared(config.parent)):
+        return parse_config_dict(read_config_with_includes(config))
 
 
 async def _groundings() -> dict[tuple[str, str], tuple[str, str | None]]:
@@ -251,6 +252,13 @@ async def test_the_demo_starts_on_the_database_an_earlier_release_laid_out(
     assert held[("users", "email")] == ("identifier", "customer")
     assert held[("vets", "email")] == ("identifier", "vet email")
     assert held[("employees", "email")] == ("identifier", "employee email")
+    for table, column, term in (
+        ("pets", "name", "pet"),
+        ("users", "name", "customer"),
+        ("vets", "name", "vet"),
+        ("employees", "full_name", "employee"),
+    ):
+        assert held[(table, column)] == ("name", term)
 
 
 @pytest.mark.asyncio
