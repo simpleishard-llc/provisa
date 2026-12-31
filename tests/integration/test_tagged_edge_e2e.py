@@ -12,16 +12,19 @@
 read over HTTP and over Bolt on a booted server, and changed by nothing but the tags.
 
 Two domains: sales.orders (email), and people.staff (id, listed to every role; salary). The
-configuration tags both tables and the salary "approved"; a steward then tags orders.email. One role
-reads sales alone."""
+configuration tags both tables and the salary "approved"; a signed-in steward then tags orders.email.
+One role reads sales alone."""
 
 # Requirements: REQ-2268, REQ-1585
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 from contextlib import asynccontextmanager
 
+import bcrypt
 import httpx
 import pytest
 import pytest_asyncio
@@ -37,6 +40,25 @@ _ADMIN = "org_admin"
 _READER = "sales_reader"
 _ORG = "tagged_edge_e2e"
 _SCHEMA = "tagged_e2e"
+#: Each role's one member, named for it, signed in with the one test password.
+_PASSWORD = "tagged-edge-e2e-password"
+_AUTH = {
+    "provider": "simple",
+    "allow_simple_auth": True,
+    "jwt_secret": "tagged-edge-e2e-signing-key-not-a-secret",
+    "simple": {
+        "users": [
+            {
+                "username": role,
+                "password_hash": bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt(4)).decode(),
+                "roles": [role],
+            }
+            for role in (_ADMIN, _READER)
+        ]
+    },
+    "role_mapping": [],
+    "default_role": _READER,
+}
 
 
 @asynccontextmanager
@@ -71,11 +93,6 @@ def _config() -> dict:
     both = [_ADMIN, _READER]
     ref = f"tagged-pg.{_SCHEMA}"
     return {
-        "auth": {
-            "provider": "none",
-            "assignments_source": "provisa",
-            "default_assignments": [{"domain_id": "*", "role_id": r} for r in both],
-        },
         "naming": {"domain_prefix": False, "rules": []},
         "cache": {"enabled": False},
         "domains": [
@@ -137,11 +154,27 @@ def _config() -> dict:
     }
 
 
-async def _admin(server, query: str) -> dict:
+async def _token(server, role: str) -> str:
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
-        answer = await client.post(
-            "/admin/graphql", json={"query": query}, headers={"X-Provisa-Role": _ADMIN}
-        )
+        login = await client.post("/auth/login", json={"username": role, "password": _PASSWORD})
+    assert login.status_code == 200, login.text
+    return login.json()["access_token"]
+
+
+async def _headers(server, role: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {await _token(server, role)}", "X-Provisa-Role": role}
+
+
+async def _user_id(server, role: str) -> str:
+    """The id the member signs in as: its token's subject."""
+    claims = (await _token(server, role)).split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))["sub"]
+
+
+async def _admin(server, query: str) -> dict:
+    headers = await _headers(server, _ADMIN)
+    async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
+        answer = await client.post("/admin/graphql", json={"query": query}, headers=headers)
     assert answer.status_code == 200, answer.text
     body = answer.json()
     assert "errors" not in body, body
@@ -164,7 +197,12 @@ async def server(tmp_path_factory):
     config = tmp_path_factory.mktemp("tagged_edge") / "config.yaml"
     config.write_text(yaml.safe_dump(_config()))
     srv = IsolatedServer(
-        _ORG, engine="duckdb", config=str(config), control_plane="own", enable_bolt=True
+        _ORG,
+        engine="duckdb",
+        config=str(config),
+        control_plane="own",
+        enable_bolt=True,
+        auth=_AUTH,
     )
     try:
         srv.start()
@@ -187,10 +225,9 @@ async def server(tmp_path_factory):
 
 
 async def _post(server, query: str, role: str) -> httpx.Response:
+    headers = await _headers(server, role)
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
-        return await client.post(
-            "/data/cypher", json={"query": query}, headers={"X-Provisa-Role": role}
-        )
+        return await client.post("/data/cypher", json={"query": query}, headers=headers)
 
 
 async def _over_http(server, query: str, role: str) -> list[dict]:
@@ -207,12 +244,14 @@ async def _over_http(server, query: str, role: str) -> list[dict]:
 
 @asynccontextmanager
 async def _bolt(server, role: str):
+    """A session on the role's database that shows the operation's domains, the catalog's among
+    them."""
     from neo4j import AsyncGraphDatabase
 
     url = f"bolt://127.0.0.1:{server.bolt_port}"
     async with (
-        AsyncGraphDatabase.driver(url, auth=(role, "")) as driver,
-        driver.session() as session,
+        AsyncGraphDatabase.driver(url, auth=(role, _PASSWORD)) as driver,
+        driver.session(database=f"provisa_ops_{role}") as session,
     ):
         yield session
 
@@ -252,7 +291,7 @@ async def test_the_edge_says_who_applied_the_tag_when_and_its_origin(server, sur
     rows = await _SURFACES[surface](server, _SCENARIO, _ADMIN)
     [edge] = [r["t"] for r in rows if r["c"].get("columnName") == "email"]
     assert edge["origin"] == "person", edge
-    assert edge["appliedBy"], edge
+    assert edge["appliedBy"] == await _user_id(server, _ADMIN), edge
     assert edge["appliedAt"], edge
     assert edge["tagId"] == "approved", edge
     assert edge.get("term") is None, edge
@@ -266,11 +305,12 @@ async def test_a_role_gets_only_the_tags_of_what_it_reads(server, surface):
 
 
 async def test_the_junction_names_no_column_the_role_is_not_told_of(server):
+    headers = await _headers(server, _READER)
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
         read = await client.post(
             "/data/sql",
             json={"sql": "SELECT * FROM meta.tagged"},
-            headers={"X-Provisa-Role": _READER},
+            headers=headers,
         )
     assert read.status_code == 200, read.text
     assert "email" in read.text and "salary" not in read.text
@@ -281,16 +321,16 @@ async def test_the_two_steps_through_the_assignment_still_answer(server, surface
     rows = await _SURFACES[surface](
         server,
         "MATCH (c:TableColumns)-[:TAGGED]->(a:TagAssignments)-[:TAG]->(g:Tags {id: 'approved'}) "
-        "RETURN c.column_name AS name",
+        "RETURN c.columnName AS name",
         _ADMIN,
     )
     assert sorted(r["name"] for r in rows) == ["email", "salary"]
 
 
 _WRITES = {
-    "create": "MATCH (c:TableColumns {column_name: 'id'}), (g:Tags {id: 'approved'}) "
+    "create": "MATCH (c:TableColumns {columnName: 'id'}), (g:Tags {id: 'approved'}) "
     "CREATE (c)-[:TAGGED]->(g)",
-    "delete": "MATCH (c:TableColumns {column_name: 'email'})-[t:TAGGED]->(g:Tags) DELETE t",
+    "delete": "MATCH (c:TableColumns {columnName: 'email'})-[t:TAGGED]->(g:Tags) DELETE t",
 }
 
 
