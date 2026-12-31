@@ -513,6 +513,22 @@ describe("a saved source opens with the descriptor's keys", () => {
     expect(seed.authFields).toEqual({ warehouse: "w", role: "r", password: "${secret:sf}" });
   });
 
+  it("snowflake opens with the username it holds", () => {
+    const seed = seedSource(
+      saved("snowflake", {
+        username: "reader",
+        federationHintsJson: JSON.stringify({ warehouse: "w" }),
+        passwordRef: "${secret:sf}",
+      }),
+      null,
+    );
+    expect(seed.authFields).toEqual({
+      warehouse: "w",
+      username: "reader",
+      password: "${secret:sf}",
+    });
+  });
+
   it("the feeds, sharepoint and splunk open as they were saved", () => {
     const ws = { useSsl: true, subscribePayload: "{}", eventPath: "$.d", reconnectInterval: "5" };
     expect(
