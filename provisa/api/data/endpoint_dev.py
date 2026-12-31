@@ -1169,7 +1169,7 @@ async def _run_sql_generation_loop(
     import sqlglot
     from provisa.llm.client import ProvisaLLMClient
     from provisa.compiler.sql_validator import validate_sql
-    from provisa.nl.prompt import BEST_EFFORT_RETRY
+    from provisa.nl.prompt import BEST_EFFORT_RETRY, EVERY_COLUMN
     from provisa.compiler import pivot
     from provisa.nl.sql_group_by import (
         GROUP_BY_GUIDANCE,
@@ -1208,7 +1208,8 @@ async def _run_sql_generation_loop(
         "matching aggregate function.\n"
         f"8. {GROUP_BY_GUIDANCE}\n"
         f"9. {PIVOT_GUIDANCE} Its source's alias and its name are the only aliases allowed.\n"
-        "10. Output only the SQL statement — no explanation, no markdown fences."
+        f"10. {EVERY_COLUMN['sql']}\n"
+        "11. Output only the SQL statement — no explanation, no markdown fences."
     )
 
     _sql_gen = ProvisaLLMClient("sql_generation", config=config, api_keys=api_keys)
