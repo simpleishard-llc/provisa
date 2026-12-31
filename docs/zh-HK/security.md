@@ -42,6 +42,7 @@ Provisa 從不授權某一個人。你的身分提供者證明某人是誰。此
 
 授予角色某個父網域，會把它的可及範圍擴大到其下每一個網域，任何深度，包括日後新增的網域。可及範圍向下流動，從不向上。父網域的資料列篩選會以 AND 併入每個子網域的資料表。`own-domain` 欄位是例外：只有被直接授予子網域的角色才會得到它們，即使欄位限制指名的角色是經由父網域到達該網域的。見[網域階層](access-model.md#domain-hierarchy)。
 
+
 ## 分層模型 {: #layered-model }
 
 ### 第 0 層 — 內省過濾 {: #layer-0-introspection-filtering }
@@ -153,6 +154,7 @@ Provisa 持有的授予可以結束。設定了到期時間的授予由該時刻
 角色授予可以用電郵地址而不是用戶 id 來指名某個人。每次登入都會記錄身分提供者是否驗證了該人的電郵地址。按電郵授予的角色，只會附加到登入時地址已被身分提供者驗證的帳戶。由本機帳戶持有人自行輸入的地址，或提供者從未驗證的地址，不會匹配任何人。該授予會作為待處理授予等候，直到有人以該已驗證地址登入，那時它便附加上去。
 
 授予給身分提供者所擔保的那個人。控制某個用戶名稱的人，並不會自動控制發給該名稱電郵的授予。
+
 
 ### 派生角色 {: #derived-roles }
 
@@ -673,7 +675,7 @@ roles:
 | HTTP（REST、JSON:API、GraphQL） | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | 透過終止代理 |
 | pgwire | 密碼欄位（明文或 SCRAM） | 密碼欄位，OIDC 部署 | 密碼欄位 | 是 |
 | Bolt | `basic` 方案 | `bearer` 方案 | `bearer` 方案 | 是 |
-| Arrow Flight | — | 交握或 ticket 負載中的 `token`；`list_flights`、`get_flight_info` 及 `get_schema` 使用呼叫標頭 `authorization: Bearer` | 同上 | 是 |
+| Arrow Flight | — | ticket 負載中的 `token`；`list_flights`、`get_flight_info`、`get_schema` 及每個 Flight SQL 呼叫使用呼叫標頭 `authorization: Bearer`；交握不接受任何憑證 | 同上 | 是 |
 | gRPC | — | `authorization` 中繼資料 | `authorization` 中繼資料 | 是 |
 | Airport（DuckDB `airport` 擴充，可選） | — | `authorization: Bearer`（密鑰的 `auth_token`） | 同上 | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | 透過終止代理 |
@@ -718,9 +720,9 @@ SCRAM 需要 RFC 5802 驗證器，而它無法從 bcrypt 雜湊推導。每當�
 
 ### TLS 版本 {: #tls-versions }
 
-Provisa 終結 TLS 的每個監聽器（HTTP API 及 UI、pgwire、Bolt、MCP、gRPC 及 Arrow Flight）都接受 TLS 1.2 及 TLS 1.3，並拒絕 TLS 1.0 及 1.1。Provisa 本身不設定協定版本或加密套件清單。HTTP、pgwire 及 Bolt 監聽器使用 Python `ssl` 模組的伺服器預設值（最低 TLS 1.2）。gRPC 及 Arrow Flight 使用 gRPC 的預設值（最低 TLS 1.2）。這些版本不可設定。
+Provisa 終結 TLS 的每個監聽器（HTTP API 及 UI、pgwire、Bolt、MCP、gRPC 及 Arrow Flight）都接受 TLS 1.2 及 TLS 1.3，並拒絕 TLS 1.0 及 1.1。Provisa 本身不設定協定版本或加密套件清單。pgwire 及 Bolt 監聽器使用 Python `ssl` 模組的伺服器預設值（最低 TLS 1.2）。gRPC 及 Arrow Flight 使用 gRPC 的預設值（最低 TLS 1.2）。這些版本不可設定。
 
-**HTTP 監聽器的計劃變更。** Provisa 附帶一個已編譯的 HTTP 監聽器，但它處於關閉狀態，因此 HTTPS 的行為如上所述。之後的版本會將其開啟。屆時，HTTP API 和 UI 會拒絕只提供 DHE 或 CBC 加密套件的 TLS 1.2 用戶端。TLS 1.2 用戶端將需要一個使用 AES-GCM 或 ChaCha20-Poly1305 的 ECDHE 套件。TLS 1.3 用戶端不受影響，其他監聽器亦不受影響。
+**HTTP 監聽器的 TLS 1.2 用戶端。** HTTP API 和 UI 由一個已編譯的監聽器提供服務。它接受提供使用 AES-GCM 或 ChaCha20-Poly1305 的 ECDHE 套件的 TLS 1.2 用戶端，並拒絕只提供 DHE 或 CBC 加密套件的用戶端。TLS 1.3 用戶端不受影響，其他監聽器亦不受影響。在 Windows 上，HTTP 監聽器同樣使用 Python `ssl` 的預設值。
 
 ### 登入節流 {: #login-throttling }
 

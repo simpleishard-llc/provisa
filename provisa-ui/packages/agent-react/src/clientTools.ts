@@ -31,6 +31,8 @@ export interface ConfirmRequest {
   title: string;
   message: string;
   detail?: string;
+  /** REQ-2114: that the change this one corrects was refused, and why, in the reader's words. */
+  refused?: string;
 }
 
 export interface ClientToolResult {
@@ -42,6 +44,8 @@ export interface ClientToolResult {
   // REQ-2466: a confirmed command's result in its template, shown in the chat and never sent to
   // the model.
   artifact?: ChatArtifact;
+  /** REQ-2114: why the server refused the change, shown beside the call. */
+  refused?: string;
 }
 
 /** How much of a route's answer goes back to the model. */

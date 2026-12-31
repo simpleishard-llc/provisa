@@ -302,35 +302,44 @@ impl Builder {
     }
 
     /// `value`, a binding's, read as `decoding` reads it (the flattener's `_extract_value`).
-    fn append(&mut self, value: &Value, decoding: Decoding) -> Result<(), Raised> {
+    /// A value `column`'s type does not hold is refused naming the column and the type.
+    fn append(&mut self, value: &Value, column: &str, decoding: Decoding) -> Result<(), Raised> {
         if matches!(value, Value::Null) {
             self.null();
             return Ok(());
         }
         let mistyped = || Raised::new("TypeError", "a SPARQL value is made for another field");
+        let refused = |kind| move |_| Raised::not_of_type(column, kind);
         match (self, decoding) {
             (Self::Text(b), Decoding::Text) => {
                 b.append_value(python::utf8(&python::str_of(value))?)
             }
-            (Self::Integer(b), Decoding::Integer) => match python::int_of(value)? {
-                Value::Int(i) => b.append_value(i),
-                _ => {
-                    return Err(Raised::new(
-                        "OverflowError",
-                        "Python int too large to convert to C long",
-                    ))
+            (Self::Integer(b), Decoding::Integer) => {
+                match python::int_of(value).map_err(refused("integer"))? {
+                    Value::Int(i) => b.append_value(i),
+                    _ => {
+                        return Err(Raised::new(
+                            "OverflowError",
+                            "Python int too large to convert to C long",
+                        ))
+                    }
                 }
-            },
-            (Self::Number(b), Decoding::Number) => b.append_value(python::float_of(value)?),
-            (Self::Boolean(b), Decoding::Boolean) => b.append_value(python::bool_of(value)?),
+            }
+            (Self::Number(b), Decoding::Number) => {
+                b.append_value(python::float_of(value).map_err(refused("number"))?)
+            }
+            (Self::Boolean(b), Decoding::Boolean) => {
+                b.append_value(python::bool_of(value).map_err(refused("boolean"))?)
+            }
             (Self::Date(b), Decoding::Date) => {
-                let day = isoformat::date(&python::str_of(value))?;
+                let day = isoformat::date(&python::str_of(value)).map_err(refused("date"))?;
                 let epoch = NaiveDate::from_ymd_opt(1970, 1, 1).expect("the epoch is a date");
                 let days = i32::try_from((day - epoch).num_days()).expect("a year has 4 digits");
                 b.append_value(days);
             }
             (Self::Timestamp(b), Decoding::Timestamp) => {
-                let at = isoformat::utc_timestamp(&python::str_of(value))?;
+                let at = isoformat::utc_timestamp(&python::str_of(value))
+                    .map_err(refused("timestamp"))?;
                 b.append_value(at.and_utc().timestamp_micros());
             }
             _ => return Err(mistyped()),
@@ -382,7 +391,7 @@ fn batch(
             let (variable, decoding) = &columns[fields[at]];
             match row.get(variable) {
                 None => builders[at].null(),
-                Some(term) => builders[at].append(term_value(term), *decoding)?,
+                Some(term) => builders[at].append(term_value(term), variable, *decoding)?,
             }
         }
     }

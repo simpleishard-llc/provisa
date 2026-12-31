@@ -212,9 +212,9 @@ Le colonne mascherate vengono rifiutate nelle clausole `WHERE` e `HAVING`. Altri
 
 ### Governance delle relazioni {: #relationship-governance }
 
-In SQL una condizione JOIN deve corrispondere a una relazione registrata e approvata tra le tabelle, e un join non approvato viene rifiutato. Ogni relazione porta un motivo e una descrizione leggibili, che spiegano a persone e agenti autonomi perché esiste quel percorso. È una policy di governance. Non è un confine di sicurezza rigido. I livelli da 2 a 5 reggono qualunque forma abbia il join, quindi un aggiramento deliberato non espone nulla che il ruolo non potrebbe raggiungere con due query separate, e ogni tentativo viene registrato per l'audit.
+In SQL una condizione JOIN deve corrispondere a una relazione registrata e approvata tra le tabelle, e un join non approvato viene rifiutato. Ogni relazione porta un motivo e una descrizione leggibili, che spiegano alle persone e all'IA perché esiste quel percorso. È una policy di governance. Non è un confine di sicurezza rigido. I livelli da 2 a 5 reggono qualunque forma abbia il join, quindi un aggiramento deliberato non espone nulla che il ruolo non potrebbe raggiungere con due query separate, e ogni tentativo viene registrato per l'audit.
 
-Nessun join non valido gira mai sui vostri dati. I ruoli sono governati per impostazione predefinita, e uscirne significa concedere di proposito il diritto `ignore_relationships` a un ruolo di cui vi fidate. Il token OAuth di un agente corrisponde a un ruolo, quindi un agente riceve gli stessi livelli di una persona. I cataloghi di dati con un livello di contesto dicono a un agente cosa dovrebbe fare; Provisa impone cosa può fare.
+Nessun join non valido gira mai sui vostri dati. I ruoli sono governati per impostazione predefinita, e uscirne significa concedere di proposito il diritto `ignore_relationships` a un ruolo di cui vi fidate. Il token OAuth di un client IA corrisponde a un ruolo, quindi il client riceve gli stessi livelli di una persona. I cataloghi di dati con un livello di contesto dicono all'IA cosa dovrebbe fare; Provisa impone cosa può fare.
 
 ---
 
@@ -222,7 +222,7 @@ Un ruolo con accesso ai domini, RLS e colonne mascherate ha tutti i livelli atti
 
 ## Avvio rapido {: #quick-start }
 
-### pip (qualsiasi sistema operativo)
+### pip (qualsiasi sistema operativo) {: #pip-any-os }
 
 ```bash
 python3.12 -m venv .venv
@@ -231,7 +231,7 @@ pip install provisa
 provisa run --demo
 ```
 
-Gli extra aggiungono funzionalità: `provisa[vector]` aggiunge la libreria su cui girano i modelli di embedding locali (la ricerca nel catalogo, la biblioteca di riferimento) e `provisa[demo]` il controllore che esegue la scansione di qualità dei dati della demo. Su Linux, aggiungete `--extra-index-url https://download.pytorch.org/whl/cpu` a un'installazione con `vector` per ottenere torch solo CPU. `provisa run --demo` avvia l'API sulla porta 8000 e la UI sulla porta 3000, distribuisce la demo pet-store inclusa e apre il browser. Eseguite una prima query:
+Provisa gira su Python 3.12. Gli extra aggiungono funzionalità: `provisa[vector]` aggiunge la libreria su cui girano i modelli di embedding locali (la ricerca nel catalogo, la biblioteca di riferimento) e `provisa[demo]` il controllore che esegue la scansione di qualità dei dati della demo. Su Linux, aggiungete `--extra-index-url https://download.pytorch.org/whl/cpu` a un'installazione con `vector` per ottenere torch solo CPU. `provisa run --demo` avvia l'API sulla porta 8000 e la UI sulla porta 3000, distribuisce la demo pet-store inclusa e apre il browser. Eseguite una prima query:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

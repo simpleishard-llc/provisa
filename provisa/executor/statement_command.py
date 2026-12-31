@@ -53,7 +53,7 @@ async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> Answer:
     names = [a["name"] for a in fn["arguments"]]
     found = declared(fn["name"], fn["binding"], names)
     params = [args[n] for n in names]
-    plan = await _govern_and_route(found.sql, role_id, params=params or None)
+    plan = await _govern_and_route(found.sql, role_id, params=params or None, model_statement=True)
     result = await _execute_plan(plan, state)
     # The write's count, as pgwire's command tag reads it (server._write_tag); a read's rows.
     count = result.rowcount if result.rowcount is not None else len(result.rows)

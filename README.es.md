@@ -212,9 +212,9 @@ Las columnas enmascaradas se rechazan en las cláusulas `WHERE` y `HAVING`. Si n
 
 ### Gobierno de relaciones {: #relationship-governance }
 
-En SQL, una condición JOIN tiene que coincidir con una relación registrada y aprobada entre las tablas, y una unión no aprobada se rechaza. Cada relación lleva un motivo y una descripción legibles, que explican a personas y agentes autónomos por qué existe la ruta. Esto es política de gobernanza. No es un límite de seguridad estricto. Las capas 2 a 5 se mantienen sea cual sea la forma de la unión, así que una evasión deliberada no expone nada que el rol no pudiera alcanzar con dos consultas separadas, y cada intento se registra para auditoría.
+En SQL, una condición JOIN tiene que coincidir con una relación registrada y aprobada entre las tablas, y una unión no aprobada se rechaza. Cada relación lleva un motivo y una descripción legibles, que explican a las personas y a la IA por qué existe la ruta. Esto es política de gobernanza. No es un límite de seguridad estricto. Las capas 2 a 5 se mantienen sea cual sea la forma de la unión, así que una evasión deliberada no expone nada que el rol no pudiera alcanzar con dos consultas separadas, y cada intento se registra para auditoría.
 
-Ningún join inválido se ejecuta nunca sobre sus datos. Los roles están gobernados por defecto, y salir de ello significa conceder a propósito el derecho `ignore_relationships` a un rol de confianza. El token OAuth de un agente corresponde a un rol, así que un agente recibe las mismas capas que una persona. Los catálogos de datos con una capa de contexto le dicen a un agente lo que debería hacer; Provisa impone lo que puede hacer.
+Ningún join inválido se ejecuta nunca sobre sus datos. Los roles están gobernados por defecto, y salir de ello significa conceder a propósito el derecho `ignore_relationships` a un rol de confianza. El token OAuth de un cliente de IA corresponde a un rol, así que el cliente recibe las mismas capas que una persona. Los catálogos de datos con una capa de contexto le dicen a la IA lo que debería hacer; Provisa impone lo que puede hacer.
 
 ---
 
@@ -222,7 +222,7 @@ Un rol con acceso a dominios, RLS y columnas enmascaradas tiene todas las capas 
 
 ## Inicio rápido {: #quick-start }
 
-### pip (cualquier sistema operativo)
+### pip (cualquier sistema operativo) {: #pip-any-os }
 
 ```bash
 python3.12 -m venv .venv
@@ -231,7 +231,7 @@ pip install provisa
 provisa run --demo
 ```
 
-Los extras añaden capacidades: `provisa[vector]` añade la biblioteca sobre la que se ejecutan los modelos de embeddings locales (la búsqueda en el catálogo, la biblioteca de referencia) y `provisa[demo]` el verificador que ejecuta el análisis de calidad de datos de la demo. En Linux, añada `--extra-index-url https://download.pytorch.org/whl/cpu` a una instalación con `vector` para obtener torch solo para CPU. `provisa run --demo` inicia la API en el puerto 8000 y la interfaz en el puerto 3000, despliega la demo incluida de la tienda de mascotas y abre su navegador. Ejecute una primera consulta contra ella:
+Provisa funciona con Python 3.12. Los extras añaden capacidades: `provisa[vector]` añade la biblioteca sobre la que se ejecutan los modelos de embeddings locales (la búsqueda en el catálogo, la biblioteca de referencia) y `provisa[demo]` el verificador que ejecuta el análisis de calidad de datos de la demo. En Linux, añada `--extra-index-url https://download.pytorch.org/whl/cpu` a una instalación con `vector` para obtener torch solo para CPU. `provisa run --demo` inicia la API en el puerto 8000 y la interfaz en el puerto 3000, despliega la demo incluida de la tienda de mascotas y abre su navegador. Ejecute una primera consulta contra ella:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

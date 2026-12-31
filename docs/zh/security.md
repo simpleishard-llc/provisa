@@ -675,7 +675,7 @@ roles:
 | HTTP（REST、JSON:API、GraphQL） | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | 通过终止代理 |
 | pgwire | 密码字段（明文或 SCRAM） | 密码字段，OIDC 部署 | 密码字段 | 是 |
 | Bolt | `basic` 方案 | `bearer` 方案 | `bearer` 方案 | 是 |
-| Arrow Flight | — | 握手或 ticket 负载中的 `token`；`list_flights`、`get_flight_info` 和 `get_schema` 使用调用标头 `authorization: Bearer` | 同上 | 是 |
+| Arrow Flight | — | ticket 负载中的 `token`；`list_flights`、`get_flight_info`、`get_schema` 和每个 Flight SQL 调用使用调用标头 `authorization: Bearer`；握手不接受任何凭据 | 同上 | 是 |
 | gRPC | — | `authorization` 元数据 | `authorization` 元数据 | 是 |
 | Airport（DuckDB `airport` 扩展，可选） | — | `authorization: Bearer`（密钥的 `auth_token`） | 同上 | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | 通过终止代理 |
@@ -720,9 +720,9 @@ SCRAM 需要 RFC 5802 验证器，它无法从 bcrypt 哈希推导出来。每�
 
 ### TLS 版本 {: #tls-versions }
 
-Provisa 终结 TLS 的每个监听器（HTTP API 和 UI、pgwire、Bolt、MCP、gRPC 和 Arrow Flight）都接受 TLS 1.2 和 TLS 1.3，并拒绝 TLS 1.0 和 1.1。Provisa 自己不设置协议版本或密码套件列表。HTTP、pgwire 和 Bolt 监听器使用 Python `ssl` 模块的服务器默认值（最低 TLS 1.2）。gRPC 和 Arrow Flight 使用 gRPC 的默认值（最低 TLS 1.2）。这些版本不可配置。
+Provisa 终结 TLS 的每个监听器（HTTP API 和 UI、pgwire、Bolt、MCP、gRPC 和 Arrow Flight）都接受 TLS 1.2 和 TLS 1.3，并拒绝 TLS 1.0 和 1.1。Provisa 自己不设置协议版本或密码套件列表。pgwire 和 Bolt 监听器使用 Python `ssl` 模块的服务器默认值（最低 TLS 1.2）。gRPC 和 Arrow Flight 使用 gRPC 的默认值（最低 TLS 1.2）。这些版本不可配置。
 
-**HTTP 监听器的计划变更。** Provisa 附带一个编译的 HTTP 监听器，但它处于关闭状态，因此 HTTPS 的行为如上所述。后续版本会将其打开。届时，HTTP API 和 UI 会拒绝只提供 DHE 或 CBC 密码套件的 TLS 1.2 客户端。TLS 1.2 客户端将需要一个使用 AES-GCM 或 ChaCha20-Poly1305 的 ECDHE 套件。TLS 1.3 客户端不受影响，其他监听器也不受影响。
+**HTTP 监听器的 TLS 1.2 客户端。** HTTP API 和 UI 由一个编译的监听器提供服务。它接受提供使用 AES-GCM 或 ChaCha20-Poly1305 的 ECDHE 套件的 TLS 1.2 客户端，并拒绝只提供 DHE 或 CBC 密码套件的客户端。TLS 1.3 客户端不受影响，其他监听器也不受影响。在 Windows 上，HTTP 监听器同样使用 Python `ssl` 的默认值。
 
 ### 登录限流 {: #login-throttling }
 

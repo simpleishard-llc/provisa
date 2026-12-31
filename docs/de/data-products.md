@@ -14,14 +14,14 @@ Die Tabellen und Commands, die Mitglieder eines Datenprodukts sind, sind seine *
 
 ## Angebote {: #offers }
 
-Der Zugang zu einem Datenprodukt erfolgt über Angebote. Ein Produkt beginnt mit einem Angebot, `default`: die Rolle `viewer`, die vollständigen Daten, mit Datenqualitätsergebnissen, ohne Profile, nicht offen. Jedes weitere Angebot fügt der Eigentümer hinzu.
+Der Zugang zu einem Datenprodukt erfolgt über Angebote. Ein Produkt beginnt mit einem Angebot, `default`: die Rolle `viewer`, die vollständigen Daten, mit Datenqualitätsergebnissen und ohne Profile. Es ist nicht als offen markiert. Jedes weitere Angebot fügt der Eigentümer hinzu.
 
 Jedes Angebot hat:
 
 | Feld | Anmerkungen |
 | --- | --- |
 | `name` | Eindeutig innerhalb des Produkts |
-| `role_id` | Die Rolle, die das Annehmen des Angebots gewährt. Es muss eine Rolle sein, die der Eigentümer gewähren darf: eine Rolle, die seine `roles`-Berechtigungsliste erreicht, über eine Rolle, als die er handelt und die `assign_entitlements` oder `user_management` hält. Das Speichern jeder anderen Rolle wird mit Namen abgelehnt |
+| `role_id` | Die Rolle, die das Annehmen des Angebots gewährt. Es muss eine Rolle sein, die der Eigentümer gewähren darf: eine Rolle, die seine `roles`-Berechtigungsliste erreicht, über eine Rolle, als die er handelt und die `assign_entitlements` oder `user_management` hält. Das Speichern jeder anderen Rolle wird abgelehnt |
 | `data_level` | `full` (die Datensätze des Produkts), `sample` (eine oder mehrere bestehende Sichten über den Datensätzen, in `sample_views` genannt, die zusammen jeden Datensatz und nichts anderes lesen) oder `synthetic` (jeder Datensatz muss einen Profiler haben) |
 | `dq_results` | Ob die Datenqualitätsergebnisse des Produkts enthalten sind |
 | `profiles` | Ob die Profile der Datensätze enthalten sind. Ein synthetisches Angebot hat keine |
@@ -58,6 +58,18 @@ Mit einer Dauer enden die Einträge danach, ebenso eine Rollenzuweisung, die das
 Eine angenommene Stornierung entfernt, was allein die Berechtigung des Gebots hinzugefügt hat: ihre Einträge mit ihrem Ablauf und die Rolle, wenn die Berechtigung sie vergeben hat. Ein verlängertes Datum bringt sie nicht zurück. Hält der Identity Provider den Zugang, aktualisiert eine Entscheidung nur den Status der Anfrage.
 
 Ein offenes Angebot, dessen Daten nicht mehr öffentlich sind, wird zur Prüfung aufgeführt (`review`). Das Annehmen eines synthetischen Angebots wird vorerst abgelehnt, weil noch kein Lesevorgang einer Rolle die synthetischen Daten des Produkts liefert.
+
+### Rollen- und Spaltenanfragen {: #role-and-column-requests }
+
+Unter **Admin > Requests** verlangt **Request access** eine neue Rolle, Leserechte auf Spalten oder beides in einem Formular. Nennen kann ein Antragsteller die Spalten, die der Katalog ihm auflistet.
+
+- Eine Anfrage nach einer neuen Rolle geht an die Inhaber von `user_management`. Sie anzunehmen legt die Rolle an und weist sie dem Antragsteller zu. Die Rolle liest nichts, bis ihr Spalten gewährt werden.
+- Eine Spaltenanfrage geht an die Data Stewards der Domäne der Spalten, eine Anfrage je Domäne. Sie anzunehmen fügt die Rolle den Lesern dieser Spalten hinzu. Eine Domäne ohne Data Steward wird abgelehnt.
+- Spaltenanfragen, die mit einer neuen Rolle gesendet werden, ruhen, bis diese Rolle angenommen ist. Die Rollenanfrage abzulehnen oder zurückzuziehen beendet sie.
+
+Ist ein Anfrage-Hook konfiguriert, werden beide als `"kind": "role"` und `"kind": "columns"` an ihn gesendet, und ihre Entscheidungen kommen über denselben Entscheidungsendpunkt zurück. Eine ruhende Anfrage wird gesendet, wenn sie freigegeben wird.
+
+Wer über eine Spaltenanfrage oder ein Gebot entscheidet, sieht, wie weit dessen Rolle reicht: die Personen, die sie halten, und die Regeln, die sie zuweisen. Die Person kann ablehnen, weil die Rolle zu weit gefasst ist. Dem Antragsteller wird dann eine Rollenanfrage angeboten, die mit denselben Spalten ausgefüllt ist.
 
 ## Verträge {: #contracts }
 
