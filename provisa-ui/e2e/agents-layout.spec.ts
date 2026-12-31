@@ -148,6 +148,10 @@ for (const width of [1280, 1900]) {
     await shot("agents");
     await page.getByTestId(`agent-${NAME}-open`).click();
     await expect(page.getByTestId("agent-question")).toBeVisible();
+    // Every action of its header is on the screen, none past the right edge.
+    for (const action of ["agent-new-conversation", "agent-edit"]) {
+      await expect(page.getByTestId(action)).toBeInViewport({ ratio: 1 });
+    }
     await shot("agent-empty");
 
     await page.getByTestId("agent-question").fill("How did May go?");
