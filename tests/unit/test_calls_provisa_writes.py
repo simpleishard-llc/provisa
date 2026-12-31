@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import re
+import string
 from pathlib import Path
 
 import pytest
@@ -104,6 +105,15 @@ def test_a_call_inside_what_a_step_wrote_is_still_judged():
     )
 
 
+def test_what_is_written_from_a_text_that_could_not_be_read_is_judged_as_the_callers():
+    unread = ClientStatement("SELECT hidden_up(1) FROM (((")
+    assert unread.tree() is None
+    written = ClientStatement("SELECT hidden_up(1)", written_from=unread)
+    assert written.names_written() == frozenset()
+    (said,) = _said(written, "duckdb")
+    assert said.startswith("V009 Function 'hidden_up'")
+
+
 _SURFACE_STATEMENTS = {
     "pgvector": ["SELECT a <-> b, a <#> b, a <=> b FROM s.t ORDER BY a <=> b"],
     "json-ops": ["SELECT a -> 'k', a ->> 'k' FROM s.t"],
@@ -130,31 +140,33 @@ def test_what_an_enabled_surface_writes_is_not_the_callers(surface, engine, monk
         assert _said(written, engine) == [], sql
 
 
-#: How many arguments a name is read with: a parser may refuse a count, never all of them.
-_COUNTS = range(6)
 #: The type of a trigger's function, which PostgreSQL itself lets no statement call.
 _TRIGGER = 2279
 #: Read as sqlglot's Hex, which is sent to a PostgreSQL server as HEX(...), a name it does not ship.
 _SENT_BY_ANOTHER_NAME = {"to_hex"}
+#: Not read with one plain argument: no statement to judge.
+_NOT_READ = {"json_object"}
 
 
 def test_no_name_postgresql_ships_is_read_as_one_it_does_not():
     """The reader may give a call another name (overlaps): each is judged as what was written."""
     refused: dict[str, list[str]] = {}
-    names = {row[1] for row in PROCS if row[18] != _TRIGGER}
-    assert names <= postgres_functions()
-    for name in sorted(names):
+    unread: set[str] = set()
+    calls = {(row[1], row[15]) for row in PROCS if row[17] != _TRIGGER}  # its name and arguments
+    assert {name for name, _ in calls} <= postgres_functions()
+    for name, count in sorted(calls):
         for spelled in (name, f'"{name}"', f"pg_catalog.{name}", f'pg_catalog."{name}"'):
-            for count in _COUNTS:
-                sql = f"SELECT {spelled}({', '.join('abcdef'[:count])})"
-                try:
-                    tree = sqlglot.parse_one(sql, read=READ)
-                except sqlglot.errors.SqlglotError:
-                    continue
-                said = refused_calls(tree, _NONE, lambda: "postgres")
-                if any(v.code == "V009" for v in said):
-                    refused.setdefault(name, []).append(sql)
+            sql = f"SELECT {spelled}({', '.join(string.ascii_lowercase[:count])})"
+            try:
+                tree = sqlglot.parse_one(sql, read=READ)
+            except sqlglot.errors.SqlglotError:
+                unread.add(name)
+                continue
+            said = refused_calls(tree, _NONE, lambda: "postgres")
+            if any(v.code == "V009" for v in said):
+                refused.setdefault(name, []).append(sql)
     assert set(refused) == _SENT_BY_ANOTHER_NAME, refused
+    assert unread == _NOT_READ
 
 
 def test_a_seed_is_set_where_no_table_is_named():

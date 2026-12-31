@@ -63,7 +63,7 @@ _ANSWERED = {
     f"SELECT enum_smaller({_OK}, {_SAD})::text AS v": "sad",
     f"SELECT max({_OK})::text AS v": "ok",
     f"SELECT min({_OK})::text AS v": "ok",
-    f"SELECT {_OK}::text AS v": "ok",
+    f"SELECT enum_out({_OK})::text AS v": "ok",
     "SELECT ('12:00'::time, '14:00'::time) OVERLAPS ('13:00'::time, '15:00'::time) AS v": True,
     "SELECT pg_catalog.\"overlaps\"('2024-01-01'::timestamp, '1 day'::interval, "
     "'2024-01-03'::timestamp, '1 day'::interval) AS v": False,

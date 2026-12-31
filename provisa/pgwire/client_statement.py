@@ -140,15 +140,18 @@ class ClientStatement:
         """The names, in lower case, of the functions the steps that wrote this statement from the
         client's wrote calls of and the statement they wrote it from called none of: each call of
         one here is Provisa's own (REQ-870). A name the client's statement calls is never one, so
-        what its caller calls is judged as its caller's. Empty for a statement as it arrived."""
+        what its caller calls is judged as its caller's; nor is any where either text could not be
+        read, which tells nothing of who wrote what. Empty for a statement as it arrived."""
         if self._written_from is None:
             return frozenset()
         if self._names_written is None:
             from provisa.compiler.called_functions import names_called
 
             tree, source = self.tree(), self._written_from.tree()
-            called = frozenset() if source is None else names_called(source)
-            added = frozenset() if tree is None else names_called(tree) - called
+            if tree is None or source is None:
+                added = frozenset()
+            else:
+                added = names_called(tree) - names_called(source)
             self._names_written = added | self._written_from.names_written()
         return self._names_written
 
