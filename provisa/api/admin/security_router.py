@@ -4,16 +4,22 @@
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
 
-"""Admin security-posture REST endpoints (security.mode)."""
+"""Admin security REST endpoints: the posture (security.mode) and the effective-access explainer."""
 
-# Requirements: REQ-693, REQ-2410
+# Requirements: REQ-693, REQ-2410, REQ-2211
+
+import types
 
 from fastapi import APIRouter, Request
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import or_, select
 
 from provisa.api.admin._platform_guard import is_anonymous, require_deployment_settings
 from provisa.api.admin.settings_catalog_router import store_settings
+from provisa.api.admin.capabilities import role_definitions_visible
 from provisa.api.errors import ApiError
 from provisa.core import settings_registry
+from provisa.core.schema_org import roles, table_columns
 
 router = APIRouter()
 
@@ -74,3 +80,93 @@ async def set_security(request: Request):  # REQ-693, REQ-1913
     assert state.admin_db is not None, "the security mode needs the platform control plane"
     await store_settings(state, {"security.mode": mode}, updated_by=request.state.identity.user_id)
     return {"success": True, "restart_required": True}
+
+
+class EffectiveAccessBody(BaseModel):
+    """What the explained request carries (REQ-2211). ``region`` left out is this node's region."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    roles: list[str] = Field(min_length=1)
+    session: dict[str, str] = {}
+    region: str | None = None
+    tables: list[int] = Field(min_length=1)
+
+
+@router.post("/admin/security/effective-access")
+async def explain_effective_access(request: Request, body: EffectiveAccessBody):  # REQ-2211
+    """What a request acting as these roles, with these session values, answered in this region,
+    may read and write of each table, and why, by the functions that govern it.
+
+    Answered as the role's effective access (REQ-2161) and the table's access (REQ-2162) are: for
+    roles whose definition the caller may read, on the columns the caller may read, and with the
+    grants, masks and rules named only to a caller holding the governance right. Anything else is
+    not found, so it is not marked as existing."""
+    from provisa.api.admin.catalog_scope import catalog_scope
+    from provisa.api.admin.roles_router import _active_org, _pool
+    from provisa.api.app import state
+    from provisa.core.db import STANDARD_ROLES
+    from provisa.core.repositories import domain as domain_repo
+    from provisa.federation.registry_view import registered_sources, registered_tables
+    from provisa.security import domain_tree, effective_access
+
+    org_id = _active_org(request)
+    identity = getattr(request.state, "identity", None)
+    full = role_definitions_visible(request, getattr(identity, "roles", []))
+    async with _pool(request).acquire() as conn:
+        rows = [
+            dict(r._mapping)
+            for r in (
+                await conn.execute_core(
+                    select(
+                        roles.c.id, roles.c.capabilities, roles.c.parents, roles.c.residency_values
+                    ).where(or_(roles.c.org_id.is_(None), roles.c.org_id == org_id))
+                )
+            ).fetchall()
+        ]
+        grants = {
+            (r.table_id, r.column_name): list(r.visible_to or [])
+            for r in (
+                await conn.execute_core(
+                    select(
+                        table_columns.c.table_id,
+                        table_columns.c.column_name,
+                        table_columns.c.visible_to,
+                    ).where(table_columns.c.table_id.in_(body.tables))
+                )
+            ).fetchall()
+        }
+        domain_parents = domain_tree.parent_map(await domain_repo.list_all(conn))
+    asked = effective_access.asked(state, body.roles, body.session)
+    known = {r["id"] for r in rows}
+    stored = [r for r in asked.roles if r not in asked.derived]
+    if not stored or not all(r in known and full(r) for r in stored):
+        raise ApiError(404, "roles.not_found", "Role not found")
+    try:
+        region = effective_access.reader_region(state, body.region)
+    except effective_access.RegionNotServed as refused:
+        raise ApiError(422, "regions.refused", str(refused), field="region") from refused
+    scope = catalog_scope(types.SimpleNamespace(context={"request": request}))
+    explained = effective_access.explain(
+        state,
+        asked,
+        region=region,
+        table_ids=body.tables,
+        model=effective_access.Model(
+            roles=rows,
+            grants=grants,
+            domain_parents=domain_parents,
+            sources={s.id: s for s in await registered_sources(state)},
+            tables={t.id: t for t in await registered_tables(state)},
+        ),
+        readable=lambda tid, column: scope.whole or column in scope.served.get(tid, set()),
+        governance=scope.governance,
+        standard=STANDARD_ROLES,
+    )
+    found = {t["table_id"] for t in explained["tables"]}
+    for table_id in body.tables:
+        if table_id not in found:
+            raise ApiError(
+                404, "schema.table_not_found", f"Table {table_id} not found", table=table_id
+            )
+    return explained

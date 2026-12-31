@@ -978,7 +978,7 @@ async def ensure_resident(
         )
 
     from provisa.federation.replica_converge import builds_here, home_region, whole_copy
-    from provisa.federation.replica_routing import home_keeps_by_key, home_keeps_replica
+    from provisa.federation.replica_routing import HOME_KEYED, HOME_REPLICA, read_from_home
 
     tables_by_source: dict[str, list[Any]] = {}
     elsewhere: list[tuple[Any, str]] = []
@@ -994,7 +994,8 @@ async def ensure_resident(
             # too, under the reader's governance (REQ-1921). Here it must be readable in place:
             # a copy here would be one kept outside its region.
             assert home is not None  # builds_here is True for a table naming no region
-            if home_keeps_by_key(by_id[t.source_id], t, state.foreign_regions[home]):
+            how = read_from_home(by_id[t.source_id], t, state.foreign_regions[home])
+            if how == HOME_KEYED:
                 from provisa.core.region_stores import HomeRegionUnavailable
 
                 raise HomeRegionUnavailable(
@@ -1003,7 +1004,7 @@ async def ensure_resident(
                     "holds only the rows that region's own reads fetched by key, so it is not "
                     "read from another region",
                 )
-            if home_keeps_replica(by_id[t.source_id], t, state.foreign_regions[home]):
+            if how == HOME_REPLICA:
                 elsewhere.append((t, home))
                 continue
             read_here += 1
