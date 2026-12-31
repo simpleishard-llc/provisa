@@ -675,7 +675,7 @@ Ogni superficie autentica chi chiama tramite lo stesso provider, quindi una cred
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | tramite un proxy di terminazione |
 | pgwire | campo password (in chiaro o SCRAM) | campo password, deployment OIDC | campo password | sì |
 | Bolt | schema `basic` | schema `bearer` | schema `bearer` | sì |
-| Arrow Flight | — | `token` nell'handshake o nel payload del ticket; intestazione di chiamata `authorization: Bearer` su `list_flights`, `get_flight_info` e `get_schema` | uguale | sì |
+| Arrow Flight | — | `token` nel payload del ticket; intestazione di chiamata `authorization: Bearer` su `list_flights`, `get_flight_info`, `get_schema` e ogni chiamata Flight SQL; l'handshake non accetta alcuna credenziale | uguale | sì |
 | gRPC | — | metadati `authorization` | metadati `authorization` | sì |
 | Airport (estensione DuckDB `airport`, opzionale) | — | `authorization: Bearer` (l'`auth_token` del segreto) | uguale | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | tramite un proxy di terminazione |

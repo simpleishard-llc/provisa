@@ -69,6 +69,8 @@
     "howSentTerms_other": "ההגדרות של {{count}} מונחים",
     "howSentPassages_one": "קטע {{count}} מספריית העיון",
     "howSentPassages_two": "{{count}} קטעים מספריית העיון",
-    "howSentPassages_other": "{{count}} קטעים מספריית העיון"
+    "howSentPassages_other": "{{count}} קטעים מספריית העיון",
+    "leftOut": "עמודות שאינן מוצגות: {{columns}}",
+    "leftOutOf": "{{table}} ({{columns}})"
   }
 }
