@@ -1448,10 +1448,13 @@ def tables_outside_relationships(  # REQ-603
         # What refuses it is that it recursed, which its author wrote nothing of: said first.
         said = (
             f"A path of a variable number of relationships over nodes of several types is checked "
-            f"relationship by relationship where they lead on from one another in at most "
-            f"{MOST_WAYS} ways, over at most {MOST_TAKEN} relationships counted at each hop; one of "
-            f"more, or with no greatest number, is refused. Give it fewer relationships, or name "
-            f"the types it may take"
+            f"relationship by relationship, from a start whose table has a registered primary key, "
+            f"where they lead on from one another in at most {MOST_WAYS} ways, over at most "
+            f"{MOST_TAKEN} relationships counted at each hop. This one takes more, starts at a "
+            f"table with no primary key and may take a path the model's own routes do not give, or "
+            f"has no greatest number in a statement that orders its rows. Give it a greatest number "
+            f"of hops, fewer hops or relationships, or the types it may take, or register the "
+            f"start's primary key"
         )
         violations.insert(0, ValidationViolation("V002", said, tables=violations[0].tables))
     return violations
