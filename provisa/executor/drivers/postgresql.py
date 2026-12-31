@@ -1106,7 +1106,10 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         weakref.WeakValueDictionary()
     )
 
-    def __init__(self, use_pgbouncer: bool = False) -> None:
+    def __init__(self, use_pgbouncer: bool = False, *, wipe: str | None = None) -> None:
+        """``wipe``: SQL sent as each connection is given back, by whichever path read on it, to
+        undo what a statement may have left there; the next reader's statement follows it."""
+        self._wipe = wipe
         self._pool: ConnectionPool[psycopg.Connection[Any]] | None = None
         # Who lends the pool's connections: it holds the ones no request uses (REQ-2404).
         self._lender: pgexec.Lender[_Held] | None = None
@@ -1246,7 +1249,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
                     zone=_zone_read_in(conn),
                     prepares=not self._use_pgbouncer,
                 )
-                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX), {})
+                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX, self._wipe), {})
                 self._known[conn] = known
         return _Held(lender, conn, *known)
 
@@ -1279,6 +1282,9 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     def put_back(cls, held: _Held) -> None:
         """Give ``held`` back to psycopg's pool, which closes it or keeps it."""
         try:
+            held.session.settle()
+            if held.session.discarded:
+                held.conn.close()  # psycopg's pool may lend it again: one not wiped is not kept
             cls._pool_of(held).putconn(held.conn)
         finally:
             held.lender.returned()
@@ -1346,6 +1352,9 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
         from provisa.pgwire.pg_passthrough import BorrowedPgConnection
 
+        # The passthrough reads the socket itself, and would read a wipe's answer as its own. The
+        # pool that wipes is the engine's for lent reads; its passthrough has another.
+        assert self._wipe is None
         shield = request_deadline.shielded()
         with shield.lock:  # until the caller holds the release (the returned object)
             shield.settle()

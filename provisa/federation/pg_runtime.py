@@ -2573,7 +2573,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 for key, value in conninfo_to_dict(self._session_dsn).items()
                 if key not in ("host", "hostaddr", "port", "dbname", "user", "password")
             }
-            driver = PostgreSQLDriver()
+            driver = PostgreSQLDriver(wipe=_WIPE)
             _done(
                 driver.connect(
                     info.host,

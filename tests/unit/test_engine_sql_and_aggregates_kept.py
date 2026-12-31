@@ -872,6 +872,70 @@ def test_a_databases_own_operator_is_told(on, postgres):
         _nothing_left(on, postgres, key)
 
 
+#: A read, what the database defines that has it change its session, and whether that is defined
+#: once the read is kept. No name in the statement's own text tells of it.
+_UNTOLD = {
+    "a cast": ("SELECT CAST(id AS uuid) AS v FROM sales.trips LIMIT 3", "uuid", False),
+    "a function made later": ("SELECT max(round(id)) AS v FROM sales.trips", "numeric", True),
+    "a name the parser has a class for": ("SELECT scope_resolution(1) AS v LIMIT 1", None, False),
+}
+
+
+def _changing(name: str, returns: str, value: str, key: int) -> str:
+    return (
+        f"CREATE FUNCTION public.{name}(k integer) RETURNS {returns} LANGUAGE plpgsql VOLATILE AS "
+        f"$$ BEGIN PERFORM public.sets_zone('Asia/Tokyo'), public.takes_lock({key}); "
+        f"RETURN {value}; END $$"
+    )
+
+
+@pytest.mark.parametrize("number, form", enumerate(_UNTOLD), ids=list(_UNTOLD))
+def test_what_a_kept_read_leaves_is_undone_before_the_next(on, postgres, number, form):
+    """REQ-2404: whatever the read's statement says of itself."""
+    key = 9600 + number
+    sql, returns, later = _UNTOLD[form]
+    made = {
+        "uuid": (
+            _changing("as_code", "uuid", "'00000000-0000-0000-0000-000000000007'", key)
+            + "; CREATE CAST (integer AS uuid) WITH FUNCTION public.as_code(integer)",
+            "DROP FUNCTION public.as_code(integer) CASCADE",
+        ),
+        "numeric": (
+            _changing("round", "numeric", "k", key),
+            "DROP FUNCTION public.round(integer)",
+        ),
+        None: (
+            _changing("scope_resolution", "integer", "k", key),
+            "DROP FUNCTION public.scope_resolution(integer)",
+        ),
+    }[returns]
+    sees = [f"SELECT max({_ZONED}) AS z", f"SELECT {_ZONED} AS z LIMIT 1"]
+    seen = [_ask(on.boot, see, role="masked", **_PYTHONS) for see in sees]
+    assert [answer.status for answer in seen] == [200, 200], seen
+    if later:
+        _stays_kept(on.boot, sql)
+    with _defined(on, postgres, made):
+        if later:
+            with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
+                conn.execute(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = "
+                    "current_database() AND state LIKE 'idle%' AND query ILIKE '%round%' "
+                    "AND pid <> pg_backend_pid()"
+                )
+            time.sleep(1)  # the pools learn of it
+        for _ in range(4):
+            served = _state(on.boot)["served"]
+            answers = [_ask(on.boot, sql) for _ in range(10)]
+            if on.engine == "pg":  # DuckDB defines neither the cast nor the name
+                assert answers[-1].status == 200, answers[-1]
+            if on.engine == "pg" and form == "a cast":
+                assert _state(on.boot)["served"] > served, _state(on.boot)["why"]
+            _nothing_left(on, postgres, key)
+            with ThreadPoolExecutor(6) as pool:
+                others = pool.map(lambda n: _ask(on.boot, sees[n % 2], role="masked"), range(60))
+                assert [other for n, other in enumerate(others) if other != seen[n % 2]] == []
+
+
 @pytest.mark.parametrize(
     "sql, own, may",
     [
