@@ -60,7 +60,7 @@ from __future__ import annotations
 import zlib
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select, text, update
+from sqlalchemy import Select, func, select, text, update
 
 from provisa.core import database, object_version
 
@@ -542,6 +542,12 @@ async def read_on(conn: "Connection") -> dict[str, int]:
     are taken before."""
     rows = await conn.fetch("SELECT kind, stamp FROM config_stamp")
     return {row["kind"]: int(row["stamp"]) for row in rows}
+
+
+def as_one_value(stamps: Any) -> Select[Any]:
+    """The read of a plane's stamps as one value, an object by kind, from ``stamps``: its
+    ``config_stamp`` table as the statement addresses it."""
+    return select(func.jsonb_object_agg(stamps.c.kind, stamps.c.stamp))
 
 
 def read_sync(db: "Database") -> dict[str, int]:
