@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import json
 import socket
 import struct
 import threading
@@ -52,6 +53,8 @@ from tests.unit.test_http_graphql_adapter import (
     _AUTH,
     _PASSWORD,
     Records,
+    _connect,
+    _send,
     _set,
     _signed_in,
     _state,
@@ -61,10 +64,11 @@ from tests.unit.test_http_graphql_adapter import (
 
 #: The source's connections, as many as the engine's read pool has.
 _POOL = 10
-#: Rows a client that stops reading cannot be sent whole: more than the sockets between hold.
-_WIDE_ROWS = 16_000
+#: Rows a client that stops reading cannot be sent whole, nor PostgreSQL send whole to a server that
+#: stops: far more bytes than the sockets between hold.
+_WIDE_ROWS = 24_000
 _WIDE_SETUP = (
-    "CREATE TABLE public.wide AS SELECT n AS id, repeat(md5(n::text), 32) AS label "
+    "CREATE TABLE public.wide AS SELECT n AS id, repeat(md5(n::text), 128) AS label "
     f"FROM generate_series(1, {_WIDE_ROWS}) n",
     "ALTER TABLE public.wide ADD PRIMARY KEY (id)",
 )
@@ -89,6 +93,22 @@ def loaded(postgres, on, database) -> Iterator[WorkerBoot]:
     ) as boot:
         _signed_in(boot, "load-admin", "org_admin")  # held to no row limit
         yield boot
+
+
+#: Of the pool's connections, how many large answers may keep one while their clients take the rows.
+_HALF = _POOL // 2
+
+
+def _comes(boot: WorkerBoot, holds: Callable[[], bool], within: float = 60) -> None:
+    """Wait until ``holds``; or say where the server's connections are."""
+    deadline = time.monotonic() + within
+    while not holds():
+        if time.monotonic() > deadline:
+            with _connect(boot) as sock:
+                where = json.loads(_send(sock, "GET", "/test/where", b"", {}).body)
+            told = "\n\n".join(f"{count} connections:\n{at}" for at, count in where)
+            raise AssertionError(f"not within {within:g} s; the server's are at\n{told}")
+        time.sleep(0.05)
 
 
 def _driver(boot: WorkerBoot, name: str) -> Any:
@@ -191,7 +211,7 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
         stack.callback(stop.set)
         for thread in threads:
             thread.start()
-        _until(lambda: all(reader.answered >= 10 for reader in everyone))
+        _comes(loaded, lambda: all(r.answered >= 10 or r.refused for r in everyone))
         assert [reader.refused for reader in everyone] == [None] * len(everyone)
         assert half_read.said(msg.RUN, _MANY, {}, {})[-1][1] == msg.SUCCESS
         assert len(half_read.said(msg.PULL, {"n": 10})) == 11
@@ -202,7 +222,7 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
 
         _write(loaded, gone.format(leaver))
         saved = time.monotonic()
-        _until(lambda: all(reader.refused for reader in readers[leaver]))
+        _comes(loaded, lambda: all(reader.refused for reader in readers[leaver]))
         time.sleep(max(0.0, saved + 5 - time.monotonic()))
         try:
             (rest, *_) = half_read.said(msg.PULL, {"n": -1})
@@ -258,12 +278,12 @@ _LEFT = ("none taken", "ten taken", "while they are sent")
 
 
 def test_connections_closed_with_rows_left_give_everything_back(loaded, postgres, database):
-    """More of them than the pool has connections, three times over. Each one's audit record says
+    """More of them than may keep a connection, three times over. Each one's audit record says
     how many rows it was given (REQ-074); as many large answers can be begun after as before."""
 
     def held_by_large_answers() -> int:
         with contextlib.ExitStack() as stack:
-            for _ in range(_POOL + 2):
+            for _ in range(_HALF + 1):
                 client = stack.enter_context(_SignedIn(loaded, "load-admin", (5, 4)))
                 _made_kept(loaded, client, _ONE, id=1)
                 assert client.said(msg.RUN, _WIDE, {}, {})[-1][1] == msg.SUCCESS
@@ -274,12 +294,12 @@ def test_connections_closed_with_rows_left_give_everything_back(loaded, postgres
         _made_kept(loaded, client, _WIDE)
     before = held_by_large_answers()
     _until(lambda: _begun(postgres, database) == 0)
-    assert before == _POOL // 2  # half of the pool waits for clients, and no more
+    assert before == _HALF  # half of the pool waits for clients, and no more
     for _ in range(3):
         records = Records(loaded)
         with contextlib.ExitStack() as stack:
             clients = []
-            for _ in range(_POOL + 2):
+            for _ in range(_HALF + 1):
                 clients.append(stack.enter_context(_SignedIn(loaded, "load-admin", (5, 4))))
                 # The first answer to a connection is Python's: it is asked another read.
                 _made_kept(loaded, clients[-1], _ONE, id=1)

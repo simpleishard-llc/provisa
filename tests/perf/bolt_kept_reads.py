@@ -151,7 +151,7 @@ def _pg_connected(asked: dict[str, Any]) -> socket.socket:
         autocommit=True,
     )
     prepared = conn.pgconn.prepare(b"read", SQL.encode())
-    assert prepared.error_message == "", prepared.error_message
+    assert not prepared.error_message, prepared.error_message
     _HELD.append(conn)
     sock = socket.socket(fileno=os.dup(conn.fileno()))
     sock.setblocking(True)
