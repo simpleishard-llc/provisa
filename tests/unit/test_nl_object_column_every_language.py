@@ -513,6 +513,21 @@ def test_the_api_documents_describe_the_object_column(state):
     assert '"home"' not in jsonapi
 
 
+@pytest.mark.parametrize(
+    "graphql,field,path",
+    [
+        (_RELATED, "employee", "contact"),
+        (_GROUPED, "nodes", "contact"),
+        (_GROUPED_RELATED, "nodes", "employee.contact"),
+    ],
+)
+def test_an_object_an_engine_embeds_as_text_is_read_as_json(surface, graphql, field, path):
+    document = parse_query(surface.schema, graphql, {}, ctx=surface.context)
+    (compiled,) = compile_query(document, surface.context, {})
+    (column,) = [c for c in compiled.columns if c.field_name == field]
+    assert path in column.json_text
+
+
 # -- the gRPC server and its HTTP proxy -------------------------------------------------------------
 
 _PROTO = (

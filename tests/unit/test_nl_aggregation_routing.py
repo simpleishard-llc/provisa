@@ -525,7 +525,7 @@ class TestExecutorRouting:
             patch.object(
                 executor,
                 "_compile_and_execute_graphql",
-                new=AsyncMock(return_value=[(SimpleNamespace(), result)]),
+                new=AsyncMock(return_value=[(SimpleNamespace(columns=[]), result)]),
             ) as fake_exec,
         ):
             preview = await executor._execute_grpc("QueryPets", "admin", app_state, None)
