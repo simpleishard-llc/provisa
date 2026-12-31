@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.walk_checks import as_key
 from provisa.gql import spatial, temporal
 from provisa.gql.expr_ast import (
     CypherExpr,
@@ -487,7 +488,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             # nulls): the path is null, never a path of null nodes.
             from provisa.gql.written_walk import WALKED_NODES
 
-            walked = [c for c in nodes.find_all(exp.Column) if c.name in WALKED_NODES]
+            walked = [c for c in nodes.find_all(exp.Column) if c.name.rstrip("_") in WALKED_NODES]
             if not walked:
                 return path
             absent = exp.or_(*(exp.Is(this=c.copy(), expression=exp.Null()) for c in walked))
@@ -596,7 +597,8 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
 
     def _where_path_matched(self, path_var: str, value: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """``value``, read of the fixed path ``path_var``: null where its OPTIONAL MATCH matched
-        nothing, never one of a path of null nodes."""
+        nothing, never one of a path of null nodes. A node is told by its key's real value: one the
+        role reads masked may be null of every node (walk_checks.as_key)."""
         matched = self._optional_paths.get(path_var)
         if matched is None or path_var not in self._path_steps:
             return value
@@ -608,9 +610,11 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         absent = exp.or_(
             *(
                 exp.Is(
-                    this=exp.Column(
-                        this=exp.Identifier(this=nm.id_column, quoted=True),
-                        table=exp.Identifier(this=alias),
+                    this=as_key(
+                        exp.Column(
+                            this=exp.Identifier(this=nm.id_column, quoted=True),
+                            table=exp.Identifier(this=alias),
+                        )
                     ),
                     expression=exp.Null(),
                 )

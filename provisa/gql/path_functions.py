@@ -1850,9 +1850,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 by_limit,
             )
         if written is not None:
-            source, joins, read_as = written
-            if clause.variable is not None and read_as is not None:
-                self._walk_hops[clause.variable] = _trail_col(HOPS, read_as)
+            source, joins, hops_taken = written
+            if clause.variable is not None and hops_taken is not None:
+                self._walk_hops[clause.variable] = hops_taken
             return source, joins
         # A walk whose rows give nothing of the keys it is joined by: its ends are read from their
         # own tables. The shortest are refused to a role that reads the key masked (REQ-603).
@@ -2058,10 +2058,10 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         seed_filter: exp.Expression | None,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         free_end: _FreeEnd | None,
         by_limit: bool,
-    ) -> tuple[exp.Expression, list[dict], str | None] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    ) -> tuple[exp.Expression, list[dict], exp.Expression | None] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The walk written out hop by hop (written_walk), as its start's table, the joins that
-        read it, and the alias its own columns are read under (None where it reaches no node its
-        end can be: it has no path); None for one that recurses.
+        read it, and how many hops it took (None where it reaches no node its end can be: it has
+        no path); None for one that recurses.
         ``names``: the walk's name and its alias. A free end's union reads, in each type's arm,
         the walks ending at that type (_build_domain_union), and is then the walk itself."""
         if free_end is not None and free_end.bound:
@@ -2101,6 +2101,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         read_as = walk if far is None else far
         if far is not None:
             assert free_end is not None
+            props = self._referenced_var_props(far)  # type: ignore[attr-defined]
+            written = written.beside_named(props)
             table = self._build_domain_union(far, free_end.domain, walked=written)  # type: ignore[attr-defined]
         else:
             # The ends no variable names are read together, by the start alone.
@@ -2118,7 +2120,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         joins = [
             {
                 "table": table,
-                "on": exp.and_(*same_key(src_nm, src_alias, "s", read_as)),
+                "on": exp.and_(*same_key(src_nm, src_alias, "s", read_as, written.apart)),
                 "join_type": join_type,
             }
         ]
@@ -2132,8 +2134,13 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             )
         if trail is not None:
             assert clause.variable is not None
-            self._hold_trail(clause.variable, _trail_col(NODES, read_as), _trail_col(RELS, read_as))
-        return cast(exp.Expression, _node_table(src_nm, src_alias)), joins, read_as  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            nodes, taken = (_trail_col(f"{n}{written.apart}", read_as) for n in (NODES, RELS))
+            self._hold_trail(clause.variable, nodes, taken)
+        return (
+            cast(exp.Expression, _node_table(src_nm, src_alias)),
+            joins,
+            _trail_col(f"{HOPS}{written.apart}", read_as),
+        )  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _to_reached_row(
         self,
@@ -2142,7 +2149,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         walk: str,
         start: tuple[str, NodeMapping],
         end: tuple[str, NodeMapping, str],
-    ) -> tuple[exp.Expression, list[dict], str]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    ) -> tuple[exp.Expression, list[dict], exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """_written_out's walk to a labelled end whose table registers no primary key: the end is
         the row the walk reached, its columns the walk's relation's, beside the walk's own."""
         (src_alias, src_nm), (tgt_alias, _, tgt_type) = start, end
@@ -2157,7 +2164,11 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             "on": exp.and_(*same_key(src_nm, src_alias, "s", tgt_alias)),
             "join_type": "LEFT" if clause.optional else "INNER",
         }
-        return cast(exp.Expression, _node_table(src_nm, src_alias)), [join], tgt_alias  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        return (
+            cast(exp.Expression, _node_table(src_nm, src_alias)),
+            [join],
+            _trail_col(HOPS, tgt_alias),
+        )  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _one_recursive_term(
         self,
@@ -2559,7 +2570,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 )
             rec_branches.append(branch)
 
-        if len(rec_branches) > 1 or backward or hops.types:
+        # A walk that can take no relationship is its start alone, of no recursive term.
+        if rec_branches and (len(rec_branches) > 1 or backward or hops.types):
             # One recursive term, reading the traversal once (#158): engines admit a single
             # recursive term, and one that names the traversal a single time. An undirected walk
             # always has two (each relationship either way). A hop of several types is read so too:

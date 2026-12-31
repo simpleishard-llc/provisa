@@ -26,6 +26,7 @@ from provisa.compiler import join_guard, sql_validator, stage2
 from provisa.compiler.sql_selection import MOST_TAKEN, MOST_WAYS, NODE_VALUE
 from provisa.gql import written_walk
 from provisa.gql.label_map import JunctionMapping, RelationshipMapping
+from provisa.gql.path_functions import _reversed
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb, transpile_to_trino
 from tests.unit.ephemeral_harness import Session
 from tests.unit.test_session_label_hops import _MODEL, _OWNS, _REPORTS_TO, violations
@@ -272,3 +273,32 @@ def test_a_walk_is_written_out_over_so_many_relationships(monkeypatch, kinds, re
     session = Session(monkeypatch, model, relationships=kept)
     said = session.sql("MATCH p = (z:Person)-[*1..1]-(g:Pet) RETURN length(p)")
     assert ("WITH RECURSIVE" in said) is recurses
+
+
+@pytest.mark.parametrize(("related", "recurses"), [([_OWNS, _REPORTS_TO], False), ([_KEEPS], True)])
+def test_a_walk_with_no_bound_recurses_where_the_guard_admits_it(monkeypatch, related, recurses):
+    """A junction relates two tables by their own keys, which is what the recursion compares: it
+    goes on to the depth limit, where a walk written out goes as far as fits."""
+    session = Session(monkeypatch, _MODEL, relationships=[*related, _REPORTS_TO][:2])
+    said = "MATCH (z:Person)-[*]-(g:Pet) RETURN z.name, g.name"
+    assert ("WITH RECURSIVE" in session.sql(said)) is recurses
+    if not recurses:
+        assert violations(session, said) == []
+
+
+@pytest.mark.parametrize(
+    ("related", "start", "hops"),
+    [
+        # A pet's owner, then the owner's boss, and on: the rows alone say how far.
+        ([_OWNS, _REPORTS_TO], "Pet", None),
+        # A person has one pet by the key: to it, and to the others who own it, and no further.
+        ([_OWNS], "Person", 2),
+        ([_OWNS], "Pet", 1),
+        # A junction's row leads on from either end.
+        ([_KEEPS], "Person", None),
+    ],
+)
+def test_the_most_hops_a_walk_can_take_whatever_its_rows(monkeypatch, related, start, hops):
+    session = Session(monkeypatch, _MODEL, relationships=related)
+    either_way = [w for r in related for w in (r, _reversed(r))]
+    assert written_walk.furthest(either_way, start, session.model) == hops

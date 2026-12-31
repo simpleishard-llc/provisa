@@ -542,7 +542,7 @@ class TranslatorExprContext:
             # properties are read as its table's all the same.
             held = t._var_table.get(obj.meta.get(VARIABLE_OF, var))
             if held is not None and held[0] == var and held[1] is not None:
-                return self._node_property(var, held[1], name)
+                return self._node_property(var, held[1], name, written)
         if (
             carried_in is None
             and isinstance(obj, exp.Column)

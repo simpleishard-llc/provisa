@@ -33,7 +33,7 @@ statement reads adds ``__hops``."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -207,11 +207,14 @@ def _seeded_in_place(relations: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
     return hops
 
 
-def same_key(nm: "NodeMapping", alias: str, side: str, walk: str) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+def same_key(
+    nm: "NodeMapping", alias: str, side: str, walk: str, apart: str = ""
+) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """That ``alias``, a row of ``nm``'s table, is the node the walk's ``side`` (``s`` its start,
-    ``k`` the node reached) names."""
+    ``k`` the node reached) names. ``apart``: what its columns' names end in
+    (:attr:`WrittenWalk.apart`)."""
     return [
-        exp.EQ(this=_col(f"__{side}{i}", walk), expression=as_key(_col(name, alias)))
+        exp.EQ(this=_col(f"__{side}{i}{apart}", walk), expression=as_key(_col(name, alias)))
         for i, name in enumerate(key_names(nm))
     ]
 
@@ -248,6 +251,22 @@ class WrittenWalk:
     #: a row in one says the walk goes on.
     searched: int | None
     past: tuple[str, ...]
+    #: What :attr:`carried`'s names end in where a union of types reads them beside the properties
+    #: the statement names, one of which may be the same (:meth:`beside_named`).
+    apart: str = ""
+
+    def beside_named(self, properties: "list[str]") -> "WrittenWalk":
+        """The walk, its columns named as none of ``properties`` is."""
+        apart = ""
+        while any(f"{name}{apart}" in properties for name in self.carried):
+            apart += "_"
+        return replace(self, apart=apart)
+
+    def _carry(self, arm: exp.Select, relation: str) -> exp.Select:
+        """``arm`` with the columns the walk carries, read of ``relation``."""
+        if not self.apart:
+            return arm.select(*(_col(name, relation) for name in self.carried))
+        return arm.select(*(_as(_col(n, relation), f"{n}{self.apart}") for n in self.carried))
 
     @property
     def carried(self) -> list[str]:
@@ -263,11 +282,11 @@ class WrittenWalk:
         reached = exp.Subquery(this=self.ends[nm.type_name].copy())
         if not known_by_its_key(nm):
             arm = arm.from_(exp.alias_(reached, alias, table=True))
-            return arm.select(*(_col(name, alias) for name in self.carried))
+            return self._carry(arm, alias)
         for column in arm.find_all(exp.Column):
             if not column.table:
                 column.set("table", exp.to_identifier(alias))
-        return arm.select(*(_col(name, "__walk") for name in self.carried)).join(
+        return self._carry(arm, "__walk").join(
             exp.alias_(reached, "__walk", table=True),
             on=exp.and_(*same_key(nm, alias, "k", "__walk")),
             join_type="INNER",
@@ -278,11 +297,12 @@ class WrittenWalk:
         are where there is one."""
         from provisa.gql.path_walk import _json_list
 
-        keys = [_as(_col(name, "_seed"), f"__s{i}") for i, name in enumerate(key_names(self.start))]
-        taken = [_as(_json_list([]), name) for name in ((NODES, RELS) if self.traced else ())]
-        return select.select(*keys, _as(exp.Literal.number(0), HOPS), *taken).from_(
-            _read(self.start, "_seed")
-        )
+        keys = [_col(name, "_seed") for name in key_names(self.start)]
+        taken = [_json_list([]) for _ in ((NODES, RELS) if self.traced else ())]
+        values = [*keys, exp.Literal.number(0), *taken]
+        return select.select(
+            *(_as(v, f"{name}{self.apart}") for v, name in zip(values, self.carried, strict=True))
+        ).from_(_read(self.start, "_seed"))
 
 
 def _standing(
@@ -367,6 +387,32 @@ def furthest(rels: "list[RelationshipMapping]", start: str, lm: "CypherLabelMap"
     return max(hops.values(), default=0) if placed == len(met) else None
 
 
+def _told_apart_by_keys(
+    rels: "list[RelationshipMapping]", start: str, lm: "CypherLabelMap"
+) -> bool:
+    """Whether the one recursion of a walk over ``rels`` passes the relationship guard: it compares
+    the key of each type a hop leaves with the key of each type the walk stands at, which a
+    relationship on those two keys (a junction's) approves (REQ-603). It goes on as far as the
+    depth limit, where a walk written out goes as far as fits."""
+    keyed = {
+        frozenset((r.source_label, r.target_label))
+        for r in lm.relationships.values()
+        if r.source_label in lm.nodes
+        and r.target_label in lm.nodes
+        and not r.constant_source
+        and r.source_expr is None
+        and r.target_expr is None
+        and [r.source_read] == key_names(lm.nodes[r.source_label])
+        and [r.target_read] == key_names(lm.nodes[r.target_label])
+    }
+    stands = {start} | {r.target_label for r in rels}
+    return all(
+        known_by_its_key(lm.nodes[at]) if at == left else frozenset((left, at)) in keyed
+        for left in {r.source_label for r in rels}
+        for at in stands
+    )
+
+
 def _ways(rels: "list[RelationshipMapping]", standing: list[set[str]]) -> int:
     """How many sequences of relationships, of any number of hops, stand where ``standing`` says a
     walk can; none where it reaches no end."""
@@ -438,7 +484,8 @@ def written_walk(
     no relation and no ``ends``. It is written out for no more hops than its rows can hold
     (:func:`furthest`). ``by_limit``: ``most`` is the depth limit, not the pattern's; where the
     rows alone say how far the walk goes, it is written out for as many hops as fit and one more,
-    whose rows say it goes on (``past``, REQ-348), if the statement can say so (``tells_short``)."""
+    whose rows say it goes on (``past``, REQ-348), if the statement can say so (``tells_short``)
+    and the walk's one recursion would be refused (:func:`_told_apart_by_keys`)."""
     from provisa.gql.path_functions import (
         _apply_hop,
         _edge_key,
@@ -465,7 +512,7 @@ def written_walk(
     if longest is not None:
         most = min(most, longest)
     elif by_limit:
-        if not tells_short:
+        if not tells_short or (not free and _told_apart_by_keys(rels, start.type_name, lm)):
             return None
         searched = _written_for(rels, start.type_name, ends, leading, least, most)
         if searched is None:
