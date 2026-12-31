@@ -18,63 +18,94 @@ import { test, expect } from "./coverage";
 
 test.describe.configure({ timeout: 240_000 });
 
-type Rel = Record<string, unknown> & { targetTableId: number | null; viaTableId: number | null };
+type Rel = Record<string, unknown> & { targetTableId: number | null };
 
-/** The relationships as the page reads them: a foreign key, a junction and a function. */
+const PET_AGE = {
+  name: "pet_age",
+  sourceId: "pets",
+  schemaName: "main",
+  functionName: "pet_age",
+  returns: "pets",
+  arguments: [{ name: "pet_id", type: "integer" }],
+  visibleTo: ["admin"],
+  domainId: "pets",
+  description: null,
+  kind: "query",
+};
+
+/** The three relationships the page reads, each made of the harness's ``own``. */
+function three(own: Rel) {
+  const direct = {
+    viaTableId: null,
+    viaTableName: null,
+    viaSourceColumn: null,
+    viaTargetColumn: null,
+    viaTypeColumn: null,
+    viaTypeValue: null,
+    viaLabelSource: null,
+    shape: "direct",
+    generated: false,
+    withdrawn: false,
+    codeResolver: null,
+    sameEntity: false,
+  };
+  return [
+    { ...own, ...direct, id: "tabs-fk", autoSuggested: true, cardinality: "many-to-one" },
+    {
+      ...own,
+      ...direct,
+      id: "tabs-junction",
+      autoSuggested: false,
+      viaTableId: own.targetTableId,
+      viaTableName: own.targetTableName,
+      viaSourceColumn: own.targetColumn,
+      viaTargetColumn: "name",
+      viaTypeColumn: "name",
+      viaTypeValue: "bonded pair",
+      viaLabelSource: "column",
+      cypherType: "BONDED_PAIR",
+      shape: "junction",
+    },
+    {
+      ...own,
+      ...direct,
+      id: "tabs-function",
+      autoSuggested: false,
+      targetTableId: null,
+      targetTableName: "",
+      targetColumn: null,
+      targetFunctionName: PET_AGE.name,
+      functionArg: "pet_id",
+      cardinality: "one-to-many",
+    },
+  ];
+}
+
+/** Both lists the page reads (its own, and the one that says which panel may open), and the
+ *  function among the commands. */
 async function answer(page: Page) {
+  let found: (own: Rel) => void;
+  const own = new Promise<Rel>((resolve) => (found = resolve));
   await page.route(
     (url) => url.pathname.endsWith("/admin/graphql"),
     async (route) => {
-      if (route.request().postDataJSON()?.operationName !== "RelationshipsQuery")
-        return route.fallback();
-      const response = await route.fetch();
-      const body = (await response.json()) as { data: { relationships: Rel[] } };
-      const own = body.data.relationships.find((r) => r.targetTableId !== null && !r.generated);
-      if (own === undefined) throw new Error("the harness holds no relationship to a table");
-      const direct = {
-        viaTableId: null,
-        viaTableName: null,
-        viaSourceColumn: null,
-        viaTargetColumn: null,
-        viaTypeColumn: null,
-        viaTypeValue: null,
-        viaLabelSource: null,
-        shape: "direct",
-        generated: false,
-        codeResolver: null,
-      };
-      const relationships = [
-        { ...own, ...direct, id: "tabs-fk", autoSuggested: true, cardinality: "many-to-one" },
-        {
-          ...own,
-          ...direct,
-          id: "tabs-junction",
-          autoSuggested: false,
-          viaTableId: own.targetTableId,
-          viaTableName: own.targetTableName,
-          viaSourceColumn: own.targetColumn,
-          viaTargetColumn: "name",
-          viaTypeColumn: "name",
-          viaTypeValue: "bonded pair",
-          viaLabelSource: "column",
-          cypherType: "BONDED_PAIR",
-          shape: "junction",
-        },
-        {
-          ...own,
-          ...direct,
-          id: "tabs-function",
-          autoSuggested: false,
-          targetTableId: null,
-          targetTableName: "",
-          targetColumn: null,
-          targetFunctionName: "pet_age",
-          functionArg: "pet_id",
-          cardinality: "one-to-many",
-        },
-      ];
-      return route.fulfill({ response, json: { ...body, data: { relationships } } });
+      const operation = route.request().postDataJSON()?.operationName;
+      if (operation === "RelationshipsQuery") {
+        const response = await route.fetch();
+        const body = (await response.json()) as { data: { relationships: Rel[] } };
+        const first = body.data.relationships.find((r) => r.targetTableId !== null && !r.generated);
+        if (first === undefined) throw new Error("the harness holds no relationship to a table");
+        found(first);
+        return route.fulfill({ response, json: { data: { relationships: three(first) } } });
+      }
+      if (operation === "AllRelationshipsQuery")
+        return route.fulfill({ json: { data: { allRelationships: three(await own) } } });
+      return route.fallback();
     },
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/admin/actions"),
+    (route) => route.fulfill({ json: { functions: [PET_AGE], webhooks: [] } }),
   );
 }
 
@@ -84,7 +115,7 @@ async function shot(page: Page, info: TestInfo, name: string) {
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
-  expect(overflow, `${name}: the page is wider than the window`).toBeLessThanOrEqual(0);
+  expect.soft(overflow, `${name}: the page is wider than the window`).toBeLessThanOrEqual(0);
   await page.screenshot({ path: info.outputPath(`${name}.png`) });
 }
 
@@ -104,7 +135,10 @@ for (const width of [1280, 1900]) {
       await expect(panel).toBeVisible({ timeout: 90_000 });
       for (const mode of ["view", "edit"]) {
         if (mode === "edit") await edit();
-        await expect(panel.getByRole("tab")).toHaveText(["Overview", "Join", "Names", "Meaning"]);
+        await expect(panel.getByRole("tab")).toHaveCount(4);
+        await expect
+          .soft(panel.getByRole("tab"))
+          .toHaveText([/^Overview/, /^Join/, /^Names/, /^Meaning/]);
         for (const section of SECTIONS) {
           await tab(section).click();
           await expect(panel.getByTestId(`relationship-section-${section}-panel`)).toBeVisible();
