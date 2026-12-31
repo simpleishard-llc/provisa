@@ -1653,7 +1653,8 @@ async def save_relationship(
             async with _conn.transaction():
                 compiled = await MetricCheck.begin(_conn)  # REQ-2438
                 tags_before = await inherited_snapshot(_conn)  # REQ-2145
-                read = {end.capitalize(): row["id"] for end, row in _ends.items()}
+                ends = {"source": "Source", "target": "Target", "junction": "Junction"}
+                read = {ends[end]: row["id"] for end, row in _ends.items()}
                 await rel_repo.require_registered_columns(_conn, model, resolved=read)  # REQ-2400
                 await rel_repo.upsert(_conn, model, proposed_kind=proposed_kind, resolved=read)
                 # REQ-1494: the edge's two columns, both faked, must declare one fake; the save

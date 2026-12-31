@@ -24,6 +24,7 @@ import pytest
 
 from provisa.api.mcp.polly_person import Person
 from tests.unit.test_agents_chat_page import (
+    _a_configured_vendor_key,  # noqa: F401 - autouse
     SALES,
     _say,
     _turn,

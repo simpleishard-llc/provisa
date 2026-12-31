@@ -307,7 +307,7 @@ async def test_a_junction_is_given_by_its_id(plane):  # REQ-2114
             id="customers-through-visits",
             target_table_id="3",
             target_column="id",
-            cardinality="many-to-many",
+            cardinality="one-to-many",
             alias="",
             via_table="5",
             via_source_column="customer_id",
