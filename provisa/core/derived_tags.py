@@ -49,13 +49,16 @@ from provisa.dq.contract import CHECKERS
 # so a role that should NOT surface in the catalog can be dropped without touching the caller.
 _ROLE_TAGS: dict[str, str] = {"fact": "fact", "dimension": "dimension"}
 
+#: The kind of the key map of two domains (``entities.served.pair_table``, REQ-2281).
+KEY_MAP_KIND = "entity_pairs"
+
 #: REQ-1443 (amended 2026-12-23): the tag of each kind of view Provisa generates for a domain, by
 #: the kind its generator records; None for a kind that carries none (an entity's hub, values and golden record).
 GENERATED_KINDS: dict[str, str | None] = {
     "entity_hub": None,
     "entity_values": None,
     "entity_golden": None,
-    "entity_pairs": "entity_links",
+    KEY_MAP_KIND: "entity_links",
     "entity_links": "entity_links",
     "entity_edges": "entity_links",
     "library_documents": "library",

@@ -473,34 +473,64 @@ def _told(answer, hidden: tuple[str, ...]) -> list[str]:
     return [w for w in hidden if w in said]
 
 
+def _answer(boot, user: str, role: str, path: str, body: dict) -> tuple[int, str]:
+    """The status and the text of an answer, a refusal's included."""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}{path}",
+        data=json.dumps(body).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {_login(boot, user)}",
+            "X-Provisa-Role": role,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            return resp.status, resp.read().decode()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode()
+
+
 @_ONE_DOMAIN
-def test_a_reader_of_one_domain_follows_it_to_nothing_and_is_told_no_name(
+def test_a_reader_of_one_domain_is_answered_the_field_as_one_nobody_made(
     party, user, role, table, row, field, hop, hidden
 ):
     root, fields = _root(party, user, role, table)
     assert field not in fields
     query = "{ %s { id %s { id } } }" % (root, field)
-    out = _call(party, user, role, "POST", "/data/graphql", {"query": query})
-    assert not out.get("errors"), out
-    [read] = out["data"][root]
-    assert read["id"] == row
-    assert not read.get(field), out
-    # The whole answer, whatever it carries beside the rows, and the schema.
-    assert _told({k: v for k, v in out.items() if k != "data"}, hidden) == []
+    status, said = _answer(party, user, role, "/data/graphql", {"query": query})
+    guess = query.replace(field, "partyNosuch")
+    assert (status, said.replace(field, "partyNosuch")) == _answer(
+        party, user, role, "/data/graphql", {"query": guess}
+    )
+    assert "Cannot query field" in said, said
     schema = _graphql(party, user, role, "{ __schema { types { name fields { name } } } }")
     assert _told(schema, (table,)) == [table]
     assert _told(schema, hidden) == []
 
 
 @_ONE_DOMAIN
-def test_a_reader_of_one_domain_walks_to_nothing_in_cypher(
-    party, user, role, table, row, field, hop, hidden
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (here)-[:{hop}]->(there) RETURN there",
+        "OPTIONAL MATCH (here)-[:{hop}]->(there) RETURN there.id AS there",
+        "MATCH (here)-[:SAME_ENTITY_AS]-(there) RETURN there",
+    ],
+)
+def test_a_reader_of_one_domain_is_answered_the_type_as_one_nobody_made(
+    party, user, role, table, row, field, hop, hidden, statement
 ):
-    found = _cypher(
-        party, user, role, "OPTIONAL MATCH (here)-[:%s]->(there) RETURN there.id AS there" % hop
+    def nobody_made(text: str) -> str:
+        return text.replace(hop, "PARTY_HAS_NOSUCH").replace("SAME_ENTITY_AS", "PARTY_HAS_NOSUCH")
+
+    query = statement.format(hop=hop)
+    status, said = _answer(party, user, role, "/data/cypher", {"query": query})
+    assert status == 400, said
+    assert (status, nobody_made(said)) == _answer(
+        party, user, role, "/data/cypher", {"query": nobody_made(query)}
     )
-    assert found["rows"] == [{"there": None}], found
-    assert _told(found, hidden) == []
 
 
 @_ONE_DOMAIN
@@ -529,6 +559,18 @@ def test_the_catalog_in_sql_describes_a_reader_of_one_domain_nothing_of_the_othe
     )
     assert table in {r["table_name"] for r in rows}
     assert _told(rows, hidden) == []
+    names = _sql(party, user, role, "SELECT object_id, surface, name FROM meta.model_names")
+    assert _told([n for n in names if "party" in json.dumps(n).lower()], hidden) == []
+    assert "SAME_ENTITY_AS" not in {n["name"] for n in names}
+    tagged = _sql(party, user, role, "SELECT table_name, domain_id FROM meta.derived_tags")
+    assert _told(tagged, hidden) == []
+
+
+def test_the_catalog_in_sql_names_a_reader_of_both_domains_the_relationships_between_them(party):
+    names = _sql(party, "jo", "joiner", "SELECT name FROM meta.model_names")
+    assert {"partyAccounts", "PARTY_HAS_ACCOUNT", "partyCustomers", "SAME_ENTITY_AS"} <= {
+        n["name"] for n in names
+    }
 
 
 def _listed(boot, user: str, role: str) -> tuple[set[str], set[tuple[str, str]]]:
