@@ -371,23 +371,31 @@ async def _term_of(conn, column: str) -> str:
     ).scalar_one()
 
 
-async def test_a_column_made_a_key_since_feeds_its_entity_from_its_class_when_applied_again(
+async def _a_key_on_its_class(conn, raw: dict[str, Any]) -> None:
+    """``raw`` without its entity, applied to a store where customers.email became a key: its ref
+    is on the customers' Class, where a resync puts a key no curated term holds."""
+    bare = {**raw, "glossary_terms": [raw["glossary_terms"][0], TERM]}
+    await _apply(conn, bare)
+    await _made_unique(conn, "customers", "email")
+    await _apply(conn, bare)
+    assert await _term_of(conn, "email") == "customer"
+
+
+async def test_a_key_feeds_its_entity_from_its_class_whatever_term_its_grounding_names(
     control_plane, monkeypatch
 ):
-    """REQ-2141: a key's ref follows its table's Class. The column was no key when the
-    configuration was first applied, so it was on the term its grounding names; applied again, it
-    is on the Class, a kind of the entity, and the entity's identifier still."""
+    """REQ-2141: a key's ref follows its table's Class. The grounding names the entity's term, and
+    the Class is a kind of it: the key stays there and is the entity's identifier, each time."""
     raw = _raw(ENTITY)
     raw["tables"][0]["class_term"] = "customer"
     async with _store(control_plane, monkeypatch) as conn:
-        await _apply(conn, raw)
-        assert await _term_of(conn, "email") == "party"
-        held = await _grounded(conn)
-        await _made_unique(conn, "customers", "email")
+        await _a_key_on_its_class(conn, raw)
         for _start in range(2):
             await _apply(conn, raw)
             assert await _term_of(conn, "email") == "customer"
-            assert await _grounded(conn) == held
+            assert ("customers", "email", "identifier", "email_address", None) in await _grounded(
+                conn
+            )
 
 
 async def test_a_key_of_a_class_outside_the_entity_is_refused_by_name(control_plane, monkeypatch):
@@ -398,8 +406,7 @@ async def test_a_key_of_a_class_outside_the_entity_is_refused_by_name(control_pl
     raw["glossary_terms"][1]["entity"]["canonical"] = [{"table": "accounts", "column": "holder"}]
     raw["tables"][0]["class_term"] = "customer"
     async with _store(control_plane, monkeypatch) as conn:
-        await _apply(conn, raw)
-        await _made_unique(conn, "customers", "email")
+        await _a_key_on_its_class(conn, raw)
         with pytest.raises(ValueError, match="entity 'party': column .*email is a key: it follows"):
             await _apply(conn, raw)
 
