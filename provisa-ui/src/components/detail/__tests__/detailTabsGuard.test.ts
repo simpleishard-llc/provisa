@@ -32,6 +32,7 @@ const DETAIL_TAB_BARS = [
   "pages/SecurityPage.tsx",
   "pages/TeamPage.tsx",
   "components/admin/TermEntityTab.tsx",
+  "components/relationships/RelationshipSectionTabs.tsx",
 ];
 
 /** Tab bars that are not a detail panel's tabs, and why. */

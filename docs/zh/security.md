@@ -720,9 +720,9 @@ SCRAM 需要 RFC 5802 验证器，它无法从 bcrypt 哈希推导出来。每�
 
 ### TLS 版本 {: #tls-versions }
 
-Provisa 终结 TLS 的每个监听器（HTTP API 和 UI、pgwire、Bolt、MCP、gRPC 和 Arrow Flight）都接受 TLS 1.2 和 TLS 1.3，并拒绝 TLS 1.0 和 1.1。Provisa 自己不设置协议版本或密码套件列表。HTTP、pgwire 和 Bolt 监听器使用 Python `ssl` 模块的服务器默认值（最低 TLS 1.2）。gRPC 和 Arrow Flight 使用 gRPC 的默认值（最低 TLS 1.2）。这些版本不可配置。
+Provisa 终结 TLS 的每个监听器（HTTP API 和 UI、pgwire、Bolt、MCP、gRPC 和 Arrow Flight）都接受 TLS 1.2 和 TLS 1.3，并拒绝 TLS 1.0 和 1.1。Provisa 自己不设置协议版本或密码套件列表。pgwire 和 Bolt 监听器使用 Python `ssl` 模块的服务器默认值（最低 TLS 1.2）。gRPC 和 Arrow Flight 使用 gRPC 的默认值（最低 TLS 1.2）。这些版本不可配置。
 
-**HTTP 监听器的计划变更。** Provisa 附带一个编译的 HTTP 监听器，但它处于关闭状态，因此 HTTPS 的行为如上所述。后续版本会将其打开。届时，HTTP API 和 UI 会拒绝只提供 DHE 或 CBC 密码套件的 TLS 1.2 客户端。TLS 1.2 客户端将需要一个使用 AES-GCM 或 ChaCha20-Poly1305 的 ECDHE 套件。TLS 1.3 客户端不受影响，其他监听器也不受影响。
+**HTTP 监听器的 TLS 1.2 客户端。** HTTP API 和 UI 由一个编译的监听器提供服务。它接受提供使用 AES-GCM 或 ChaCha20-Poly1305 的 ECDHE 套件的 TLS 1.2 客户端，并拒绝只提供 DHE 或 CBC 密码套件的客户端。TLS 1.3 客户端不受影响，其他监听器也不受影响。在 Windows 上，HTTP 监听器同样使用 Python `ssl` 的默认值。
 
 ### 登录限流 {: #login-throttling }
 

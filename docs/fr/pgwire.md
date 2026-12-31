@@ -146,7 +146,7 @@ DROP TABLE busy;
 - **Écrire** avec `INSERT ... VALUES`, `INSERT ... SELECT`, `UPDATE` et `DELETE`, sans `RETURNING` et sans `FROM`. Une écriture dans une table temporaire n'est pas une mutation : elle n'atteint aucune source ni aucune donnée de l'environnement, elle fonctionne donc quel que soit le traitement des mutations de l'environnement et n'a besoin d'aucun droit d'écriture.
 - **Lire** par son nom, seule ou jointe à des tables du modèle. Le moteur calcule la lecture.
 - **Durée de vie.** Une table temporaire n'est pas un objet du modèle, aucune autre session ne la voit, et elle se termine avec la session. Sur pgwire, une session est la connexion. Sur une surface sans connexion propre (SQL sur HTTP, Flight, MCP), une session est une requête, donc une table temporaire vit pour les instructions envoyées ensemble dans cette requête.
-- **Stockage.** Les lignes sont conservées dans un schéma propre à la session dans le magasin du moteur et supprimées à la fin de la session. Un `INSERT`, `UPDATE` ou `DELETE` réécrit toute la table via le moteur, donc une table temporaire convient aux données de travail, pas aux grandes tables écrites ligne par ligne. Un processus qui s'arrête sans terminer ses sessions laisse leurs schémas dans le magasin ; ils sont supprimés lorsque l'environnement est retiré.
+- **Stockage.** Les lignes sont conservées dans un schéma propre à la session dans le magasin du moteur et supprimées à la fin de la session. Un `INSERT`, `UPDATE` ou `DELETE` réécrit toute la table via le moteur, donc une table temporaire convient aux données de travail. Évitez-la pour une grande table écrite ligne par ligne. Un processus qui s'arrête sans terminer ses sessions laisse leurs schémas dans le magasin ; ils sont supprimés lorsque l'environnement est retiré.
 
 Les mêmes instructions fonctionnent sur chaque surface SQL : elles sont traitées dans le pipeline que toutes partagent.
 
@@ -162,7 +162,7 @@ Les lignes d'une table enregistrée existante s'écrivent par pgwire comme sur t
 
 `TRUNCATE` est aussi une écriture de données, exécutée comme telle et jamais réécrite en `DELETE`. Il demande le droit `write`, une autorisation `delete` sur toutes les lignes de la table et une source qui accepte les suppressions. Il vide une table à la fois, et un rôle dont l'autorisation limite les lignes (un prédicat `rows`, ou le filtre de lignes du rôle lorsque l'autorisation n'en indique pas) est refusé, car un `TRUNCATE` ne peut pas appliquer le prédicat : utilisez `DELETE`, qui l'applique.
 
-Ce qui ne peut pas être décidé est refusé nommément plutôt qu'admis dans le doute (un `INSERT … SELECT`, une valeur qui n'est ni un littéral ni un paramètre lié, un filtre qui lit une colonne que l'instruction ne fournit pas).
+Ce qui ne peut pas être décidé est refusé plutôt qu'admis dans le doute (un `INSERT … SELECT`, une valeur qui n'est ni un littéral ni un paramètre lié, un filtre qui lit une colonne que l'instruction ne fournit pas).
 
 ### lastval() et fonctions de séquence {: #lastval-and-sequence-functions }
 
@@ -178,7 +178,7 @@ Les colonnes générées sont lues dans le catalogue propre à la source au mome
 
 Une ligne qui donne sa propre valeur à la colonne générée n'en génère aucune, et la session garde la valeur qu'elle avait. Sur PostgreSQL, un `INSERT … ON CONFLICT` n'est pas réécrit : la source tire une valeur pour une ligne qu'elle ignore ou met ensuite à jour, ce que rien de ce qu'elle renvoie ne montre, de sorte que la session garde la valeur qu'elle avait.
 
-`nextval`, `currval` et `setval` sont refusés par leur nom sur toutes les sources (Provisa ne modélise pas les séquences d'une source).
+`nextval`, `currval` et `setval` sont refusés sur toutes les sources (Provisa ne modélise pas les séquences d'une source).
 
 ### COPY
 
@@ -198,6 +198,18 @@ Formats pris en charge : `text` (séparé par tabulations, par défaut), `csv` e
 
 **COPY FROM STDIN** est une écriture de données dans une table enregistrée existante : elle est admise par la même admission d'écriture qu'un `INSERT` des mêmes lignes, avec la condition supplémentaire que l'autorisation `insert` n'ait pas de presets (voir [Écritures de données](#data-writes-insert-update-delete-merge-copy-from-stdin)). Elle lit `text` (par défaut) et `csv`. Tout autre format est refusé avec le SQLSTATE 0A000, en le nommant, avant l'envoi de toute donnée.
 
+Les lignes sont écrites en masse, jamais une instruction par ligne :
+
+| Source | Comment les lignes sont écrites | Quand le chargement échoue |
+| --- | --- | --- |
+| PostgreSQL, CockroachDB, YugabyteDB, Greenplum | Le `COPY` propre à la source, en une transaction. Une vue, une table étrangère, une table avec des règles ou une sécurité au niveau des lignes, et une colonne d'identité `GENERATED ALWAYS` prennent à la place des instructions `INSERT` de nombreuses lignes, car un `COPY` vers elles diffère d'un `INSERT`. Il en va de même pour toute table d'un serveur antérieur à PostgreSQL 10 (Greenplum 6) | Aucune ligne ne reste |
+| MySQL, MariaDB, TiDB, SingleStore | Des instructions `INSERT` de nombreuses lignes, en une transaction | Aucune ligne ne reste. Une table dont le moteur de stockage n'a pas de transactions (MyISAM) peut garder des lignes, et l'erreur le dit |
+| SQL Server, Azure Synapse, Microsoft Fabric, Oracle, Redshift, SAP HANA, Snowflake, BigQuery, Exasol, DuckDB, SQLite | Des lots de nombreuses lignes, en une transaction | Aucune ligne ne reste |
+| Une source JDBC avec une URL `jdbc:` | Des lots JDBC, en une transaction quand le pilote indique que la base de données en a | Aucune ligne ne reste quand la base de données a des transactions, sinon des lignes peuvent rester |
+| Salesforce, SharePoint et toute autre source écrite par son propre serveur pgwire ; ClickHouse, Databricks, Hive, Athena, Spark, Trino, Qdrant ; une source JDBC dont l'URL nomme toute autre base de données | Des instructions `INSERT` de nombreuses lignes, chacune validée à son exécution | **Des lignes peuvent rester** |
+
+Quand des lignes peuvent rester, l'erreur donne le message propre à la source suivi de `rows written before the failure may remain`. Regardez ce que contient la table avant de renvoyer le chargement, sinon les lignes qu'elle a gardées sont écrites deux fois.
+
 ### Transactions et commandes de session {: #transactions-and-session-commands }
 
 SET, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE, DISCARD, RESET et DEALLOCATE sont interceptés et reçoivent une réponse de succès vide. Le serveur ne garde aucun état de transaction : il n'y a donc ni isolation des transactions ni rollback.
@@ -213,7 +225,7 @@ Une fonctionnalité a un polyfill de lecture, un polyfill d'écriture, ou les de
 - **Polyfill de lecture.** La façon dont Provisa calcule les valeurs et les opérations de la fonctionnalité sur le moteur et les renvoie. `array_length` sur DuckDB, par exemple, s'exécute avec les fonctions de liste propres à DuckDB.
 - **Polyfill d'écriture.** La façon dont les valeurs de la fonctionnalité parviennent au moteur : dans les littéraux, les paramètres, les prédicats, et dans `INSERT` et `UPDATE`.
 
-Un polyfill peut avoir des limitations, chacune étant une différence déclarée par rapport à PostgreSQL. Une fonctionnalité que Provisa ne peut pas polyfiller sur un moteur est refusée par son nom, et votre client reçoit le SQLSTATE et le message que la grille énonce pour elle.
+Un polyfill peut avoir des limitations, chacune étant une différence déclarée par rapport à PostgreSQL. Une fonctionnalité que Provisa ne peut pas polyfiller sur un moteur est refusée, et votre client reçoit le SQLSTATE et le message que la grille énonce pour elle.
 
 Les [pages de polyfills](conformance/polyfill/index.md) contiennent la grille, une page par moteur. Chacune liste chaque fonctionnalité qui a un polyfill ou une limitation sur ce moteur, avec son polyfill de lecture, son polyfill d'écriture et leurs limitations. Une fonctionnalité qu'un moteur fait nativement, sans différence, est omise et comptée en haut de la page. Les pages sont générées à partir de la même grille que lit le traducteur, de sorte que ce qu'elles impriment est ce qui s'exécute.
 
@@ -231,7 +243,7 @@ Tables interceptées :
 
 **pg_catalog :** `pg_namespace`, `pg_class`, `pg_attribute`, `pg_type`, `pg_attrdef`, `pg_description`, `pg_index`, `pg_constraint`, `pg_proc`, `pg_roles`, `pg_auth_members`, `pg_database`, `pg_settings`, `pg_tables`, `pg_stat_user_tables`, `pg_statio_user_tables`, `pg_am`, `pg_extension`, `pg_enum`, `pg_stat_activity`
 
-`pg_constraint` est alimentée avec des données réelles de clé primaire et de clé étrangère dérivées des champs `pk_columns` et `joins` du modèle de domaine. Les outils de BI qui inspectent les relations de clé étrangère (Tableau, DBeaver, etc.) verront le graphe de jointures que Provisa connaît. Les jointures à colonne unique entre la même paire source/cible dont les colonnes cibles forment ensemble la clé primaire composite de la cible sont regroupées en une seule ligne de clé étrangère avec des tableaux `conkey`/`confkey` à plusieurs éléments.
+`pg_constraint` est alimentée avec des données réelles de clé primaire et de clé étrangère dérivées des champs `pk_columns` et `joins` du modèle de domaine. Les outils de BI qui inspectent les relations de clé étrangère (Tableau, DBeaver, etc.) verront le graphe de jointures que Provisa connaît. Une relation sur plusieurs colonnes est une seule ligne de clé étrangère avec des tableaux `conkey`/`confkey` à plusieurs éléments, dans l'ordre des colonnes de la relation. Les jointures à colonne unique entre les deux mêmes tables deviennent aussi une telle ligne, quand leurs colonnes cibles forment ensemble la clé primaire composite de la cible.
 
 Une relation adossée à une jonction ne produit pas de ligne FK. C'est une arête passant par une table associative, et `pg_constraint` n'a pas de forme pour deux sauts ; le modèle de domaine la laisse donc hors de `joins`, et la table de jonction apparaît comme une table ordinaire avec ses propres clés étrangères vers chaque extrémité. Les clients SQL l'atteignent en joignant cette table ; les clients Cypher la parcourent comme une seule relation.
 

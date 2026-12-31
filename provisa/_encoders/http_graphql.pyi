@@ -581,3 +581,134 @@ def rest_filter(target: str) -> tuple[str, list[tuple[int, int]]] | None:
     read may bind stands, in order: the start and the end of its text, in characters. The adapter
     reads the one numbered ``n`` as the variable named ``str(n)``. None when it reads no such
     request."""
+
+# -- a kept Bolt RUN (provisa/bolt/kept.py) --------------------------------------------------------
+
+def bolt_bindable(message: bytes) -> list[str] | None:
+    """The names of the parameters of the RUN ``message`` (packed, whole) whose values a kept read
+    may bind; None for a message the adapter does not read."""
+
+def bolt_holds(org: Org, message: bytes, ops: bool, role: str) -> bool:
+    """Whether the RUN ``message`` has a read in ``org`` that can be served to ``role``; ``ops``: over
+    a database that shows the domains of the operation too."""
+
+def bolt_keep(
+    org: Org,
+    adapter: Adapter,
+    message: bytes,
+    *,
+    ops: bool,
+    role: str,
+    bound: list[str],
+    template: Template,
+    run: Run,
+    columns: list[tuple[str, str]],
+    read: list[tuple[int, Any]],
+    offsets: bool,
+    numbers: Numbers,
+    facts: object,
+    limit: tuple[int, object | None] | None,
+    constants: list[tuple[str, str]],
+    replicas: list[_Replica],
+    record: object | None,
+    queue: Queue,
+    session: tuple[Sessions, str],
+    epochs: Epochs,
+    tables: list[int],
+    source_id: str,
+    pool: str,
+    role_limit_ms: int | None,
+) -> bool:
+    """Keep in ``org`` the read the RUN ``message`` was answered by. ``bound``: the parameters
+    ``template`` binds anew. ``columns``: each one's name and what it holds
+    (``answer.columns_of``); ``read``: its type oid and its kind for the reader; ``offsets``:
+    whether an instant is told by its offset. ``facts``: given back with each answer
+    (``BoltAnswer.facts``). ``limit``: the rows a client may have where the statement asks for one
+    more, and the AuditRecord of an answer cut there. The rest as ``Org.keep``. False when it is
+    not kept: one of its columns is only Python's to write, or it is no such message."""
+
+@final
+class BoltStop:
+    """Ends one RUN from another thread, for as long as its rows are read."""
+
+    def __new__(cls) -> BoltStop: ...
+    def cancel(self) -> None:
+        """Its deadline has passed. Returns at once."""
+
+#: ``Adapter.take_failure``'s, and ``unwritten``: later rows of an answer begun are only Python's
+#: to write.
+_BoltFailure = tuple[int, str, str, str, list[tuple[int, bytes]], BaseException | None]
+
+@final
+class BoltGrants:
+    """What one sign-in's RUNs are answered from: each database Python resolved for it, by the name
+    it was given (None: none)."""
+
+    def __new__(cls) -> BoltGrants: ...
+    def __len__(self) -> int: ...
+    def clear(self) -> None: ...
+    def grant(
+        self,
+        database: str | None,
+        org: Org,
+        *,
+        role: str,
+        user_id: str,
+        graph_user: str,
+        session: dict[str, str],
+        ops: bool,
+    ) -> None:
+        """A RUN of ``database`` reads ``org`` as ``role``. ``user_id``: whom its audit records
+        name; ``graph_user``: whose graph session it reads; ``session``: the session variables it
+        binds."""
+
+    def run(
+        self,
+        adapter: Adapter,
+        message: bytes,
+        *,
+        begins: str | None,
+        major: int,
+        left_s: float,
+        stop: BoltStop,
+        register: Any,
+    ) -> tuple[BoltAnswer | None, str | None, _BoltFailure | None]:
+        """The answer to the RUN ``message`` of a kept read, why it is Python's, or how its read
+        failed: one of the three. ``begins``: the database its transaction's BEGIN named;
+        ``major``: the version of Bolt spoken; ``register(nodes, edges)``: gives the numbers of
+        those that have none (``assembler.registered_numbers``), on this thread. The GIL is let go
+        while it is read."""
+
+@final
+class BoltAnswer:
+    """An answer begun: its rows as RECORD messages in their chunks, a few at a time."""
+
+    @property
+    def facts(self) -> Any:
+        """What its read was kept with."""
+
+    @property
+    def warnings(self) -> list[str]:
+        """What it warns of, each the JSON of an entry of ``extensions.warnings``."""
+
+    @property
+    def rows(self) -> int | None:
+        """How many it has, when the first batch was all of them."""
+
+    def take(self, most: int) -> tuple[bytes, int, bool, bool, _BoltFailure | None]:
+        """At most ``most`` of its records, how many, whether more are left, whether the row limit
+        left rows out, and the failure that ended it in place of all of them. Fewer than ``most``
+        do not mean the end. RuntimeError once it has ended."""
+
+    def skip(self, most: int) -> tuple[bytes, int, bool, bool, _BoltFailure | None]:
+        """:meth:`take`, of rows its client wants none of."""
+
+    def read_whole(self) -> None:
+        """Read what is left of it now, to be taken later: its connection is given back."""
+
+    def expired(self) -> None:
+        """Its deadline has passed: it ends, and its audit record says so. Nothing once it has
+        ended."""
+
+    def close(self) -> None:
+        """No more of it is read. Its audit record counts the rows given."""

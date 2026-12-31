@@ -1255,8 +1255,9 @@ _CLIENT_TOOLS: list[Any] = [
             "is shown to the user in the chat with `summary`, and only when they confirm there is "
             "it sent, by their own browser session, so it meets every capability check the UI "
             "meets and is refused where the UI would refuse it. Read the mutation with "
-            "admin_schema first. The result is the mutation's own answer, or "
-            "'Cancelled by the user.'"
+            "admin_schema first, and select success, message and code. The result is the mutation's "
+            "own answer, 'Refused: ' and the reason, or 'Cancelled by the user.' A refused change "
+            "is never proposed again as it was, only corrected."
         ),
         "input_schema": {
             "type": "object",
@@ -1545,7 +1546,7 @@ _REGISTER_AND_RELATE = (
     + " (updateRelationship to change one)"
     + CUT
     + "; read RelationshipInput with admin_schema first. Its fields: id (a new name, "
-    "unique); sourceTableId and targetTableId (registered table names); sourceColumn and "
+    "unique); sourceTableId, targetTableId and viaTable (each a registered table's name or its id); sourceColumn and "
     "targetColumn (the join columns; a composite key is a comma-separated ordered list on each "
     "side); cardinality, one of many-to-one, one-to-many, one-to-one (a many-to-many is a "
     "junction, below); alias (the Cypher edge type, e.g. PLACED_BY) and graphqlAlias (the "
@@ -1794,8 +1795,13 @@ _GUIDANCE = (
     "admin_mutation: it shows the user the change and its one-sentence summary in the chat and "
     "sends it from their own session only when they confirm there, so it meets exactly the "
     "capability checks the UI meets. Where the user's roles do not allow it, the mutation is "
-    "refused, or queued as a request for approval, exactly as on the admin page -- report its "
-    "answer as it came. A UI action that is a REST route and not a mutation (a file upload, a "
+    "refused, or queued as a request for approval, exactly as on the admin page. Select success, "
+    "message and code in every mutation: success false is a refusal, not a change made. WHEN A "
+    "CHANGE IS REFUSED, read its reason, find with admin_schema and admin_query what is wrong, "
+    "and propose the corrected change with admin_mutation, without asking whether to. Never "
+    "propose the same change again as it was refused. Where the user lacks the right, or you find "
+    "no correction, say once what was refused and why, and stop. A request queued for approval is "
+    "not a refusal: say what it waits for. A UI action that is a REST route and not a mutation (a file upload, a "
     "setting, the organization folder's encryption, a code archive) is found with "
     "admin_rest_routes and reached with admin_request. What the user can do on a page you can "
     "do here, unless their rights refuse it: never say you have no tool for a change because one "
@@ -1837,7 +1843,8 @@ _GUIDANCE = (
     + _REGISTER_AND_RELATE
     + "\n\n"
     + CUT
-    + "After an admin_mutation or admin_request completes (success, refusal or cancel), ALWAYS say "
+    + "After an admin_mutation or admin_request is made, cancelled, or refused with no "
+    "correction left to propose, ALWAYS say "
     "so in a short final message; never end the turn silently right after a tool call."
     + about("createSource")
     + " After a source is created, suggest the natural next step -- e.g. 'Would you like me to register a "
@@ -2837,6 +2844,16 @@ def _badge(event: dict, agent: AgentTurn | None, person: Person) -> dict:
     if agent is None or person.explores() or event["type"] != "tool_use":
         return event
     return {k: v for k, v in event.items() if k != "input"}
+
+
+def _done(rounds: list[Any], agent: AgentTurn | None, person: Person) -> dict:
+    """The end of an answer, with ``rounds``, those of its tool rounds that ran on the server
+    alone: the browser sends them again with later questions (as REQ-1850's, of a paused answer),
+    so a later answer knows what this one ran and read. They hold its statements, so an agent's
+    are left out for a person who may not open the Explore pages (REQ-2469)."""
+    if not rounds or (agent is not None and not person.explores()):
+        return {"type": "done"}
+    return {"type": "done", "prior_messages": rounds}
 
 
 def _source_types(name: str | None) -> dict:
@@ -4286,7 +4303,7 @@ async def _run_chat_anthropic(
             if over is not None:
                 yield {"type": "error", "error": client_value(over)}
                 yield polly_usage.usage_event(model, usage)
-                yield {"type": "done"}
+                yield _done(prior_messages, agent, person)
                 return
             if not any(b.type == "tool_use" for b in resp.content):
                 text = "".join(b.text for b in resp.content if b.type == "text" and b.text)
@@ -4361,7 +4378,7 @@ async def _run_chat_anthropic(
             if over is not None:
                 yield {"type": "error", "error": client_value(over)}
                 yield polly_usage.usage_event(model, usage)
-                yield {"type": "done"}
+                yield _done(prior_messages, agent, person)
                 return
 
         refused, confirmed = await _checked_graph_navigates(
@@ -4444,7 +4461,7 @@ async def _run_chat_anthropic(
         prior_messages.append({"role": "user", "content": tool_results})
 
     yield polly_usage.usage_event(model, usage)
-    yield {"type": "done"}
+    yield _done(prior_messages, agent, person)
 
 
 async def _resolve_aisuite_routing(state: Any, vendor: str, model: str) -> tuple[str, dict]:
@@ -4686,7 +4703,7 @@ async def _run_chat_aisuite(
         if over is not None:
             yield {"type": "error", "error": client_value(over)}
             yield polly_usage.usage_event(model_name, usage, billed)
-            yield {"type": "done"}
+            yield _done(prior_messages, agent, person)
             return
         message = resp.choices[0].message
         calls_tools = resp.choices[0].finish_reason == "tool_calls" and bool(
@@ -4756,7 +4773,7 @@ async def _run_chat_aisuite(
             if over is not None:
                 yield {"type": "error", "error": client_value(over)}
                 yield polly_usage.usage_event(model_name, usage, billed)
-                yield {"type": "done"}
+                yield _done(prior_messages, agent, person)
                 return
 
         refused, confirmed = await _checked_graph_navigates(
@@ -4824,7 +4841,7 @@ async def _run_chat_aisuite(
         prior_messages.append({"role": "user", "content": tool_results})
 
     yield polly_usage.usage_event(model_name, usage, billed)
-    yield {"type": "done"}
+    yield _done(prior_messages, agent, person)
 
 
 _log = logging.getLogger(__name__)

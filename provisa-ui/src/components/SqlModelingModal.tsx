@@ -12,7 +12,7 @@
 import React, { useState, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { X, Play, History, BarChart2 } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
-import { sql, PostgreSQL } from "@codemirror/lang-sql";
+import { semanticSql } from "./semanticSql";
 import { oneDark } from "@codemirror/theme-one-dark";
 import type { EditorView } from "@codemirror/view";
 import { useTranslation } from "react-i18next";
@@ -128,30 +128,7 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
     return () => observer.disconnect();
   }, [body]);
 
-  const sqlSchema = useMemo(() => {
-    const schema: Record<string, string[] | Record<string, string[]>> = {};
-    for (const t of tables) {
-      const cols = t.columns.flatMap((c) =>
-        c.nativeFilterType ? [c.columnName, `_nf_${c.columnName}`] : [c.columnName],
-      );
-      schema[t.tableName] = cols;
-      if (t.alias) schema[t.alias] = cols;
-      if (t.schemaName) {
-        const schemaEntry = schema[t.schemaName] as Record<string, string[]> | undefined;
-        if (!schemaEntry || Array.isArray(schemaEntry)) {
-          schema[t.schemaName] = { [t.tableName]: cols };
-        } else {
-          schemaEntry[t.tableName] = cols;
-        }
-      }
-    }
-    return schema;
-  }, [tables]);
-
-  const sqlExtensions = useMemo(
-    () => [sql({ dialect: PostgreSQL, schema: sqlSchema })],
-    [sqlSchema],
-  );
+  const sqlExtensions = useMemo(() => [semanticSql(tables)], [tables]);
 
   const tableNameSet = useMemo(
     () => new Set(tables.map((t) => t.tableName.toLowerCase())),
