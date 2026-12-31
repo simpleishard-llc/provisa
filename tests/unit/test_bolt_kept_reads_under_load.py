@@ -111,6 +111,11 @@ def _comes(boot: WorkerBoot, holds: Callable[[], bool], within: float = 60) -> N
         time.sleep(0.05)
 
 
+def _faults(boot: WorkerBoot) -> str:
+    """The last faults the server logged, each with its traceback."""
+    return "\n".join(at[-2500:] for at in boot.log_text().split("Traceback (most")[1:][-3:])
+
+
 def _driver(boot: WorkerBoot, name: str) -> Any:
     return GraphDatabase.driver(
         f"bolt://127.0.0.1:{boot.ports['bolt']}",
@@ -191,6 +196,9 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
     leaver, stayer = f"load-leaver-{kind}", f"load-stayer-{kind}"
     for name in (leaver, stayer):
         _signed_in(loaded, name, "analyst")
+        # Their graph session is begun by one statement, before the load.
+        with _SignedIn(loaded, name, (5, 4)) as first:
+            assert _raw_ask(first)(1) == [1, "row 1"]
     _keep(loaded, True)
     stop = threading.Event()
     with contextlib.ExitStack() as stack:
@@ -212,7 +220,7 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
         for thread in threads:
             thread.start()
         _comes(loaded, lambda: all(r.answered >= 10 or r.refused for r in everyone))
-        assert [reader.refused for reader in everyone] == [None] * len(everyone)
+        assert [reader.refused for reader in everyone] == [None] * len(everyone), _faults(loaded)
         assert half_read.said(msg.RUN, _MANY, {}, {})[-1][1] == msg.SUCCESS
         assert len(half_read.said(msg.PULL, {"n": 10})) == 11
         _keep(loaded, True)
