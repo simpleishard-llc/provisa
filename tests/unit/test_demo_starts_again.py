@@ -17,7 +17,7 @@ one v0.1.0-alpha.521 had laid out.
 
 Each shipped configuration is started as a deployment starts it, on a real control plane (embedded
 PostgreSQL), with the keys its own data files declare: twice, and once on the database an earlier
-release's file laid out (tests/fixtures/demo_releases, that release's config/provisa-install.yaml).
+release's file laid out (tests/fixtures/demo_releases).
 """
 
 # Requirements: REQ-1919, REQ-2141, REQ-2170, REQ-2281
@@ -62,7 +62,14 @@ _CONFIGS = [
     _INSTALL,
     *sorted(str(p.relative_to(_REPO)) for p in (_REPO / "demo" / "named").glob("*/config.yaml")),
 ]
-_EARLIER = sorted((_REPO / "tests" / "fixtures" / "demo_releases").glob("*.yaml"))
+#: The configurations of earlier releases, each at <release>/<its path in the repository>: the
+#: previous release's of every demo whose file changed since, and those a refusal was found with.
+_RELEASES = _REPO / "tests" / "fixtures" / "demo_releases"
+_EARLIER = sorted(
+    (p.relative_to(_RELEASES).parts[0], str(Path(*p.relative_to(_RELEASES).parts[1:])))
+    for p in _RELEASES.rglob("*.yaml")
+)
+_INSTALLS = [release for release, path in _EARLIER if path == _INSTALL]
 
 _COMMENT = re.compile(r"--.*")
 _CREATE = re.compile(r"\bCREATE TABLE\b[^;]*;", re.I)
@@ -140,19 +147,21 @@ async def start(plane, monkeypatch):  # noqa: F811
     await pool.close_all()
 
 
-def _shipped(path: str, monkeypatch):
-    config = _REPO / path
+def _config(path: str, monkeypatch, release: str | None = None):
+    """The demo's configuration as it ships, or as ``release`` shipped it."""
+    shipped = _REPO / path
+    file = shipped if release is None else _RELEASES / release / path
     if path == _INSTALL:
-        return parse_config(config)
-    for name, value in demo_environment(config).items():
+        return parse_config(file)
+    for name, value in demo_environment(shipped).items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(config.parent))
-    with bound_to_values("default", demo_secrets.declared(config.parent)):
-        return parse_config_dict(read_config_with_includes(config))
+    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(shipped.parent))
+    with bound_to_values("default", demo_secrets.declared(shipped.parent)):
+        return parse_config_dict(read_config_with_includes(file))
 
 
 async def _groundings() -> dict[tuple[str, str], tuple[str, str | None]]:
-    """Each confirmed grounding's role and the term its column's ref is on."""
+    """Each confirmed grounding's role and the term its column's ref is on, by the table's name."""
     from provisa.api.app import state
 
     assert state.model_db is not None  # the plane ``start`` started on
@@ -161,6 +170,7 @@ async def _groundings() -> dict[tuple[str, str], tuple[str, str | None]]:
             await conn.execute_core(
                 select(
                     registered_tables.c.table_name,
+                    registered_tables.c.alias,
                     entity_groundings.c.column_name,
                     entity_groundings.c.role,
                     glossary_terms.c.name,
@@ -174,7 +184,7 @@ async def _groundings() -> dict[tuple[str, str], tuple[str, str | None]]:
                 .outerjoin(glossary_terms, glossary_terms.c.id == glossary_term_refs.c.term_id)
             )
         ).fetchall()
-    return {(r.table_name, r.column_name): (r.role, r.name) for r in rows}
+    return {(r.alias or r.table_name, r.column_name): (r.role, r.name) for r in rows}
 
 
 async def _columns_of_terms(names: set[str]) -> set[tuple[str, str, str]]:
@@ -225,7 +235,7 @@ _UNIQUE = {
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", _CONFIGS)
 async def test_a_demo_starts_again_with_the_groundings_it_started_with(start, monkeypatch, path):
-    config = _shipped(path, monkeypatch)
+    config = _config(path, monkeypatch)
     folder = (_REPO / path).parent
     await start(config, folder)
     if path in _UNIQUE:
@@ -238,43 +248,47 @@ async def test_a_demo_starts_again_with_the_groundings_it_started_with(start, mo
     assert sorted(again[1] ^ first[1]) == []
 
 
+def _declared(config) -> dict[tuple[str, str], tuple[str, str]]:
+    """Each source column the configuration's entities declare, with its role and its term."""
+    return {
+        (g.table, g.column): (g.role, (g.term or t.name).strip().lower())
+        for t in config.glossary_terms
+        if t.entity is not None
+        for g in t.entity.groundings
+        if g.role != "withdrawn"
+    }
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("earlier", _EARLIER, ids=lambda p: p.stem)
-async def test_the_demo_starts_on_the_database_an_earlier_release_laid_out(
-    start, monkeypatch, earlier
+@pytest.mark.parametrize(("release", "path"), _EARLIER)
+async def test_a_demo_starts_on_the_database_an_earlier_release_laid_out(
+    start, monkeypatch, release, path
 ):
-    """As started from nothing: the earlier file's groundings leave no trace on the columns the
-    file declares."""
-    await start(parse_config(earlier), _REPO / "config")
-    config = _shipped(_INSTALL, monkeypatch)
-    await start(config, _REPO / "config")
-    held = await _groundings()
-    assert held[("users", "email")] == ("identifier", "customer")
-    assert held[("vets", "email")] == ("identifier", "vet email")
-    assert held[("employees", "email")] == ("identifier", "employee email")
-    for table, column, term in (
-        ("pets", "name", "pet"),
-        ("users", "name", "customer"),
-        ("vets", "name", "vet"),
-        ("employees", "full_name", "employee"),
-    ):
-        assert held[(table, column)] == ("name", term)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("earlier", _EARLIER, ids=lambda p: p.stem)
-async def test_an_earlier_releases_file_starts_twice(start, earlier):
+    """Each column its entities declare is on the term the file names, as on a new database."""
+    folder = (_REPO / path).parent
+    await start(_config(path, monkeypatch, release), folder)
+    config = _config(path, monkeypatch)
     for _start in range(2):
-        await start(parse_config(earlier), _REPO / "config")
+        await start(config, folder)
+        held = await _groundings()
+        declared = _declared(config)
+        assert {at: held.get(at) for at in declared} == declared
 
 
 @pytest.mark.asyncio
-async def test_each_releases_file_starts_on_the_database_of_the_one_before(start):
+@pytest.mark.parametrize("release", _INSTALLS)
+async def test_an_earlier_releases_file_starts_twice(start, monkeypatch, release):
+    for _start in range(2):
+        await start(_config(_INSTALL, monkeypatch, release), _REPO / "config")
+
+
+@pytest.mark.asyncio
+async def test_each_releases_file_starts_on_the_database_of_the_one_before(start, monkeypatch):
     """One database upgraded release by release, as cloud's was. A file that grounded users.email
     to a term of its own finds it a key on the customer class since the first of them."""
-    for release in _EARLIER:
+    for release in _INSTALLS:
         for _start in range(2):
-            await start(parse_config(release), _REPO / "config")
+            await start(_config(_INSTALL, monkeypatch, release), _REPO / "config")
         assert (await _groundings()).get(("users", "email")) in (
             None,  # 521 grounds no email
             ("identifier", "customer"),
