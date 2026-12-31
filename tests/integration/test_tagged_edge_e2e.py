@@ -1,0 +1,339 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: c40e7d92-1f5b-4a83-9d6c-08b3a5e7f214
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""E2E (REQ-2268): a tagged table or column has a direct TAGGED edge to its tag in the Cypher graph,
+read over HTTP and over Bolt on a booted server, and changed by nothing but the tags.
+
+Two domains: sales.orders (email), and people.staff (id, listed to every role; salary). The
+configuration tags both tables and the salary "approved"; a steward then tags orders.email. One role
+reads sales alone."""
+
+# Requirements: REQ-2268, REQ-1585
+
+from __future__ import annotations
+
+import os
+from contextlib import asynccontextmanager
+
+import httpx
+import pytest
+import pytest_asyncio
+import yaml
+
+from tests import source_login
+
+pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
+
+pytest.importorskip("duckdb")
+
+_ADMIN = "org_admin"
+_READER = "sales_reader"
+_ORG = "tagged_edge_e2e"
+_SCHEMA = "tagged_e2e"
+
+
+@asynccontextmanager
+async def _pg():
+    import asyncpg
+
+    conn = await asyncpg.connect(
+        host=os.environ.get("PG_HOST", "localhost"),
+        port=int(os.environ.get("PG_PORT", "5432")),
+        user=os.environ.get("PG_USER", "provisa"),
+        password=os.environ.get("PG_PASSWORD", "provisa"),
+        database=os.environ.get("PG_DATABASE", "provisa"),
+        timeout=15,
+    )
+    try:
+        yield conn
+    finally:
+        await conn.close()
+
+
+def _table(domain: str, name: str, columns: list[dict]) -> dict:
+    return {
+        "source_id": "tagged-pg",
+        "domain_id": domain,
+        "schema": _SCHEMA,
+        "table": name,
+        "columns": columns,
+    }
+
+
+def _config() -> dict:
+    both = [_ADMIN, _READER]
+    ref = f"tagged-pg.{_SCHEMA}"
+    return {
+        "auth": {
+            "provider": "none",
+            "assignments_source": "provisa",
+            "default_assignments": [{"domain_id": "*", "role_id": r} for r in both],
+        },
+        "naming": {"domain_prefix": False, "rules": []},
+        "cache": {"enabled": False},
+        "domains": [
+            {"id": "sales", "description": "Sales"},
+            {"id": "people", "description": "People"},
+        ],
+        "sources": [
+            {
+                "id": "tagged-pg",
+                "type": "postgresql",
+                "host": "${env:PG_HOST}",
+                "port": "${env:PG_PORT}",
+                "database": "${env:PG_DATABASE}",
+                **source_login.credentials(),
+            }
+        ],
+        "tables": [
+            _table(
+                "sales",
+                "orders",
+                [
+                    {"name": "id", "data_type": "integer", "visible_to": both},
+                    {"name": "email", "data_type": "varchar", "visible_to": both},
+                ],
+            ),
+            _table(
+                "people",
+                "staff",
+                [
+                    {
+                        "name": "id",
+                        "data_type": "integer",
+                        "visible_to": [_ADMIN],
+                        "scope": "listed",
+                    },
+                    {"name": "salary", "data_type": "integer", "visible_to": [_ADMIN]},
+                ],
+            ),
+        ],
+        "tags": [{"id": "approved", "description": "Approved", "applies_to": ["table", "column"]}],
+        "tag_assignments": [
+            {"tag_id": "approved", "object_type": "table", "table_ref": f"{ref}.orders"},
+            {"tag_id": "approved", "object_type": "table", "table_ref": f"{ref}.staff"},
+            {
+                "tag_id": "approved",
+                "object_type": "column",
+                "table_ref": f"{ref}.staff",
+                "column_name": "salary",
+            },
+        ],
+        "roles": [
+            {
+                "id": _READER,
+                "description": "Reads the sales domain and its catalog.",
+                "capabilities": ["catalog_read", "query_development", "full_results"],
+                "domain_access": ["sales"],
+            }
+        ],
+    }
+
+
+async def _admin(server, query: str) -> dict:
+    async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
+        answer = await client.post(
+            "/admin/graphql", json={"query": query}, headers={"X-Provisa-Role": _ADMIN}
+        )
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert "errors" not in body, body
+    return body["data"]
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="session")
+async def server(tmp_path_factory):
+    from tests.integration.isolated_server import IsolatedServer
+
+    async with _pg() as conn:
+        for statement in (
+            f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE",
+            f"CREATE SCHEMA {_SCHEMA}",
+            *source_login.grant_statements(_SCHEMA),
+            f"CREATE TABLE {_SCHEMA}.orders (id int PRIMARY KEY, email text)",
+            f"CREATE TABLE {_SCHEMA}.staff (id int PRIMARY KEY, salary int)",
+        ):
+            await conn.execute(statement)
+    config = tmp_path_factory.mktemp("tagged_edge") / "config.yaml"
+    config.write_text(yaml.safe_dump(_config()))
+    srv = IsolatedServer(
+        _ORG, engine="duckdb", config=str(config), control_plane="own", enable_bolt=True
+    )
+    try:
+        srv.start()
+        [orders] = [
+            t["id"]
+            for t in (await _admin(srv, "{ tables { id tableName } }"))["tables"]
+            if t["tableName"] == "orders"
+        ]
+        tagged = await _admin(
+            srv,
+            'mutation { assignTag(input: {tagId: "approved", objectType: "column", '
+            f'tableId: {orders}, columnName: "email"}}) {{ success message }} }}',
+        )
+        assert tagged["assignTag"]["success"], tagged
+        yield srv
+    finally:
+        srv.stop_process()
+        async with _pg() as conn:
+            await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
+
+
+async def _post(server, query: str, role: str) -> httpx.Response:
+    async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
+        return await client.post(
+            "/data/cypher", json={"query": query}, headers={"X-Provisa-Role": role}
+        )
+
+
+async def _over_http(server, query: str, role: str) -> list[dict]:
+    answer = await _post(server, query, role)
+    assert answer.status_code == 200, f"{answer.text}\n{server.dump_stderr_debug()[-4000:]}"
+    return [
+        {
+            k: v["properties"] if isinstance(v, dict) and "properties" in v else v
+            for k, v in row.items()
+        }
+        for row in answer.json()["rows"]
+    ]
+
+
+@asynccontextmanager
+async def _bolt(server, role: str):
+    from neo4j import AsyncGraphDatabase
+
+    url = f"bolt://127.0.0.1:{server.bolt_port}"
+    async with (
+        AsyncGraphDatabase.driver(url, auth=(role, "")) as driver,
+        driver.session() as session,
+    ):
+        yield session
+
+
+async def _over_bolt(server, query: str, role: str) -> list[dict]:
+    from neo4j.graph import Entity
+
+    async with _bolt(server, role) as session:
+        result = await session.run(query)
+        return [
+            {k: dict(v.items()) if isinstance(v, Entity) else v for k, v in record.items()}
+            async for record in result
+        ]
+
+
+_SURFACES = {"http": _over_http, "bolt": _over_bolt}
+_surfaces = pytest.mark.parametrize("surface", list(_SURFACES))
+
+#: The requirement's own statement, of the tag this model has.
+_SCENARIO = "MATCH (c)-[t:TAGGED]->(g:Tags {name: 'approved'}) RETURN c, t, g"
+
+
+def _named(rows: list[dict]) -> list[str]:
+    """Each row's tagged end: a column by its own name, a table by its."""
+    return sorted(r["c"].get("columnName") or r["c"]["tableName"] for r in rows)
+
+
+@_surfaces
+async def test_the_edge_reaches_every_tagged_table_and_column(server, surface):
+    rows = await _SURFACES[surface](server, _SCENARIO, _ADMIN)
+    assert _named(rows) == ["email", "orders", "salary", "staff"], rows
+    assert {r["g"]["name"] for r in rows} == {"approved"}
+
+
+@_surfaces
+async def test_the_edge_says_who_applied_the_tag_when_and_its_origin(server, surface):
+    rows = await _SURFACES[surface](server, _SCENARIO, _ADMIN)
+    [edge] = [r["t"] for r in rows if r["c"].get("columnName") == "email"]
+    assert edge["origin"] == "person", edge
+    assert edge["appliedBy"], edge
+    assert edge["appliedAt"], edge
+    assert edge["tagId"] == "approved", edge
+    assert edge.get("term") is None, edge
+
+
+@_surfaces
+async def test_a_role_gets_only_the_tags_of_what_it_reads(server, surface):
+    """staff is listed to the role: its name and its listed column, never its salary."""
+    rows = await _SURFACES[surface](server, _SCENARIO, _READER)
+    assert _named(rows) == ["email", "orders", "staff"], rows
+
+
+async def test_the_junction_names_no_column_the_role_is_not_told_of(server):
+    async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
+        read = await client.post(
+            "/data/sql",
+            json={"sql": "SELECT * FROM meta.tagged"},
+            headers={"X-Provisa-Role": _READER},
+        )
+    assert read.status_code == 200, read.text
+    assert "email" in read.text and "salary" not in read.text
+
+
+@_surfaces
+async def test_the_two_steps_through_the_assignment_still_answer(server, surface):
+    rows = await _SURFACES[surface](
+        server,
+        "MATCH (c:TableColumns)-[:TAGGED]->(a:TagAssignments)-[:TAG]->(g:Tags {id: 'approved'}) "
+        "RETURN c.column_name AS name",
+        _ADMIN,
+    )
+    assert sorted(r["name"] for r in rows) == ["email", "salary"]
+
+
+_WRITES = {
+    "create": "MATCH (c:TableColumns {column_name: 'id'}), (g:Tags {id: 'approved'}) "
+    "CREATE (c)-[:TAGGED]->(g)",
+    "delete": "MATCH (c:TableColumns {column_name: 'email'})-[t:TAGGED]->(g:Tags) DELETE t",
+}
+
+
+@pytest.mark.parametrize("write", list(_WRITES))
+async def test_no_cypher_write_changes_the_edge(server, write):
+    from neo4j.exceptions import Neo4jError
+
+    before = _named(await _over_http(server, _SCENARIO, _ADMIN))
+    answer = await _post(server, _WRITES[write], _ADMIN)
+    assert 400 <= answer.status_code < 500, answer.text
+    async with _bolt(server, _ADMIN) as session:
+        with pytest.raises(Neo4jError):
+            await (await session.run(_WRITES[write])).consume()
+    assert _named(await _over_http(server, _SCENARIO, _ADMIN)) == before
+
+
+async def test_the_edge_is_not_on_the_relationships_page_and_cannot_be_saved_there(server):
+    listed = await _admin(server, "{ relationships { id alias } }")
+    assert not [r for r in listed["relationships"] if "tagged" in r["id"].lower()], listed
+    assert "TAGGED" not in {r["alias"] for r in listed["relationships"]}
+    saved = await _admin(
+        server,
+        'mutation { createRelationship(input: {id: "meta:table_columns:tagged", '
+        'sourceTableId: "orders", targetTableId: "staff", sourceColumn: "id", '
+        'targetColumn: "id", cardinality: "many-to-one"}) { success message } }',
+    )
+    assert not saved["createRelationship"]["success"], saved
+
+
+async def test_taking_the_tag_off_takes_the_edge_off(server):
+    [orders] = [
+        t["id"]
+        for t in (await _admin(server, "{ tables { id tableName } }"))["tables"]
+        if t["tableName"] == "orders"
+    ]
+    on_id = f'{{tagId: "approved", objectType: "column", tableId: {orders}, columnName: "id"}}'
+    before = _named(await _over_http(server, _SCENARIO, _ADMIN))
+    for mutation, expected in (
+        ("assignTag", sorted([*before, "id"])),
+        ("unassignTag", before),
+    ):
+        done = await _admin(
+            server, f"mutation {{ {mutation}(input: {on_id}) {{ success message }} }}"
+        )
+        assert done[mutation]["success"], done
+        assert _named(await _over_http(server, _SCENARIO, _ADMIN)) == expected

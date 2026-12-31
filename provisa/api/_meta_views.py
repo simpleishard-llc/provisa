@@ -61,7 +61,8 @@ def _system_tag_rows_sql() -> str:
             f"{'TRUE' if tag.derived else 'FALSE'} AS derived, "
             f"'{tag.reason_policy}' AS reason_policy, "
             f"'{tag.expires_policy}' AS expires_policy, "
-            f"'{tag.param_policy}' AS param_policy, NULL AS tenant_id"  # REQ-1467
+            f"'{tag.param_policy}' AS param_policy, NULL AS tenant_id, "  # REQ-1467
+            f"'{tag.id}' AS name"  # REQ-2268
         )
     return "\n        UNION ALL\n        ".join(rows)
 
@@ -1462,7 +1463,8 @@ _META_TABLE_VIEWS: dict[str, str] = {
         UNION ALL
         SELECT id, description, CAST(applies_to AS TEXT) AS applies_to, is_system,
                FALSE AS derived, reason_policy, expires_policy, param_policy,
-               CAST(tenant_id AS TEXT) AS tenant_id
+               CAST(tenant_id AS TEXT) AS tenant_id,
+               id AS name  -- REQ-2268: a tag is named by its id; last, so replaced in place
         FROM tags
         WHERE NOT retired
     """,
@@ -1583,6 +1585,32 @@ _META_TABLE_VIEWS: dict[str, str] = {
           -- only a defined, in-service term governs its columns (provisa.core.term_tags.governs)
           AND COALESCE(TRIM(gt.definition), '') <> '' AND NOT gt.retired
     """.format(text_types=", ".join(sql_literal(t, "postgres") for t in sorted(TEXT_TYPES))),
+    # REQ-2268: the junction of the graph's TAGGED edge: one row per table or column and tag on it,
+    # with who applied the tag, when and its origin, and the glossary term a column has it through.
+    # A column with the tag of its own and through its term has one edge, its own assignment's.
+    # After effective_column_tags, which it reads.
+    "tagged": """
+        CREATE OR REPLACE VIEW tagged AS
+        SELECT ta.object_type || ':' || CAST(ta.id AS TEXT) AS id, ta.object_type, ta.table_id,
+               CAST(ta.table_id AS TEXT) || ':' || ta.column_name AS column_key,
+               ta.tag_id, ta.base_tag_id, ta.decided_by AS applied_by, ta.decided_at AS applied_at,
+               ta.tag_origin AS origin, CAST(NULL AS INTEGER) AS term_id, CAST(NULL AS TEXT) AS term
+        FROM tag_assignments ta
+        WHERE ta.object_type IN ('table', 'column')
+        UNION ALL
+        SELECT e.id, 'column', e.table_id, e.column_key, e.tag_id, e.base_tag_id,
+               ta.decided_by, ta.decided_at, ta.tag_origin, e.term_id, e.term
+        FROM effective_column_tags e
+        JOIN tag_assignments ta
+          ON ta.object_type = 'term' AND ta.term_id = e.term_id
+         AND ta.base_tag_id = e.base_tag_id
+        WHERE e.via = 'term'
+          AND NOT EXISTS (
+              SELECT 1 FROM tag_assignments own
+              WHERE own.object_type = 'column' AND own.table_id = e.table_id
+                AND own.column_name = e.column_name AND own.base_tag_id = e.base_tag_id
+          )
+    """,
     # REQ-2208 (THE TAGS REPORT): every tag on every object, and every required tag missing from
     # one, with its citation measures and status. A row is read where the table it is about is
     # (META_ROW_SCOPED_VIEWS). After effective_column_tags and derived_tags, which it reads.

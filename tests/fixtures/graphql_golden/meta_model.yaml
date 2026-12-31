@@ -11699,6 +11699,55 @@ tables:
 - source_id: provisa-admin
   domain_id: meta
   schema: org_default
+  table: tagged
+  columns:
+  - name: applied_at
+    data_type: timestamp
+    visible_to:
+    - viewer
+  - name: applied_by
+    data_type: text
+    visible_to:
+    - viewer
+  - name: base_tag_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: column_key
+    data_type: text
+    visible_to:
+    - viewer
+  - name: id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: object_type
+    data_type: text
+    visible_to:
+    - viewer
+  - name: origin
+    data_type: text
+    visible_to:
+    - viewer
+  - name: table_id
+    data_type: integer
+    visible_to:
+    - viewer
+  - name: tag_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: term
+    data_type: text
+    visible_to:
+    - viewer
+  - name: term_id
+    data_type: integer
+    visible_to:
+    - viewer
+- source_id: provisa-admin
+  domain_id: meta
+  schema: org_default
   table: tags
   columns:
   - name: applies_to
@@ -11724,6 +11773,10 @@ tables:
     is_primary_key: true
   - name: is_system
     data_type: boolean
+    visible_to:
+    - viewer
+  - name: name
+    data_type: text
     visible_to:
     - viewer
   - name: param_policy
@@ -12917,6 +12970,29 @@ relationships:
   retired: false
   source_table_id: registered_tables
   target_table_id: tag_assignments
+- id: meta:registered_tables:tagged
+  source_column: id
+  target_column: id
+  cardinality: one-to-many
+  materialize: false
+  refresh_interval: 300
+  disable_cypher: false
+  hide_target_meta: false
+  same_entity: false
+  relation_kind: related
+  relation_kind_confirmed: false
+  via_source_column: table_id
+  via_target_column: base_tag_id
+  via_type_column: object_type
+  via_type_value: table
+  via_label_source: table
+  parameters: {}
+  version: 1
+  needs_review: false
+  retired: false
+  source_table_id: registered_tables
+  target_table_id: tags
+  via_table: tagged
 - id: meta:relationship_owners:relationships
   source_column: relationship_id
   target_column: id
@@ -13355,6 +13431,29 @@ relationships:
   retired: false
   source_table_id: table_columns
   target_table_id: tag_assignments
+- id: meta:table_columns:tagged
+  source_column: column_key
+  target_column: id
+  cardinality: one-to-many
+  materialize: false
+  refresh_interval: 300
+  disable_cypher: false
+  hide_target_meta: false
+  same_entity: false
+  relation_kind: related
+  relation_kind_confirmed: false
+  via_source_column: column_key
+  via_target_column: base_tag_id
+  via_type_column: object_type
+  via_type_value: column
+  via_label_source: table
+  parameters: {}
+  version: 1
+  needs_review: false
+  retired: false
+  source_table_id: table_columns
+  target_table_id: tags
+  via_table: tagged
 - id: meta:tag_assignments:data_products
   source_column: product_id
   target_column: id

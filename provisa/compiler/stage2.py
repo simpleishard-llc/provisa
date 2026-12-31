@@ -1503,6 +1503,20 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
                 continue
             row = [exp.column("table_id"), exp.column("column_name")]
             _and_rule(gov, tm.table_id, _not_in(row, pairs))
+        # REQ-2268: nor by the tags on them. A table's own row names no column.
+        keys = [exp.Literal.string(f"{table_id}:{name}") for table_id, name in sorted(unlisted)]
+        for tm in ctx.tables.values():
+            if getattr(tm, "domain_id", None) != META_DOMAIN_ID or tm.table_name != "tagged":
+                continue
+            _and_rule(
+                gov,
+                tm.table_id,
+                exp.or_(
+                    exp.Is(this=exp.column("column_key"), expression=exp.Null()),
+                    exp.not_(_in_list(exp.column("column_key"), keys)),
+                    copy=False,
+                ),
+            )
 
     # REQ-1593, REQ-2163: the ontology schema's definition views answer what the glossary API
     # does -- a term is read where glossary.readable_term admits it -- by the same WHERE-injection.

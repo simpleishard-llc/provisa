@@ -1509,6 +1509,44 @@ META_JUNCTION_RELATIONSHIPS: list[_JunctionRow] = [
         "fixed",
         "IN_DOMAIN",
     ),
+    # REQ-2268: a table's and a column's direct edge to each tag on it, generated from the tag
+    # assignments (the view ``tagged``, one row per object and tag). Named for that view ("table"
+    # nomination): the aliases of these tables' two-step edges to tag_assignments are TAGGED
+    # already, and an alias is one per source table.
+    (
+        "meta:registered_tables:tagged",
+        _ADMIN,
+        "registered_tables",
+        "id",
+        "id",
+        "one-to-many",
+        _ADMIN,
+        "tags",
+        "tagged",
+        "table_id",
+        "base_tag_id",
+        "object_type",
+        "table",
+        "table",
+        None,
+    ),
+    (
+        "meta:table_columns:tagged",
+        _ADMIN,
+        "table_columns",
+        "column_key",
+        "id",
+        "one-to-many",
+        _ADMIN,
+        "tags",
+        "tagged",
+        "column_key",
+        "base_tag_id",
+        "object_type",
+        "column",
+        "table",
+        None,
+    ),
 ]
 
 #: REQ-1634: the GraphQL field a junction-backed edge is read under, where it keeps the name the

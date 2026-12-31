@@ -946,6 +946,8 @@ META_ROW_SCOPED_VIEWS: dict[str, tuple[str, ...]] = {
     "table_columns_meta": ("table_id",),
     # REQ-2145: a column's tags are seen where the column is.
     "effective_column_tags": ("table_id",),
+    # REQ-2268: a table's or a column's TAGGED edges, seen where the table is.
+    "tagged": ("table_id",),
     # REQ-2190: a table's catalog entry, its columns' and its keys'; a foreign key is read where
     # the table it references is too.
     "table_details": ("id",),

@@ -2781,6 +2781,7 @@ _META_TABLES = [
     "derived_tags",  # REQ-1443: computed tags (core.models.DERIVED_TAGS); view-only
     "sensitive_coverage",  # REQ-2091: sensitive columns' fake coverage; view-only
     "effective_column_tags",  # REQ-2145: each column's tags with their provenance; view-only
+    "tagged",  # REQ-2268: the junction of the graph's TAGGED edge; view-only
     "data_products",  # REQ-2125: one row per product; its parts are reached by relationship
     # REQ-1634: data-product membership, one row per product and member; view-only
     "data_product_tables",

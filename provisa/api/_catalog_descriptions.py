@@ -112,6 +112,9 @@ _META: dict[str, str] = {
     # REQ-2145
     "effective_column_tags": "Every tag each column carries, its own and those on the glossary "
     "term it means, each saying where it comes from",
+    # REQ-2268
+    "tagged": "Every tag on a table or a column, one row per object and tag, with who applied it, "
+    "when, its origin and the glossary term it came from — the graph's TAGGED edge",
     # REQ-2190
     "table_details": "Each registered table's catalog entry — its modeling role and history and "
     "its comment, for a SQL catalog to present",
@@ -757,6 +760,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "param_policy": "Whether assignments carry a parameter, attached as 'tag:value' — "
         "'entity:customer' names the entity type the column's values are",
         "tenant_id": _TENANT,
+        "name": "Tag name, the same as id",  # REQ-2268
     },
     "tag_param_values": {
         "tag_id": "Parameterized tag the value belongs to",
@@ -809,6 +813,22 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "term": "That term's name",
         "reason": "Justification recorded with the assignment",
         "tenant_id": _TENANT,
+    },
+    # REQ-2268
+    "tagged": {
+        "id": "Identity of the row: the assignment, and for a term's tag the column it reaches",
+        "object_type": "Kind of object tagged: table or column",
+        "table_id": "Tagged table, or the table owning the tagged column",
+        "column_key": "Synthesized column identity (table_id:column_name) of the tagged column",
+        "tag_id": "Tag attached, with its parameter when it has one (e.g. entity:customer)",
+        "base_tag_id": "Tag attached, parameter stripped — the registry id",
+        "applied_by": "Who applied the tag, or last changed its assignment; null when not recorded",
+        "applied_at": "When the tag was applied, or its assignment last changed; null when not "
+        "recorded",
+        "origin": "Who the tag came from: person, model (applied at the table's first "
+        "registration) or source (supplied by the table's source)",
+        "term_id": "The glossary term the column has the tag through; null for a tag of its own",
+        "term": "That term's name",
     },
     "model_names": {
         "id": "Synthesized row identity (kind:object:surface)",
