@@ -23,6 +23,7 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 | `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | the core every front uses (section 8), HTTP framing, and the GraphQL front | rust-ops-http-graphql, adapter-shared-core |
 | `rust/ops/mysqlexec` | `provisa._encoders.mysqlexec` | the MySQL driver: its pool, sign-in, TLS, one statement up to the deadline, its raw result (REQ-2415) | mysql-rust-driver |
 | `rust/ops/sqliteexec` | `provisa._encoders.sqliteexec` | the SQLite files the adapter reads: a file's read-only connections, one statement up to the deadline, its cells (REQ-2444) | adapter-sqlite |
+| `rust/ops/graph` | `provisa._encoders.graph` | a projected graph as arrays: made from columns, its binary form in the control plane, what an algorithm runs over, and the copies a worker keeps (REQ-2448) | graph-algorithms-on-arrays |
 
 Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so it cannot take the GIL, and `cargo test -p ops_<name>` in `rust/encoders` runs it with no Python. `src/python.rs`, behind the `python` feature, is the module Python imports. `tests/unit/test_compiled_operations.py` holds both rules and runs the crates' tests.
 

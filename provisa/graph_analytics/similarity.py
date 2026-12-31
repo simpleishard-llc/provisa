@@ -27,8 +27,9 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-import networkx as nx
 import numpy as np
+
+from provisa.graph_analytics.arrays import View
 
 #: One node, another, and how alike they are.
 type Pair = tuple[int, int, float]
@@ -78,7 +79,7 @@ def _best(pairs: Iterable[Pair], count: int, bottom: bool) -> list[Pair]:
 
 
 def node_similarity(
-    graph: nx.MultiDiGraph,
+    graph: View,
     metric: SetMetric,
     cutoff: float,
     degrees: tuple[int, int],
@@ -88,7 +89,7 @@ def node_similarity(
     and the pairs of them at least ``cutoff`` alike, within ``limits``."""
     least, most = degrees
     leads = {
-        node: found for node in graph if least <= len(found := set(graph.successors(node))) <= most
+        node: set(found) for node, found in graph.led_to().items() if least <= len(found) <= most
     }
     led_from: dict[int, list[int]] = defaultdict(list)
     for node, found in leads.items():
