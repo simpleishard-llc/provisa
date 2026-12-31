@@ -46,6 +46,7 @@ OPERATIONS = (
     "mysqlexec",
     "sqliteexec",
     "freshness",
+    "graph",
 )
 
 
