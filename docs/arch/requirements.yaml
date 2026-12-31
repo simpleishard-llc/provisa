@@ -33221,14 +33221,72 @@
   docs:
   - deployment.md
 - id: REQ-1008
-  status: complete
+  status: in-progress
   since: 2026-07
   group: 8. Client Access & Protocols
   category: MCP Server
   feature: mcp-server-tools
   priority: SHOULD
   type: behavioral
-  description: 'Provisa exposes a Model Context Protocol (MCP) server so external AI agents (Claude Desktop, claude.ai connectors, Claude Code) can discover catalog metadata and execute SQL through the same governed pipeline as every other client. The server is a protocol adapter with zero new governance logic. Every SQL path routes through the existing choke point _govern_and_route(sql, role_id) in provisa/pgwire/_pipeline.py, and catalog reads reuse build_catalog_tables(state). It runs in-process in the FastAPI app (shared state) via the official mcp Python SDK (FastMCP). Two transports remote Streamable HTTP with OAuth (token→provisa role via existing pgwire OIDC) and local stdio with a pinned role for development. A role is REQUIRED on every call; the server never defaults to admin. Tools list_schemas, list_tables(schema), describe_table(schema,table), run_sql(sql) (row-limited/paged), explain_sql(sql) (plan-only), and search_catalog(nl_text). Structured drill-down (list_schemas → list_tables → describe_table) is deterministic over the meta views (registered_tables_meta, table_columns_meta) and needs no vector store. search_catalog is semantic bottom-up detail search using small-to-big retrieval embed narrow column-leaf chunks, match on the detail, then resolve up through deterministic drill-down to return the parent table branch (all columns + FKs) plus schema breadcrumb. Three chunk tiers schema (schema+desc+table names), table (table+desc+column names), column (column+desc+table+schema); all columns embedded. A single formatter get_chunk(schema, table?, column?) is the sole chunk-text contract address depth selects the tier (schema | schema+table | schema+table+column), column requires table, and it returns embed-text as labeled plain prose (NOT markdown, since markdown chrome is token noise to the embedder; the pretty structured view is describe_table''s job for a different consumer). A separate iter_entities() enumerator walks the meta views yielding addresses that drive get_chunk, keeping the formatter pure (address in, text out). The address IS the provenance the args (schema, table, column) equal the {level, schema_id, table_id, column_id} stored on the vector row, so a hit resolves straight back through get_chunk/describe_table with no separate chunk-id→entity mapping. Schema questions are never answered from stale chunk text. Because one formatter serves both initial index and incremental reindex, indexed and re-indexed text cannot drift. Vector store is DuckDB VSS, full stop, with no second backend. The index runs in-process with the always-running Provisa server, alongside the meta views and pg_duckdb it derives from, so there is no external vector store to provision. DuckDB''s HNSW index is memory-resident (disk persistence is still experimental), so it is treated as a server-lifetime artifact rebuilt/loaded at startup by the same walk-the-meta-views code path as incremental reindex (a cold build is just the full case). Sizing the index scales with schema cardinality, not row volume, and the catalog is curated, so it stays single-node across the range (fed ~10K, enterprise ~140K, largest curated+transaction ~1.4M column chunks), well inside DuckDB VSS''s range, which is why no pgvector/multi-million fallback is needed. Phase 2 (search_catalog semantic explore) is implemented with full rebuild-on-reload; incremental re-embed (keyed off MV/catalog refresh) remains a future optimization. (Amended 2026-12-02, maintainer) Every MCP tool that reads or changes data is backed by a built-in command or table function, so the same capability is a standard database feature on every protocol (SQL, pgwire, Flight SQL, GraphQL, Cypher, REST) under the same governance, and the MCP tool only calls it. (Amended 2026-12-02, maintainer) Built-in commands, named provisa.<name> (reads SELECT * FROM provisa.<name>(...), changes CALL provisa.<name>(...)), are listed on the Commands page marked system, with definitions that cannot be edited, and are granted to roles through the same command rights as any command, so who may run each is set per role. Inside a command every read and change still runs as the caller under its own rights. Every non-UI MCP tool gets one, model reads and edits included. (Amended 2026-12-02, maintainer) The model is edited through system commands as well as the UI. provisa.register_source, provisa.update_source, provisa.remove_source, provisa.register_table, provisa.update_table, provisa.remove_table, provisa.create_relationship, provisa.update_relationship and provisa.remove_relationship are called as CALL from SQL and Cypher and through every other protocol binding, are granted through the same rights the UI checks (source registration, table registration, relationship creation), and run the same validation and schema build checks, so a change the build would refuse is refused by name before anything is stored. A credential is given only as a secret reference, never as a literal value in the call. These are model edits, not DDL, and a client DDL statement stays refused. (Amended 2026-12-25, maintainer: commands should have topics or sections, such as web tools and database tools. Lead, the detail:) COMMANDS ARE SHOWN IN SECTIONS. A system command''s section is the group its MCP tool already belongs to (REQ-2246), under that group''s name and one-line purpose, from the one table that names the groups; it cannot be edited. A command an org defines keeps its domain as its section, and there is no second field to fill in. The Commands page groups its list by section when it opens, with the section as a column and a filter, and wherever commands are picked (an agent''s tools, a fixed plan''s steps, a schedule) they are listed under the same sections. A section grants nothing: rights stay on each command.'
+  description: 'Provisa exposes a Model Context Protocol (MCP) server so external AI agents (Claude Desktop,
+    claude.ai connectors, Claude Code) can discover catalog metadata and execute SQL through the same governed
+    pipeline as every other client. The server is a protocol adapter with zero new governance logic. Every
+    SQL path routes through the existing choke point _govern_and_route(sql, role_id) in provisa/pgwire/_pipeline.py,
+    and catalog reads reuse build_catalog_tables(state). It runs in-process in the FastAPI app (shared state)
+    via the official mcp Python SDK (FastMCP). Two transports remote Streamable HTTP with OAuth (token→provisa
+    role via existing pgwire OIDC) and local stdio with a pinned role for development. A role is REQUIRED
+    on every call; the server never defaults to admin. Tools list_schemas, list_tables(schema), describe_table(schema,table),
+    run_sql(sql) (row-limited/paged), explain_sql(sql) (plan-only), and search_catalog(nl_text). Structured
+    drill-down (list_schemas → list_tables → describe_table) is deterministic over the meta views (registered_tables_meta,
+    table_columns_meta) and needs no vector store. search_catalog is semantic bottom-up detail search using
+    small-to-big retrieval embed narrow column-leaf chunks, match on the detail, then resolve up through
+    deterministic drill-down to return the parent table branch (all columns + FKs) plus schema breadcrumb.
+    Three chunk tiers schema (schema+desc+table names), table (table+desc+column names), column (column+desc+table+schema);
+    all columns embedded. A single formatter get_chunk(schema, table?, column?) is the sole chunk-text contract
+    address depth selects the tier (schema | schema+table | schema+table+column), column requires table,
+    and it returns embed-text as labeled plain prose (NOT markdown, since markdown chrome is token noise
+    to the embedder; the pretty structured view is describe_table''s job for a different consumer). A separate
+    iter_entities() enumerator walks the meta views yielding addresses that drive get_chunk, keeping the
+    formatter pure (address in, text out). The address IS the provenance the args (schema, table, column)
+    equal the {level, schema_id, table_id, column_id} stored on the vector row, so a hit resolves straight
+    back through get_chunk/describe_table with no separate chunk-id→entity mapping. Schema questions are
+    never answered from stale chunk text. Because one formatter serves both initial index and incremental
+    reindex, indexed and re-indexed text cannot drift. Vector store is DuckDB VSS, full stop, with no second
+    backend. The index runs in-process with the always-running Provisa server, alongside the meta views
+    and pg_duckdb it derives from, so there is no external vector store to provision. DuckDB''s HNSW index
+    is memory-resident (disk persistence is still experimental), so it is treated as a server-lifetime artifact
+    rebuilt/loaded at startup by the same walk-the-meta-views code path as incremental reindex (a cold build
+    is just the full case). Sizing the index scales with schema cardinality, not row volume, and the catalog
+    is curated, so it stays single-node across the range (fed ~10K, enterprise ~140K, largest curated+transaction
+    ~1.4M column chunks), well inside DuckDB VSS''s range, which is why no pgvector/multi-million fallback
+    is needed. Phase 2 (search_catalog semantic explore) is implemented with full rebuild-on-reload; incremental
+    re-embed (keyed off MV/catalog refresh) remains a future optimization. (Amended 2026-12-02, maintainer)
+    Every MCP tool that reads or changes data is backed by a built-in command or table function, so the
+    same capability is a standard database feature on every protocol (SQL, pgwire, Flight SQL, GraphQL,
+    Cypher, REST) under the same governance, and the MCP tool only calls it. (Amended 2026-12-02, maintainer)
+    Built-in commands, named provisa.<name> (reads SELECT * FROM provisa.<name>(...), changes CALL provisa.<name>(...)),
+    are listed on the Commands page marked system, with definitions that cannot be edited, and are granted
+    to roles through the same command rights as any command, so who may run each is set per role. Inside
+    a command every read and change still runs as the caller under its own rights. Every non-UI MCP tool
+    gets one, model reads and edits included. (Amended 2026-12-02, maintainer) The model is edited through
+    system commands as well as the UI. provisa.register_source, provisa.update_source, provisa.remove_source,
+    provisa.register_table, provisa.update_table, provisa.remove_table, provisa.create_relationship, provisa.update_relationship
+    and provisa.remove_relationship are called as CALL from SQL and Cypher and through every other protocol
+    binding, are granted through the same rights the UI checks (source registration, table registration,
+    relationship creation), and run the same validation and schema build checks, so a change the build would
+    refuse is refused by name before anything is stored. A credential is given only as a secret reference,
+    never as a literal value in the call. These are model edits, not DDL, and a client DDL statement stays
+    refused. (Amended 2026-12-25, maintainer: commands should have topics or sections, such as web tools
+    and database tools. Lead, the detail:) COMMANDS ARE SHOWN IN SECTIONS. A system command''s section is
+    the group its MCP tool already belongs to (REQ-2246), under that group''s name and one-line purpose,
+    from the one table that names the groups; it cannot be edited. A command an org defines keeps its domain
+    as its section, and there is no second field to fill in. The Commands page groups its list by section
+    when it opens, with the section as a column and a filter, and wherever commands are picked (an agent''s
+    tools, a fixed plan''s steps, a schedule) they are listed under the same sections. A section grants
+    nothing: rights stay on each command. (Amended 2026-12-31, maintainer: "yes" to the proposal, issue
+    470:) RUN_SQL GIVES EVERY COLUMN. A result with several columns of one name keeps each of them: the
+    first has the name as it is, each later one the name with its number (id, id_2, id_3), never a name
+    another column of the result already has. The rows, the column list and the types agree on these names.'
   use_case: Makes Provisa pluggable into Claude and other MCP-speaking agents for governed metadata discovery
     and SQL execution, without exposing a second ungoverned surface. Extends the governed-surface-for-AI-planners
     motivation of REQ-884 from "queryable telemetry" to an agent-facing protocol of its own. Bottom-up
@@ -33247,18 +33305,25 @@
   - tests/unit/test_mcp_server.py
   - tests/unit/test_mcp_search.py
   - tests/unit/test_mcp_status.py
-  scenario: 'Given a Provisa instance whose curated catalog is indexed and an MCP client authenticated
-    as role r with access to a subset of domains
+  scenario: 'Given a Provisa instance whose curated catalog is indexed and an MCP client authenticated as
+    role r with access to a subset of domains
 
-    When the agent calls search_catalog("customer lifetime value") then describe_table on the top hit
-    and finally run_sql("SELECT ... LIMIT 100") against that table
+    When the agent calls search_catalog("customer lifetime value") then describe_table on the top hit and
+    finally run_sql("SELECT ... LIMIT 100") against that table
 
     Then search_catalog returns only entities in domains r may access, ranked by column-detail relevance
     with {schema,table,column} provenance, describe_table returns the authoritative table structure from
     the meta views, and run_sql executes through _govern_and_route under role r — enforcing the same domain
     access policy as pgwire and returning a row-limited result
 
-    '
+
+    Given two tables that both have a column id
+
+    When run_sql is asked for SELECT * of their join
+
+    Then every column of both is returned
+
+    And the second id is named id_2, with its own values'
   related_reqs:
   - REQ-884
   - REQ-267
@@ -86848,26 +86913,97 @@ Then it is refused by name and nothing is copied"
   - provisa-ui/src/pages/sources/__tests__/fileDownload.test.tsx
   notes: "Maintainer 2026-10-20, through the lead: download a CSV or Parquet source's file into the org folder and /files; Polly can take a fully resolved path (file mount, http, s3) to a single file, add it to the download UI and run it. Queued as one requirement, with the allowed-directories setting for mount paths. Maintainer: a file mount cannot work in a multi-tenant org, so it is single-tenant only. Maintainer: Polly differentiates a single CSV or Parquet source request from a more complex file request. Maintainer: a single CSV or Parquet source gets its table set up at once, in draft, as a choice when the source is created."
 - id: REQ-2114
-  status: complete
+  status: in-progress
   since: 2026-10
   group: 10. UI & Admin Surfaces
   category: Catalog Explore
   feature: chat-assistant-panel
   priority: SHOULD
   type: behavioral
-  description: "Polly can perform every action the UI can, as the chatting user, through the admin API the UI uses. She has two general tools in place of one tool per action: one reads the admin GraphQL schema and runs its queries, so she finds what exists as the UI does; the other proposes an admin mutation, shows it in the chat, and runs it as the user once the user confirms in the conversation, so it meets the same capability checks the UI meets. Every admin mutation is hers, createRelationship included, and a mutation added later is hers with no Polly change. propose_source/create_source_now and propose_table/register_table_now become cases of the general pair. A UI action that is a REST route and not an admin mutation (a file upload, a settings change, the org folder's encryption, a code archive upload and the like) is listed and reached as well, route by route. Given 'Create any relationships to the new table', she runs the existing relationship discovery (provisa/discovery) for that table, lists its candidates, and accepts the ones the user confirms through the path the admin UI uses. generate_explore_queries covers every query surface: GraphQL, Cypher, SQL, gRPC, JSON:API, OpenAPI, Natural Language, Python and Notebook. (Amended 2026-10-21, BUILD:) Her tools: admin_schema reads the schema's queries and mutations and any named type; admin_query runs a query through the admin schema with the chat's own request, as the user, and refuses a mutation; admin_mutation shows the mutation and a one-sentence summary in the chat and is sent by the user's own browser session (the UI's GraphQL client) only when the user confirms, the exchange recorded in the conversation; admin_rest_routes lists the UI's admin REST routes with their bodies, and admin_request calls one from the user's session, a change confirmed first and an upload's file chosen by the user in the chat. discover_relationships runs the Relationships page's own discovery for one table as the user and returns what it found. Where the UI refuses a user, so does she: a createSource or registerTable by a user without the capability is refused, as on its page, and is no longer queued as a request for approval in her chat (the external MCP server keeps that queue). generate_explore_queries answers nl, python and notebook from the same pipeline's question and SQL. (Amended 2026-11-24 by the maintainer. Polly knows every source type the product offers, including brands, aliases, code sources and Spark, from the product's own source-type registry (never a hand-kept list in her prompt), and can create a source of each type with that type's required fields, register its tables by each kind of registration the type uses, and create relationships with their cardinality, join columns, junction table and code resolver. A credential is never typed into the chat: Polly sets a secret reference and the user enters the value in the form or the vault. Every one of these actions runs as the chatting user and is refused where the user lacks the capability.) (Amended 2026-11-24 by the maintainer. Polly reads the product documentation herself: she searches the same built docs the in-app Docs page serves (every page, in the user's language where translated) and reads a page or section by its address, and grounds answers about the product (code resolver annotations and types, source setup, registration, relationships) on what she read, citing the section. She never tells the user to read the docs and paste them to her, and never guesses a syntax the docs state.) (Amended 2026-11-25 by the maintainer, files. Polly works with files only through the person''s browser: she reads a file the person attaches in the chat (a CSV, an API spec, a code archive, a document) and hands back a file for the person to save (generated code, an export of the model, a query result as CSV or XLSX, a report). She has no read or write access to the server''s file system or any other path, so a file reaches her only when the person chooses it and leaves only as a download; changes to code, documents and the model go through their own objects and the person''s confirmation as before.)"
+  description: 'Polly can perform every action the UI can, as the chatting user, through the admin API the
+    UI uses. She has two general tools in place of one tool per action: one reads the admin GraphQL schema
+    and runs its queries, so she finds what exists as the UI does; the other proposes an admin mutation,
+    shows it in the chat, and runs it as the user once the user confirms in the conversation, so it meets
+    the same capability checks the UI meets. Every admin mutation is hers, createRelationship included,
+    and a mutation added later is hers with no Polly change. propose_source/create_source_now and propose_table/register_table_now
+    become cases of the general pair. A UI action that is a REST route and not an admin mutation (a file
+    upload, a settings change, the org folder''s encryption, a code archive upload and the like) is listed
+    and reached as well, route by route. Given ''Create any relationships to the new table'', she runs the
+    existing relationship discovery (provisa/discovery) for that table, lists its candidates, and accepts
+    the ones the user confirms through the path the admin UI uses. generate_explore_queries covers every
+    query surface: GraphQL, Cypher, SQL, gRPC, JSON:API, OpenAPI, Natural Language, Python and Notebook.
+    (Amended 2026-10-21, BUILD:) Her tools: admin_schema reads the schema''s queries and mutations and any
+    named type; admin_query runs a query through the admin schema with the chat''s own request, as the user,
+    and refuses a mutation; admin_mutation shows the mutation and a one-sentence summary in the chat and
+    is sent by the user''s own browser session (the UI''s GraphQL client) only when the user confirms, the
+    exchange recorded in the conversation; admin_rest_routes lists the UI''s admin REST routes with their
+    bodies, and admin_request calls one from the user''s session, a change confirmed first and an upload''s
+    file chosen by the user in the chat. discover_relationships runs the Relationships page''s own discovery
+    for one table as the user and returns what it found. Where the UI refuses a user, so does she: a createSource
+    or registerTable by a user without the capability is refused, as on its page, and is no longer queued
+    as a request for approval in her chat (the external MCP server keeps that queue). generate_explore_queries
+    answers nl, python and notebook from the same pipeline''s question and SQL. (Amended 2026-11-24 by the
+    maintainer. Polly knows every source type the product offers, including brands, aliases, code sources
+    and Spark, from the product''s own source-type registry (never a hand-kept list in her prompt), and
+    can create a source of each type with that type''s required fields, register its tables by each kind
+    of registration the type uses, and create relationships with their cardinality, join columns, junction
+    table and code resolver. A credential is never typed into the chat: Polly sets a secret reference and
+    the user enters the value in the form or the vault. Every one of these actions runs as the chatting
+    user and is refused where the user lacks the capability.) (Amended 2026-11-24 by the maintainer. Polly
+    reads the product documentation herself: she searches the same built docs the in-app Docs page serves
+    (every page, in the user''s language where translated) and reads a page or section by its address, and
+    grounds answers about the product (code resolver annotations and types, source setup, registration,
+    relationships) on what she read, citing the section. She never tells the user to read the docs and paste
+    them to her, and never guesses a syntax the docs state.) (Amended 2026-11-25 by the maintainer, files.
+    Polly works with files only through the person''''s browser: she reads a file the person attaches in
+    the chat (a CSV, an API spec, a code archive, a document) and hands back a file for the person to save
+    (generated code, an export of the model, a query result as CSV or XLSX, a report). She has no read or
+    write access to the server''''s file system or any other path, so a file reaches her only when the person
+    chooses it and leaves only as a download; changes to code, documents and the model go through their
+    own objects and the person''''s confirmation as before.) (Amended 2026-12-31, maintainer: "Accept both",
+    issue 468:) A RELATIONSHIP''S TABLES ARE GIVEN BY ID OR BY NAME. The source, target and junction table
+    of a relationship may each be given by the table''s id or by its name, by Polly and by every other caller
+    of the admin API. (Amended 2026-12-31, lead, as the bugs session builds it:) The same refused change
+    is not put to the person again within one question. Once the person asks something new, or another change
+    has gone through, it may be proposed again, as it may then be allowed. Where a value given for a relationship''s
+    table is the name of one table and the id of another, the name is meant. (Amended 2026-12-31, maintainer:
+    "yes" to the proposal, issue 471:) POLLY KEEPS WHAT SHE RAN. An answer keeps the record of each tool
+    she used for it and what came back, whether the tool ran on the server or in the page, so a later answer
+    in the conversation relies on it and she does not deny or guess what she ran. The record is given to
+    the reader''s page only as far as the reader may see it: a reader of an agent who may not open the Explore
+    pages is not sent the statements (REQ-2469).'
   use_case: "A presenter asks Polly to add a Parquet file, create any relationships to the new table, and write a query with a join on every query surface, and each step is done live as the presenter, with a confirmation in the chat for each change."
-  scenario: "Given a user who holds relationship registration and two registered tables that share a key
+  scenario: 'Given a user who holds relationship registration and two registered tables that share a key
 
-When the user asks Polly to create any relationships to one of them and confirms her proposal
+    When the user asks Polly to create any relationships to one of them and confirms her proposal
 
-Then the relationship is created by the same admin mutation the Relationships page uses, as that user
+    Then the relationship is created by the same admin mutation the Relationships page uses, as that user
 
-Given a user without relationship registration
+    Given a user without relationship registration
 
-When the user asks the same
+    When the user asks the same
 
-Then the mutation is refused as it is in the UI"
+    Then the mutation is refused as it is in the UI
+
+
+    Given two registered tables
+
+    When a relationship between them is created with one table given by its id and the other by its name
+
+    Then it is saved between those two tables
+
+
+    Given Polly ran a statement on the server for an answer and it failed
+
+    When the person asks what went wrong
+
+    Then she names the statement she ran and its error
+
+    Given a reader of an agent who may not open the Explore pages
+
+    When an answer ends
+
+    Then what is sent to their page holds no statement'
   related_reqs:
   - REQ-1092
   - REQ-2113
@@ -98025,15 +98161,96 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   description: 'Maintainer 2026-12-03 ("otherwise - chaos"). A wildcard is limited to the domains selected in the domain filter; an explicit reference is governed by the role and its entitlements alone. A wildcard is anything that reaches objects the query does not name: a Cypher node or relationship with no label or type, a variable-length path ([*], [*1..n]), a SPARQL triple pattern with an unbound predicate or class, a search, and a schema or catalog listing. Each reaches only objects in the selected domains (system domains included). An explicit reference (a named label, relationship type, table, column, class or predicate) reaches what the role may read whether or not its domain is selected. The filter never widens what the role may read; it only narrows what a wildcard reaches. Queries the UI generates from a filtered view therefore return what that view shows. (Amended 2026-12-03, maintainer, GENERATED QUERIES HAVE NO WILDCARDS:) A query the product generates (Open as query from a graph or list view, a query Polly or the NL surface writes, a saved or shared query) contains no wildcard: each label, relationship type, table, class and predicate it reaches is named explicitly, expanded from the view or the filter at the time it was generated, so it returns the same result for anyone whose role may read those names, whatever their domain filter. A variable-length path is generated with an explicit relationship type list and node labels and a bounded length. (Amended 2026-12-03, accepted recommendation, A TRANSLATION NEVER INVENTS A WILDCARD:) When SQL is translated to Cypher and a join pair''s relationship type cannot be resolved (none or more than one), the statement has no Cypher form and says so by name; it is never written as an anonymous undirected hop. (Amended 2026-12-16, maintainer.) A relationship type''s chip names its end nodes and returns them with the relationship: MATCH (a:Source)-[r:TYPE]->(b:Target) RETURN a, r, b LIMIT 25, one branch per pair of end labels joined by UNION. (Amended 2026-12-23, maintainer) A PUSHED QUERY BRINGS ITS DOMAINS: when a query is opened in an Explore page from somewhere else (Open as query from a map, graph or list, a saved, pinned or shared query, one Polly or the NL surface wrote, a hand-over from another page), the domains of the objects it names are added to the domain filter, so the editor''s schema, completion and sidebar match the query. Only the domains the query names are added, a system domain included, none is removed, and a domain the role may not read is not added. A short message names what was added, with Undo, which puts the selection back. This holds on every Explore page (GraphQL, Cypher, SPARQL, SQL, OData and the rest that narrow by the filter). A query a person types never changes the selection: a name whose domain is not selected and which the role may read is not marked as an error, but as outside the selected domains, naming the domain, with an action that adds it. (Amended 2026-12-24, lead:) A SESSION''S OWN RELATIONSHIP TYPE IS THE ONE EXCEPTION. The query a click on a session relationship type writes names the type and leaves its two ends unlabelled, since a session node may carry no label. A type the model also holds is queried in two parts, the model''s relationships and the session''s, each with its own limit.'
   scenario: 'Given the domain filter set to pet_store and shelter and a role that reads every domain; When the user runs MATCH p = (t:Ontology:Terms {id: 29})-[*]-(n) RETURN p; Then the path reaches only nodes in pet_store, shelter and the system domains; And when the user runs MATCH (o:Finance:Orders) RETURN o, Then the finance rows the role may read are returned.'
 - id: REQ-2377
-  status: complete
+  status: in-progress
   since: 2026-12
   group: 10. UI & Admin Surfaces
   category: UI
   feature: explorers-query-pages
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-12-04. The SQL explorer has a Convert to API icon button in its toolbar, an icon with a tooltip like the 3D graph toggle, not a labelled control. It asks the server whether the editor''s statement has an equivalent GraphQL query and, from that, the equivalents on the other APIs served from GraphQL (REST, JSON:API, gRPC, MCP), plus Cypher where SQL-to-Cypher applies. When it has one, it shows each equivalent with a link that opens it in that explorer. When it has none, it says which part of the statement has no equivalent (for example a window function, a join no relationship approves, or an aggregate the table does not serve on GraphQL). The conversion is done on the server from the statement''s syntax tree, one converter for every caller; a metric''s GraphQL Query it (REQ-1319) uses the same conversion of the metric''s SQL. (Amended 2026-12-04, maintainer) Convert to API also gives the SPARQL equivalent, derived from the Cypher equivalent by the existing Cypher-to-SPARQL export (sparql_query/export.py ir_to_sparql); where the statement has no Cypher equivalent it has no SPARQL one, and the reason shown is the same. (Amended 2026-12-04, accepted recommendations, WHAT CONVERTS:) The conversion reads one root-field read of one registered table: columns and aliases; filters of comparisons, IN, LIKE, ILIKE, IS NULL, BETWEEN and AND, OR, NOT; ORDER BY with NULLS placement; literal LIMIT and OFFSET; count(*), sum, avg, stddev, variance, min and max, count of a non-null column; GROUP BY and HAVING over aggregates. Joins, subqueries, CTEs, set operations, DISTINCT, window functions, computed expressions and count(DISTINCT) are refused with the clause named. Each derived surface is exact or refuses what its request cannot say: REST refuses OR and NOT, NULLS placement, HAVING and aliases; JSON:API also refuses a missing or over-1000 LIMIT and an OFFSET that is not a whole page; gRPC accepts only equality filters and counts. The MCP equivalent is run_sql with the statement, offered where a GraphQL equivalent exists; Cypher comes from the SQL-to-Cypher translator and SPARQL from that Cypher. (Amended 2026-12-21, maintainer: "an approved rel must have a gql equivalent") [superseded: Joins ... are refused with the clause named] A JOIN along an approved relationship always has a GraphQL equivalent: the joined table is read as that relationship''s field nested under the root field (an object field for many-to-one, a list for one-to-many), with the joined table''s selected columns, filters and order on that field, and an inner join keeping only rows that have a match. Only a join no relationship approves is refused, naming the join. The other surfaces follow from the GraphQL equivalent as before. (Amended 2026-12-25, lead:) The SQL to API conversion also takes a comma or CROSS join whose approved relationship stands in WHERE, a RIGHT join in any place, a RIGHT join that keeps every row through a junction, a parenthesised join, a NATURAL join over exactly the approved key, one condition spanning two tables, and an aggregate or GROUP BY of one table over to-one LEFT joins (over a one-to-many join only MIN, MAX or no aggregate). A statement with no exact form is refused by the clause that has none and told what to write instead; none is converted to a query that answers other rows. SQL to Cypher offers no Cypher for a RIGHT, FULL, NATURAL or parenthesised join. (Amended 2026-12-26, maintainer screenshot: a query written on the GraphQL page, s__assignments with its to-one breed relationship, opened in SQL as its GraphQL-shape semantic SQL, and Convert to API then refused it: No GraphQL equivalent, ROW_NUMBER() OVER (PARTITION BY t1.name), a window function has no form.) Every statement Provisa itself writes from a GraphQL query converts back: the converter reads the shapes the GraphQL compiler emits for a relationship field (the grouped read joined on its keys, _key0.., _value, the numbered head-of-key read _row/_rows, the list read with its empty-list COALESCE, list caps) as the nested field, its arguments as the field''s arguments, and gives back the GraphQL it came from (and the REST, JSON:API, gRPC, MCP, Cypher and SPARQL forms from that). A statement edited away from those shapes is still read clause by clause and refused by name as now. A round-trip test runs for every GraphQL query the compiler''s own tests compile: GraphQL to semantic SQL (shaped and plain) back to GraphQL gives the same query.'
-  scenario: 'Given SELECT species, COUNT(*) FROM pet_store.pets GROUP BY species and pets serving GraphQL aggregates with group by; When the user clicks Convert to API; Then the equivalent GraphQL aggregate query and the REST, JSON:API and gRPC equivalents are shown, each opening in its explorer; And for a statement using ROW_NUMBER() OVER (...) it shows that the window function has no GraphQL equivalent.'
+  description: 'Maintainer 2026-12-04. The SQL explorer has a Convert to API icon button in its toolbar,
+    an icon with a tooltip like the 3D graph toggle, not a labelled control. It asks the server whether
+    the editor''s statement has an equivalent GraphQL query and, from that, the equivalents on the other
+    APIs served from GraphQL (REST, JSON:API, gRPC, MCP), plus Cypher where SQL-to-Cypher applies. When
+    it has one, it shows each equivalent with a link that opens it in that explorer. When it has none, it
+    says which part of the statement has no equivalent (for example a window function, a join no relationship
+    approves, or an aggregate the table does not serve on GraphQL). The conversion is done on the server
+    from the statement''s syntax tree, one converter for every caller; a metric''s GraphQL Query it (REQ-1319)
+    uses the same conversion of the metric''s SQL. (Amended 2026-12-04, maintainer) Convert to API also
+    gives the SPARQL equivalent, derived from the Cypher equivalent by the existing Cypher-to-SPARQL export
+    (sparql_query/export.py ir_to_sparql); where the statement has no Cypher equivalent it has no SPARQL
+    one, and the reason shown is the same. (Amended 2026-12-04, accepted recommendations, WHAT CONVERTS:)
+    The conversion reads one root-field read of one registered table: columns and aliases; filters of comparisons,
+    IN, LIKE, ILIKE, IS NULL, BETWEEN and AND, OR, NOT; ORDER BY with NULLS placement; literal LIMIT and
+    OFFSET; count(*), sum, avg, stddev, variance, min and max, count of a non-null column; GROUP BY and
+    HAVING over aggregates. Joins, subqueries, CTEs, set operations, DISTINCT, window functions, computed
+    expressions and count(DISTINCT) are refused with the clause named. Each derived surface is exact or
+    refuses what its request cannot say: REST refuses OR and NOT, NULLS placement, HAVING and aliases; [SUPERSEDED
+    by REQ-2377 amendment, 2026-12-31 -- only an OFFSET that is not a whole page is still refused; a missing
+    LIMIT or one over 1,000 gives the first page. Kept here for history; do not implement against it.] JSON:API
+    also refuses a missing or over-1000 LIMIT and an OFFSET that is not a whole page; [END SUPERSEDED BLOCK]
+    gRPC accepts only equality filters and counts. The MCP equivalent is run_sql with the statement, offered
+    where a GraphQL equivalent exists; Cypher comes from the SQL-to-Cypher translator and SPARQL from that
+    Cypher. (Amended 2026-12-21, maintainer: "an approved rel must have a gql equivalent") [superseded:
+    Joins ... are refused with the clause named] A JOIN along an approved relationship always has a GraphQL
+    equivalent: the joined table is read as that relationship''s field nested under the root field (an object
+    field for many-to-one, a list for one-to-many), with the joined table''s selected columns, filters and
+    order on that field, and an inner join keeping only rows that have a match. Only a join no relationship
+    approves is refused, naming the join. The other surfaces follow from the GraphQL equivalent as before.
+    (Amended 2026-12-25, lead:) The SQL to API conversion also takes a comma or CROSS join whose approved
+    relationship stands in WHERE, a RIGHT join in any place, a RIGHT join that keeps every row through a
+    junction, a parenthesised join, a NATURAL join over exactly the approved key, one condition spanning
+    two tables, and an aggregate or GROUP BY of one table over to-one LEFT joins (over a one-to-many join
+    only MIN, MAX or no aggregate). A statement with no exact form is refused by the clause that has none
+    and told what to write instead; none is converted to a query that answers other rows. SQL to Cypher
+    offers no Cypher for a RIGHT, FULL, NATURAL or parenthesised join. (Amended 2026-12-26, maintainer screenshot:
+    a query written on the GraphQL page, s__assignments with its to-one breed relationship, opened in SQL
+    as its GraphQL-shape semantic SQL, and Convert to API then refused it: No GraphQL equivalent, ROW_NUMBER()
+    OVER (PARTITION BY t1.name), a window function has no form.) Every statement Provisa itself writes from
+    a GraphQL query converts back: the converter reads the shapes the GraphQL compiler emits for a relationship
+    field (the grouped read joined on its keys, _key0.., _value, the numbered head-of-key read _row/_rows,
+    the list read with its empty-list COALESCE, list caps) as the nested field, its arguments as the field''s
+    arguments, and gives back the GraphQL it came from (and the REST, JSON:API, gRPC, MCP, Cypher and SPARQL
+    forms from that). A statement edited away from those shapes is still read clause by clause and refused
+    by name as now. A round-trip test runs for every GraphQL query the compiler''s own tests compile: GraphQL
+    to semantic SQL (shaped and plain) back to GraphQL gives the same query. (Amended 2026-12-31, maintainer:
+    "Show first page":) JSON:API GIVES THE FIRST PAGE. A statement with no LIMIT, or with one over 1,000,
+    gives the JSON:API request for its first 1,000 rows, and a line under it says to follow links.next for
+    the rest and, where the statement has a LIMIT, to stop at it. A refusal on any of the APIs quotes only
+    text that is in the statement; what is missing is said in words. (Amended 2026-12-31, maintainer: "if
+    it knows whats missing in graphql it could offer to create it in graphql", then "yes" to the proposal:)
+    A MISSING RELATIONSHIP IS OFFERED. Where a statement has no GraphQL form only because a relationship
+    is missing, the dialog offers Create relationship beside the reason: for two joined tables with none,
+    for a junction table that has only the relationship through it (one for each end), and for a relationship
+    registered in one direction only. It opens the usual relationship form filled in with the tables, columns
+    and suggested names; the cardinality is filled in only where the tables'' keys settle it. Once saved,
+    the dialog converts the statement again. The usual rights apply, so a person without them sends a request.
+    Where GraphQL has no form for the statement at all, nothing is offered.'
+  scenario: 'Given SELECT species, COUNT(*) FROM pet_store.pets GROUP BY species and pets serving GraphQL
+    aggregates with group by; When the user clicks Convert to API; Then the equivalent GraphQL aggregate
+    query and the REST, JSON:API and gRPC equivalents are shown, each opening in its explorer; And for a
+    statement using ROW_NUMBER() OVER (...) it shows that the window function has no GraphQL equivalent.
+
+
+    Given a statement with no LIMIT that has an equivalent GraphQL query
+
+    When Convert to API is opened on JSON:API
+
+    Then the request for the first 1,000 rows is shown
+
+    And a line says to follow links.next for the rest
+
+
+    Given a statement that joins two tables with no relationship between them and would otherwise convert
+    to GraphQL
+
+    When Convert to API is opened
+
+    Then it offers Create relationship with the tables and columns filled in
+
+    When the relationship is saved
+
+    Then the dialog shows the GraphQL query'
   tests:
   - tests/unit/test_sql_to_api.py
   - provisa-ui/src/pages/sql/__tests__/convertToApi.test.tsx
@@ -98587,8 +98804,88 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: behavioral
   value: People come back to the same queries, views and reports; one place to keep and reopen them, on any machine, saves rebuilding them and needs no second authoring tool.
-  description: 'Maintainer 2026-12-20 (relates to REQ-779, REQ-1386). PINS: FAVORITES FROM ANY AUTHORING SURFACE. Every authoring surface (SQL Explorer, GraphQL, Cypher and the Graph Explorer, SPARQL, the other query explorers, and the pages of views, metrics and reports a user may read) has one shared pin control that saves the current item as a favorite: a query with its language and a label, or a reference to a view, metric or report. Pins are kept per user on the server, not in the browser, so they follow the user across machines and browsers. The upper-right user menu lists My pins, grouped by kind; opening one returns to its surface with the query loaded, or opens the view or report and runs it as the user under the usual role and domain rules. A pin never grants access: an item the user can no longer read shows as unavailable. Pins can be renamed and removed. The Graph Explorer Favorites (REQ-779, kept in localStorage) become pins of the same kind, shown in that panel from the server list. Admin reports stay readable only by those who may read the ops domain. A personal dashboard of pins (tiles on a grid) is a later step, not part of this requirement. (Amended 2026-12-20, maintainer, PINNED ROWS COME FIRST:) Pins reach beyond authoring surfaces: any row in a management list (tables, sources, views, metrics, terms, documents, data products, and every other list drawn by the shared list component) can be pinned from the row by the signed-in user. In that list the pinned rows are shown first, whatever sort is chosen: pinned is always the primary sort, and the chosen sort orders the rows within the pinned group and within the rest. Filters still apply to pinned rows. Pinned rows appear in My pins under their kind. A guard test fails any management list that does not offer the pin or does not keep pinned rows first. (Amended 2026-12-20, maintainer, LINEAGE ANALYSES AND NAMED LISTS:) A lineage analysis is pinnable: the pin keeps the statement (or Complete Lineage), the roles chosen and the filter, and opening it restores the Lineage page in that state and runs it. The lists that take row pins named by the maintainer include tables, sources, relationships, views, metrics and commands, alongside every other management list. (Amended 2026-12-20, maintainer, SHARE IS A DEEP LINK:) Every authoring surface (the query explorers and Lineage) and every pinnable list row has a Share control that copies a deep link. Deep links are extended so each surface''s address restores its whole state: the query and its language, the lineage statement or Complete Lineage with its roles and filter, the selected object and section. A state too long for an address is saved on the server and the link carries its id; the saved copy never changes when either side edits. Whoever opens the link runs it as themselves: they get the query and the results their own role allows, never the sender''s results or access. Links open only for signed-in members of the same org; anyone else gets not found. The recipient can run, edit their own copy, or pin it. Public links, shared result sets and shared editing are out of scope. (Amended 2026-12-21, maintainer: "Apply the dev identity to pins only") On a deployment with sign-in off there is one person, the dev: pins are kept under user id dev and the pin controls (the pin button and My pins) show. With sign-in on nothing changes: an anonymous caller is still refused. This applies to pins only; the server-wide anonymous identity and the other routes that refuse it are unchanged. (Amended 2026-12-23, maintainer: "pins means something different in cypher explore. Perhaps we should rename them as favorites (a star icon) and consolidate favorites under the user / favorites") PINS ARE CALLED FAVORITES. Wherever this requirement says pin for a saved item, it means favorite: the control is a star, the user menu entry is Favorites, and the API, the store and every text use that name. ONE LIST. The Cypher and SPARQL explorers save favorites to the same per-user list on the server, as queries with their language; their Favorites panel shows that list for its language, and the user menu shows all of them. Favorites a browser already keeps are copied to the server once, on the user''s first visit to the explorer after the change, and none is lost or doubled. PIN KEEPS ONE MEANING: a result frame kept at the top of a graph explorer page. No other text says pin. (Amended 2026-12-25, maintainer: add favorites to the ERD and the 2D and 3D graphs; one remembers the page, the layout, the filters and the other settings.) DIAGRAMS ARE FAVORITES. (a) The Favorites star stands on the ERD, by its Layout menu, and on the full or expanded 2D and 3D graphs, by the 2D/3D switch, not on the small inline ones. A favorite is private to the person, as every other is. (b) It holds the page as it was left. For the ERD: which page it is on (Tables, Relationships or Views) and the side panel that is open; the position and size of each box, also where the layout is Automatic or unsaved; the filter of the ERD, the focus and the domains ticked in the top bar; column detail, edge style, snap, Orphans, Show withdrawn, parameterized tables and collapsed domains. For a graph: which graph, its focus or search, 2D or 3D, hops, layers, filters and layout. (c) It is a copy: it makes no shared layout, and a later change to a shared layout does not reach it. (d) It opens from Favorites in the user menu, in a group named Diagrams, on its page with that state. The name suggested is the filter text, or the focused term or product. (e) Opening it replaces the current settings, the ticked domains among them, which stay so afterwards. (f) What the person may read is decided when it is opened: a table no longer readable is left out, and with none left it shows as unavailable. A table new since the save that matches goes to the existing New since saved tray. (g) Not saved: role, environment, zoom and camera angle. (h) Out of scope: a star on a single box, and the result graphs of Cypher and SPARQL, whose queries can be favorites already. (Amended 2026-12-31, maintainer: "Fix text, add stars":) THE PAGE OF A VIEW, A METRIC AND A REPORT HAS THE STAR. It shows to anyone who may read the object, not only to who may edit it. A metric''s favorite opens the Metrics page for who may open that page, and the read-only metrics page under Context for anyone else. A withdrawn view has no star.'
-  scenario: Given an analyst who pins a SQL query in SQL Explorer and the view_ctr_required view; When they sign in from another browser and open the user menu; Then My pins lists both under their kinds; And opening the query loads it into SQL Explorer; And opening the view runs it as the analyst with their role rules; And after the view is withdrawn its pin shows as unavailable.
+  description: 'Maintainer 2026-12-20 (relates to REQ-779, REQ-1386). PINS: FAVORITES FROM ANY AUTHORING
+    SURFACE. Every authoring surface (SQL Explorer, GraphQL, Cypher and the Graph Explorer, SPARQL, the
+    other query explorers, and the pages of views, metrics and reports a user may read) has one shared pin
+    control that saves the current item as a favorite: a query with its language and a label, or a reference
+    to a view, metric or report. Pins are kept per user on the server, not in the browser, so they follow
+    the user across machines and browsers. The upper-right user menu lists My pins, grouped by kind; opening
+    one returns to its surface with the query loaded, or opens the view or report and runs it as the user
+    under the usual role and domain rules. A pin never grants access: an item the user can no longer read
+    shows as unavailable. Pins can be renamed and removed. The Graph Explorer Favorites (REQ-779, kept in
+    localStorage) become pins of the same kind, shown in that panel from the server list. Admin reports
+    stay readable only by those who may read the ops domain. A personal dashboard of pins (tiles on a grid)
+    is a later step, not part of this requirement. (Amended 2026-12-20, maintainer, PINNED ROWS COME FIRST:)
+    Pins reach beyond authoring surfaces: any row in a management list (tables, sources, views, metrics,
+    terms, documents, data products, and every other list drawn by the shared list component) can be pinned
+    from the row by the signed-in user. In that list the pinned rows are shown first, whatever sort is chosen:
+    pinned is always the primary sort, and the chosen sort orders the rows within the pinned group and within
+    the rest. Filters still apply to pinned rows. Pinned rows appear in My pins under their kind. A guard
+    test fails any management list that does not offer the pin or does not keep pinned rows first. (Amended
+    2026-12-20, maintainer, LINEAGE ANALYSES AND NAMED LISTS:) A lineage analysis is pinnable: the pin keeps
+    the statement (or Complete Lineage), the roles chosen and the filter, and opening it restores the Lineage
+    page in that state and runs it. The lists that take row pins named by the maintainer include tables,
+    sources, relationships, views, metrics and commands, alongside every other management list. (Amended
+    2026-12-20, maintainer, SHARE IS A DEEP LINK:) Every authoring surface (the query explorers and Lineage)
+    and every pinnable list row has a Share control that copies a deep link. Deep links are extended so
+    each surface''s address restores its whole state: the query and its language, the lineage statement
+    or Complete Lineage with its roles and filter, the selected object and section. A state too long for
+    an address is saved on the server and the link carries its id; the saved copy never changes when either
+    side edits. Whoever opens the link runs it as themselves: they get the query and the results their own
+    role allows, never the sender''s results or access. Links open only for signed-in members of the same
+    org; anyone else gets not found. The recipient can run, edit their own copy, or pin it. Public links,
+    shared result sets and shared editing are out of scope. (Amended 2026-12-21, maintainer: "Apply the
+    dev identity to pins only") On a deployment with sign-in off there is one person, the dev: pins are
+    kept under user id dev and the pin controls (the pin button and My pins) show. With sign-in on nothing
+    changes: an anonymous caller is still refused. This applies to pins only; the server-wide anonymous
+    identity and the other routes that refuse it are unchanged. (Amended 2026-12-23, maintainer: "pins means
+    something different in cypher explore. Perhaps we should rename them as favorites (a star icon) and
+    consolidate favorites under the user / favorites") PINS ARE CALLED FAVORITES. Wherever this requirement
+    says pin for a saved item, it means favorite: the control is a star, the user menu entry is Favorites,
+    and the API, the store and every text use that name. ONE LIST. The Cypher and SPARQL explorers save
+    favorites to the same per-user list on the server, as queries with their language; their Favorites panel
+    shows that list for its language, and the user menu shows all of them. Favorites a browser already keeps
+    are copied to the server once, on the user''s first visit to the explorer after the change, and none
+    is lost or doubled. PIN KEEPS ONE MEANING: a result frame kept at the top of a graph explorer page.
+    No other text says pin. (Amended 2026-12-25, maintainer: add favorites to the ERD and the 2D and 3D
+    graphs; one remembers the page, the layout, the filters and the other settings.) DIAGRAMS ARE FAVORITES.
+    (a) The Favorites star stands on the ERD, by its Layout menu, and on the full or expanded 2D and 3D
+    graphs, by the 2D/3D switch, not on the small inline ones. A favorite is private to the person, as every
+    other is. (b) It holds the page as it was left. For the ERD: which page it is on (Tables, Relationships
+    or Views) and the side panel that is open; the position and size of each box, also where the layout
+    is Automatic or unsaved; the filter of the ERD, the focus and the domains ticked in the top bar; column
+    detail, edge style, snap, Orphans, Show withdrawn, parameterized tables and collapsed domains. For a
+    graph: which graph, its focus or search, 2D or 3D, hops, layers, filters and layout. (c) It is a copy:
+    it makes no shared layout, and a later change to a shared layout does not reach it. (d) It opens from
+    Favorites in the user menu, in a group named Diagrams, on its page with that state. The name suggested
+    is the filter text, or the focused term or product. (e) Opening it replaces the current settings, the
+    ticked domains among them, which stay so afterwards. (f) What the person may read is decided when it
+    is opened: a table no longer readable is left out, and with none left it shows as unavailable. A table
+    new since the save that matches goes to the existing New since saved tray. (g) Not saved: role, environment,
+    zoom and camera angle. (h) Out of scope: a star on a single box, and the result graphs of Cypher and
+    SPARQL, whose queries can be favorites already. (Amended 2026-12-31, maintainer: "Fix text, add stars":)
+    THE PAGE OF A VIEW, A METRIC AND A REPORT HAS THE STAR. It shows to anyone who may read the object,
+    not only to who may edit it. A metric''s favorite opens the Metrics page for who may open that page,
+    and the read-only metrics page under Context for anyone else. A withdrawn view has no star. (Amended
+    2026-12-31, maintainer: "If its in favorites the star should be filled in and pressing it again should
+    remove it from favorites.") THE STAR SHOWS AND SWITCHES. The star of an item that is in the person''s
+    favorites is filled in. Pressing it removes the item from them, and pressing it on an item that is not
+    adds it. The same item is never kept twice.'
+  scenario: 'Given an analyst who pins a SQL query in SQL Explorer and the view_ctr_required view; When
+    they sign in from another browser and open the user menu; Then My pins lists both under their kinds;
+    And opening the query loads it into SQL Explorer; And opening the view runs it as the analyst with their
+    role rules; And after the view is withdrawn its pin shows as unavailable.
+
+
+    Given a view that is in the person''s favorites
+
+    When its page is opened
+
+    Then the star is filled in
+
+    When the star is pressed
+
+    Then the view is no longer in the person''s favorites and the star is not filled in'
 - id: REQ-2426
   status: proposed
   target: "2027-Q1"
@@ -98609,8 +98906,84 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: ui
   value: 'A question gets its answer first, as a chart or table, with how it was answered beside it; the generated queries stay one click away instead of filling the page.'
-  description: 'Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF (artboard NL page: answer first). ASK YOUR DATA, ANSWER FIRST. The Explore NL page (provisa-ui/src/pages/NlPage.tsx) is titled Ask your data and shows the answer before the generated queries. (1) One question box: the text area grows with the question; the send button sits inside the box at the bottom right, and Cmd/Ctrl+Enter sends; the domain scope and the role sit inside the box as chips that open their pickers, and the page''s other controls (the Strict switch and its held-on rule) sit beside them. (2) The guidance on writing a good question is one link under the title that opens it on demand, never a panel that is always open. (3) The example questions are chips under the box; choosing one fills the box and sends it. (4) The answer comes first, in one card: a title from the question, the row count, the time and the route, and a Chart | Table switch. Chart is the default when the result has one category column and one numeric column; otherwise Table. (5) Beside the answer, How this was answered lists the tables used, the joins followed, what was sent to the model as the NL job records it, and the row security applied for the reader''s role. (6) The generated queries follow in one card with a tab per language (SQL, GraphQL, Cypher, gRPC, JSON:API, OpenAPI). Each tab has Copy and Open in its editor (the existing deep links) and shows its own result or error, as each panel does today. This card replaces the grid of always-open panels. Built from the Mantine components the UI already uses; no new UI library. (Amended 2026-12-24, maintainer reports Chart cannot be chosen for a plain list; the detail is the lead''s:) CHART WORKS FOR ANY ANSWER WITH A NUMERIC COLUMN. It opens as the default view only for one category column and one numeric column, as before. For any other answer with a numeric column that is not only a key, Table is the default and Chart can be chosen: it draws one numeric column against one other column, and the person can change both in the card. The first choice is the first text column that reads as a name and the first numeric column that is neither a key, a foreign key nor a yes/no flag. Only an answer with no such numeric column has no Chart, and then the switch says why in words on the card, not only in a tooltip. (Amended 2026-12-24, maintainer: "the try queries should be related to the actual tables and context"; how they are made is the lead''s.) THE EXAMPLES COME FROM THE MODEL. The example questions of part (3) are written for the tables, metrics, relationships and Context (REQ-2473) that the reader''s role and chosen domains can reach, never a fixed list. The language model that answers questions writes three short ones in the reader''s language, from what a question itself would send it, with no row data. They differ in kind where the model allows: one count or metric by a category, one that follows a relationship, one list. They are kept per role, domains, language and model version, so opening the page asks for them once, and a changed model or scope asks again. The page never waits for them: the box works at once, and no example is shown until they are ready, or when no language model is set up. The scenario''s example chip is any one of them. (Amended 2026-12-26, maintainer: a chart configurator would be nice.) An answer''s chart has a configurator beside it: chart type (vertical bar, horizontal bar, line, area, pie, scatter), the category or x column, one or more measures, a series column to group by, sort, the number of rows drawn, and axis and value labels, each picked from the answer''s own columns. The chart the question asks for (for example ''present as vertical bar chart'') is the configurator''s first setting, and the answer''s chart honours it: today a vertical bar request is drawn as horizontal bars and only a bar chart exists (provisa-ui/src/pages/nl/AnswerChart.tsx). A change redraws from the rows already answered, with no new query; the configuration is kept with the answer, so it carries into Open in, the download card and anything the answer is saved to. (Amended 2026-12-26, lead:) On Ask your data as an agent (REQ-2465), Enter sends the question and Shift+Enter adds a line; Cmd or Ctrl+Enter also sends. A chosen example question is sent at once and leaves what is typed in the box as it was. (Amended 2026-12-27, maintainer.) The shipped agent is listed on Commands for whoever may define agents, read and copied, never changed, whatever domains are checked. An agent''s page has "Back to the list" above its title. "How this was answered" closes to a bar at the side and the answer takes the width, kept per viewer. The Chart | Table switch is shown only where a chart can be drawn, with no explanation otherwise. (Amended 2026-12-28, maintainer: AN ANSWER''S TABLE SORTS AND GROUPS.) An answer''s table has the SQL results grid''s column sorting and multi-level grouping. It has no column filters: narrowing an answer is a follow-up question. (Amended 2026-12-28, maintainer: "table should have a hover command strip with download and copy commands.") An answer''s table has the SQL results grid''s hover strip: Copy, Download CSV and Download XLSX, each taking the rows held in the reader''s order. A workbook of a partial answer says how many of the rows it holds. (Amended 2026-12-28, maintainer: A NESTED VALUE IS DRAWN AS COLUMNS AND SUBTABLES, as in the GraphQL results.) In an answer''s table and the GraphQL results table, a nested record''s fields are columns named by their path (pet.name). A list is shown as its number of items, and opening its row shows each list as a subtable under it; a list inside a list opens the same way. A list column sorts by its number of items. CSV and Excel files have one row per list item, with the parent''s values repeated.'
-  scenario: 'Given a reader on the Ask your data page; When they choose the example chip Top 5 products by revenue, last 30 days; Then the question is sent and the answer card shows a chart of 5 bars with a Table switch; And How this was answered names the tables and joins used; And the SQL tab shows the generated SQL with Copy and Open in SQL editor.'
+  description: 'Maintainer 2026-12-21, from the design canvas https://claude.ai/artifact/GErcmk6u8DZZbHkbMLuATF
+    (artboard NL page: answer first). ASK YOUR DATA, ANSWER FIRST. The Explore NL page (provisa-ui/src/pages/NlPage.tsx)
+    is titled Ask your data and shows the answer before the generated queries. (1) One question box: the
+    text area grows with the question; the send button sits inside the box at the bottom right, and Cmd/Ctrl+Enter
+    sends; the domain scope and the role sit inside the box as chips that open their pickers, and the page''s
+    other controls (the Strict switch and its held-on rule) sit beside them. (2) The guidance on writing
+    a good question is one link under the title that opens it on demand, never a panel that is always open.
+    (3) The example questions are chips under the box; choosing one fills the box and sends it. (4) The
+    answer comes first, in one card: a title from the question, the row count, the time and the route, and
+    a Chart | Table switch. Chart is the default when the result has one category column and one numeric
+    column; otherwise Table. (5) Beside the answer, How this was answered lists the tables used, the joins
+    followed, what was sent to the model as the NL job records it, and the row security applied for the
+    reader''s role. (6) The generated queries follow in one card with a tab per language (SQL, GraphQL,
+    Cypher, gRPC, JSON:API, OpenAPI). Each tab has Copy and Open in its editor (the existing deep links)
+    and shows its own result or error, as each panel does today. This card replaces the grid of always-open
+    panels. Built from the Mantine components the UI already uses; no new UI library. (Amended 2026-12-24,
+    maintainer reports Chart cannot be chosen for a plain list; the detail is the lead''s:) CHART WORKS
+    FOR ANY ANSWER WITH A NUMERIC COLUMN. It opens as the default view only for one category column and
+    one numeric column, as before. For any other answer with a numeric column that is not only a key, Table
+    is the default and Chart can be chosen: it draws one numeric column against one other column, and the
+    person can change both in the card. The first choice is the first text column that reads as a name and
+    the first numeric column that is neither a key, a foreign key nor a yes/no flag. Only an answer with
+    no such numeric column has no Chart, and then the switch says why in words on the card, not only in
+    a tooltip. (Amended 2026-12-24, maintainer: "the try queries should be related to the actual tables
+    and context"; how they are made is the lead''s.) THE EXAMPLES COME FROM THE MODEL. The example questions
+    of part (3) are written for the tables, metrics, relationships and Context (REQ-2473) that the reader''s
+    role and chosen domains can reach, never a fixed list. The language model that answers questions writes
+    three short ones in the reader''s language, from what a question itself would send it, with no row data.
+    They differ in kind where the model allows: one count or metric by a category, one that follows a relationship,
+    one list. They are kept per role, domains, language and model version, so opening the page asks for
+    them once, and a changed model or scope asks again. The page never waits for them: the box works at
+    once, and no example is shown until they are ready, or when no language model is set up. The scenario''s
+    example chip is any one of them. (Amended 2026-12-26, maintainer: a chart configurator would be nice.)
+    An answer''s chart has a configurator beside it: chart type (vertical bar, horizontal bar, line, area,
+    pie, scatter), the category or x column, one or more measures, a series column to group by, sort, the
+    number of rows drawn, and axis and value labels, each picked from the answer''s own columns. The chart
+    the question asks for (for example ''present as vertical bar chart'') is the configurator''s first setting,
+    and the answer''s chart honours it: today a vertical bar request is drawn as horizontal bars and only
+    a bar chart exists (provisa-ui/src/pages/nl/AnswerChart.tsx). A change redraws from the rows already
+    answered, with no new query; the configuration is kept with the answer, so it carries into Open in,
+    the download card and anything the answer is saved to. (Amended 2026-12-26, lead:) On Ask your data
+    as an agent (REQ-2465), Enter sends the question and Shift+Enter adds a line; Cmd or Ctrl+Enter also
+    sends. A chosen example question is sent at once and leaves what is typed in the box as it was. (Amended
+    2026-12-27, maintainer.) The shipped agent is listed on Commands for whoever may define agents, read
+    and copied, never changed, whatever domains are checked. An agent''s page has "Back to the list" above
+    its title. "How this was answered" closes to a bar at the side and the answer takes the width, kept
+    per viewer. The Chart | Table switch is shown only where a chart can be drawn, with no explanation otherwise.
+    (Amended 2026-12-28, maintainer: AN ANSWER''S TABLE SORTS AND GROUPS.) An answer''s table has the SQL
+    results grid''s column sorting and multi-level grouping. It has no column filters: narrowing an answer
+    is a follow-up question. (Amended 2026-12-28, maintainer: "table should have a hover command strip with
+    download and copy commands.") An answer''s table has the SQL results grid''s hover strip: Copy, Download
+    CSV and Download XLSX, each taking the rows held in the reader''s order. A workbook of a partial answer
+    says how many of the rows it holds. (Amended 2026-12-28, maintainer: A NESTED VALUE IS DRAWN AS COLUMNS
+    AND SUBTABLES, as in the GraphQL results.) In an answer''s table and the GraphQL results table, a nested
+    record''s fields are columns named by their path (pet.name). A list is shown as its number of items,
+    and opening its row shows each list as a subtable under it; a list inside a list opens the same way.
+    A list column sorts by its number of items. CSV and Excel files have one row per list item, with the
+    parent''s values repeated. (Amended 2026-12-31, maintainer: "Contact should either show JSON representation
+    of object OR implement the nested subtables similar to others.", issue 469; the second form is built.)
+    THE SQL RESULTS GRID DRAWS THEM TOO. In the SQL page''s results grid a nested record''s fields are columns
+    named by their path and a list opens as a subtable, by the same shared parts as an answer''s table and
+    the GraphQL results table. A path column has what the grid gives any column: header filter, sort, grouping,
+    profile and copy. A list column filters and sorts by its number of items. Copy, CSV and Excel take one
+    row per list item, with the parent''s values repeated. No cell reads [object Object].'
+  scenario: 'Given a reader on the Ask your data page; When they choose the example chip Top 5 products
+    by revenue, last 30 days; Then the question is sent and the answer card shows a chart of 5 bars with
+    a Table switch; And How this was answered names the tables and joins used; And the SQL tab shows the
+    generated SQL with Copy and Open in SQL editor.
+
+
+    Given a table whose contact column holds a record with email and phone
+
+    When it is queried on the SQL page
+
+    Then the grid has the columns contact.email and contact.phone, each with its header filter, sort and
+    grouping
+
+    And no cell reads [object Object]'
 - id: REQ-2428
   status: proposed
   target: "2027-Q1"
@@ -98765,8 +99138,33 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: ui
   value: 'Help arrives where the work is: explain or fix a query, a column or an error in place, without moving to the side panel.'
-  description: 'Maintainer 2026-12-21, from a review of KendoReact''s Chat, PromptBox, AIPrompt and Inline AI Prompt against Polly''s panel (provisa-ui/src/components/ChatPanel.tsx, ChatMessageList.tsx). INLINE POLLY. Polly can be asked from the spot the reader is working on, in a small box anchored there instead of the side panel: on a selection in any query editor (Explain, Fix, Optimize, or a typed request), on a result grid column header (for example Filter, Describe this column), and on an error message (Explain, Fix). The box shows Polly''s answer streaming with Stop, and for an editor selection offers Replace selection, Insert below and Discard; nothing is applied until the reader chooses. It uses the same conversation service, rights and model as the panel, and the exchange is added to Polly''s conversation so it can be continued in the panel (Continue in Polly). Opened from the keyboard (a shortcut shown in its tooltip) as well as the mouse; Escape closes it and returns focus to where it was opened. Not shown when Polly''s model is not configured (REQ-1804).'
-  scenario: 'Given a SQL statement with a syntax error and the error shown under the editor; When the reader chooses Ask Polly on the error and then Fix; Then a box anchored to the error streams Polly''s corrected statement; When they choose Replace selection; Then the editor holds the corrected statement, not run; And the exchange appears in Polly''s panel.'
+  description: 'Maintainer 2026-12-21, from a review of KendoReact''s Chat, PromptBox, AIPrompt and Inline
+    AI Prompt against Polly''s panel (provisa-ui/src/components/ChatPanel.tsx, ChatMessageList.tsx). INLINE
+    POLLY. Polly can be asked from the spot the reader is working on, in a small box anchored there instead
+    of the side panel: on a selection in any query editor (Explain, Fix, Optimize, or a typed request),
+    on a result grid column header (for example Filter, Describe this column), and on an error message (Explain,
+    Fix). The box shows Polly''s answer streaming with Stop, and for an editor selection offers Replace
+    selection, Insert below and Discard; nothing is applied until the reader chooses. It uses the same conversation
+    service, rights and model as the panel, and the exchange is added to Polly''s conversation so it can
+    be continued in the panel (Continue in Polly). Opened from the keyboard (a shortcut shown in its tooltip)
+    as well as the mouse; Escape closes it and returns focus to where it was opened. Not shown when Polly''s
+    model is not configured (REQ-1804). (Amended 2026-12-31, maintainer: "yes" to the proposal, after asking
+    why Polly could not open the Relationships page:) SHE GIVES A LINK TO THE PAGE. A question asked from
+    the editor or from an error still opens no other page by itself. Where a page is what the person needs,
+    Polly''s answer holds a link to it, and she does not say that the app would not open it.'
+  scenario: 'Given a SQL statement with a syntax error and the error shown under the editor; When the reader
+    chooses Ask Polly on the error and then Fix; Then a box anchored to the error streams Polly''s corrected
+    statement; When they choose Replace selection; Then the editor holds the corrected statement, not run;
+    And the exchange appears in Polly''s panel.
+
+
+    Given a question asked from the SQL editor whose answer is on the Relationships page
+
+    When Polly answers
+
+    Then the editor stays open
+
+    And the answer holds a link to the Relationships page'
 - id: REQ-2437
   status: proposed
   target: "2027-Q1"
@@ -99610,7 +100008,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     the source is drawn until an update gives the result. An agent that declared no results keeps its text
     answer as a declared one, so its callers only gain a result. The top box keeps the values and choices
     set beside a question, without its text field. A widget with a fixed query is still made on the agent''s
-    Page tab.'
+    Page tab. (Amended 2026-12-31, maintainer: "All six types", relates to REQ-2417, REQ-2427:) AN AGENT''S
+    CHART HAS SIX TYPES: bar, line, area, scatter, pie and heatmap. The parts of the chart, its axes, series
+    and values, are each filled with a column of the query, and each part offers only columns of a type
+    that fits it. Rows that repeat a label are combined by total, average or count, as chosen. It is the
+    same chart as an answer''s own (REQ-2427), so the two draw and are set up alike.'
   scenario: 'Given an assistant tech_exec in the domain technology, granted to the role vp_technology, with
     two featured commands
 
@@ -99670,7 +100072,18 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 
     Then the added table is sorted by price
 
-    And the Results view shows one place to type'
+    And the Results view shows one place to type
+
+
+    Given an agent''s page with a chart whose query has a date, a text and a numeric column
+
+    When its author chooses the type line
+
+    Then the numeric column is offered for the values and the text column is not
+
+    When rows repeat a label and average is chosen
+
+    Then the chart draws one point for each label, at the average'
   related_reqs:
   - REQ-1008
   - REQ-1105
