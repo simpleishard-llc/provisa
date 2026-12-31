@@ -50,6 +50,7 @@ _RELATIONSHIPS = [
     model._relationship("legacy_of", ORDERS, "cust_no", LEGACY, "key"),
     model._relationship("cno_of", ORDERS, "cust_no", LEGACY, "cno", graphql_alias="by_cno"),
 ]
+_PLACED = {"called": [(LEGACY, "name")], "place": [(LEGACY, "region")]}
 _STORED = pytest.mark.parametrize("stored", [None, MVStatus.FRESH], ids=["its SQL", "stored rows"])
 
 
@@ -193,6 +194,25 @@ async def test_a_class_of_the_view_holds_the_same_rows_read_alone_and_at_an_edge
         pattern = f"(n IS party)<-[IS {edge}]-(o IS orders) COLUMNS (n.number, n.called)"
         _names, met = await _answer(engine, _graph(pattern))
         assert set(met) == {row for row in members if row[0] < 3}  # 3 placed no order
+
+
+@pytest.mark.asyncio
+@_STORED
+@_RIGHTS_CASES
+async def test_a_class_read_by_no_edge_gives_the_same_rows_in_a_pattern(
+    engine, serve, stored, rights, rows, members
+):
+    serve(stored=stored, **rights)
+    alone = await _answer(engine, "SELECT number, called FROM ontology.party")
+    met = await _answer(engine, _graph("(n IS party) COLUMNS (n.number, n.called)"))
+    assert met == alone
+    assert {row for row in met[1] if row != (None, None)} == members
+
+
+@pytest.mark.asyncio
+async def test_a_class_rule_compares_a_masked_column_with_another(engine, serve):
+    serve(rules={PARTY: "called = place"}, masks=_mask("name"), properties=_PLACED)
+    assert (await _answer(engine, "SELECT called, place FROM ontology.party"))[1] == []
 
 
 @pytest.mark.asyncio

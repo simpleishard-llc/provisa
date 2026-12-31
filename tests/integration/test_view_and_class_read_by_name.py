@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -110,8 +111,6 @@ def _rule(role: str, condition: str, **on: str) -> dict:
 
 
 _RULES = [
-    _rule("class_ruled", "sequence_no <> 12", domain_id="ontology"),
-    _rule("both_ruled", "sequence_no <> 12", domain_id="ontology"),
     _rule("both_ruled", "cno > 0", table_id="legacy"),
     _rule("view_ruled", "cno <> 2", table_id="legacy"),
     _rule("over_ruled", "s <> 12", table_id="over_legacy"),
@@ -161,15 +160,36 @@ def server():
     try:
         boot.start()
         boot.wait_all_ready(timeout=300)
+        for role in ("class_ruled", "both_ruled"):
+            _rule_on_the_class(boot, role)
         yield boot
     finally:
         boot.cleanup()
 
 
+def _rule_on_the_class(boot, role: str) -> None:
+    """A rule on a Class is saved once the model that has the Class is served."""
+    rule = (
+        'mutation { upsertRlsRule(input: {domainId: "ontology", '
+        f'roleId: "{role}", filterExpr: "sequence_no <> 12", description: "Test rule."}}) '
+        "{ success message } }"
+    )
+    status, text = _post(boot, "org_admin", "/admin/graphql", {"query": rule})
+    assert status == 200 and json.loads(text)["data"]["upsertRlsRule"]["success"], text
+    deadline = time.monotonic() + 60
+    while len(_rows(boot, role, "SELECT sequence_no FROM ontology.ledger")) == 3:
+        assert time.monotonic() < deadline, f"the rule of {role} withholds no row"
+        time.sleep(1)
+
+
 def _sent(boot, role: str, sql: str) -> tuple[int, str]:
+    return _post(boot, role, "/data/sql", {"sql": sql})
+
+
+def _post(boot, role: str, path: str, body: dict) -> tuple[int, str]:
     req = urllib.request.Request(
-        f"http://127.0.0.1:{boot.ports['http']}/data/sql",
-        data=json.dumps({"sql": sql}).encode(),
+        f"http://127.0.0.1:{boot.ports['http']}{path}",
+        data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "x-provisa-role": role},
         method="POST",
     )
