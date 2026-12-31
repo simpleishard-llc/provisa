@@ -107,6 +107,13 @@ async function answer(page: Page) {
     (url) => url.pathname.endsWith("/admin/actions"),
     (route) => route.fulfill({ json: { functions: [PET_AGE], webhooks: [] } }),
   );
+  await page.route(
+    (url) => url.pathname.includes("/admin/entity-graph/relationships/tabs-"),
+    (route) =>
+      route.fulfill({
+        json: { relation_kind: "identity", relation_kind_confirmed: false, edges: [] },
+      }),
+  );
 }
 
 const SECTIONS = ["overview", "join", "names", "meaning"] as const;
@@ -175,5 +182,6 @@ for (const width of [1280, 1900]) {
         await shot(page, info, `expanded-${kind}-${section}-${width}`);
       }
     }
+    await page.unrouteAll({ behavior: "wait" });
   });
 }
