@@ -14,7 +14,7 @@ L'accès administrateur est régi par la capacité `admin` affectée à un rôle
 
 ### Jetons d'accès personnels {: #personal-access-tokens }
 
-Un jeton d'accès personnel est accepté partout où un jeton bearer l'est, y compris sur ce point de terminaison. Vous émettez et révoquez les vôtres, car un jeton est l'identifiant propre de son détenteur. C'est pourquoi il se trouve dans votre profil de l'interface d'administration, à côté de quitter une organisation et de supprimer votre compte, et non sous une page d'administration. Un administrateur n'émet jamais de jeton au nom de quelqu'un d'autre.
+Un jeton d'accès personnel est accepté partout où un jeton bearer l'est, y compris sur ce point de terminaison. Vous émettez et révoquez les vôtres, car un jeton est l'identifiant propre de son détenteur. C'est pourquoi il se trouve dans votre profil de l'interface d'administration, à côté de quitter une organisation et de supprimer votre compte. Un administrateur n'émet jamais de jeton au nom de quelqu'un d'autre.
 
 | Route | Effet |
 | ------- | -------- |
@@ -54,6 +54,31 @@ PUT  /admin/settings
 La surface des paramètres couvre la redirection des grands résultats, l'échantillonnage et la limite de lignes par défaut, le TTL du cache de réponses, la convention de nommage, le suivi automatique des clés étrangères de relations, le DSN du magasin de matérialisation, la mémoire du moteur de fédération (`jvm_heap_gb`, `query_max_memory`, `query_max_memory_per_node`, `query_max_total_memory`, `fault_tolerant_execution`, `fault_tolerant_task_memory`, `exchange_spool_dir`) ainsi que l'ensemble de la surface de réglage du pipeline de traçage OpenTelemetry. Les limites de traversée GraphQL distante et les paramètres de niveau tiède / cache de lecture sont également exposés.
 
 La carte **Serveurs des connecteurs** nomme, pour chaque connecteur avec un serveur intégré (File Crawler, SharePoint, Salesforce, ServiceNow, Cloud Inventory, Splunk, AskAmerica), un dossier contenant un paquet de serveur compilé pour cet hôte (`connectors.<connector>.bundle_dir`, variable d'environnement `PROVISA_PGWIRE_BUNDLE_<CONNECTOR>`). Vide, le serveur du connecteur est récupéré depuis la version épinglée de `simpleishard-llc/calcite`. Défini, le dossier est utilisé tel quel : son lanceur doit se trouver à `bin/pgwire-<connector>`, et un dossier sans lui empêche le démarrage du serveur du connecteur avec une erreur nommant le paramètre ; la version n'est jamais récupérée à sa place. Le paramètre est lu à chaque démarrage du serveur d'un connecteur.
+
+**Décimaux en JSON.** `responses.exact_decimals`, sur la carte **Responses** de Admin → Settings, dit comment un décimal est écrit dans une réponse JSON. Il est désactivé à la livraison.
+
+| `responses.exact_decimals` | `numeric(10,2)` contenant 12.5 | Ce que fait un client |
+| --- | --- | --- |
+| désactivé | `12.50` | Le lit comme un nombre. Un client qui lit les nombres comme des doubles, comme JavaScript, l'arrondit au-delà d'environ 15 chiffres. |
+| activé | `"12.50"` | Lit les chiffres exacts, et convertit la chaîne là où il lui faut un nombre. |
+
+Les chiffres sont les mêmes dans les deux cas : ceux qu'écrit PostgreSQL, avec les zéros de l'échelle de la colonne et sans exposant. `NaN` et les infinis sont des chaînes dans les deux cas. La forme s'applique à GraphQL, `/data/sql`, Cypher sur HTTP, REST, JSON:API et aux flux d'événements, au premier niveau comme dans les objets et listes imbriqués. Le schéma GraphQL et les documents OpenAPI déclarent un décimal `Float` ou `number` quand le réglage est désactivé, et `String` ou `string` quand il est activé : les clients générés à partir d'eux doivent donc être régénérés après un changement.
+
+Ceux-ci gardent leur propre forme :
+
+- OData et RDF écrivent la forme que nomment leurs standards.
+- gRPC, Bolt, Arrow Flight et pgwire ne répondent pas en JSON et sont inchangés.
+- Le JSON que construit votre propre SQL (`to_json`, `json_build_object`, `json_agg`) est celui de PostgreSQL.
+- Un résultat d'outil MCP écrit un décimal comme son double le plus proche tant que le réglage est désactivé.
+- Un nœud ou une relation qu'une requête Cypher renvoie en entier (`RETURN n`) écrit ses propriétés comme des nombres dans les deux cas. `RETURN n.amount` suit le réglage.
+
+Un changement s'applique à la requête suivante, et aucune réponse mise en cache sous une valeur n'est donnée sous l'autre. Admin → Settings vous demande de le confirmer. Là où personne ne se connecte (`auth.provider: none`), définissez-le dans le fichier de configuration ou avec `PROVISA_EXACT_DECIMALS` :
+
+```yaml
+server:
+  responses:
+    exact_decimals: true
+```
 
 La posture de sécurité, `security.mode` (`standard` | `high`), s'applique au redémarrage :
 
@@ -195,7 +220,7 @@ Chaque ligne affiche quatre nombres. La correspondance de clé (Key match) est l
 
 Confidence (confiance) est la propre note du modèle, vide quand le modèle n'a pas nommé la paire. Jev est la nouvelle note de Jev, vide quand aucune clé Jev n'est configurée. Score est la moyenne géométrique des nombres qu'a une paire, de sorte qu'un non net du modèle ou de Jev tire vers le bas une forte correspondance de clé. Le score seul ordonne la liste et décide quelles lignes sont cochées au départ pour acceptation. Deux sortes de lignes ne sont jamais cochées au départ : celle notée par sa seule correspondance de clé, et une coïncidence probable, où les deux colonnes sont les ids entiers de leurs propres tables (`id` ou `<table>_id`), chaque valeur lue est distincte, et le modèle n'a pas nommé la paire. Deux tables dont les ids partent toutes deux de 1 se recouvrent ainsi sans qu'il y ait de relation entre elles.
 
-Le résultat est une liste standard. Par défaut, elle montre les paires dont le Score est de 10 % ou plus, et chaque colonne (score, cardinalité, table source, table cible et noms des colonnes correspondantes) a son propre filtre. Changez le seuil de Score ou tout autre filtre pour affiner la vue. Chaque ligne montre ce que les indices ont trouvé ; un steward accepte un candidat pour l'enregistrer comme relation, ou le rejette pour qu'il ne revienne pas lors des exécutions futures.
+Le résultat est une liste standard. Par défaut, elle montre les paires dont le Score est de 10 % ou plus, et chaque colonne a son propre filtre, du score et de la cardinalité aux noms des colonnes correspondantes. Changez le seuil de Score ou tout autre filtre pour affiner la vue. Chaque ligne montre ce que les indices ont trouvé ; un steward accepte un candidat pour l'enregistrer comme relation, ou le rejette pour qu'il ne revienne pas lors des exécutions futures.
 
 **Périmètre.** La découverte travaille dans les domaines actuellement sélectionnés dans le filtre de domaine. Ce qu'elle vérifie et ce qu'elle propose sont limités à ces domaines.
 
@@ -284,40 +309,70 @@ mutation {
 
 ### Enregistrement de sources graphe {: #graph-source-registration }
 
-Les sources Neo4j et SPARQL sont enregistrées via des endpoints REST (et non via l'API d'administration GraphQL) :
+Enregistrez une source Neo4j ou SPARQL et ses tables avec l'API GraphQL d'administration, comme le font les formulaires Sources et Register Table. Chaque table porte la requête qui produit ses lignes.
 
 **Neo4j :**
 
-```bash
+```graphql
 # 1. Register the Neo4j source
-curl -X POST http://localhost:8001/admin/sources/neo4j \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "graph", "host": "neo4j", "port": 7474, "database": "neo4j"}'
+mutation {
+  createSource(input: {
+    id: "graph"
+    type: "neo4j"
+    host: "neo4j"
+    port: 7473
+    database: "neo4j"
+    username: "reader"
+    password: "${secret:graph_password}"
+    federationHintsJson: "{\"use_https\": \"true\"}"
+    cacheTtl: 300
+  }) {
+    success
+    message
+  }
+}
+```
 
+`use_https` est la case à cocher HTTPS du formulaire. Si elle est omise, les requêtes et l'identifiant de connexion qu'elles portent passent en http simple. Une source déclarée dans la configuration le prend sous `federation_hints`, ou une adresse `https://` comme `base_url`, mais pas les deux.
+
+```graphql
 # 2. Preview a Cypher query (validates scalar projections)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/preview \
-  -H "Content-Type: application/json" \
-  -d '{"cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age"}'
-
-# 3. Register a table (runs preview+validate automatically)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "people", "cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age", "ttl": 300}'
+query {
+  neo4jPreview(
+    sourceId: "graph"
+    cypher: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+  ) {
+    rows
+    columns { name dataType }
+    error
+  }
+}
 ```
 
-**SPARQL :**
-
-```bash
-# 1. Register the SPARQL source
-curl -X POST http://localhost:8001/admin/sources/sparql \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "kg", "endpoint_url": "http://fuseki:3030/ds/sparql"}'
-
-# 2. Register a table (probes endpoint and infers columns)
-curl -X POST http://localhost:8001/admin/sources/sparql/kg/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "products", "sparql_query": "SELECT ?name ?category WHERE { ?p a :Product ; :name ?name ; :category ?category . }", "ttl": 600}'
+```graphql
+# 3. Register a table
+mutation {
+  registerTable(input: {
+    sourceId: "graph"
+    domainId: "people"
+    schemaName: "neo4j"
+    tableName: "people"
+    queryTemplate: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+    cacheTtl: 300
+    columns: [
+      { name: "name", dataType: "text", visibleTo: ["analyst"] }
+      { name: "age", dataType: "integer", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
+}
 ```
+
+**SPARQL :** les mêmes appels avec `type: "sparql"`, l'URL du point de terminaison comme `host`, et une requête `SELECT` comme `queryTemplate` de la table. Son aperçu est `sparqlPreview(sourceId, query)`.
+
+Un `updateSource` qui change l'adresse ou la connexion déplace toutes les tables déjà enregistrées sur la source. Aucune n'est enregistrée à nouveau.
 
 Une fois enregistrées, les tables apparaissent dans le schéma GraphQL et sont interrogeables comme n'importe quelle autre source.
 
@@ -359,7 +414,7 @@ POST /admin/ossie/import
 
 **Export** (`GET /admin/ossie`) construit le document YAML Ossie à partir du modèle gouverné vivant à chaque requête. Rien n'est mis en cache, le document n'est donc jamais périmé. La réponse est `text/yaml` avec un en-tête `Content-Disposition: attachment`. Le document est un modèle avec `version`, `name`, `datasets`, `relationships` et `metrics` à sa racine. Les tables deviennent des objets `dataset`, les colonnes des objets `field`, et les relations correspondent à des objets Ossie `relationship`. Un modèle sans table est refusé avec un `422`.
 
-**Import** (`POST /admin/ossie/import`) accepte un document Ossie en YAML ou JSON et détecte le format lui-même. Il analyse le document et renvoie, sous forme d'objet JSON, les enregistrements proposés de tables, de relations et de métriques. Rien n'est enregistré. Il ne lit que la forme plate du document, et un document qui enveloppe son modèle dans `semantic_model` est refusé nommément. Dans l'interface d'administration, l'écran de revue vous permet d'accepter ou d'élaguer les propositions avant tout changement.
+**Import** (`POST /admin/ossie/import`) accepte un document Ossie en YAML ou JSON et détecte le format lui-même. Il analyse le document et renvoie, sous forme d'objet JSON, les enregistrements proposés de tables, de relations et de métriques. Rien n'est enregistré. Il ne lit que la forme plate du document, et un document qui enveloppe son modèle dans `semantic_model` est refusé. Dans l'interface d'administration, l'écran de revue vous permet d'accepter ou d'élaguer les propositions avant tout changement.
 
 ### Stockage objet {: #object-storage }
 
@@ -378,7 +433,7 @@ GET  /admin/platform/orgs/{org_id}/storage
 PUT  /admin/platform/orgs/{org_id}/storage
 ```
 
-`PUT` enregistre le DSN de stockage propre à l'organisation (chiffré au repos ; jamais renvoyé par GET). Une fois défini, les matérialisations de l'organisation atterrissent dans son propre bucket et ne sont plus décomptées de l'allocation de la plateforme. Envoyer `storage_url: null` l'efface et ramène l'organisation sur le magasin de la plateforme.
+`PUT` enregistre le DSN de stockage propre à l'organisation (chiffré au repos). `GET` ne le renvoie jamais. Une fois défini, les matérialisations de l'organisation atterrissent dans son propre bucket et ne sont plus décomptées de l'allocation de la plateforme. Envoyer `storage_url: null` l'efface et ramène l'organisation sur le magasin de la plateforme.
 
 ### Chiffrement de l'organisation {: #org-encryption }
 
@@ -394,6 +449,26 @@ PUT  /admin/org-encryption
 ## GraphiQL
 
 L'API d'administration embarque GraphiQL à `GET /admin/graphql` dans le navigateur. Utilisez-le pour parcourir l'ensemble du schéma d'administration et essayer des appels.
+
+## Tableau de bord d'administration {: #admin-dashboard }
+
+La première page sous Admin vous dit si quelque chose est à corriger et comment le système est utilisé. Le sélecteur en haut règle la période sur les dernières 24 heures, les 7 derniers jours ou les 30 derniers jours.
+
+**Needs attention** n'apparaît que lorsqu'il y a quelque chose à faire. Cette section avertit que le magasin d'audit ne prend plus d'enregistrements, que des enregistrements manquent ou attendent encore d'être saisis, ou que le déploiement n'a qu'un seul administrateur de plateforme. Chaque avertissement a un bouton qui ouvre la page où vous le corrigez.
+
+**System health** a une tuile pour le moteur de fédération, la base de données de métadonnées, le cache, la boucle qui rafraîchit les vues matérialisées et les protocoles. Si un protocole s'est arrêté, sa tuile le nomme. Une tuile renvoie à ses détails, et le tableau complet est en dessous.
+
+**Model** compte vos sources, domaines, tables, vues, relations, rôles et règles de sécurité des lignes.
+
+**Use** compare la période à la précédente :
+
+| Carte | Ce qu'elle montre |
+| --- | --- |
+| Requêtes | Combien d'instructions se sont exécutées, avec une barre par heure |
+| Taux de succès du cache | La part des lectures pouvant être mises en cache auxquelles le cache a répondu, et la requête qui l'a le plus manqué |
+| Temps de requête au 95e centile | Le temps dans lequel 95 % des instructions ont terminé, et la source la plus lente |
+
+Ces chiffres viennent du journal d'audit des requêtes. Tant que ce journal est désactivé, il n'y a rien à compter, et les cartes le disent. Les lire demande le droit `observability`, et les programmes peuvent les obtenir par `GET /admin/dashboard/usage?period=7d`.
 
 ## Vues de gestion du domaine ops {: #ops-domain-management-views }
 
@@ -448,7 +523,7 @@ Le panneau de gauche liste chaque table enregistrée du domaine `ops`, triée pa
 
 ### À quoi servent les étiquettes {: #what-tags-are-for }
 
-Une étiquette est un libellé nommé que vous appliquez à une table, une colonne, une source, un rôle, une règle de lignes ou un autre objet. Elle consigne quelle obligation porte l'objet, qui en est responsable et dans quel état il se trouve. Chaque affectation peut contenir une raison, une section de politique citée, une expiration et un paramètre.
+Une étiquette est un libellé nommé que vous appliquez à un objet du modèle : une source, un domaine, une table, une colonne, une relation, une commande, une colonne de sortie de commande, un produit de données, un terme du glossaire, une règle de lignes, un rôle, une métrique ou un agent, ou encore un document de bibliothèque ou l'une de ses sections. Elle consigne quelle obligation porte l'objet, qui en est responsable et dans quel état il se trouve. Chaque affectation peut contenir une raison, une section de politique citée, une expiration et un paramètre.
 
 **Workflows ad hoc.** Une étiquette de workflow est un ensemble ordonné d'étapes, chacune portant un responsable. Affecter l'étiquette à un objet place l'objet à la première étape. Le responsable la termine et l'objet passe à la suivante. Les étapes consignent qui a agi, quand, et une note, de sorte que l'historique est la piste d'audit du workflow. Exemple : un workflow `pending-steward-review` à deux étapes, `open` puis `reviewed`. Appliquez-le à chaque table qui n'a pas de propriétaire de domaine. Le rapport Tags montre chaque table à son étape actuelle et signale celles qui sont en retard.
 
@@ -456,11 +531,13 @@ Une étiquette est un libellé nommé que vous appliquez à une table, une colon
 
 **État de développement.** Les étiquettes sont des données interrogeables. Une étiquette de cycle de vie `needs-docs` sur une colonne dont le terme du glossaire est manquant apparaît dans `tags_report` à côté de toutes les autres affectations d'étiquettes. Interrogez-la en SQL, demandez à Polly, ou rejoignez-la depuis une table dans l'explorateur Cypher.
 
+**Trouver des tables par étiquette.** Sur les pages Tables et Views, saisissez `tag:NAME` dans la zone de filtre pour lister les tables qui portent une étiquette : `tag:fact`, `tag:entity_links`, `tag:pii`. Le filtre trouve les étiquettes que Provisa dérive et celles que des personnes affectent, sur la table ou sur l'une de ses colonnes. Mettez `-` devant pour écarter ces tables, et `or` entre deux éléments pour accepter l'un ou l'autre. Le menu des étiquettes à côté de la zone écrit ce texte pour vous. Choisissez une étiquette pour l'ajouter et choisissez-la à nouveau pour la retirer. **Not generated** ajoute `-tag:entity_links -tag:library`, ce qui écarte les vues que Provisa génère.
+
 ### Rapport des étiquettes {: #tags-report }
 
 Utilisez `tags_report` pour suivre l'avancement des workflows, suivre l'état de développement et trouver les objets où des étiquettes requises manquent ou dont les citations ont dérivé.
 
-`tags_report` a une ligne pour chaque étiquette sur chaque objet. Il a aussi une ligne pour chaque étiquette requise manquant à un objet d'un type auquel l'étiquette s'applique. Polly et les clients MCP lisent les mêmes lignes dans la table meta `meta.tag_instances`. Le rapport couvre les étiquettes que quelqu'un a affectées, les étiquettes qu'une colonne hérite de son terme du glossaire, les étiquettes que Provisa dérive de l'état enregistré d'un objet, et les sections de la bibliothèque que chacune cite. Il ne montre pas encore les attestations, les barrières ni les personnes derrière chaque étiquette, et il ne montre que l'état présent.
+`tags_report` a une ligne pour chaque étiquette sur chaque objet. Il a aussi une ligne pour chaque étiquette requise manquant à un objet d'un type auquel l'étiquette s'applique. Polly et les clients MCP lisent les mêmes lignes dans la table meta `meta.tag_instances`. Le rapport couvre les étiquettes que quelqu'un a affectées, les étiquettes qu'une colonne hérite de son terme du glossaire, les étiquettes que Provisa dérive de l'état enregistré d'un objet, et les sections de la bibliothèque que chacune cite. Les attestations, les barrières et les personnes derrière chaque étiquette n'y figurent pas, et il ne montre que l'état présent.
 
 Chaque ligne porte le type, l'id, le domaine et le propriétaire de l'objet. Son nom vient de la table des noms de la dernière construction du modèle, et est vide pour les types que cette table ne nomme pas, comme les rôles. La ligne porte aussi la définition de l'étiquette, si l'étiquette est requise, et si ses affectations doivent citer une section de la bibliothèque. Une ligne affectée ajoute le paramètre, la raison, l'expiration, la finalité, la date de revue, et qui l'a affectée et quand.
 
@@ -468,7 +545,7 @@ La colonne `via` dit comment l'étiquette est arrivée sur l'objet. `assigned` s
 
 Provisa calcule les colonnes de citation et le statut chaque fois que vous lisez le rapport et n'en stocke aucune. `citations_broken` compte les sections citées qui n'existent plus. `citations_drifted` compte les sections dont le texte a changé après avoir été citées. `citation_missing` est vrai quand l'étiquette exige une citation et que l'affectation n'en a aucune. `expired` est vrai une fois la date d'expiration passée. Une ligne avec l'une de ces valeurs, une ligne `missing`, ou dont la définition d'étiquette cite une section qui a changé, a le statut `needs attention`, et `status_reason` en liste les raisons. Toute autre ligne est `clean`.
 
-Vous voyez une ligne exactement quand l'administration des étiquettes vous montrerait cette affectation. Une étiquette sur une table, une colonne, une relation, une commande, un produit de données ou une règle de lignes demande chaque domaine que l'objet touche. Une étiquette sur une source demande l'un des domaines autorisés de la source, si elle en nomme. Une étiquette sur un terme du glossaire ou un document de bibliothèque se lit comme se lit le terme ou le document. Une étiquette sur une règle de lignes demande aussi le droit `access_config`. Une étiquette sur un rôle demande `user_management`, sauf si le rôle est le vôtre. Une étiquette sur une métrique demande que la liste de rôles de la métrique nomme votre rôle.
+Vous voyez une ligne exactement quand l'administration des étiquettes vous montrerait cette affectation. Une étiquette sur une table, une colonne, une relation, une commande, un produit de données ou une règle de lignes demande chaque domaine que l'objet touche. Une étiquette sur un domaine demande ce domaine. Une étiquette sur une source demande l'un des domaines autorisés de la source, si elle en nomme. Une étiquette sur un terme du glossaire ou un document de bibliothèque se lit comme se lit le terme ou le document. Une étiquette sur une règle de lignes demande aussi le droit `access_config`. Une étiquette sur un rôle demande `user_management`, sauf si le rôle est le vôtre. Une étiquette sur une métrique demande que la liste de rôles de la métrique nomme votre rôle.
 
 Regroupez par `base_tag_id` pour voir la qualité de chaque étiquette, ou par `domain_id` ou `object_key` pour voir ce qui demande de l'attention à cet endroit.
 
@@ -535,7 +612,7 @@ WHERE d.title = 'Privacy policy';
 
 ## Aperçu de table {: #table-preview }
 
-Dépliez n'importe quelle ligne de table sur la page Tables. La section **Identity** montre un lien par surface d'interrogation sur laquelle la table est exposée, avec les mêmes icônes et le même composant que la section Access du produit de données et le panneau de détail de relation. Chaque lien ouvre l'éditeur Explore de cette surface avec une requête prête à l'exécution sur la table, à une limite de lignes, avec les noms que voit le rôle. Une surface sur laquelle la table n'est pas exposée n'affiche aucun lien.
+Dépliez n'importe quelle ligne de table sur la page Tables. La section **Identity** montre un lien par surface d'interrogation sur laquelle la table est exposée, avec les icônes que vous voyez dans la section Access d'un produit de données et dans le panneau de détail de relation. Chaque lien ouvre l'éditeur Explore de cette surface avec une requête prête à l'exécution sur la table, à une limite de lignes, avec les noms que voit le rôle. Une surface sur laquelle la table n'est pas exposée n'affiche aucun lien.
 
 Le bouton **Aperçu** ouvre une fenêtre modale de 90 % de largeur avec les données gouvernées en direct de la table.
 

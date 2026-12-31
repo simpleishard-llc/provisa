@@ -114,7 +114,7 @@ Provisa 读取代码自身的声明：Python 中的 docstring 和类型提示，
 - 在 Python 中，行类型可以是 dataclass、`TypedDict`、`NamedTuple`、Pydantic 模型或任何带注解字段的类。Pydantic 模型的行按 `model_dump(by_alias=True)` 的结果发送，因此带别名的字段会成为以别名命名的列。
 - 在 TypeScript 中，行类型可以是接口、类型别名或类。
 - `@table` 函数也可以返回或产出 Arrow 而不是行：Python 中的 pyarrow `Table`、`RecordBatch` 或 `RecordBatchReader`，或 Node 中的 apache-arrow `Table` 或 `RecordBatch`。Arrow 按原样发送，其列按名称与行类型的列匹配，行类型没有声明的任何列会被丢弃。Python 把每一列转换为其声明的类型；在 Node 中每一列必须已经是该类型。
-- 十进制列最多容纳 29 位整数位和 9 位小数。超出的值会按名称被拒绝，绝不会被舍入。
+- 十进制列最多容纳 29 位整数位和 9 位小数。超出的值会被拒绝，绝不会被舍入。
 - 注册表时，字段自身的文档会成为其列的描述：Pydantic 的 `Field(description=...)`，或 TypeScript 属性上的文档注释。
 - 宽松的行类型（Python 中的 `Any` 或 `dict`，TypeScript 中的 `any`、`unknown` 或 `Record`）没有可读取的列，因此会被拒绝并指明函数。请声明字段即为列的带类型行。带类型行的单个字段可以是宽松的；它会成为 JSON 列。
 
@@ -249,7 +249,7 @@ WHERE _nf_account_id = 'A-1042'
 - 有默认值的字段是可选的。省略时使用您的默认值。
 - 字段自身的文档（Pydantic 的 `Field(description=...)`、TypeScript 属性上的文档注释）会成为其参数的描述。
 - 数据管家仍可以把可选参数设为必填。
-- 参数是输入，从不是过滤器。与返回列同名的字段（例如 `region`）是 `_nf_region` 输入。对 `region` 列的条件则通过读取上下文到达您的函数。
+- 参数是输入。它不过滤行。与返回列同名的字段（例如 `region`）是 `_nf_region` 输入。对 `region` 列的条件则通过读取上下文到达您的函数。
 
 命令和 `@columns` 函数保留它们自己的参数，每个都是各自的参数。
 
@@ -883,11 +883,11 @@ GROUP BY region
 - **自带或另给。** 自带锁文件的代码从它安装：带锁文件的 Git 仓库、上传或文件夹，或作者发布了 `npm-shrinkwrap.json` 的 npm 包（npm 从不发布 `package-lock.json`）。大多数 npm 包和 PyPI 上的 Python 包都不自带，因此请在旁边另给一个。
 - **为什么重要。** 没有锁文件时，同一份代码的两次安装可能不同，今天通过的测试明天可能因新的依赖版本而失败。
 - **构建好的镜像本身就是固定的。** 一旦您[构建数据源的镜像](#running-on-a-remote-host)，依赖就在镜像里。锁文件对 dev 模式和每次新构建都有意义。
-- **不运行安装脚本。** npm 使用 `--ignore-scripts` 安装，Python 只安装 wheel，从不从源码分发构建。Go 在获取模块时不运行任何代码，并且每个模块都会对照代码的 `go.sum` 检查；未被其覆盖的模块会按名称被拒绝。
+- **不运行安装脚本。** npm 使用 `--ignore-scripts` 安装，Python 只安装 wheel。Go 在获取模块时不运行任何代码，并且每个模块都会对照代码的 `go.sum` 检查；未被其覆盖的模块会被拒绝。
 - **您的仓库。** 包来自您所在组织自己的 npm 仓库、PyPI 索引、Go 模块代理和 Git 主机，只需在 **Admin → Package registries** 下填写一次。公共 npm 仓库、PyPI 和 Go 模块代理无需填写。参见 [Package Registries](package-registries.md)。
 - **缓存。** 安装按代码的内容哈希缓存，同一份代码只安装一次。
 
-数据源表单会显示一个链接，指向您所选语言的参考部分：Python、Node、Go、Rust 或 Spark。该链接在应用内的 Docs 页面中打开相应部分。
+数据源表单会显示一个链接，指向您所选语言的参考部分：Python、Node、Go 或 Rust。该链接在应用内的 Docs 页面中打开相应部分。
 
 ### Node {: #node }
 
@@ -1114,7 +1114,7 @@ SDK 标签页用 `provisa.dev/sdk/go` 注册函数，这是一个普通模块，
 
 - Rust 代码是一个库 crate。Provisa 对代码的每个版本，用固定的 Rust 工具链把您的 crate 编译进它的主机一次。比该工具链更新的 `rust-version` 会被拒绝。
 - 标签写在 `///` 文档注释中，每个标签单独一行，类型来自函数的签名。crate 根部的 `pub fn` 会被提供；模块中的函数或不是 `pub` 的函数不会。
-- `@table` 或 `@stream` 函数可以不接受任何参数、接受一个包含其输入的结构体、接受它的读取上下文，或先接受输入再接受读取上下文。`Option` 字段是可选输入；其他字段是必填的。命令按值接受参数，从不借用。
+- `@table` 或 `@stream` 函数可以不接受任何参数、接受一个包含其输入的结构体、接受它的读取上下文，或先接受输入再接受读取上下文。`Option` 字段是可选输入；其他字段是必填的。命令按值接受参数。
 - 读取上下文是您声明并命名为 `ReadContext` 的结构体，带有您读取的[读取上下文](#read-context)中的字段。Provisa 按名称识别它，并给它 serde 所构成的上下文。
 - 字段的命名方式与 serde 一致：`rename`、`rename_all`、`skip`、`flatten` 和 `default` 会被读取。
 - `@table` 返回 `Vec<T>` 或 `impl Iterator<Item = T>`。`@stream` 返回迭代器；作为 `Result` 的条目会以其错误结束流。末尾的 `Result<T, E>` 是函数失败的方式。
@@ -1314,7 +1314,7 @@ func Rates(ctx context.Context, in RatesInputs) ([]Rate, error) {
 
 #### 密钥 {: #secrets }
 
-付费 API 的密钥应放在你所在组织的保管库里，而不是代码中。
+付费 API 的密钥保存在您组织的保管库中。
 
 - 在数据源表单的 **Secrets** 下，选择代码可以读取的组织密钥。在配置文件中，把它们列在数据源的 mapping 里：
 
@@ -1340,7 +1340,7 @@ const key = await (await fetch(`${process.env.PROVISA_SERVICES}/secrets/openrout
 - `PROVISA_SERVICES` 是你的代码得到的唯一环境变量。该请求与代码的其他流量走同一个出站代理，由代理自己应答；Provisa 的其他部分都无法这样访问。
 - 该地址带有只有该数据源的 worker 持有的令牌。它只能读取数据源列出的名称，worker 停止后即失效。
 - 每次读取都在当时从保管库解析密钥，因此轮换后的密钥在下一次读取时生效。
-- 数据源未列出的名称会被拒绝，无法解析的密钥也会被拒绝。拒绝信息会指明密钥，但绝不包含其值。
+- 数据源未列出的名称会被拒绝，无法解析的密钥也会被拒绝。拒绝信息会指明密钥，并省略其值。
 - 每次读取都会连同数据源、名称和时间记入组织的审计记录。任何值都不会写入日志。
 - API 所在的主机仍须在出站允许列表中。
 
@@ -1765,7 +1765,7 @@ Python 解析器是一个模块，其函数带有 docstring 标签。除非您�
 
 **`@columns`**
 
-批量列转换。每个参数是一个输入列（按行顺序的值列表），函数为每个输入行返回一个结果对象。
+批量列转换。每个参数是一个输入列，以按行顺序排列的值列表给出，函数为每个输入行返回一个结果对象。
 
 === "Docstring"
 
@@ -2011,7 +2011,7 @@ Python 解析器是一个模块，其函数带有 docstring 标签。除非您�
 
 **`@discover`**
 
-单个函数，其返回值（一个 `provisa_services.Discovered`）在读取时生成表、查询和命令。生成的条目对每种类型共用一个处理函数。
+单个函数，其返回值 `provisa_services.Discovered` 在读取时生成表、查询和命令。生成的条目对每种类型共用一个处理函数。
 
 SDK 没有 `@discover` 装饰器：请把它写在 docstring 中。`@discover` 仅在 Python 中可用。
 
@@ -2064,7 +2064,7 @@ def discover_feeds() -> Discovered:
 
 Node 解析器是一个 TypeScript 包。标签写在 JSDoc 注释中；类型来自 TypeScript。可选的 `@provisa/sdk` 包用带品牌的类型包装每个函数，这样您的类型检查器可以在 Provisa 读取代码之前让它遵守其标签的规则。
 
-#### 标签 {: #tags }
+#### 标签 {: #tags_1 }
 
 **`@table`**
 
@@ -2511,7 +2511,7 @@ export async function storeRegionChanges(
 
 Node 读取 Python 读取的每个标签，但 `@discover` 除外，它只从 Python 代码源读取。
 
-#### 参数类型 {: #parameter-types }
+#### 参数类型 {: #parameter-types_1 }
 
 | 参数 | 类型 | 说明 |
 |---|---|---|
@@ -2532,7 +2532,7 @@ Node 读取 Python 读取的每个标签，但 `@discover` 除外，它只从 Py
 | `Timestamp` | `Date` | timestamp |
 | `Json` | `unknown` | json |
 
-#### 结果类型别名 {: #result-type-aliases }
+#### 结果类型别名 {: #result-type-aliases_1 }
 
 | 别名 | 展开为 | 用途 |
 |---|---|---|
@@ -2548,7 +2548,7 @@ Go 解析器是一个包。标签写在文档注释中；类型来自函数的�
 
 在输入结构体之后接受 `provisa_services.ReadContext`（或 SDK 的 `provisa.ReadContext`）的函数会得到读取上下文。Go 不提供 `@discover`。
 
-#### 标签 {: #tags }
+#### 标签 {: #tags_2 }
 
 **`@table`**
 
@@ -3203,13 +3203,13 @@ Go 解析器是一个包。标签写在文档注释中；类型来自函数的�
 
 **`@discover`**
 
-Go 不提供：`@discover` 只从 Python 代码源读取，带有它的 Go 函数会按名称被拒绝。
+Go 不提供：`@discover` 只从 Python 代码源读取，带有它的 Go 函数会被拒绝。
 
 #### 字段命名 {: #field-naming }
 
 字段的命名方式与 `encoding/json` 一致：用 `json` 结构体标签，没有标签时用 Go 字段名。带有具名常量的 `string` 类型是这些值的枚举。`time.Time` 是时间戳。
 
-#### 列类型别名 {: #column-type-aliases }
+#### 列类型别名 {: #column-type-aliases_1 }
 
 它们来自 `provisa.dev/sdk/go`。
 
@@ -3234,7 +3234,7 @@ Rust 解析器是一个库 crate。标签写在 `///` 文档注释中；类型�
 
 Rust 函数既不是 `async` 也不是泛型。Rust 读取 Python 读取的每个标签，但 `@discover` 除外，它只从 Python 代码源读取。
 
-#### 标签 {: #tags }
+#### 标签 {: #tags_3 }
 
 把每个标签单独写在函数文档注释的一行，或者在 crate 根部用 SDK 宏注册函数。
 
@@ -3890,7 +3890,7 @@ Rust 的 loader 返回从每个键的哈希到该键的行的映射，即 `HashM
     provisa_sdk::table!(fetch, requires = "REGION", secret = "API_KEY");
     ```
 
-#### 参数类型 {: #parameter-types }
+#### 参数类型 {: #parameter-types_2 }
 
 | 参数 | 类型 | 说明 |
 |---|---|---|
@@ -3899,11 +3899,11 @@ Rust 的 loader 返回从每个键的哈希到该键的行的映射，即 `HashM
 | 表参数 | 代码声明并命名为 `TableRef<Row>` 的泛型结构体 | 仅用于 `@command` 和 `@query`。行类型的字段声明输入列。 |
 | 命令参数 | serde 可解码的任何类型，按值接受 | 从不借用。 |
 
-#### 字段命名 {: #field-naming }
+#### 字段命名 {: #field-naming_1 }
 
 字段的命名方式与 serde 一致：`rename`、`rename_all`、`skip`、`flatten` 和 `default` 都会被读取。由单元变体组成的枚举成为其变体名称（或它们的 `rename` 值）的枚举。
 
-#### 列类型别名 {: #column-type-aliases }
+#### 列类型别名 {: #column-type-aliases_2 }
 
 它们来自 `provisa-sdk`。
 
@@ -3928,137 +3928,3 @@ Rust 的 loader 返回从每个键的哈希到该键的行的映射，即 `HashM
 SDK 没有 serde 依赖，因此它既不声明 `TableRef` 也不声明 `ReadContext`。请在您的 crate 中各自声明；Provisa 按名称识别它们。
 
 ---
-
-### Spark 参考 {: #spark-reference }
-
-Spark 数据源没有脚本。它是到集群的连接，集群所持有的内容由其目录提供。集群不持有的逻辑是普通的 Python 代码源：其函数按数据源的名称打开 Spark 数据源的会话，并在该数据源的集群上运行。
-
-该 Python 代码源需要在它自己的依赖中包含 Spark Connect 客户端：`pyspark-client`，版本与集群的 Spark 一致。PyPI 仅提供它的 sdist，而代码源只安装 wheel，因此请随代码一起提供它的 wheel，在代码的 `requirements.txt` 中按路径和哈希指明，或者从组织的包索引提供该 wheel。worker 通过其出口代理访问集群，因此集群的主机必须在出口允许列表中（[沙箱](#the-sandbox)），与代码调用的任何地址一样。
-
-#### 打开会话 {: #opening-a-session }
-
-`provisa_services.spark.session(name)` 返回名为 `name` 的 Spark 数据源所在集群上的 `SparkSession`：即数据源自己的集群，或者当数据源没有指定集群时为组织的默认 Spark 集群，并使用其存储的凭据。Provisa 会把打开的每个会话记录到组织的审计记录中。
-
-=== "Docstring"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-
-
-    @dataclass
-    class SalesRow:
-        region: str
-        amount: float
-
-
-    def sales() -> list[SalesRow]:
-        """Daily sales by region.
-
-        @table
-        """
-        spark = ps.spark.session("lakehouse")
-        df = spark.sql("SELECT region, SUM(amount) AS amount FROM delta.sales GROUP BY region")
-        return [SalesRow(r.region, r.amount) for r in df.collect()]
-    ```
-
-=== "SDK"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_sdk import table
-
-
-    @dataclass
-    class SalesRow:
-        region: str
-        amount: float
-
-
-    @table
-    def sales() -> list[SalesRow]:
-        """Daily sales by region."""
-        spark = ps.spark.session("lakehouse")
-        df = spark.sql("SELECT region, SUM(amount) AS amount FROM delta.sales GROUP BY region")
-        return [SalesRow(r.region, r.amount) for r in df.collect()]
-    ```
-
-#### 集群上的受治理表 {: #governed-tables-on-the-cluster }
-
-`@query` 可以把受治理的 Provisa 表作为 `TableRef` 参数。`provisa_services.spark.dataframe(session, table)` 以调用角色的身份通过 Arrow Flight SQL 读取该表，并把它的行作为 `DataFrame` 交给会话，因此集群只看到该角色可以读取的行和列。
-
-=== "Docstring"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_services import TableRef
-
-
-    @dataclass
-    class Order:
-        region: str
-        amount: float
-
-
-    @dataclass
-    class Total:
-        region: str
-        amount: float
-
-
-    def regional_totals(orders: TableRef[Order]) -> list[Total]:
-        """Totals of governed orders by region.
-
-        @query
-        """
-        spark = ps.spark.session("lakehouse")
-        frame = ps.spark.dataframe(spark, orders).groupBy("region").sum("amount")
-        return [Total(r[0], r[1]) for r in frame.collect()]
-    ```
-
-=== "SDK"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_sdk import query
-    from provisa_services import TableRef
-
-
-    @dataclass
-    class Order:
-        region: str
-        amount: float
-
-
-    @dataclass
-    class Total:
-        region: str
-        amount: float
-
-
-    @query
-    def regional_totals(orders: TableRef[Order]) -> list[Total]:
-        """Totals of governed orders by region."""
-        spark = ps.spark.session("lakehouse")
-        frame = ps.spark.dataframe(spark, orders).groupBy("region").sum("amount")
-        return [Total(r[0], r[1]) for r in frame.collect()]
-    ```
-
-#### 调用 {: #calls }
-
-| 调用 | 它给您什么 |
-|---|---|
-| `provisa_services.spark.session(name)` | 名为 `name` 的 Spark 数据源所在集群上的 `SparkSession`，使用其存储的凭据。 |
-| `provisa_services.spark.dataframe(session, table)` | 把受治理的 `TableRef` 参数作为该会话上的 `DataFrame`，以调用角色的身份通过 Arrow Flight SQL 读取。 |
-
-#### 列类型 {: #column-types }
-
-适用与任何 Python 解析器相同的 Python 类型映射。参见 [Python 参考](#python-reference)中的列类型表。
-

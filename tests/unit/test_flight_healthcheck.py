@@ -28,22 +28,21 @@ def _server(state) -> ProvisaFlightServer:
     return server
 
 
-def test_the_report_of_a_worker_with_no_control_plane_has_the_health_shape(monkeypatch):
+def test_the_report_of_a_worker_with_no_control_plane_has_the_health_shape(
+    monkeypatch, control_plane
+):
     monkeypatch.delenv("PROVISA_LAUNCH_ID", raising=False)
     monkeypatch.delenv("PROVISA_WORKERS", raising=False)
 
-    async def _no_nodes(_db):
-        return []
-
-    monkeypatch.setattr("provisa.core.platform_state.nodes.live", _no_nodes)
+    platform = control_plane.platform
     report = asyncio.run(
         health_report_mod.health_report(
             SimpleNamespace(
                 org_id="default",
                 model_db=None,
                 tenant_db=None,
-                admin_db=object(),
-                platform_state_db=object(),
+                admin_db=platform,
+                platform_state_db=platform,
             )
         )
     )

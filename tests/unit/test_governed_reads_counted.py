@@ -64,7 +64,9 @@ def _served(rule: str | None, meta_for: str = "analyst"):
             [
                 _col("id"),
                 _col("note", "varchar"),
-                _col("meta", "json", meta_for),
+                # As a composite is registered (ir_types.composite_typing): JSON has no fields.
+                _col("meta", "json", meta_for)
+                | {"native_type": "ev_meta", "native_platform": "postgresql"},
                 _col("ssn", "varchar", "owner"),
             ],
         ),

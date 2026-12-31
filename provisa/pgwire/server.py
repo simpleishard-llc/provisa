@@ -2568,7 +2568,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         if written is tree:
             return statement
         # What reads the statement next is handed its text, and the tree it was written from.
-        return ClientStatement(written.sql(dialect="postgres"), written)
+        return statement.written(written)
 
     def _registered_native(self, table: Any, name: str) -> str | None:
         """The type the source gives a column of the table a statement names, read as governance
@@ -2609,7 +2609,8 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             # no reads: the result is not held for that Execute.
             if placeholder_count(statement):
                 undescribed = xml_mapping.undescribed(stripped)
-                return self._execute_sql_bound(ClientStatement(undescribed), None, None, said=said)
+                example = ClientStatement(undescribed, written_from=statement)
+                return self._execute_sql_bound(example, None, None, said=said)
             return self._execute_sql_bound(statement, params, None, said=said)
         advisory = _advisory_call(statement)
         if advisory is not None and placeholder_count(statement):
@@ -2770,7 +2771,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             )
             holder = fn.parent if isinstance(fn.parent, exp.Dot) else fn
             holder.replace(written)
-        return ClientStatement(tree.sql(dialect="postgres"), tree)
+        return statement.written(tree)
 
     def _server_function(self, function: _ServerFunctionCall) -> Any:  # REQ-2167
         """pg_backend_pid(), pg_cancel_backend(pid) or pg_terminate_backend(pid[, timeout]), on
@@ -2961,7 +2962,10 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             reads = _SessionReads(self)
             folded = xml_mapping.fold(stripped, reads, params)
             result = self._execute_sql_bound(
-                ClientStatement(folded.strip()), None, result_fmt, said=said
+                ClientStatement(folded.strip(), written_from=statement),
+                None,
+                result_fmt,
+                said=said,
             )
             result.warnings = (*result.warnings, *reads.warnings)
             return result
