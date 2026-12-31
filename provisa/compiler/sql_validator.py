@@ -1728,11 +1728,13 @@ def _may_read_hidden(  # REQ-039
 
 
 def _hides(tid: int, name: str, gov_ctx: GovernanceContext) -> bool:
-    """Whether ``name``, in any letter case, is a column of table ``tid`` the role is not served."""
-    hidden = _hidden_columns(tid, gov_ctx)
-    if read_name(gov_ctx, tid, name) in hidden:
+    """Whether ``name``, in any letter case, is a column of table ``tid`` the role is not served.
+    One a served column is published under is that column, whatever else is stored under it."""
+    hidden, served = _hidden_columns(tid, gov_ctx), served_columns(tid, gov_ctx)
+    read = read_name(gov_ctx, tid, name)
+    if read in hidden:
         return True
-    if any(folded(name) == folded(c) for c in served_columns(tid, gov_ctx)):
+    if read in served or any(folded(name) == folded(c) for c in served):
         return False
     return any(folded(name) == folded(c) for c in hidden)
 
