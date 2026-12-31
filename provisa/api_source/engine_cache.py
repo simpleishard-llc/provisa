@@ -448,7 +448,8 @@ def _create_and_insert_directly_against_store(
     tbl = Table(table_name, md, *[Column(c.name, _column_type(c)) for c in columns])
     engine = sync_engine_from_url(dsn)
     try:
-        with engine.begin() as sa_conn:
+        # REQ-2087: told here, before its words are put in the error raised below.
+        with source_errors(of_a_role=True), engine.begin() as sa_conn:
             tbl.create(sa_conn, checkfirst=True)
             if rows:
                 col_names = [c.name for c in columns]
@@ -470,6 +471,9 @@ def _create_and_insert_directly_against_store(
     )
 
 
+# REQ-2087: the rows are not yet read by the role's rules, so an error of the store is told as a
+# role's. Around the whole of it: what is caught inside reads the store's own words.
+@source_errors(of_a_role=True)
 def create_and_insert(  # REQ-318, REQ-309, REQ-327, REQ-280
     conn, loc: CacheLocation, table_name: str, rows: list[dict], columns: list
 ) -> None:

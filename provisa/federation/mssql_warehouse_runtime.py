@@ -102,7 +102,7 @@ def _tsql_type(ir_type: str) -> str:
     return t
 
 
-def _coerce(value: Any, ir_type: str) -> Any:
+def _coerce(value: Any, ir_type: str, column: str) -> Any:
     """A landed value, ODBC-bindable for its column's T-SQL type (REQ-1633/REQ-1730): a source's own
     adapter hands back its native string forms (Elasticsearch's own ``date`` fields are ISO-8601 with
     a trailing ``Z``, e.g. ``"2025-03-01T09:15:00Z"``), which pyodbc cannot implicitly cast to
@@ -114,9 +114,9 @@ def _coerce(value: Any, ir_type: str) -> Any:
         return None
     canonical = to_ir(ir_type)
     if canonical in ("timestamp", "timestamptz", "date", "time") and isinstance(value, str):
-        import datetime
+        from provisa.federation.materialize_exec import parsed_iso
 
-        parsed = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = parsed_iso(value, column, canonical)
         if canonical == "date":
             return parsed.date()
         if canonical == "time":
@@ -478,7 +478,7 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
                 col_types = dict(columns)
                 cur.executemany(
                     _tsql(insert),
-                    [tuple(_coerce(r.get(c), col_types[c]) for c in colnames) for r in rows],
+                    [tuple(_coerce(r.get(c), col_types[c], c) for c in colnames) for r in rows],
                 )
             self._conn.commit()
         finally:
