@@ -33,6 +33,7 @@ from sqlalchemy import insert, select, update
 from provisa.api import model_reload
 from provisa.api.org_runtime import OrgRuntime
 from provisa.core import config_stamp, config_watch, model_epochs, source_indexes, sync_pool
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import mv_build_state
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
@@ -43,6 +44,7 @@ from provisa.federation.replica_address import ReplicaRoutes
 from provisa.federation.replica_target import PostgresIndexer
 from provisa.federation.runtime import EngineRuntime
 from tests.bound_statements import handed
+from tests.copies_settled import copies_settled
 
 pytestmark = pytest.mark.unit
 
@@ -1000,6 +1002,77 @@ async def test_a_copy_is_read_per_row_where_its_index_is_looked_up_by_the_parent
     turn = held.runtime.source_indexes.turns
     await source_indexes.read_copies(held.state)
     assert held.runtime.source_indexes.turns == turn
+
+
+async def test_a_copy_s_change_ends_the_kept_reads_of_its_table_alone(copies, monkeypatch):
+    """A view's copy answers reads that name only the tables it is built from: its change ends
+    every kept read."""
+    held, con = copies
+    _fill(held, con, "bigint", "bigint")
+    held.state.tables = [
+        {"id": number, "source_id": "shop", "schema_name": "public", "table_name": name}
+        for number, name in ((1, "p"), (2, "c"))
+    ]
+    heard: list[Any] = []
+    monkeypatch.setattr(held.runtime, "served", True)
+    monkeypatch.setattr(model_epochs, "_watcher", lambda: heard.append("all"))
+    monkeypatch.setattr(model_epochs, "_tables_watcher", lambda ids: heard.append(set(ids)))
+    await held.land("p", "a")
+    await held.land("c", "k")
+    await held.index()
+    heard.clear()
+    before = model_epochs.current()
+
+    await source_indexes.read_copies(held.state)  # as they were
+    assert heard == [] and model_epochs.current() == before
+    await held.land("c", "k")  # its index is to be built again
+    await source_indexes.read_copies(held.state)
+    await held.index()
+    if held.kind == "view":
+        assert heard == ["all", "all"]
+    else:
+        assert heard == [{2}, {2}] and model_epochs.current() == before
+
+
+@pytest.mark.parametrize("copies", ["view"], indirect=True)
+async def test_a_view_stored_where_a_table_s_replica_would_be_ends_every_kept_read(
+    copies, monkeypatch
+):
+    """An entity view is stored at the replica address of its own registration
+    (``entities.views.stored_target``), and is a view all the same."""
+    held, _con = copies
+    held.state.tables = [
+        {"id": 7, "source_id": DERIVED_SOURCE_ID, "schema_name": "crm", "table_name": "person"}
+    ]
+    at = held.engine.engine.backend.replica_address(
+        held.state, source_id=DERIVED_SOURCE_ID, schema_name="crm", table_name="person"
+    )
+    held.at["p"] = (at.schema, at.table)
+    heard: list[Any] = []
+    monkeypatch.setattr(held.runtime, "served", True)
+    monkeypatch.setattr(model_epochs, "_watcher", lambda: heard.append("all"))
+    monkeypatch.setattr(model_epochs, "_tables_watcher", lambda ids: heard.append(set(ids)))
+    await held.land("p", "a")
+    await source_indexes.read_copies(held.state)
+    assert heard == ["all"]
+
+
+async def test_a_server_has_settled_once_it_has_read_its_copies_indexes_as_built(copies):
+    """What a test of kept reads waits for (``tests.settled_main``)."""
+    held, con = copies
+    _fill(held, con, "bigint", "bigint")
+    await held.land("p", "a")
+    if held.kind == "replica":
+        assert not await copies_settled(held.state)  # its index is still to build
+    async with held.ledger.acquire() as conn:
+        for item in await replica_indexes.due(conn, lambda: "store-a"):
+            schema, table = item.address or held.at[item.key[2]]
+            indexer = PostgresIndexer(held.dsn, schema=schema, table=table)
+            await replica_indexes.build_due(held.ledger, item, indexer)
+    assert held.runtime.source_indexes.copies == {}  # built, and not read yet
+    assert await copies_settled(held.state)
+    (known,) = held.runtime.source_indexes.copies.values()
+    assert [column.name for index in known.indexes for column in index] == ["a"]
 
 
 async def test_a_landing_that_keeps_the_table_records_its_index_s_types_again(copies):

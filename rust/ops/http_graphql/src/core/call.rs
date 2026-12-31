@@ -140,6 +140,7 @@ impl<S> Call<'_, S> {
             until: self.until,
             stop: self.stop,
             warnings,
+            begun: false,
             owed: None,
         };
         answer.advance().map_err(|stopped| stopped.short(0))?;
@@ -208,6 +209,8 @@ pub struct Answering {
     until: Instant,
     stop: Stop,
     warnings: Vec<Arc<str>>,
+    /// Whether its client was told that it has begun (`Answering::begun`).
+    begun: bool,
     /// None until its first rows are encoded, and once it is recorded.
     owed: Option<Owed>,
 }
@@ -230,25 +233,49 @@ impl Answering {
         &self.warnings
     }
 
+    /// How many rows it has in all; None while more may come.
+    pub fn rows(&self) -> Option<u64> {
+        let given = self.limit.map_or(self.read, |limit| self.read.min(limit));
+        (self.ended && self.failed.is_none()).then_some(given)
+    }
+
+    /// Its client was told that the answer has begun, before any of its rows: Python can answer the
+    /// request no more, so every failure from now on is recorded here.
+    pub fn begun(mut self) -> Self {
+        self.begun = true;
+        self
+    }
+
     /// At most `most` of its rows: fewer when no more are encoded, so a front that owes its client
     /// more takes again. After the last rows encoded it waits for the next, to say whether there
     /// are any.
     ///
     /// Its failure ends the answer, and is recorded here with the rows given before it. One that
     /// is Python's (`Stopped::Python`) before any row was given leaves no record: Python may
-    /// answer the request whole.
-    pub fn take(mut self, most: u64) -> Result<Taken, Stopped> {
+    /// answer the request whole, unless its client was told that it has begun.
+    pub fn take(self, most: u64) -> Result<Taken, Stopped> {
+        self.next(most, true)
+    }
+
+    /// As `take`, of rows its client wants none of: they are read, and its record counts none.
+    pub fn skip(self, most: u64) -> Result<Taken, Stopped> {
+        self.next(most, false)
+    }
+
+    fn next(mut self, most: u64, given: bool) -> Result<Taken, Stopped> {
         let late = || (Instant::now() >= self.until).then_some(Cancelled::Deadline);
         if let Some(why) = self.stop.asked().or_else(late) {
             return Err(self.fail(Stopped::Source(cut_off(why))));
         }
-        if let Some(why) = self.failed.take() {
-            return Err(self.fail(why));
+        if self.held.left() == 0 {
+            if let Some(why) = self.failed.take() {
+                return Err(self.fail(why));
+            }
         }
         let rows = usize::try_from(most).map_or(self.held.left(), |most| most.min(self.held.left()));
         let bytes = self.held.take(rows);
-        self.given += rows as u64;
-        if self.held.left() == 0 && !self.ended {
+        self.given += if given { rows as u64 } else { 0 };
+        if self.held.left() == 0 && !self.ended && self.failed.is_none() {
             self.failed = self.advance().err();
         }
         let (rows, more) = (rows as u64, self.held.left() > 0 || self.failed.is_some());
@@ -259,31 +286,59 @@ impl Answering {
         Ok(Taken { bytes, rows, rest: None, cut: self.cut })
     }
 
+    /// Reads what is left of it now, encoded and held here until it is taken: its connection is given
+    /// back when this returns, for the thread that is about to ask for another. What ended it part
+    /// way is said once the rows before it were given.
+    pub fn read_whole(&mut self) {
+        while !self.ended && self.failed.is_none() {
+            self.failed = self.receive().err();
+        }
+    }
+
     /// Waits for the next rows and encodes them, all it held being given.
     fn advance(&mut self) -> Result<(), Stopped> {
         while self.held.left() == 0 && !self.ended {
-            // Nothing is said only when the read itself broke.
-            let lost = || Stopped::Source(Failure::Lost("the read ended without a word".into()));
-            let Batch { rows, zone, last } = self.batches.blocking_recv().ok_or_else(lost)??;
-            let writer = self.writer.get_or_insert_with(|| self.encoder.open(zone.as_deref()));
             self.held = Held::default();
-            let Held { text, ends, .. } = &mut self.held;
-            writer.push(rows, text, ends)?;
-            self.read += ends.len() as u64;
-            self.ended = last;
-            let past = self.limit.map_or(0, |limit| self.read.saturating_sub(limit));
-            if past > 0 {
-                let kept = ends.len().saturating_sub(past as usize);
-                ends.truncate(kept);
-                text.truncate(ends.last().copied().unwrap_or(0));
-                (self.cut, self.ended) = (true, true);
-            }
+            self.receive()?;
         }
         Ok(())
     }
 
+    /// Waits for the next batch and encodes it, after those it holds.
+    fn receive(&mut self) -> Result<(), Stopped> {
+        // Nothing is said only when the read itself broke.
+        let lost = || Stopped::Source(Failure::Lost("the read ended without a word".into()));
+        let Batch { rows, zone, last } = self.batches.blocking_recv().ok_or_else(lost)??;
+        let writer = self.writer.get_or_insert_with(|| self.encoder.open(zone.as_deref()));
+        let Held { text, ends, .. } = &mut self.held;
+        let (rows_before, text_before) = (ends.len(), text.len());
+        if let Err(why) = writer.push(rows, text, ends) {
+            // Of a batch that fails part way, none is given.
+            ends.truncate(rows_before);
+            text.truncate(text_before);
+            return Err(why.into());
+        }
+        self.read += (ends.len() - rows_before) as u64;
+        self.ended = last;
+        let past = self.limit.map_or(0, |limit| self.read.saturating_sub(limit));
+        if past > 0 {
+            let kept = ends.len().saturating_sub(past as usize);
+            ends.truncate(kept);
+            text.truncate(ends.last().copied().unwrap_or(0));
+            // The statement has no row after that one: it is let end, so its connection is kept.
+            while !last && matches!(self.batches.blocking_recv(), Some(Ok(Batch { last: false, .. }))) {}
+            (self.cut, self.ended) = (true, true);
+        }
+        Ok(())
+    }
+
+    /// Its deadline passed while its client held it: it ends, and its record says so.
+    pub fn expired(mut self) {
+        self.fail(Stopped::Source(cut_off(Cancelled::Deadline)));
+    }
+
     fn fail(&mut self, why: Stopped) -> Stopped {
-        if self.given == 0 && matches!(why, Stopped::Python(_)) {
+        if self.given == 0 && !self.begun && matches!(why, Stopped::Python(_)) {
             self.owed = None;
         }
         self.record(500);
@@ -293,7 +348,8 @@ impl Answering {
     /// Hands over the record it owes, once: the rows given, over the time they took.
     fn record(&mut self, status: u16) {
         let Some(Owed { record, begun, whole, cut }) = self.owed.take() else { return };
-        if let Some(room) = if self.cut { cut } else { whole } {
+        // That the limit cut it is known to a client that was given its last row.
+        if let Some(room) = if self.cut && self.held.left() == 0 { cut } else { whole } {
             let (duration, at) = (begun.elapsed(), SystemTime::now());
             room.record(Pending { duration, at, status, rows: Some(self.given), ..record });
         }
