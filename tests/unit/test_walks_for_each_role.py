@@ -593,3 +593,133 @@ async def test_a_walk_over_more_relationships_than_are_written_out_is_refused_so
     assert f"at most {MOST_TAKEN} relationships" in said.message
     assert read
     assert max(read) < 3 * join_guard._JUDGED_FIRST
+
+
+#: OWNS alone leads from people to pets, by one foreign key: each path to a pet is its one hop.
+_ONE_LINK = Model((("OWNS", "pet_id", PETS),))
+#: Two foreign keys from people to pets, each a relationship of its own.
+_TWO_LINKS = Model((("OWNS", "pet_id", PETS), ("WALKS", "car_id", PETS)))
+
+
+def _or_none(
+    model: Model, role: str, start: int, end: int, most: int, start_held=lambda _: True
+) -> list[list]:
+    """Each node of ``start`` with the end of each of its walks to ``end``, or with null where it
+    has none or ``start_held`` does not hold of its name."""
+    trails = [nodes for nodes, _ in _trails(model, role, start, end, 1, most, True)]
+    rows = [[nodes[0], nodes[-1]] for nodes in trails if start_held(nodes[0])]
+    found = {name for name, _ in rows}
+    names = [name for (table, _), name in _names(role).items() if table == start]
+    return rows + [[name, None] for name in names if name not in found]
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize(
+    ("condition", "held"),
+    [
+        ("z.name = 'Ann'", lambda name: name == "Ann"),
+        ("z.name IN ['Ann', 'Bo']", lambda name: name in ("Ann", "Bo")),
+        ("z.name IS NOT NULL", lambda _: True),
+        ("NOT z.name = 'Ann'", lambda name: name != "Ann"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("model", "walk", "most"),
+    [
+        (_ONE_LINK, "[:OWNS*1..2]", 1),
+        (_ONE_LINK, "[:OWNS*1..1]", 1),
+        (_ONE_LINK, "[:OWNS*]", 1),
+        (_APART, "[*1..2]", 2),  # one written out hop by hop
+    ],
+)
+async def test_an_optional_walk_with_a_condition_on_its_start(
+    governed, pg, role, model, walk, most, condition, held
+):
+    """The condition is on the start's row, which the walk's end is no pairing of (V002)."""
+    expected = _or_none(model, role, PEOPLE, PETS, most, held)
+    for path in ("", "p = "):
+        query = (
+            f"MATCH (z:People) OPTIONAL MATCH {path}(z)-{walk}-(g:Pets) WHERE {condition} {_BOTH}"
+        )
+        await _holds(governed, pg, query, model, role, expected)
+
+
+@pytest.mark.parametrize("role", _ROLES)
+async def test_an_optional_walk_with_a_condition_on_each_end(governed, pg, role):
+    rows = [["Ann", "Rex"], ["Bo", None], ["Cy", None]]
+    await _holds(
+        governed,
+        pg,
+        "MATCH (z:People) OPTIONAL MATCH (z)-[:OWNS*1..2]-(g:Pets) "
+        f"WHERE z.name = 'Ann' AND g.name = 'Rex' {_BOTH}",
+        _ONE_LINK,
+        role,
+        [row for row in rows if row[0] in _names(role).values()],
+    )
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("bounds", ["*1..2", "*1..1", "*"])
+@pytest.mark.parametrize("walk", ["(z:People)-[:OWNS{}]-(g:Pets)", "(z:Pets)-[:OWNS{}]-(g:People)"])
+async def test_a_walk_in_a_call_is_answered(governed, pg, role, bounds, walk):
+    """DuckDB fails on a walk's relations inside a CALL's body."""
+    start, end = (PEOPLE, PETS) if "z:People" in walk else (PETS, PEOPLE)
+    label = "People" if start == PEOPLE else "Pets"
+    body = walk.format(bounds).replace(f"(z:{label})", "(z)")
+    await _holds(
+        governed,
+        pg,
+        f"MATCH (z:{label}) CALL {{ WITH z MATCH {body} RETURN g.name AS x }} "
+        "RETURN z.name AS a, x",
+        _ONE_LINK,
+        role,
+        [[nodes[0], nodes[-1]] for nodes, _ in _trails(_ONE_LINK, role, start, end, 1, 2, True)],
+    )
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize(
+    ("model", "bounds"),
+    [
+        (_ONE_LINK, "*1..1"),
+        (_ONE_LINK, "*1..2"),
+        (_ONE_LINK, "*"),
+        (_TWO_LINKS, "*1..1"),
+        (_TWO_LINKS, "*1..2"),
+    ],
+)
+async def test_a_walk_from_a_keyless_start_whose_routes_are_every_path(
+    governed, pg, role, bounds, model
+):
+    """The start is read once, joined along each route, so no key of it is compared."""
+    model = model._replace(keyless=frozenset({PEOPLE}))
+    walk = f"(z)-[{bounds}]-(g:Pets)"
+    found = _or_none(model, role, PEOPLE, PETS, 2)
+    await _holds(
+        governed, pg, f"MATCH (z:People) OPTIONAL MATCH {walk} {_BOTH}", model, role, found
+    )
+    await _holds(
+        governed,
+        pg,
+        f"MATCH (z:People) MATCH {walk} {_BOTH}",
+        model,
+        role,
+        [row for row in found if row[1] is not None],
+    )
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("bounds", ["*1..2", "*2.."])
+async def test_a_walk_from_a_keyless_start_that_reaches_no_end_is_null(governed, pg, role, bounds):
+    """BOSS is of people alone, whatever keys the tables register."""
+    model = _APART._replace(keyless=frozenset({PEOPLE, PETS}))
+    people = [name for (table, _), name in _names(role).items() if table == PEOPLE]
+    walk = f"(z)-[:BOSS{bounds}]-(g:Pets)"
+    await _holds(
+        governed,
+        pg,
+        f"MATCH (z:People) OPTIONAL MATCH {walk} {_BOTH}",
+        model,
+        role,
+        [[name, None] for name in people],
+    )
