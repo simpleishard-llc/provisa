@@ -1449,6 +1449,18 @@ CREATE TABLE IF NOT EXISTS glossary_term_sources (
     UNIQUE (term_id, catalog)
 );
 
+-- REQ-2178: the commands that carry a term out, linked by a steward. Kept apart from
+-- glossary_term_refs, which bind a term to data: this link grounds nothing. The command is held by
+-- name, no FK, as a command's registry splits across two tables. Mirrors
+-- schema_org.glossary_term_commands.
+CREATE TABLE IF NOT EXISTS glossary_term_commands (
+    id           SERIAL PRIMARY KEY,
+    term_id      INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
+    command_name TEXT NOT NULL,
+    tenant_id    UUID,
+    UNIQUE (term_id, command_name)
+);
+
 -- People who can answer questions about the term or who authored its definition.
 CREATE TABLE IF NOT EXISTS glossary_term_experts (
     id        SERIAL PRIMARY KEY,

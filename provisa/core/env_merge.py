@@ -597,6 +597,9 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         needs.update(kind_path(COMMANDS_DIR, name) for name in body.get("commands", []))
     elif kind == "glossary_terms":
         needs.update(edge["to"] for edge in body.get("edges") or [])
+        needs.update(  # REQ-2178: the commands that carry it out
+            kind_path(COMMANDS_DIR, link["command_name"]) for link in body.get("commands") or []
+        )
         # REQ-2281 (amended 2026-12-03): its entity block's canonical sources' tables.
         for block in body.get("entity") or []:
             needs.update(c["table"] for c in block.get("canonical") or [])

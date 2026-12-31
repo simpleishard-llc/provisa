@@ -1233,6 +1233,17 @@ glossary_term_sources = Table(
     UniqueConstraint("term_id", "catalog"),
 )
 
+# REQ-2178: the commands that carry a term out, by name; it grounds nothing. See schema.sql.
+glossary_term_commands = Table(
+    "glossary_term_commands",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False),
+    Column("command_name", Text, nullable=False),
+    Column("tenant_id", Uuid),
+    UniqueConstraint("term_id", "command_name"),
+)
+
 # People who can answer questions about the term or who authored its definition.
 glossary_term_experts = Table(
     "glossary_term_experts",

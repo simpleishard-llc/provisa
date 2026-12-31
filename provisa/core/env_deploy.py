@@ -1052,7 +1052,7 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             )
 
         elif table == "glossary_terms":
-            own, nested = _split(body, "edges", "experts", "domains", "tags", "entity")
+            own, nested = _split(body, "edges", "experts", "commands", "domains", "tags", "entity")
             gid = term_id[path]
             rows["glossary_terms"].append({**own, "id": gid})
             for block in nested["entity"]:  # REQ-2281 (amended 2026-12-03): the term's entity
@@ -1093,6 +1093,9 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 )
             for expert in nested["experts"]:
                 rows["glossary_term_experts"].append({**expert, "term_id": gid})
+            for link in nested["commands"]:  # REQ-2178
+                named(path, "linked command", link.get("command_name"), known_commands)
+                rows["glossary_term_commands"].append({**link, "term_id": gid})
             for domain in nested["domains"]:
                 rows["glossary_term_domains"].append({**domain, "term_id": gid})
             rows["tag_assignments"].extend(_tags(nested["tags"], path, problems, term_id=gid))
