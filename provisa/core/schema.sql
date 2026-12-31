@@ -3482,6 +3482,17 @@ CREATE TABLE IF NOT EXISTS graph_session_statements (
 CREATE INDEX IF NOT EXISTS idx_graph_session_statements_user
     ON graph_session_statements (user_id, id);
 
+-- REQ-2469: state -- what an agent's answer had said and read when it paused for a person's browser,
+-- encrypted at rest; ref names it to that browser (see schema_org.py). Never part of the model.
+CREATE TABLE IF NOT EXISTS paused_agent_answers (
+    ref        TEXT NOT NULL PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    role_id    TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    rounds     BYTEA NOT NULL,
+    used_at    TIMESTAMPTZ NOT NULL
+);
+
 -- REQ-2448: state -- the named graphs each principal projected in its graph session, deleted when
 -- the session ends (see schema_org.py). Never part of the model.
 CREATE TABLE IF NOT EXISTS graph_projections (

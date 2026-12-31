@@ -178,7 +178,7 @@ Ignore a `type` you do not know. New ones can be added within a format.
 | Field | What it holds |
 |---|---|
 | `pending` | The calls to run, each with an `id`, a `name` and its `input`. |
-| `assistant_content` | What the model said, including those calls. |
+| `assistant_content` | What the model said, including those calls. It can be a reference to what Provisa keeps of the answer, which only the same person, with the same role and agent, can use. Send it back unchanged. |
 | `server_tool_results` | Results the server already has for the same turn. |
 | `prior_messages` | Earlier turns of this answer. Left out when there are none. |
 

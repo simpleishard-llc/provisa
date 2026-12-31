@@ -1,0 +1,165 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: cd00b30c-d698-4ae3-81d4-d15405fd3ba5
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""An agent's answer that waits for the person's browser (REQ-1795), its rounds kept on the server.
+
+A paused answer is resumed by the browser sending the conversation again (REQ-1850). What the
+answer had said and read until then is one row here, and the browser is given a mark that names it,
+in the place of the assistant turn it stands for: a client of the chat's format sends the mark back
+as it would the turn. The row is read by any worker, for the same person, role and agent only, and
+only while the role reads each table as it did. The browser sends the mark again with every later
+question, so a row is kept until it has gone unused for :data:`IDLE`."""
+
+# Requirements: REQ-2469, REQ-1850
+
+from __future__ import annotations
+
+import json
+import secrets
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import delete, insert, update
+
+from provisa.core.schema_org import paused_agent_answers
+
+#: The type of the one content block that stands for the rounds kept.
+MARK = "kept_answer"
+#: How long the rounds of a conversation may go unused.
+IDLE = timedelta(days=7)
+
+_t = paused_agent_answers.c
+
+
+class NotKept(ValueError):
+    """A mark that names nothing this caller may go on with."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This conversation can no longer be continued: what the agent had read for an earlier "
+            "answer is not kept any more. Start a new conversation."
+        )
+
+
+async def held(
+    state: Any, event: dict, *, person: str, role: str, agent: str, read_as: str
+) -> dict:
+    """``event``, a paused answer, with its rounds kept here for ``person`` and the mark in their
+    place. ``read_as`` is how ``role`` read every table as the turn began
+    (``standing_approval.reads_as_every``). The rows unused for :data:`IDLE` are deleted."""
+    from provisa.encryption.runtime import encryption_service
+
+    now = datetime.now(UTC)
+    ref = secrets.token_urlsafe(32)
+    rounds = {
+        "before": event["prior_messages"],
+        "said": event["assistant_content"],
+        "results": event["server_tool_results"],
+        "read_as": read_as,
+    }
+    async with state.tenant_db.acquire() as conn:
+        await conn.execute_core(delete(paused_agent_answers).where(_t.used_at < now - IDLE))
+        await conn.execute_core(
+            insert(paused_agent_answers).values(
+                ref=ref,
+                user_id=person,
+                role_id=role,
+                agent_name=agent,
+                rounds=encryption_service().encrypt(json.dumps(rounds).encode("utf-8")),
+                used_at=now,
+            )
+        )
+    return {
+        **event,
+        "assistant_content": [{"type": MARK, "id": ref}],
+        "server_tool_results": [],
+        "prior_messages": [],
+    }
+
+
+def _marked(message: dict) -> str | None:
+    """What the mark ``message`` is names, None when it is no mark."""
+    content = message["content"]
+    if message["role"] != "assistant" or not isinstance(content, list) or len(content) != 1:
+        return None
+    [block] = content
+    if not isinstance(block, dict) or block.get("type") != MARK:
+        return None
+    ref = block.get("id")
+    if not isinstance(ref, str):
+        raise NotKept()
+    return ref
+
+
+def marks(messages: list[dict]) -> set[str]:
+    """What the marks among ``messages`` name."""
+    return {ref for m in messages if (ref := _marked(m)) is not None}
+
+
+def _reads_the_same(then: str, now: str) -> bool:
+    """Whether every table read ``then`` is read the same ``now``; one registered since was not
+    read. Each is what ``standing_approval.reads_as_every`` says."""
+    before, after = json.loads(then), json.loads(now)
+    return before["role"] == after["role"] and (before["tables"].items() <= after["tables"].items())
+
+
+async def restored(
+    state: Any, messages: list[dict], *, person: str, role: str, agent: str, read_as: str
+) -> list[dict]:
+    """``messages`` as the model is sent them: each mark replaced by the rounds it stands for, and
+    their results put before the browser's own in the turn that follows it."""
+    refs = marks(messages)
+    if not refs:
+        return messages
+    kept = await _kept(state, refs, person=person, role=role, agent=agent)
+    if not all(_reads_the_same(rounds["read_as"], read_as) for rounds in kept.values()):
+        raise NotKept()
+    out: list[dict] = []
+    results: list[Any] = []
+    for message in messages:
+        ref = _marked(message)
+        if ref is not None:
+            out += [*kept[ref]["before"], {"role": "assistant", "content": kept[ref]["said"]}]
+            results = kept[ref]["results"]
+            continue
+        if results:
+            message = {**message, "content": [*results, *message["content"]]}
+            results = []
+        out.append(message)
+    return out
+
+
+async def _kept(
+    state: Any, refs: set[str], *, person: str, role: str, agent: str
+) -> dict[str, dict]:
+    """The rounds each of ``refs`` names, their use marked. Raises :class:`NotKept` when one names
+    none of this person's, acting as ``role``, with ``agent``."""
+    from provisa.encryption.runtime import encryption_service
+
+    now = datetime.now(UTC)
+    async with state.tenant_db.acquire() as conn:
+        found = (
+            await conn.execute_core(
+                update(paused_agent_answers)
+                .where(
+                    _t.ref.in_(refs),
+                    _t.user_id == person,
+                    _t.role_id == role,
+                    _t.agent_name == agent,
+                    _t.used_at >= now - IDLE,
+                )
+                .values(used_at=now)
+                .returning(_t.ref, _t.rounds)
+            )
+        ).fetchall()
+    if {row.ref for row in found} != refs:
+        raise NotKept()
+    sealed = encryption_service()
+    return {row.ref: json.loads(sealed.decrypt(bytes(row.rounds))) for row in found}
