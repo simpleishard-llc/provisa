@@ -1,222 +1,291 @@
-# Cypher Query Support
+# Cypher over your relational data
 
-Provisa translates a subset of openCypher to SQL via the `provisa/cypher/` module. Queries are parsed by a custom recursive-descent parser (no external Cypher library), schema-resolved against the model, and emitted as SQL, then routed to the target execution engine.
+**Your tables are already a graph.** A row is a node. A foreign key or a junction table is a relationship. Provisa lets you query them with Cypher where they are, with nothing to copy and no graph database to load.
 
-## Implemented Features
+```cypher
+MATCH (c:Customer)-[:PLACED]->(o:Order)
+WHERE o.total > 1000
+RETURN c.name, count(o) AS orders
+ORDER BY orders DESC
+```
+
+## How tables become a graph
+
+| In your model | In Cypher |
+|---|---|
+| Table | Label |
+| Row | Node |
+| Column | Node property |
+| Foreign key that is set | A relationship with no properties |
+| Junction row | A relationship |
+| The junction's other columns | Relationship properties |
+| The junction's type column, if it has one | The type of that relationship |
+
+You see only what your role may see. Row rules and masks apply to a Cypher query as they do to SQL, and a relationship to a table your role cannot read matches nothing.
+
+For reading, a foreign key works just like a junction table. It holds less: each row points to at most one other row, and the link has no properties.
+
+## Use what you know
+
+Provisa passes 3,570 of the 3,880 cases in openCypher's standard test suite and fails none. The other 310 are skipped by design, and the [conformance page](conformance/cypher.md) gives the reason for each.
+
+Neo4j Browser and Neo4j's drivers connect [over Bolt](#connect). These libraries come with it:
+
+- **Graph algorithms.** 22 from Neo4j's Graph Data Science library run under their Neo4j names, PageRank and Louvain among them. See [Graph Analytics](#graph-analytics).
+- **APOC.** You have the calls people commonly use to look up a schema, follow paths, and work with text, lists and dates. [The APOC set Provisa ships](commands.md#the-apoc-set-provisa-ships) names each one.
+
+Some things differ from Neo4j. A label the model doesn't have is refused, so a typing mistake can't pass for an empty answer. Times are kept to the microsecond.
+
+---
+
+## Connect
+
+Cypher reaches your data three ways, all under the same governance.
+
+**HTTP.** Send `POST /data/cypher` with a JSON body: `{"query": "...", "params": {...}}`. A read returns typed rows, and a write returns `affected_rows` with counts of what it created, set and deleted. Nodes, relationships and paths in a `RETURN` come back as JSON:
+
+| Value | Fields |
+|---|---|
+| Node | `id`, `label`, `tableLabel`, `properties` |
+| Relationship | `identity`, `start`, `end`, `type`, `properties`, `startNode`, `endNode` |
+| Path | `nodes`, `edges` |
+
+**Bolt.** Neo4j Browser, Bloom and the Bolt drivers connect to Provisa as they would to a Neo4j server. Set `PROVISA_BOLT_PORT` to a non-zero value to start it; it is off by default. For TLS, set `PROVISA_BOLT_CERT` and `PROVISA_BOLT_KEY`.
+
+Connect with `bolt://` or `neo4j://`, or with `bolt+s://` or `neo4j+s://` over TLS. A `neo4j://` driver asks which servers to use, and Provisa answers with the address the driver connected to, so a proxy or a mapped container port works. A client that sends no address is given `PROVISA_HOSTNAME` (`server.hostname`) and the Bolt port. If that isn't set, the request fails and names the setting.
+
+You sign in to Bolt as your Provisa user, and the database you pick is your role. `SHOW DATABASES` lists `provisa_<role>`, which holds your business domains, and `provisa_ops_<role>`, which adds the system domains. Switch with `:use`.
+
+**Arrow Flight.** Flight sends the result as Arrow record batches. Use it to move a large result into a data frame or a file. See [Export large Cypher results with Arrow Flight](cypher-over-flight.md).
+
+Over HTTP and Bolt, a registered command is a procedure: `CALL command(args) YIELD col1, col2`. Positional arguments fill the command's declared arguments in order. See [Commands](commands.md).
+
+---
+
+## Read
 
 ### Clauses
 
-| Clause | Status | Notes |
-| -------- | -------- | ------- |
-| `MATCH (n:Label)` | ✓ | Node patterns with labels, variables, inline properties |
-| `OPTIONAL MATCH` | ✓ | Emits LEFT JOIN |
-| `WHERE` | ✓ | Full expression support; applied after MATCH |
-| `RETURN` | ✓ | Star, property access, expressions, aliases |
-| `RETURN DISTINCT` | ✓ | Emits SELECT DISTINCT |
-| `WITH` | ✓ | Emits a named CTE (`_w0`, `_w1`, …); supports `WITH … WHERE` |
-| `ORDER BY` | ✓ | ASC / DESC |
-| `SKIP` / `LIMIT` | ✓ | Maps to SQL OFFSET / LIMIT |
-| `UNION` / `UNION ALL` | ✓ | Recursive union across sub-ASTs |
-| `CALL { … }` | ✓ | Top-level call subquery decomposition via `cypher_calls_to_sql_list` |
-| `CALL { WITH x … }` | ✓ | Correlated subquery → `CROSS JOIN LATERAL`; see §Correlated CALL |
-| `CALL db.labels()` | ✓ | Returns node labels from the model; no SQL translation |
-| `CALL db.relationshipTypes()` | ✓ | Returns relationship types from the model |
-| `CALL db.propertyKeys()` | ✓ | Returns all property key names across all node types |
-| `UNWIND` | ✓ | Array-to-rows expansion; first item becomes FROM, subsequent become CROSS JOIN UNNEST |
-
-### Match Patterns
-
-| Pattern | Status | Notes |
-| --------- | -------- | ------- |
-| `(n)` (unlabeled node) | ✓ | UNION ALL over all known types |
-| `(n:Label)` | ✓ | Maps to the registered table for that GraphQL type |
-| `(n:Label {prop: val})` | ✓ | Inline property filter becomes WHERE |
-| `(a)-[:TYPE]->(b)` | ✓ | Directed, single hop |
-| `(a)<-[:TYPE]-(b)` | ✓ | Backward traversal; join columns reversed |
-| `(a)-[]->(b)` | ✓ | Any directed relationship a→b; UNION ALL if multiple types match |
-| `(a)-[]-(b)` | ✓ | Bidirectional; expands to UNION ALL of all forward and backward relationships |
-| `(a)-[:TYPE*..N]->(b)` | ✓ | Variable-length with upper bound; recursive CTE for self-referential, flat JOIN otherwise |
-| `(a)-[:TYPE*]->(b)`, `[*n..]` | ✓ | Variable-length with no upper bound; walks up to the maximum depth (see below) |
-| `(a)-[]->(b)-[]->(c)` | ✓ | Multi-hop chained JOINs |
-| `(n:DomainLabel)` | ✓ | Domain label → UNION ALL subquery over all types in the domain |
-| `(n:A\|B)` | ✓ | Label alternation → ad-hoc domain injected into label map; UNION ALL over matching types |
-| `shortestPath(…)` | ✓ | One shortest path of the data for each pair of ends (see [Behaviour notes](#behaviour-notes)); a CTE per hop, a flat JOIN where the model has one route between the two labels, `WITH RECURSIVE` between nodes of one label when neither end is narrowed |
-| `allShortestPaths(…)` | ✓ | Same as `shortestPath`, with every path of the shortest length for each pair |
-
-### Expressions and Predicates
-
-| Feature | Status | SQL mapping |
-| --------- | -------- | ------------ |
-| Property access `n.prop` | ✓ | `n."prop"` |
-| Parameters `$name` | ✓ | Positional `$N` |
-| Legacy parameters `{name}` | ✓ | Normalised to `$name` at parse time |
-| Comparison `=`, `<>`, `<`, `>`, `<=`, `>=` | ✓ | Direct |
-| `AND`, `OR`, `NOT` | ✓ | Direct |
-| `IS NULL` / `IS NOT NULL` | ✓ | Direct |
-| `IN [list]` | ✓ | SQL IN; Cypher `[...]` bracket syntax rewritten to `(...)` |
-| `STARTS WITH` | ✓ | `starts_with(col, val)` |
-| `ENDS WITH` | ✓ | `col LIKE CONCAT('%', val)` |
-| `CONTAINS` | ✓ | `strpos(col, val) > 0` |
-| `=~` regex | ✓ | `regexp_like(col, pattern)` |
-| `exists(n.prop)` | ✓ | `(n.prop) IS NOT NULL` |
-| `EXISTS { MATCH … }` | ✓ | Correlated `EXISTS (SELECT 1 FROM …)` subquery |
-| `COUNT { MATCH … }` | ✓ | Correlated `(SELECT count(*) FROM …)` subquery |
-| `COLLECT { MATCH … RETURN x }` | ✓ | Correlated `ARRAY(SELECT x FROM …)` subquery |
-| `id(n)` | ✓ | The node's permanent integer id: the one Bolt sends for it and a GDS procedure answers as `nodeId`. No two nodes share one, whatever their labels. The key is a property (`n._id`). `elementId(n)` is the same id as text |
-| `labels(n)` | ✓ | `ARRAY['Label']` |
-| `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
-| `type(r)` | ✓ | Resolved at compile time to `'REL_TYPE'` string literal; no runtime column |
-| `length(p)` | ✓ | `_t.hops` for recursive CTE paths; `1` for flat JOIN paths |
-| `CASE WHEN … THEN … ELSE … END` | ✓ | Direct (searched and simple forms) |
-| Implicit GROUP BY | ✓ | Non-aggregated RETURN items become GROUP BY keys when any item has an aggregate |
-
-### Map Projections
-
-| Syntax | SQL mapping |
-| -------- | ------------ |
-| `n { .prop1, .prop2 }` | `MAP(ARRAY['prop1','prop2'], ARRAY[n."prop1",n."prop2"])` |
-| `n { .* }` | `MAP(ARRAY[all props...], ARRAY[n."col",...])`, expanded from schema |
-| `n { .*, extra: expr }` | All schema props plus named key; combined MAP |
-| `n { key: expr }` | `MAP(ARRAY['key'], ARRAY[expr])` |
-
-**Object properties.** A column holding a declared object (a remote GraphQL type's embedded object, or any column registered with object fields) is a map property: `RETURN n.address` gives it as a map, whatever form the engine returns it in, and the node `n` carries it among its properties. A remote GraphQL field pointing at a registered type, one object or a list, is not a property; it is reached over its relationship.
-
-### Aggregation Functions
-
-| Cypher | SQL |
-| -------- | ----- |
-| `count(*)`, `count(x)` | direct |
-| `count(DISTINCT x)` | `count(DISTINCT x)` |
-| `collect(x)` | `array_agg(x)` |
-| `avg`, `sum`, `min`, `max` | direct |
-| `stDev(x)` | `stddev_samp(x)` |
-| `stDevP(x)` | `stddev_pop(x)` |
-| `percentileCont(x, p)` | `approx_percentile(x, p)` |
-| `percentileDisc(x, p)` | `approx_percentile(x, p)` |
-
-### String Functions
-
-| Cypher | SQL |
-| -------- | ----- |
-| `toLower(x)` | `lower(x)` |
-| `toUpper(x)` | `upper(x)` |
-| `ltrim(x)`, `rtrim(x)`, `trim(x)` | direct |
-| `replace(x, a, b)` | direct |
-| `reverse(x)` | direct |
-| `split(x, d)` | direct |
-| `left(x, n)` | `left(x, n)` |
-| `right(x, n)` | `right(x, n)` |
-| `substring(x, start, len)` | `substr(x, start+1, len)` (0→1 index) |
-| `size(string)` | `char_length(string)` |
-| `size(list)` | `cardinality(list)` |
-
-### Type Conversion Functions
-
-| Cypher | SQL |
-| -------- | ----- |
-| `toString(x)` | `CAST(x AS VARCHAR)` |
-| `toInteger(x)` | `TRY_CAST(x AS BIGINT)` |
-| `toFloat(x)` | `TRY_CAST(x AS DOUBLE)` |
-| `toBoolean(x)` | `TRY_CAST(x AS BOOLEAN)` |
-| `toStringOrNull`, `toIntegerOrNull`, `toFloatOrNull`, `toBooleanOrNull` | `TRY_CAST` variants |
-
-### Math Functions
-
-| Cypher | SQL |
-| -------- | ----- |
-| `log(x)` | `ln(x)` (natural log) |
-| `log2(x)` | `log2(x)` |
-| `range(start, end)` | `sequence(start, end)` |
-| `abs`, `sqrt`, `ceil`, `floor`, `round`, `sign` | passed through |
-
-### List Functions
-
-| Cypher | SQL |
-| -------- | ----- |
-| `head(list)` | `element_at(list, 1)` |
-| `last(list)` | `element_at(list, -1)` |
-| `tail(list)` | `slice(list, 2, cardinality(list))` |
-| `isEmpty(list)` | `cardinality(list) = 0` |
-
-### List Comprehensions
-
-| Syntax | SQL mapping |
-| -------- | ------------ |
-| `[x IN list \| f(x)]` | `transform(list, x -> f(x))` |
-| `[x IN list WHERE p(x)]` | `filter(list, x -> p(x))` |
-| `[x IN list WHERE p(x) \| f(x)]` | `transform(filter(list, x -> p(x)), x -> f(x))` |
-| `any(x IN list WHERE p(x))` | `any_match(list, x -> p(x))` |
-| `all(x IN list WHERE p(x))` | `all_match(list, x -> p(x))` |
-| `none(x IN list WHERE p(x))` | `none_match(list, x -> p(x))` |
-| `single(x IN list WHERE p(x))` | `cardinality(filter(list, x -> p(x))) = 1` |
-| `reduce(acc = init, x IN list \| expr)` | `reduce(list, init, (acc, x) -> expr, acc -> acc)` |
-
-### Pattern Comprehensions
-
-| Syntax | SQL mapping |
-| -------- | ------------ |
-| `[(a)-[:R]->(b) \| b.prop]` | `ARRAY(SELECT b."prop" FROM ... WHERE a.fk = b.pk)` |
-| `[(a)-[]->(b:Label) \| b.prop]` | type-inferred from the model; same ARRAY subquery form |
-
-### Correlated CALL Subqueries
-
-`CALL { WITH x MATCH (x)-[:R]->(n) RETURN n.prop AS alias }` translates to `CROSS JOIN LATERAL (SELECT n."prop" AS alias FROM ... WHERE x."pk" = n."fk")`. Rules:
-
-- The outer-scope variable (`x`) must appear in `WITH`
-- Multiple imported vars (`WITH a, b`) are supported
-- The first relationship in the inner MATCH whose source is a lateral-bound var determines the inner `FROM` and join condition
-- Non-correlated top-level `CALL { ... }` blocks (without `WITH`) are handled by `cypher_calls_to_sql_list`
-
----
-
-## Writes
-
-Cypher supports three write patterns through the `/data/cypher` endpoint, executed by `provisa/cypher/write_translator.py`.
-
-| Cypher | SQL |
+| Clause | Notes |
 |---|---|
-| `CREATE (n:Label {props})` | `INSERT INTO catalog.schema.table (cols) VALUES (vals)` |
-| `MATCH (n:Label) WHERE … DELETE n` | `DELETE FROM catalog.schema.table WHERE …` |
-| `MATCH (n:Label) WHERE … SET n.prop = val, …` | `UPDATE catalog.schema.table SET col = val, … WHERE …` |
+| `MATCH`, `OPTIONAL MATCH` | Node and relationship patterns with labels, variables and inline properties |
+| `WHERE` | After `MATCH`, `OPTIONAL MATCH` or `WITH` |
+| `RETURN`, `RETURN DISTINCT` | `*`, properties, expressions and aliases |
+| `WITH` | Carries values to the next part of the query, with its own `WHERE`, `ORDER BY`, `SKIP` and `LIMIT` |
+| `ORDER BY`, `SKIP`, `LIMIT` | `ASC` or `DESC` |
+| `UNION`, `UNION ALL` | |
+| `UNWIND` | Turns a list into rows |
+| `CALL { … }` | A subquery. Start it with `WITH x` to use a variable from the outer query, and it runs once for each row |
+| `CALL db.labels()`, `db.relationshipTypes()`, `db.propertyKeys()` | What your role's graph holds |
 
-Property names map to columns via domain-prefix stripping and alias resolution; Cypher scalar values are coerced to the target column type. The response body carries an `affected_rows` count.
+### Patterns
 
-A node's property is its column's published name: the column's alias when it has one, else the naming convention's name for it, the name GraphQL and SQL read it by, in `MATCH`, `RETURN`, `CREATE`, `SET` and `MERGE` alike.
+| Pattern | Matches |
+|---|---|
+| `(n)` | Every node your role may see |
+| `(n:Label)`, `(n:Domain:Label)` | The rows of one table. Add the domain when two domains share a table name |
+| `(n:Domain)` | The rows of every table in a domain |
+| `(n:A\|B)` | Nodes with either label |
+| `(n:Label {prop: value})` | Nodes with that property value |
+| `(a)-[:TYPE]->(b)`, `(a)<-[:TYPE]-(b)` | One relationship, in the direction the arrow points |
+| `(a)-[r]->(b)`, `(a)-[r]-(b)` | A relationship of any type, in one direction or in either |
+| `(a)-[:TYPE*1..5]->(b)` | A path of one to five relationships |
+| `(a)-[:TYPE*]->(b)`, `[*2..]` | A path with no upper bound, up to the maximum depth (see [Limits](#limits)) |
+| `shortestPath(…)`, `allShortestPaths(…)` | For each pair of ends, one shortest path, or all of that length (see [Limits](#limits)). Both ends need a label |
 
-A name that is no property of the label is null wherever it is read (`WHERE`, `RETURN`, `ORDER BY`, any expression), as a missing property is in Neo4j. A column the label does not publish (a governed object column) or the role may not see reads the same way, as null with no sign that it exists. A write is never silent. `CREATE` or `SET` of such a name is refused with `<Label> has no property <name>`.
+You can test a label in an expression as `n:Label` or `n IS :Label`.
 
-Every node has one built-in property, `_id`, which is its key. It is the key column's value, or for a compound key the node's identity, `Label|v1|v2` (each key column in key order, a `|` or `\` in a value escaped by a `\`). `_id` works in `WHERE`, `RETURN` and `ORDER BY`, and every returned model node carries it among its properties. A node a graph session created has no key a statement wrote. It is answered with the properties it was given (`CREATE (:X {prop: 42})` returns `(:X {prop: 42})`), and its `_id` is the session's own handle on it. Where a source's own `_id` column is the key, as a MongoDB collection's is, the built-in reads the same value.
+### Expressions
 
-Rules:
+The expression grammar is openCypher's. You can use parameters (`$name`, and the older `{name}`), arithmetic, comparison, `IN`, `STARTS WITH`, `ENDS WITH`, `CONTAINS`, `=~` for regular expressions, `IS NULL`, `CASE`, and `AND`, `OR`, `XOR` and `NOT`. Lists and maps can be written, indexed and sliced.
 
-- The label must resolve to exactly one registered table. Ambiguous or unknown labels are hard errors; no fuzzy matching. New labels or types cannot be created through Cypher.
-- Every write is gated on the target table's write restrictions: the role needs the `write` right and a grant for the operation, and the columns written must be in the grant. A role without them is rejected at compile time.
-- The backing source connector must support DML. Read-only sources (Trino-federated, Iceberg without a Delta connector) reject writes at translation time.
-- A relationship backed by a foreign key or by columns on one of its end tables is read-only. Writing one is refused by name.
-- A relationship backed by a registered junction table is writable as an edge. `CREATE (a)-[:TYPE]->(b)` inserts the junction row when both ends are already matched in the statement; `DELETE` of such an edge deletes that row; `SET` of its properties updates it. The write is governed exactly like any other write on the junction table: write restrictions, row rules, masks and the role's admission all apply. A relationship type the model does not register, or one registered between other labels than the two nodes it joins, is refused by name. Both end nodes must be matched in the same statement; a relationship write never creates its end nodes.
-- Writes run through the full write pipeline: RLS injection and post-mutation hooks (response-cache invalidation, materialized-view stale marking, Kafka change events, hot-table reload).
-- `MERGE` rewrites to MATCH then CREATE under the same write rules above. It is a governed model write when the result label names exactly one model table, and ephemeral otherwise.
-- `DETACH DELETE` of a model node is governed when its label names exactly one model table and each relationship it detaches is a registered junction row. A foreign-key relationship cannot be detached and is refused by name.
-- `REMOVE n:Label` takes a session label off a node. `REMOVE` of a model node's properties is refused.
+| Form | Example |
+|---|---|
+| Subqueries | `EXISTS { MATCH … }`, `COUNT { MATCH … }`, `COLLECT { MATCH … RETURN x }` |
+| Map projection | `n { .name, .* , extra: expr }` |
+| List comprehension | `[x IN list WHERE x > 1 \| x * 2]` |
+| Pattern comprehension | `[(a)-[:R]->(b) \| b.name]` |
+| Quantifiers | `any`, `all`, `none`, `single`, as in `any(x IN list WHERE x > 1)` |
+| Fold | `reduce(total = 0, x IN list \| total + x)` |
+
+A `RETURN` or `WITH` that holds an aggregate groups by its other items.
+
+### Functions
+
+| Kind | Functions |
+|---|---|
+| Aggregate | `count`, `sum`, `avg`, `min`, `max`, `collect`, `stDev`, `stDevP`, `percentileCont`, `percentileDisc` |
+| Graph | `id`, `elementId`, `labels`, `type`, `keys`, `properties`, `nodes`, `relationships`, `startNode`, `endNode`, `length` |
+| List | `size`, `head`, `last`, `tail`, `range`, `reverse`, `isEmpty`, `toStringList`, `toIntegerList`, `toFloatList`, `toBooleanList` |
+| String | `toLower`, `toUpper`, `trim`, `ltrim`, `rtrim`, `btrim`, `left`, `right`, `substring`, `replace`, `reverse`, `split`, `size`, `normalize` |
+| Conversion | `toString`, `toInteger`, `toFloat`, `toBoolean`, each with an `OrNull` form, and `valueType` |
+| Math | `abs`, `ceil`, `floor`, `round`, `sign`, `sqrt`, `exp`, `log`, `log10`, `log2`, `rand`, `isNaN`, `e`, `pi`, and the trigonometric functions |
+| Date and time | `date`, `datetime`, `localdatetime`, `time`, `localtime`, `duration`, `timestamp`, `date.truncate` and its siblings, `duration.between`, `duration.inMonths`, `duration.inDays`, `duration.inSeconds`, `datetime.fromEpoch`, `datetime.fromEpochMillis` |
+| Other | `coalesce`, `nullIf`, `exists`, `point`, `randomUUID` |
+
+`log` is the natural logarithm. `substring` counts from 0. A function Cypher doesn't have is refused, even when the engine underneath has one of that name.
+
+### Names and keys
+
+A node's property is its column's published name: the alias when the column has one, otherwise the name GraphQL and SQL read it by. The same name works in every clause.
+
+Reading a name that is not a property of the label gives null, as in Neo4j. A column your role may not see reads the same way, with no sign that it exists. Writing one is refused with `<Label> has no property <name>`.
+
+Every node has a built-in property, `_id`, which is its key. For a compound key it is the node's identity, `Label|v1|v2`, with each key column in key order and any `|` or `\` in a value escaped by a `\`. You can use `_id` in `WHERE`, `RETURN` and `ORDER BY`.
+
+`id(n)` is something else: a permanent integer that no other node shares, whatever its label. Bolt sends the same number, and a graph algorithm answers it as `nodeId`. `elementId(n)` is that id as text.
+
+A column that holds an object is a map, so `RETURN n.address` gives you a map. A GraphQL field that points at a registered type is a relationship, and you reach it by following it.
+
+### Search text
+
+A label can be searched by its text when its table has columns tagged `natural_language` that your role reads unmasked. `SHOW INDEXES` lists each index by name. A node index is the label with its domain, joined by `_`, then `_fulltext`; a junction's relationships have one named `<TYPE>_rel_fulltext`.
+
+```cypher
+CALL db.index.fulltext.queryNodes('SalesAnalytics_Orders_fulltext', '+late delivery', {limit: 10})
+YIELD node, score
+RETURN node, score
+```
+
+The search string is written as Lucene writes it: `+` requires a word and `-` rules one out. Rows are ranked by meaning as well as by keyword, best first. `db.index.fulltext.queryRelationships` does the same for relationships and yields `relationship` and `score`. Both take `skip` and `limit`.
 
 ---
 
-## Protocol Access
+## Write
 
-Cypher reaches the same governed pipeline over three transports:
+A Cypher write goes to one of two places. Changes to rows of your model are saved to the source. Everything else is held in your [graph session](#graph-session), where only you see it.
 
-- **HTTP.** `POST /data/cypher` with a JSON body (`{"query": "...", "params": {...}}`). Returns typed rows, or `affected_rows` for writes. Graph variables in the `RETURN` clause serialize as JSON: nodes carry `id`, `label`, `tableLabel`, and `properties`; edges carry `identity`, `start`, `end`, `type`, `properties`, `startNode`, and `endNode`; paths carry `nodes` and `edges`. Registered commands are also callable here via `CALL fn(args) YIELD col1, col2`, and positional args map to the command's declared argument names in order.
-- **Bolt.** A Neo4j-compatible binary protocol server (PackStream codec, chunked framing) that lets Neo4j Browser, Bloom, and Bolt drivers run Cypher over the federated graph. It starts when `PROVISA_BOLT_PORT` is set to a non-zero value and is disabled by default; set `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY` for TLS. Connect with `bolt://` or `neo4j://`; over TLS, `bolt+s://` or `neo4j+s://`. On `neo4j://` the driver asks for a routing table, and Provisa answers with one server, itself, at the address the driver connected to, so a proxy or a mapped container port works. A client that sends no address is given `PROVISA_HOSTNAME` (`server.hostname`) and the Bolt port; if that isn't set, the request fails and names the setting. Bolt auth maps principal to user and database to role: `SHOW DATABASES` lists one entry per (view × role) pair, named `provisa_<role>` (business domains) or `provisa_ops_<role>` (with system/meta/ops domains); `:use` selects the active role and view. Relationships receive durable integer IDs via a `rel_ids` table, mirroring the `node_ids` design. Registered commands are callable with `CALL command(args)`, and positional args map to declared argument names in order; `CALL dbms.*` / `CALL db.*` procedures take precedence. To move a large result into a data frame or a file, use Arrow Flight.
-- **Arrow Flight.** Sends the result as Arrow record batches, for data frames and files. See [Export large Cypher results with Arrow Flight](cypher-over-flight.md).
+| You write | Where it goes |
+|---|---|
+| `CREATE (n:Customer {name: 'Ada'})`, a label that names one table | A new row in the source |
+| `CREATE (n:Note {text: 'call back'})`, a label the model doesn't have | Your session |
+| `SET n.name = 'Ada'`, a column of the node's table | The source |
+| `SET n.score = 7`, a property the table doesn't have | Your session, kept beside the node |
+| `SET n:Vip` | Your session, as a tag on the node |
+| `CREATE (a)-[:TYPE]->(b)`, a type stored in a junction table, between two model nodes | A new junction row |
+| `CREATE (a)-[:NOTED]->(b)`, a type the model doesn't have | Your session |
 
-### Graph Analytics
+One statement can do both. In `CREATE (c:Customer {name: 'Ada'})-[:HAS_NOTE]->(:Note {text: 'new'})`, the customer is a row in the source and the rest stays in your session.
+
+### Write to your tables
+
+```cypher
+CREATE (n:Customer {name: 'Ada', region: 'East'}) RETURN n
+
+MATCH (n:Customer) WHERE n.region = 'East' SET n.tier = 'gold'
+
+MATCH (n:Customer {name: 'Ada'}) DELETE n
+
+MATCH (c:Customer {name: 'Ada'}), (p:Product) WHERE p.sku IN ['A1', 'A2']
+CREATE (c)-[:FAVOURITE {since: 2026}]->(p)
+```
+
+You need the `write` right and a grant for the operation that covers the columns you write. Row rules and masks apply as they do to any other write, and the source has to accept writes: a read-only one refuses them.
+
+Relationships and deletes have rules of their own:
+
+- A relationship stored in a junction table can be created, changed and deleted. The write goes to the junction row and is governed as a write to that table.
+- A relationship that comes from a foreign key can only be read. To change it, set the key column on the node that holds it.
+- `DETACH DELETE` deletes the row and the junction rows that join it to others. It is refused when the node has a relationship that comes from a foreign key, so no other row is left pointing at nothing.
+- `REMOVE` of a column is refused. Use `SET n.column = null`.
+
+A write also clears the cached answers it makes stale, refreshes the replicas and hot tables that depend on the row, and sends the table's change events.
+
+### MERGE
+
+`MERGE` looks for the pattern and creates it when nothing matches. `ON CREATE SET` and `ON MATCH SET` run in the case each one names.
+
+```cypher
+MERGE (c:Customer {email: 'ada@example.com'})
+ON CREATE SET c.name = 'Ada'
+ON MATCH SET c.tier = 'gold'
+```
+
+The look and the create are two steps. If two people run the same `MERGE` at the same moment, both can find nothing and both can create a row. Put a unique constraint on the column in the source when that matters.
+
+---
+
+## Graph Session
+
+You have one graph session, shared by your Bolt connections, your HTTP requests and your MCP calls. Nodes, relationships, labels and properties you add there are visible to you alone. You read them beside your model's data in the same query, and the source never sees them.
+
+### Create nodes
+
+Give a node any label the model doesn't have, several labels, or none:
+
+```cypher
+CREATE (:Note {text: 'follow up tomorrow'})
+CREATE (:Note:Urgent {text: 'call today'})
+CREATE ({text: 'no label at all'})
+```
+
+A node with two model labels is also yours alone, because no row can belong to two tables. A domain's name can't be used as a label on its own. Domains are closed, so nothing in a session can pass for governed data.
+
+### Create relationships
+
+A relationship in your session can have any type and can join any two nodes, yours or the model's:
+
+```cypher
+MATCH (c:Customer {id: 42})
+CREATE (c)-[:HAS_NOTE]->(:Note {text: 'call back'})
+```
+
+Then read across both:
+
+```cypher
+MATCH (c:Customer)-[:HAS_NOTE]->(n:Note) RETURN c.name, n.text
+```
+
+The customer is read under your role's row rules and masks, as always.
+
+### Set labels and properties
+
+`SET n:Label` adds a label to any node. On a model node it is a tag in your session, and `labels(n)` lists it after the model's own. `REMOVE n:Label` takes it off again.
+
+A property the table doesn't have is held in your session beside the node. Every later statement reads it. On your own nodes and relationships you can also replace all the properties with `SET n = {…}` or add several with `SET n += {…}`.
+
+### Delete
+
+`DELETE` removes your own nodes and relationships. A node that still has relationships is refused, as in Neo4j; `DETACH DELETE` removes them with it. You can delete several things at once: `DETACH DELETE n, r`.
+
+If a statement fails, what it wrote to your session is undone. A row it had already saved to a source stays saved, and the error says so.
+
+### Index what you add
+
+A large session reads faster with an index:
+
+```cypher
+CREATE INDEX note_day IF NOT EXISTS FOR (n:Note) ON (n.day)
+```
+
+`FOR ()-[r:HAS_NOTE]-() ON (r.day)` indexes a relationship property. `SHOW INDEXES` lists the session's indexes and `DROP INDEX note_day` removes one. These indexes are for your own labels and types. A model label is refused, because its indexes belong to the source.
+
+### Keep it, save it or clear it
+
+Your session is kept for `temp_tables.graph_session_retention_days` after you last use it. It ends sooner if you clear it or your rights change.
+
+You can save it as a Cypher script and run that later to rebuild it. The Cypher page has a button for each, beside the list of what your session holds. Over HTTP:
+
+| Request | What it does |
+|---|---|
+| `GET /data/cypher/session` | Lists the labels and relationship types you hold, with their counts |
+| `GET /data/cypher/session/script` | Returns the statements that built the session, with their parameters filled in |
+| `DELETE /data/cypher/session` | Clears it |
+
+An MCP client can clear it with a tool. Bolt has no procedure for it.
+
+SQL temporary tables are separate: each belongs to its own connection.
+
+---
+
+## Graph Analytics
 
 Graph algorithms run through the procedures of the Neo4j Graph Data Science library, called with `CALL` over HTTP or Bolt under their Neo4j names. Project a named graph, run an algorithm over it, then match the answer back to your nodes.
 
 | Procedure | What it does |
 | --- | --- |
 | [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | Projects a graph from two Cypher queries: one returns each node's `id`, the other each relationship's `source` and `target` |
-| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | Projects every node of the labels you name and the relationships of the types you name between them. Write a label with its domain, as in `'PetStore:Pets'` |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | Projects every node of the labels you name and the relationships of the types you name between them. Write a model label with its domain, as in `'PetStore:Pets'`. Labels and types from your graph session work too, alone or beside the model's, and `'*'` takes everything |
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Lists your projected graphs |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Removes a projected graph |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Scores each node by the relationships that lead to it |
@@ -248,7 +317,7 @@ Graph algorithms run through the procedures of the Neo4j Graph Data Science libr
 | `gds.util.asNode` | Returns the node a `nodeId` stands for |
 | `gds.util.asNodes` | Returns the nodes a list of `nodeId` values stands for, in the list's order |
 
-Each algorithm has these three modes. `gds.pageRank.stream` returns one row per node, `gds.pageRank.stats` returns a summary of the run, and `gds.pageRank.mutate` sets the result as a property in the projected graph. The algorithms from `gds.pageRank` to `gds.kcore`, which return a value for each node, have a fourth: `write`, as in `gds.pageRank.write`, sets the result as a property on the nodes themselves, held in your [graph session](#graph-session). It returns the columns of `mutate`, with `writeMillis` in place of `mutateMillis`. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` and `gds.spanningTree` run on undirected relationships only, as in Neo4j: project them with `gds.graph.project` and `{orientation: 'UNDIRECTED'}`. A GDS procedure that is not in the table is refused by name.
+Each algorithm has these three modes. `gds.pageRank.stream` returns one row per node, `gds.pageRank.stats` returns a summary of the run, and `gds.pageRank.mutate` sets the result as a property in the projected graph. The algorithms from `gds.pageRank` to `gds.kcore`, which return a value for each node, have a fourth: `write`, as in `gds.pageRank.write`, sets the result as a property on the nodes themselves, held in your [graph session](#graph-session). It returns the columns of `mutate`, with `writeMillis` in place of `mutateMillis`. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` and `gds.spanningTree` run on undirected relationships only, as in Neo4j: project them with `gds.graph.project` and `{orientation: 'UNDIRECTED'}`. A GDS procedure that is not in the table is refused.
 
 The similarity and path procedures differ from that in four ways. `gds.shortestPath.dijkstra` and `gds.dfs` have no `stats` mode, and `gds.allShortestPaths` has only `stream`. Their `mutate` adds relationships to the projected graph, of the type `mutateRelationshipType` names. `gds.knn` compares node properties that an earlier `mutate` set, because a projection holds no others. Every relationship counts as a distance of 1. The three `apoc` procedures need no projection: they follow the relationships your role may see.
 
@@ -308,110 +377,26 @@ A projection is read under your role, so it holds only the nodes and relationshi
 
 ---
 
-## Graph Session
+## Limits
 
-Each principal has one session graph, shared by its Bolt connections, HTTP Cypher requests and MCP calls. Within that session you can create nodes and relationships that exist only in the session, visible to that principal alone, and read them beside your governed model data in the same query.
+**An unbounded path stops at the maximum depth.** A pattern with no upper bound (`[*]`, `[*2..]`, or an unbounded `shortestPath`) walks up to 1,000 relationships by default. No path uses the same relationship twice, so on most data the walk ends long before that. One that reaches the maximum and could go on fails with `variable-length path exceeded the maximum depth 1000`; you never get a silently cut answer. Write an upper bound, such as `[*..10]`, when you know how deep your data goes.
 
-### Creating ephemeral nodes
+An operator sets the maximum with `server.limits.graph_depth_limit`, or the environment variable `PROVISA_GRAPH_DEPTH_LIMIT`. It takes effect for the next query, and SPARQL property paths share it.
 
-A `CREATE` that names a label the model does not register produces an ephemeral node. Labels follow the same `Domain:Table` convention as model nodes, with one reserved domain, `Session`:
-
-```cypher
-CREATE (:Session:Note {text: 'follow up tomorrow'})
-CREATE (:Note {text: 'draft'})           -- resolves to Session:Note
+```yaml
+server:
+  limits:
+    graph_depth_limit: 200
 ```
 
-The first free label in a `CREATE` becomes the node's storage table in the session domain. Each further label is a tag: it goes in a session `node_labels` table so `MATCH (n:Tag)` finds the node and `labels(n)` lists all its labels. A `CREATE` naming a domain label is refused by name; session nodes never join a governed domain.
+**A shortest path is the shortest your data holds.** For each pair of ends, `shortestPath` gives one path with the fewest relationships and `allShortestPaths` gives every path of that length. A lower bound (`[*2..5]`) or a `WHERE` on the path (`length(p) >= 2`) is met first, and the answer is the shortest path that meets it. Between two labels, every route of your model within the hop limit is searched, so two pairs can be joined by different relationship types. Two relationships between the same nodes are two paths: `allShortestPaths` returns a row for each.
 
-A `CREATE` naming exactly one model table and no free labels is a governed model write, as before.
+**A shortest-path search has a size limit.** One statement can hold 180 reads, and a search between two labels that needs more goes only as many hops as they reach. If a longer path could still exist, the query fails with `variable-length path exceeded the maximum depth N`, where N is the hops it searched. A query that can't report that, such as one with `ORDER BY` or a search inside `CALL { }`, is refused before it runs. Write a hop limit (`[*..4]`) or name the relationship types to search less.
 
-### Creating ephemeral relationships
+**A shortest path between two labels needs its keys unmasked.** The search joins each hop to the next by the nodes' primary keys. A role that reads one of those keys masked is refused with `V005`, except where the model has a single route between the two labels and it gives each pair at most one path.
 
-An ephemeral relationship may carry any type name. When its type name matches a registered junction type and both end nodes are matched model nodes, it is a governed junction write (see §Writes). Every other relationship, with one end ephemeral or a type the model does not register, is session-scoped.
+**`shortestPath` belongs in `MATCH`.** Write `MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN length(p)`. It can't be called inside `RETURN` or `WHERE`.
 
-```cypher
-MATCH (c:Customer {id: 42})
-CREATE (n:Note {text: 'call back'})
-CREATE (c)-[:HAS_NOTE]->(n)
-```
+**A foreign-key relationship has no properties.** `r.since` on one is null. Register a junction table when the link itself has something to say. Its other columns become the relationship's properties, and a `WHERE` on one narrows which relationships are followed.
 
-The `Customer` row is governed; the `Note` and `HAS_NOTE` are session-only.
-
-### Reading session data beside governed data
-
-A `MATCH` on a label with session matches expands to include those matches alongside the model's rows, under the role's governance. Labels with no session matches compile exactly as before, and nothing changes for a session that holds no ephemeral objects.
-
-```cypher
-MATCH (c:Customer)-[:HAS_NOTE]->(n:Note) RETURN c.name, n.text
-```
-
-If the session holds `Note` nodes, this returns model customers joined to their session notes. The governed `Customer` rows are read under the role's row rules and masks as always.
-
-`labels(n)` on a model node returns its `Domain:Table` plus any session tags you added with `SET n:Tag`. On an ephemeral node it returns the labels the `CREATE` gave it.
-
-### Adding and removing labels on live nodes
-
-`SET n:Label` adds a label to any node in the session. On a model node it records a session tag; the model itself is not changed. `REMOVE n:Label` removes a session tag from a model node, or any label from an ephemeral node. Label writes on model nodes end with the session.
-
-### Session scope
-
-The session belongs to the principal on every surface: Bolt, HTTP Cypher and MCP. It is stored per principal and kept for `temp_tables.graph_session_retention_days` after its last use. It ends when the principal clears it, when the principal's rights change, or when the retention expires.
-
-A SQL temporary table belongs to its own connection and is not part of the graph session; only the graph session is shared across a principal's connections.
-
-### Clearing the session
-
-Clear the session from the Cypher page (`DELETE /data/cypher/session`) or through the MCP tool. Bolt has no procedure for it.
-
----
-
-## Limitations
-
-### Design constraints
-
-1. **Write clauses supported:**
-   - `CREATE`
-   - `MATCH … SET`
-   - `MATCH … DELETE`
-   - `MERGE`
-   - `DETACH DELETE`
-
-   Each executes as a governed table write. `MERGE` runs MATCH then CREATE under the same write rules. `DETACH DELETE` is governed when the node has an exact model target and each detached relationship is a registered junction. `REMOVE n:Label` removes a session label; `REMOVE` of a model node's properties is refused. APOC procedures are not supported.
-
-2. **Relationship properties exist only on junction-backed edges.** An edge declared over a foreign-key column pair exists only as join metadata in the model and stores no attributes, so `WHERE r.since > 2020` or `RETURN r.weight` means nothing on it. An edge declared over a junction table does carry them. The associative table's remaining columns are the relationship's properties, and `RETURN r` returns them. A `WHERE` on one compiles to a predicate on the junction alias, so it restricts the traversal itself instead of filtering rows after assembly. The junction table is dropped from the node side of the graph schema, because it's an edge here and a table everywhere else.
-
-3. **Bidirectional traversal** `(a)-[]-(b)` rewrites to the forward and backward UNION ALL of every matching directed relationship in the model. Every relationship in the model has a direction, and the bidirectional syntax is sugar that expands to both. The extra branches are emitted at the outermost query level. A later MATCH pattern in the same query isn't duplicated across the branches, which limits bidirectional patterns in a query with several MATCH clauses.
-
-4. **An unbounded path stops at the maximum depth.** A variable-length pattern with no upper bound (`[*]`, `[*2..]`, or an unbounded `shortestPath`) walks up to the maximum depth, 1000 hops by default. A walk never takes the same relationship twice in one path, so on a finite graph it ends on its own. The limit is a safety net. A walk that reaches it and could still go on fails with `variable-length path exceeded the maximum depth 1000`; you never get a silently cut answer. Write an upper bound (`[*..10]`) when you know how deep the data goes.
-
-   The maximum is the operator setting `server.limits.graph_depth_limit` (environment variable `PROVISA_GRAPH_DEPTH_LIMIT`). It takes effect for the next query, and SPARQL property paths share it.
-
-   ```yaml
-   server:
-     limits:
-       graph_depth_limit: 200
-   ```
-
-### Behaviour notes
-
-5. **`shortestPath` and `allShortestPaths` follow the data, not the model.** For each pair of ends, `shortestPath` gives one path of the fewest relationships that the data holds, and `allShortestPaths` gives every path of that length. Between two labels, every route of the model within the pattern's hop limit is searched, so two pairs can get paths through different relationship types and of different lengths. A `WHERE` on the path (`length(p) >= 2`) or a lower bound (`[*2..5]`) is met first, and the shortest path that meets it is the answer. The statement stays a flat JOIN where the model has a single route between the two labels and that route gives each pair no more than one path.
-
-   A statement holds a limited number of reads (180). A search that needs more goes as many hops as they reach. If a longer path could still exist, the query fails with `variable-length path exceeded the maximum depth N`, where N is the hops it searched. A query that can't report that, such as one with `ORDER BY` or a search inside `CALL { }`, is refused before it runs. In both cases, write a hop limit (`[*..4]`) or name the relationship types to search less.
-
-   The search between two labels joins each hop to the next by the nodes' primary keys. A role that reads one of those keys masked is refused with `V005`, unless the statement is the flat JOIN.
-
-6. **Two relationships between the same nodes are two paths.** When `WORKS_AT` and `MANAGES` both join a person to a company, `allShortestPaths` returns a row for each. `shortestPath` returns one.
-
-7. **One `RelationshipMapping` per source→target pair and rel\_type combination.** If two GraphQL fields on the same source type produce the same `rel_type` string (after uppercasing) to the same target type, the second registration overwrites the first in `CypherLabelMap.relationships`. The relationship key includes source and target type names, so distinct source/target pairs with the same type name each get their own entry and are not affected.
-
-8. **`WITH` clause CTEs are named `_w0`, `_w1`, …** Names are assigned positionally within a single translation call. Composing multiple translated queries (e.g. in a batch) can produce colliding CTE names if they are concatenated naively.
-
-### Expression and pattern coverage
-
-Cypher expressions are parsed into an AST and lowered node-to-node to SQL (`provisa/cypher/expr_parser.py`, `provisa/gql/expr_visitor.py`). The grammar follows the openCypher `oC_Expression` precedence tower. Supported: literals, parameters, property access, `n.prop`, index and slice, arithmetic (`+ - * / % ^`), comparison, `IN`, `STARTS WITH` / `ENDS WITH` / `CONTAINS` / `=~`, `IS [NOT] NULL`, boolean `AND` / `OR` / `XOR` / `NOT`, `CASE`, list and map literals, list and pattern comprehensions (including the `p = (…)` path binding), map projection, `reduce`, the `all` / `any` / `none` / `single` quantifiers, existential subqueries, and function calls.
-
-9. **Labels are fixed; you cannot create object types through Cypher.** A label resolves to a known domain, a known object type or a qualified `domain:object_type`, which is the closed set the registered schema defines. Cypher never introduces a new label or type. You can create instances only of types already defined in a writable data source: `CREATE` writes rows into such a table (see §Writes) and can't define a new label or type. Both label forms are accepted and mean the same test, the postfix `n:Label` and the verbose `n IS :Label` (with its negation `n IS NOT :Label`). A qualified label is written `n:domain:object_type`.
-
-10. **`shortestPath` and `allShortestPaths` work only inside `MATCH`.** In a pattern (`MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person))`) they translate to CTEs or a flat JOIN (see note 5) and need labeled source and target nodes. They aren't supported in expression position, for example `RETURN shortestPath((a)-[*]->(b))` or `WHERE length(shortestPath((a)-[*]->(b))) < 5`. The recursive rewrite is driven off the `MATCH` clause, and there's no correlated subquery to carry it.
-
-11. **List comprehensions, `REDUCE` and quantifiers run against list values; pattern comprehensions traverse.** `reduce(...)`, `all/any/none/single(...)` and the list comprehension `[x IN list | …]` work over a list expression and lower to the engine's higher-order list functions. They don't walk the graph themselves. The **pattern** comprehension `[(a)-[:R]->(b) WHERE p | e]` does traverse: its graph pattern is addressed as a correlated subquery, so its source is a traversal. To feed traversal results into the list forms, use `nodes(p)` / `relationships(p)` / `collect(...)`, or use a pattern comprehension directly.
+**Labels and types can't be computed.** A pattern such as `(n:$label)` is refused; write the label in the query.

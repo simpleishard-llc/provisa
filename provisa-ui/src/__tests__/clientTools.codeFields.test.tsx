@@ -13,6 +13,7 @@
 // navigate's fill replaces its text by a CodeMirror transaction, so the form's state takes it as a
 // person's typing; a read-only one is reported and refuses a fill by name.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, renderInForm, screen } from "../test-utils/render";
@@ -36,6 +37,8 @@ const ctx = (): ClientToolContext => ({
   presentChoice: vi.fn(),
   runAdminMutation: vi.fn(),
   chooseFile: vi.fn(),
+  refusals: new RefusedChanges(),
+  refusedBefore: String,
   changed: vi.fn(),
 });
 

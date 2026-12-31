@@ -1,0 +1,16 @@
+{
+  "relationshipSections": {
+    "label": "Secties van de relatie",
+    "overview": "Overzicht",
+    "join": "Join",
+    "names": "Namen",
+    "meaning": "Betekenis",
+    "direct": "Directe join, geen koppeltabel",
+    "refresh": "Materialisatie",
+    "chooseTable": "Kies een tabel.",
+    "chooseColumn": "Kies een kolom.",
+    "chooseFunction": "Kies een functie.",
+    "junctionSourceUnpaired": "Kies evenveel kolommen als de bronsleutel heeft: {{columns}}.",
+    "junctionTargetUnpaired": "Kies evenveel kolommen als de doelsleutel heeft: {{columns}}."
+  }
+}
