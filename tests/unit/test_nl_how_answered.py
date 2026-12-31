@@ -57,7 +57,7 @@ def _account(sql, row_filters=None, role=_ROLE):
     state.roles = {"analyst": role}
     account = Account("analyst")
     account.add(_plan(ctx, row_filters), sqlglot.parse_one(sql, read="postgres"), state)
-    return account.to_dict(ModelInput(), "")
+    return account.to_dict(ModelInput(), "", "total per customer")
 
 
 def test_it_names_the_tables_and_the_join():
@@ -145,7 +145,7 @@ def test_several_roles_asked_as_one_are_each_named(capabilities, constant, rule)
     }
     account = Account(meta)
     account.add(_plan(ctx, {"2": _RULE}), sqlglot.parse_one(_JOINED, read="postgres"), state)
-    how = account.to_dict(ModelInput(), "")
+    how = account.to_dict(ModelInput(), "", "total per customer")
     assert how["row_security"] == {
         "roles": ["analyst", "steward"],
         "applied": True,

@@ -675,7 +675,7 @@ Jede Oberfläche meldet Aufrufer über denselben Provider an, sodass ein Credent
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | über einen terminierenden Proxy |
 | pgwire | Passwortfeld (Klartext oder SCRAM) | Passwortfeld, OIDC-Deployments | Passwortfeld | ja |
 | Bolt | Schema `basic` | Schema `bearer` | Schema `bearer` | ja |
-| Arrow Flight | — | `token` im Handshake oder in der Ticket-Payload; Aufruf-Header `authorization: Bearer` bei `list_flights`, `get_flight_info` und `get_schema` | dasselbe | ja |
+| Arrow Flight | — | `token` in der Ticket-Payload; Aufruf-Header `authorization: Bearer` bei `list_flights`, `get_flight_info`, `get_schema` und jedem Flight-SQL-Aufruf; der Handshake nimmt keine Anmeldedaten entgegen | dasselbe | ja |
 | gRPC | — | Metadaten `authorization` | Metadaten `authorization` | ja |
 | Airport (DuckDB-Erweiterung `airport`, Opt-in) | — | `authorization: Bearer` (das `auth_token` des Secrets) | dasselbe | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | über einen terminierenden Proxy |

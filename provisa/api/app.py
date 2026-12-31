@@ -5387,10 +5387,14 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     # REQ-1574: teach the encryption accessor how to find the bound org, and record which orgs hold
     # a key ring of their own. The roster is what makes selection fail closed -- an org named here
     # is served its own key or refused, never quietly written under the deployment's.
+    # The boot org's ring is resolved here, once its build has configured the deployment's service
+    # that unwraps it: ensure_serving_runtime does not resolve it, and resolving it later, at the
+    # first reload of the model, ended every read kept until then (REQ-2404).
     if state.admin_db is not None:
         from provisa.core.org_encryption import ring_owner_org_ids
         from provisa.encryption.runtime import bind_org_selector, note_org_rings
 
+        await ensure_org_encryption(_scope)
         bind_org_selector(current_org.get)
         note_org_rings(await ring_owner_org_ids(state.admin_db))
 

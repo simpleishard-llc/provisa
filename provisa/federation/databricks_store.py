@@ -277,11 +277,11 @@ def _arrow_type(ir_type: str) -> Any:
     return arrow_type(ir_type, decimal=_stage_decimal())
 
 
-def _arrow_value(value: Any, ir_type: str) -> Any:
+def _arrow_value(value: Any, ir_type: str, column: str) -> Any:
     """A row value coerced to what its Arrow column type accepts: JSON → text, numeric → Decimal."""
     from provisa.core.ir_arrow import arrow_value
 
-    return arrow_value(value, ir_type, decimal=_stage_decimal())
+    return arrow_value(value, ir_type, decimal=_stage_decimal(), column=column)
 
 
 def _rows_to_arrow(columns: list[tuple[str, str]], rows: list[dict]) -> Any:
@@ -289,7 +289,9 @@ def _rows_to_arrow(columns: list[tuple[str, str]], rows: list[dict]) -> Any:
     import pyarrow as pa
 
     arrays = [
-        pa.array([_arrow_value(r.get(name), ir_type) for r in rows], type=_arrow_type(ir_type))
+        pa.array(
+            [_arrow_value(r.get(name), ir_type, name) for r in rows], type=_arrow_type(ir_type)
+        )
         for name, ir_type in columns
     ]
     return pa.Table.from_arrays(arrays, names=[name for name, _ in columns])

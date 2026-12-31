@@ -30,6 +30,7 @@ from provisa.compiler.name_binding import (
     _Relation,
     bind_schema_qualified_columns,
     bind_written_columns,
+    items_around_each,
 )
 from provisa.compiler.relation_columns import model_columns
 from provisa.compiler.sql_gen import CompilationContext
@@ -758,3 +759,30 @@ def test_naming_many_relations_of_one_name_asks_after_each_name_once():
     assert [names.given[r] for r in relations[:3]] == [f"hr_customer_{n}" for n in (2, 3, 4)]
     assert len(set(names.given.values())) == 1000
     assert asked <= 2000
+
+
+def _shown(sql: str) -> dict[str, list[list[str]]]:
+    tree = sqlglot.parse_one(sql, read="postgres")
+    around = items_around_each(tree)
+    return {
+        column.sql(): [[item.alias_or_name for item in items.shown] for items in around[id(column)]]
+        for column in tree.find_all(sqlglot.exp.Column)
+    }
+
+
+def test_the_items_around_a_reference_are_those_written_before_it():
+    shown = _shown(
+        "SELECT (SELECT a.top FROM b, LATERAL (SELECT b.lat) c, (SELECT plain) d, "
+        "unnest(ARRAY[arg]) u, e) FROM t"
+    )
+    assert shown["a.top"] == [["b", "c", "d", "u", "e"], ["t"]]
+    assert shown["b.lat"] == [[], ["b"], ["t"]]
+    assert shown["plain"] == [[], [], ["t"]]
+    assert shown["arg"] == [["b", "c", "d"], ["t"]]
+
+
+def test_only_a_qualifier_names_the_relation_of_a_semi_join():
+    tree = sqlglot.parse_one("SELECT z.id FROM a LEFT SEMI JOIN z ON a.id = z.id")
+    (items,) = items_around_each(tree)[id(tree.expressions[0])]
+    assert [item.name for item in items.seen] == ["a"]
+    assert [item.name for item in items.named] == ["a", "z"]

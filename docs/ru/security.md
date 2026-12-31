@@ -675,7 +675,7 @@ roles:
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | через терминирующий прокси |
 | pgwire | поле пароля (открытый текст или SCRAM) | поле пароля, развёртывания OIDC | поле пароля | да |
 | Bolt | схема `basic` | схема `bearer` | схема `bearer` | да |
-| Arrow Flight | — | `token` в рукопожатии или полезной нагрузке тикета; заголовок вызова `authorization: Bearer` для `list_flights`, `get_flight_info` и `get_schema` | то же | да |
+| Arrow Flight | — | `token` в полезной нагрузке тикета; заголовок вызова `authorization: Bearer` для `list_flights`, `get_flight_info`, `get_schema` и каждого вызова Flight SQL; рукопожатие не принимает учётных данных | то же | да |
 | gRPC | — | метаданные `authorization` | метаданные `authorization` | да |
 | Airport (расширение DuckDB `airport`, по выбору) | — | `authorization: Bearer` (`auth_token` секрета) | то же | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | через терминирующий прокси |

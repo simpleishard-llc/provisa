@@ -27,7 +27,8 @@ import type { FindingFix } from "../lifecycle/ToReview";
 export const toReview = (term: Pick<GlossaryTermSummary, "findings">): boolean => term.findings > 0;
 
 /** REQ-2141: an unlinked_tables finding's fixes, one per relationship that joins its tables as the
- * same entity: each relationship joining two of them that is not, opened in edit to mark it so, and
+ * same entity: each relationship joining two of them that is not, opened in edit on the tab that
+ * marks it so (REQ-2366), and
  * each pair of tables those leave apart, opened in + Relationship filled to declare it. */
 export function unlinkedTablesFixes(
   params: UnlinkedTablesParams,
@@ -37,7 +38,7 @@ export function unlinkedTablesFixes(
   return [
     ...params.relationships.map((id) => ({
       label: t("glossaryTab.findingFix_mark_same_entity", { relationship: id }),
-      run: () => navigate(detailHref("relationships", id, undefined, { edit: "1" })),
+      run: () => navigate(detailHref("relationships", id, "meaning", { edit: "1" })),
       testId: `glossary-finding-fix-mark-${id}`,
     })),
     ...params.pairs.map((pair) => ({

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import weakref
+from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -103,7 +104,7 @@ class ObservedCypher(ObservedStatement):
         from provisa.compiler.directives import extract_directives_from_cypher_comments
 
         if self.nodes or self.edges:
-            _numbers_of(state).learn(self.nodes, self.edges)
+            numbers_of(state).learn(self.nodes, self.edges)
         try:
             planned = self.planned
             if planned is None or len(self.ran) != 1:
@@ -157,7 +158,7 @@ class ObservedCypher(ObservedStatement):
 
         plan, result = self.ran[0]
         given = translation.bind(params)
-        names = _operands(state, role_id, translation, given, params)
+        names = operands_of(state, role_id, translation, given, params, bound_as)
         statement, slots, constants = self.slots(plan, role, given, names)
         columns = dumps(answered_columns(list(result.column_names)))
         kept = http_graphql.Field.of_cypher(
@@ -167,7 +168,7 @@ class ObservedCypher(ObservedStatement):
             await _columns(planned, result),
             result.libpq_columns,
             exact=exact_decimals(),  # REQ-2171
-            numbers=_numbers_of(state),
+            numbers=numbers_of(state),
             cut_at=cut_at(plan),
             list_limit=None if plan.list_limit is None else plan.list_limit.limit,
             replicas=kept_reads.judged_replicas(plan),
@@ -197,19 +198,21 @@ def observed_request() -> ObservedCypher | None:
     return _observed.get()
 
 
-def _numbers_of(state: Any) -> http_graphql.Numbers:
+def numbers_of(state: Any) -> http_graphql.Numbers:
     return _numbers.setdefault(state.model_db, http_graphql.Numbers())
 
 
-def _operands(
+def operands_of(
     state: Any,
     role_id: str,
     translation: CypherTranslation,
     given: list[Any],
     params: dict[str, Any],
+    bound_as: Callable[[Mapping[int, Any], list[Any]], dict[int, str]],
 ) -> dict[int, tuple[str, str]]:
     """The parameter, and the type the binder holds it as, of each number of the translation whose
-    value decides nothing: of a parameter that stands in several places, in all of them or none."""
+    value decides nothing: of a parameter that stands in several places, in all of them or none.
+    ``bound_as``: of those numbers, each the front binds anew, and that type (``http_sql.bound_as``)."""
     from provisa.pgwire import statement_shape
     from provisa.pgwire.governed_plan import ModelView
 
