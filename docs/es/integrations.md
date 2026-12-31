@@ -88,9 +88,40 @@ jdbc:provisa:https://<host>
 jdbc:provisa://<host>:8001
 ```
 
-La segunda forma es HTTP sin cifrar. Sin puerto en la URL, el controlador supone que Flight está en 8815. Con una URL https, la conexión Flight también usa TLS, y el controlador comprueba el certificado y el nombre de host del servidor.
+La segunda forma es HTTP sin cifrar. Sin puerto en la URL, el controlador supone que Flight está en 8815.
+
+| Propiedad | Valor predeterminado | Descripción |
+| ----------- | --------- | ------------- |
+| `user`, `password` | ninguno | Su inicio de sesión de Provisa |
+| `role` | ninguno | El rol con el que actuar; omítalo para que Provisa derive el rol de su identidad |
+| `flight_port` | el puerto contiguo al puerto HTTP | El puerto de Arrow Flight. Defínalo cuando la URL nombre un puerto como 443 |
+| `flight_tls` | sigue a la URL | Si Flight usa TLS, `true` o `false`; una URL https significa TLS |
+
+Defina `role`, `flight_port` y `flight_tls` como propiedades de conexión o en la URL: `jdbc:provisa:https://<host>:443?flight_port=8815`.
 
 La autenticación usa las propiedades JDBC estándar `user` / `password`. El controlador las cambia por un token de sesión y lo envía en cada solicitud; un inicio de sesión rechazado hace fallar la conexión con el estado y el motivo del servidor. Provisa deriva el rol de la identidad con la que se inició sesión. La propiedad opcional `role` (o `?role=` en la URL) pide actuar como un rol que tiene el usuario, o un conjunto separado por comas de ellos; un rol que el usuario no tiene se rechaza. En un despliegue sin proveedor de autenticación no hay inicio de sesión, y el nombre de usuario se toma como el rol solicitado.
+
+### Flight sobre TLS {: #flight-over-tls }
+
+Su token de sesión viaja por la conexión Flight, así que el controlador cifra esa conexión siempre que la URL es https. Comprueba el certificado y el nombre de host del servidor antes de enviar nada más.
+
+Si el certificado no supera la comprobación, o el puerto de Flight no sirve TLS, la apertura de la conexión falla con el motivo. El controlador no lo reintenta sin TLS. Si nada escucha en el puerto de Flight, las consultas van a la dirección https.
+
+Ponga `flight_tls=false` cuando una API https esté delante de un puerto de Flight sin cifrar en una red privada, o `flight_tls=true` cuando solo el puerto de Flight sirva TLS.
+
+Un servidor cuyo certificado procede de una autoridad privada, o está autofirmado, necesita que esa autoridad esté en el almacén de confianza del entorno de ejecución de Java en el que corre su herramienta. Impórtela en un almacén de confianza:
+
+```bash
+keytool -importcert -noprompt -alias provisa -file ca.pem \
+  -keystore provisa-trust.p12 -storetype PKCS12 -storepass changeit
+```
+
+Después nombre el almacén en las opciones de Java de su herramienta. Un solo almacén cubre el inicio de sesión y Flight, y ocupa el lugar de la lista de autoridades públicas del propio entorno de ejecución:
+
+```text
+-Djavax.net.ssl.trustStore=/path/to/provisa-trust.p12
+-Djavax.net.ssl.trustStorePassword=changeit
+```
 
 ### Configuración de herramientas de BI {: #bi-tool-setup }
 
@@ -127,7 +158,7 @@ pip install provisa-client
 ```python
 from provisa_client import ProvisaClient
 
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8001", token="provisa_pat_...", role="analyst")
 
 # Arrow Flight → pyarrow Table (high-throughput, streaming)
 table = client.flight("SELECT id, amount FROM sales.orders")
@@ -140,6 +171,10 @@ df = client.query_df("{ orders { id amount } }")
 ```
 
 Consulte [docs/python-client.md](python-client.md) para la referencia completa, incluidos DB-API 2.0, el dialecto de SQLAlchemy y ADBC.
+
+### Cypher
+
+Las mismas llamadas aceptan Cypher. [Exportar resultados Cypher grandes con Arrow Flight](cypher-over-flight.md) trata el comando mágico de notebook, los parámetros de consulta, los tickets en bruto, la lectura lote a lote y el aspecto de un nodo o una ruta en Arrow.
 
 ### Python (PyArrow puro) {: #python-raw-pyarrow }
 

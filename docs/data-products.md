@@ -14,14 +14,14 @@ The tables and commands that are members of a data product are its **output port
 
 ## Offers
 
-Access to a data product is by offers. A product starts with one offer, `default`: the `viewer` role, the full data, with data quality results, without profiles, not open. Any other offer is the owner's to add.
+Access to a data product is by offers. A product starts with one offer, `default`: the `viewer` role, the full data, with data quality results and without profiles. It is not marked open. Any other offer is the owner's to add.
 
 Each offer has:
 
 | Field | Notes |
 | --- | --- |
 | `name` | Unique within the product |
-| `role_id` | The role accepting the offer grants. It must be a role the owner may grant: a role their `roles` entitlement list reaches, through a role they act as that holds `assign_entitlements` or `user_management`. Saving any other role is refused by name |
+| `role_id` | The role accepting the offer grants. It must be a role the owner may grant: a role their `roles` entitlement list reaches, through a role they act as that holds `assign_entitlements` or `user_management`. Saving any other role is refused |
 | `data_level` | `full` (the product's datasets), `sample` (one or more existing views over the datasets, named in `sample_views`, which together read every dataset and nothing else) or `synthetic` (every dataset must have a profiler) |
 | `dq_results` | Whether the product's data quality results are included |
 | `profiles` | Whether the datasets' profiles are included. A synthetic offer has none |

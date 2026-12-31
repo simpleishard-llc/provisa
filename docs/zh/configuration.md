@@ -22,7 +22,7 @@ includes:
 - 包含文件未设置的标量或映射键，取自片段。
 - 两个文件对同一个键设置了不同的值，视为冲突；加载失败，并指出冲突的键。
 - 两个文件中的相同值不视为冲突。
-- `includes` 可以嵌套。一个文件——无论是直接还是通过另一个片段——包含自身会被拒绝。
+- includes 可以嵌套。一个文件——无论是直接还是通过另一个片段——包含自身会被拒绝。
 - `includes` 在加载时被消费，永远不会出现在校验后的配置中。
 
 ## 数据源 {: #sources }
@@ -55,7 +55,7 @@ sources:
 | `password` | `""` | 支持 `${env:VAR}` 和 `${secret:NAME}` 凭据引用——参见[密钥](secrets.md) |
 | `path` | `null` | 基于文件的数据源的文件路径或 URI |
 | `base_url` | `null` | API 数据源的基础 URL |
-| `pool_min` / `pool_max` | `1` / `10` | 每个 worker 进程与此数据源保持的最少和最多连接数；参见[到数据源的连接](how-to-scale.md#connections-to-a-source) |
+| `pool_min` / `pool_max` | `1` / `10` | 每个工作进程与该数据源保持的最少和最多连接数；参见[到数据源的连接](how-to-scale.md#connections-to-a-source) |
 | `cache_enabled` | `true` | 切换此数据源下所有表的缓存 |
 | `cache_ttl` | `null` | 秒；`null` 表示继承全局默认值；`-1` 永不过期 |
 | `federation_hints` | `{}` | 每种连接器的扩展参数（dict[str,str]）；参见下方的类型参考。还保存引擎提示 `join`、`reorder` 和 `broadcast_size`，它们是发送到引擎会话的仅有的键。其他每个键都是数据源的驱动或连接器的设置，因此在这里放入原始的引擎会话属性不起作用。 |
@@ -111,7 +111,7 @@ sources:
 | `neo4j` | [端到端映射未验证] | |
 | `sparql` | [端到端映射未验证] | |
 | **文件** | | |
-| `sqlite` | `path` | 始终通过引擎路由（无直接连接池） |
+| `sqlite` | `path` | 本地文件直接读取；与其他数据源的联接、远程文件的读取，以及该文件会给出不同答案的语句，由引擎运行 |
 | `csv` | `path` | |
 | `parquet` | `path` | |
 | `files` | `path`（目录） | 通配爬取；将 CSV/Parquet/XLSX/JSON 作为表呈现 |
@@ -318,7 +318,7 @@ sources:
 
 #### Hive / Hive S3
 
-`host` 和 `port` 指向 Hive Thrift 元数据存储（默认端口 9083）。对于 `hive`，用 `mapping["storage"]` 选择对象存储后端。缺少必需的键会明确报错，没有回退值。
+`host` 和 `port` 指向 Hive Thrift 元存储（默认端口 9083）。对于 `hive`，设置 `mapping["storage"]` 来选择对象存储。S3 存储需要终结点、两个访问密钥和区域。Azure 存储需要存储账户以及访问密钥或 SAS 令牌。缺少其中一项时，Trino 无法挂载该数据源，错误信息会说明存储需要什么。
 
 `hive_s3` 是一个独立类型，始终声明 S3 存储；无需 `mapping.storage`。
 
@@ -651,7 +651,7 @@ tables:
 
 ### 词形变化 {: #inflection }
 
-命名权威中各处的单数和复数形式（关系字段、别名、术语表术语）都来自英语词典查询。词典认识的词采用其词典形式（`person` 变为 `people`，`loss` 变为 `losses`）。词典中没有的词采用基于规则的形式。
+名称中的单数和复数形式（关系字段、别名、术语表术语）都来自英语词典查询。词典认识的词采用其词典形式（`person` 变为 `people`，`loss` 变为 `losses`）。词典中没有的词采用基于规则的形式。
 
 当一个名词有多个被接受的复数时，规则形成的那个优先（`schema` 变为 `schemas`，`index` 变为 `indexes`，`maximum` 变为 `maximums`）。只有在没有任何规则形式被接受时，词频才在不规则形式之间决出胜负。当零复数和规则复数都被接受时，零复数优先（`fish` 保持 `fish`，`salmon` 保持 `salmon`）。
 
@@ -663,7 +663,7 @@ tables:
 
 ### 名称表 {: #names-table }
 
-每次模型构建之后，Provisa 都会物化一个 `model_names` 元表：每个模型对象在每个界面（SQL、GraphQL、Cypher、proto 和 PostgreSQL 约束名称）上面向客户端的名称，以及命名约定产生的任何命名问题（冲突、保留字、截断）。像查询其他元表一样查询它：
+每次模型构建之后，Provisa 都会物化一个 `model_names` 元表。它保存每个模型对象在 SQL、GraphQL、Cypher、proto 和 PostgreSQL 约束中的名称，以及命名约定产生的任何命名问题（冲突、保留字、截断）。像查询其他元表一样查询它：
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem
@@ -725,7 +725,7 @@ tables:
 
 列的 `visible_to` 是一个允许列表：其中指名的角色可以读取该列，基于其中任一角色构建的每个角色也可以。空列表不允许任何角色。注册时没有列表的列，起始为注册它的角色和您组织的默认读取角色。
 
-默认读取角色是一项组织设置。默认是 Viewer，因此基于 Viewer 构建的每个角色都会读取新列，直到您把 Viewer 从它的列表中取出。要更改该设置，请打开 **Admin → Domains → Settings → Default read roles** 并选择您组织的角色；不存在的角色会被按名称拒绝。该设置适用于您保存之后注册的列。已注册的列保留它们的列表。
+默认读取角色是一项组织设置。默认是 Viewer，因此基于 Viewer 构建的每个角色都会读取新列，直到您把 Viewer 从它的列表中取出。要更改该设置，请打开 **Admin → Domains → Settings → Default read roles** 并选择您组织的角色；不存在的角色会被拒绝。该设置适用于您保存之后注册的列。已注册的列保留它们的列表。
 
 写入列表起初为空。表默认没有任何写入限制，因此任何角色都不能写入它。一条授权给某个角色表上的一种操作（`insert`、`update` 或 `delete`）。一张表对每个角色和操作最多保存一条授权。
 
@@ -736,7 +736,7 @@ tables:
 | `check` | `INSERT` 写入的每一行、或 `UPDATE` 留下的每一行必须满足的条件：SQL 谓词。`delete` 授权没有此项。 |
 | `presets` | 授权自己设置的列。语句不得提供这些列，因此预设列不会同时出现在 `columns` 中。 |
 
-省略 `rows` 或 `check` 时，授权采用该角色在这张表上的读取行过滤器：除非授权另有规定，角色写入的就是它能读到的行。`"TRUE"` 表示所有行。旧的列级 `writable_by` 键和表级 `column_presets` 键会按名称被拒绝；在改为 `write_grants` 之前，配置无法加载。
+省略 `rows` 或 `check` 时，授权采用该角色在这张表上的读取行过滤器：除非授权另有规定，角色写入的就是它能读到的行。`"TRUE"` 表示所有行。旧的列级 `writable_by` 键和表级 `column_presets` 键会被拒绝；在改为 `write_grants` 之前，配置无法加载。
 
 每个界面上的每次写入都按以下顺序准入：角色持有 `write` 权利；角色持有表上该操作的授权；语句写入的每一列都在授权中；授权的预设被添加到语句中；`rows` 谓词以 AND 并入 `UPDATE` 或 `DELETE` 的 `WHERE`；在向数据源发送任何内容之前，对新行评估 `check`。`check` 无法判定的语句会被拒绝。授权的列同时决定 GraphQL 向角色提供哪些变更字段：角色持有授权的每种操作各提供一个字段，且恰好带有这些列。
 
@@ -852,14 +852,14 @@ roles:
 | `glossary_read` | 读取业务术语表。 |
 | `data_product_read` | 查看数据产品。 |
 | `usage` | 对受治理的数据运行查询。 |
-| `chat` | 使用 Provisa 的聊天，聊天会消耗组织的 AI 模型。其他 AI 客户端不需要此权限。 |
+| `chat` | 使用 Provisa 自己的聊天，它们会消耗组织的 AI 模型。其他 AI 客户端不需要此权限。 |
 | `query_development` | 使用查询开发功能。读取数据不需要它。 |
 | `full_results` | 获得完整结果而不是样本。 |
 | `write` | 写入数据，前提是角色有写入限制。 |
 | `command_execution` | 在它所列的域中运行分配给该角色的命令。单独持有时，它不读取任何数据。meta 域的只读目录命令则需要 `catalog_read`。 |
 | `no_aggregations` | 取消角色的聚合查询。 |
 | `create_view` | 创建视图。 |
-| `materialize_view` | 在视图所属或所读取的每个域中，创建物化视图、将视图物化，或更改物化视图的查询。物化视图只保留自身的规则，因此拥有此权限的人可以使数据脱离所读取表的规则。没有此权限时，保存会变为请求，由拥有该权限的人决定。 |
+| `materialize_view` | 在物化视图所在或所读取的每个域中，创建物化视图、把视图改为物化，或更改物化视图的查询。物化视图只保留它自己的规则，因此此权限的持有者可以让数据脱离它所读取的表的规则。没有此权限时，保存会变成一个请求，由持有此权限的人决定。 |
 | `approve_view` | 批准视图。 |
 | `create_relationship` | 定义表之间的关系。 |
 | `approve_relationship` | 批准关系。 |
@@ -876,6 +876,7 @@ roles:
 | `glossary_rw` | 在角色的域内编辑术语表。 |
 | `org_glossary_rw` | 编辑组织中的任何术语表术语。 |
 | `data_product_rw` | 创建、编辑和删除数据产品。 |
+| `agent_rw` | 创建、编辑和删除智能体。 |
 | `dq_read` | 读取数据质量检查及其结果。 |
 | `dq_rw` | 管理数据质量检查、期望和承诺。 |
 | `org_settings` | 读取并更改组织的设置。 |
@@ -1023,7 +1024,7 @@ SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-01-01T00:00:00/2026-04-
 SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-09-30T12:00:00', as_recorded => '2026-10-01T00:00:00') AS e
 ```
 
-在该时间之后记录的每个版本都被排除，然后 as-of 选出在它自己的时间有效的版本。只有 `as_recorded` 时，读取返回按当时记录有效的每个键的版本。它接受一个时间点，不接受范围。
+在该时间之后记录的每个版本都被排除，然后 as-of 选出在它自己的时间有效的版本。只有 `as_recorded` 时，读取返回按当时记录有效的每个键的版本。它接受一个时间点。
 
 **参数写在哪里。** 每个引用携带自己的时间，因此一条语句可以通过两个引用在两个时间读取同一视图，没有参数的引用读取当前状态。时间也可以是绑定值 `(as_recorded => $1)`，其值随请求的 `params` 发送。只有保留其版本的关系才接受这些参数：有历史的表或视图，以及 Iceberg 或 Delta 表，后者按其快照回溯，因此只接受 `as_recorded`（当时有效的快照）。任何其他关系、格式错误的时间、给 `as_recorded` 的范围，或 Iceberg、Delta 表上的 `as_of`，都会以 HTTP 400 拒绝，并指明该关系。
 
@@ -1107,7 +1108,7 @@ views:
 | `allowed_lateness` | 窗口结束后构建等待延迟提交的输入的秒数（默认 0） |
 | `expected_events` | 必须在窗口结束前保持新鲜的输入。省略时为视图读取的每个输入；`[]` 表示没有。 |
 
-引用了任何配置或 `createCalendar` 都未声明的日历的视图，会在事件循环启动时按名称被拒绝：`unknown calendar 'ledger'; registered: [...]`。
+引用了任何配置或 `createCalendar` 都未声明的日历的视图，会在事件循环启动时被拒绝：`unknown calendar 'ledger'; registered: [...]`。
 
 **构建一个营业日。** `refreshMv` 变更的 `window` 参数（一个日期）会构建在该营业日结束时封存的视图：
 
@@ -1129,6 +1130,7 @@ mutation {
 cache:
   enabled: true
   redis_url: ${env:REDIS_URL}
+  redis_headroom_percent: 10    # share of Redis maxmemory cache writes leave free
   default_ttl: 300
 ```
 
@@ -1181,6 +1183,55 @@ tables:
 
 写入会使写入方组织为其写入的表所持有的所有缓存条目失效；其他组织对同一表的条目不受影响。若失效操作失败，请求会失败，而不会留下过期条目。
 
+### 为大型 GraphQL 应答规划 Redis 大小 {: #size-redis-for-large-graphql-answers }
+
+通过 HTTP 的 GraphQL 应答无论大小都以流式发送。行从引擎到达时，Provisa 把每个根字段的列表以 JSON 行的形式写入 `cache.redis_url` 处的 Redis。所有列表写完后，响应体作为一个普通的 GraphQL 文档从 Redis 发出。Provisa 每次只持有一批行，因此它自己的内存保持平稳。应答的大小要由 Redis 承担。
+
+每个 GraphQL 列表都是如此，即使设置了 `cache.enabled: false`，因此通过 HTTP 的 GraphQL 需要能够访问 Redis。列表保留多久由缓存决定。请求选择启用缓存时，它们与缓存条目存活同样长的时间，命中时从它们流式发送。未启用时，Provisa 在响应体结束后删除它们。服务器中途停止而留下的列表会在 10 分钟后过期。
+
+一个应答在 Redis 中占用的空间，大约等于其未压缩 JSON 响应体的大小。测量方法如下：
+
+```bash
+curl -s -H 'Content-Type: application/json' -H 'X-Provisa-Role: analyst' \
+  -d '{"query": "{ orders { id amount } }"}' \
+  http://localhost:8001/data/graphql | wc -c
+```
+
+把 Redis 在最繁忙时刻保存的内容加起来：
+
+| 内容 | 内存 |
+| --- | --- |
+| 已缓存的应答 | 同一时间保存的每个应答的大小。查询、角色和行级安全值的每种不同组合都是单独的条目，直到其 TTL 结束 |
+| 正在发送的应答 | 每个传输中的应答的大小，无论是否缓存 |
+| 该 Redis 中的其他一切 | 热表、来自其他界面的缓存结果、速率限制计数器和已保存的查询 |
+
+十份 200 MB 的缓存报表，加上四个同时运行的 500 MB 未缓存导出，大约需要 4 GB，再加上表中的最后一行。
+
+**设置 `maxmemory`。** Provisa 在每次写入之前都会读取这个 Redis 设置。让它低于 Redis 主机或容器实际拥有的内存。在 64 位主机上 Redis 的默认值是 `0`，此时 Provisa 看不到上限，足够大的应答会一直增长，直到操作系统终止 Redis。
+
+Provisa 随附的 Redis 把 `maxmemory` 设为其容器内存上限的 75%。其余部分留给 Redis 在数据之外使用的内容，例如重写它的仅追加文件。提高上限，`maxmemory` 就随之提高：
+
+| 安装方式 | 设置 | 默认上限 |
+| --- | --- | --- |
+| Helm chart | `redis.resources.limits.memory` | 512 MiB |
+| Docker Compose (`docker-compose.core.yml`) | `PROVISA_REDIS_MEMORY_MB` | 1024 MiB |
+
+对于您自己运行的 Redis，请在它自己的配置中设置 `maxmemory`。
+
+**把 `maxmemory-policy` 设为 `noeviction`。** 这是 Redis 的默认值，随附的 Redis 也这样设置。任何其他策略都会让 Redis 丢弃 Provisa 仍在依赖的键：正在发送的应答的行，或者说明一次写入应使哪些缓存条目失效的索引。在 `noeviction` 下，写满的 Redis 会拒绝写入，直到条目过期或失效，因此 Provisa 在到达那一点之前就停止缓存。
+
+**余量。** 有些请求必须由 Redis 记录内容才能运行：计入角色速率限制的请求，或在设有 `max_live_concurrency` 的数据源上取得许可的请求。Provisa 为这些写入保留 `maxmemory` 的 10%。缓存结果、热表、已保存的查询以及正在发送的应答的列表，只有在 Redis 低于其余 90% 时才会写入。超过之后，缓存写入会被跳过，请求在没有缓存的情况下得到应答。用 `cache.redis_headroom_percent`（1 到 90）或 `PROVISA_REDIS_HEADROOM_PERCENT` 设置这一比例。如果多个 Provisa 进程在同一时刻写入大型结果，请提高它，因为每个进程只能看到自己正在进行的写入。如果其他应用也使用这个 Redis，它们仍可能占满余量。
+
+**超过上限时会怎样。** 当下一批会占用余量时，Provisa 停止写入 Redis，并把其余的行直接从引擎流式发送。客户端仍会得到完整的应答。它不会被缓存，因此同一请求会再次运行查询，也没有其他条目被逐出来腾出空间。到那时响应体已经开始发送。如果查询在此之后失败，应答保持状态 `200`，并在文档末尾的 `errors` 中携带失败信息。
+
+**对于经常出现的大型应答，请使用远程 Redis 并纵向扩展。** 让 Redis 在自己的主机上运行，或使用托管服务，并随着总量增长把它迁移到更大的节点。Provisa 使用一个 Redis 终结点，因此上限就是那个节点的内存。增加 Provisa 实例不会提高它。
+
+**对于偶尔出现的大型应答，交换空间就够了。** 给 Redis 主机交换空间，并把 `maxmemory` 设得高于其 RAM，但不超过 RAM 加交换空间。Redis 一次运行一条命令，因此一条等待换出页面的命令会拖住其他所有调用。在写入和读取大型应答期间，速率限制、热表和缓存命中都会变慢。如果这种情况经常发生，请增加 RAM。
+
+没有 `cache.redis_url`，或设置了 `PROVISA_REDIS_EMBEDDED` 时，存储在 Provisa 进程内运行，没有 `maxmemory`。大型应答就会使用该进程的内存。在提供大型应答之前，请先配置 Redis 服务器。
+
+[管理 GraphQL API](admin-graphql.md#cache) 上的 `cacheStats` 查询报告 `usedMemoryBytes`、`maxMemoryBytes`、`evictedKeys` 和 `skippedWrites`。`skippedWrites` 统计该 Redis 上所有 Provisa 进程因空间不足而跳过的缓存写入。如果它不断上升，说明结果未经缓存就发送，Redis 需要更多内存。
+
 ## 新鲜度与负载：由谁决定 {: #freshness-and-load-who-decides }
 
 有三方共同决定结果有多新，以及一次查询给其后端系统带来多大负载。
@@ -1189,7 +1240,7 @@ tables:
 - **运维方。** 保护平台（即 Provisa 本身）免受背压。上游无法自我保护时，运维方也保护上游。相关设置位于数据源和表上：`load_protected`、`replicate`、数据源的 `federation_hints`、大结果重定向阈值、sink 写入的 Kafka 集群，以及每张表注册的 watermark。
 - **最终用户。** 逐个请求地在速度和新鲜度之间取舍。
 
-运维方的设置是下限。请求可以在下限之上移动，走向更旧的数据或更低的负载；选择启用响应缓存就是常见的例子。请求永远不能低于下限。会低于下限的请求提示会被拒绝，错误信息会指明运维方的设置，既不会被悄悄应用，也不会被悄悄丢弃。
+运维方的设置是下限。请求可以在下限之上移动，走向更旧的数据或更低的负载；选择启用响应缓存就是常见的例子。请求永远不能低于下限。会低于下限的请求提示会被拒绝，错误信息会指明运维方的设置。
 
 | 请求输入 | 允许做什么 | 何时被拒绝 |
 | --- | --- | --- |
@@ -1220,6 +1271,95 @@ tables:
 下限按语句所读取的表来判断。不读取任何由副本提供服务的表的语句，即使其数据源还有其他被复制的表，也保留直连路由。
 
 副本按其声明的主键，以及其声明的关系所连接的列建立索引，索引在副本落地后构建。这些索引在哪些情况下加速联接、副本应存放何处以及如何选择其新鲜度，参见 [Replicas](replicas.md)。
+
+### 行级复制 {: #row-level-replication }
+
+非常大的表不适合为整张表建立副本：复制件构建慢、占用空间大，而且其中大部分可能永远不会被读取。在这样的表上设置 `row_materialize: true`，Provisa 就只复制查询所请求的行。
+
+```yaml
+tables:
+  - source_id: orders-db
+    domain_id: sales
+    schema: shop
+    table: orders
+    row_materialize: true
+    cache_ttl: 300
+    columns:
+      - name: order_id
+        data_type: bigint
+        is_primary_key: true
+        visible_to: [analyst]
+      - name: region
+        data_type: varchar
+        visible_to: [analyst]
+      - name: amount
+        data_type: decimal(12,2)
+        visible_to: [analyst]
+```
+
+在管理 UI 中，它是表编辑表单里的 **Replicate row by row**。当数据源类型能够按键获取行时，表单会提供它。
+
+对订单 42 的第一次查询从数据源读取该行并存储它。之后对订单 42 的查询读取已存储的行，直到其 TTL 过期。不会提前复制任何内容。
+
+#### 表必须声明什么 {: #what-the-table-must-declare }
+
+- **主键。** 用 `is_primary_key: true` 标记该列。Provisa 信任您声明的键，不会检查数据源中是否有重复。
+- **`cache_ttl`**，在表或其数据源上。全局默认值不算。
+- **能够按键获取行的数据源。** 参见[每种数据源接受哪些过滤](#which-filters-each-source-accepts)下的表。
+
+`row_materialize` 不能与 `materialize: true` 同时使用。违反其中任一规则的表，在加载配置和保存表时都会被拒绝。
+
+#### 何时适用 {: #when-it-applies }
+
+行级复制适用于引擎无法挂载的数据源。[引擎改变了什么](engines.md#what-an-engine-changes)列出每个引擎能挂载什么。引擎能够挂载该数据源时，它会实时读取表并忽略 `row_materialize`。
+
+Provisa 直接发送到某个数据源自己驱动的单数据源查询，也会实时读取该数据源。已存储的行服务于引擎运行的查询，例如与另一个数据源的表进行的联接。
+
+#### 每个查询都需要过滤 {: #every-query-needs-a-filter }
+
+引擎运行读取该表的查询时，查询必须以下面三种方式之一缩小范围：
+
+- **按键。** `order_id = 42`、`order_id IN (42, 43)`，或用 `OR` 连接的多个这样的等式。由多列组成的键需要每一列都有值。
+- **按联接。** `FROM customers c JOIN orders o ON o.customer_id = c.id`。Provisa 找出联接需要哪些 `customer_id` 值，并获取这些订单。行级表是写在 `JOIN` 之后的那张，它只被联接一次，它的 `ON` 是两列之间的一个等式，并且它的主键是单列。写在 `FROM` 之后的行级表需要自己的过滤。这类联接上的 `LIMIT` 不会减少获取的内容。需要该表全部行的 `RIGHT` 或 `FULL JOIN` 会被拒绝，直到您为该表添加过滤。
+- **按其他列。** `region = 'east' AND amount > 100`。比较的对象是字面量或绑定参数，使用 `=`、`<>`、`<`、`<=`、`>`、`>=`、`IN`、`BETWEEN`、`LIKE` 或 `IS NULL`，并可用 `AND`、`OR` 和 `NOT` 组合。
+
+过滤要写在引用该表的 `SELECT` 中。外层或嵌套查询中的过滤不算。
+
+没有过滤的查询在运行之前就会被拒绝，在每种协议上都是如此。HTTP 返回状态 400 和代码 `data.row_level_filter_required`：
+
+```text
+Table 'orders' is replicated row by row because it is large, so it is not read whole: add a filter on its columns, or join it on its key to a relation that is filtered.
+```
+
+过滤仍可能匹配表的大部分内容。这时 Provisa 会在请求的时间限制内分批获取所有这些行。
+
+物化视图不能读取行级表，因为该表只保存查询请求过的行。
+
+#### 每种数据源接受哪些过滤 {: #which-filters-each-source-accepts }
+
+| 数据源 | 按键或联接 | 按其他列 |
+| --- | --- | --- |
+| 通过自己的驱动读取的 SQL 数据库和数据仓库，例如 MySQL、Oracle、SQL Server、Snowflake 和 BigQuery | 是 | 是 |
+| 通过 PgBouncer 的 PostgreSQL | 是 | 否 |
+| Cassandra, Cosmos DB, Druid, Elasticsearch, Kafka, MongoDB, Neo4j, Pinot | 是 | 否 |
+| Redis | 是，但每次获取都会扫描该表的全部键 | 否 |
+| Delta Lake, Hive, Iceberg | 是 | 否 |
+| 文件、SharePoint、Splunk、Salesforce、ServiceNow、Jira、CloudOps | 是 | 否 |
+| 远程 GraphQL、远程 gRPC、OpenAPI | 按键，前提是键为单列且 API 有一个能为键列表返回行的操作 | 否 |
+
+数据源无法应用的过滤会被拒绝，代码为 `data.row_level_filter_not_pushable`。请改为按键过滤。
+
+#### 新鲜度 {: #freshness }
+
+按键获取的行，或按键上的联接获取的行，有自己的存续时间。只要已存储的行比读取者的 TTL 新，查询就会复用它；读取者的 TTL 是表的 `cache_ttl` 与角色的 `role_ttl` 中较长的一个。更旧的行会重新获取，而且只重新获取该行。数据源中已不存在的键会从存储中移除。
+
+按任何其他列的联接以值为单位。对于 `JOIN orders o ON o.customer_id = c.id`，第一个需要客户 5 的查询会获取客户 5 的全部订单，它们的存续时间从那次获取算起。因为某个查询按键请求过而已经存储的客户 5 的某个订单，不能代替其余订单。当那次获取早于 TTL 时，客户 5 的全部订单会重新获取并一起替换。如果某个订单在源中此后已改属客户 6，它会以新值保留在存储中，因此不会从客户 6 的订单中缺失。
+
+按其他过滤获取的行共享那次获取的存续时间。带有相同值的同一过滤由存储应答，直到 TTL 过期；不同的过滤会访问数据源，即使它选中的行有一部分相同。重新获取某个过滤时，会一步替换它选中的所有行，因此读取者看到的要么是旧的一组，要么是新的一组。
+
+对于 Kafka 数据源，或带有 `change_signal: debezium` 或 `change_signal: kafka` 的表，已存储行的变更会让 Provisa 在后台重新获取该行。因此按键的读取以及键上的联接，在其 TTL 过期之后仍继续使用已存储的行。没有人请求过的行发生变更时会被忽略。由于这一点，其他列上的联接和过滤仍遵循 TTL。
+
+使用任何其他变更信号时，每次读取都遵循 TTL。这包括 MongoDB、Cosmos DB 和 PostgreSQL 上的 `change_signal: native`：Provisa 从这些流中得知表发生了变化，但不知道是哪一行。
 
 ### Hot 复制 {: #hot-replication }
 
@@ -1844,6 +1984,7 @@ sources:
 | `PROVISA_CONFIG` | `config/provisa.yaml` | 配置文件路径 |
 | `TENANT_DATABASE_URL` | `postgresql+psycopg://provisa:provisa@localhost:5432/provisa` | 控制平面存储 URI（SQLAlchemy 异步）；对于嵌入式桌面存储，可接受 `sqlite+pysqlite://…` / `duckdb://…` |
 | `PLATFORM_DATABASE_URL` | — | 平台注册表 URI（租户目录、引擎注册表）；启动时必需，无回退 |
+| `PROVISA_REDIS_HEADROOM_PERCENT` | `10` | 缓存写入为 Redis 的 `maxmemory` 留出的空闲比例，以百分比表示；没有已存储的值时设置 `cache.redis_headroom_percent` |
 | `PROVISA_REDIS_EMBEDDED` | — | `1`/`true` 使用嵌入式 fakeredis 而非 Redis 服务器——无需 Docker |
 | `PG_HOST` | `localhost` | PostgreSQL 主机 |
 | `PG_PORT` | `5432` | PostgreSQL 端口 |
@@ -1856,7 +1997,7 @@ sources:
 | `PROVISA_DATA_DIR` | `~/.provisa` | 嵌入式 DuckDB 存储的数据目录 |
 | `TRINO_HOST` | `localhost` | Trino 协调器主机 |
 | `TRINO_PORT` | `8080` | Trino 协调器 HTTP 端口 |
-| `PROVISA_ENGINE_FILES_GID` | `1000` | 当 Provisa 既不以 root 也不以 Trino 的用户运行时（例如在 Trino 容器旁运行的原生应用），Trino 读取其机密文件（Kafka 数据源的 SASL 设置、代码主机的客户端密钥）所用的用户组。Provisa 的用户必须属于该组，否则文件会被按名称拒绝。 |
+| `PROVISA_ENGINE_FILES_GID` | `1000` | 当 Provisa 既不以 root 也不以 Trino 的用户运行时（例如在 Trino 容器旁运行的原生应用），Trino 读取其机密文件（Kafka 数据源的 SASL 设置、代码主机的客户端密钥）所用的用户组。Provisa 的用户必须属于该组，否则文件会被拒绝。 |
 | `PROVISA_PG_ENGINE_FILES_GID` | `999` | 同上，用于读取代码主机客户端密钥的 Postgres 引擎服务器 |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | GCP 服务账号密钥 JSON 的路径（BigQuery 引擎/数据源） |
 | `GOOGLE_CLOUD_PROJECT` | — | 默认 GCP 项目（BigQuery；会被 URL 覆盖） |
@@ -1873,6 +2014,7 @@ sources:
 | `GRPC_PORT` | `50051` | Provisa Protobuf gRPC 服务器端口 |
 | `PROVISA_REDIRECT_ENABLED` | `false` | 启用服务端阈值重定向 |
 | `PROVISA_REDIRECT_THRESHOLD` | `100000` | 默认行数阈值 |
+| `PROVISA_EXACT_DECIMALS` | `false` | 在 JSON 中把十进制数写成其精确数字的字符串；未设置或为 `false` 时写成数字。没有已存储的值时设置 `responses.exact_decimals`。参见[运行时设置](admin.md#runtime-settings) |
 | `PROVISA_REDIRECT_FORMAT` | `parquet` | 默认重定向格式 |
 | `PROVISA_REDIRECT_BUCKET` | `provisa-results` | 用于重定向结果的 S3 存储桶 |
 | `PROVISA_REDIRECT_ENDPOINT` | — | 兼容 S3 的端点 URL |
@@ -1884,8 +2026,8 @@ sources:
 | `PROVISA_MTLS_BIND_PRINCIPAL` | `false` | 要求证书的通用名称与认证用户名一致 |
 | `PROVISA_BOLT_ALLOWED_ORIGINS` | — | 允许从浏览器打开 Bolt WebSocket 的站点，逗号分隔；未设置时拒绝所有浏览器来源 |
 | `PROVISA_EXTRAS` | `firebase,vector` | 内置到应用镜像中的 pyproject extras；`scripts/provisa` 根据 `~/.provisa/config.yaml` 中的 `dq_checker` 推导 |
-| `PROVISA_DQ_CHECKER` | `none` | 仅供安装程序使用：`none`/`soda`/`gx`，在非交互模式下由 `first-launch.sh` 读取，并作为 `dq_checker` 写入 `config.yaml` |
 | `HF_ENDPOINT` | `https://huggingface.co` | 本地嵌入模型下载所用的 Hugging Face 中心；在没有存储值时设置 `embedding.hub_endpoint`。参见[运行时设置](admin.md#runtime-settings) |
+| `PROVISA_DQ_CHECKER` | `none` | 仅供安装程序使用：`none`/`soda`/`gx`，在非交互模式下由 `first-launch.sh` 读取，并作为 `dq_checker` 写入 `config.yaml` |
 | `ANTHROPIC_API_KEY` | — | 组织没有存储密钥时使用的 Anthropic 密钥，仅限单组织安装。其他供应商的变量：[AI 密钥从何而来](secrets.md#where-an-ai-key-comes-from) |
 | `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_CUSTOM_HEADERS` | — | 在 `multitenancy: true` 时请保持未设置。供应商的 SDK 在每次调用中都会发送这些请求头，因此只要设置了其中任何一个，经过该 SDK 的每次调用都会以 `ai.server_environment_sets` 被拒绝 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | 覆盖 `observability.endpoint` |

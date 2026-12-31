@@ -33,12 +33,12 @@ Config YAML → PG Metadata → Federation Catalogs
 
 Cada interfaz es un transporte distinto, y las cuatro aplican el mismo pipeline de seguridad (RLS, enmascaramiento, muestreo, comprobación de roles). Los clientes nunca hablan directamente con el motor de federación. El lenguaje de consulta (SQL, GraphQL o Cypher) es independiente del transporte, y varios lenguajes pueden llegar por el mismo transporte.
 
-| Port | Transport | Accepted query languages | Use case |
+| Puerto | Transporte | Lenguajes de consulta aceptados | Caso de uso |
 | ------ | ----------- | -------------------------- | ---------- |
-| 8001 | HTTP | GraphQL, SQL, Cypher | Web clients, BI tools, curl, REST consumers |
-| 8815 | Arrow Flight (gRPC) | SQL (via Arrow Flight SQL) | Data tools (Pandas, DuckDB, Spark, ADBC) |
-| 50051 | Protobuf gRPC | Per-role generated proto RPCs | Service-to-service with typed contracts |
-| configurable¹ | PostgreSQL wire protocol (pgwire) | SQL | psql, DBeaver, SQLAlchemy, any PG-compatible client |
+| 8001 | HTTP | GraphQL, SQL, Cypher | Clientes web, herramientas de BI, curl, consumidores REST |
+| 8815 | Arrow Flight (gRPC) | SQL (mediante Arrow Flight SQL) | Herramientas de datos (Pandas, DuckDB, Spark, ADBC) |
+| 50051 | Protobuf gRPC | RPC proto generados por rol | Servicio a servicio con contratos tipados |
+| configurable¹ | Protocolo de red de PostgreSQL (pgwire) | SQL | psql, DBeaver, SQLAlchemy, cualquier cliente compatible con PG |
 
 ¹ Defina `PROVISA_PGWIRE_PORT` (p. ej., 5433). Deshabilitado si no está definido o es `0`.
 
@@ -46,15 +46,15 @@ Cada interfaz es un transporte distinto, y las cuatro aplican el mismo pipeline 
 
 Múltiples endpoints bajo el mismo puerto, distinguidos por ruta:
 
-| Path | Language | Notes |
+| Ruta | Lenguaje | Notas |
 | ------ | ---------- | ------- |
-| `POST /data/graphql` | GraphQL | Reads and mutations; APQ hash accepted via `extensions.persistedQuery` |
+| `POST /data/graphql` | GraphQL | Lecturas y mutaciones; se acepta el hash de APQ mediante `extensions.persistedQuery` |
 | `POST /data/sql` | SQL | Read-only; no capability gate — governed by object visibility + RLS + masking |
-| `POST /data/query` | Cypher | Read-only; standard role |
-| `POST /query/nl` | Natural language | Translates to SQL/GraphQL/Cypher based on source type |
-| `GET /data/subscribe/{table}` | GraphQL | SSE subscription stream |
-| `POST /db/{database}/query/v2` | Cypher (Neo4j compat) | Neo4j HTTP API compatibility shim |
-| `POST /admin/graphql` | GraphQL | Admin API (superuser/admin role required) |
+| `POST /data/query` | Cypher | Solo lectura; rol estándar |
+| `POST /query/nl` | Lenguaje natural | Traduce a SQL/GraphQL/Cypher según el tipo de origen |
+| `GET /data/subscribe/{table}` | GraphQL | Flujo de suscripción SSE |
+| `POST /db/{database}/query/v2` | Cypher (compatible con Neo4j) | Capa de compatibilidad con la API HTTP de Neo4j |
+| `POST /admin/graphql` | GraphQL | API de administración (requiere rol de superusuario o administrador) |
 
 Todas las rutas devuelven JSON por defecto. `Accept: text/csv`, `application/vnd.apache.parquet`, `application/vnd.apache.arrow.stream` y `application/octet-stream` (binario sin procesar) se admiten mediante negociación de contenido. Los resultados que superan el umbral de tamaño configurado se redirigen automáticamente a una URL firmada de S3.
 
@@ -86,7 +86,7 @@ Implementa el protocolo de cable frontend/backend de PostgreSQL usando la biblio
 
 Se aceptan tres lenguajes de consulta, y los tres confluyen en la gobernanza tras sus propios pasos de análisis y compilación. Los tres pueden además escribir: las mutaciones de GraphQL, `INSERT`, `UPDATE`, `DELETE`, `MERGE` y `TRUNCATE` de SQL y `CREATE`, `SET` y `DELETE` de Cypher se convierten en SQL y pasan por la misma admisión de escrituras. Consultar no tiene en sí ninguna barrera de capacidad. Cualquier identidad autenticada puede consultar en cualquier lenguaje, y los datos se gobiernan solo con la visibilidad de objetos, RLS y el enmascaramiento.
 
-| Interface | Reads | Writes | Query gate |
+| Interfaz | Lecturas | Escrituras | Control de consultas |
 | --- | --- | --- | --- |
 | GraphQL (`/data/graphql`) | Yes | Yes (mutations) | None — data-layer governance only |
 | SQL (`/data/sql`) | Yes | No | None — data-layer governance only |
@@ -127,16 +127,16 @@ flowchart TD
 
 **Decisiones de enrutamiento:**
 
-| Route | When |
+| Ruta | Cuándo |
 | --- | --- |
 | **Cache** | Result cache hit — evaluated first, serves the stored result with no execution |
 | **Cheap-count** | `count(*)`-shaped query over an unmaterialized source that exposes an exact native count — routed to the native count call instead of materializing to count |
-| **Direct** | Single source + has native driver + has federation connector |
-| **Federation** | Multi-source federation, or source has connector but no driver |
+| **Directa** | Un solo origen + tiene driver nativo + tiene conector de federación |
+| **Federación** | Federación de varios orígenes, o el origen tiene conector pero no driver |
 | **Materialize** | Source has no federation connector — fetch and cache to S3/PG first |
-| **Mutation** | A write: the source's own driver when it has one; otherwise the engine, through a connector that writes the source |
+| **Mutación** | Una escritura: el driver propio del origen cuando lo tiene; si no, el motor, mediante un conector que escribe en el origen |
 
-El enrutamiento consume la salida de la etapa de optimización posterior al gobierno, nunca el SQL gobernado previo a la optimización. El gobierno puede AGREGAR orígenes (predicados de subconsulta RLS); la etapa de optimización puede ELIMINARLOS (incorporación de VALUES-CTE para tablas activas, reescrituras de caché de API, poda de ramas de unión). Por lo tanto, una consulta federada que se reduce a un único origen activo tras la incorporación se vuelve a enrutar como directa.
+El enrutamiento consume la salida de la etapa de optimización posterior al gobierno. El gobierno puede AGREGAR orígenes (predicados de subconsulta RLS); la etapa de optimización puede ELIMINARLOS (incorporación de VALUES-CTE para tablas activas, reescrituras de caché de API, poda de ramas de unión). Por lo tanto, una consulta federada que se reduce a un único origen activo tras la incorporación se vuelve a enrutar como directa.
 
 ### Consultas de raíz múltiple {: #multi-root-queries }
 
@@ -188,7 +188,7 @@ La etapa optimizada reescribe la sentencia gobernada de formas que valen en cual
 
 ### Planificar y enrutar {: #plan-and-route }
 
-Aterrizar en el motor de federación es la opción predeterminada; el enrutamiento lee los orígenes optimizados, nunca los gobernados. Una sentencia solo se ejecuta directamente en su origen cuando supera las seis puertas en orden. La primera que falla nombra el motivo.
+Aterrizar en el motor de federación es la opción predeterminada, y el enrutamiento lee los orígenes optimizados. Una sentencia solo se ejecuta directamente en su origen cuando supera las seis puertas en orden. La primera que falla nombra el motivo.
 
 | Puerta | Qué verifica |
 |---|---|
@@ -282,11 +282,11 @@ Puede ver el SQL semántico de cualquier lectura GraphQL en el panel Provisa de 
 
 ## Rutas de ejecución de federación {: #federation-execution-paths }
 
-| Path | Transport | Via | When used |
+| Ruta | Transporte | Mediante | Cuándo se usa |
 | ------ | ----------- | ----- | ----------- |
 | REST | federation engine client (HTTP :8080) | Direct query | Default, always available |
 | Flight SQL | `adbc-driver-flightsql` (gRPC :8480) | Zaychik proxy → Trino client protocol | When Zaychik is running |
-| CTAS | federation engine client (HTTP :8080) | Direct write, Iceberg to S3 | Parquet/ORC redirect |
+| CTAS | cliente del motor de federación (HTTP :8080) | Escritura directa, de Iceberg a S3 | Redirección Parquet/ORC |
 
 ### Proxy Zaychik de Arrow Flight SQL {: #zaychik-arrow-flight-sql-proxy }
 
@@ -297,6 +297,8 @@ ADBC client → gRPC :8480 → Zaychik → Trino client protocol :8080 → Feder
 ```
 
 Trino entrega los resultados solo como JSON, paginados o en spool. Zaychik los convierte a Arrow una sola vez, en Java, así que ningún Python toca las filas; esa decodificación es el costo restante de una lectura de Trino. Toda lectura de Trino en Provisa, de filas o de Arrow, pasa por esta vía.
+
+El servidor Flight de Provisa (puerto 8815) se conecta a Zaychik como cliente ADBC, de modo que Arrow se transmite de extremo a extremo y los resultados nunca se materializan.
 
 ### Catálogo de resultados Iceberg {: #iceberg-results-catalog }
 
@@ -310,26 +312,26 @@ Cada motor es una instancia de `FederationEngine` definida en `provisa/federatio
 
 ### Clases de driver {: #driver-classes }
 
-| Class | Meaning | Examples |
+| Clase | Significado | Ejemplos |
 | ------- | --------- | --------- |
-| `BROAD` | Reaches many external source types via native connectors | Trino |
-| `PARTIAL` | Reaches a subset (relational, files, cloud object/lake) plus lands everything else | DuckDB, PostgreSQL, ClickHouse, Databricks, Snowflake, BigQuery, Fabric, Synapse |
-| `SELF_ONLY` | Reaches only its own store; every other source lands in | SQLAlchemy |
+| `BROAD` | Alcanza muchos tipos de origen externos mediante conectores nativos | Trino |
+| `PARTIAL` | Alcanza un subconjunto (relacionales, archivos, objetos y lakes en la nube) y aterriza todo lo demás | DuckDB, PostgreSQL, ClickHouse, Databricks, Snowflake, BigQuery, Fabric, Synapse |
+| `SELF_ONLY` | Alcanza solo su propio almacén; todos los demás orígenes aterrizan en él | SQLAlchemy |
 
 ### Motores disponibles {: #available-engines }
 
-| Engine key | Dialect | MPP | External-link mechanism | Auth |
+| Clave del motor | Dialecto | MPP | Mecanismo de enlace externo | Autenticación |
 | ----------- | --------- | ----- | ------------------------ | ------ |
-| `trino` / `trino-byo` | Trino SQL | Yes | Trino catalogs (broad connector set) | JDBC credentials |
-| `pg` | PostgreSQL | No | FDW / pg_duckdb | PostgreSQL credentials |
-| `duckdb` | DuckDB | No | Extension-native ATTACH | None (in-process) |
-| `clickhouse` / `clickhouse-server` | ClickHouse | Yes (shards) | S3 / IcebergS3 / DeltaLake table engines | ClickHouse credentials |
-| `snowflake` | Snowflake | Yes | External stage + external table | `PROVISA_ENGINE_URL` |
-| `databricks` | Databricks SQL | Yes | Unity Catalog external tables via REST | Bearer token (`http_path` in `federation_hints`) |
-| `bigquery` | BigQuery | Yes (Dremel) | BigQuery external / BigLake tables | `GOOGLE_APPLICATION_CREDENTIALS` service-account key |
-| `fabric` | T-SQL | Yes | OneLake shortcuts → OPENROWSET | Azure AD (`az login` / managed identity) |
-| `synapse` | T-SQL | Yes | ADLS OPENROWSET / external tables | Azure AD |
-| `sqlalchemy` | Any SQLAlchemy dialect | No | None (land-only) | Per-dialect credentials |
+| `trino` / `trino-byo` | Trino SQL | Sí | Catálogos de Trino (amplio conjunto de conectores) | Credenciales JDBC |
+| `pg` | PostgreSQL | No | FDW / pg_duckdb | Credenciales de PostgreSQL |
+| `duckdb` | DuckDB | No | ATTACH nativo de la extensión | Ninguna (en el proceso) |
+| `clickhouse` / `clickhouse-server` | ClickHouse | Sí (shards) | Motores de tabla S3 / IcebergS3 / DeltaLake | Credenciales de ClickHouse |
+| `snowflake` | Snowflake | Sí | Stage externo + tabla externa | `PROVISA_ENGINE_URL` |
+| `databricks` | Databricks SQL | Sí | Tablas externas de Unity Catalog mediante REST | Token bearer (`http_path` en `federation_hints`) |
+| `bigquery` | BigQuery | Sí (Dremel) | Tablas externas / BigLake de BigQuery | Clave de cuenta de servicio en `GOOGLE_APPLICATION_CREDENTIALS` |
+| `fabric` | T-SQL | Sí | Accesos directos de OneLake → OPENROWSET | Azure AD (`az login` / identidad administrada) |
+| `synapse` | T-SQL | Sí | OPENROWSET de ADLS / tablas externas | Azure AD |
+| `sqlalchemy` | Cualquier dialecto de SQLAlchemy | No | Ninguno (solo aterrizaje) | Credenciales por dialecto |
 
 ### Predeterminado sin configuración: DuckDB {: #zero-config-default-duckdb }
 
@@ -347,7 +349,7 @@ Cada motor de almacén de datos puede escanear datos de objetos/lagos en la nube
 
 Attach aprovisiona automáticamente todos los prerrequisitos en el momento de adjuntar:
 
-| Engine | Object/lake formats | Mechanism | Auto-provisioning |
+| Motor | Formatos de objeto/lake | Mecanismo | Aprovisionamiento automático |
 | -------- | ------------------- | ---------- | ---------------------------------- |
 | Databricks | parquet, csv, iceberg, delta_lake | UC external table (`ATTACH_R`) | REST installs Unity Catalog storage credential + external location, then `CREATE TABLE … USING <format> LOCATION …` — live-verified over Cloudflare R2 |
 | BigQuery | parquet, csv, json, iceberg, delta_lake | BigQuery external / BigLake table (`ATTACH_R`) | `CREATE OR REPLACE EXTERNAL TABLE … OPTIONS(format=…, uris=[…])` — live-verified |
@@ -359,18 +361,20 @@ Las credenciales para el almacenamiento en la nube viajan en el `federation_hint
 
 ### Escrituras de materialización columnar {: #columnar-materialization-writes }
 
-`Connection.bulk_copy` en `provisa/core/database.py` elige la ruta de ingesta masiva más rápida según el dialecto del almacén: `COPY` binario (`copy_records_to_table` de asyncpg) para almacenes PostgreSQL, y una única sentencia preparada `executemany` para el resto de almacenes relacionales. El almacén embebido de DuckDB aterriza a través de `land_duckdb_native` en `store_connection.py`: una única llamada `executemany` para todo el lote, nunca un bucle por fila.
+`Connection.bulk_copy` en `provisa/core/database.py` elige la ruta de ingesta masiva más rápida según el dialecto del almacén: `COPY` binario (`copy_records_to_table` de asyncpg) para almacenes PostgreSQL, y una única sentencia preparada `executemany` para el resto de almacenes relacionales. El almacén embebido de DuckDB aterriza a través de `land_duckdb_native` en `store_connection.py`: una única llamada `executemany` para todo el lote.
 
 ## Redirección de resultados grandes {: #large-result-redirect }
 
 Los resultados que superan un umbral de filas se redirigen a almacenamiento compatible con S3 (MinIO) en lugar de devolverse en línea.
 
+Una respuesta GraphQL en JSON sobre HTTP es la excepción. Se transmite en línea sea cual sea su tamaño y solo se redirige cuando la petición lo pide. Provisa escribe la lista de cada campo raíz en Redis a medida que llegan las filas, y después transmite el cuerpo desde allí. Consulte [Dimensionar Redis para respuestas GraphQL grandes](configuration.md#size-redis-for-large-graphql-answers).
+
 ### Modos de redirección {: #redirect-modes }
 
-| Mode | How it works | Data touches Provisa? |
+| Modo | Cómo funciona | ¿Los datos pasan por Provisa? |
 | ------ | ------------- | ---------------------- |
-| **CTAS** (Parquet, ORC) | Federation engine writes directly to S3 via `CREATE TABLE AS SELECT` | No |
-| **Provisa upload** (JSON, NDJSON, CSV, Arrow IPC) | Provisa serializes and uploads via boto3 | Yes |
+| **CTAS** (Parquet, ORC) | El motor de federación escribe directamente en S3 mediante `CREATE TABLE AS SELECT` | No |
+| **Carga de Provisa** (JSON, NDJSON, CSV, Arrow IPC) | Provisa serializa y carga mediante boto3 | Sí |
 
 En los formatos nativos de CTAS, Provisa nunca toca los datos: el motor de federación escribe los archivos directamente en MinIO/S3. Es la vía preferible para exportaciones analíticas grandes.
 
@@ -390,13 +394,13 @@ Un archivo más antiguo que `redirect.ttl` se responde con 404 y se elimina. Un 
 
 ### Encabezados de redirección {: #redirect-headers }
 
-| Header | Effect |
+| Encabezado | Efecto |
 | -------- | -------- |
-| `X-Provisa-Redirect-Format: <mime>` | Redirect in this format (implies force unless threshold set) |
-| `X-Provisa-Redirect-Threshold: N` | Only redirect if result exceeds N rows |
-| `X-Provisa-Redirect: true` | Force redirect using default format |
+| `X-Provisa-Redirect-Format: <mime>` | Redirige en este formato (implica forzar, salvo que se fije un umbral) |
+| `X-Provisa-Redirect-Threshold: N` | Redirigir si el resultado supera N filas; si no, responder en línea. N no puede superar el umbral del operador |
+| `X-Provisa-Redirect: true` | Forzar la redirección con cualquier tamaño, en el formato por defecto salvo que se nombre uno |
 
-Estos encabezados implementan la redirección controlada por el cliente.
+Estas cabeceras implementan la redirección controlada por el cliente. Se aplican a `/data/graphql`, `/data/sql`, `/data/rest`, `/data/jsonapi` y `/data/cypher`. Las cabeceras de formato y de umbral no necesitan ninguna otra cabecera. gRPC toma los mismos nombres como metadatos de la llamada, y Bolt toma `provisa_redirect`, `provisa_redirect_format` y `provisa_redirect_threshold` como metadatos de la transacción. En GraphQL, `@redirect(format:, threshold:)` en la operación hace lo mismo que las cabeceras.
 
 **Respuesta:**
 
@@ -414,14 +418,14 @@ Estos encabezados implementan la redirección controlada por el cliente.
 
 ### Configuración del servidor {: #server-configuration }
 
-| Env var | Default | Purpose |
+| Variable de entorno | Valor por defecto | Propósito |
 | --------- | --------- | --------- |
-| `PROVISA_REDIRECT_ENABLED` | `false` | Enable server-side threshold redirect |
-| `PROVISA_REDIRECT_THRESHOLD` | `100000` | Default row count threshold |
-| `PROVISA_REDIRECT_FORMAT` | `parquet` | Default redirect format |
-| `PROVISA_REDIRECT_BUCKET` | `provisa-results` | S3 bucket name |
-| `PROVISA_REDIRECT_ENDPOINT` | | S3-compatible endpoint URL |
-| `PROVISA_REDIRECT_TTL` | `3600` | Presigned URL TTL (seconds) |
+| `PROVISA_REDIRECT_ENABLED` | `false` | Activa la redirección por umbral en el servidor |
+| `PROVISA_REDIRECT_THRESHOLD` | `100000` | Umbral de filas por defecto |
+| `PROVISA_REDIRECT_FORMAT` | `parquet` | Formato de redirección por defecto |
+| `PROVISA_REDIRECT_BUCKET` | `provisa-results` | Nombre del bucket de S3 |
+| `PROVISA_REDIRECT_ENDPOINT` |  | URL del endpoint compatible con S3 |
+| `PROVISA_REDIRECT_TTL` | `3600` | TTL de la URL prefirmada (segundos) |
 
 ## Árbol de decisión de enrutamiento {: #routing-decision-tree }
 
@@ -486,11 +490,11 @@ La consecuencia práctica: los stewards que aprueban una relación están decidi
 
 ### Modos {: #modes }
 
-| Mode | Config | Behavior |
+| Modo | Configuración | Comportamiento |
 | ------ | -------- | ---------- |
-| **Join-pattern** | `join_pattern` in MV config | Rewrites matching JOINs to read from MV table |
-| **Custom SQL** | `sql` in MV config | Arbitrary SELECT, optionally exposed in SDL |
-| **Auto-materialized relationship** | cross-source relationship (automatic) | Auto-generates a join-pattern MV; no config required |
+| **Patrón de join** | `join_pattern` en la configuración de la MV | Reescribe los JOIN que coinciden para leer de la tabla de la MV |
+| **SQL personalizado** | `sql` en la configuración de la MV | SELECT arbitrario, expuesto opcionalmente en el SDL |
+| **Relación materializada automáticamente** | relación entre orígenes (automática) | Genera automáticamente una MV de patrón de join; no requiere configuración |
 | **Steward-materialized relationship** | `materialize: true` on same-source relationship | Explicit opt-in for hot same-source join paths |
 
 ### Materialización automática {: #auto-materialization }
@@ -523,82 +527,82 @@ El bucle de actualización se ejecuta cada 30 segundos, verifica `get_due_for_re
 
 ## Mapa de módulos {: #module-map }
 
-| Module | Purpose |
+| Módulo | Propósito |
 | -------- | --------- |
-| `api/` | FastAPI app, routers, middleware, lifespan management |
-| `api/flight/` | Arrow Flight server (gRPC, port 8815) |
+| `api/` | App FastAPI, routers, middleware, gestión del ciclo de vida |
+| `api/flight/` | Servidor Arrow Flight (gRPC, puerto 8815) |
 | `api/admin/` | Strawberry GraphQL admin API — config, discovery, views |
-| `api/rest/` | Auto-generated REST endpoints from registered tables |
-| `api/jsonapi/` | Auto-generated JSON:API endpoints with pagination and error handling |
+| `api/rest/` | Endpoints REST generados automáticamente a partir de las tablas registradas |
+| `api/jsonapi/` | Endpoints JSON:API generados automáticamente, con paginación y manejo de errores |
 | `api/data/subscribe.py` | SSE subscriptions — LISTEN/NOTIFY, polling, Debezium CDC |
-| `compiler/` | GraphQL/SQL parsers, semantic SQL generator, RLS, masking, sampling, two-stage governance (`stage2.py`) |
-| `cypher/` | Cypher → SQL translator, parser, label map, write translator for Cypher mutations |
-| `pgwire/` | PostgreSQL wire-protocol server; `catalog.py` intercepts pg_catalog/information_schema for per-role object visibility |
+| `compiler/` | Analizadores de GraphQL/SQL, generador de SQL semántico, RLS, enmascaramiento, muestreo, gobierno en dos etapas (`stage2.py`) |
+| `cypher/` | Traductor de Cypher a SQL, analizador, mapa de etiquetas, traductor de escrituras para mutaciones Cypher |
+| `pgwire/` | Servidor del protocolo de red de PostgreSQL; `catalog.py` intercepta pg_catalog/information_schema para la visibilidad de objetos por rol |
 | `vector/` | Vector search — model registry, embedding providers (openai/ollama/huggingface), `cosine_similarity()` translation, HNSW index on a replica's embedding column, declarative embedding generation |
-| `compiler/federation.py` | Apollo Federation v2 subgraph support |
-| `transpiler/` | Dialect transpilation, routing logic |
-| `executor/` | Federated/direct execution, serialization, output formats |
-| `executor/drivers/` | Direct source drivers (PostgreSQL, MySQL, DuckDB, Snowflake, Databricks, ClickHouse, …) |
-| `executor/trino_flight.py` | ADBC Flight SQL client for the federation engine |
-| `executor/ctas_write.py` | CTAS-based redirect (federation engine writes to S3) |
-| `executor/redirect.py` | S3 redirect logic, Provisa-side upload |
+| `compiler/federation.py` | Compatibilidad con subgrafos de Apollo Federation v2 |
+| `transpiler/` | Transpilación de dialectos, lógica de enrutamiento |
+| `executor/` | Ejecución federada/directa, serialización, formatos de salida |
+| `executor/drivers/` | Drivers directos a orígenes (PostgreSQL, MySQL, DuckDB, Snowflake, Databricks, ClickHouse, …) |
+| `executor/trino_flight.py` | Cliente ADBC Flight SQL para el motor de federación |
+| `executor/ctas_write.py` | Redirección basada en CTAS (el motor de federación escribe en S3) |
+| `executor/redirect.py` | Lógica de redirección a S3, carga del lado de Provisa |
 | `federation/engine.py` | `FederationEngine`, `DriverClass`, `_ENGINE_BUILDERS`, `ENGINE_REGISTRY`, `build_engine` |
 | `federation/connector.py` | Connector abstractions — Trino, ClickHouse; `Mechanism`, `WarehouseNativeConnector` |
-| `federation/connector_duckdb.py` | DuckDB and PostgreSQL FDW connector definitions |
-| `federation/snowflake_connectors.py` | Snowflake external stage + external table ATTACH connectors |
-| `federation/databricks_connectors.py` | Databricks UC external table ATTACH connectors |
-| `federation/bigquery_connectors.py` | BigQuery external / BigLake ATTACH connectors |
-| `federation/databricks_uc.py` | Unity Catalog credential + external location auto-provisioning |
-| `federation/databricks_backend.py` | Databricks SQL warehouse execution backend |
-| `federation/snowflake_backend.py` | Snowflake execution backend |
-| `federation/bigquery_backend.py` | BigQuery execution backend (Storage Read API Arrow transport) |
-| `federation/mssql_warehouse_backend.py` | Fabric Warehouse + Synapse execution backends (T-SQL over ODBC) |
-| `federation/mssql_warehouse_connectors.py` | OPENROWSET ATTACH connectors for Fabric / Synapse |
-| `federation/fabric_shortcuts.py` | OneLake shortcut auto-provisioning (connection → lakehouse → shortcut) |
-| `federation/clickhouse_backend.py` | ClickHouse execution backend |
-| `federation/duckdb_backend.py` | DuckDB in-process execution backend |
-| `federation/pg_backend.py` | PostgreSQL execution backend |
-| `federation/store_connection.py` | DuckDB-native materialization store write face |
-| `registry/` | Persisted query registry, governance |
-| `security/` | Visibility, rights, column masking |
-| `cache/` | Redis-backed query result caching (hot tier) |
-| `mv/` | Materialized view registry, refresh, SQL rewriter |
-| `events/` | Dataset change events and trigger dispatch |
-| `webhooks/` | Outbound webhook execution for mutations and events |
+| `federation/connector_duckdb.py` | Definiciones de conectores FDW de DuckDB y PostgreSQL |
+| `federation/snowflake_connectors.py` | Conectores ATTACH de stage externo + tabla externa de Snowflake |
+| `federation/databricks_connectors.py` | Conectores ATTACH de tablas externas de UC de Databricks |
+| `federation/bigquery_connectors.py` | Conectores ATTACH externos / BigLake de BigQuery |
+| `federation/databricks_uc.py` | Aprovisionamiento automático de credenciales y ubicaciones externas de Unity Catalog |
+| `federation/databricks_backend.py` | Backend de ejecución del almacén SQL de Databricks |
+| `federation/snowflake_backend.py` | Backend de ejecución de Snowflake |
+| `federation/bigquery_backend.py` | Backend de ejecución de BigQuery (transporte Arrow de la Storage Read API) |
+| `federation/mssql_warehouse_backend.py` | Backends de ejecución de Fabric Warehouse + Synapse (T-SQL sobre ODBC) |
+| `federation/mssql_warehouse_connectors.py` | Conectores ATTACH con OPENROWSET para Fabric / Synapse |
+| `federation/fabric_shortcuts.py` | Aprovisionamiento automático de accesos directos de OneLake (conexión → lakehouse → acceso directo) |
+| `federation/clickhouse_backend.py` | Backend de ejecución de ClickHouse |
+| `federation/duckdb_backend.py` | Backend de ejecución de DuckDB en el proceso |
+| `federation/pg_backend.py` | Backend de ejecución de PostgreSQL |
+| `federation/store_connection.py` | Cara de escritura del almacén de materialización nativo de DuckDB |
+| `registry/` | Registro de consultas persistidas, gobierno |
+| `security/` | Visibilidad, derechos, enmascaramiento de columnas |
+| `cache/` | Caché de resultados de consulta respaldada por Redis (nivel activo) |
+| `mv/` | Registro de vistas materializadas, actualización, reescritor de SQL |
+| `events/` | Eventos de cambio de conjuntos de datos y despacho de disparadores |
+| `webhooks/` | Ejecución de webhooks salientes para mutaciones y eventos |
 | `scheduler/` | APScheduler-based background job management — cron and interval triggers that fire webhooks and mutations, and the polls of live Kafka outputs |
 | `apq/` | Apollo APQ wire protocol — Redis-backed query hash cache; separate from result caching |
 | `compiler/cursor.py` | Relay-style cursor pagination — `first`/`after`/`last`/`before` arguments and `pageInfo` generation on all list queries |
-| `compiler/aggregate_gen.py` | Auto-generated `{table}_aggregate` query types with `count`, `sum`, `avg`, `min`, `max` sub-fields and filtered `nodes` access |
+| `compiler/aggregate_gen.py` | Tipos de consulta `{table}_aggregate` generados automáticamente con subcampos `count`, `sum`, `avg`, `min`, `max` y acceso filtrado a `nodes` |
 | `compiler/enum_detect.py` | Enum type auto-detection — PostgreSQL native enum types (`pg_enum`) exposed as GraphQL enum types rather than string scalars |
 | `compiler/hints.py` | Federation performance hints — query-level routing directives embedded as SQL comments (`-- @provisa route=federated`) that override automatic routing |
 | `compiler/mutation_gen.py` | Mutation compiler; column presets — server-side static or session-variable values applied on insert/update, not exposed in the mutation input type |
 | `auth/approval_hook.py` | ABAC approval hook — pluggable external authorization called before query execution; webhook, gRPC, and unix_socket transports; per-table/source/global scope; configurable fallback policy |
-| `subscriptions/` | SSE subscription state and delivery |
-| `discovery/` | LLM relationship discovery (Claude API) |
-| `grpc/` | Proto generation, gRPC server, reflection |
-| `api_source/` | REST/GraphQL/gRPC API sources with PG cache |
-| `kafka/` | Kafka topic sources, sink, Schema Registry |
-| `auth/` | Pluggable auth providers, middleware, role mapping |
-| `core/` | Config, models, DB, repositories, secrets; role model supports `parent_role_id` and `flatten_roles()` for recursive role inheritance |
-| `hasura_v2/` | Hasura v2 metadata → Provisa config converter |
-| `ddn/` | Hasura DDN supergraph → Provisa config converter |
-| `mongodb/` | MongoDB source connector |
-| `elasticsearch/` | Elasticsearch source connector |
-| `cassandra/` | Cassandra source connector |
-| `prometheus/` | Prometheus metrics source connector |
-| `source_adapters/` | Generic adapter layer for source connections |
+| `subscriptions/` | Estado y entrega de suscripciones SSE |
+| `discovery/` | Descubrimiento de relaciones con LLM (Claude API) |
+| `grpc/` | Generación de proto, servidor gRPC, reflexión |
+| `api_source/` | Orígenes de API REST/GraphQL/gRPC con caché en PG |
+| `kafka/` | Orígenes de temas de Kafka, sink, Schema Registry |
+| `auth/` | Proveedores de autenticación conectables, middleware, asignación de roles |
+| `core/` | Configuración, modelos, base de datos, repositorios, secretos; el modelo de roles admite `parents` y `flatten_roles()` para la herencia de roles; `standard_roles.yaml` define los roles estándar |
+| `hasura_v2/` | Convertidor de metadatos de Hasura v2 → configuración de Provisa |
+| `ddn/` | Convertidor de supergrafo de Hasura DDN → configuración de Provisa |
+| `mongodb/` | Conector de origen MongoDB |
+| `elasticsearch/` | Conector de origen Elasticsearch |
+| `cassandra/` | Conector de origen Cassandra |
+| `prometheus/` | Conector de origen de métricas de Prometheus |
+| `source_adapters/` | Capa de adaptadores genérica para conexiones a orígenes |
 
 ## API de administración {: #admin-api }
 
 La API GraphQL de administración de Strawberry está montada en `/admin/graphql` (puerto HTTP 8001). Es independiente del endpoint GraphQL de datos y requiere rol de superusuario o administrador.
 
-| Capability | Description |
+| Capacidad | Descripción |
 | ----------- | ------------- |
-| Config download/upload | Export or replace the full Provisa YAML config |
-| Relationship editor | Create, update, delete relationship definitions |
-| AI FK discovery | Trigger Claude-powered FK candidate analysis |
-| Schema introspection | Browse published tables, columns, and roles |
-| View management | Register and manage materialized view definitions |
+| Descarga/carga de configuración | Exportar o reemplazar toda la configuración YAML de Provisa |
+| Editor de relaciones | Crear, actualizar y eliminar definiciones de relaciones |
+| Descubrimiento de FK con IA | Lanzar el análisis de candidatos a FK con Claude |
+| Introspección del esquema | Explorar tablas, columnas y roles publicados |
+| Gestión de vistas | Registrar y gestionar definiciones de vistas materializadas |
 
 ## Configuración de modelos de IA {: #ai-models-configuration }
 
@@ -606,9 +610,9 @@ La API GraphQL de administración de Strawberry está montada en `/admin/graphql
 
 Los ajustes son **por organización**: lo que elige cada organización se superpone a la configuración del despliegue y se aplica desde la siguiente petición, sin reiniciar.
 
-**Asignaciones de modelo por operación.** Seis operaciones tienen cada una un proveedor y una cadena de modelo configurables:
+**Asignaciones de modelo por operación.** Ocho operaciones tienen cada una un proveedor y una cadena de modelo configurables:
 
-| Operation | What it drives |
+| Operación | Qué impulsa |
 | --------- | -------------- |
 | `table_description` | Descripciones de tabla generadas por LLM |
 | `column_description` | Descripciones de columna generadas por LLM |
@@ -616,6 +620,8 @@ Los ajustes son **por organización**: lo que elige cada organización se superp
 | `sql_generation` | Generación de NL → SQL |
 | `table_selection` | Elección de qué tablas incluir en el prompt de NL |
 | `mcp_chat` | El bucle de uso de herramientas del panel del asistente de chat |
+| `glossary_term_finding` | Buscar términos. No tiene valor por defecto: un análisis se rechaza hasta que se elija uno |
+| `library_pdf_structure` | Leer un PDF sin estructura o un documento de texto plano en la biblioteca de referencia. No tiene valor por defecto: consulte [Leer un PDF sin estructura](#reading-an-unstructured-pdf) |
 
 El campo de proveedor acepta cualquier proveedor compatible con `aisuite` (`anthropic`, `openai`, `groq`, `mistral`, `cohere`, entre otros) o un endpoint local (`ollama`, `lmstudio`). Una cadena de modelo en blanco elimina la anulación de la organización y revierte al valor predeterminado del despliegue.
 
@@ -624,6 +630,50 @@ El campo de proveedor acepta cualquier proveedor compatible con `aisuite` (`anth
 **Registro de modelos vectoriales.** Una lista de modelos de embedding (campos: `id`, `provider`, `dimensions`, opcionalmente `api_key_env` y `base_url`, indicador `enabled`). Reemplazo de lista completa: cada entrada debe tener `id`, `provider` y `dimensions`, o la escritura se rechaza con `400`.
 
 **Claves de API.** La clave de API de LLM de cada proveedor se guarda cifrada mediante `provisa.core.org_secrets` (vea más abajo). La respuesta de `GET` solo indica si hay clave para cada proveedor y nunca devuelve el valor. Enviar una cadena vacía para un proveedor borra su clave. En una instalación de una sola organización, las llamadas a ese proveedor usan entonces la variable de entorno del despliegue. En un servidor de muchas organizaciones el proveedor no tiene clave, y sus llamadas se rechazan. Consulte [De dónde viene una clave de IA](secrets.md#where-an-ai-key-comes-from).
+
+
+### Leer un PDF sin estructura {: #reading-an-unstructured-pdf }
+
+Esta sección abarca los documentos de texto plano (`.txt`) además de los PDF.
+
+Un PDF con marcadores, con números de encabezado consecutivos o con encabezados claramente diferenciados del cuerpo se lee solo con las reglas de la biblioteca de referencia. El texto plano se lee con las mismas reglas, con las señales que puede llevar: una línea corta aislada, todo en mayúsculas, una línea subrayada por una fila de `=` o `-`, una línea que termina en dos puntos sobre un bloque sangrado, y líneas en blanco entre bloques. Un documento sin nada de esto se lee por posición, y sus secciones son conjeturas. Para un documento así, el modelo de la organización puede decidir cómo se lee.
+
+Al modelo se le muestran una muestra de las líneas del documento y las reglas de lectura, y responde con el perfil de lectura del documento:
+
+- dónde está su tabla de contenido, o que no hay;
+- dónde está su índice, o que no hay;
+- qué marca cada nivel de encabezado.
+
+Un PDF y un texto plano difieren en cómo el perfil sitúa estos elementos:
+
+|  | PDF | Texto plano |
+|---|---|---|
+| Cada línea de la muestra lleva | su página, texto, estilo (tamaño, negrita, cursiva, fuente, mayúsculas), número de encabezado y si está aislada | su número de línea, texto, señales, número de palabras, si abre un bloque y número de encabezado |
+| La tabla de contenido y el índice se sitúan por | página | línea |
+| Un nivel de encabezado se marca por | tamaño, negrita, cursiva, todo en mayúsculas, número de encabezado, fuente | todo en mayúsculas, número de encabezado, subrayado (`=` o `-`), línea aislada, dos puntos sobre un bloque sangrado, máximo de palabras |
+
+Por ejemplo, el nivel 1 de un PDF puede ser negrita, 14 pt y todo en mayúsculas, y su nivel 2 numerado 1.2 y en negrita. El nivel 1 de un texto plano puede ir todo en mayúsculas y subrayado con `=`, y su nivel 2 numerado 1.2.
+
+Las reglas aplican después ese perfil a cada línea. La tabla de contenido y el índice quedan fuera de las secciones y los pasajes, como en cualquier otro documento. Un perfil que no encaja con el documento no se usa, y las reglas leen el documento por sí solas. Un perfil no encaja cuando:
+
+- un nivel de encabezado nombra una señal que el formato no lleva, como un tamaño de fuente en texto plano;
+- sitúa su tabla de contenido o su índice por página en texto plano, o por línea en un PDF;
+- su tabla de contenido o su índice pasa del final del documento;
+- su tabla de contenido y su índice se solapan;
+- no nombra ninguna tabla de contenido, ningún índice ni ningún nivel de encabezado;
+- deja fuera todas las páginas o todas las líneas;
+- un nivel de encabezado tiene el estilo del cuerpo, sin número de encabezado que lo distinga;
+- ninguna línea del documento tiene el estilo de un nivel de encabezado;
+- convierte en encabezados más de un tercio de las líneas del cuerpo.
+
+El perfil se guarda con el documento según su contenido, así que un archivo sin cambios no se vuelve a enviar nunca y sus secciones siguen siendo las mismas entre análisis. Un steward puede corregir el perfil en el panel de detalle del documento: la corrección de un PDF da páginas y estilos de letra, la de un texto plano da líneas y señales de texto. La corrección se comprueba del mismo modo y sustituye al perfil del modelo hasta que el archivo cambia.
+
+Dos ajustes en **Admin → AI Models** lo activan:
+
+- un modelo para `library_pdf_structure`, que no tiene valor por defecto;
+- **Read the structure of unstructured PDFs and plain text with this model** (`library.pdf_structure_by_model` en `PUT /admin/ai-models`), desactivado por defecto.
+
+Al modelo solo se le pregunta por un PDF o un texto plano en el que las reglas no encuentran estructura, y solo mientras ambos estén establecidos. En los demás casos las reglas leen el documento por sí solas. Cualquier otro formato se lee solo con las reglas. Un modelo nombrado cuyo proveedor no tiene clave hace fallar la indexación del documento con el motivo, igual que una llamada fallida al modelo: las reglas no lo leen en su lugar.
 
 ## Secretos cifrados por organización {: #per-org-encrypted-secrets }
 
@@ -639,9 +689,9 @@ Pasar `value=None` a `write_org_secret` elimina la fila. Los llamadores que leen
 
 Las tablas registradas se exponen como endpoints REST y JSON:API junto con la interfaz GraphQL.
 
-| Interface | Mount path | Spec |
+| Interfaz | Ruta de montaje | Especificación |
 | ----------- | ----------- | ------ |
-| REST | `/rest/<table-id>` | Simple GET/POST with query parameters |
+| REST | `/rest/<table-id>` | GET/POST simple con parámetros de consulta |
 | JSON:API | `/jsonapi/<table-id>` | [jsonapi.org](https://jsonapi.org) compliant — pagination, relationships, error objects |
 
 Estos endpoints aplican el mismo pipeline de seguridad (RLS, enmascaramiento, verificaciones de rol) que el endpoint GraphQL.
@@ -650,11 +700,11 @@ Estos endpoints aplican el mismo pipeline de seguridad (RLS, enmascaramiento, ve
 
 Las suscripciones SSE se sirven en `GET /data/subscribe/{table}`. Tres modos de entrega:
 
-| Mode | Mechanism | When used |
+| Modo | Mecanismo | Cuándo se usa |
 | ------ | ----------- | ----------- |
-| **LISTEN/NOTIFY** | PostgreSQL `LISTEN` on a channel | PG sources with mutation activity |
-| **Polling** | Re-execute query on interval | Non-PG sources, or when CDC unavailable |
-| **Debezium CDC** | Kafka topic from Debezium connector | High-frequency change streams |
+| **LISTEN/NOTIFY** | `LISTEN` de PostgreSQL en un canal | Orígenes PG con actividad de mutaciones |
+| **Sondeo** | Vuelve a ejecutar la consulta a intervalos | Orígenes que no son PG, o cuando no hay CDC disponible |
+| **Debezium CDC** | Tema de Kafka del conector Debezium | Flujos de cambios de alta frecuencia |
 
 El cliente recibe `text/event-stream` con un evento JSON por cada fila modificada o diferencia.
 
@@ -674,31 +724,37 @@ Los disparadores de eventos se definen en la configuración y se emparejan por t
 
 Cuatro bucles en segundo plano se inician durante el ciclo de vida de la aplicación (`api/app.py`):
 
-| Service | Interval | Purpose |
+| Servicio | Intervalo | Propósito |
 | --------- | ---------- | --------- |
-| MV refresh loop | 30 s | Polls `get_due_for_refresh()`, executes CTAS or DELETE+INSERT on stale MVs |
-| Hot replication evaluation | `replication.hot_interval` | Promotes a table whose statement count passed its threshold and requests its replica; demotes one that fell below half. Runs in the one process holding the scheduler lock |
-| Hot table loader | Configurable | Loads small reference tables into in-memory cache for sub-millisecond access |
-| API source poller | Per-source interval | Re-fetches and re-caches remote REST/GraphQL/gRPC sources |
+| Bucle de actualización de MV | 30 s | Sondea `get_due_for_refresh()`, ejecuta CTAS o DELETE+INSERT en las MV obsoletas |
+| Evaluación de la replicación de tablas ocupadas | `replication.hot_interval` | Promueve una tabla cuyo recuento de sentencias superó su umbral y solicita su réplica; degrada una que cayó por debajo de la mitad. Se ejecuta en el único proceso que tiene el bloqueo del planificador |
+| Refresco de tablas activas | `hot_tables.refresh_interval` | Vuelve a leer de su origen cada tabla mantenida en memoria, y descarta las que no puede leer. Se ejecuta en cada worker, sobre las filas propias de ese worker |
+| Sondeador de orígenes de API | Intervalo por origen | Vuelve a obtener y a guardar en caché los orígenes REST/GraphQL/gRPC remotos |
 
 ### Tablas activas y tablas replicadas cuando están ocupadas {: #hot-tables-and-replicated-when-busy-tables }
 
-| Tier | Storage | Promotion criteria | Access latency |
+| Nivel | Almacenamiento | Criterios de promoción | Latencia de acceso |
 | ------ | --------- | ------------------- | ---------------- |
-| Hot | In-process memory | Row count < threshold, or is a relationship target | <1 ms |
-| Replicated when busy | Replica in the engine's store | `replicate` is Default or Hot-N and the governed statements reading the table passed its threshold | The engine's own read of its store |
-| Cold | Remote source | Default | 50–500 ms |
+| Activo | Memoria del proceso | Recuento de filas < umbral, o es destino de una relación | <1 ms |
+| Replicado cuando está ocupada | Réplica en el almacén del motor | `replicate` es Default o Hot-N y las sentencias gobernadas que leen la tabla superaron su umbral | La lectura propia que hace el motor de su almacén |
+| Frío | Origen remoto | Por defecto | 50–500 ms |
 
 Una tabla está como mucho en uno de los dos: una tabla que gestiona el nivel activo no se replica por estar ocupada.
+
+Una tabla pequeña que lee el motor se responde desde la memoria por defecto. La primera sentencia que el motor ejecuta sobre una tabla con no más de `hot_tables.auto_threshold` filas (1.000 por defecto), o sobre la tabla de destino igual de pequeña de una relación, por ejemplo unida a una tabla de otro origen, la carga entera en la memoria del worker que atendió la lectura. Las sentencias posteriores que el motor ejecuta allí se responden desde esas filas. Una sentencia que va directamente a su propio origen no carga nada, y lee las filas actuales de ese origen incluso mientras la tabla está en memoria.
+
+- **Una escritura a través de Provisa** se ve en la siguiente lectura en todos los workers. La escritura cambia una marca que se guarda para la tabla en el Redis compartido, o en el plano de control cuando el despliegue no tiene Redis compartido o la plataforma tiene varias regiones. Un worker comprueba la marca antes de responder desde la memoria, y lee el origen cuando la marca ha cambiado. La comprobación es un viaje de ida y vuelta a ese almacén por cada sentencia respondida desde una tabla mantenida en memoria.
+- **Un cambio hecho en el origen fuera de Provisa** se ve después del intervalo de refresco, `hot_tables.refresh_interval` (la vida por defecto de una vista materializada, 300 segundos, cuando no está establecido).
+- **Para desactivarlo en una tabla**, establezca `hot: false` en la tabla en el archivo de configuración. `hot: true` carga la tabla cuando arranca el servidor y responde todas sus lecturas desde la memoria. Ninguna tabla se mantiene más allá de `hot_tables.max_rows` (el límite de tamaño anterior cuando no está establecido) o `hot_tables.max_bytes`.
 
 ## Importación de metadatos (Hasura v2 / DDN) {: #metadata-import-hasura-v2-ddn }
 
 Los despliegues existentes de Hasura pueden convertirse a configuración de Provisa sin reescritura manual.
 
-| Module | Input | Output |
+| Módulo | Entrada | Salida |
 | -------- | ------- | -------- |
-| `hasura_v2/` | Hasura v2 `metadata.yaml` | Provisa `config.yaml` |
-| `ddn/` | Hasura DDN supergraph JSON | Provisa `config.yaml` |
+| `hasura_v2/` | `metadata.yaml` de Hasura v2 | `config.yaml` de Provisa |
+| `ddn/` | JSON del supergrafo de Hasura DDN | `config.yaml` de Provisa |
 
 Ambos convertidores mapean tablas rastreadas, relaciones, permisos y esquemas remotos. El resultado es una configuración de Provisa completa lista para su despliegue.
 
@@ -710,12 +766,12 @@ Ambos convertidores mapean tablas rastreadas, relaciones, permisos y esquemas re
 
 Todas las consultas de lista admiten paginación por cursor de estilo Relay mediante `compiler/cursor.py`. Los clientes pasan argumentos `first`/`after` (hacia adelante) o `last`/`before` (hacia atrás). El compilador codifica la posición de la fila como un cursor opaco en base64 e inyecta las cláusulas `WHERE`/`LIMIT` apropiadas. Cada consulta de lista devuelve un objeto `pageInfo`:
 
-| Field | Type | Description |
+| Campo | Tipo | Descripción |
 | ------- | ------ | ------------- |
-| `hasNextPage` | Boolean | True if more results exist after this page |
-| `hasPreviousPage` | Boolean | True if results exist before this page |
-| `startCursor` | String | Cursor of the first node in this page |
-| `endCursor` | String | Cursor of the last node in this page |
+| `hasNextPage` | Boolean | Verdadero si hay más resultados después de esta página |
+| `hasPreviousPage` | Boolean | Verdadero si hay resultados antes de esta página |
+| `startCursor` | String | Cursor del primer nodo de esta página |
+| `endCursor` | String | Cursor del último nodo de esta página |
 
 ## Consultas de agregación {: #aggregate-queries }
 
@@ -739,17 +795,19 @@ Un rol nombra en `parents`, en orden, los roles de los que hereda. En la constru
 
 **Propiedades.** Una propiedad (límite de tasa, `max_rows`, un valor de sesión) viene del propio rol o, si no, del primer ancestro que la establece, buscado en profundidad en el orden declarado de los padres.
 
-Un padre debe existir, nombrarse una sola vez, no ser el propio rol y no cerrar un ciclo. Un rol del que heredan otros roles no puede eliminarse hasta que todos sus roles hijo se reasignen a otro padre.
+Un rol padre debe existir y nombrarse una sola vez. Un rol no puede ser su propio padre, ni directamente ni a través de un ciclo. Un rol del que heredan otros roles no puede eliminarse hasta que todos sus roles hijo se reasignen a otro padre.
+
+Los roles estándar se definen en `core/standard_roles.yaml`, se escriben en cada esquema del modelo en cada `init_schema` (`db.assert_standard_roles`) y las superficies de administración y el cargador de configuración los rechazan. Cada uno es un trabajo: `viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin` y `platform_admin`. Una petición actúa con los roles que nombra, y de cada uno se comprueba que esté asignado en el entorno que la atiende; varios roles actúan como un metarrol, la unión de sus derechos (`security/meta_role.py`). Como los roles y las asignaciones son filas del esquema de cada entorno, lo que una persona puede hacer en un entorno procede solo de lo que está asignado allí, y ningún entorno anula un derecho. El rol de sandbox que tiene un visitante de "Try it Out" es una unión de roles estándar; el visitante lee las columnas de una demo copiada a través de las concesiones que nombran a `viewer` o `data_steward`, que el sandbox hereda.
 
 ## Gancho de aprobación ABAC {: #abac-approval-hook }
 
 `auth/approval_hook.py` es un gancho de autorización enchufable invocado antes de la ejecución de la consulta, después de RLS y enmascaramiento. Se integra con motores de políticas externos (OPA, servicios ABAC personalizados).
 
-| Setting | Description |
+| Ajuste | Descripción |
 | --------- | ------------- |
 | Transport | `webhook` (HTTP POST), `grpc`, or `unix_socket` |
-| Scope | Per-table, per-source, or global |
-| Fallback policy | `allow` or `deny` when the hook endpoint is unreachable |
+| Ámbito | Por tabla, por origen o global |
+| Política de respaldo | `allow` o `deny` cuando el endpoint del hook no es accesible |
 
 ## Detección automática de tipos enumerados {: #enum-type-auto-detection }
 
@@ -778,10 +836,10 @@ SELECT id, amount FROM orders
 MATCH (o:Order) RETURN o.id, o.amount
 ```
 
-| Hint | Effect |
+| Indicación | Efecto |
 | ------ | -------- |
-| `route=federated` | Force federation through the federation engine, bypassing direct-driver routing |
-| `route=direct` | Force direct-driver execution |
+| `route=federated` | Fuerza la federación mediante el motor de federación, sin pasar por el enrutamiento de driver directo |
+| `route=direct` | Fuerza la ejecución con driver directo |
 | `cache=true` | Activar la caché de respuestas para esta consulta (forma de comentario SQL: `-- @provisa cache=true`) |
 | `cache_ttl=N` | Activarla y conservar el resultado en caché N segundos (`-- @provisa cache_ttl=N`) |
 
@@ -811,12 +869,12 @@ Las cuatro interfaces de consulta (HTTP, Flight, gRPC, pgwire) aplican el mismo 
 
 Provisa es una capa fina de compilación y enrutamiento, y añade milisegundos de un solo dígito a la latencia de las consultas. Las vías en las que Provisa serializa los datos del resultado sí están limitadas por la memoria del proceso. Dos vías no tienen límite alguno:
 
-| Path | Memory bound? | Suitable for |
+| Ruta | ¿Limitada por memoria? | Adecuada para |
 | ------ | -------------- | ------------- |
-| JSON inline (HTTP) | Yes | Small-medium results |
+| JSON en línea (HTTP) | Sí | Resultados pequeños y medianos |
 | **Arrow Flight streaming (gRPC :8815)** | **No** | **Unbounded — streaming via Zaychik or warehouse Arrow API** |
-| Protobuf gRPC inline (:50051) | Yes | Medium results, service-to-service |
-| Redirect: Provisa upload (JSON, CSV, NDJSON, Arrow IPC) | Yes | Medium results, file download |
+| Protobuf gRPC en línea (:50051) | Sí | Resultados medianos, servicio a servicio |
+| Redirección: carga de Provisa (JSON, CSV, NDJSON, Arrow IPC) | Sí | Resultados medianos, descarga de archivos |
 | **Redirect: CTAS (Parquet, ORC)** | **No** | **Unbounded — federation engine writes to S3** |
 
 ### Sondeo de umbral {: #threshold-probing }
@@ -830,17 +888,17 @@ Para cargas de trabajo analíticas grandes, use una de las siguientes opciones:
 
 ## Infraestructura {: #infrastructure }
 
-| Service | Image | Port | Purpose |
+| Servicio | Imagen | Puerto | Propósito |
 | --------- | ------- | ------ | --------- |
-| Provisa API | (host process) | 8001 | HTTP/REST endpoint |
-| Provisa Flight | (host process) | 8815 | Arrow Flight gRPC server |
-| Provisa gRPC | (host process) | 50051 | Protobuf gRPC server |
+| API de Provisa | (proceso del host) | 8001 | Endpoint HTTP/REST |
+| Provisa Flight | (proceso del host) | 8815 | Servidor gRPC de Arrow Flight |
+| Provisa gRPC | (proceso del host) | 50051 | Servidor gRPC de Protobuf |
 | Federation Engine | `trinodb/trino` (default) or external warehouse | 8080 / varies | Query federation engine — Trino for the embedded stack; Snowflake/Databricks/BigQuery/Fabric/Synapse/DuckDB for warehouse targets |
-| Zaychik | `provisa-zaychik` (built from source) | 8480 | Arrow Flight SQL proxy for Trino; not required for warehouse engines |
-| PostgreSQL | `pgvector/pgvector:pg16-trixie` | 5432 | Config metadata + Iceberg catalog |
-| MongoDB | `mongo:7` | 27017 | Demo NoSQL data source |
-| MinIO | `minio/minio` | 9000/9001 | S3-compatible object storage |
-| Redis | `redis:7-alpine` | 6379 | Query result cache |
-| PgBouncer | `edoburu/pgbouncer` | 6432 | Connection pooling for PG |
-| Kafka | `confluentinc/cp-kafka:7.6.0` | 9092 | Streaming data sources |
-| Schema Registry | `confluentinc/cp-schema-registry:7.6.0` | 8081 | Avro/Protobuf schema management |
+| Zaychik | `provisa-zaychik` (compilado desde el código fuente) | 8480 | Proxy Arrow Flight SQL para Trino; no se necesita con motores de almacén de datos |
+| PostgreSQL | `pgvector/pgvector:pg16-trixie` | 5432 | Metadatos de configuración + catálogo Iceberg |
+| MongoDB | `mongo:7` | 27017 | Origen de datos NoSQL de demostración |
+| MinIO | `minio/minio` | 9000/9001 | Almacenamiento de objetos compatible con S3 |
+| Redis | `redis:7-alpine` | 6379 | Caché de resultados de consulta |
+| PgBouncer | `edoburu/pgbouncer` | 6432 | Agrupación de conexiones para PG |
+| Kafka | `confluentinc/cp-kafka:7.6.0` | 9092 | Orígenes de datos en streaming |
+| Schema Registry | `confluentinc/cp-schema-registry:7.6.0` | 8081 | Gestión de esquemas Avro/Protobuf |

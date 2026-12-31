@@ -11,6 +11,7 @@
 // REQ-2114: Polly's changes through the admin API, sent from the user's own session only after
 // they confirm the change shown to them; a REST route the UI calls reached the same way.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
 
@@ -22,6 +23,8 @@ function context(confirmed: boolean, file: File | null = null): ClientToolContex
     presentChoice: vi.fn(),
     runAdminMutation: vi.fn(async () => ({ success: true, message: '{"createSource":{}}' })),
     chooseFile: vi.fn(async () => file),
+    refusals: new RefusedChanges(),
+    refusedBefore: String,
     changed: vi.fn(),
   };
 }
@@ -251,4 +254,169 @@ describe("admin_request", () => {
       expect(fetchSpy).not.toHaveBeenCalled();
     },
   );
+});
+
+// Issue 468: a refused change was marked done, its reason shown nowhere, and put to the person again.
+describe("a change the server refuses", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const RELATE =
+    "mutation Relate($input: RelationshipInput!) { createRelationship(input: $input) { success message code } }";
+  const relate = (input: Record<string, unknown>, mutation = RELATE) => ({
+    mutation,
+    variables: { input },
+    summary: "Relate visits to pets.",
+  });
+  const byNumber = { id: "visits-to-pets", sourceTableId: "305", parameters: [{ a: 1, b: 2 }] };
+  const byName = { ...byNumber, sourceTableId: "pet_visits" };
+  const answering = (ctx: ClientToolContext, ...answers: Record<string, unknown>[]) => {
+    const sent = vi.mocked(ctx.runAdminMutation);
+    for (const data of answers)
+      sent.mockResolvedValueOnce({ success: true, message: JSON.stringify(data), data });
+    return sent;
+  };
+  const refused = { createRelationship: { success: false, message: "Table '305' is unknown" } };
+  const made = { createRelationship: { success: true, message: "Saved" } };
+
+  it("is refused with the server's reason when its answer's success is false", async () => {
+    const ctx = context(true);
+    answering(ctx, refused);
+    const result = await executeClientTool("admin_mutation", relate(byNumber), ctx);
+    expect(result).toMatchObject({ success: false, refused: "Table '305' is unknown" });
+    expect(result.message).toContain("Table '305' is unknown");
+  });
+
+  it("is not put to the person again, however its arguments are written", async () => {
+    const ctx = context(true);
+    const sent = answering(ctx, refused);
+    await executeClientTool("admin_mutation", relate(byNumber), ctx);
+    const reordered = { parameters: [{ b: 2, a: 1 }], sourceTableId: "305", id: "visits-to-pets" };
+    const inline =
+      'mutation { again: createRelationship(input: {parameters: [{b: 2, a: 1}], id: "visits-to-pets", sourceTableId: "305"}) { success } }';
+    for (const same of [
+      relate(byNumber),
+      relate(reordered),
+      { mutation: inline, summary: "Again." },
+    ]) {
+      const result = await executeClientTool("admin_mutation", same, ctx);
+      expect(result.success).toBe(false);
+      expect(result.message).toContain("Table '305' is unknown");
+    }
+    expect(ctx.confirm).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("is put right by a corrected one, confirmed with why the last was refused", async () => {
+    const ctx = context(true);
+    answering(ctx, refused, made);
+    await executeClientTool("admin_mutation", relate(byNumber), ctx);
+    const result = await executeClientTool("admin_mutation", relate(byName), ctx);
+    expect(ctx.confirm).toHaveBeenNthCalledWith(1, expect.not.objectContaining({ refused: "" }));
+    expect(vi.mocked(ctx.confirm).mock.calls[0][0]).not.toHaveProperty("refused");
+    expect(vi.mocked(ctx.confirm).mock.calls[1][0].refused).toBe("Table '305' is unknown");
+    expect(result.success).toBe(true);
+  });
+
+  it("is told once to a person without the right, an error of the API", async () => {
+    const ctx = context(true);
+    const reason = "create_relationship is required";
+    vi.mocked(ctx.runAdminMutation).mockResolvedValueOnce({
+      success: false,
+      message: reason,
+      refused: reason,
+    });
+    const first = await executeClientTool("admin_mutation", relate(byName), ctx);
+    expect(first.refused).toBe(reason);
+    const again = await executeClientTool("admin_mutation", relate(byName), ctx);
+    expect(again.message).toContain(reason);
+    expect(ctx.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("may be proposed again once another change is made, or the person asks again", async () => {
+    const ctx = context(true);
+    answering(ctx, refused, made, refused, made);
+    await executeClientTool("admin_mutation", relate(byNumber), ctx);
+    await executeClientTool("admin_mutation", relate(byName), ctx);
+    await executeClientTool("admin_mutation", relate(byNumber), ctx);
+    expect(ctx.confirm).toHaveBeenCalledTimes(3);
+    ctx.refusals.asked();
+    await executeClientTool("admin_mutation", relate(byNumber), ctx);
+    expect(ctx.confirm).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(ctx.confirm).mock.calls[3][0]).not.toHaveProperty("refused");
+  });
+
+  it("is not one the person cancelled, nor one that never reached the server", async () => {
+    const ctx = context(true);
+    vi.mocked(ctx.confirm).mockResolvedValueOnce(false);
+    vi.mocked(ctx.runAdminMutation).mockResolvedValueOnce({ success: false, message: "offline" });
+    for (let i = 0; i < 3; i++) await executeClientTool("admin_mutation", relate(byName), ctx);
+    expect(ctx.confirm).toHaveBeenCalledTimes(3);
+  });
+
+  it("is found among several made in one action, and in a bulk delete", async () => {
+    const ctx = context(true);
+    answering(
+      ctx,
+      {
+        createRelationships: [
+          { id: "a", result: { success: true, message: "Saved" } },
+          { id: "b", result: { success: false, message: "Alias taken" } },
+        ],
+      },
+      { deleteTables: { deleted: ["x"], refused: [{ name: "y", reason: "in use" }] } },
+    );
+    const several = await executeClientTool(
+      "admin_mutation",
+      {
+        mutation: "mutation { createRelationships(inputs: []) { id result { success message } } }",
+      },
+      ctx,
+    );
+    expect(several).toMatchObject({ success: false, refused: "Alias taken" });
+    const bulk = await executeClientTool(
+      "admin_mutation",
+      { mutation: "mutation { deleteTables(ids: [1]) { deleted refused { name reason } } }" },
+      ctx,
+    );
+    expect(bulk).toMatchObject({ success: false, refused: "y: in use" });
+  });
+
+  it("is never taken as made when the mutation did not ask for the outcome", async () => {
+    const ctx = context(true);
+    answering(ctx, { createRelationship: { __typename: "MutationResult", message: "?" } });
+    const result = await executeClientTool("admin_mutation", relate(byName), ctx);
+    expect(result.success).toBe(false);
+    expect(result.message).toContain("is not known");
+  });
+
+  it("holds for a REST route as for a mutation", async () => {
+    const ctx = context(true);
+    const sent = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response('{"detail": "The name is taken"}', {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response('{"success": false, "message": "No such mode"}', {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    const change = (name: string) => ({
+      method: "PATCH",
+      path: "/admin/glossary/terms/41",
+      body: { name },
+      summary: "Rename it.",
+    });
+    const first = await executeClientTool("admin_request", change("a"), ctx);
+    expect(first).toMatchObject({ success: false, refused: "The name is taken" });
+    await executeClientTool("admin_request", change("a"), ctx);
+    expect(sent).toHaveBeenCalledTimes(1);
+    const second = await executeClientTool("admin_request", change("b"), ctx);
+    expect(vi.mocked(ctx.confirm).mock.calls[1][0].refused).toBe("The name is taken");
+    expect(second).toMatchObject({ success: false, refused: "No such mode" });
+  });
 });

@@ -1,4 +1,4 @@
-# Resolver di codice
+# Resolver di codice {: #code-resolvers }
 
 Logica di business in Python, Node, Go o Rust.
 
@@ -114,7 +114,7 @@ Il tipo di riga determina le colonne:
 - In Python un tipo di riga è una dataclass, un `TypedDict`, una `NamedTuple`, un modello Pydantic o qualsiasi classe con campi annotati. Le righe di un modello Pydantic vengono inviate come le restituisce `model_dump(by_alias=True)`, quindi un campo con alias diventa una colonna con il nome dell'alias.
 - In TypeScript un tipo di riga è un'interfaccia, un alias di tipo o una classe.
 - Una funzione `@table` può anche restituire o produrre Arrow invece di righe: una `Table`, un `RecordBatch` o un `RecordBatchReader` di pyarrow in Python, oppure una `Table` o un `RecordBatch` di apache-arrow in Node. Arrow viene inviato così com'è, con le colonne abbinate per nome a quelle del tipo di riga, e ogni colonna che il tipo di riga non dichiara viene scartata. Python converte ogni colonna nel tipo dichiarato; in Node ogni colonna deve già averlo.
-- Una colonna decimale contiene fino a 29 cifre intere e 9 decimali. Un valore che ne ha di più viene rifiutato per nome e mai arrotondato.
+- Una colonna decimale contiene fino a 29 cifre intere e 9 decimali. Un valore che ne ha di più viene rifiutato e mai arrotondato.
 - La documentazione di un campo diventa la descrizione della sua colonna quando registri la tabella: un `Field(description=...)` di Pydantic, o un commento di documentazione su una proprietà TypeScript.
 - Un tipo di riga generico (`Any` o un `dict` in Python, `any`, `unknown` o un `Record` in TypeScript) non ha colonne da leggere, quindi viene rifiutato, citando la funzione. Dichiara una riga tipizzata i cui campi sono le colonne. Un singolo campo di una riga tipizzata può essere generico e diventa una colonna JSON.
 
@@ -249,7 +249,7 @@ WHERE _nf_account_id = 'A-1042'
 - Un campo con un valore predefinito è facoltativo. Se lo ometti si applica il tuo valore predefinito.
 - La documentazione di un campo (un `Field(description=...)` di Pydantic, un commento di documentazione su una proprietà TypeScript) diventa la descrizione del suo parametro.
 - Uno steward può comunque rendere obbligatorio un parametro facoltativo.
-- Un parametro è un input, mai un filtro. Un campo chiamato come una colonna restituita, come `region`, è l'input `_nf_region`. Una condizione sulla colonna `region` arriva alla tua funzione tramite il suo contesto di lettura.
+- Un parametro è un input. Non filtra le righe. Un campo chiamato come una colonna restituita, come `region`, è l'input `_nf_region`. Una condizione sulla colonna `region` arriva alla tua funzione tramite il suo contesto di lettura.
 
 I comandi e le funzioni `@columns` mantengono i propri parametri, ciascuno come argomento a sé.
 
@@ -883,11 +883,11 @@ Il codice con dipendenze richiede un lockfile, e ogni installazione lo segue esa
 - **Incluso o fornito.** Il codice che porta con sé il proprio lockfile installa da quello: un repository Git, un upload o una cartella che ne ha uno, o un pacchetto npm il cui autore ha pubblicato `npm-shrinkwrap.json` (npm non pubblica mai `package-lock.json`). La maggior parte dei pacchetti npm, e i pacchetti Python da PyPI, non ne portano, quindi fornisci un lockfile accanto a loro.
 - **Perché conta.** Senza, due installazioni dello stesso codice possono differire, e un test che oggi passa può fallire domani per una nuova versione di una dipendenza.
 - **Un'immagine costruita è già fissata.** Dopo che [costruisci l'immagine dell'origine](#running-on-a-remote-host), le sue dipendenze sono al suo interno. Un lockfile conta per la modalità dev e per ogni nuova costruzione.
-- **Nessuno script di installazione.** npm installa con `--ignore-scripts`, e Python installa solo wheel, senza mai costruire da una distribuzione sorgente. Go non esegue codice mentre scarica i moduli, e ogni modulo viene verificato rispetto al `go.sum` del codice; uno che non copre viene rifiutato per nome.
+- **Nessuno script di installazione.** npm installa con `--ignore-scripts`, e Python installa solo wheel. Go non esegue codice mentre scarica i moduli, e ogni modulo viene verificato rispetto al `go.sum` del codice; uno che non copre viene rifiutato.
 - **I tuoi registry.** I pacchetti vengono dai registry npm, dagli indici PyPI, dai proxy di moduli Go e dagli host Git della tua organizzazione, inseriti una sola volta in **Admin → Registry di pacchetti**. Il registry npm pubblico, PyPI e il proxy pubblico dei moduli Go non richiedono alcuna voce. Vedi [Registry di pacchetti](package-registries.md).
 - **In cache.** Un'installazione viene messa in cache in base all'hash del contenuto del codice, quindi lo stesso codice si installa una sola volta.
 
-Il modulo dell'origine mostra un link alla sezione di riferimento per il linguaggio scelto: Python, Node, Go, Rust o Spark. Il link si apre nella pagina Docs dell'app a quella sezione.
+Il modulo dell'origine mostra un link alla sezione di riferimento per il linguaggio scelto: Python, Node, Go o Rust. Il link si apre nella pagina Docs dell'app a quella sezione.
 
 ### Node {: #node }
 
@@ -1114,7 +1114,7 @@ La scheda SDK registra la funzione con `provisa.dev/sdk/go`, un modulo ordinario
 
 - Il codice Rust è una library crate. Provisa compila la tua crate nel suo host una volta per versione del codice, con il toolchain Rust fissato. Un `rust-version` più recente di quel toolchain viene rifiutato.
 - I tag vanno nel commento di documentazione `///`, ciascuno su una riga a sé, e i tipi vengono dalla firma della funzione. Una `pub fn` alla radice della crate viene offerta; una funzione in un modulo, o non `pub`, no.
-- Una funzione `@table` o `@stream` non riceve nulla, una struct dei suoi input, il suo contesto di lettura, oppure i suoi input e poi il suo contesto di lettura. Un campo `Option` è un input facoltativo; ogni altro campo è obbligatorio. Un comando riceve i suoi parametri per valore, mai in prestito.
+- Una funzione `@table` o `@stream` non riceve nulla, una struct dei suoi input, il suo contesto di lettura, oppure i suoi input e poi il suo contesto di lettura. Un campo `Option` è un input facoltativo; ogni altro campo è obbligatorio. Un comando riceve i suoi parametri per valore.
 - Il contesto di lettura è una struct che dichiari e chiami `ReadContext`, con i campi del [contesto di lettura](#read-context) che leggi. Provisa lo riconosce dal nome e gli fornisce il contesto che serde ne ricava.
 - Un campo prende il nome che gli dà serde: `rename`, `rename_all`, `skip`, `flatten` e `default` vengono letti.
 - Un `@table` restituisce un `Vec<T>` o un `impl Iterator<Item = T>`. Un `@stream` restituisce un iteratore; un elemento che è un `Result` chiude lo stream con il suo errore. Un `Result<T, E>` finale è il modo in cui una funzione fallisce.
@@ -1314,7 +1314,7 @@ In Go le chiamate hanno gli stessi nomi, con l'iniziale maiuscola (`ps.Cache.Set
 
 #### Segreti {: #secrets }
 
-Una chiave per un'API a pagamento appartiene al vault della tua organizzazione, non al codice.
+Una chiave per un'API a pagamento va nel vault della vostra organizzazione.
 
 - In **Segreti** nel modulo dell'origine, scegli i segreti dell'organizzazione che il codice può leggere. In un file di configurazione, elencali nella mappatura dell'origine:
 
@@ -1340,7 +1340,7 @@ const key = await (await fetch(`${process.env.PROVISA_SERVICES}/secrets/openrout
 - `PROVISA_SERVICES` è l'unica variabile d'ambiente che il tuo codice riceve. La richiesta passa dallo stesso proxy di egress del resto del suo traffico, e il proxy risponde da sé; nient'altro di Provisa è raggiungibile in quel modo.
 - L'indirizzo porta un token che solo il worker di questa origine possiede. Legge solo i nomi che l'origine elenca, e smette di funzionare quando il worker si ferma.
 - Ogni lettura risolve il segreto nel vault in quel momento, quindi un segreto ruotato ha effetto alla lettura successiva.
-- Un nome che l'origine non elenca viene rifiutato, come un segreto che non può essere risolto. Il rifiuto nomina il segreto, mai il suo valore.
+- Un nome che l'origine non elenca viene rifiutato, come un segreto che non può essere risolto. Il rifiuto nomina il segreto e omette il suo valore.
 - Ogni lettura viene registrata nel log di audit dell'organizzazione con l'origine, il nome e l'ora. Nessun valore viene mai scritto in un log.
 - L'host su cui si trova l'API deve comunque essere nella allow-list di egress.
 
@@ -1765,7 +1765,7 @@ Un comando il cui tipo è `query`. Usato per i resolver di codice e per i comand
 
 **`@columns`**
 
-Una trasformazione di colonne a lotti. Ogni parametro è una colonna di input, una lista di valori nell'ordine delle righe, e la funzione restituisce un oggetto di risultato per riga di input.
+Una trasformazione di colonne a lotti. Ogni parametro è una colonna di input, data come un elenco di valori nell'ordine delle righe, e la funzione restituisce un oggetto di risultato per riga di input.
 
 === "Docstring"
 
@@ -2064,7 +2064,7 @@ Provengono da `provisa_sdk`; ciascuno è un alias del suo equivalente Python sta
 
 Un resolver Node è un bundle TypeScript. I tag vanno nei commenti JSDoc; i tipi vengono da TypeScript. Il pacchetto opzionale `@provisa/sdk` avvolge ogni funzione con un tipo marcato, così il tuo type checker può verificarla rispetto alle regole del suo tag prima che Provisa legga il codice.
 
-#### Tag {: #tags-1 }
+#### Tag {: #tags_1 }
 
 **`@table`**
 
@@ -2511,7 +2511,7 @@ La funzione non riceve nulla, oppure i valori di configurazione: i valori che i 
 
 Node legge ogni tag che legge Python tranne `@discover`, che viene letto solo da un'origine di codice Python.
 
-#### Tipi dei parametri {: #parameter-types-1 }
+#### Tipi dei parametri {: #parameter-types_1 }
 
 | Parametro | Tipo | Note |
 |---|---|---|
@@ -2532,7 +2532,7 @@ Provengono da `@provisa/sdk`; ciascuno è un alias del suo equivalente TypeScrip
 | `Timestamp` | `Date` | timestamp |
 | `Json` | `unknown` | json |
 
-#### Alias dei tipi di risultato {: #result-type-aliases-1 }
+#### Alias dei tipi di risultato {: #result-type-aliases_1 }
 
 | Alias | Si espande in | Uso |
 |---|---|---|
@@ -2548,7 +2548,7 @@ Un resolver Go è un pacchetto. I tag vanno nel commento di documentazione; i ti
 
 Una funzione che riceve un `provisa_services.ReadContext` (o il `provisa.ReadContext` dell'SDK) dopo la sua struct degli input riceve il contesto di lettura. Go non offre `@discover`.
 
-#### Tag {: #tags-2 }
+#### Tag {: #tags_2 }
 
 **`@table`**
 
@@ -3203,13 +3203,13 @@ Una funzione `@stream` restituisce `iter.Seq2[T, error]`. Un elemento prodotto c
 
 **`@discover`**
 
-Non offerto per Go: `@discover` viene letto solo da un'origine di codice Python, e una funzione Go marcata con esso viene rifiutata per nome.
+Non offerto per Go: `@discover` viene letto solo da un'origine di codice Python, e una funzione Go marcata con esso viene rifiutata.
 
 #### Nomi dei campi {: #field-naming }
 
 I campi prendono il nome che dà loro `encoding/json`: il tag di struct `json`, oppure il nome del campo Go quando non c'è. Un tipo `string` con costanti nominate è un enum di quei valori. `time.Time` è un timestamp.
 
-#### Alias dei tipi di colonna {: #column-type-aliases-1 }
+#### Alias dei tipi di colonna {: #column-type-aliases_1 }
 
 Provengono da `provisa.dev/sdk/go`.
 
@@ -3234,7 +3234,7 @@ Un resolver Rust è una library crate. I tag vanno nei commenti di documentazion
 
 Le funzioni Rust non sono né `async` né generiche. Rust legge ogni tag che legge Python tranne `@discover`, che viene letto solo da un'origine di codice Python.
 
-#### Tag {: #tags-3 }
+#### Tag {: #tags_3 }
 
 Scrivi ogni tag su una riga a sé del commento di documentazione della funzione, oppure registra la funzione con una macro SDK alla radice della crate.
 
@@ -3890,7 +3890,7 @@ Dichiara un valore di configurazione di cui il codice ha bisogno, o un segreto. 
     provisa_sdk::table!(fetch, requires = "REGION", secret = "API_KEY");
     ```
 
-#### Tipi dei parametri {: #parameter-types-2 }
+#### Tipi dei parametri {: #parameter-types_2 }
 
 | Parametro | Tipo | Note |
 |---|---|---|
@@ -3899,11 +3899,11 @@ Dichiara un valore di configurazione di cui il codice ha bisogno, o un segreto. 
 | Argomento tabella | Una struct generica che il codice dichiara e chiama `TableRef<Row>` | Solo per `@command` e `@query`. I campi del tipo di riga dichiarano le colonne di input. |
 | Parametro di comando | Qualsiasi tipo che serde decodifica, ricevuto per valore | Mai in prestito. |
 
-#### Nomi dei campi {: #field-naming-1 }
+#### Nomi dei campi {: #field-naming_1 }
 
 I campi prendono il nome che dà loro serde: `rename`, `rename_all`, `skip`, `flatten` e `default` vengono tutti letti. Un enum di varianti unitarie diventa un enum dei nomi delle sue varianti (o dei loro valori `rename`).
 
-#### Alias dei tipi di colonna {: #column-type-aliases-2 }
+#### Alias dei tipi di colonna {: #column-type-aliases_2 }
 
 Provengono da `provisa-sdk`.
 
@@ -3928,137 +3928,3 @@ Per le colonne timestamp, date, numeric e json: usa direttamente `chrono::DateTi
 L'SDK non ha dipendenze da serde, quindi non dichiara né `TableRef` né `ReadContext`. Dichiara ciascuno nella tua crate; Provisa li riconosce dal nome.
 
 ---
-
-### Riferimento Spark {: #spark-reference }
-
-Un'origine Spark non ha script. È una connessione a un cluster, e ciò che il cluster contiene viene servito dal suo catalogo. La logica che il cluster non contiene è un'ordinaria origine di codice Python: le sue funzioni aprono la sessione di un'origine Spark per nome dell'origine ed eseguono sul cluster di quell'origine.
-
-L'origine di codice Python richiede il client Spark Connect tra le proprie dipendenze: `pyspark-client`, alla versione di Spark del cluster. PyPI lo offre solo come sdist, e un'origine di codice installa solo wheel, quindi distribuisci la sua wheel con il codice, indicata per percorso e hash nel `requirements.txt` del codice, oppure servi la wheel dall'indice di pacchetti dell'organizzazione. Il worker raggiunge il cluster attraverso il suo proxy di egress, quindi l'host del cluster deve essere nella allow-list di egress ([il sandbox](#the-sandbox)), come per qualsiasi indirizzo che il codice chiama.
-
-#### Aprire una sessione {: #opening-a-session }
-
-`provisa_services.spark.session(name)` restituisce una `SparkSession` sul cluster dell'origine Spark `name`: il cluster proprio dell'origine, o il cluster Spark predefinito dell'organizzazione quando l'origine non ne nomina nessuno, con la sua credenziale memorizzata. Provisa registra ogni sessione aperta nel log di audit dell'organizzazione.
-
-=== "Docstring"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-
-
-    @dataclass
-    class SalesRow:
-        region: str
-        amount: float
-
-
-    def sales() -> list[SalesRow]:
-        """Daily sales by region.
-
-        @table
-        """
-        spark = ps.spark.session("lakehouse")
-        df = spark.sql("SELECT region, SUM(amount) AS amount FROM delta.sales GROUP BY region")
-        return [SalesRow(r.region, r.amount) for r in df.collect()]
-    ```
-
-=== "SDK"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_sdk import table
-
-
-    @dataclass
-    class SalesRow:
-        region: str
-        amount: float
-
-
-    @table
-    def sales() -> list[SalesRow]:
-        """Daily sales by region."""
-        spark = ps.spark.session("lakehouse")
-        df = spark.sql("SELECT region, SUM(amount) AS amount FROM delta.sales GROUP BY region")
-        return [SalesRow(r.region, r.amount) for r in df.collect()]
-    ```
-
-#### Tabelle governate sul cluster {: #governed-tables-on-the-cluster }
-
-Un `@query` può ricevere tabelle governate di Provisa come parametri `TableRef`. `provisa_services.spark.dataframe(session, table)` legge la tabella tramite Arrow Flight SQL come il ruolo chiamante e passa le sue righe alla sessione come `DataFrame`, così il cluster vede solo le righe e le colonne che quel ruolo può leggere.
-
-=== "Docstring"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_services import TableRef
-
-
-    @dataclass
-    class Order:
-        region: str
-        amount: float
-
-
-    @dataclass
-    class Total:
-        region: str
-        amount: float
-
-
-    def regional_totals(orders: TableRef[Order]) -> list[Total]:
-        """Totals of governed orders by region.
-
-        @query
-        """
-        spark = ps.spark.session("lakehouse")
-        frame = ps.spark.dataframe(spark, orders).groupBy("region").sum("amount")
-        return [Total(r[0], r[1]) for r in frame.collect()]
-    ```
-
-=== "SDK"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_sdk import query
-    from provisa_services import TableRef
-
-
-    @dataclass
-    class Order:
-        region: str
-        amount: float
-
-
-    @dataclass
-    class Total:
-        region: str
-        amount: float
-
-
-    @query
-    def regional_totals(orders: TableRef[Order]) -> list[Total]:
-        """Totals of governed orders by region."""
-        spark = ps.spark.session("lakehouse")
-        frame = ps.spark.dataframe(spark, orders).groupBy("region").sum("amount")
-        return [Total(r[0], r[1]) for r in frame.collect()]
-    ```
-
-#### Chiamate {: #calls }
-
-| Chiamata | Cosa ti dà |
-|---|---|
-| `provisa_services.spark.session(name)` | Una `SparkSession` sul cluster dell'origine Spark `name`, con la sua credenziale memorizzata. |
-| `provisa_services.spark.dataframe(session, table)` | Un argomento `TableRef` governato come `DataFrame` su quella sessione, letto tramite Arrow Flight SQL come il ruolo chiamante. |
-
-#### Tipi di colonna {: #column-types-1 }
-
-Si applicano le stesse mappature di tipi Python di qualsiasi resolver Python. Vedi la tabella dei tipi di colonna nel [riferimento Python](#python-reference).
-

@@ -1,6 +1,6 @@
 # CLI 參考 {: #cli-reference }
 
-`provisa` 指令是透過 pip 安裝的嵌入式層級的唯一入口。它啟動執行環境、管理授權、觸發中繼資料發佈、部署模型、查詢任何前門並控制維護橫幅。你不需要 Docker、Node 或任何外部服務。
+`provisa` 指令是透過 pip 安裝的嵌入式層級的唯一入口。它啟動執行環境、管理授權、觸發中繼資料發佈、部署模型、以實例支援的任何語言查詢它，並控制維護橫幅。你不需要 Docker、Node 或任何外部服務。
 
 Provisa 已發佈在 PyPI 上。使用 `embedded` extra 安裝它，該 extra 還會引入離線 DuckDB 擴充套件和內嵌 PostgreSQL 模型儲存庫：
 
@@ -44,24 +44,22 @@ linux x86_64、macOS 或 Windows x86_64。Linux aarch64 既沒有 pgserver wheel
 多個子命令會呼叫 Provisa HTTP API。它們共享三個旗標和兩個環境
 變數。
 
-
 | 旗標 | 預設值 | 環境變數退回 |
 | --- | --- | --- |
 | `--api <url>` | `http://127.0.0.1:8000` | `PROVISA_API_URL` |
 | `--token <token>` | _（無）_ | `PROVISA_API_TOKEN` |
+| `--timeout <seconds>` | 300（`maintenance` 為 30） | _（無）_ |
 
+`--api` 是正在運行的 Provisa 實例的基底 URL。在多租用戶模式下，主機名稱指明組織，因此 `https://acme.provisa.org` 會路由到 acme 的租用戶。`--token` 是 Bearer 權杖。它為空時不會傳送 `Authorization` 標頭，這正是沒有身分驗證的部署所預期的。
 
-
-
+在你的 CI 環境中設定這兩個變數，就毋須在每次呼叫時重複輸入：
 
 ```bash
 export PROVISA_API_URL=https://acme.provisa.org
 export PROVISA_API_TOKEN=<token>
 ```
 
-接受這些旗標的子命令：`api`、`query`、`explain`、`metadata export`、每個 `env` 子命令（`list`、`show`、
-`create`、`delete`、`diff`、`merge`、`deploy`、`revert`、`redo`、`fetch`、`push`、`pull`）、
-`maintenance on`、`maintenance off`、`maintenance status`。
+接受這些旗標的子命令：`api`、`query`、`explain`、`metadata export`、每個 `env` 子命令（`list`、`show`、 `create`、`delete`、`bind`、`diff`、`merge`、`deploy`、`revert`、`redo`、`fetch`、`push`、`pull`）、 `maintenance on`、`maintenance off`、`maintenance status`。
 
 ---
 
@@ -247,7 +245,7 @@ provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SEC
 | `--token` | Bearer 權杖；預設為 `$PROVISA_API_TOKEN` |
 | `--timeout` | 預設 30 秒 |
 
-標準輸出是逐位元組的回應本文，成功和被拒絕時皆然，因此可以讀到拒絕的錯誤代碼。除非是錯誤，否則不會回顯 HTTP 狀態；錯誤時會把 `HTTP <status>` 印到標準錯誤。
+標準輸出是逐位元組的回應本文，被拒絕和成功時皆然，因此可以讀到拒絕的錯誤代碼。除非是錯誤，否則不會回顯 HTTP 狀態；錯誤時會把 `HTTP <status>` 印到標準錯誤。
 
 | 結束代碼 | 含義 |
 | --- | --- |
@@ -274,7 +272,7 @@ provisa api POST /admin/syncing/publish \
 
 ## provisa query {: #provisa-query }
 
-把任何語言的陳述式送到正在運行的實例並讀取答案。它經由用戶端所用的同一個前門，所以角色的權利、資料列規則、遮罩和拒絕都由伺服器決定。
+把任何語言的陳述式送到正在運行的實例並讀取答案。它經由用戶端所用的同一個端點（透過 HTTP 或 pgwire 的 SQL、GraphQL、透過 Bolt 的 Cypher、SPARQL、Arrow Flight、gRPC、REST 或 MCP），所以角色的權利、資料列規則、遮罩和拒絕都由伺服器決定。
 
 沒有互動模式。SQL 請透過 pgwire 使用 psql，Cypher 請透過 Bolt 使用 cypher-shell。
 
@@ -308,7 +306,7 @@ provisa query LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
 | 3 | 未滿足 `--expect-refused`：陳述式已被回應，或以另一個代碼被拒絕 |
 | 4 | 失敗：無法連到實例，或實例回應 5xx |
 
-`--expect-refused` 請一律傳入完整的錯誤代碼，絕不要只傳部分。有拼寫錯誤的陳述式同樣會被拒絕，而只傳部分代碼的斷言會因此通過。
+`--expect-refused` 請一律傳入完整的錯誤代碼。有拼寫錯誤的陳述式同樣會被拒絕，而不帶代碼的斷言會因此通過。
 
 ```bash
 # Run a SQL query as the analyst role
@@ -387,7 +385,7 @@ provisa explain cypher \
 都屬於伺服器，因此無論以何種方式呼叫該操作，它們都同樣適用。
 
 ```
-provisa env {list,show,create,delete,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
+provisa env {list,show,create,delete,bind,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
 ```
 
 ### 每個子命令都接受的旗標 {: #flags-every-subcommand-takes }
@@ -416,7 +414,7 @@ provisa env {list,show,create,delete,diff,merge,deploy,revert,redo,fetch,push,pu
 
 ### provisa env list
 
-列出組織的環境以及每個環境所在的建構。除共享旗標外沒有其他旗標。
+列出組織的各個環境，以及每個環境的狀態和所在的建構。狀態為 `absent`、`present, inert`（模型已存在，但沒有繫結任何數據來源）或 `ready`，後者附有已繫結的數據來源數量。除共用旗標外沒有其他旗標。
 
 ```
 provisa env list --org ORG [--json]
@@ -424,8 +422,7 @@ provisa env list --org ORG [--json]
 
 ### provisa env show
 
-顯示一個環境及其目前建構。如果
-環境不存在，以 1 和 `environments.unknown` 結束。
+顯示一個環境、它的狀態及其目前建構。如果 環境不存在，以 1 和 `environments.unknown` 結束。
 
 ```
 provisa env show --org ORG --env ENV [--json]
@@ -465,6 +462,50 @@ provisa env delete --org ORG --env ENV [--delete-branch] [--delete-remote-branch
 | --- | --- |
 | `--delete-branch` | 同時刪除其分支 |
 | `--delete-remote-branch` | 同時刪除其在遠端儲存庫上的分支 |
+
+### provisa env bind
+
+設定環境的某個數據來源連線到哪裡。繫結立即生效，該身分需要 `environment_data` 能力。
+
+```
+provisa env bind --org ORG --env ENV --source SOURCE --binding {own,copied,unbound}
+                 [--host HOST] [--port PORT] [--database DATABASE] [--username USERNAME]
+                 [--path PATH] [--password-env VAR]
+```
+
+| 旗標 | 必需 | 備註 |
+| --- | --- | --- |
+| `--env` | 是 | 要繫結其數據來源的環境。`prod` 會被拒絕，代碼為 `environments.prod_immutable` |
+| `--source` | 是 | 要繫結的數據來源的 id |
+| `--binding` | 是 | `own` 給環境自己的連線，`copied` 再次複製父環境的連線，`unbound` 讓該數據來源沒有連線 |
+| `--host` | 否 | 環境自己的連線的主機 |
+| `--port` | 否 | 環境自己的連線的連接埠，為整數 |
+| `--database` | 否 | 環境自己的連線的資料庫 |
+| `--username` | 否 | 環境自己的連線的使用者 |
+| `--path` | 否 | 環境自己的連線的檔案路徑，用於檔案數據來源 |
+| `--password-env VAR` | 否 | 保存密碼的環境變數的名稱 |
+
+連線旗標和 `--password-env` 與 `--binding own` 一起使用。請給出完整的連線：不會從該數據來源原有的連線中取用任何內容，因此省略的旗標會儲存為空。如果連線欠缺該數據來源類型所需的內容，會以 `environments.data_refused` 被拒絕並指明欠缺甚麼，數據來源則保留原有的繫結。例如，PostgreSQL 數據來源需要 `--host`、`--port` 和 `--database`。有些類型需要這裡沒有旗標的設定，例如 Databricks 倉庫的 HTTP 路徑或 REST API 的註冊。請在環境的 Sources 頁面編輯這些數據來源。
+
+在 `copied` 或 `unbound` 時傳送連線旗標或 `--password-env`，會以 `environments.data_refused` 被拒絕。由於 `copied` 會顯示父環境的真實行，該身分還必須獲准在那裡讀取它們。
+
+沒有 `--password` 旗標，因為主機上的任何行程都可以讀取命令的引數。請把密碼放入環境變數，並傳入該變數的名稱。如果該變數未設定或為空，命令會在呼叫 API 之前以 1 結束。每次 `own` 繫結都會取代已儲存的密碼，因此每當連線需要密碼時都要傳入 `--password-env`；不傳入時，儲存的密碼為空。
+
+| 結束代碼 | 含義 |
+| --- | --- |
+| 0 | 已繫結 |
+| 1 | 被 API 拒絕，或 `--password-env` 所指的變數未設定或為空 |
+| 2 | 用法錯誤，例如欠缺旗標或未知的 `--binding`；沒有進行呼叫 |
+
+```bash
+# STAGING_DB_PASSWORD is set by the CI secret store
+provisa env bind --org acme --env staging --source orders --binding own \
+  --host db.staging.internal --port 5432 --database orders --username app \
+  --password-env STAGING_DB_PASSWORD
+
+# Copy the parent's connection again
+provisa env bind --org acme --env staging --source orders --binding copied
+```
 
 ### provisa env diff
 
@@ -682,6 +723,7 @@ Maintenance notice: ON
 | `provisa env show --org ORG --env ENV` | 顯示一個環境 |
 | `provisa env create --org ORG --env ENV --data-mode MODE` | 從另一個環境建立環境 |
 | `provisa env delete --org ORG --env ENV` | 停用一個環境 |
+| `provisa env bind --org ORG --env ENV --source SOURCE --binding BINDING` | 繫結環境的某個數據來源 |
 | `provisa env diff --org ORG --from A --into B` | 預覽合併（唯讀） |
 | `provisa env merge --org ORG --from A --into B` | 將一個環境合併到另一個環境 |
 | `provisa env deploy --org ORG --env ENV --ref REF` | 將引用部署到環境中 |

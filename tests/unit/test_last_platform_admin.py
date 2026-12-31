@@ -37,11 +37,13 @@ from provisa.core.platform_admins import (
     assert_expiry_keeps_a_platform_admin,
     assert_not_last_platform_admin,
     grant_platform_admin,
+    platform_admin_user_ids,
     single_platform_admin_warning,
 )
 from provisa.core.schema_admin import superadmin_bootstrap, user_org_memberships
 from provisa.core.schema_org import admin_audit_log, user_role_assignments
 from provisa.security.rights import PLATFORM_ADMIN_ROLE
+from tests.deployment_state import DeploymentState
 from tests.pg_control_plane import ORG
 
 pytestmark = pytest.mark.unit
@@ -109,7 +111,7 @@ async def test_one_platform_admin_carries_the_standing_warning(control_plane):
     admin_db, model_db = control_plane.platform, control_plane.org()
     await _grant(model_db, "ada")
 
-    warning = await single_platform_admin_warning(admin_db, model_db)
+    warning = single_platform_admin_warning(await platform_admin_user_ids(admin_db, model_db))
 
     assert warning is not None
     assert warning["code"] == SINGLE_PLATFORM_ADMIN
@@ -124,21 +126,23 @@ async def test_two_platform_admins_carry_no_warning(control_plane):
     await _grant(model_db, "ada")
     await _grant(model_db, "bea")
 
-    assert await single_platform_admin_warning(admin_db, model_db) is None
+    holders = await platform_admin_user_ids(admin_db, model_db)
+    assert single_platform_admin_warning(holders) is None
 
 
-async def test_the_health_report_lists_the_warning(control_plane):
-    from provisa.api.health_report import deployment_warnings
+async def test_the_health_report_lists_the_warning(control_plane, monkeypatch):
+    from provisa.api.health_report import health_report
 
-    admin_db, model_db = control_plane.platform, control_plane.org()
-    state = SimpleNamespace(admin_db=admin_db, platform_model_db=model_db)
-    await _grant(model_db, "ada")
+    monkeypatch.delenv("PROVISA_LAUNCH_ID", raising=False)
+    state = DeploymentState(control_plane.engine(), control_plane.engine())
+    await _grant(state.model_db, "ada")
 
-    assert [w["code"] for w in await deployment_warnings(state)] == [SINGLE_PLATFORM_ADMIN]
+    warnings = (await health_report(state))["warnings"]
+    assert [w["code"] for w in warnings] == [SINGLE_PLATFORM_ADMIN]
 
-    await _grant(model_db, "bea")
+    await _grant(state.model_db, "bea")
 
-    assert await deployment_warnings(state) == []
+    assert (await health_report(state))["warnings"] == []
 
 
 async def _members_of_root(admin_db) -> set[str]:
@@ -169,7 +173,8 @@ async def test_the_host_grant_makes_a_root_member_holding_platform_admin(control
         ).fetchall()
     assert [tuple(r) for r in trail] == [("grant_platform_admin", "host", "bea")]
     # A second holder ends the single-administrator warning and frees ada.
-    assert await single_platform_admin_warning(admin_db, model_db) is None
+    holders = await platform_admin_user_ids(admin_db, model_db)
+    assert single_platform_admin_warning(holders) is None
     await assert_not_last_platform_admin(admin_db, model_db, "ada")
 
 
