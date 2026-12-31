@@ -68,12 +68,17 @@ function LivePage({ drawn }: { drawn: Drawn }) {
 }
 
 /** The page the layout makes, with sample results: a picture of it, nothing in it can be used. */
-export function LiveView({ drawn, refused }: ReturnType<typeof useDrawnPage>) {
+export function LiveView({ drawn, refused, waiting }: ReturnType<typeof useDrawnPage>) {
   const { t } = useTranslation();
   return (
     <section className="agent-live" aria-label={t("agents.liveView")} data-testid="agent-live-view">
       <Title order={5}>{t("agents.liveView")}</Title>
-      {refused !== null && (
+      {waiting && (
+        <Text size="sm" c="dimmed" data-testid="agent-live-waiting">
+          {t("agents.liveWaiting")}
+        </Text>
+      )}
+      {!waiting && refused !== null && (
         <Alert color="yellow" data-testid="agent-live-refused">
           {refused}
         </Alert>

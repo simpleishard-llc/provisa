@@ -97,6 +97,7 @@ def _make_mock_state(role: str = "admin", provider: str = "none") -> MagicMock:
     state.org_id = "default"
     state.auth_config = {"provider": provider, "default_role": role, "role_mapping": []}
     state.auth_middleware_active = provider != "none"
+    state.admin_db = None  # no control plane: no other worker shares one
     state.multitenancy = False
     state.masking_rules = {}
     state.source_types = {}

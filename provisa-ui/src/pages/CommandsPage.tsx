@@ -85,6 +85,7 @@ import {
 } from "../api/agents";
 import { AgentCommandList, AgentCreate, AgentPanel } from "./agents/AgentCommands";
 import { EMPTY_AGENT, copyOf, draftOf, type AgentSection } from "./agents/agentDraft";
+import { agentArguments } from "./agents/stepDraft";
 import { CountStrip } from "../components/list/CountStrip";
 import { FilterLine } from "../components/list/FilterLine";
 import { useUrlFilter } from "../components/list/useUrlFilter";
@@ -511,6 +512,10 @@ export function CommandsPage() {
     domains: domainHints,
     roles: roles.map((r) => r.id),
     commands: [...functions, ...webhooks, ...ownAgents].map((c) => c.name),
+    commandArguments: Object.fromEntries([
+      ...[...functions, ...webhooks].map((c) => [c.name, c.arguments]),
+      ...ownAgents.map((a) => [a.name, agentArguments(a)]),
+    ]),
     agents: ownAgents,
     roleNodes: roles,
   };
@@ -785,7 +790,6 @@ export function CommandsPage() {
           await load();
           setNewAgent(null);
           openCommand("agent", name);
-          setEditingAgent(name);
         }}
         onCancel={() => setNewAgent(null)}
       />

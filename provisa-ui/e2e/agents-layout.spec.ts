@@ -259,6 +259,37 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("agent-section-steps").click();
     await expect(page.getByTestId("agent-step-1")).toBeVisible({ timeout: 60_000 });
     await shot("agent-steps-fixed");
+    // A new agent has the whole form from the start and is saved once (REQ-2465).
+    await page.goto(`/commands?command=${encodeURIComponent("agent:ask_your_data")}`);
+    await page.getByTestId("command-duplicate-agent").click();
+    const created = `${NAME}_new`;
+    await page.getByTestId("agent-name").fill(created);
+    for (const section of ["command", "steps", "instructions", "contract", "page"]) {
+      await page.getByTestId(`agent-section-${section}`).click();
+      if (section === "page") await expect(page.getByTestId("agent-live-waiting")).toBeVisible();
+      await shot(`new-${section}`);
+    }
+    // Saved from another tab, it shows what is missing and is not saved.
+    await page.getByTestId("agent-save").click();
+    await expect(page.getByTestId("agent-domain")).toHaveAttribute("aria-invalid", "true");
+    await shot("new-missing");
+    await page.getByTestId("agent-domain").click();
+    await page.getByRole("option", { name: domain, exact: true }).click();
+    await page.getByRole("combobox", { name: /Roles/ }).click();
+    await page.getByRole("option", { name: ROLE, exact: true }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("img", { name: /The domain the agent belongs to/ }).hover();
+    await expect(page.getByTestId("field-help-docs")).toBeVisible();
+    await shot("new-help");
+    await page.getByTestId("agent-purpose").fill("Made in one form");
+    await page.getByTestId("agent-save").click();
+    await expect(page.getByTestId("agent-read")).toContainText("Made in one form", {
+      timeout: 60_000, // the save rebuilds the model first, as above
+    });
+    const dropped = await request.delete(`${BACKEND_URL}/admin/agent-definitions/${created}`, {
+      headers,
+    });
+    expect(dropped.ok()).toBe(true);
     const removed = await request.delete(`${BACKEND_URL}/admin/agent-definitions/${NAME}`, {
       headers,
     });

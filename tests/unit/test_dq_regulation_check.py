@@ -147,6 +147,7 @@ async def model(control_plane, monkeypatch):
         meta_resolved_at={},
         auth_config=None,
         auth_middleware_active=False,
+        admin_db=None,
         org_id="org1",
     )
     monkeypatch.setattr(route, "state", app_state)

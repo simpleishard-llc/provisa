@@ -119,7 +119,12 @@ def take_overrun(rows: list[dict]) -> list[dict]:  # REQ-348
         if row[key]:
             from provisa.core import settings_registry
 
-            raise PathDepthExceeded(settings_registry.value("graph.depth_limit"))
+            # 1 is a walk cut there; a shortest path search that stopped short carries one more
+            # than the hops it searched (_Translator._cut_column).
+            searched = int(row[key]) - 1
+            raise PathDepthExceeded(
+                searched if searched > 0 else settings_registry.value("graph.depth_limit")
+            )
         out.append({k: v for k, v in row.items() if k != key})
     return out
 
@@ -667,10 +672,15 @@ async def _register_ids(
     per batch, and the new rows and the rows whose kind or properties change are written in one
     transaction -- not a read and an upsert per item, which made one Cypher read of a few hundred
     nodes hundreds of control-plane commits, and readers running at once queued on them. A held
-    row's properties are merged with the read's, the read's winning (REQ-394)."""
+    row's properties are merged with the read's, the read's winning (REQ-394).
+
+    Every row is written in the order of its composite id, not the order the read met it: two
+    sessions registering the same rows at once lock them in one order, so the second waits for the
+    first. In two orders each held a row the other wanted, and PostgreSQL ended one of the reads
+    with ``deadlock detected``."""
     wanted = {
         cid: (kind, {k: v for k, v in props.items() if v is not None})
-        for cid, (kind, props) in found.items()
+        for cid, (kind, props) in sorted(found.items(), key=lambda item: item[0])
     }
     cids = list(wanted)
     changed_stmt = (
@@ -704,8 +714,11 @@ async def _register_ids(
                 if cid not in held
             ]
             changed = []
-            for cid, (_id, kind_was, props_was) in held.items():
-                kind, props = wanted[cid]
+            # By ``wanted``, not ``held``: the store returns held rows in an order of its own.
+            for cid, (kind, props) in wanted.items():
+                if cid not in held:
+                    continue
+                _id, kind_was, props_was = held[cid]
                 merged = {**props_was, **props}
                 if kind != kind_was or merged != props_was:
                     changed.append({"b_composite_id": cid, "b_kind": kind, "b_properties": merged})

@@ -180,6 +180,7 @@
       "parameter_wrong_type": "O parâmetro {{parameter}} recebe um valor do tipo {{type}}; '{{value}}' não é um.",
       "statement_failed": "A instrução falhou dentro do servidor ({{kind}}): {{error}}",
       "view_being_rebuilt": "A view {{view}} está sendo reconstruída: ela, ou uma view que ela lê, foi redefinida depois que suas linhas foram construídas. Ela poderá ser lida quando essa reconstrução terminar.",
+      "view_not_built": "A view {{view}} ainda não foi construída. Ela poderá ser lida quando a sua primeira construção terminar.",
       "statement_not_served": "Esta instrução não é suportada: só são suportadas uma consulta, uma escrita de dados (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e as tabelas temporárias da própria sessão."
     },
     "discovery": {
@@ -219,10 +220,10 @@
       "defined_table_range_invalid": "O intervalo de tempo {{range}} não é um número seguido de s, m, h ou d, como 1h.",
       "defined_table_engine_reads_live": "Este mecanismo lê {{source_type}} pelo próprio conector, que não tem tabelas definidas. Escolha a tabela na lista.",
       "defined_table_registered": "A tabela {{table}} desta fonte já está registrada.",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Escolha a tabela à qual pelo menos um sistema corresponde.",
       "mdm_rule_stale": "A tabela ou sua entidade mudou desde esta sugestão: {{what}} não está mais lá. Execute a descoberta de novo.",
-      "mdm_sql_refused": "Não é possível ler o SQL: {{reason}}"
+      "mdm_sql_refused": "Não é possível ler o SQL: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "A solicitação ao modelo falhou: {{reason}}",
@@ -634,17 +635,17 @@
       "log_not_attached": "O log não foi anexado à fonte {{source}}: {{reason}}",
       "log_attached": "O log de {{logs_source}} agora pertence à fonte {{source}}",
       "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte",
+      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}",
+      "view_calls_agent": "Não salvo: a visão {{view}} chama o agente {{agent}}, e uma visão não chama nenhum agente. Pergunte ao agente na instrução que lê a visão.",
       "trigger_agent_required": "Gatilho {{trigger}}: um gatilho de agente indica o agente que ele inicia",
       "trigger_table_unread": "Gatilho {{trigger}}: está em {{table}}, que sua função {{role}} não lê. Um gatilho de agente age como você, então deve estar em uma tabela que você lê",
-      "view_calls_agent": "Não salvo: a visão {{view}} chama o agente {{agent}}, e uma visão não chama nenhum agente. Pergunte ao agente na instrução que lê a visão.",
-      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}",
+      "materialize_view_required": "Materializar a view {{view}} exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê: {{domains}}",
+      "metric_rewrites_materialized": "Alterar a métrica {{metric}} mudaria a consulta das views materializadas {{views}}, o que exige o direito 'materialize_view' em cada domínio a que pertencem ou que leem.",
       "view_sql_from_entity": "O SQL da exibição '{{view}}' é gerado a partir da entidade '{{entity}}': altere a entidade ou crie uma exibição própria que a leia",
       "view_sql_from_entities": "O SQL da exibição '{{view}}' é gerado a partir das entidades da organização: altere a entidade ou crie uma exibição própria que a leia",
       "view_sql_from_library": "O SQL da exibição '{{view}}' é gerado a partir da biblioteca de referência: altere os documentos dela ou crie uma exibição própria que a leia",
       "view_sql_from_metrics": "O SQL da exibição '{{view}}' é gerado a partir das suas métricas: altere-as, mude as métricas e dimensões que a compõem ou crie uma exibição própria que a leia",
-      "golden_record_materialized": "A exibição '{{view}}' contém os registros mestres da entidade '{{entity}}', por isso continua materializada; remova a exibição para deixar de adotá-los",
-      "materialize_view_required": "Materializar a view {{view}} exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê: {{domains}}",
-      "metric_rewrites_materialized": "Alterar a métrica {{metric}} mudaria a consulta das views materializadas {{views}}, o que exige o direito 'materialize_view' em cada domínio a que pertencem ou que leem."
+      "golden_record_materialized": "A exibição '{{view}}' contém os registros mestres da entidade '{{entity}}', por isso continua materializada; remova a exibição para deixar de adotá-los"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -770,11 +771,11 @@
       "undefined_variable_property": "{{clause}} lê {{variable}}, que nada na instrução vincula: uma variável é vinculada por um padrão MATCH, WITH, UNWIND ou CALL. Vinculadas aqui: {{bound}}. Você quis dizer {{suggestion}}? {{owner}} está vinculada a :{{label}}, que tem uma propriedade {{variable}}.",
       "undefined_variable_properties": "{{clause}} lê {{variable}}, que nada na instrução vincula: uma variável é vinculada por um padrão MATCH, WITH, UNWIND ou CALL. Vinculadas aqui: {{bound}}. Você quis dizer {{suggestions}}? Cada uma está vinculada a um rótulo com uma propriedade {{variable}}.",
       "non_finite_number": "A resposta contém um número que o JSON não consegue representar: {{column}} é {{value}}.",
-      "nested_too_deep": "A consulta está aninhada a uma profundidade grande demais para este motor planejar. Cada salto de um caminho acrescenta um nível: dê ao caminho um limite de saltos, ou um menor.",
-      "too_many_stages": "A consulta tem mais etapas do que este motor executa em uma consulta. Cada salto de um caminho acrescenta etapas: dê ao caminho um limite de saltos menor ou indique menos tipos de relacionamento.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean de um valor que pode não ser convertido exigem PostgreSQL 16 ou posterior neste motor.",
       "relationship_unread": "Não foi possível ler um relacionamento, então suas arestas não são exibidas: {{statement}}: {{reason}}",
-      "_modelPartKept": "Os dados do modelo que esta instrução gravou antes de falhar são mantidos; o que ela gravou na sessão de grafo foi desfeito."
+      "_modelPartKept": "Os dados do modelo que esta instrução gravou antes de falhar são mantidos; o que ela gravou na sessão de grafo foi desfeito.",
+      "nested_too_deep": "A consulta está aninhada a uma profundidade grande demais para este motor planejar. Cada salto de um caminho acrescenta um nível: dê ao caminho um limite de saltos, ou um menor.",
+      "too_many_stages": "A consulta tem mais etapas do que este motor executa em uma consulta. Cada salto de um caminho acrescenta etapas: dê ao caminho um limite de saltos menor ou indique menos tipos de relacionamento."
     },
     "requests": {
       "approver_outside_domains": "Seu direito de aprovar relacionamentos não alcança nenhum domínio tocado por esta solicitação ({{domains}})",
@@ -1220,23 +1221,23 @@
       "change_not_permitted": "Isso alteraria o agente {{name}}: é necessário {{right}} em {{domains}}",
       "setting_refused": "A configuração {{setting}} não foi salva: {{reason}}",
       "no_chat_page": "O agente {{name}} não tem página de chat",
-      "approval_empty": "Diga com suas próprias palavras o que ele pode fazer sem perguntar",
-      "no_question": "Nenhuma pergunta sua como essa aguarda aqui",
-      "question_names_no_change": "Esta pergunta não pede nenhuma alteração",
-      "question_withheld": "O assunto desta pergunta não é mostrado à sua função, por isso não pode ser feita a partir daqui",
-      "site_not_listed": "O agente {{name}} não pode ser incorporado em {{site}}: os seus proprietários indicam os sites em que pode ser incorporado",
       "name_taken": "Não salvo: {{reason}}",
+      "no_widget": "A página de {{name}} não tem o bloco {{at}}",
+      "no_source": "O bloco {{at}} da página de {{name}} não lê linhas de uma fonte própria",
+      "value_refused": "Um valor da página foi recusado: {{reason}}",
+      "widget_refused": "Os dados deste widget foram negados: {{reason}}",
       "no_page": "O agente {{name}} não tem página: ele é chamado como um comando",
       "uses_itself": "Não salvo: o agente usaria a si mesmo: {{circle}}",
       "in_use": "Não excluído: {{reason}}",
       "call_refused": "O agente {{name}}: {{reason}}",
       "call_failed": "O agente {{name}} não deu resposta: {{reason}}",
       "called_per_row": "O agente {{name}} é consultado uma vez, nunca uma vez por linha: chame-o sozinho ou em FROM, com valores e sem coluna",
-      "no_widget": "A página de {{name}} não tem o bloco {{at}}",
-      "no_source": "O bloco {{at}} da página de {{name}} não lê linhas de uma fonte própria",
-      "value_refused": "Um valor da página foi recusado: {{reason}}",
-      "widget_refused": "Os dados deste widget foram negados: {{reason}}",
+      "site_not_listed": "O agente {{name}} não pode ser incorporado em {{site}}: os seus proprietários indicam os sites em que pode ser incorporado",
       "plan_not_fixed": "O plano não pode ser fixado: {{reason}}",
+      "approval_empty": "Diga com suas próprias palavras o que ele pode fazer sem perguntar",
+      "no_question": "Nenhuma pergunta sua como essa aguarda aqui",
+      "question_names_no_change": "Esta pergunta não pede nenhuma alteração",
+      "question_withheld": "O assunto desta pergunta não é mostrado à sua função, por isso não pode ser feita a partir daqui",
       "command_outside_domains": "Não salvo: o comando {{command}} está no domínio {{domain}}, que não é um dos domínios do agente. Adicione {{domain}} em Outros domínios ou remova o comando."
     },
     "improvement_request": {

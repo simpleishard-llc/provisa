@@ -23,7 +23,10 @@ Three readers:
   a governed statement, on every surface, before it is routed;
 * the engine's reads (``federation.pg_runtime``, ``api.kept_reads``) neither lend a connection to
   nor keep a statement that calls one, or one the engine does not itself define
-  (:func:`acts_on_its_server`).
+  (:func:`acts_on_its_server`);
+* the judge of what a caller's statement calls (``compiler.called_functions``) refuses, in it alone,
+  :data:`ACTS_WHERE_SENT`, :data:`ACTS_WHERE_THE_TABLE_IS`, a setting not a session's, and what its
+  engine ships of the kind (:data:`ENGINES_OWN`).
 
 Of the product this module imports the names of nodes and PostgreSQL's catalog, so each may read it.
 """
@@ -259,6 +262,224 @@ RUNS_SQL_AS_TEXT = frozenset(
         "ts_stat",
     }
 )
+
+#: PostgreSQL's functions that act on whatever server a statement is sent to, a table named or not:
+#: a wait and a transaction id used up. A statement pgwire answers itself (pgwire.catalog) calls its
+#: own form of each.
+ACTS_WHERE_SENT = frozenset(
+    {
+        "pg_current_xact_id",
+        "pg_sleep",
+        "pg_sleep_for",
+        "pg_sleep_until",
+        "txid_current",
+    }
+)
+
+#: Those that act on the server a statement's tables are on, refused in a statement that names one:
+#: the seed of every later random() on a source's connection, which the next caller is given. With
+#: no table the statement is the engine's, which answers it.
+ACTS_WHERE_THE_TABLE_IS = frozenset({"setseed"})
+
+#: What DuckDB ships that reads or acts on the engine: its settings (``getvariable`` one a
+#: connection keeps, ``json_serialize_plan`` any its SQL text names), its storage, its log, a wait,
+#: and ``stats``, the bounds of a stored column over rows the statement's own filter leaves out.
+DUCKDB_SERVER = frozenset(
+    {
+        "current_transaction_id",
+        "get_block_size",
+        "getvariable",
+        "index_key",
+        "json_serialize_plan",
+        "sleep_ms",
+        "stats",
+        "write_log",
+    }
+)
+
+#: What ClickHouse ships that reads or acts on the engine, in lower case: with
+#: ``shipped_functions.CLICKHOUSE``, each function of its ``system.functions``, on one side or the
+#: other (tests/unit/test_shipped_functions.py).
+CLICKHOUSE_SERVER = frozenset(
+    {
+        # Its files, and the addresses of its own program.
+        "addresstoline",
+        "addresstolinewithinlines",
+        "addresstosymbol",
+        "file",
+        # Another server, a model's, with the credentials this one holds.
+        "aiclassify",
+        "aiembed",
+        "aiextract",
+        "aifilter",
+        "aigenerate",
+        "airedact",
+        "aisimilarity",
+        "aitranslate",
+        # What it keeps outside the governed tables: dictionaries, models trained into them, the
+        # geobase, Join tables, and which columns a table has.
+        "dictget",
+        "dictgetall",
+        "dictgetchildren",
+        "dictgetdate",
+        "dictgetdateordefault",
+        "dictgetdatetime",
+        "dictgetdatetimeordefault",
+        "dictgetdescendants",
+        "dictgetfloat32",
+        "dictgetfloat32ordefault",
+        "dictgetfloat64",
+        "dictgetfloat64ordefault",
+        "dictgethierarchy",
+        "dictgetint16",
+        "dictgetint16ordefault",
+        "dictgetint32",
+        "dictgetint32ordefault",
+        "dictgetint64",
+        "dictgetint64ordefault",
+        "dictgetint8",
+        "dictgetint8ordefault",
+        "dictgetipv4",
+        "dictgetipv4ordefault",
+        "dictgetipv6",
+        "dictgetipv6ordefault",
+        "dictgetkeys",
+        "dictgetordefault",
+        "dictgetornull",
+        "dictgetroot",
+        "dictgetstring",
+        "dictgetstringordefault",
+        "dictgetuint16",
+        "dictgetuint16ordefault",
+        "dictgetuint32",
+        "dictgetuint32ordefault",
+        "dictgetuint64",
+        "dictgetuint64ordefault",
+        "dictgetuint8",
+        "dictgetuint8ordefault",
+        "dictgetuuid",
+        "dictgetuuidordefault",
+        "dicthas",
+        "dictisin",
+        "hascolumnintable",
+        "joinget",
+        "joingetornull",
+        "naivebayesclassifier",
+        "naivebayesclassifierwithallprobs",
+        "naivebayesclassifierwithprob",
+        "regionhierarchy",
+        "regionin",
+        "regiontoarea",
+        "regiontocity",
+        "regiontocontinent",
+        "regiontocountry",
+        "regiontodistrict",
+        "regiontoname",
+        "regiontopopulation",
+        "regiontotopcontinent",
+        # Its settings and configuration, and what its login may use.
+        "authenticateduser",
+        "authuser",
+        "currentprofiles",
+        "currentroles",
+        "currentuser",
+        "defaultprofiles",
+        "defaultroles",
+        "displayname",
+        "enabledprofiles",
+        "enabledroles",
+        "getmacro",
+        "getmaxtablenamelengthfordatabase",
+        "getmergetreesetting",
+        "getserversetting",
+        "getsetting",
+        "getsettingordefault",
+        "globalvariable",
+        "hasthreadfuzzer",
+        "servertimezone",
+        "showcertificate",
+        # Its host, its build and its state.
+        "buildid",
+        "chdb",
+        "filesystemavailable",
+        "filesystemcapacity",
+        "filesystemunreserved",
+        "fqdn",
+        "fullhostname",
+        "getoskernelversion",
+        "getserverport",
+        "hostname",
+        "revision",
+        "serveruuid",
+        "shardcount",
+        "shardnum",
+        "tcpport",
+        "tid",
+        "transactionid",
+        "transactionlatestsnapshot",
+        "transactionoldestsnapshot",
+        "uptime",
+        "zookeepersessionuptime",
+        # The request it was sent, whose headers hold the engine's login.
+        "currenthandler",
+        "currentrequesturl",
+        "getclienthttpheader",
+        # A wait, a line in its log, a counter it keeps.
+        "generateserialid",
+        "logtrace",
+        "sleep",
+        "sleepeachrow",
+    }
+)
+
+#: ClickHouse's table functions that read a file, an address, another server or a table by name, or
+#: run a query or a program they are given. Those of some builds alone (HDFS, Delta Lake) too.
+CLICKHOUSE_SERVER_TABLES = frozenset(
+    """
+    arrowstream azureblobstorage azureblobstoragecluster bigquery cluster clusterallreplicas
+    cosn deltalake deltalakeazure deltalakeazurecluster deltalakecluster deltalakelocal
+    deltalakes3 deltalakes3cluster dictionary elasticsearch eval executable file filecluster
+    filesystem gcs hdfs hdfscluster hudi hudicluster iceberg icebergazure icebergazurecluster
+    icebergcluster iceberghdfs iceberghdfscluster iceberglocal iceberglocalcluster icebergs3
+    icebergs3cluster input jdbc loop merge mergetreeanalyzeindexes mergetreeanalyzeindexesuuid
+    mergetreecodecblockcounts mergetreeindex mergetreeprojection mergetreetextindex mongodb
+    mysql obfuscate odbc oss paimon paimonazure paimonazurecluster paimoncluster paimonhdfs
+    paimonhdfscluster paimonlocal paimons3 paimons3cluster postgresql prometheusquery
+    prometheusqueryrange python redis remote remotesecure s3 s3cluster sqlite timeseriesdata
+    timeseriesmetricfamilies timeseriesmetrics timeseriessamples timeseriesselector
+    timeseriestags timeseriestimeranges traceview url urlcluster view viewexplain
+    viewifpermitted ytsaurus
+    """.split()
+)
+
+#: The functions an engine ships that a statement may not call on it, by the engine's dialect.
+ENGINES_OWN = {
+    "duckdb": DUCKDB_SERVER,
+    "clickhouse": CLICKHOUSE_SERVER | CLICKHOUSE_SERVER_TABLES,
+}
+
+#: The settings ``current_setting`` tells of: how a session's values are read and written, and the
+#: role it runs as, which ``current_user`` tells. Any other is the server's -- a path, a credential,
+#: a limit -- or its login's.
+SESSION_SETTINGS = frozenset(
+    """
+    application_name client_encoding datestyle default_transaction_read_only extra_float_digits
+    integer_datetimes intervalstyle lc_monetary role search_path server_encoding server_version
+    server_version_num standard_conforming_strings timezone
+    """.split()
+)
+#: A variable of the request, which Provisa gives a value (``current_setting('provisa.region')``).
+SESSION_VARIABLE_PREFIX = "provisa."
+
+
+def tells_a_session_setting(setting: str | None) -> bool:
+    """Whether ``current_setting`` of ``setting`` tells what a client may know; None for a name the
+    statement does not say."""
+    if setting is None:
+        return False
+    asked = setting.lower()
+    return asked in SESSION_SETTINGS or asked.startswith(SESSION_VARIABLE_PREFIX)
+
 
 #: The product's own functions, which an engine holds for the statements the product writes (a
 #: fake's method, a keyed digest, a polyfill's helper): a client's statement names none.

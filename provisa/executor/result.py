@@ -492,6 +492,10 @@ class ArrowResult(QueryResult):  # REQ-2194
         _ = self.stats.byte_count  # counted from the table it held, before the table is dropped
         self.table = None
 
+    def rows_of(self, part: Any) -> list[tuple]:
+        """The rows of ``part``, some of the table's columns or batches, as ``rows`` holds them."""
+        return self._to_rows(part)
+
     def with_rows(self) -> ArrowResult:
         """This result with its rows built now, on the calling thread. An async terminal calls
         it on its worker thread, so a consumer awaiting the result does no per-row work on the

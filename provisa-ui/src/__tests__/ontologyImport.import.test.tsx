@@ -30,6 +30,9 @@ vi.mock("../api/ontologyImport", async (importOriginal) => ({
 import { ImportOntologyDialog } from "../components/admin/ontologyImport/ImportOntologyDialog";
 import { OntologyImportsView } from "../components/admin/ontologyImport/OntologyImportsView";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 const DOMAINS = [
   { id: "sales", label: "sales" },
   { id: "finance", label: "finance" },

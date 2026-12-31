@@ -485,11 +485,12 @@ def _kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
-def _stays_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
-    """Ask until the adapter has answered without a break for longer than the server takes to see a
-    write: a first sign-in's own (the person's profile) ends what was kept before it."""
-    since, deadline = None, time.monotonic() + 30
-    while since is None or time.monotonic() - since < 2:
+def _stays_kept(boot: WorkerBoot, *asked: Any, for_s: float = 2, **how: Any) -> None:
+    """Ask until the adapter has answered without a break for ``for_s``, by default longer than the
+    server takes to see a write: a first sign-in's own (the person's profile) ends what was kept
+    before it."""
+    since, deadline = None, time.monotonic() + 30 + for_s
+    while since is None or time.monotonic() - since < for_s:
         served = _state(boot)["served"]
         _ask(boot, *asked, **how)
         if _state(boot)["served"] == served:

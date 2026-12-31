@@ -303,7 +303,7 @@ async def test_the_audit_record_names_the_models_used():
     plan = stand_in_plan(
         limit_outcome=None, embedded=Folded(sqlglot.parse_one("SELECT 1"), audit=used)
     )
-    resolved = _enforced_with_limit_outcome({"row_cap": 10}, plan)  # type: ignore[arg-type]
+    resolved = _enforced_with_limit_outcome({"row_cap": 10}, plan, None)  # type: ignore[arg-type]
     assert resolved() == {"row_cap": 10, "embed": used}
 
 

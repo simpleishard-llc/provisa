@@ -13,6 +13,8 @@
     "replace": "Vervanging",
     "value": "Constante waarde",
     "valuePlaceholder": "Waarde (leeg voor NULL)",
+    "copied_masks": "Maskers gekopieerd van {{columns}}. Ze horen nu bij de view zelf: de eigenaar kan ze wijzigen.",
+    "copied_readers": "Beperking gekopieerd van {{columns}}. Ze hoort nu bij de view zelf: de eigenaar kan ze wijzigen.",
     "readsNull": "Wordt gelezen als NULL: deze kolom is geen tekst, dus een constant masker kan alleen NULL zijn.",
     "notTextConstant": "Deze kolom is geen tekst: een constant masker wordt gelezen als NULL, dus alleen NULL (leeg) kan worden opgeslagen.",
     "precision": "Precisie",

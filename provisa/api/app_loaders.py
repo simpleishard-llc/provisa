@@ -350,8 +350,8 @@ def catalog_name_for_source(  # REQ-1730
     (prometheus, whose rows Trino scrapes directly; google_sheets is the same case, ATTACH_R).
 
     REQ-2491 (4): ``federation_hints`` are the source's own (None: its kind holds none). A Neo4j
-    source has a Trino catalog only when they ask for it to be read live; one read as a copy has
-    none, and is named under the materialize-store catalog as (2) names it.
+    or SPARQL source has a Trino catalog only when they ask for it to be read live; one read as a
+    copy has none, and is named under the materialize-store catalog as (2) names it.
     """
     from provisa.codesource.languages import served_by_code
     from provisa.compiler.naming import org_prefixed_catalog
@@ -1626,8 +1626,10 @@ async def _load_masking_rules(  # REQ-040, REQ-263, REQ-1677
     col_types_converted: dict[int, list[ColumnMetadata]],
     roles: list[dict],
     role_chains: dict[str, list[str]] | None = None,
+    tables: "Iterable[dict]" = (),
 ) -> None:
     """Load masking rules from table_columns and publish them as state.masking_rules.
+    ``tables``: the build's, whose views' times read from a masked column are masked with it.
 
     REQ-2059: each role reads a column through the first entry of its mask list the role holds
     (its chain, REQ-1677: the role and its ancestors); an entry with no mask, or none held, leaves
@@ -1732,6 +1734,10 @@ async def _load_masking_rules(  # REQ-040, REQ-263, REQ-1677
         masked.append((table_id, col_name, masks, data_type))
     masked = await _with_synthetic_masks(conn, masked, col_types_converted, rules)
     masked = await _with_ruled_masks(conn, masked, state.ruled_columns, col_types_converted, rules)
+    from provisa.mv.bitemporal_inherit import read_time_masks
+
+    faked = {(table_id, column) for (table_id, _role), cols in rules.items() for column in cols}
+    masked = [*masked, *read_time_masks(masked, faked, tables)]
     for role in roles:
         for key, cols in reader_masks(masked, role["id"], chains[role["id"]]).items():
             rules.setdefault(key, {}).update(cols)

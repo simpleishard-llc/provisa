@@ -490,6 +490,7 @@ def _run_install_cloned(
         stored_view_reads=None,
         stored_inputs=frozenset(),
         owned_view_reads=set(),
+        own_rules_views=set(),
         class_tables=None,
         refused_classes=None,
         class_bodies=None,
@@ -855,6 +856,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         stored_view_reads=None,
         stored_inputs=frozenset(),
         owned_view_reads=set(),
+        own_rules_views=set(),
         class_tables=None,
         refused_classes=None,
         class_bodies=None,
@@ -984,6 +986,7 @@ def test_cloned_env_schema_copies_source_catalogs_from_prod(monkeypatch):
         "stored_view_reads",
         "stored_inputs",
         "owned_view_reads",
+        "own_rules_views",
         "class_tables",
         "refused_classes",
         "class_bodies",
@@ -1118,6 +1121,7 @@ def _prod_rt_for_clone_test():
         "stored_view_reads",
         "stored_inputs",
         "owned_view_reads",
+        "own_rules_views",
         "class_tables",
         "refused_classes",
         "class_bodies",
@@ -1202,8 +1206,8 @@ def test_cloned_env_test_fake_reloads_masking_rules(monkeypatch):
     masking_rules_calls: list[bool] = []
     measure_model_calls: list[bool] = []
 
-    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None):
-        del conn, col_types, roles, role_chains
+    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None, tables=()):
+        del conn, col_types, roles, role_chains, tables
         masking_rules_calls.append(True)
         # simulate _load_masking_rules writing fake-aware rules (non-PROD value)
         cloned_rt.masking_rules = _masked(MaskType.fake)
@@ -1297,8 +1301,8 @@ def test_cloned_env_non_test_fake_does_not_reload_masking_rules(monkeypatch):
 
     masking_rules_calls: list[bool] = []
 
-    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None):
-        del conn, col_types, roles, role_chains
+    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None, tables=()):
+        del conn, col_types, roles, role_chains, tables
         masking_rules_calls.append(True)
 
     monkeypatch.setattr(app, "_load_masking_rules", _mock_load_masking_rules)

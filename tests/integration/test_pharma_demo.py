@@ -15,7 +15,7 @@ compose project of its own (db/init.sql holds the formulary and generates the st
 Provisa server (DuckDB engine, its own control plane) loads the demo's config.yaml as is: the
 formulary read live, and the three govdata health tables landed from AskAmerica as TTL -1
 replicas on their first read, the recalls and the utilization only as far as their landing
-filters reach. The answer's view is read live and built, every risk it names has products, and
+filters reach. The answer's view is read and built again, every risk it names has products, and
 the demo's example queries, its tour's statements and its REST call answer rows.
 
 Credentials
@@ -35,10 +35,9 @@ from typing import Any
 
 import httpx
 import pytest
-
-from provisa.core.demo_bundles import store_namespaces
 import yaml
 
+from provisa.core.demo_bundles import store_namespaces
 from tests.integration import demo_capture
 from tests.integration.serving_wait import await_tables_serving
 
@@ -137,6 +136,7 @@ def server(stack, tmp_path_factory):
     # The govdata server mounts its schemas from object storage before it accepts a connection,
     # which takes minutes on a cold cache.
     srv.start(timeout=900)
+    srv.await_first_builds()
     try:
         # Each govdata table answers before the first read: the server may still be mounting
         # schemas past what one statement waits, and each replica lands on its first read,
@@ -219,11 +219,11 @@ def test_every_risk_has_products(server):
     assert {r["risk"] for r in rows} == {"shortage and recall", "shortage", "recall", "none"}, rows
 
 
-def test_the_answer_is_the_same_live_and_built(server):
+def test_the_answer_is_the_same_when_built_again(server):
     sql = (
         f"SELECT product_ndc, risk, open_recalls, days_of_supply FROM {_VIEW} ORDER BY product_ndc"
     )
-    live = query(server, sql)
+    first = query(server, sql)
     resp = _post(
         server,
         "/admin/graphql",
@@ -232,8 +232,8 @@ def test_the_answer_is_the_same_live_and_built(server):
         },
     )
     assert resp.json()["data"]["refreshMv"]["success"], resp.text
-    assert query(server, sql) == live
-    assert len(live) == _PRODUCTS
+    assert query(server, sql) == first
+    assert len(first) == _PRODUCTS
 
 
 @pytest.mark.parametrize(

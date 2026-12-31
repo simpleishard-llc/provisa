@@ -223,19 +223,32 @@ class ObservedStatement(Begun):
         role's own session values. ``given``: the values the request gives it, in the order it
         binds them; ``names``: of each it binds anew, by its number, the variable and its type;
         ``lowered``: the statement as an engine runs it, where that is not the source's own."""
-        values = list(plan.exec_params or [])
-        if len(values) < len(given) or not all(map(_same, values, given)):
-            raise kept_reads.Pythons("the pipeline changed the values the request gave")
-        slots: list[tuple[Any, ...]] = [
-            ("variable", names[at][0], [], names[at][1]) if at in names else ("constant", value)
-            for at, value in enumerate(values, 1)
-        ]
-        statement, read = _session_values(
-            plan, plan.direct if lowered is None else lowered, len(values)
-        )
-        constants = _constants(role, read, secured=self.secured)
-        slots += [("session", name) for name, _value in read]
-        return statement, slots, constants
+        return statement_slots(plan, role, given, names, secured=self.secured, lowered=lowered)
+
+
+def statement_slots(
+    plan: Any,
+    role: dict[str, Any],
+    given: list[Any],
+    names: Mapping[int, tuple[str, str]],
+    *,
+    secured: bool,
+    lowered: Any = None,
+) -> tuple[Any, list[tuple[Any, ...]], list[tuple[str, str]]]:
+    """:meth:`ObservedStatement.slots`, for a caller that signed in or not (``secured``)."""
+    values = list(plan.exec_params or [])
+    if len(values) < len(given) or not all(map(_same, values, given)):
+        raise kept_reads.Pythons("the pipeline changed the values the request gave")
+    slots: list[tuple[Any, ...]] = [
+        ("variable", names[at][0], [], names[at][1]) if at in names else ("constant", value)
+        for at, value in enumerate(values, 1)
+    ]
+    statement, read = _session_values(
+        plan, plan.direct if lowered is None else lowered, len(values)
+    )
+    constants = _constants(role, read, secured=secured)
+    slots += [("session", name) for name, _value in read]
+    return statement, slots, constants
 
 
 @dataclass(frozen=True)
@@ -352,11 +365,10 @@ async def observe(raw_request: Request) -> ObservedSql | None:
 def _check_plan(plan: Any, result: Any, state: Any, *, engines: bool = False) -> None:
     """Whether the request was one read on a PostgreSQL source's own connection, whose rows the
     encoder reads from libpq, or, with ``engines``, one the engine ran."""
-    from provisa.pgwire.served_plan import NOT_KEPT, tables_read
+    from provisa.pgwire.served_plan import tables_read
     from provisa.transpiler.router import Route
 
-    kept_reads.check_answer(plan, cached=False, probed=True, sessions=True)
-    _check_shared(plan)
+    _check_shared(plan)  # first: a caller's own answer is refused as that, whatever ran it
     on_engine = engines and plan.route == Route.ENGINE
     if (
         (plan.route != Route.DIRECT and not on_engine)
@@ -369,18 +381,28 @@ def _check_plan(plan: Any, result: Any, state: Any, *, engines: bool = False) ->
         # REQ-236: SQL the engine runs is answered from the rows held hot of a small table. The
         # read that has them loaded is not given them, and kept it never would be.
         raise kept_reads.Pythons("a table it reads is held in memory for the engine's reads")
+    if not on_engine and kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
+        raise kept_reads.Pythons("its source's Python driver runs its statement")
+    # A buffered read of the PostgreSQL engine says nothing of libpq: _engine_field asks.
+    engine = state.federation_engine if on_engine else None
+    asks = engine is not None and engine.keeps_reads and engine.kept_line() is None
+    check_kept_plan(plan, result.libpq_columns, state, asks=asks)
+
+
+def check_kept_plan(plan: Any, libpq_columns: Any, state: Any, *, asks: bool = False) -> None:
+    """Whether nothing but ``plan`` answers its statement, and any caller of its role: Bolt's kept
+    reads too, whose plan may be an engine's. ``asks``: as :func:`kept_reads.check_route` has it."""
+    from provisa.pgwire.served_plan import NOT_KEPT
+
+    kept_reads.check_answer(plan, cached=False, probed=True, sessions=True)
+    _check_shared(plan)
     # What a front checks of itself or the adapter judges on each request; pgwire's kept plans,
     # which nothing judges, hold none of them.
     judged = {"auto_deliver", "engine_landing", "replicas_read", "reads_session"}
     for name in NOT_KEPT:
         if name not in judged and getattr(plan, name):
             raise kept_reads.Pythons(f"its plan has {name}")
-    if not on_engine and kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
-        raise kept_reads.Pythons("its source's Python driver runs its statement")
-    # A buffered read of the PostgreSQL engine says nothing of libpq: _engine_field asks.
-    engine = state.federation_engine if on_engine else None
-    asks = engine is not None and engine.keeps_reads and engine.kept_line() is None
-    kept_reads.check_route(plan, result.libpq_columns, state, asks=asks)
+    kept_reads.check_route(plan, libpq_columns, state, asks=asks)
 
 
 def _check_shared(plan: Any) -> None:
@@ -481,7 +503,8 @@ def _session_values(
     plan: Any, lowered: Any, before: int
 ) -> tuple[Any, list[tuple[str, str | None]]]:
     """``lowered``, ``plan``'s statement as it is run (``transpile.Lowered``), with parameters,
-    numbered after its ``before`` values, in the places of the literals of the caller's session, and for each the variable it is of and the value it was.
+    numbered after its ``before`` values, in the places of the literals of the caller's session,
+    and for each the variable it is of and the value it was.
 
     One parameter stands in every place that reads the same variable the same way
     (:func:`_place`): PostgreSQL groups by an expression, and orders a DISTINCT, only where the

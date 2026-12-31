@@ -344,7 +344,7 @@ async def _prepare_dev(state: Any) -> None:
         for sid, row in rows.items()
         if row.get("type") in ATTACHED_CODE_TYPES
         and mode_of(row.get("mapping") or {}) != BUILT
-        # REQ-2491 (4): a Neo4j source that does not ask to be read live has no code.
+        # REQ-2491 (4): a Neo4j or SPARQL source that does not ask to be read live has no code.
         and (
             row["type"] not in LIVE_BY_CHOICE_TYPES
             or served_by_code(row["type"], row["federation_hints"])
@@ -424,9 +424,9 @@ async def _restore_unattached(state: Any, dev: dict, attaching: list) -> None:
 
     attached_types = {getattr(c, "source_type") for c in attaching}
     with_tables = {t["source_id"] for t in getattr(state, "tables", None) or []}
-    # REQ-2491: a Cosmos DB, Qdrant or Neo4j source's code serves only an engine's attach, written
-    # from its tables at the build that attaches it: one nothing attaches is read by Provisa's own
-    # reader.
+    # REQ-2491: a Cosmos DB, Qdrant, Neo4j or SPARQL source's code serves only an engine's attach,
+    # written from its tables at the build that attaches it: one nothing attaches is read by
+    # Provisa's own reader.
     unattached = {
         sid: row
         for sid, row in dev.items()
@@ -510,9 +510,9 @@ async def _prepared_dev_source(
         # REQ-2267: config-declared built-in source not yet saved through the admin path,
         # or a built-in whose recorded code is not in its org's folder (REQ-2006: a demo
         # template or sandbox booting on a fresh folder, before any rebuild); write its
-        # code the same way an admin save does, then persist to the model store. Code that
-        # is present and differs from its record is never recorded: it is replaced by the
-        # recorded code (below) or prepare refuses it.
+        # code the same way an admin save does, then persist to the model store. A source
+        # that has code, but not the recorded code, is never recorded again: the recorded
+        # code is generated (below) or prepare refuses it.
         from provisa.codesource.builtin import reached_of
 
         if registered_anew:

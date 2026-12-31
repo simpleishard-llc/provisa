@@ -55,7 +55,7 @@ def bind_params(  # REQ-571
     missing = [n for n in param_names if n not in provided]
     if missing:
         raise CypherParamError(
-            f"Unbound Cypher parameters: {missing!r}. Provide values in the 'params' request field."
+            f"Unbound Cypher parameters: {missing!r}. Provide values in the request's parameters."
         )
     for name in param_names:
         values.append(bindable(provided[name]))

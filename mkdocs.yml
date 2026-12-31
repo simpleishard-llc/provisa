@@ -150,6 +150,7 @@ nav:
       - Data Modeling (Entities & Facts): modeling.md
       - Create a Bitemporal View: bitemporal-views.md
       - Commands: commands.md
+      - Define an Agent: define-an-agent.md
       - Embed an Agent: embedded-agents.md
       - Connect an MCP Client to an Agent: agents-mcp.md
       - Column-Level Lineage: lineage.md
@@ -284,6 +285,7 @@ exclude_docs: |
   arch/code-sources.md
   arch/compiled-operations.md
   arch/bolt-adapter-design.md
+  arch/move-materialized-store.md
   arch/pgwire-adapter-design.md
   arch/pg-facade.md
   arch/connector-read-tree.md

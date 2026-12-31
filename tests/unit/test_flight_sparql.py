@@ -38,6 +38,9 @@ _FORMS = {"ASK": "ASK { ?s ?p ?o }", "CONSTRUCT": "CONSTRUCT { ?s ?p ?o } WHERE 
 
 
 class _State:
+    auth_config = None
+    auth_middleware_active = False
+    admin_db = None  # no control plane: no other worker shares one
     org_id = "default"
     roles = {"analyst": {}}
     rate_limiter = None

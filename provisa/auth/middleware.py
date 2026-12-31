@@ -26,7 +26,7 @@ from starlette.responses import JSONResponse
 
 from provisa._encoders.token import role_names
 from provisa.audit.context import audit_identity_scope
-from provisa.auth import kept_principals
+from provisa.auth import access_watch, kept_principals, sign_in_turned_on
 from provisa.auth.models import (
     DIRECTORY_NOT_ASKED,
     REGISTERED_SCHEME,
@@ -606,6 +606,13 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         resolver = self._config_resolver
         if resolver is None:
             return  # eager/test path — settings were passed in and are final
+        await self._resolve(resolver)
+        if self._provider is None:
+            # REQ-120: another worker's setup may have turned sign-in on.
+            sign_in_turned_on.confirm_off(_app_state())
+            await self._resolve(resolver)
+
+    async def _resolve(self, resolver: Callable[[], dict]) -> None:
         gen = self._current_generation()
         if self._resolved and gen == self._resolved_generation:
             return
@@ -882,7 +889,10 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         ):
             return None
 
-        await self._ensure_resolved()
+        try:
+            await self._ensure_resolved()
+        except access_watch.Unconfirmed as exc:
+            return _deny(request, 503, str(exc), cause="sign-in not confirmed off")
 
         from provisa.core.request_context import reset_current_org, set_current_org
 

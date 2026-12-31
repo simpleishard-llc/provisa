@@ -122,7 +122,8 @@ def source_read_catalog(state: Any, source_id: str) -> str | None:  # REQ-1730, 
     (``source_catalog``): ``state.source_catalogs``' -- unless the engine attaches the source's
     type through a code host (REQ-2267: an OpenAPI source's pgwire sidecar), a read-only catalog,
     when it is the engine's materialization store, where the source's rows land. REQ-2491 (4): a
-    Neo4j source is attached only when it asks; one that does not is read through its catalog."""
+    Neo4j or SPARQL source is attached only when it asks; one that does not is read through its
+    catalog."""
     from provisa.codesource.languages import served_by_code
     from provisa.core.request_context import require_current_org
 
@@ -191,12 +192,12 @@ def cache_table_name(  # REQ-318, REQ-309, REQ-327
 
 
 def _schema_ref(loc: CacheLocation, dialect: str) -> str:
-    """``catalog.schema`` in ``dialect``. A name that is not a plain identifier is quoted with
-    the dialect's own quoting; a plain one is left as written, so the engine folds its case as
-    it always has."""
-    return exp.Table(this=exp.to_identifier(loc.schema), db=exp.to_identifier(loc.catalog)).sql(
-        dialect=dialect
-    )
+    """``catalog.schema`` in ``dialect``, as CREATE SCHEMA names it: PostgreSQL's takes the schema
+    alone, made in the connection's own database. A name that is not a plain identifier is quoted
+    with the dialect's own quoting; a plain one is left as written, so the engine folds its case
+    as it always has."""
+    catalog = None if dialect == "postgres" else exp.to_identifier(loc.catalog)
+    return exp.Table(this=exp.to_identifier(loc.schema), db=catalog).sql(dialect=dialect)
 
 
 def _table_ref(
@@ -447,7 +448,8 @@ def _create_and_insert_directly_against_store(
     tbl = Table(table_name, md, *[Column(c.name, _column_type(c)) for c in columns])
     engine = sync_engine_from_url(dsn)
     try:
-        with engine.begin() as sa_conn:
+        # REQ-2087: told here, before its words are put in the error raised below.
+        with source_errors(of_a_role=True), engine.begin() as sa_conn:
             tbl.create(sa_conn, checkfirst=True)
             if rows:
                 col_names = [c.name for c in columns]
@@ -469,16 +471,22 @@ def _create_and_insert_directly_against_store(
     )
 
 
+# REQ-2087: the rows are not yet read by the role's rules, so an error of the store is told as a
+# role's. Around the whole of it: what is caught inside reads the store's own words.
+@source_errors(of_a_role=True)
 def create_and_insert(  # REQ-318, REQ-309, REQ-327, REQ-280
     conn, loc: CacheLocation, table_name: str, rows: list[dict], columns: list
 ) -> None:
     """Create cache table and INSERT API response rows."""
 
+    dialect = conn.dialect
+
     def _column_type(col) -> str:
         raw = col.type.value if hasattr(col.type, "value") else str(col.type)
-        return _API_TYPE_TO_IR.get(raw, "VARCHAR")
+        ir = _API_TYPE_TO_IR.get(raw, "VARCHAR")
+        # The one of these types a dialect spells its own way (PostgreSQL: DOUBLE PRECISION).
+        return exp.DataType.build(ir).sql(dialect=dialect) if ir == "DOUBLE" else ir
 
-    dialect = conn.dialect
     col_defs = ", ".join(
         f"{exp.to_identifier(c.name, quoted=True).sql(dialect=dialect)} {_column_type(c)}"
         for c in columns

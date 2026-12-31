@@ -82,17 +82,17 @@ def test_the_url_is_the_one_qdrants_client_reaches(host, url):
 @pytest.mark.parametrize("host", ["qdrant.internal", "ftp://q", "http://"])
 def test_a_host_that_is_not_the_instances_url_is_refused_by_name(host):
     with pytest.raises(BundleRefused) as refused:
-        qc.connection("vec", host, None, None, None)
+        qc.connection("vec", host, None, None, None, {})
     assert refused.value.code == "codesource.qdrant_host_not_url"
 
 
 def test_a_key_given_as_a_value_serves_no_table_and_a_reference_is_declared():
-    reached, secrets = qc.connection("vec", "http://q", None, None, "plain-key")
+    reached, secrets = qc.connection("vec", "http://q", None, None, "plain-key", {})
     assert reached == {"url": "http://q:6333", "api_key": None} and secrets == {}
     config, _, refused = qc.configuration("vec", {**ROW, "password_ref": "plain-key"}, [TABLE])
     assert config["tables"] == {} and list(refused) == ["docs"]
     assert "plain-key" not in str(config) + str(refused)
-    reached, secrets = qc.connection("vec", "http://q", None, None, "${secret:qdrant}")
+    reached, secrets = qc.connection("vec", "http://q", None, None, "${secret:qdrant}", {})
     assert reached == {"url": "http://q:6333", "api_key": {"$secret": "credential"}}
     assert secrets == {"credential": "${secret:qdrant}"}
 
@@ -249,10 +249,10 @@ def test_a_part_is_read_through_the_code_only_where_every_condition_is_sent_exac
 # -- the save (REQ-2491): written from its tables, as a Cosmos DB source's is ----------------------
 
 
-def test_qdrant_cosmosdb_and_neo4j_code_is_written_from_their_tables_never_at_a_save():
+def test_qdrant_cosmosdb_neo4j_and_sparql_code_is_written_from_their_tables_never_at_a_save():
     from provisa.codesource import builtin
 
-    assert builtin.TABLE_WRITTEN_TYPES == {"cosmosdb", "qdrant", "neo4j"}
+    assert builtin.TABLE_WRITTEN_TYPES == {"cosmosdb", "qdrant", "neo4j", "sparql"}
     for source_type in builtin.TABLE_WRITTEN_TYPES:
         assert source_type in builtin.BUILTIN_TYPES
         assert not builtin.written_at_save(source_type)

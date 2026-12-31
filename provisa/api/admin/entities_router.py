@@ -135,9 +135,13 @@ def _require_steward(request: Request) -> None:
 
 
 def _is_steward(request: Request) -> bool:
+    return stewards(getattr(request.state, "identity", None))
+
+
+def stewards(identity: Any) -> bool:
+    """Whether ``identity`` may decide what the Entities domain holds."""
     from provisa.api.app import state
 
-    identity = getattr(request.state, "identity", None)
     return right_domain_refusal(identity, state, ENTITY_RIGHT, {ENTITIES_DOMAIN_ID}) is None
 
 

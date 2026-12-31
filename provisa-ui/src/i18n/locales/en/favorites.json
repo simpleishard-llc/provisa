@@ -3,7 +3,7 @@
     "add": "Add to favorites",
     "added": "Added {{label}} to favorites",
     "title": "Favorites",
-    "empty": "No favorites yet. Add a query, view, metric, report or diagram with its star button.",
+    "empty": "No favorites yet. Press the star in SQL Explorer, Cypher or SPARQL, or on a view, metric, report or diagram, to keep it here.",
     "kind": {
       "query": "Queries",
       "view": "Views",

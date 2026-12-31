@@ -1363,12 +1363,16 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def _hold_file(self, source: Any, raw_alias: str) -> None:
         """REQ-1997: a local DuckDB file this connection attaches (read-only) is let go while a
         write opens it read-write (``federation.file_locks``): detached under the catalogue gate,
-        so a query in flight finishes first and none starts until it is attached again."""
+        so a query in flight finishes first and none starts until it is attached again. A local
+        SQLite file is let go too: DuckDB reads it through a SQLite of its own, which sees none of
+        the locks a write takes in this process, takes the write's journal for one a crash left,
+        and rolls the write back."""
         from provisa.federation import file_locks
         from provisa.federation.connector_duckdb import location_kind
 
         path = getattr(source, "path", None)
-        if source.type.value != "duckdb" or not path or location_kind(path) is not None:
+        attached = source.type.value in ("duckdb", "sqlite")
+        if not attached or not path or location_kind(path) is not None:
             return
         from provisa.core.org_files import resolve_path
 

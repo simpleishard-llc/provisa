@@ -29,7 +29,7 @@ from provisa.core.ir_types import to_ir
 if TYPE_CHECKING:
     from provisa.compiler.drifted_columns import Drifted, DriftedColumns
     from provisa.compiler.native_nested import NestedColumns
-    from provisa.compiler.native_subtype import SubtypeColumns
+    from provisa.compiler.native_subtype import RegisteredColumns, SubtypeColumns
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.core.parameters import ParameterFact
 
@@ -352,6 +352,9 @@ class CompilationContext:
     # REQ-2171: (schema, physical table) lowercased → {column lowercased: its subtype} for every
     # registered column whose subtype has semantics of its own (an inet, a range, a geometry).
     subtype_columns: "SubtypeColumns" = field(default_factory=dict)
+    # REQ-2171: the stored names of every registered column of each table, keyed alike: which
+    # relation an unqualified name is of. A table two sources hold with other columns has none.
+    registered_columns: "RegisteredColumns" = field(default_factory=dict)
     # REQ-2171: the registered columns of a subtype held as text, read through its read form.
     read_columns: "SubtypeColumns" = field(default_factory=dict)
     # REQ-2171: the registered timestamptz columns, which to_json is told it reads.

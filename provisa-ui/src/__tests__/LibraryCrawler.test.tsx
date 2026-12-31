@@ -148,7 +148,7 @@ describe("the Crawler", () => {
     uri: null,
     depth: 0,
     follow_schemes: [],
-    follow_hosts: [],
+    follow_host_pattern: null,
     sign_in: null,
     ref: null,
     token: null,
@@ -209,7 +209,7 @@ describe("the Crawler", () => {
     uri: "s3://bucket/docs",
     depth: 2,
     follow_schemes: ["https"],
-    follow_hosts: ["wiki.example.com"],
+    follow_host_pattern: "wiki\\.example\\.com|acme\\.org",
     sign_in: null,
     scan_status: "scanning",
     scan_report: null,
@@ -236,8 +236,7 @@ describe("the Crawler", () => {
     fireEvent.change(screen.getByTestId("reflib-add-depth"), { target: { value: "2" } });
     await pickOption("reflib-add-follow-schemes", "https");
     const hosts = screen.getByTestId("reflib-add-follow-hosts");
-    fireEvent.change(hosts, { target: { value: "wiki.example.com" } });
-    fireEvent.keyDown(hosts, { key: "Enter" });
+    fireEvent.change(hosts, { target: { value: "wiki\\.example\\.com|acme\\.org" } });
     expect(screen.getByTestId("reflib-add-glob")).toHaveAttribute("placeholder", "**/*");
     expect(
       screen.getByTestId("reflib-add-exclude").closest(".mantine-TagsInput-root"),
@@ -253,7 +252,7 @@ describe("the Crawler", () => {
         uri: "s3://bucket/docs",
         depth: 2,
         follow_schemes: ["https"],
-        follow_hosts: ["wiki.example.com"],
+        follow_host_pattern: "wiki\\.example\\.com|acme\\.org",
         domains: ["sales"],
       }),
     );
@@ -261,9 +260,23 @@ describe("the Crawler", () => {
     expect(api.addLibraryDocument).not.toHaveBeenCalled();
   });
 
+  // The depth counts links, not folders: with none followed, where they may lead is not asked.
+  it("asks where links may lead only once some are followed", async () => {
+    render(<LibraryPage />);
+    await openCrawler();
+    const depth = screen.getByLabelText(/Link depth/);
+    expect(depth).toBe(screen.getByTestId("reflib-add-depth"));
+    expect(screen.queryByTestId("reflib-add-follow-schemes")).toBeNull();
+    expect(screen.queryByTestId("reflib-add-follow-hosts")).toBeNull();
+    fireEvent.change(depth, { target: { value: "1" } });
+    expect(screen.getByTestId("reflib-add-follow-schemes")).toBeInTheDocument();
+    expect(screen.getByTestId("reflib-add-follow-hosts")).toBeInTheDocument();
+  });
+
   it("offers every crawl transport and the web as allowed schemes, s3a being s3", async () => {
     render(<LibraryPage />);
     await openCrawler();
+    fireEvent.change(screen.getByTestId("reflib-add-depth"), { target: { value: "1" } });
     const field = screen.getByTestId("reflib-add-follow-schemes");
     fireEvent.click(field);
     const listbox = document.getElementById(field.getAttribute("aria-controls") ?? "");

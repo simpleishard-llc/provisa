@@ -427,7 +427,7 @@ async def test_a_linked_file_is_written_with_its_own_sign_in_under_the_egress_ru
             "glob": "*.md",
             "depth": 1,
             "follow_schemes": ["file", "s3"],
-            "follow_hosts": ["bucket"],
+            "follow_host_pattern": "bucket",
             "domains": ["sales"],
         },
         _request(),

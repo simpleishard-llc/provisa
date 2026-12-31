@@ -40,7 +40,9 @@ def test_the_anonymous_principal_is_the_one_http_uses():
 
 def _unsecured_state():
     # No auth_config and no auth middleware: the deployment authenticates nobody.
-    return SimpleNamespace(auth_config=None, auth_middleware_active=False, config=None)
+    return SimpleNamespace(
+        auth_config=None, auth_middleware_active=False, admin_db=None, config=None
+    )
 
 
 def _identity_in_the_rpc() -> AuditIdentity | None:

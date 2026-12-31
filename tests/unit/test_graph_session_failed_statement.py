@@ -29,6 +29,7 @@ from provisa.cypher.parser import split_cypher_statements, writes_in
 from provisa.graph_analytics import catalog
 from tests.unit import test_cypher_page_session as page
 from tests.unit.ephemeral_harness import Session
+from tests.unit.gds_graphs import compiled_graph, nodes_of
 from tests.unit.test_cypher_page_session import _body, _http_session, _request, _row, _state
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
@@ -299,13 +300,13 @@ async def test_a_fault_not_told_to_the_client_still_says_the_model_part_is_kept(
 def _projected(name: str) -> catalog.Projection:
     graph = nx.MultiDiGraph()
     graph.add_node(1, labels=("Pet",), properties={})
-    return catalog.Projection(name, graph, {}, {}, {})
+    return catalog.Projection(name, compiled_graph(graph), {}, {}, {})
 
 
 async def _projections(state) -> dict:
     async with graph_session.session_for(state, "ada", ["analyst"], writes=False):
         held = [await catalog.get(state, n) for n in await catalog.names(state)]
-    return {p.name: (dict(p.graph.nodes(data=True)), p.created, p.modified) for p in held}
+    return {p.name: (nodes_of(p.graph), p.created, p.modified) for p in held}
 
 
 @pytest.mark.parametrize("writes", [True, False])

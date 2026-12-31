@@ -288,8 +288,9 @@ class TestProjectionRead:
         from provisa.compiler.row_limit import ROLE, RowLimit, cut_warning
         from provisa.core.statement_warnings import warn
         from provisa.graph_analytics import projection
+        from provisa.graph_analytics.columnar import Reading
 
-        async def execute(cypher, params, role, roles=None):
+        async def execute(cypher, params, role, roles=None, columnar=None):
             warn(cut_warning(RowLimit(2, ROLE)))
             return ["id"], [[1], [2]], None
 
@@ -298,6 +299,9 @@ class TestProjectionRead:
             await projection.read(SimpleNamespace(), "capped", "MATCH (n:Pet) RETURN id(n)", {})
         assert caught.value.code == "gds.projection_over_row_cap"
         assert caught.value.status_code == 400
+        with pytest.raises(ApiError) as by_column:  # as a projection is read
+            await projection.read_columns("capped", "MATCH (n) RETURN id(n)", {}, Reading())
+        assert by_column.value.code == "gds.projection_over_row_cap"
 
     async def test_a_cut_is_seen_where_the_request_already_holds_its_warning(self, monkeypatch):
         from provisa.bolt import session
@@ -305,7 +309,7 @@ class TestProjectionRead:
         from provisa.core.statement_warnings import collecting, warn
         from provisa.graph_analytics import projection
 
-        async def execute(cypher, params, role, roles=None):
+        async def execute(cypher, params, role, roles=None, columnar=None):
             warn(cut_warning(RowLimit(2, ROLE)))
             return ["id"], [[1], [2]], None
 

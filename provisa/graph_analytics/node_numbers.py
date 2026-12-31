@@ -133,6 +133,16 @@ def _replaced(value: Any, ids: dict[str, int]) -> Any:
     return value
 
 
+async def numbers_of(state: Any, identities: Collection[str]) -> dict[str, int]:
+    """The number of each node known by one of ``identities``, registered where it is not yet."""
+    # A virtual node (REQ-2168) is registered nowhere: its number is made from what it is.
+    ids = {i: virtual.number_of(i) for i in identities if virtual.is_identity(i)}
+    registered = [i for i in identities if i not in ids]
+    if registered:
+        ids.update(await nodes.ids_of(state, registered))
+    return ids
+
+
 async def numbered(
     rows: list[dict[str, Any]], columns: frozenset[str], state: Any
 ) -> list[dict[str, Any]]:
@@ -141,11 +151,7 @@ async def numbered(
     if not columns or not rows:
         return rows
     held = {i for row in rows for c in columns for i in _marked(row.get(c))}
-    # A virtual node (REQ-2168) is registered nowhere: its number is made from what it is.
-    ids = {i: virtual.number_of(i) for i in held if virtual.is_identity(i)}
-    registered = held - ids.keys()
-    if registered:
-        ids.update(await nodes.ids_of(state, registered))
+    ids = await numbers_of(state, held)
 
     def value(column: str, given: Any) -> Any:
         if column not in columns:

@@ -79,7 +79,7 @@ def test_the_faces_follow_attaches_built(monkeypatch):
 
 
 def test_every_code_host_type_is_on_one_face_per_engine():
-    """REQ-2491 (4): but a type read live only by a source that asks (Neo4j), which is on
+    """REQ-2491 (4): but a type read live only by a source that asks (Neo4j, SPARQL), which is on
     neither: the type is landed, its code host one source's opt-in reach."""
     from provisa.codesource.languages import LIVE_BY_CHOICE_TYPES
 

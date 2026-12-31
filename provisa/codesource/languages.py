@@ -147,13 +147,15 @@ BUILTIN_TYPES: dict[str, str] = {
     # REQ-2491: a Neo4j graph, read live through Provisa's Rust worker by a source that asks; its
     # code is written from the source's registered tables likewise.
     "neo4j": "provisa.neo4j.code_source",
+    # REQ-2491: a SPARQL endpoint, likewise.
+    "sparql": "provisa.sparql.code_source",
 }
 
 #: REQ-2491 (4): the built-in types whose tables are each defined by a query of their own, which a
 #: live read runs again on every read: a source of one is served by its code only when it asks to
 #: be read in place (``federation_hints.reach: scan``); one that does not is a refreshed copy, read
 #: as before, and has no code.
-LIVE_BY_CHOICE_TYPES: frozenset[str] = frozenset({"neo4j"})
+LIVE_BY_CHOICE_TYPES: frozenset[str] = frozenset({"neo4j", "sparql"})
 
 
 def served_by_code(source_type: str, federation_hints: dict | None) -> bool:

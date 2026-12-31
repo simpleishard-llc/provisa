@@ -191,6 +191,7 @@
       "accepted": "追加した別名: {{count}}",
       "declined": "却下した別名: {{count}}",
       "empty": "別名の提案はありません。",
+      "hidden": "あなたのロールには非表示: {{count}}",
       "signal": {
         "match": "一致スコア",
         "similarity": "名前の類似度",

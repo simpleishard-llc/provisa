@@ -65,6 +65,7 @@ def _flight_state(**extra) -> SimpleNamespace:
     base = dict(
         auth_config=None,
         auth_middleware_active=False,
+        admin_db=None,
         multitenancy=False,
         org_id="default",  # the one org a single-org deployment binds (REQ-1266)
         security_high=False,
@@ -395,6 +396,7 @@ def test_grpc_governance_runs_on_the_rpc_thread_in_parallel():
     state = RoleState(
         auth_config=None,
         auth_middleware_active=False,
+        admin_db=None,
         multitenancy=False,
         org_id="default",  # the one org a single-org deployment binds (REQ-1266)
         security_high=False,

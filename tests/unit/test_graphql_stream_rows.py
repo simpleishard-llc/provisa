@@ -352,7 +352,7 @@ class _LentEngine(_Engine):
     def __init__(self, cursor: _Cursor) -> None:
         self.cursor = cursor
 
-    def lends(self, statement) -> bool:
+    def lends(self, statement, *, streamed: bool = False) -> bool:
         return True
 
     def names_its_databases(self, statement) -> bool:

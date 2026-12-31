@@ -899,6 +899,11 @@ class TableColumnType:  # REQ-040, REQ-041, REQ-393, REQ-399
     # search over it and a text written to it are embedded by.
     embedding: bool = False
     embedding_model: str | None = None
+    # REQ-1922: the source columns (schema.table.column) whose masks, and whose hidden roles, a
+    # materialized view's column started with; both are the view's own, for its owner to change.
+    # Null to a caller not shown the masks.
+    masks_copied_from: list[str] | None = strawberry.field(default_factory=list)
+    readers_copied_from: list[str] | None = strawberry.field(default_factory=list)
     is_primary_key: bool = False
     is_foreign_key: bool = False
     is_alternate_key: bool = False
@@ -1945,7 +1950,8 @@ class RelationshipParameterInput:  # REQ-2099
 @strawberry.input
 class RelationshipInput:  # REQ-019, REQ-020, REQ-158, REQ-413
     id: str
-    source_table_id: str  # table name (resolved to ID)
+    # REQ-2114: a table is given by its registered name or its id.
+    source_table_id: str
     target_table_id: str = ""  # empty for computed relationships
     source_column: str
     target_column: str = ""  # empty for computed relationships

@@ -297,6 +297,41 @@ def test_druid_is_attached_through_the_code_host_elsewhere(build):
     assert isinstance(engine.connector_for_source(_source("druid")), CodeHost)
 
 
+def _sparql(reach: str | None) -> SimpleNamespace:
+    source = _source("sparql")
+    source.federation_hints = {} if reach is None else {"reach": reach}
+    return source
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_a_sparql_source_asking_to_be_read_live_is_attached_through_its_code(build):
+    """REQ-2491 (4): no engine reads SPARQL in place with a connector of its own, so a source that
+    asks to be read live (``reach: scan``) is attached through its built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "sparql" in engine.code_host_types
+    assert isinstance(engine.connector_for_source(_sparql("scan")), CodeHost)
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_a_sparql_source_left_as_it_is_is_a_refreshed_copy(build):
+    """REQ-2491 (4): a refreshed copy stays the default, read by the API caller and landed."""
+    engine = getattr(engine_module, build)()
+    assert not isinstance(engine.connector_for_source(_sparql(None)), CodeHost)
+    assert not engine.asks_in_place(_sparql(None))
+    assert engine.asks_in_place(_sparql("scan"))
+
+
+def test_a_native_sparql_connector_would_win_over_the_code_host():
+    """REQ-2486 (amended 2026-12-26): were an engine to read SPARQL in place with a connector of
+    its own, the code host the code host types add for it is dropped."""
+    from provisa.federation.codehost_connectors import natives_win
+
+    native = trino_connectors.TrinoElasticsearchConnector()
+    native.source_type = "sparql"  # type: ignore[misc]
+    host = trino_connectors.TrinoCodeHostConnector("sparql")
+    assert natives_win([host, native]) == [native]
+
+
 # -- REQ-2491: Qdrant is attached through the code host, a native connector winning where one is --
 
 

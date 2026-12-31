@@ -907,6 +907,34 @@ def hold_rows(
         _admit_row(gov, table_id, name, check, supplied, session_vars, kind=kind, label=label)
 
 
+def _matched_by_joins(
+    gov: "GovernanceContext", table_id: int, rule: Rule
+) -> set[str]:  # REQ-2188, REQ-039
+    """The registered columns of ``table_id`` that a join of ``rule`` may match by name, which the
+    rule names as no column: those its USING lists, whatever relation holds them, as a named column
+    is counted. A NATURAL join lists none, and matches what the physical tables hold, which the
+    model may not register: every column of a table the rule reads is counted for one."""
+    from provisa.compiler.stage2 import columns_in_order
+
+    joins = list(rule.find_all(exp.Join))
+    matched = {
+        _registered_column(gov, table_id, exp.Column(this=name.copy()))
+        for join in joins
+        for name in join.args.get("using") or []
+    }
+    if not any((join.args.get("method") or "").upper() == "NATURAL" for join in joins):
+        return matched
+    own = {name for name, _type in gov.all_columns.get(table_id, [])}
+    in_order = columns_in_order(gov)
+    for table in rule.find_all(exp.Table):
+        if names_a_cte_in_scope(table):
+            continue
+        held = in_order(table)
+        # A relation the model does not register may hold any name.
+        matched |= own if held is None else own.intersection(held)
+    return matched
+
+
 def _admit_new_values(
     tree: exp.Update,
     gov: "GovernanceContext",
@@ -928,6 +956,7 @@ def _admit_new_values(
     # read by it; a name of another relation is counted as it is written.
     read_by_place(read, columns_in_order(gov), bound=False)
     read_by_check = {_registered_column(gov, table_id, c) for c in read.find_all(exp.Column)}
+    read_by_check |= _matched_by_joins(gov, table_id, read)
     assignments: dict[str, exp.Expression] = {}
     for assignment in tree.expressions:
         if not isinstance(assignment, exp.EQ):

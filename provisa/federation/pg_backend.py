@@ -22,6 +22,7 @@ import psycopg2
 import psycopg2.errors
 
 from provisa.core.read_refusal import ReadRefused
+from provisa.executor.session import PsycopgSession
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.pg_runtime import PgFederationRuntime
 from provisa.transpiler.server_functions import postgres_defines
@@ -79,6 +80,8 @@ class PgBackend(NativeEngineBackend):
     #: it again from the tree for psycopg2's binding and for its describe and COPY wrappers.
     runtime_reads_tree = True
 
+    _cache_session = PsycopgSession
+
     #: REQ-1195: Postgres writes a result file in CSV (``COPY ... TO STDOUT``).
     local_result_formats = frozenset({"csv"})
 
@@ -104,12 +107,17 @@ class PgBackend(NativeEngineBackend):
         )
         return (*connection, *lent_connection), (*query, *lent_query)
 
+    def names_its_store(self, state: Any, catalog: str) -> bool:
+        """The engine's own database, which holds its store's schemas; each source has a catalog
+        of its own beside it."""
+        return catalog == self.cache_catalog(state)
+
     keeps_reads = True  # REQ-2404: lent_read
 
-    def lends(self, state: Any, statement: BoundStatement) -> bool:
+    def lends(self, state: Any, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """REQ-2404: whether ``statement`` is read on a connection the engine's read pool lends,
         as a direct PostgreSQL read is (``PgFederationRuntime.lends``)."""
-        return self._runtime_for(state).lends(statement)
+        return self._runtime_for(state).lends(statement, streamed=streamed)
 
     def names_its_databases(self, state: Any, statement: BoundStatement) -> bool:
         """REQ-2404: ``PgFederationRuntime.names_its_databases``."""
@@ -125,6 +133,8 @@ class PgBackend(NativeEngineBackend):
         """REQ-2404: ``statement`` (one :meth:`lends`) read as a direct PostgreSQL read is, each
         table it reads attached first, as for every read (``_reading``)."""
         return self._reading(state, statement).lent_read(statement)
+
+    lends_reads = True  # REQ-2404: of this pool
 
     def lent_pool(self, state: Any) -> Any:
         """REQ-2404: the pool whose lender lends the compiled adapter the connections of a kept
