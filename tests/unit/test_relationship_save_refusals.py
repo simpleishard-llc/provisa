@@ -17,7 +17,7 @@ A table is named by its virtual name, its alias when it has one: a relationship 
 demo's shop_access table names access_log. Its physical name resolves to nothing, and the
 reverse form once sent it, which answered a GraphQL error the page never cleared."""
 
-# Requirements: REQ-019, REQ-166
+# Requirements: REQ-019, REQ-166, REQ-2114
 
 from __future__ import annotations
 
@@ -254,3 +254,122 @@ async def test_a_graphql_alias_another_relationship_of_the_source_holds_is_refus
         {"alias": "byCustomer", "table": "customers", "relationship": "customers-to-access_log"},
     )
     assert await _stored(plane) == before
+
+
+async def _register(db: Database, table_id: int, name: str, columns: tuple[str, ...]) -> None:
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(registered_tables).values(
+                id=table_id,
+                source_id="shop-db",
+                domain_id="shop",
+                schema_name="shop",
+                table_name=name,
+            )
+        )
+        for column in columns:
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=table_id, domain_id="shop", column_name=column, data_type="integer"
+                )
+            )
+
+
+async def test_a_relationship_gives_its_tables_by_id(plane):  # REQ-2114
+    """The names two tables share say neither; the id of one does."""
+    result = await _save(_input(id="customers-to-orders", source_table_id="1", target_table_id="4"))
+    assert (result.success, result.code) == (True, "schema.relationship_saved")
+    saved = {r[0]: r[1:3] for r in await _stored(plane)}
+    assert saved["customers-to-orders"] == (1, 4)
+
+
+async def test_an_update_gives_its_tables_by_id(plane):  # REQ-2114
+    result = await _save(
+        creating=False,
+        input=_input(
+            id="access-to-customer",
+            source_table_id="2",
+            target_table_id="1",
+            source_column="customer_id",
+            target_column="id",
+            cardinality="many-to-one",
+            graphql_alias=None,
+        ),
+    )
+    assert (result.success, result.code) == (True, "schema.relationship_saved")
+    assert [r[1:3] for r in await _stored(plane)] == [(2, 1)]
+
+
+async def test_a_junction_is_given_by_its_id(plane):  # REQ-2114
+    await _register(plane, 5, "visits", ("customer_id", "order_id"))
+    result = await _save(
+        _input(
+            id="customers-through-visits",
+            target_table_id="3",
+            target_column="id",
+            cardinality="many-to-many",
+            alias="",
+            via_table="5",
+            via_source_column="customer_id",
+            via_target_column="order_id",
+            via_label_source="table",
+        )
+    )
+    assert result.success, result.message
+    async with plane.acquire() as conn:
+        via = await conn.execute_core(
+            select(relationships.c.via_table_id).where(
+                relationships.c.id == "customers-through-visits"
+            )
+        )
+        assert via.scalar_one() == 5
+
+
+async def test_a_table_named_with_another_tables_id_is_the_one_meant(plane):  # REQ-2114
+    await _register(plane, 5, "2", ("id", "customer_id"))
+    result = await _save(_input(id="customers-to-2", target_table_id="2"))
+    assert result.success, result.message
+    assert {r[0]: r[2] for r in await _stored(plane)}["customers-to-2"] == 5
+
+
+async def test_an_id_no_table_has_is_refused_as_it_was_given(plane):  # REQ-2114
+    before = await _stored(plane)
+    for given in ("305", "99999999999999999999", "01"):
+        result = await _save(_input(target_table_id=given))
+        assert (result.success, result.code, result.params) == (
+            False,
+            "schema.relationship_unknown_target",
+            {"table": given},
+        )
+    assert await _stored(plane) == before
+
+
+async def test_a_refusal_never_names_the_table_an_id_stands_for(plane, monkeypatch):  # REQ-2114
+    """A caller who reads nothing of table 2 is told what one who gave an unknown id is told."""
+    from provisa.api.admin import capabilities, catalog_scope, read_rights
+
+    async def _serves_nothing(*_args):
+        return set()
+
+    monkeypatch.setattr(capabilities, "has_capability", lambda _info, _cap: True)
+    monkeypatch.setattr(
+        catalog_scope, "catalog_scope", lambda _info: types.SimpleNamespace(whole=False)
+    )
+    monkeypatch.setattr(read_rights, "served_columns_of", _serves_nothing)
+    info: Any = types.SimpleNamespace(context={})
+    result = await schema_mutation._save_relationship_as_caller(
+        info, _input(source_table_id="2", target_table_id="1"), creating=True
+    )
+    assert (result.success, result.code, result.message) == (
+        False,
+        "schema.relationship_unknown_source",
+        "Source table '2' is not registered",
+    )
+
+
+async def test_a_queued_request_by_id_reaches_its_tables_domains(plane):  # REQ-2114, REQ-1948
+    from provisa.api.admin.relationship_approvals import domains_involved
+
+    async with plane.acquire() as conn:
+        found = await domains_involved(conn, {"source_table_id": "1", "target_table_id": "2"})
+    assert found == {"shop"}
