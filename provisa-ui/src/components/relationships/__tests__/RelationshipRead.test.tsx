@@ -20,6 +20,8 @@ const auth = vi.hoisted(() => ({ capabilities: ["table_registration"] as string[
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
 
 import { RelationshipDetail } from "../RelationshipDetail";
+import { PanelExpandedContext } from "../../list/panelActions";
+import type { RelationshipSection } from "../relationshipSections";
 
 const base: Relationship = {
   id: 7,
@@ -60,10 +62,18 @@ const base: Relationship = {
   cypherType: "BONDED_PAIR",
 };
 
-function show(rel: Relationship, domainsEnabled = true, tables: ListedTable[] = []) {
-  render(
+/** The detail on one of its tabs; on none, all of its sections together, as expanded. */
+function show(
+  rel: Relationship,
+  domainsEnabled = true,
+  tables: ListedTable[] = [],
+  section: RelationshipSection | null = null,
+) {
+  const detail = (
     <RelationshipDetail
       rel={rel}
+      section={section ?? "overview"}
+      onSection={vi.fn()}
       editingRel={null}
       setEditingRel={vi.fn()}
       canManage={false}
@@ -80,7 +90,12 @@ function show(rel: Relationship, domainsEnabled = true, tables: ListedTable[] = 
       tableDomainById={{ "2": "zoo" }}
       domainsEnabled={domainsEnabled}
       actingRole={null}
-    />,
+    />
+  );
+  render(
+    <PanelExpandedContext.Provider value={section === null}>
+      {detail}
+    </PanelExpandedContext.Provider>,
   );
 }
 
@@ -99,6 +114,8 @@ describe("a relationship's read view", () => {
       ["CQL Alias (UPPER_SNAKE)", "BONDED_PAIR"],
       ["GQL Alias (camelCase)", "bondedPairs"],
       ["API name", "bonded_pairs"],
+      ["Name the relationship from", "Relationship type value"],
+      ["Exclude from Cypher", "No"],
     ]);
     expect(fields("relationship-read-source")).toEqual([
       ["Domain", "zoo"],
@@ -110,13 +127,22 @@ describe("a relationship's read view", () => {
       ["Domain", "zoo"],
       ["Table", "pets"],
       ["Column", "id"],
-      ["Cardinality", "one-to-many"],
+    ]);
+    // REQ-2366: what holds for the whole relationship is not listed under Target.
+    expect(fields("relationship-read-refresh")).toEqual([
       ["Materialize", "Yes"],
-      ["Exclude from Cypher", "No"],
-      ["Same entity", "No"],
+      ["Refresh Interval (s)", "600"],
+    ]);
+    expect(fields("relationship-read-meaning")).toEqual([
       // REQ-2371: the kind, read as suggested until a steward confirms it.
       ["Kind", "Suggested: Identity"],
-      ["Refresh Interval (s)", "600"],
+      ["Same entity", "No"],
+    ]);
+    expect(fields("relationship-read-overview")).toEqual([
+      ["Join", "pets.id → pet_relations → pets.id"],
+      ["CQL Alias (UPPER_SNAKE)", "BONDED_PAIR"],
+      ["Cardinality", "one-to-many"],
+      ["Kind", "Suggested: Identity"],
     ]);
     expect(fields("relationship-read-junction")).toEqual([
       ["Junction table", "pet_relations"],
@@ -124,7 +150,6 @@ describe("a relationship's read view", () => {
       ["Column linking to the target", "other_pet_id"],
       ["Relationship type column", "relation_type"],
       ["Relationship type value", "bonded pair"],
-      ["Name the relationship from", "Relationship type value"],
     ]);
     expect(screen.queryByText("HAS_BONDED_PAIRS")).toBeNull();
   });
@@ -153,7 +178,7 @@ describe("a relationship's read view", () => {
     expect(screen.queryByTestId("relationship-read-junction-columns")).toBeNull();
   });
 
-  it("shows an empty value as a dash, and never leaves a field out", () => {
+  it("shows an empty value as a dash, and a direct join as one, not field by field", () => {
     show({
       ...base,
       graphqlAlias: null,
@@ -172,13 +197,21 @@ describe("a relationship's read view", () => {
     const names = Object.fromEntries(fields("relationship-read-names"));
     // A plain edge: no alias of its own, so the one the server derives, marked as derived.
     expect(names["CQL Alias (UPPER_SNAKE)"]).toBe("HAS_BONDED_PAIRS");
-    expect(screen.getByText("HAS_BONDED_PAIRS")).toHaveStyle({ fontStyle: "italic" });
+    // On Overview and on Names.
+    expect(screen.getAllByText("HAS_BONDED_PAIRS")).toHaveLength(2);
+    for (const name of screen.getAllByText("HAS_BONDED_PAIRS"))
+      expect(name).toHaveStyle({ fontStyle: "italic" });
     expect(names["GQL Alias (camelCase)"]).toBe("—");
     expect(names["API name"]).toBe("—");
-    expect(Object.fromEntries(fields("relationship-read-target"))["Refresh Interval (s)"]).toBe(
+    expect(Object.fromEntries(fields("relationship-read-refresh"))["Refresh Interval (s)"]).toBe(
       "—",
     );
-    for (const [, value] of fields("relationship-read-junction")) expect(value).toBe("—");
+    expect(names).not.toHaveProperty("Name the relationship from");
+    expect(screen.getByTestId("relationship-read-direct")).toHaveTextContent(
+      "Direct join, no junction",
+    );
+    expect(screen.queryByTestId("relationship-read-junction")).toBeNull();
+    expect(fields("relationship-read-overview")[0]).toEqual(["Join", "pets.id → pets.id"]);
   });
 
   it("lists the parameters the edge feeds, each with its source column (REQ-2099)", () => {
@@ -209,7 +242,9 @@ describe("a relationship's read view", () => {
       targetFunctionName: "pet_age",
       functionArg: "pet_id",
       viaTableName: null,
+      shape: "direct",
     });
+    expect(fields("relationship-read-overview")[0]).toEqual(["Join", "pets.id → pet_age(pet_id)"]);
     expect(fields("relationship-read-target").slice(0, 3)).toEqual([
       ["Type", "Function (computed)"],
       ["Function", "pet_age"],
@@ -217,6 +252,7 @@ describe("a relationship's read view", () => {
     ]);
     // A computed edge has no junction in its form, nor in its read view.
     expect(screen.queryByTestId("relationship-read-junction")).toBeNull();
+    expect(screen.queryByTestId("relationship-read-direct")).toBeNull();
   });
 
   it("leaves out the domain fields where domains are off, as the form does", () => {

@@ -458,6 +458,9 @@ table_columns = Table(
     Column("path", Text),
     Column("data_type", Text),
     Column("masks", JSON, nullable=False, default=list, server_default="[]"),  # REQ-2059
+    # REQ-1922: the source columns whose masks and role restrictions a materialized view's column
+    # has been given (mv/source_rules.py); NULL where it has no rules of the view's own.
+    Column("rules_from", JSON(none_as_null=True)),
     Column("is_primary_key", Boolean, nullable=False, server_default=false()),
     # REQ-2190: the source declares the column NOT NULL, as recorded when it was registered.
     Column("not_null", Boolean, nullable=False, server_default=false()),
@@ -3535,11 +3538,14 @@ reference_collections = Table(
     Column("scan_report", JSON(none_as_null=True), nullable=True),
     # REQ-2389 (amended 2026-12-18): a folder is a crawl. ``root`` is its URI when it names no
     # files source; its documents' links are followed ``depth`` links deep (0: none), only on
-    # ``follow_schemes`` and to ``follow_hosts``; ``sign_in`` is its own credentials for a drive
+    # ``follow_schemes`` and to a host ``follow_host_pattern`` matches; ``sign_in`` is its own credentials for a drive
     # (a files source's fields: database, username, password, mapping), secret references only.
     Column("depth", Integer, nullable=False, server_default="0"),
     Column("follow_schemes", JSON, nullable=False, default=list, server_default="[]"),
+    # The list of hosts a crawl was given before it took an expression: only read, so that such a crawl
+    # says it must be added again (folders.CollectionRow.follow).
     Column("follow_hosts", JSON, nullable=False, default=list, server_default="[]"),
+    Column("follow_host_pattern", Text, nullable=True),
     Column("sign_in", JSON(none_as_null=True), nullable=True),
     Column("tenant_id", Uuid),
     CheckConstraint("source_kind IN ('folder', 'github')", name="reference_collections_kind_check"),

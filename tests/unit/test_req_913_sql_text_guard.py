@@ -232,10 +232,11 @@ def test_every_non_sql_scope_still_holds_its_text():
     assert not stale, stale
 
 
-# narrowed_query takes the client's statement as a tree (REQ-913), so the kind narrowing is shown
-# on a stage of the same shape: an SQL statement parsed beside the SPARQL text stays flagged.
+# wrapped (the SPARQL text narrowed_query and a live SPARQL read send) is given no SQL, so the
+# kind narrowing is shown on a stage of the same shape: an SQL statement parsed beside the SPARQL
+# text stays flagged.
 _KIND_STAGE = """
-def narrowed_query(query_template, sql, table, columns):
+def wrapped(query_template, sql, table, columns):
     tree = sqlglot.parse_one(sql, read="postgres")
     return f"SELECT * WHERE {{ {tree} }}"
 """
@@ -244,7 +245,7 @@ def narrowed_query(query_template, sql, table, columns):
 def test_sql_in_a_non_sql_scope_is_still_found():
     """A NON_SQL entry narrowed by kind leaves the SQL in its scope flagged."""
     sites = scan.scan_source("provisa/sparql/pushdown.py", _KIND_STAGE)
-    assert [(s.scope, s.kind) for s in sites] == [("narrowed_query", "parse-text")]
+    assert [(s.scope, s.kind) for s in sites] == [("wrapped", "parse-text")]
 
 
 # The live _merge_part builds its INSERT ... RETURNING as a SQLGlot tree, so the target narrowing

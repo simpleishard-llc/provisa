@@ -692,6 +692,24 @@ def shown_to_each(tree: exp.Expr) -> Iterator[tuple[exp.Column, list[list[exp.Ex
         yield read.column, [[r.node for r in scope.shown] for scope in read.around or ()]
 
 
+def rows_shown(tree: exp.Expr) -> dict[int, list[tuple[str, exp.Expr]]]:
+    """By the id of each column reference of ``tree``, qualified or not: each relation PostgreSQL
+    shows it, nearest first, with the name it is read by, as PostgreSQL folds it. A write's
+    ``excluded``, ``old`` and ``new`` are rows of its target."""
+    walk = _Walk(tree)
+    return {
+        id(read.column): [
+            named
+            for scope in read.around or ()
+            for named in (
+                *((r.name, r.node) for r in scope.shown),
+                *((row, r.node) for row in sorted(scope.rows) for r in scope.shown if r.target),
+            )
+        ]
+        for read in (*walk.reads, *walk.bare)
+    }
+
+
 def bind_written_columns(tree: exp.Expr, registered: RegisteredColumns) -> None:  # REQ-2204
     """:func:`bind_schema_qualified_columns` of a statement as its author wrote it, judged against
     the model, which ``registered`` reads: refused too are a reference in a write that names

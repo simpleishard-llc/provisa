@@ -165,6 +165,7 @@ def conn(pgwire):
     state.schema_build_cache = {"column_types": {}}
     state.auth_config = None
     state.auth_middleware_active = False
+    state.admin_db = None  # no control plane: no other worker shares one
     state.multitenancy = False
     state.federation_engine = engine
 
@@ -311,6 +312,7 @@ def registered(pgwire):
     state.schema_build_cache = {"column_types": {FIXTURE_TABLE_ID: [c for *_, c in _FIXTURE]}}
     state.auth_config = None
     state.auth_middleware_active = False
+    state.admin_db = None  # no control plane: no other worker shares one
     state.multitenancy = False
     state.federation_engine = engine
     state.engine_conn = None  # the catalog's row-count estimates are not asked of an engine

@@ -776,10 +776,6 @@ class _Resolver:
                             out |= self.touched(branch, inner, seen)
         return out
 
-    def _of_view(self, instance: int, view_id: int, name: str) -> _Base:
-        """The column a marked view gives as ``name``, by its stored name, as a table's is."""
-        return _Base(instance, view_id, self.stored(view_id, name))
-
     def _projection(self, scope: Scope, name: str, seen: frozenset) -> set[_Base]:
         if scope.set_operation_scopes:
             return set().union(
@@ -798,18 +794,18 @@ class _Resolver:
                 if id(scope) in self._view_scopes:
                     # A column a view passes through is also a column of the view.
                     instance, view_id = self._view_scopes[id(scope)]
-                    own = self._of_view(instance, view_id, name)
+                    own = _Base(instance, view_id, name)
                     passed = {replace(b, views=(*b.views, own)) for b in passed}
                 out |= passed
             elif select.alias_or_name == name and id(scope) in self._view_scopes:
                 # A constant or an expression a view gives: a column of the view itself.
                 instance, view_id = self._view_scopes[id(scope)]
-                out.add(self._of_view(instance, view_id, name))
+                out.add(_Base(instance, view_id, name))
         if not out and named and id(scope) in self._view_scopes:
             # A column a view takes from a value computed below it (a derived table's aggregate
             # or expression) is no base column: it is a column of the view itself (#270).
             instance, view_id = self._view_scopes[id(scope)]
-            return {self._of_view(instance, view_id, name)}
+            return {_Base(instance, view_id, name)}
         if (
             out
             and id(scope) in self._view_scopes
@@ -818,7 +814,7 @@ class _Resolver:
             # A constant a view reads from a view it reads is a constant it gives: a column of
             # the outermost view that gives it.
             instance, view_id = self._view_scopes[id(scope)]
-            return {self._of_view(instance, view_id, name)}
+            return {_Base(instance, view_id, name)}
         return out
 
 

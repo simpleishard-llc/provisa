@@ -543,6 +543,7 @@ def test_flight_serves_a_direct_routed_cypher_statement(monkeypatch, builds):
     source's driver has no cursor, through the pipeline terminal like every other transport,
     instead of refusing the route (from a cursor: test_flight_cypher_stream.py)."""
     from provisa.api.flight.server import ProvisaFlightServer
+    from provisa_client import ProvisaClient
 
     state = _state()
     state.federation_engine = SimpleNamespace()
@@ -559,18 +560,31 @@ def test_flight_serves_a_direct_routed_cypher_statement(monkeypatch, builds):
         warnings=[],
         materialize=None,  # as _Plan: no delivery asked for (REQ-1194)
     )
-    monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", AsyncMock(return_value=plan))
+    govern = AsyncMock(return_value=plan)
+    monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", govern)
     monkeypatch.setattr(_pipeline, "require_governed_plan", lambda _p: None)
     terminal = AsyncMock(return_value=QueryResult(rows=[(10.5,)], column_names=["amount"]))
     monkeypatch.setattr(_pipeline, "_execute_plan", terminal)
 
-    ticket = {"query": _CYPHER, "role": "analyst", "params": {"min": 1}}
-    for _ in range(3):
+    # The ticket is the Python client's own, so the two sides name the parameters alike.
+    client = ProvisaClient(role="analyst")
+    for minimum in (1, 2, 3):
+        ticket = json.loads(client._flight_ticket(_CYPHER, {"min": minimum}).ticket)
         stream = srv._do_get_cypher(ticket)
         assert isinstance(stream, pa.flight.GeneratorStream)
+    assert [list(call.args[0].params) for call in govern.await_args_list] == [[1], [2], [3]]
     assert terminal.await_count == 3
     assert all(call.args[0] is plan for call in terminal.await_args_list)
     assert builds.count == 1
+
+
+def test_flight_refuses_cypher_parameters_that_are_not_an_object():
+    from provisa.api.flight.server import ProvisaFlightServer
+
+    srv = ProvisaFlightServer.__new__(ProvisaFlightServer)
+    srv._state = _state()  # pyright: ignore[reportAttributeAccessIssue]
+    with pytest.raises(pa.flight.FlightServerError, match="variables must be a JSON object"):
+        srv._do_get_cypher({"query": _CYPHER, "role": "analyst", "variables": [1]})
 
 
 # -- X-Provisa-Cache on the HTTP data endpoints (REQ-536) -------------------------------------------
@@ -764,7 +778,7 @@ async def _flight(monkeypatch):
             return pool.submit(context.run, asyncio.run, coro).result()
 
     monkeypatch.setattr(srv, "_run_on_loop", _run)
-    return srv._do_get_cypher({"query": _CYPHER, "role": "analyst", "params": {"min": 1}})
+    return srv._do_get_cypher({"query": _CYPHER, "role": "analyst", "variables": {"min": 1}})
 
 
 async def _over_bolt(_monkeypatch):

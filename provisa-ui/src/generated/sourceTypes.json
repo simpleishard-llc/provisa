@@ -2743,6 +2743,11 @@
           "name": "username",
           "at": "input",
           "when": "auth=basic"
+        },
+        {
+          "name": "reach",
+          "at": "federationHintsJson",
+          "note": "'scan' reads it live through its built-in code; left out, a copy"
         }
       ],
       "note": "",
@@ -2752,7 +2757,8 @@
         "auth"
       ],
       "federation_hints": [
-        "default_graph_uri"
+        "default_graph_uri",
+        "reach"
       ],
       "setup_flow": true
     },

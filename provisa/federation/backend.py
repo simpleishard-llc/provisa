@@ -127,6 +127,8 @@ class EngineBackend:
     #: REQ-2404: whether the compiled adapter keeps the reads of a front it serves on this engine,
     #: run by the engine's own driver (:meth:`keeps`) or on a connection it lends (:meth:`lends`).
     keeps_reads = False
+    #: REQ-2404: whether it keeps them on connections the engine lends (:meth:`lends`).
+    lends_reads = False
     #: REQ-2281 MATCHING: whether the engine computes edit distance (``levenshtein``), which an
     #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
     #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).
@@ -964,6 +966,14 @@ class EngineBackend:
         store. Generic across every engine: it always resolves through ``_materialize_store_ref``."""
         return self._materialize_store_ref(state)
 
+    def names_its_store(self, state: Any, catalog: str) -> bool:
+        """Whether ``catalog``, which no registered source is read through, is the one this engine
+        names its own store by, where an API source's kept copy is read. False on an engine whose
+        store has a fixed name the pipeline knows (``mat_store``, ``provisa_admin``) or is a
+        source's catalog too (a warehouse's one database)."""
+        del state, catalog
+        return False
+
     def materialize_store_target(self, state: Any, org_id: str) -> tuple[str, str]:
         """The (catalog, schema) an MV materializes into for THIS engine.
 
@@ -1286,11 +1296,11 @@ class EngineBackend:
             f"live ENGINE-terminal execution for engine {self.engine.name!r} is not wired"
         )
 
-    def lends(self, state: Any, statement: BoundStatement) -> bool:
+    def lends(self, state: Any, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """REQ-2404: whether ``statement`` is read on a connection lent as a direct PostgreSQL
         source's is (:meth:`lent_read`), which the compiled adapter can be lent too. Only
         PostgreSQL's engine lends one."""
-        del state, statement
+        del state, statement, streamed
         return False
 
     def lent_read(self, state: Any, statement: BoundStatement) -> Any:

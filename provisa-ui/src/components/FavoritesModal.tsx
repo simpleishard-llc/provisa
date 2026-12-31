@@ -28,8 +28,9 @@ import type {
   GraphDiagramId,
 } from "../api/favorites";
 import { relabelFavorite, removeFavorite, useFavorites } from "../hooks/useFavorites";
+import { useAuth } from "../context/AuthContext";
 import { explorerHandoff } from "../lib/explorerHandoff";
-import { diagramHref } from "../lib/entityHref";
+import { diagramHref, metricFavoriteHref } from "../lib/entityHref";
 import { ModalLayout } from "./modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "./form/FormLayout";
 import { useRequiredFields } from "./form/useRequiredFields";
@@ -110,6 +111,7 @@ function RenameDialog({ favorite, onClose }: { favorite: Favorite; onClose: () =
 export function FavoritesModal({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { capabilities } = useAuth();
   const { favorites, error } = useFavorites();
   const [renaming, setRenaming] = useState<Favorite | null>(null);
 
@@ -126,7 +128,7 @@ export function FavoritesModal({ onClose }: { onClose: () => void }) {
         state: openedNow(),
       });
     } else if (favorite.kind === "metric") {
-      navigate(detailHref("metrics", favorite.objectId as string));
+      navigate(metricFavoriteHref(capabilities, favorite.objectId as string));
     } else {
       navigate(detailHref("reports", favorite.target as string));
     }
@@ -155,13 +157,9 @@ export function FavoritesModal({ onClose }: { onClose: () => void }) {
             </Text>
           )}
           {favorites !== null && favorites.length === 0 && (
-            // REQ-2277 rule 16: the empty state's button opens SQL Explorer, one of the surfaces
-            // whose star keeps a query.
-            <EmptyState
-              testId="favorites-empty"
-              message={t("favorites.empty")}
-              action={{ label: t("sqlPage.title"), onClick: () => navigate("/sql") }}
-            />
+            // REQ-2277 rule 16 (amended 2026-12-30): a star can be pressed in several places, so
+            // the text names each and there is no button.
+            <EmptyState testId="favorites-empty" message={t("favorites.empty")} actedOnElsewhere />
           )}
           {groups.map((group) => (
             <Stack gap={4} key={group.kind} data-testid={`favorites-group-${group.kind}`}>

@@ -34,9 +34,10 @@ import sqlglot.expressions as exp
 from provisa.compiler.cte_utils import folded_identifier
 from provisa.compiler.names_table import context_names
 from provisa.compiler.ontology_classes import IN_CLASS
-from provisa.compiler.sql_rewrite import make_semantic_sql
+from provisa.compiler.sql_rewrite import make_semantic_sql, physical_relations, tables_named
 from provisa.compiler.sql_types import key_list
 from provisa.compiler.sql_validator import built_as_read
+from provisa.compiler.view_expand import BY_REGISTERED_NAME
 from provisa.core import settings_registry
 from provisa.gql.expr_ast import Literal, Property, Variable
 from provisa.gql.ir import (
@@ -98,7 +99,33 @@ def plain_definition(
             "an ontology Class at the end of an edge, or beside a table's label, in a view's "
             "definition"
         )
+    _refuse_crossed_names(tree, ctx)
     return tree.sql(dialect="postgres")
+
+
+def _refuse_crossed_names(tree: exp.Expr, ctx: CompilationContext) -> None:
+    """Refuse joins, to be kept as text, that read a column by a name another column of its table is
+    stored or registered under: a definition's names are read as either, so the text would not say
+    which column the pattern named."""
+    names = [*ctx.physical_to_sql.items(), *ctx.withheld_to_sql.items()]
+    places = physical_relations(ctx)
+    for table in tree.find_all(exp.Table):
+        if not table.meta.get(BY_REGISTERED_NAME):
+            continue
+        named = set(tables_named(ctx, table))
+        ids = {table_id for table_id, place in places.items() if place in named}
+        held = [(stored.lower(), name.lower()) for (tid, stored), name in names if tid in ids]
+        select = table.find_ancestor(exp.Select)
+        assert select is not None  # an item of a pattern's own FROM
+        for column in select.find_all(exp.Column):
+            if column.table != table.alias:
+                continue
+            meant = {pair for pair in held if column.name.lower() in pair}
+            if len({pair for pair in held if any(stored in pair for stored, _name in meant)}) > 1:
+                not_served(
+                    f"the column {column.name} of {table.name}, whose name another of its columns "
+                    "is stored or registered under, in a view's definition"
+                )
 
 
 def rewrite(
@@ -427,6 +454,8 @@ def _select(
         for of, value in reads.items()
     }
     tables = {table.alias: table for table in lowered.find_all(exp.Table)}
+    for table in tables.values():
+        table.meta[BY_REGISTERED_NAME] = True
     conditions = [_filled(c, values) for c in pattern.conditions]
     for name in way.no_loops:
         edge = way.edges[name]

@@ -450,11 +450,12 @@ class EngineRuntime:  # REQ-825, REQ-840
             result = self._backend.execute_sync(self._state, bound, session_hints=session_hints)
         return answer(result, authorization)
 
-    def lends(self, statement: "BoundStatement") -> bool:
+    def lends(self, statement: "BoundStatement", *, streamed: bool = False) -> bool:
         """REQ-2404: whether the engine reads ``statement`` on a connection its read pool lends
         as a direct PostgreSQL source's pool does, the compiled adapter's kept reads too
-        (:meth:`execute_engine_lent`)."""
-        return self._backend.lends(self._state, statement)
+        (:meth:`execute_engine_lent`). ``streamed``: its reader takes the rows as they come, so
+        they may be more than one batch."""
+        return self._backend.lends(self._state, statement, streamed=streamed)
 
     def execute_engine_lent(
         self,
@@ -479,6 +480,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         """REQ-2404: whether the compiled adapter keeps the reads of a front it serves on this
         engine."""
         return self._backend.keeps_reads
+
+    @property
+    def lends_reads(self) -> bool:
+        """REQ-2404: whether it keeps them on connections the engine lends (:meth:`lends`)."""
+        return self._backend.lends_reads
 
     def kept_line(self) -> Any | None:
         """REQ-2404: what the compiled adapter's line of this engine is made for, when the
@@ -822,6 +828,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         own engine catalog; an ephemeral engine returns its attached materialization-store catalog)."""
         return self._backend.cache_catalog(self._state)
 
+    def names_its_store(self, catalog: str) -> bool:
+        """Whether ``catalog`` is the one the bound engine names its own store by."""
+        return self._backend.names_its_store(self._state, catalog)
+
     def materialize_store_dsn(self) -> str:
         """The materialization-store DSN — where landed source data is WRITTEN, through the write
         face (store_writer.land), never through the engine. A store MUST exist (engine invariant);
@@ -888,18 +898,20 @@ class EngineRuntime:  # REQ-825, REQ-840
         """Land a source's ``rows`` into the materialization store through the write face — delegated
         to the backend so an embedded single-connection store (DuckDB, REQ-989) writes through the
         engine's own connection instead of a second connection onto the same file."""
-        return await self._backend.land_source_table(
-            self._state,
-            schema=schema,
-            table=table,
-            columns=columns,
-            rows=rows,
-            change_signal=change_signal,
-            watermark_column=watermark_column,
-            pk_columns=pk_columns,
-            match_floor=match_floor,
-            shape=shape,
-        )
+        # REQ-2087: the rows are not yet read by the role's rules.
+        with source_errors(of_a_role=True):
+            return await self._backend.land_source_table(
+                self._state,
+                schema=schema,
+                table=table,
+                columns=columns,
+                rows=rows,
+                change_signal=change_signal,
+                watermark_column=watermark_column,
+                pk_columns=pk_columns,
+                match_floor=match_floor,
+                shape=shape,
+            )
 
     @property
     def takes_arrow(self) -> bool:
@@ -916,9 +928,10 @@ class EngineRuntime:  # REQ-825, REQ-840
     ) -> None:
         """Append ``batch`` to the store table ``schema.table`` as the bound engine's store takes
         a bulk load, no value of it written into a statement (REQ-990, REQ-2404)."""
-        await self._backend.append_arrow(
-            self._state, schema=schema, table=table, columns=columns, batch=batch
-        )
+        with source_errors(of_a_role=True):  # REQ-2087, as land_source_table
+            await self._backend.append_arrow(
+                self._state, schema=schema, table=table, columns=columns, batch=batch
+            )
 
     def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:
         """Where the replica of a source table lives in the bound engine's store (REQ-1912) —

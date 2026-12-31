@@ -307,7 +307,8 @@ async def _execute_multi_call(
             return block
         rows_i, gvars_i, texts_i, ids_i = block
         node_id_columns |= ids_i
-        all_rows.append(rows_i)
+        # Each block says for itself whether a walk of it was cut: joined, one would hide another's.
+        all_rows.append(take_overrun(rows_i))
         # Its nodes and relationships are the one label map's, whichever block they are of.
         texts = replace(texts_i, columns=texts.columns | texts_i.columns)
         merged_graph_vars.update(gvars_i)
@@ -315,7 +316,6 @@ async def _execute_multi_call(
     combined: list[dict] = [{}]
     for rs in all_rows:
         combined = [{**a, **b} for a in combined for b in (rs or [{}])]
-    combined = take_overrun(combined)
 
     from provisa.executor.money_typing import (
         number_attributes,

@@ -421,6 +421,7 @@ export function CommandFormFields({
                     value={bindingStr("sql")}
                     onChange={(v) => setBinding("sql", v)}
                     language="sql"
+                    tables={tables}
                     placeholder="INSERT INTO kb.docs (id, title) SELECT id, subject FROM support.tickets WHERE updated_at > {{since}}"
                     data-testid="command-binding-sql"
                   />
@@ -451,7 +452,7 @@ export function CommandFormFields({
                       required
                       value={bindingStr("sql")}
                       onChange={(v) => setBinding("sql", v)}
-                      language="sql"
+                      language="nativeSql"
                       placeholder={
                         "INSERT INTO app.notes (id, body) VALUES ({{id}}, {{body}});\nSELECT id, body FROM app.notes WHERE id = {{id}}"
                       }

@@ -355,6 +355,54 @@ def _needs_recursive_cte(
     )
 
 
+def _known_by(rel: RelationshipMapping, nodes: dict[str, NodeMapping], end: str) -> bool:
+    """Whether ``rel`` reaches one node at most at its ``end`` (source or target) from a node at
+    the other: it joins the registered key of that end's table."""
+    column = rel.join_target_column if end == "target" else rel.join_source_column
+    written = rel.target_expr if end == "target" else rel.source_expr
+    if rel.via is not None or written is not None or rel.source_constant is not None:
+        return False
+    return nodes[getattr(rel, f"{end}_label")].pk_columns == [column]
+
+
+def _one_row_a_pair(
+    path: list[RelationshipMapping], nodes: dict[str, NodeMapping], every: bool, optional: bool
+) -> bool:
+    """Whether the joins along ``path`` answer the shortest paths between two labels it is the one
+    route of: each path a row, and one path a pair unless ``every`` is asked for. A pair has one
+    where each node between is known by its key from the start or from the end. An ``optional``
+    match's joins keep a row for a node between that leads to no end, unless each has one."""
+    if len({r.join for r in path}) < len(path):
+        return False  # a route that takes one relationship again: a row may take one twice
+    between = len(path) - 1
+    ahead = itertools.takewhile(lambda r: _known_by(r, nodes, "target"), path)
+    known = sum(1 for _ in ahead)
+    if optional and known < between:
+        return False
+    if every:
+        return True
+    back = itertools.takewhile(lambda r: _known_by(r, nodes, "source"), reversed(path))
+    return all(r.via is None for r in path) and known + sum(1 for _ in back) >= between
+
+
+def _routes(rels: list[RelationshipMapping], start: str, end: str, least: int, most: int) -> int:
+    """How many ways through ``rels`` lead from the label ``start`` to ``end`` in ``least`` to
+    ``most`` hops, a relationship taken again among them: none, one, or two for more than one."""
+    ways, found = {start: 1}, 0
+    for hop in range(1, most + 1):
+        longer: dict[str, int] = {}
+        for r in rels:
+            if r.source_label in ways:
+                longer[r.target_label] = min(
+                    2, longer.get(r.target_label, 0) + ways[r.source_label]
+                )
+        ways = longer
+        found += ways.get(end, 0) if hop >= least else 0
+        if found > 1 or not ways:
+            break
+    return min(found, 2)
+
+
 def _select_candidate_paths(
     all_paths: list[list[RelationshipMapping]],
     is_all_paths: bool,
@@ -717,13 +765,25 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             variable_length, is_undirected, src_type, tgt_type, allowed_rels
         )
 
-        if clause.variable and (needs_recursive or (src_var and tgt_var)):
-            self._path_vars[clause.variable] = (src_var, tgt_var, needs_recursive)
+        between = not needs_recursive and self._searched_between(
+            clause,
+            pf,
+            (src_type, tgt_type),
+            rel_types,
+            allowed_rels,
+            every_hop,
+            is_undirected,
+            (min_hops, max_hops),
+            tgt_held,
+        )
+        walked = needs_recursive or between
+        if clause.variable and (walked or (src_var and tgt_var)):
+            self._path_vars[clause.variable] = (src_var, tgt_var, walked)
 
         # #310: an undirected walk takes each relationship either way. A link from a constant
         # (HAS_TABLE's anchor) has no row to walk back from.
         backward: list[RelationshipMapping] = []
-        if needs_recursive and is_undirected:
+        if walked and is_undirected:
             backward = [_reversed(r) for r in allowed_rels if not r.constant_source]
             allowed_rels = _within_reach(
                 [*allowed_rels, *backward], src_types, max_hops + 1 if by_limit else max_hops
@@ -731,7 +791,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
 
         is_all_paths = pf.func_name.lower() == "allpaths"
 
-        if needs_recursive and not (in_parts or by_limit):
+        if between or (needs_recursive and not (in_parts or by_limit)):
             from provisa.gql.shortest_by_length import shortest_by_length
 
             by_length = shortest_by_length(
@@ -745,9 +805,12 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 (min_hops, max_hops),
                 against_walk,
                 tgt_held,
+                between=between,
+                by_limit=by_limit,
             )
             if by_length is not None:
                 return by_length
+            assert not between, "a search between two labels has a route or is refused"
 
         if needs_recursive:
             return self._translate_path_recursive_branch(
@@ -787,6 +850,41 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             CypherTranslateError,
             every_hop,
             against_walk=against_walk,
+        )
+
+    def _searched_between(
+        self,
+        clause: MatchClause,
+        pf: PathFunction,
+        types: tuple[str, str],
+        rel_types: list[str] | None,
+        rels: list[RelationshipMapping],
+        every_hop: dict[str, Any],
+        either_way: bool,
+        hops: tuple[int, int],
+        end_held: bool,
+    ) -> bool:
+        """Whether a shortest path between two labels (``types``) is searched for in the data
+        (shortest_by_length): where the model has more than one route from the one to the other
+        within ``hops``, whose lengths differ from pair to pair, or the joins along its one route
+        are not a row a path (_one_row_a_pair). Else those joins are the answer."""
+        function = pf.func_name.lower()
+        ends = clause.pattern.pattern.nodes  # type: ignore[union-attr]
+        one_node = ends[0].variable is not None and ends[0].variable == ends[-1].variable
+        if function == "allpaths" or types[0] == types[1] or one_node:
+            return False
+        taken = [*rels, *(_reversed(r) for r in rels if not r.constant_source)]
+        routes = _routes(taken if either_way else rels, *types, *hops)
+        if routes == 0:
+            return False
+        if routes > 1 or end_held:
+            return True
+        longest = min(hops[1], len(rels))
+        found = self._lm.find_paths(*types, rel_types, longest, bidirectional=either_way)
+        paths = [p for p in _paths_of(found, every_hop) if len(p) >= hops[0]]
+        every = function == "allshortestpaths"
+        return len(paths) != 1 or not _one_row_a_pair(
+            paths[0], self._lm.nodes, every, clause.optional
         )
 
     def _seed_filter(self, start: str | None) -> exp.Expression | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__

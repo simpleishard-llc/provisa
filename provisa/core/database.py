@@ -73,7 +73,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, AsyncGenerator, NamedTuple
 
 import sqlalchemy as sa
-from sqlalchemy import Table, event, text
+from sqlalchemy import Column, Table, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool, QueuePool, SingletonThreadPool, StaticPool
@@ -1128,6 +1128,16 @@ def bounded_connection(engine: Engine, *, begin: bool = False) -> Iterator[sa.Co
         yield sc
 
 
+def has_free_connection(engine: Engine) -> bool:
+    """Whether ``engine``'s pool has a connection free, or frees one in the time a checkout would
+    wait for it. Asked of the pool alone: nothing is checked out and nothing is sent."""
+    try:
+        with _gate_for(engine).slot():
+            return True
+    except PoolBusy:
+        return False
+
+
 @contextmanager
 def _checked_out(engine: Engine, *, begin: bool = False) -> Iterator[sa.Connection]:
     """:func:`bounded_connection`'s connection, for a caller that holds its slot of the gate."""
@@ -1195,6 +1205,17 @@ def deadline_execute(sc: sa.Connection, stmt: Any, params: Any = None) -> Any:
 # --------------------------------------------------------------------------- #
 # connection
 # --------------------------------------------------------------------------- #
+def _bound(value: Any, proc: Callable[[Any], Any], column: Column[Any]) -> Any:
+    """``value`` as ``column``'s bind processor ``proc`` makes it. One the column's type does not
+    hold is refused naming the column and the type and not the value, which can be of a row the
+    reader's rules hide (REQ-2087)."""
+    try:
+        return proc(value)
+    except (ValueError, TypeError, OverflowError):
+        pass  # refused below, where the processor's own error is no longer the refusal's context
+    raise ValueError(f"column {column.name!r} was given a value that is not of type {column.type}")
+
+
 def _copy_text(value: Any) -> str:
     """A DBAPI value rendered for a PostgreSQL text/CSV ``COPY`` field."""
     import datetime as _dt
@@ -1925,10 +1946,10 @@ class Connection:
             buf = io.StringIO()
             for r in rows:
                 fields: list[str] = []
-                for cn, proc in zip(colnames, procs):
-                    v = r.get(cn)
+                for column, proc in zip(table.columns, procs):
+                    v = r.get(column.name)
                     if v is not None and proc is not None:
-                        v = proc(v)
+                        v = _bound(v, proc, column)
                     # CSV COPY: NULL is an unquoted empty field; every value is quoted, so an
                     # empty string ("") stays distinct from NULL.
                     fields.append("" if v is None else '"' + _copy_text(v).replace('"', '""') + '"')

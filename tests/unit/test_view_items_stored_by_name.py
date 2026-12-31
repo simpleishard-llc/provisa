@@ -203,7 +203,6 @@ async def test_an_output_of_a_view_it_reads_is_masked_as_the_item_of_its_name(
         history=True,
         inner={},
         inner_body=inner,
-        inner_columns=("id", name, "p", "q"),
     )
     held = await view.read(run, stored)
     masked = await view.read(run, stored, masked=("title",))

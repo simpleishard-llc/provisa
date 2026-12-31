@@ -433,6 +433,7 @@ class OrgRuntime:
     bitemporal_view_reads = ModelPart[dict]()
     stored_view_reads = ModelPart[set[str]]()
     owned_view_reads = ModelPart[set[str]]()
+    own_rules_views = ModelPart[set[str]]()
     class_tables = ModelPart[dict[str, dict]]()
     refused_classes = ModelPart[dict[int, str]]()
     class_bodies = ModelPart[dict]()

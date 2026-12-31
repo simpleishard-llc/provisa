@@ -14,12 +14,14 @@
 
 import { useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { gql } from "@apollo/client";
+import { useTranslation } from "react-i18next";
+import { CombinedGraphQLErrors, gql } from "@apollo/client";
 import { useApolloClient } from "@apollo/client/react";
 import { forgetTables } from "../apolloClient";
 import { useAuth } from "../context/AuthContext";
 import { useQueue } from "../../packages/agent-react/src/index";
-import type { ClientToolResult } from "../mcp/clientTools";
+import type { AdminAnswer, ClientToolResult } from "../mcp/clientTools";
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { adminRequestSent, serverToolRan } from "../mcp/pollyWrites";
 import { refreshMvCommand } from "../mcp/refreshMvCommand";
 import { lastAskedIndex, useMcpChat, type ChatAgent, type ChatMsg } from "./useMcpChat";
@@ -41,6 +43,7 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[], typed = "")
   // real authenticated path this is harmless: the server ignores extra ids there and re-derives
   // the true assignment set from the DB/claims regardless of what the header says.
   const roleId = selectedRoles.map((r) => r.id).join(",") || (role?.id ?? "");
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const [draft, setDraft] = useState(typed);
@@ -83,11 +86,18 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[], typed = "")
   const runAdminMutation = async (
     mutation: string,
     variables: Record<string, unknown>,
-  ): Promise<ClientToolResult> => {
+  ): Promise<AdminAnswer> => {
     try {
-      const result = await apolloClient.mutate({ mutation: gql(mutation), variables });
-      return { success: true, message: JSON.stringify(result.data ?? null) };
+      const { data } = await apolloClient.mutate<Record<string, unknown>>({
+        mutation: gql(mutation),
+        variables,
+      });
+      return { success: true, message: JSON.stringify(data ?? null), data };
     } catch (e) {
+      // The API's own error (a right the user lacks) is a refusal; any other is a failure to ask.
+      if (CombinedGraphQLErrors.is(e)) {
+        return { success: false, message: e.message, refused: e.message };
+      }
       return { success: false, message: String(e) };
     } finally {
       readAgain();
@@ -119,12 +129,26 @@ export function useChatSession(agent?: ChatAgent, begun?: ChatMsg[], typed = "")
     ask !== undefined && heldAsks.current.has(ask) && name === "navigate"
       ? "navigate is not available for this question: the reader asked from the editor, and " +
         "nothing on the screen changes until they choose. Answer in text, with any changed " +
-        "statement in one fenced code block."
+        "statement in one fenced code block. Where a page is worth opening, give its link in the " +
+        "text (as [Relationships](/relationships)) for them to choose, and never say the app " +
+        "would not open it."
       : null;
+
+  const [refusals] = useState(() => new RefusedChanges());
+  const refusedBefore = (reason: string) => t("chatPanel.refusedBefore", { reason });
 
   const chat = useMcpChat(
     roleId,
-    { navigate, runMutation, runAdminMutation, chooseFile, changed, refuse },
+    {
+      navigate,
+      runMutation,
+      runAdminMutation,
+      refusals,
+      refusedBefore,
+      chooseFile,
+      changed,
+      refuse,
+    },
     // The route with its query: a page's open object is in it (the Ontology page's ?term=<id>).
     `${location.pathname}${location.search}`,
     onServerToolResult,

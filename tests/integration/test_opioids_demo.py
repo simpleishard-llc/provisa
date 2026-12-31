@@ -15,7 +15,7 @@ under a compose project of its own (db/init.sql generates the fund's counties an
 real Provisa server (DuckDB engine, its own control plane) loads the demo's config.yaml as is: the
 fund read live, and the four govdata county tables landed from AskAmerica as TTL -1 replicas on
 their first read, each through its landing filter (Ohio's counties, 2023). The answer's view is
-read live and built; the resident role reads it and none of the fund's allocations; and the demo's
+read and built again; the resident role reads it and none of the fund's allocations; and the demo's
 example queries, its tour's statements and its REST call answer rows.
 
 Credentials
@@ -35,10 +35,9 @@ from typing import Any
 
 import httpx
 import pytest
-
-from provisa.core.demo_bundles import store_namespaces
 import yaml
 
+from provisa.core.demo_bundles import store_namespaces
 from tests.integration import demo_capture
 from tests.integration.serving_wait import await_tables_serving
 
@@ -145,6 +144,7 @@ def server(stack, tmp_path_factory):
     # The govdata server mounts its schemas from object storage before it accepts a connection,
     # which takes minutes on a cold cache.
     srv.start(timeout=900)
+    srv.await_first_builds()
     try:
         # Each govdata table answers before the first read: the server may still be mounting
         # schemas past what one statement waits, and each replica lands on its first read,
@@ -207,9 +207,9 @@ def test_every_county_has_its_residents_and_a_rate_or_cdc_publishes_none(server)
     assert unexplained == [], unexplained
 
 
-def test_the_answer_is_the_same_live_and_built(server):
+def test_the_answer_is_the_same_when_built_again(server):
     sql = f"SELECT county_fips, treatment_spent, death_rate FROM {_ANSWER} ORDER BY county_fips"
-    live = query(server, sql)
+    first = query(server, sql)
     resp = _post(
         server,
         "/admin/graphql",
@@ -219,7 +219,7 @@ def test_the_answer_is_the_same_live_and_built(server):
         },
     )
     assert resp.json()["data"]["refreshMv"]["success"], resp.text
-    assert query(server, sql) == live
+    assert query(server, sql) == first
 
 
 def test_the_public_reads_the_dashboard_and_no_allocation(server):

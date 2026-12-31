@@ -19,6 +19,10 @@ import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.types.pojo.Field;
 import org.apache.arrow.vector.types.pojo.Schema;
 
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.UnknownHostException;
+import java.nio.channels.UnresolvedAddressException;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -31,7 +35,8 @@ import java.util.logging.Logger;
 /**
  * Arrow Flight transport for query execution (REQ-293).
  *
- * <p>Connects to the Provisa Flight server (grpc://host:8815). A query is one {@code doGet}
+ * <p>Connects to the Provisa Flight server (grpc://host:8815, or grpc+tls:// for a server whose
+ * address is https, REQ-1228). A query is one {@code doGet}
  * whose ticket is JSON: the query text, the session token as {@code token} (the one credential
  * form the Flight server reads, REQ-1263), the requested {@code role} when the connection
  * requests one, and {@code kms_key} when client-side decryption is configured (REQ-693).
@@ -61,32 +66,69 @@ class FlightTransport implements AutoCloseable {
     /**
      * Connect to the Flight server.
      *
+     * <p>Over TLS the server's certificate and host name are checked against the JVM's trust
+     * store, the one the sign-in over https is checked against. The probe carries no credential
+     * and is the first thing sent, so a server that fails the check, or answers in plaintext, has
+     * been sent nothing when this throws; nothing dials it again without TLS (REQ-1228).
+     *
+     * @param tls whether to dial the port over TLS
      * @return the transport, or null when the Flight port is UNREACHABLE (nothing listening, or
      *         the host does not resolve) — the one case in which queries go over HTTP
      * @throws SQLException when the port answered and the probe failed for any other reason; an
      *         answer of any kind is not "unavailable"
      */
-    static FlightTransport connect(String host, int flightPort) throws SQLException {
-        String location = "grpc://" + host + ":" + flightPort;
+    static FlightTransport connect(String host, int flightPort, boolean tls) throws SQLException {
+        String location = (tls ? "grpc+tls://" : "grpc://") + host + ":" + flightPort;
         BufferAllocator allocator = new RootAllocator();
         FlightClient client = null;
         try {
-            client = FlightClient.builder(allocator, Location.forGrpcInsecure(host, flightPort)).build();
+            Location address = tls
+                ? Location.forGrpcTls(host, flightPort) : Location.forGrpcInsecure(host, flightPort);
+            client = FlightClient.builder(allocator, address).build();
             // The probe: an RPC that needs no credential, so only reachability decides it.
             client.listActions().forEach(a -> { });
             log.info("Flight transport connected: " + location);
             return new FlightTransport(client, allocator);
         } catch (FlightRuntimeException e) {
             closeQuietly(client, allocator);
-            if (e.status().code() == FlightStatusCode.UNAVAILABLE) {
+            boolean unavailable = e.status().code() == FlightStatusCode.UNAVAILABLE;
+            if (unavailable && (!tls || neverConnected(e))) {
                 log.info("Flight is unreachable at " + location + "; queries on this connection use HTTP");
                 return null;
+            }
+            if (unavailable) {
+                throw new SQLException("Flight connection to " + location
+                    + " failed: no TLS connection was made (" + rootCause(e) + "). The server's"
+                    + " certificate must be one this JVM trusts, for this host name; a plaintext"
+                    + " Flight port is dialled with flight_tls=false", e);
             }
             throw refusal("Flight connection to " + location + " failed", e);
         } catch (RuntimeException e) {
             closeQuietly(client, allocator);
             throw new SQLException("Flight connection to " + location + " failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Whether a failed TLS dial never reached the port: refused, timed out, no route, or a host
+     * that does not resolve. gRPC reports a failed handshake with the same UNAVAILABLE status,
+     * so only the cause tells a port that is not there from one that did not answer with TLS.
+     */
+    private static boolean neverConnected(Throwable e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConnectException || cause instanceof NoRouteToHostException
+                    || cause instanceof UnknownHostException
+                    || cause instanceof UnresolvedAddressException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String rootCause(Throwable e) {
+        Throwable root = e;
+        while (root.getCause() != null) root = root.getCause();
+        return root.getMessage();
     }
 
     /**

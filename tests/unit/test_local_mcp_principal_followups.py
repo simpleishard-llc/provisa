@@ -24,6 +24,8 @@ import pytest
 from provisa.api import auth_router
 from provisa.api import setup_router as mod
 
+pytestmark = pytest.mark.usefixtures("no_other_workers")
+
 
 class _Result:
     def __init__(self, row=None):

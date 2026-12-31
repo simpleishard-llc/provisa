@@ -66,7 +66,7 @@ regions:
   - { id: us, engine: us_engine, replicas: us_data, views: us_data, cache: us_cache, state: us_data, record: us_data }
 ```
 
-Passen die Regionen nicht zusammen, wird die Konfiguration beim Laden abgelehnt und das Problem genannt. Eine Region muss für jede Rolle einen deklarierten Speicher nennen. Ihre `replicas` und `views` müssen derselbe Speicher sein, und ihr Engine-Speicher muss eine Engine-`kind` nennen. Bei mehr als einer Plattformregion wird eine eingebettete Engine-Datei abgelehnt, weil die anderen Regionen sie nicht erreichen können.
+Passen die Regionen nicht zusammen, wird die Konfiguration beim Laden abgelehnt und das Problem genannt. Eine Region muss für jede Rolle einen deklarierten Speicher nennen. Ihre `replicas` und `views` müssen derselbe Speicher sein, und ihr Engine-Speicher muss eine Engine-`kind` nennen. Bei mehr als einer Plattformregion wird eine eingebettete ClickHouse-Engine abgelehnt, weil die anderen Regionen sie nicht erreichen können.
 
 Mehrere Regionen können dieselbe Datenbank oder denselben Objektspeicher teilen. Jedes Schema und jeder Schlüssel, den eine Region aufbewahrt, trägt die Region, sodass Speicher nicht kollidieren.
 

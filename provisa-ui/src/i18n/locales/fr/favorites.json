@@ -3,7 +3,7 @@
     "add": "Ajouter aux favoris",
     "added": "{{label}} ajouté aux favoris",
     "title": "Favoris",
-    "empty": "Aucun favori pour l'instant. Ajoutez une requête, une vue, une métrique, un rapport ou un diagramme avec son bouton étoile.",
+    "empty": "Aucun favori pour l'instant. Cliquez sur l'étoile dans l'Explorateur SQL, Cypher ou SPARQL, ou sur une vue, une métrique, un rapport ou un diagramme, pour le conserver ici.",
     "kind": {
       "query": "Requêtes",
       "view": "Vues",

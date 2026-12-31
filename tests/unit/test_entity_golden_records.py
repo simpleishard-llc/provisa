@@ -507,3 +507,35 @@ async def test_the_refresh_that_first_builds_the_hub_builds_its_golden_records(
     assert built == []
     await _entity_tables.build_golden_records({"party"})
     assert built == ["views.golden_party"]
+
+
+@pytest.mark.parametrize("built_before", [False, True])
+async def test_a_refresh_builds_a_golden_record_view_never_built_though_its_hub_was(
+    adopting, monkeypatch, built_before
+):
+    """The event loop built the hub before the refresh did: the view is built if it never was."""
+    from provisa.api import _entity_tables
+    from provisa.mv import view_rebuild
+
+    built: list[str] = []
+
+    async def _activate(schema_name: str, table_name: str) -> None:
+        built.append(f"{schema_name}.{table_name}")
+
+    asked: list[str] = []
+
+    async def _never(_state, mv_id: str) -> bool:
+        asked.append(mv_id)
+        return not built_before
+
+    monkeypatch.setattr("provisa.api.admin.schema_common.activate_view_mv", _activate)
+    monkeypatch.setattr(view_rebuild, "built_here_never", _never)
+    db = appmod.state.model_db
+    assert db is not None
+    async with db.acquire() as conn:
+        await table_repo.upsert(conn, _view(golden_record=_MADE))
+    await _entity_tables.build_golden_records(set(), refreshed={"animal"})
+    assert (asked, built) == ([], [])
+    await _entity_tables.build_golden_records(set(), refreshed={"party"})
+    assert asked == ["view-views.golden_party"]
+    assert built == ([] if built_before else ["views.golden_party"])

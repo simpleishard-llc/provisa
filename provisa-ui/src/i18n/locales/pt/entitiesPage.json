@@ -191,6 +191,7 @@
       "accepted": "Aliases adicionados: {{count}}.",
       "declined": "Aliases rejeitados: {{count}}.",
       "empty": "Nenhuma sugestão de alias.",
+      "hidden": "Ocultas para a sua função: {{count}}",
       "signal": {
         "match": "Pontuação da correspondência",
         "similarity": "Semelhança dos nomes",

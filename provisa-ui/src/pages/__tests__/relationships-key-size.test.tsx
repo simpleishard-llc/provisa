@@ -164,6 +164,7 @@ function openEdit() {
     within(screen.getByTestId("relationships-list")).getByText("shop_access.customer_id"),
   );
   fireEvent.click(within(panel()).getByRole("button", { name: "Edit" }));
+  fireEvent.click(within(panel()).getByTestId("relationship-section-join"));
 }
 
 beforeEach(() => {

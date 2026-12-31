@@ -191,6 +191,31 @@ describe("the table editor for a caller who is shown governance", () => {
     }
   });
 
+  it("says which rules a materialized view's column was given, and whose they are (REQ-1922)", () => {
+    const copied = {
+      ...SHOWN,
+      masksCopiedFrom: ["public.customers.email", "public.leads.mail"],
+      readersCopiedFrom: ["public.leads.mail"],
+    };
+    const own = {
+      ...SHOWN,
+      id: 2,
+      columnName: "region",
+      masksCopiedFrom: [],
+      readersCopiedFrom: [],
+    };
+    renderForm(makeTable({ columns: [copied, own] }), [SOURCE]);
+    fireEvent.click(screen.getByTestId("column-tab-access"));
+    expect(screen.getByTestId("copied-masks-email")).toHaveTextContent(
+      "Masks copied from public.customers.email, public.leads.mail. They are now the view's own: its owner can change them.",
+    );
+    expect(screen.getByTestId("copied-readers-email")).toHaveTextContent(
+      "Restriction copied from public.leads.mail.",
+    );
+    expect(screen.queryByTestId("copied-masks-region")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("copied-readers-region")).not.toBeInTheDocument();
+  });
+
   it("saves the grant lists and mask it holds", () => {
     const input = buildTableUpdateInput(makeTable({ columns: [SHOWN] }));
     const [column] = input.columns as Record<string, unknown>[];

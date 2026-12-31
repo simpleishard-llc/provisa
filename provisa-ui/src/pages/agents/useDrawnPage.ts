@@ -17,7 +17,7 @@ import {
   type AgentDefinition,
   type AgentPageLayout,
 } from "../../api/agents";
-import { asSaved } from "./agentDraft";
+import { asSaved, lacksEssentials } from "./agentDraft";
 
 export interface Drawn {
   of: AgentDefinition;
@@ -30,11 +30,15 @@ export interface Drawn {
 export function useDrawnPage(agent: AgentDefinition): {
   drawn: Drawn | null;
   refused: string | null;
+  /** It lacks its name, domain or roles: no page is asked for until it has them. */
+  waiting: boolean;
 } {
   const [drawn, setDrawn] = useState<Drawn | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const text = JSON.stringify(asSaved(agent));
+  const waiting = lacksEssentials(agent);
   useEffect(() => {
+    if (waiting) return;
     let live = true;
     const asked = setTimeout(() => {
       const of = JSON.parse(text) as AgentDefinition;
@@ -51,6 +55,6 @@ export function useDrawnPage(agent: AgentDefinition): {
       live = false;
       clearTimeout(asked);
     };
-  }, [text]);
-  return { drawn, refused };
+  }, [text, waiting]);
+  return { drawn, refused, waiting };
 }

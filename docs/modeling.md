@@ -636,6 +636,42 @@ GROUP BY "order_id", "customer_id"
 The model does not decide the methodology. Grain, conformance, SCD choice, and the hub/satellite
 split remain the modeler's decisions. Provisa executes them.
 
+## Computed columns
+
+A **computed column** is a value worked out from the other columns of the same row, such as a full name or a net amount. You write it once on the table, and every query that reads it gets the same definition.
+
+Open the table on the Tables page, edit it, and choose **Computed column** in its Columns section. Give the column a name and an expression, then save the table. In a configuration file, list it under the table:
+
+```yaml
+tables:
+  - source_id: sales-pg
+    domain_id: sales
+    schema: public
+    table: orders
+    columns:
+      - name: amount
+      - name: discount
+    computed_columns:
+      - name: net_amount
+        expression: "amount - coalesce(discount, 0)"
+      - name: is_large
+        expression: "net_amount > 10000"
+```
+
+The expression is PostgreSQL SQL, whichever database holds the table. It can use another computed column, as `is_large` does here. Aggregates, window functions, subqueries and columns of other tables are refused when you save, and so are two columns that depend on each other. An aggregate over many rows belongs in a [metric](#metrics).
+
+You read a computed column in SQL by its name, like any stored one: in the select list, a filter, a join, a grouping or an ordering. It is read-only.
+
+```sql
+SELECT is_large, sum(net_amount)
+FROM sales.orders
+GROUP BY is_large;
+```
+
+The value is computed from what your role can read. If a column it uses is masked for you, the expression sees the masked value. If that column is hidden from you, the computed one is hidden too. A rule can also mask or hide the computed column itself.
+
+Provisa sends the expression to the source when the source can evaluate it exactly. Otherwise the engine computes it from the columns it reads. `EXPLAIN` says which of the two happened for each computed column. In [lineage](lineage.md), the computed column appears as its own step between the stored columns and whatever reads it, with its expression on the line.
+
 ## Metrics
 
 A **metric** is a named, governed aggregate definition with no grain of its own. The grain, meaning the dimensions the aggregate is broken out by, is bound by the caller at query time instead of at definition time. That's what sets a metric apart from a view. A view fixes the grain when it's created, and a metric stays open until it's queried.
@@ -653,7 +689,7 @@ A **metric** is a named, governed aggregate definition with no grain of its own.
 | `public` | no | `true` lists the metric in every domain instead of only the domains its tables belong to. It grants nothing: `visible_to` still decides who reads it. Defaults to `false` |
 | `from_fact` | — | Set automatically when the metric was generated from a fact measure |
 
-Column references inside the expression must be qualified with their table (`orders.amount`, not plain `amount`). An unqualified column is a hard error when the metric is expanded, and nothing lets it pass with a warning.
+Column references inside the expression must be qualified with their table (`orders.amount`). An unqualified column is a hard error when the metric is expanded, and nothing lets it pass with a warning.
 
 The metric repository validates the expression on every write. An expression that does not parse or
 contains no aggregate function is rejected; it is never stored.
@@ -750,7 +786,7 @@ The create/edit form offers a three-picker builder for fact-sourced metrics: cho
 fact table (filtered to `modelingRole=fact`), a measure column, and an aggregate function
 (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`). The datatype is derived automatically:
 `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type`.
-The expression textarea remains the escape hatch for arbitrary expressions.
+For anything else, type the expression yourself.
 
 ## Moving between engines
 

@@ -12,9 +12,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from collections.abc import Callable
@@ -27,15 +30,15 @@ from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable, Owner
 from provisa.auth.held_assignments import NoRoleHeld, may_act_cross_org
 from provisa.auth.standing import ReachInForce
 from provisa.auth.throttle import LockedOut
-from provisa.bolt import answer
-from provisa.bolt.packstream import pack_message, pack_records
+from provisa.bolt import answer, kept
+from provisa.bolt.packstream import pack_message, pack_records, unpack_fields
 from provisa.bolt.websocket import BoltWriter
 from provisa.compiler.directives import (
     NO_CACHE_HINT,
     cache_hint_for,
     extract_directives_from_cypher_comments,
 )
-from provisa.core import request_deadline
+from provisa.core import handed_failure, model_epochs, request_deadline
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import in_request_span as _in_request_span
 from provisa.security.rights import can_act_cross_org, capabilities_for_claims
@@ -44,8 +47,11 @@ from provisa.core.statement_warnings import warn
 from provisa.cypher.counters import count_unknown_warning, relationship_unread_warning
 
 if TYPE_CHECKING:
+    from provisa._encoders.http_graphql import BoltAnswer, BoltGrants, BoltStop
     from provisa.auth.held_assignments import SignIn
     from provisa.auth.standing import Standing
+    from provisa.core.statement_warnings import ServerWarning
+    from provisa.pgwire._pipeline import PulledAudit
 
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
@@ -53,6 +59,9 @@ _tracer = _get_tracer(__name__)
 # The most records written at once, between two looks at the request's deadline while a PULL streams
 # (REQ-1905).
 _DEADLINE_CHECK_ROWS = 256
+
+# The most rows of a kept read's answer taken at once: written to the client before more are.
+_KEPT_ROWS = 1024
 
 # How long a driver keeps a routing table: Neo4j's own default (dbms.routing_ttl, 300 seconds).
 _ROUTING_TTL_SECONDS = 300
@@ -154,9 +163,41 @@ class State(Enum):
 
 
 @dataclass
+class _KeptAnswer:
+    """An answer the compiled adapter reads and writes as its rows are pulled (REQ-2404)."""
+
+    answer: "BoltAnswer"
+    #: Ends the read of it, from another thread.
+    stop: "BoltStop"
+    facts: kept.Facts
+    #: Whether it is one of those its pool lets wait for their clients (``kept.Facts.half_read``).
+    waits: bool = False
+
+    def wait(self) -> bool:
+        """Whether it may keep its connection while its client takes its rows."""
+        if self.facts.small:
+            return False
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            self.waits = self.facts.half_read.acquire(blocking=False)
+        return self.waits
+
+    def let_go(self) -> None:
+        """It keeps no connection any more: another answer may."""
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            if self.waits:
+                self.waits = False
+                self.facts.half_read.release()
+
+
+@dataclass
 class _OpenResult:
     """A result of an explicit transaction that a later RUN of it set aside before all its records
-    were pulled: its client pulls the rest by its qid (Bolt 4+)."""
+    were pulled: its client pulls the rest by its qid (Bolt 4+). Each part is what :class:`_SignIn`
+    names so."""
 
     columns: list[str]
     rows: list[list[Any]] | answer.Records
@@ -164,6 +205,13 @@ class _OpenResult:
     offset: int
     deadline: request_deadline.Deadline | None
     stats: dict[str, Any]
+    given: int = 0
+    kept: _KeptAnswer | None = None
+    owed: "PulledAudit | None" = None
+    cut: "list[ServerWarning]" = field(default_factory=list)
+
+
+_OF_A_RESULT = tuple(f.name for f in dataclasses.fields(_OpenResult))
 
 
 @dataclass
@@ -220,6 +268,19 @@ class _SignIn:
     # ended with the last PULL/DISCARD, a RESET or a failure.
     deadline: request_deadline.Deadline | None = None
     offset: int = 0
+    # The records its client was given of it: those a DISCARD passed over are none.
+    given: int = 0
+    # REQ-2404: the answer, where a kept read gives it; ``rows`` holds none then.
+    kept: _KeptAnswer | None = None
+    # REQ-074: its audit record, which says how many records its client was given: written once
+    # the result ends. None of a kept read's, which records it itself.
+    owed: "PulledAudit | None" = None
+    # REQ-1949: what the answer says of its row limit, said to a client that read it to its end.
+    cut: "list[ServerWarning]" = field(default_factory=list)
+    # REQ-2404: the databases this sign-in may read kept reads of, and the number of the model
+    # (``model_epochs.current``) they were resolved under.
+    grants: "BoltGrants | None" = None
+    granted_under: int = 0
     # An explicit transaction's results, each named by the qid its RUN's SUCCESS gave: the one
     # buffered above while open (qid), and those a later RUN set aside unpulled (set_aside).
     # A driver holds several and pulls each by its qid; qids count from 0 at each BEGIN.
@@ -295,7 +356,23 @@ class BoltSession:
         self.state = State.FAILED
         self._end_all_requests()
 
+    @staticmethod
+    def _settle(
+        result: "_SignIn | _OpenResult", *, status: int = 200, to_the_end: bool = False
+    ) -> None:
+        """``result`` gives no more records: its audit record says how many it gave (REQ-074), and
+        a kept read of it that is still open is let go."""
+        owed, result.owed = result.owed, None
+        if owed is not None:
+            owed.done(status, result.given, to_the_end=to_the_end)
+        open_read, result.kept = result.kept, None
+        if open_read is not None:
+            open_read.answer.close()
+            open_read.let_go()
+
     def _end_request(self) -> None:
+        self._settle(self._sign_in)
+        self._sign_in.cut = []
         deadline, self._sign_in.deadline = self._sign_in.deadline, None
         if deadline is not None:
             deadline.stop()
@@ -307,6 +384,7 @@ class BoltSession:
         self._sign_in.last_qid = None
         set_aside, self._sign_in.set_aside = self._sign_in.set_aside, {}
         for result in set_aside.values():
+            self._settle(result)
             if result.deadline is not None:
                 result.deadline.stop()
 
@@ -314,15 +392,35 @@ class BoltSession:
         """The open result of the transaction stays pullable by its qid while another is current."""
         assert self._sign_in.qid is not None
         self._sign_in.set_aside[self._sign_in.qid] = _OpenResult(
-            self._sign_in.columns,
-            self._sign_in.rows,
-            self._sign_in.redirect,
-            self._sign_in.offset,
-            self._sign_in.deadline,
-            self._sign_in.stats,
+            **{name: getattr(self._sign_in, name) for name in _OF_A_RESULT}
         )
-        self._sign_in.deadline = None
+        self._sign_in.deadline = self._sign_in.kept = self._sign_in.owed = None
+        self._sign_in.cut = []
         self._sign_in.qid = None
+
+    def _make_way(self) -> None:
+        """Another RUN is about to be answered. The open result of a transaction stays pullable by
+        its qid; one of an auto-commit RUN that was never drained ends."""
+        if self._sign_in.qid is None:
+            self._end_request()
+        else:
+            self._set_current_aside()
+        for result in self._sign_in.set_aside.values():
+            if result.kept is not None:
+                self._read_whole(result.kept, result.deadline)
+
+    @staticmethod
+    def _read_whole(open_read: _KeptAnswer, deadline: request_deadline.Deadline | None) -> None:
+        """Read what is left of an open answer, to be pulled later: it gives its connection back,
+        for the next RUN may want the only one its source has (REQ-2404)."""
+        assert deadline is not None  # held until its last record is pulled
+        with contextlib.suppress(TimeoutError):  # its own, which a PULL of it is told
+            with (
+                request_deadline.bound(deadline),
+                request_deadline.cancel_on_deadline(open_read.stop.cancel),
+            ):
+                open_read.answer.read_whole()
+        open_read.let_go()
 
     def _select_result(self, meta: dict) -> bool:
         """Make the result a PULL or DISCARD names by its qid the buffered one. -1, or none, is
@@ -343,18 +441,15 @@ class BoltSession:
         if self._sign_in.qid is not None:
             self._set_current_aside()
         result = self._sign_in.set_aside.pop(qid)
-        self._sign_in.columns = result.columns
-        self._sign_in.rows = result.rows
-        self._sign_in.redirect = result.redirect
-        self._sign_in.stats = result.stats
-        self._sign_in.offset = result.offset
-        self._sign_in.deadline = result.deadline
+        for name in _OF_A_RESULT:
+            setattr(self._sign_in, name, getattr(result, name))
         self._sign_in.qid = qid
         return True
 
     def _result_done(self) -> None:
         """The buffered result has sent its last record: its request ends, and the transaction
         streams on while a result set aside is still open."""
+        self._settle(self._sign_in, to_the_end=True)
         self._end_request()
         if self.state == State.TX_STREAMING:
             self.state = State.TX_STREAMING if self._sign_in.set_aside else State.TX_READY
@@ -364,6 +459,7 @@ class BoltSession:
     def _fail_timed_out(self, deadline: request_deadline.Deadline) -> None:
         """REQ-1905: the request outran Bolt's request timeout — a FAILURE naming the transport
         and the setting, and nothing more of its result."""
+        self._settle(self._sign_in, status=500)
         self._sign_in.rows = []
         self._sign_in.offset = 0
         self.send_failure(
@@ -443,6 +539,11 @@ class BoltSession:
         # An import failure is a server fault, not an auth failure — propagate it.
         from provisa.api.app import state as app_state
 
+        if app_state.auth_config is None:
+            from provisa.auth import sign_in_turned_on
+
+            # REQ-120: another worker's setup may have turned it on.
+            sign_in_turned_on.confirm_off(app_state)
         if app_state.auth_config is None:
             if getattr(app_state, "auth_middleware_active", False):
                 # A real provider is active but its config is absent — misconfiguration.
@@ -759,11 +860,13 @@ class BoltSession:
             signed_in.default_role = default
         signed_in.identity = now.identity
         signed_in.standing = now.standing
+        signed_in.grants = None  # what it may read is resolved again (REQ-2404)
 
     def _end_open_results(self) -> None:
         """The results still open were read under roles, lists and attributes the session no longer
         acts under: each ends, and a message naming one is told so (REQ-2404)."""
         signed_in = self._sign_in
+        signed_in.grants = None
         signed_in.results_ended = True
         signed_in.ended.update(signed_in.set_aside)
         if signed_in.qid is not None:
@@ -1223,15 +1326,154 @@ class BoltSession:
 
     @_in_request_span(_tracer, "bolt.run", transport="bolt")  # REQ-1910
     async def handle_run(self, fields: list[Any]) -> None:
+        if self.state != State.FAILED and not await self._admitted():
+            return
+        await self._run(fields, kept.Ran())
+
+    @_in_request_span(_tracer, "bolt.run", transport="bolt")  # REQ-1910
+    async def handle_packed_run(self, message: bytes) -> None:
+        """:meth:`handle_run` of a RUN as it was packed: answered from a kept read when it may be
+        (REQ-2404), else read and run by Python."""
+        failure = None
+        if self.state != State.FAILED:
+            if not await self._admitted():
+                return
+            answered, failure = self._run_kept(message)
+            if answered:
+                return
+        ran = kept.observe(message)
+        try:
+            fields = unpack_fields(message[2:])
+        except Exception as exc:
+            log.warning("[BOLT] decode error: %s", exc)
+            self.handle_undecodable(msg.RUN, str(exc))
+            return
+        if failure is None:
+            await self._run(fields, ran)
+            return
+        from provisa.api.http_graphql import failure_of
+
+        # As a compiled adapter hands any request over: the read that failed raises what it failed
+        # with, and is not made again.
+        with handed_failure.handed(failure[0], failure_of(failure)):
+            await self._run(fields, ran)
+
+    def _run_kept(self, message: bytes) -> tuple[bool, tuple[Any, ...] | None]:
+        """Answer the RUN ``message`` from a read kept for a database Python resolved for this
+        sign-in. Whether it did; and when its read failed, how. Nothing was said to the client of
+        one it did not answer."""
+        signed_in = self._sign_in
+        adapter = kept.adapter()
+        if adapter is None:
+            return False, None
+        if signed_in.grants is None:
+            log.debug("[BOLT] RUN is Python's: its sign-in's databases are to be resolved")
+            return False, None
+        if signed_in.granted_under != model_epochs.current():
+            log.debug("[BOLT] RUN is Python's: the model moved since its databases were resolved")
+            signed_in.grants = None
+            return False, None
+        # REQ-2219: what it was granted goes with a list or an attribute that moved.
+        self._hold_to_reach()
+        begins = signed_in.tx_db
+        if signed_in.grants is None or not (begins is None or isinstance(begins, str)):
+            return False, None
+        from provisa._encoders.http_graphql import BoltStop
+
+        self._make_way()
+        started = time.monotonic()
+        deadline = request_deadline.open_request("bolt")
+        stop = BoltStop()
+        try:
+            with (
+                request_deadline.bound(deadline),
+                request_deadline.cancel_on_deadline(stop.cancel),
+            ):
+                answered, why, failure = signed_in.grants.run(
+                    adapter,
+                    message,
+                    begins=begins,
+                    major=self.bolt_version[0],
+                    left_s=deadline.remaining(),
+                    stop=stop,
+                    register=self._registered_numbers,
+                )
+        except TimeoutError:
+            deadline.stop()
+            return False, (0, "deadline", "", "", [], None)
+        except BaseException:
+            deadline.stop()
+            raise
+        if answered is None:
+            deadline.stop()
+            log.debug("[BOLT] RUN is Python's: %s", why or "its read failed")
+            return False, failure
+        facts: kept.Facts = answered.facts
+        self._observe_kept(facts, answered.rows, started)
+        signed_in.kept = open_read = _KeptAnswer(answered, stop, facts)
+        if answered.rows is None and not open_read.wait():
+            self._read_whole(open_read, deadline)  # its client may be long in taking its rows
+        warned = [json.loads(said) for said in answered.warnings]
+        self._opened(
+            facts.fields, [], deadline, [_notification(w["code"], w["message"]) for w in warned]
+        )
+        return True, None
+
+    def _observe_kept(self, facts: kept.Facts, rows: int | None, started: float) -> None:
+        """The facts of a RUN answered from a kept read on its span, and its metrics, as
+        ``request_facts.observe_plan`` gives those of a plan."""
+        from provisa.otel_compat import annotate_request, record_query
+
+        annotate_request(
+            provisa__route=facts.route,
+            provisa__engine=facts.engine,
+            provisa__statements=1,
+            provisa__sources=facts.sources,
+            db__source_id=facts.source_id,
+            provisa__status=200,
+            org_id=self._sign_in.org_id,
+            db__row_count=rows,
+        )
+        record_query(
+            transport="bolt",
+            route=facts.route,
+            engine=facts.engine,
+            status_code=200,
+            duration_ms=(time.monotonic() - started) * 1000,
+        )
+
+    def _registered_numbers(
+        self, nodes: dict[str, tuple[str, dict]], edges: dict[str, tuple[str, dict]]
+    ) -> tuple[dict[str, int], dict[str, int]]:
+        """The numbers of nodes and relationships a kept read met first (REQ-394). Called on this
+        thread, whose loop is running: the control plane is read on another's."""
+        from provisa.api.app import state as app_state
+        from provisa.core.connection_loop import run_on_own_thread
+        from provisa.core.request_context import serving
+        from provisa.gql.assembler import registered_numbers
+
+        try:
+            with serving(*self._serving()):
+                model_db = app_state.model_db  # the served org's: the other thread is bound to none
+                return run_on_own_thread(
+                    lambda: registered_numbers(nodes, edges, model_db),
+                    name="bolt-node-numbers",
+                ).result()
+        except Exception:
+            # The RUN is then Python's, which registers them itself and answers with what fails.
+            log.warning("[BOLT] a kept read's nodes were not registered", exc_info=True)
+            raise
+
+    async def _run(self, fields: list[Any], ran: kept.Ran) -> None:
+        """Python's own answer to a RUN of an admitted session. ``ran``: what it is told of the
+        read, for the next RUN like it to be answered without it."""
         cypher: str = fields[0] if fields else ""
         parameters: dict = fields[1] if len(fields) > 1 and isinstance(fields[1], dict) else {}
         extra: dict = fields[2] if len(fields) > 2 and isinstance(fields[2], dict) else {}
 
-        if self.state != State.FAILED and not await self._admitted():
-            return
-
         # db selection: autocommit RUN carries `db` in extra; explicit-tx inherits BEGIN's db.
         db = extra.get("db", self._sign_in.tx_db)
+        named = db
         # REQ-1235: under multi-tenancy the database name carries the org, <org>.provisa_<role>.
         from provisa.api.app import state as _app_state
         from provisa.api.env_routing import EnvironmentRefused
@@ -1283,7 +1525,9 @@ class BoltSession:
             and databases.may_be_created(db)
             and db.lower() in await self._created_databases(_app_state)
         ):
-            # A database the principal created names its home database (provisa.bolt.databases).
+            # A database the principal created names its home database (provisa.bolt.databases),
+            # until it is dropped: no kept read is found by its name.
+            ran.message = None
             resolved = self._resolve_db("provisa", derived_held)
 
         log.debug(
@@ -1383,11 +1627,7 @@ class BoltSession:
             # Bolt executes on the event loop (no thread hop), so a plain scope binds it. A connection
             # that named no principal (an unsecured deployment) is audited as the anonymous one.
             _audit_scope = audit_identity_scope(self._sign_in.user_id or ANONYMOUS_USER, "bolt")
-            if self._sign_in.qid is not None:
-                # Another RUN of the transaction: its open result stays pullable by its qid.
-                self._set_current_aside()
-            else:
-                self._end_request()  # a RUN over a result that was never drained ends that request
+            self._make_way()
             shield = request_deadline.shielded()
             deadline = request_deadline.open_request("bolt")
             from provisa.core.statement_warnings import collecting
@@ -1430,6 +1670,17 @@ class BoltSession:
                                 orgs=member_orgs,
                                 deliver=delivery,
                                 packed_for=self.bolt_version,
+                                ran=ran,
+                            )
+                            await self._keep(
+                                ran,
+                                _app_state,
+                                role_id,
+                                include_ops,
+                                named,
+                                cypher,
+                                parameters,
+                                columns,
                             )
                     # The result is ready only now: not handed over once the deadline has passed.
                     deadline.check()
@@ -1439,31 +1690,18 @@ class BoltSession:
             except Exception as exc:
                 deadline.stop()
                 request_deadline.let_go(exc)  # what the interrupted frames held is released now
+                _failed(ran, exc)
                 if deadline.fired and not deadline.ended_early:
                     # REQ-1905: whatever the RUN failed with, its deadline has passed.
                     self._fail_timed_out(deadline)
                     return
-                from provisa.api import graph_session
-                from provisa.bolt.run_failure import client_failure
-
-                refused = client_failure(exc, _app_state.federation_engine)
-                if refused is not None:
-                    # A statement refused on purpose, in its own words, as Cypher over HTTP answers
-                    # it (provisa.bolt.run_failure): the client's to read and fix.
-                    log.warning("[BOLT] RUN refused: %s", exc)
-                    self.send_failure(*refused)
-                    return
-                # Anything else is a fault in Provisa, never the client's mistake: said as one, with
-                # no internals, and logged here once with its traceback.
-                log.error("[BOLT] RUN failed with an internal fault", exc_info=exc)
-                self.send_failure(
-                    _INTERNAL_ERROR, graph_session.internal_failure(_INTERNAL_ERROR_MESSAGE, exc)
-                )
+                self._fail("RUN", exc)
                 return
             except BaseException:
                 # The connection's task was cancelled (or the process is exiting): nobody is answered,
                 # and the request ends here, before the session holds its deadline (REQ-1905).
                 deadline.stop()
+                _failed(ran, None)
                 raise
             finally:
                 with shield.lock:  # execution is over: this thread is inside no deadline's scope
@@ -1473,13 +1711,91 @@ class BoltSession:
             # REQ-1266, REQ-1503: always reset, whatever the RUN raised and wherever.
             reset_serving(_org_token)
 
+        owed = None if ran.plan is None else ran.plan.audit_pulled
+        if redirect is not None and owed is not None:
+            # REQ-1194: its rows are in the sink, all of them; none is pulled.
+            owed.done(200, redirect["row_count"], to_the_end=True)
+            owed = None
+        self._sign_in.redirect = redirect
+        self._sign_in.stats = {} if counted.unknown else counted.stats()
+        self._sign_in.owed = owed
+        self._sign_in.cut = [w for w in run_warnings if w.code in kept.CUT_CODES]
+        said = [
+            _notification(w.code, w.message) for w in run_warnings if w.code not in kept.CUT_CODES
+        ]
+        self._opened(columns, rows, deadline, said)
+
+    async def _keep(
+        self,
+        ran: kept.Ran,
+        app_state: Any,
+        role_id: str,
+        ops: bool,
+        database: Any,
+        cypher: str,
+        parameters: dict,
+        columns: list[str],
+    ) -> None:
+        """Keep the read ``ran`` was answered by, for the next RUN like it (REQ-2404). In the
+        RUN's own context."""
+        if ran.message is None or not (database is None or isinstance(database, str)):
+            return
+        from provisa.api import graph_session
+        from provisa._encoders.http_graphql import BoltGrants
+        from provisa.audit.context import ANONYMOUS_USER
+
+        signed_in = self._sign_in
+        if signed_in.grants is None or signed_in.granted_under != ran.under[0]:
+            signed_in.grants, signed_in.granted_under = BoltGrants(), ran.under[0]
+        identity = signed_in.identity
+        caller = kept.Caller(
+            org_id=self._bound_org(),
+            role_id=role_id,
+            user_id=signed_in.user_id or ANONYMOUS_USER,
+            graph_user=graph_session.ANONYMOUS
+            if identity is None
+            else graph_session.principal(app_state, identity)[0],
+            database=database,
+            ops=ops,
+            secured=identity is not None,
+        )
+        await ran.keep(app_state, caller, cypher, parameters, columns, signed_in.grants)
+
+    def _fail(self, what: str, exc: Exception) -> None:
+        """Answer the ``what`` that failed with ``exc``."""
+        from provisa.api import graph_session
+        from provisa.api.app import state as app_state
+        from provisa.bolt.run_failure import client_failure
+
+        refused = client_failure(exc, app_state.federation_engine)
+        if refused is not None:
+            # A statement refused on purpose, in its own words, as Cypher over HTTP answers
+            # it (provisa.bolt.run_failure): the client's to read and fix.
+            log.warning("[BOLT] %s refused: %s", what, exc)
+            self.send_failure(*refused)
+            return
+        # Anything else is a fault in Provisa, never the client's mistake: said as one, with
+        # no internals, and logged here once with its traceback.
+        log.error("[BOLT] %s failed with an internal fault", what, exc_info=exc)
+        self.send_failure(
+            _INTERNAL_ERROR, graph_session.internal_failure(_INTERNAL_ERROR_MESSAGE, exc)
+        )
+
+    def _opened(
+        self,
+        columns: list[str],
+        rows: list[list[Any]] | answer.Records,
+        deadline: request_deadline.Deadline,
+        notifications: list[dict[str, Any]],
+    ) -> None:
+        """The RUN is answered: its result is the open one, and the client is told so."""
         self._sign_in.results_ended = False
         self._sign_in.columns = columns
         self._sign_in.rows = rows
-        self._sign_in.redirect = redirect
-        self._sign_in.stats = {} if counted.unknown else counted.stats()
-        self._sign_in.offset = 0
+        self._sign_in.offset = self._sign_in.given = 0
         self._sign_in.deadline = deadline  # held until the records have been pulled
+        if self._sign_in.kept is not None:
+            self._sign_in.redirect, self._sign_in.stats = None, {}
 
         in_tx = self.state in (State.TX_READY, State.TX_STREAMING)
         self.state = State.TX_STREAMING if in_tx else State.STREAMING
@@ -1493,16 +1809,6 @@ class BoltSession:
             meta["qid"] = self._sign_in.qid
         else:
             self._sign_in.last_qid = None
-        notifications = [
-            {
-                "code": f"Provisa.{w.code}",
-                "severity": "WARNING",
-                "category": "GENERIC",
-                "title": w.code,
-                "description": w.message,
-            }
-            for w in run_warnings
-        ]
         note = self._license_nag_notification()  # REQ-1137
         if note is not None:
             notifications.append(note)
@@ -1532,22 +1838,108 @@ class BoltSession:
             "description": text.replace("\n", " "),
         }
 
+    async def pull(self, fields: list[Any]) -> None:
+        """:meth:`handle_pull`, of a kept read's answer too, whose records are read as they are
+        sent: the client takes some before more are read, so few are held (REQ-2404)."""
+        n = self._pulls(fields)
+        if n is None:
+            return
+        if self._sign_in.kept is None:
+            self._pull_rows(n)
+        else:
+            await self._pull_kept(self._sign_in.kept, n)
+
     def handle_pull(self, fields: list[Any]) -> None:
+        n = self._pulls(fields)
+        if n is not None:
+            self._pull_rows(n)
+
+    def _pulls(self, fields: list[Any]) -> int | None:
+        """How many records a PULL asks of the result it names, now the current one; None when the
+        client has its answer."""
         if self.state == State.FAILED:
             self.send_ignored()
-            return
+            return None
         if self.state not in (State.STREAMING, State.TX_STREAMING):
             self.send_failure(
                 "Neo.ClientError.Request.Invalid",
                 f"Cannot PULL in state {self.state.name}",
             )
-            return
+            return None
 
         meta: dict = fields[0] if fields and isinstance(fields[0], dict) else {}
         if not self._select_result(meta):
-            return
-        n = meta.get("n", -1)
+            return None
+        return meta.get("n", -1)
 
+    async def _pull_kept(self, open_read: _KeptAnswer, n: int) -> None:
+        deadline = self._sign_in.deadline
+        assert deadline is not None  # held until its last record is pulled
+        sent = size = 0
+        more, cut = True, False
+        failure: tuple[Any, ...] | None = None
+        try:
+            with request_deadline.bound(deadline):
+                while more and failure is None:
+                    most = _KEPT_ROWS if n == -1 else min(max(n - sent, 0), _KEPT_ROWS)
+                    with request_deadline.cancel_on_deadline(open_read.stop.cancel):
+                        data, rows, more, cut, failure = open_read.answer.take(most)
+                    if data:
+                        self.writer.write(data)
+                        size += len(data)
+                    sent += rows
+                    self._sign_in.given += rows
+                    if n != -1 and sent >= n:
+                        break
+                    if more:
+                        await self.writer.drain()
+        except TimeoutError:
+            failure = (0, "deadline", "", "", [], None)
+        finally:
+            if size:
+                from provisa.core.egress import report
+
+                report(self._sign_in.org_id, size)
+        if failure is not None:
+            self._fail_kept("PULL", open_read, deadline, failure)
+            return
+        if not more and cut:
+            self._say_cut(open_read.facts)
+        self._pulled(has_more=more)
+
+    def _say_cut(self, facts: kept.Facts) -> None:
+        """REQ-1949: a kept read's answer, given to its end, was cut at its row limit."""
+        from provisa.compiler.row_limit import cut_warning
+
+        assert facts.row_limit is not None  # only a limit cuts one
+        self._sign_in.cut = [cut_warning(facts.row_limit)]
+
+    def _fail_kept(
+        self,
+        what: str,
+        open_read: _KeptAnswer,
+        deadline: request_deadline.Deadline,
+        failure: tuple[Any, ...],
+    ) -> None:
+        """The answer of a kept read ended with ``failure`` after its client was told it began."""
+        open_read.answer.expired()  # its record says so, when the read has not said it
+        if failure[1] == "deadline":
+            self._fail_timed_out(deadline)
+            return
+        from provisa.api.http_graphql import failure_of
+        from provisa.core.request_context import serving
+
+        if failure[1] == "unwritten":
+            # Its first rows were written, and a later one holds what only Python writes.
+            exc = RuntimeError(f"a kept read's answer ended part way: {failure[3]}")
+        else:
+            exc = failure_of(failure)()
+            if not isinstance(exc, Exception):
+                raise exc
+        with serving(*self._serving()):  # what a failure is told as is the org's
+            self._fail(what, exc)
+
+    def _pull_rows(self, n: int) -> None:
         log.debug(
             "[BOLT] PULL n=%d offset=%d total_rows=%d",
             n,
@@ -1576,6 +1968,7 @@ class BoltSession:
                 sent, size = self.send_records(self._sign_in.rows, self._sign_in.offset, count)
                 batch_bytes += size
                 self._sign_in.offset += sent
+                self._sign_in.given += sent
                 rows_sent += sent
         finally:
             # Reported even on a mid-batch exception, so bytes for rows actually written are never
@@ -1589,11 +1982,17 @@ class BoltSession:
             self._fail_timed_out(deadline)
             return
 
-        has_more = self._sign_in.offset < len(self._sign_in.rows)
+        self._pulled(has_more=self._sign_in.offset < len(self._sign_in.rows))
+
+    def _pulled(self, *, has_more: bool) -> None:
+        """A PULL has given the records it asked for."""
         auto_commit = self.state == State.STREAMING
+        cut = self._sign_in.cut
         if not has_more:
             self._result_done()
         summary: dict = {"has_more": has_more, "t_last": 0, "type": "r"}
+        if not has_more and cut:
+            summary["notifications"] = [_notification(w.code, w.message) for w in cut]  # REQ-1949
         if not has_more and auto_commit:
             summary["bookmark"] = _bookmark()  # an auto-commit unit of work ends here
         if not has_more and self._sign_in.redirect is not None:
@@ -1610,20 +2009,59 @@ class BoltSession:
         if not self._select_result(meta):
             return
         n = meta.get("n", -1)
-        if n == -1:
-            self._sign_in.offset = len(self._sign_in.rows)
+        rows = len(self._sign_in.rows)
+        # REQ-1949: a client that leaves the rest is not told whether it was cut.
+        left = self._sign_in.kept is not None or self._sign_in.offset < rows
+        if n == -1 and left:
+            self._settle(self._sign_in)
+            self._sign_in.cut = []
+        if self._sign_in.kept is not None:
+            skipped = self._skip_kept(self._sign_in.kept, n)
+            if skipped is None:
+                return
+            has_more = skipped
         else:
-            self._sign_in.offset = min(self._sign_in.offset + n, len(self._sign_in.rows))
-        has_more = self._sign_in.offset < len(self._sign_in.rows)
+            self._sign_in.offset = rows if n == -1 else min(self._sign_in.offset + n, rows)
+            has_more = self._sign_in.offset < rows
         auto_commit = self.state == State.STREAMING
+        cut = self._sign_in.cut
         if not has_more:
             self._result_done()
         summary: dict = {"has_more": has_more}
+        if not has_more and cut:
+            summary["notifications"] = [_notification(w.code, w.message) for w in cut]  # REQ-1949
         if not has_more and auto_commit:
             summary["bookmark"] = _bookmark()
         if not has_more and self._sign_in.stats:
             summary["stats"] = self._sign_in.stats
         self.send_success(summary)
+
+    def _skip_kept(self, open_read: _KeptAnswer, n: int) -> bool | None:
+        """Pass over ``n`` records of a kept read's answer: whether more are left, or None when it
+        failed and the client is told so."""
+        deadline = self._sign_in.deadline
+        assert deadline is not None  # held until its last record is pulled
+        failure: tuple[Any, ...] | None = None
+        more, cut, skipped = True, False, 0
+        try:
+            with (
+                request_deadline.bound(deadline),
+                request_deadline.cancel_on_deadline(open_read.stop.cancel),
+            ):
+                while more and failure is None:
+                    most = min(max(n - skipped, 0), _KEPT_ROWS)
+                    _data, rows, more, cut, failure = open_read.answer.skip(most)
+                    skipped += rows
+                    if skipped >= n:
+                        break
+        except TimeoutError:
+            failure = (0, "deadline", "", "", [], None)
+        if failure is not None:
+            self._fail_kept("DISCARD", open_read, deadline, failure)
+            return None
+        if not more and cut:
+            self._say_cut(open_read.facts)
+        return more
 
     def handle_route(self, fields: list[Any]) -> None:
         """ROUTE {routing context} [bookmarks] {db}: this server is the router, the reader and the
@@ -1673,6 +2111,28 @@ class BoltSession:
 
 
 # ── Cypher execution ───────────────────────────────────────────────────────────
+
+
+def _notification(code: str, message: str) -> dict[str, Any]:
+    """A server warning (REQ-1350) as a SUCCESS says it."""
+    return {
+        "code": f"Provisa.{code}",
+        "severity": "WARNING",
+        "category": "GENERIC",
+        "title": code,
+        "description": message,
+    }
+
+
+def _failed(ran: kept.Ran, exc: Exception | None) -> None:
+    """The RUN failed once its read had succeeded (a value of an answer that cannot be written):
+    the record held back for its client's pulls says so, and that none was given. ``exc``: None
+    when nobody is left to be answered."""
+    from provisa.audit.pipeline import failed_status
+
+    owed = None if ran.plan is None else ran.plan.audit_pulled
+    if owed is not None:
+        owed.done(200 if exc is None else failed_status(exc), 0, to_the_end=False)
 
 
 def _bolt_label_map(
@@ -2149,7 +2609,7 @@ def _parse_metric_dimensions(tok: str) -> list[str]:
 
 
 async def _maybe_invoke_metric_call(
-    cypher: str, role_id: str, app_state
+    cypher: str, role_id: str, app_state, ran: kept.Ran | None = None
 ) -> tuple[list[str], list[list[Any]]] | None:
     """If *cypher* is ``CALL provisa.metric(name, dimensions)``, run the metric read (REQ-1319).
 
@@ -2187,6 +2647,8 @@ async def _maybe_invoke_metric_call(
         cache_hint=NO_CACHE_HINT,
         sdl_joins=False,
     )
+    if ran is not None:
+        ran.pulls(plan)
     result = await _execute_plan(plan)
     return list(result.column_names), [list(row) for row in result.rows]
 
@@ -2201,12 +2663,18 @@ async def _execute_cypher(
     orgs: list[str] | None = None,
     internal: bool = False,
     packed_for: tuple[int, int] | None = None,
+    ran: kept.Ran | None = None,
+    columnar: Any = None,
 ) -> tuple[list[str], Any, dict | None]:
     """Run Cypher through the Provisa pipeline; return (columns, rows-of-values, redirect-handle).
 
     ``packed_for``: the Bolt version of the client whose RUN this is. The rows of a governed read
     may then be its records (``answer.Records``), packed from the engine's batches (REQ-2404); of
-    anything else, and with none given, they are values.
+    anything else, and with none given, they are values. ``ran``: that RUN, told of the plan whose
+    rows its client pulls.
+
+    ``columnar`` (a ``graph_analytics.columnar.Reading`` or None): the rows of a governed read that
+    returns no node or relationship itself are then its columns (``columnar.Columns``, REQ-2448).
 
     ``internal``: a read the graph session's own write makes (REQ-2176), whose nodes and
     relationships keep their graph identities, as a read of a session holding ephemeral objects
@@ -2268,7 +2736,7 @@ async def _execute_cypher(
     # REQ-1319: `CALL provisa.metric(name, dimensions)` — grain-closed metric read through the
     # same governed path as Cypher-compiled SQL. Checked before command dispatch: the dotted
     # name can never collide with a registered command (command names are bare identifiers).
-    metric_rows = await _maybe_invoke_metric_call(cypher, role_id, app_state)
+    metric_rows = await _maybe_invoke_metric_call(cypher, role_id, app_state, ran)
     if metric_rows is not None:
         return (*metric_rows, None)
 
@@ -2362,9 +2830,11 @@ async def _execute_cypher(
     involved = ephemeral_read.involved(temp)
 
     sent = cypher
+    shared = True  # one found kept is, and translate() says of the one it makes
 
     # REQ-2404: the translation and whether it is one to keep; None for a write.
     async def translate(cypher: str, parameters: dict) -> tuple[CypherTranslation | None, bool]:
+        nonlocal shared
         # Try write path first; fall through to read path if it doesn't parse as a write.
         from provisa.cypher.write_translator import CypherWriteParseError, parse_cypher_write
 
@@ -2440,7 +2910,8 @@ async def _execute_cypher(
             left_out=left_out,  # REQ-2426
             node_ids=put.columns,
         )
-        return made, put.kept and not composed
+        shared = put.kept and not composed
+        return made, shared
 
     translation = (
         (await translate(cypher, parameters))[0] if involved else await kept.planned(translate)
@@ -2475,11 +2946,23 @@ async def _execute_cypher(
         # REQ-1897: an opted-in read is looked up in the response cache before it is routed.
         serve_cached=True,
         sdl_joins=False,
+        # REQ-2404: Bolt keeps the reads of an engine that lends its connections. A small table
+        # such a read joins is read there, its rows not put into the statement (REQ-236).
+        keeps_compiled=ran is not None and app_state.federation_engine.lends_reads,
     )
+    if ran is not None:
+        ran.pulls(plan)
+    if columnar is not None and not graph_vars:
+        from provisa.graph_analytics.columnar import answered
+
+        found = await answered(plan, app_state, translation, columnar)
+        return found.names, found, None
     if packed_for is None or internal or involved:
         result = await _execute_plan(plan)
     else:
-        result = await answer.read(plan, app_state, translation, packed_for)
+        result = await answer.read(
+            plan, app_state, translation, packed_for, ran if shared else None
+        )
         if isinstance(result, tuple):
             return (*result, None)
     if result.redirect is not None:

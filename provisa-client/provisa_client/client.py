@@ -11,12 +11,28 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 import pyarrow as pa
 import pyarrow.flight as fl
+
+from provisa_client.parquet import SavedParquet, save
+
+
+def flight_location(base_url: str, port: int, flight_tls: bool | None) -> str:
+    """The Arrow Flight address of the server at ``base_url`` (REQ-1228).
+
+    ``flight_tls`` left ``None`` follows the scheme: a deployment that serves its API over https
+    serves Flight over TLS from the same certificate. Over ``grpc+tls`` pyarrow checks the server's
+    certificate and host name, and a server that fails the check, or answers in plaintext, fails
+    the call: nothing retries it over ``grpc``, where the token would travel in the clear."""
+    parsed = urlparse(base_url)
+    host = parsed.hostname or "localhost"
+    use_tls = parsed.scheme == "https" if flight_tls is None else flight_tls
+    return f"{'grpc+tls' if use_tls else 'grpc'}://{host}:{port}"
 
 
 class ProvisaClient:
@@ -32,6 +48,9 @@ class ProvisaClient:
             that names none; a single-tenant deployment has no org to name, so leave it ``None``.
             Sent as ``X-Org-Provisa`` over HTTP and as ``org`` in an Arrow Flight ticket.
         flight_port: Port of the Arrow Flight server (default: 8815).
+        flight_tls: Whether Arrow Flight is dialled over TLS (REQ-1228). ``None`` (the default)
+            follows ``url``: TLS for https. Pass it to override, e.g. ``False`` for an https API
+            in front of a plaintext Flight port on a private network.
     """
 
     def __init__(
@@ -42,12 +61,14 @@ class ProvisaClient:
         role: str | None = None,
         org: str | None = None,
         flight_port: int = 8815,
+        flight_tls: bool | None = None,
     ) -> None:
         self._base = url.rstrip("/")
         self._token = token
         self._role = role
         self._org = org
         self._flight_port = flight_port
+        self._flight_tls = flight_tls
 
     # ── HTTP / GraphQL ────────────────────────────────────────────────────
 
@@ -122,8 +143,7 @@ class ProvisaClient:
     # ── Arrow Flight ──────────────────────────────────────────────────────
 
     def _flight_client(self) -> fl.FlightClient:  # pyright: ignore[reportPrivateImportUsage]
-        host = urlparse(self._base).hostname or "localhost"
-        return fl.connect(f"grpc://{host}:{self._flight_port}")  # pyright: ignore[reportPrivateImportUsage]
+        return fl.connect(flight_location(self._base, self._flight_port, self._flight_tls))  # pyright: ignore[reportPrivateImportUsage]
 
     def _flight_call_options(self) -> fl.FlightCallOptions:  # pyright: ignore[reportPrivateImportUsage]
         """The credential and role for a Flight call that carries no ticket (``list_flights``):
@@ -161,6 +181,8 @@ class ProvisaClient:
         as_of: str | None = None,
     ) -> pa.Table:
         """Execute a GraphQL, SQL, or Cypher query via Arrow Flight. Returns a pyarrow Table.
+        ``variables``: a GraphQL query's variables, or a Cypher query's parameters by name
+        without the ``$``.
         ``as_of``: an ISO 8601 time the query reads bitemporal materialized views as of."""
         reader = self._flight_client().do_get(self._flight_ticket(query, variables, as_of))
         return reader.read_all()
@@ -172,8 +194,23 @@ class ProvisaClient:
         *,
         as_of: str | None = None,
     ):
-        """Execute a GraphQL, SQL, or Cypher query via Arrow Flight. Returns a pandas DataFrame."""
+        """:meth:`flight`, answered as a pandas DataFrame."""
         return self.flight(query, variables, as_of=as_of).to_pandas()
+
+    def flight_parquet(
+        self,
+        query: str,
+        path: str | os.PathLike[str],
+        variables: dict[str, Any] | None = None,
+        *,
+        as_of: str | None = None,
+        replace: bool = False,
+    ) -> SavedParquet:
+        """:meth:`flight`, written to the Parquet file ``path`` as it arrives (REQ-2070): the
+        client holds some of the rows at a time, never all of them. A read that fails leaves no
+        file under that name. A file already there is refused, unless ``replace``."""
+        ticket = self._flight_ticket(query, variables, as_of)
+        return save(lambda: self._flight_client().do_get(ticket), path, replace=replace)
 
     # ── Catalog / discovery ───────────────────────────────────────────────
 

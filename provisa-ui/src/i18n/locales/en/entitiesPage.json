@@ -191,6 +191,7 @@
       "accepted": "Aliases added: {{count}}.",
       "declined": "Aliases declined: {{count}}.",
       "empty": "No alias suggestions.",
+      "hidden": "Hidden from your role: {{count}}",
       "signal": {
         "match": "Match score",
         "similarity": "Name similarity",

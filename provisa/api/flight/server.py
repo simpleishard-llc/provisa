@@ -512,6 +512,18 @@ def _ticket_budget(query: str, role_id: str, role: dict[str, Any]) -> tuple[floa
     return own / 1000.0, f"role {role_id!r} max_query_time_ms"
 
 
+def _ticket_variables(request: dict[str, object]) -> dict[str, object]:  # REQ-352
+    """The values of a Cypher query's parameters: the ticket's ``variables``, the option every
+    client sends a query's values in, whatever its language. One that is not an object is
+    refused by name."""
+    variables = request.get("variables")
+    if variables is None:  # the query was sent without values
+        return {}
+    if not isinstance(variables, dict):
+        raise _flight_error(f"ticket option variables must be a JSON object, not {variables!r}")
+    return variables
+
+
 def _ticket_as_of(request: dict[str, object]) -> str | None:  # REQ-1163
     """The time travel a ticket reads bitemporal materialized views with: its ``as_of`` option,
     an ISO 8601 time or range on the view's clock, and its ``as_recorded`` option, an ISO 8601
@@ -829,10 +841,13 @@ class ProvisaFlightServer(
         Mirrors pgwire's fail-closed reading of the same state: a live auth middleware with no
         resolved ``auth_config`` is a misconfiguration, and a secured server must never degrade
         to trust mode because its config went missing."""
+        from provisa.auth.access_watch import Unconfirmed
         from provisa.auth.bearer import auth_active
 
         try:
             return auth_active(self._state, "flight")
+        except Unconfirmed as exc:
+            raise flight.FlightUnavailableError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         except RuntimeError as exc:
             raise _flight_error(str(exc)) from exc
 
@@ -2108,8 +2123,7 @@ class ProvisaFlightServer(
         if not request.get("role"):
             raise _flight_error("role is required")
         role_id = str(request["role"])
-        params_obj = request.get("params") or {}
-        params: dict[str, object] = params_obj if isinstance(params_obj, dict) else {}
+        params = _ticket_variables(request)
 
         ctx = self._state.contexts.get(role_id)
         if ctx is None:

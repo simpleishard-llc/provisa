@@ -136,7 +136,7 @@ flowchart TD
 | **Matérialiser** | La source n'a pas de connecteur de fédération ; récupérer et mettre en cache vers S3/PG d'abord |
 | **Mutation** | Une écriture : le pilote propre de la source quand elle en a un ; sinon le moteur, via un connecteur qui écrit la source |
 
-Le routage consomme la sortie de l'étape d'optimisation post-gouvernance, jamais le SQL gouverné pré-optimisation. La gouvernance peut AJOUTER des sources (prédicats de sous-requête RLS) ; l'étape d'optimisation peut les RETIRER (inlining VALUES-CTE de table chaude, réécritures de cache API, élagage de branche union). Une requête fédérée qui s'effondre en une seule source live après inlining est donc re-routée comme directe.
+Le routage consomme la sortie de l'étape d'optimisation post-gouvernance. La gouvernance peut AJOUTER des sources (prédicats de sous-requête RLS) ; l'étape d'optimisation peut les RETIRER (inlining VALUES-CTE de table chaude, réécritures de cache API, élagage de branche union). Une requête fédérée qui s'effondre en une seule source live après inlining est donc re-routée comme directe.
 
 ### Requêtes multi-racine {: #multi-root-queries }
 
@@ -188,7 +188,7 @@ L'étape d'optimisation réécrit l'instruction gouvernée de façons valables s
 
 ### Planifier et router {: #plan-and-route }
 
-Atterrir sur le moteur de fédération est le comportement par défaut ; le routage lit les sources optimisées, jamais les sources gouvernées. Une instruction ne s'exécute directement sur sa source que lorsqu'elle passe les six portes dans l'ordre. La première qu'elle échoue nomme la raison.
+Atterrir sur le moteur de fédération est le comportement par défaut, et le routage lit les sources optimisées. Une instruction ne s'exécute directement sur sa source que lorsqu'elle passe les six portes dans l'ordre. La première qu'elle échoue nomme la raison.
 
 | Porte | Ce qu'elle vérifie |
 |---|---|
@@ -361,11 +361,13 @@ Les identifiants pour le stockage cloud voyagent dans le `federation_hints` de l
 
 ### Écritures de matérialisation columnaire {: #columnar-materialization-writes }
 
-`Connection.bulk_copy` dans `provisa/core/database.py` choisit le chemin d'ingestion en masse le plus rapide par dialecte de magasin : `COPY` binaire (`copy_records_to_table` d'asyncpg) pour les magasins PostgreSQL, et une seule instruction préparée `executemany` pour tous les autres magasins relationnels. Le magasin embarqué DuckDB atterrit via `land_duckdb_native` dans `store_connection.py` : un seul appel `executemany` pour tout le lot, jamais une boucle ligne par ligne.
+`Connection.bulk_copy` dans `provisa/core/database.py` choisit le chemin d'ingestion en masse le plus rapide par dialecte de magasin : `COPY` binaire (`copy_records_to_table` d'asyncpg) pour les magasins PostgreSQL, et une seule instruction préparée `executemany` pour tous les autres magasins relationnels. Le magasin embarqué DuckDB atterrit via `land_duckdb_native` dans `store_connection.py` : un seul appel `executemany` pour tout le lot.
 
 ## Redirection de résultat volumineux {: #large-result-redirect }
 
 Les résultats dépassant un seuil de lignes sont redirigés vers un stockage compatible S3 (MinIO) au lieu d'être retournés en ligne.
+
+Une réponse GraphQL en JSON sur HTTP fait exception. Elle est diffusée en ligne quelle que soit sa taille et n'est redirigée que lorsque la requête le demande. Provisa écrit la liste de chaque champ racine dans Redis à mesure que les lignes arrivent, puis diffuse le corps à partir de là. Voir [Dimensionner Redis pour les grandes réponses GraphQL](configuration.md#size-redis-for-large-graphql-answers).
 
 ### Modes de redirection {: #redirect-modes }
 
@@ -395,10 +397,10 @@ Un fichier plus ancien que `redirect.ttl` reçoit une réponse 404 et est suppri
 | En-tête | Effet |
 | -------- | -------- |
 | `X-Provisa-Redirect-Format: <mime>` | Redirige dans ce format (implique force sauf si seuil défini) |
-| `X-Provisa-Redirect-Threshold: N` | Redirige seulement si le résultat dépasse N lignes |
-| `X-Provisa-Redirect: true` | Force la redirection en utilisant le format par défaut |
+| `X-Provisa-Redirect-Threshold: N` | Rediriger si le résultat dépasse N lignes, sinon répondre en ligne ; N ne peut pas dépasser le seuil de l'opérateur |
+| `X-Provisa-Redirect: true` | Forcer la redirection quelle que soit la taille, dans le format par défaut sauf si un format est nommé |
 
-Ces en-têtes implémentent la redirection contrôlée par le client.
+Ces en-têtes mettent en œuvre la redirection contrôlée par le client. Ils s'appliquent à `/data/graphql`, `/data/sql`, `/data/rest`, `/data/jsonapi` et `/data/cypher`. Les en-têtes de format et de seuil n'ont besoin d'aucun autre en-tête. gRPC prend les mêmes noms comme métadonnées d'appel, et Bolt prend `provisa_redirect`, `provisa_redirect_format` et `provisa_redirect_threshold` comme métadonnées de transaction. En GraphQL, `@redirect(format:, threshold:)` sur l'opération fait la même chose que les en-têtes.
 
 **Réponse :**
 
@@ -581,7 +583,7 @@ La boucle de rafraîchissement s'exécute toutes les 30 secondes, vérifie `get_
 | `api_source/` | Sources API REST/GraphQL/gRPC avec cache PG |
 | `kafka/` | Sources de sujet Kafka, sink, Schema Registry |
 | `auth/` | Fournisseurs d'auth enfichables, middleware, mappage de rôle |
-| `core/` | Config, modèles, DB, dépôts, secrets ; le modèle de rôle prend en charge `parent_role_id` et `flatten_roles()` pour l'héritage de rôle récursif |
+| `core/` | Config, modèles, DB, dépôts, secrets ; le modèle de rôle prend en charge `parents` et `flatten_roles()` pour l'héritage de rôles ; `standard_roles.yaml` définit les rôles standard |
 | `hasura_v2/` | Convertisseur métadonnées Hasura v2 → config Provisa |
 | `ddn/` | Convertisseur supergraph Hasura DDN → config Provisa |
 | `mongodb/` | Connecteur de source MongoDB |
@@ -608,7 +610,7 @@ L'API GraphQL admin Strawberry est montée sur `/admin/graphql` (port HTTP 8001)
 
 Les paramètres sont **propres à chaque organisation** : les choix de chaque organisation se superposent à la configuration du déploiement et s'appliquent dès la requête suivante, sans redémarrage.
 
-**Affectations de modèle par opération.** Sept opérations ont chacune un vendeur et une chaîne de modèle configurables :
+**Affectations de modèle par opération.** Huit opérations ont chacune un vendeur et une chaîne de modèle configurables :
 
 | Opération | Ce qu'elle pilote |
 | --------- | -------------- |
@@ -619,6 +621,7 @@ Les paramètres sont **propres à chaque organisation** : les choix de chaque or
 | `table_selection` | Choix des tables à inclure dans le prompt NL |
 | `mcp_chat` | La boucle d'utilisation d'outils du panneau de l'assistant de chat |
 | `glossary_term_finding` | Trouver des termes. Elle n'a pas de défaut : une analyse est refusée tant qu'aucun n'est choisi |
+| `library_pdf_structure` | Lire un PDF non structuré ou un document en texte brut dans la bibliothèque de référence. Elle n'a pas de valeur par défaut : voir [Lire un PDF non structuré](#reading-an-unstructured-pdf) |
 
 Le champ vendeur accepte tout vendeur compatible `aisuite` (`anthropic`, `openai`, `groq`, `mistral`, `cohere`, et d'autres) ou un endpoint local (`ollama`, `lmstudio`). Une chaîne de modèle vide retire la surcharge de l'org et revient au défaut de déploiement.
 
@@ -627,6 +630,50 @@ Le champ vendeur accepte tout vendeur compatible `aisuite` (`anthropic`, `openai
 **Registre de modèle vectoriel.** Une liste de modèles d'embedding (champs : `id`, `provider`, `dimensions`, `api_key_env` et `base_url` optionnels, drapeau `enabled`). Remplacement de liste complète : chaque entrée doit avoir `id`, `provider`, et `dimensions` sinon l'écriture est rejetée `400`.
 
 **Clés d'API.** La clé d'API LLM de chaque fournisseur est stockée chiffrée via `provisa.core.org_secrets` (voir plus bas). La réponse de `GET` indique seulement si une clé est définie pour chaque fournisseur et ne renvoie jamais la valeur. Envoyer une chaîne vide pour un fournisseur efface sa clé. Sur une installation d'une seule organisation, les appels vers ce fournisseur utilisent alors la variable d'environnement du déploiement. Sur un serveur de plusieurs organisations, le fournisseur n'a pas de clé et ses appels sont refusés. Voir [D'où vient une clé d'IA](secrets.md#where-an-ai-key-comes-from).
+
+
+### Lire un PDF non structuré {: #reading-an-unstructured-pdf }
+
+Cette section couvre les documents en texte brut (`.txt`) aussi bien que les PDF.
+
+Un PDF avec des signets, des numéros de titre qui se suivent ou des titres nettement distincts du corps du texte est lu par les seules règles de la bibliothèque de référence. Le texte brut est lu par les mêmes règles, avec les indices qu'il peut porter : une ligne courte isolée, des capitales, une ligne soulignée par une rangée de `=` ou de `-`, une ligne terminée par un deux-points au-dessus d'un bloc indenté, et des lignes vides entre les blocs. Un document qui n'a rien de tout cela est lu par position, et ses sections sont des estimations. Pour un tel document, le modèle de l'organisation peut décider de la façon dont il est lu.
+
+Le modèle reçoit un échantillon des lignes du document et les règles de lecture, et répond avec le profil de lecture du document :
+
+- où se trouve sa table des matières, ou qu'il n'y en a pas ;
+- où se trouve son index, ou qu'il n'y en a pas ;
+- ce qui marque chaque niveau de titre.
+
+Un PDF et un texte brut diffèrent dans la façon dont le profil situe ces éléments :
+
+|  | PDF | Texte brut |
+|---|---|---|
+| Chaque ligne échantillonnée porte | sa page, son texte, son style (taille, gras, italique, police, capitales), son numéro de titre, et si elle est isolée | son numéro de ligne, son texte, ses indices, son nombre de mots, si elle ouvre un bloc, et son numéro de titre |
+| La table des matières et l'index sont situés par | page | ligne |
+| Un niveau de titre est marqué par | taille, gras, italique, tout en capitales, numéro de titre, police | tout en capitales, numéro de titre, soulignement (`=` ou `-`), ligne isolée, deux-points au-dessus d'un bloc indenté, nombre maximal de mots |
+
+Par exemple, le niveau 1 d'un PDF peut être en gras, 14 pt, tout en capitales, et son niveau 2 numéroté 1.2, en gras. Le niveau 1 d'un texte brut peut être tout en capitales et souligné par `=`, et son niveau 2 numéroté 1.2.
+
+Les règles appliquent ensuite ce profil à chaque ligne. La table des matières et l'index sont laissés hors des sections et des passages, comme dans tout autre document. Un profil qui ne convient pas au document n'est pas utilisé, et les règles lisent le document seules. Un profil ne convient pas quand :
+
+- un niveau de titre nomme un indice que le format ne porte pas, comme une taille de police dans un texte brut ;
+- il situe sa table des matières ou son index par page dans un texte brut, ou par ligne dans un PDF ;
+- sa table des matières ou son index dépasse la fin du document ;
+- sa table des matières et son index se chevauchent ;
+- il ne nomme ni table des matières, ni index, ni niveau de titre ;
+- il écarte toutes les pages ou toutes les lignes ;
+- un niveau de titre a le style du corps du texte, sans numéro de titre pour le distinguer ;
+- aucune ligne du document n'a le style d'un niveau de titre ;
+- il fait de plus d'un tiers des lignes du corps des titres.
+
+Le profil est conservé avec le document selon son contenu : un fichier inchangé n'est donc jamais renvoyé, et ses sections restent les mêmes d'une analyse à l'autre. Un steward peut corriger le profil dans le panneau de détail du document : la correction d'un PDF donne des pages et des styles de caractères, celle d'un texte brut des lignes et des indices de texte. La correction est vérifiée de la même façon et remplace le profil du modèle jusqu'à ce que le fichier change.
+
+Deux réglages sous **Admin → AI Models** l'activent :
+
+- un modèle pour `library_pdf_structure`, qui n'a pas de valeur par défaut ;
+- **Read the structure of unstructured PDFs and plain text with this model** (`library.pdf_structure_by_model` dans `PUT /admin/ai-models`), désactivé par défaut.
+
+Le modèle n'est interrogé que sur un PDF ou un texte brut où les règles ne trouvent aucune structure, et seulement tant que les deux réglages sont définis. Sinon, les règles lisent le document seules. Tout autre format est lu par les seules règles. Un modèle nommé dont le fournisseur n'a pas de clé fait échouer l'indexation du document avec la raison, tout comme un appel au modèle en échec : les règles ne le lisent pas à sa place.
 
 ## Secrets chiffrés par org {: #per-org-encrypted-secrets }
 
@@ -681,7 +728,7 @@ Quatre boucles en arrière-plan démarrent pendant le cycle de vie de l'app (`ap
 | --------- | ---------- | --------- |
 | Boucle de rafraîchissement MV | 30 s | Interroge `get_due_for_refresh()`, exécute CTAS ou DELETE+INSERT sur les MV obsolètes |
 | Évaluation de la réplication à chaud | `replication.hot_interval` | Promeut une table dont le nombre d'instructions a dépassé son seuil et demande sa réplique ; rétrograde celle qui est tombée sous la moitié. S'exécute dans le seul processus qui détient le verrou du planificateur |
-| Chargeur de table chaude | Configurable | Charge les petites tables de référence en cache mémoire pour un accès sub-milliseconde |
+| Rafraîchissement des tables chaudes | `hot_tables.refresh_interval` | Relit depuis sa source chaque table gardée en mémoire, et abandonne celles qu'il ne peut pas lire. S'exécute dans chaque worker, sur les lignes propres à ce worker |
 | Poller de source API | Intervalle par source | Récupère et remet en cache les sources REST/GraphQL/gRPC distantes |
 
 ### Tables à chaud et tables répliquées en cas de charge {: #hot-tables-and-replicated-when-busy-tables }
@@ -693,6 +740,12 @@ Quatre boucles en arrière-plan démarrent pendant le cycle de vie de l'app (`ap
 | Froid | Source distante | Défaut | 50–500 ms |
 
 Une table relève au plus de l'un des deux : une table gérée par le niveau à chaud n'est pas répliquée pour cause de charge.
+
+Une petite table que lit le moteur est servie depuis la mémoire par défaut. La première instruction que le moteur exécute sur une table d'au plus `hot_tables.auto_threshold` lignes (1 000 par défaut), ou sur la table cible d'une relation d'aussi petite taille, par exemple jointe à une table d'une autre source, la charge entière dans la mémoire du worker qui a servi la lecture. Les instructions suivantes que le moteur y exécute reçoivent leur réponse de ces lignes. Une instruction qui va directement à sa propre source ne charge rien, et lit les lignes actuelles de cette source même quand la table est en mémoire.
+
+- **Une écriture par Provisa** se voit à la lecture suivante sur chaque worker. L'écriture change une marque tenue pour la table dans le Redis partagé, ou dans le plan de contrôle quand le déploiement n'a pas de Redis partagé ou que la plateforme a plusieurs régions. Un worker vérifie la marque avant de répondre depuis la mémoire, et lit la source quand la marque a changé. La vérification est un aller-retour vers ce magasin pour chaque instruction servie depuis une table gardée en mémoire.
+- **Un changement fait à la source en dehors de Provisa** se voit après l'intervalle de rafraîchissement, `hot_tables.refresh_interval` (la durée de vie par défaut d'une vue matérialisée, 300 secondes, s'il n'est pas défini).
+- **Pour le désactiver pour une table**, définissez `hot: false` sur la table dans le fichier de configuration. `hot: true` charge la table au démarrage du serveur et sert chacune de ses lectures depuis la mémoire. Aucune table n'est gardée au-delà de `hot_tables.max_rows` (la limite de taille ci-dessus s'il n'est pas défini) ou de `hot_tables.max_bytes`.
 
 ## Import de métadonnées (Hasura v2 / DDN) {: #metadata-import-hasura-v2-ddn }
 
@@ -742,7 +795,7 @@ Un rôle nomme, dans l'ordre, les rôles dont il hérite dans `parents`. Lors de
 
 **Propriétés.** Une propriété (limite de débit, `max_rows`, valeur de session) vient du rôle lui-même, ou sinon du premier ancêtre qui la définit, cherché en profondeur d'abord dans l'ordre des parents déclarés.
 
-Un rôle parent doit exister, être nommé une seule fois, ne pas être le rôle lui-même et ne pas fermer un cycle. Un rôle dont d'autres rôles héritent ne peut pas être supprimé tant que tous les rôles enfants n'ont pas été rattachés à un autre parent.
+Un rôle parent doit exister et être nommé une seule fois. Un rôle ne peut pas être son propre parent, directement ou par un cycle. Un rôle dont d'autres rôles héritent ne peut pas être supprimé tant que tous les rôles enfants n'ont pas été rattachés à un autre parent.
 
 Les rôles standard sont définis dans `core/standard_roles.yaml`, écrits dans chaque schéma de modèle à chaque `init_schema` (`db.assert_standard_roles`) et refusés par les surfaces d'administration et le chargeur de configuration. Chacun correspond à une seule fonction : `viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin` et `platform_admin`. Une requête agit avec les rôles qu'elle nomme, chacun vérifié tel qu'il est attribué dans l'environnement qui la sert ; plusieurs rôles agissent comme un seul méta-rôle, l'union de leurs droits (`security/meta_role.py`). Comme les rôles et les attributions sont des lignes du schéma de chaque environnement, ce qu'une personne peut faire dans un environnement ne vient que de ce qui y est attribué, et aucun environnement ne remplace un droit. Le rôle sandbox qu'un visiteur « Try it Out » détient est une union de rôles standard ; le visiteur lit les colonnes d'une démo copiée grâce aux autorisations qui nomment `viewer` ou `data_steward`, dont le sandbox hérite.
 

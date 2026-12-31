@@ -88,6 +88,8 @@ def client(monkeypatch, control_plane):
     from provisa.auth.login_router import router
 
     monkeypatch.setattr(state, "admin_db", platform_db(control_plane))
+    monkeypatch.setattr(state, "org_id", "default", raising=False)
+    monkeypatch.setattr(state._default_runtime(), "model_db", control_plane.org())
     app = FastAPI()
     app.include_router(router)
     return TestClient(app), state
@@ -134,8 +136,9 @@ class TestRegistration:
     """REQ-1265: under the chart's auth.provider: local the break-glass account is the only
     sign-in, so /auth/register creates nothing."""
 
+    @pytest.mark.parametrize("written", [False, "false", "no", "${env:REGISTRATION}"])
     async def test_registration_turned_off_is_refused_before_any_account_is_written(
-        self, monkeypatch
+        self, monkeypatch, written
     ):
         from types import SimpleNamespace
         from typing import Any, cast
@@ -144,10 +147,9 @@ class TestRegistration:
         from provisa.api.auth_router import RegisterRequest, register
         from provisa.api.errors import ApiError
 
+        monkeypatch.setenv("REGISTRATION", "false")
         monkeypatch.setattr(
-            state,
-            "config",
-            SimpleNamespace(auth={"provider": "basic", "allow_registration": False}),
+            state, "auth_config", {"provider": "basic", "allow_registration": written}
         )
         monkeypatch.setattr(state, "admin_db", None)  # a write would fail on this, loudly
         with pytest.raises(ApiError) as refused:
@@ -156,3 +158,77 @@ class TestRegistration:
             await register(RegisterRequest(username="mallory", password="pw"), no_identity)
         assert refused.value.status_code == 403
         assert refused.value.code == "auth.registration_disabled"
+
+    @pytest.mark.parametrize("stated", [{}, {"allow_registration": "${env:REGISTRATION}"}])
+    async def test_registration_left_on_goes_on_to_the_account(self, monkeypatch, stated):
+        from types import SimpleNamespace
+        from typing import Any, cast
+
+        from provisa.api.app import state
+        from provisa.api.auth_router import RegisterRequest, register
+        from provisa.api.errors import ApiError
+
+        monkeypatch.setenv("REGISTRATION", "true")
+        monkeypatch.setattr(state, "auth_config", {"provider": "basic", **stated})
+        monkeypatch.setattr(state, "admin_db", object())  # neither read nor written
+        no_identity = cast("Any", SimpleNamespace(state=SimpleNamespace()))
+        with pytest.raises(ApiError) as refused:
+            await register(RegisterRequest(username="mallory", password="pw"), no_identity)
+        assert refused.value.code == "auth.invite_required"
+
+
+class TestProviderType:
+    @pytest.mark.parametrize(
+        ("auth", "provider"),
+        [
+            (None, None),
+            ({"provider": "basic"}, "basic"),
+            ({"provider": "${env:SIGN_IN_PROVIDER}"}, "basic"),
+        ],
+    )
+    async def test_it_is_the_configured_provider(self, monkeypatch, auth, provider):
+        from provisa.api.app import state
+        from provisa.api.auth_router import provider_type
+
+        monkeypatch.setenv("SIGN_IN_PROVIDER", "basic")
+        monkeypatch.setattr(state, "auth_config", auth)
+        monkeypatch.setattr(state, "admin_db", None)
+        assert await provider_type() == {"provider": provider}
+
+
+class TestBindDeploymentAuth:
+    """The file another worker's setup wrote is read as this worker's own load reads it."""
+
+    @pytest.mark.parametrize(
+        ("written", "several"),
+        [
+            ({}, False),
+            ({"multitenancy": False}, False),
+            ({"multitenancy": "false"}, False),
+            ({"multitenancy": "${env:SEVERAL}"}, False),
+            ({"multitenancy": True}, True),
+            ({"multitenancy": "yes"}, True),
+        ],
+    )
+    @pytest.mark.parametrize("loaded", [True, False])
+    def test_the_tenancy_mode(self, monkeypatch, written, several, loaded):
+        from types import SimpleNamespace
+
+        from provisa.auth.wiring import bind_deployment_auth
+
+        monkeypatch.setenv("SEVERAL", "false")
+        state = SimpleNamespace(
+            config=SimpleNamespace(multitenancy=False) if loaded else None,
+            multitenancy=False,
+            tenant_context_cache=None,
+            auth_config=None,
+            auth_middleware_active=False,
+            auth_reconfig_generation=0,
+        )
+        auth = {"provider": "basic", "assignments_source": "provisa"}
+        model = {"sources": [], "domains": [], "tables": [], "roles": []}
+        bind_deployment_auth(state, {**model, **written, "auth": auth})
+        assert state.multitenancy is several
+        assert state.config is not None and state.config.multitenancy is several
+        assert (state.tenant_context_cache is not None) is several
+        assert state.auth_config == auth

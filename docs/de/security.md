@@ -438,7 +438,7 @@ Die Rollenvererbung löst die Kette für alle drei auf. Gibt eine Antwort eine S
 
 ## Stichproben {: #sampling }
 
-Jede Rolle bekommt eine Stichprobe der Ergebnisse, standardmäßig 100 Zeilen, sofern sie nicht die Fähigkeit `full_results` hat. Die Größe stellen Sie mit der Umgebungsvariable `PROVISA_SAMPLE_SIZE` ein.
+Jede Rolle bekommt eine Stichprobe der Ergebnisse, standardmäßig 100 Zeilen, sofern sie nicht die Fähigkeit `full_results` hat. Die Größe stellen Sie mit `server.limits.default_row_limit` oder der Umgebungsvariable `PROVISA_DEFAULT_ROW_LIMIT` ein.
 
 ## Audit-Protokollierung {: #audit-logging }
 
@@ -720,9 +720,9 @@ Protokollspezifische Überschreibungen folgen derselben Benennung wie die TLS-Ei
 
 ### TLS-Versionen {: #tls-versions }
 
-Jeder Listener, den Provisa terminiert (die HTTP-API und die UI, pgwire, Bolt, MCP, gRPC und Arrow Flight), akzeptiert TLS 1.2 und TLS 1.3 und lehnt TLS 1.0 und 1.1 ab. Provisa legt weder eine Protokollversion noch eine Cipher-Liste selbst fest. Die HTTP-, pgwire- und Bolt-Listener verwenden die `ssl`-Server-Standards von Python (Minimum TLS 1.2). gRPC und Arrow Flight verwenden die Standards von gRPC (Minimum TLS 1.2). Die Versionen sind nicht konfigurierbar.
+Jeder Listener, den Provisa terminiert (die HTTP-API und die UI, pgwire, Bolt, MCP, gRPC und Arrow Flight), akzeptiert TLS 1.2 und TLS 1.3 und lehnt TLS 1.0 und 1.1 ab. Provisa legt weder eine Protokollversion noch eine Cipher-Liste selbst fest. Die pgwire- und Bolt-Listener verwenden die `ssl`-Server-Standards von Python (Minimum TLS 1.2). gRPC und Arrow Flight verwenden die Standards von gRPC (Minimum TLS 1.2). Die Versionen sind nicht konfigurierbar.
 
-**Geplante Änderung am HTTP-Listener.** Ein kompilierter HTTP-Listener wird mit Provisa ausgeliefert, ist aber ausgeschaltet, sodass HTTPS sich wie oben beschrieben verhält. Ein späteres Release schaltet ihn ein. Ab dann lehnen die HTTP-API und die UI einen TLS-1.2-Client ab, der nur DHE- oder CBC-Cipher-Suites anbietet. Ein TLS-1.2-Client braucht dann eine ECDHE-Suite mit AES-GCM oder ChaCha20-Poly1305. TLS-1.3-Clients sind nicht betroffen, ebenso wenig die anderen Listener.
+**TLS-1.2-Clients des HTTP-Listeners.** Die HTTP-API und die UI werden von einem kompilierten Listener bedient. Er akzeptiert einen TLS-1.2-Client, der eine ECDHE-Suite mit AES-GCM oder ChaCha20-Poly1305 anbietet, und lehnt einen ab, der nur DHE- oder CBC-Cipher-Suites anbietet. TLS-1.3-Clients sind nicht betroffen, ebenso wenig die anderen Listener. Unter Windows verwendet auch der HTTP-Listener die `ssl`-Standards von Python.
 
 ### Anmelde-Drosselung {: #login-throttling }
 

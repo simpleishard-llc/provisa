@@ -138,8 +138,10 @@ async def load_field_number_allocator(conn) -> FieldNumberAllocator:
 
 async def persist_field_numbers(conn, allocator: FieldNumberAllocator) -> None:
     """Flush every number allocated or retired during this build. A no-op build (no new/removed
-    columns anywhere) issues no write."""
-    rows = allocator.pending_rows()
+    columns anywhere) issues no write. The rows are written in the order of their key, so two
+    builds storing the same ones at once lock them in one order and neither is refused as a
+    deadlock."""
+    rows = sorted(allocator.pending_rows())
     if not rows:
         return
     await conn.executemany(

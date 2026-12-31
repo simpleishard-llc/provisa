@@ -268,6 +268,7 @@ _BESIDE_NO_SOURCE_COLUMN = {
     "_provisa_sni_host",  # an attribute
     "_provisa_unserved_columns",
     "_provisa_words",  # a function of the shell completion script
+    "_provisa_sought",  # over the one column of a query, itself named by Provisa
 }
 
 
