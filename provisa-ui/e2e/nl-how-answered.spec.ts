@@ -213,7 +213,7 @@ for (const width of [1280, 1900]) {
     await box.fill("show me the shelter employees");
     await box.press("Enter");
     const card = page.getByTestId("agent-result-answer");
-    await expect(card.getByRole("cell", { name: "Ann" })).toBeVisible();
+    await expect(card.getByRole("cell", { name: "Ann", exact: true })).toBeVisible();
     const line = card.getByTestId("agent-columns-left-out");
     await expect(line).toHaveText("Columns not shown: department, hire_date, and ssn");
     const [table, said] = [await card.getByRole("table").boundingBox(), await line.boundingBox()];

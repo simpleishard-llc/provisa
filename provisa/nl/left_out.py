@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 70ad4d3a-a904-4980-ade0-1d71d7f6ea2c
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -19,7 +20,6 @@ and neither does an answer whose columns the question named.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -217,12 +217,14 @@ def shown(
 
 
 def _words(text: str) -> list[str]:
-    """``text``'s words, abbreviations written out and plurals made singular."""
-    from provisa.core.glossary import normalize_term
+    """``text``'s words, abbreviations written out and plurals made singular. Each is taken by
+    itself: a whole name's term drops its last words (employee_id's is "employee"), and a question
+    about employees does not name that column."""
+    from provisa.core.glossary import normalize_term, raw_words
     from provisa.core.inflection import singular
 
-    spelled = " ".join(normalize_term(word) for word in re.findall(r"\w+", text))
-    return [singular(word) for word in spelled.split()]
+    each = [normalize_term(singular(token)).split() for token in raw_words(text)]
+    return [singular(word) for words in each for word in words]
 
 
 def _asks_for(question: list[str], column: str, table: str) -> bool:
@@ -250,7 +252,7 @@ def left_out(
     by is named as a condition, not as one asked for."""
     if result.grouped:
         return []
-    asked = _words(question)
+    asked = _words(question.lower())  # "IDs" is a word, not a camelCase name
     if any(
         _asks_for(asked, column, tables[table_id])
         for table_id, column in result.columns

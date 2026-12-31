@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: cbf11979-93c2-47c1-ab94-b89ca5ab5650
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -213,6 +214,14 @@ def test_a_condition_names_no_column_asked_for():
     sql = "SELECT first_name, department FROM shelter.employees WHERE department = 'Adoption'"
     (left,) = _left_out(sql, "employees in the Adoption department")
     assert left["columns"] == ["id", "last_name", "contact", "hire_date", "ssn"]
+
+
+def test_a_key_is_not_named_by_the_table_it_leads_to():
+    sql = "SELECT employee_id, starts FROM shelter.shifts"
+    assert _left_out(sql, "which employees are on shift") == [
+        {"table": "shifts", "columns": ["id"]}
+    ]
+    assert _left_out(sql, "employee IDs of each shift") == []
 
 
 def test_a_column_the_role_is_not_served_is_never_named():
