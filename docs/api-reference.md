@@ -415,7 +415,7 @@ Responses are resource objects with `type`/`id`/`attributes`. No table is refuse
 3. A column named `id`.
 4. The resource's position in the response.
 
-A single-resource lookup (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) is offered only when the id is a real identifier—one of the first three—not when it is a position. A table identified only by position responds to list requests and includes but not to single-resource lookups.
+A single-resource lookup (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) is offered only when the id is a real identifier, one of the first three. A table identified only by position responds to list requests and includes but not to single-resource lookups.
 
 For `include`, a resource reached by a many-to-one relationship is identified by the column that relationship points at. A resource reached by a one-to-many relationship is identified by its primary key when one is declared, otherwise by its position among its parent's included resources. Every child row stays its own resource.
 
@@ -486,7 +486,7 @@ A branch that runs out of iterations returns `query: null`, `result: null` and a
 
 #### The Ask your data page
 
-The **Ask your data** page under Explore submits its question here, within the domains and the role chosen in the question box. The send button or Cmd/Ctrl+Enter asks. The answer comes first: the SQL result, or the Cypher result when SQL has none. It is a chart when it has one category column and one numeric column, and a table otherwise. Below it, each language has a tab that says whether its query is generating, ready or not available. The first to be ready opens, unless you have chosen a language before.
+**Ask your data** is an [agent](define-an-agent.md) that comes with Provisa, on the Agents page. It works within the domains and the role chosen in the question box. Enter asks, and Shift+Enter adds a line. The answer opens with a summary and the rows, drawn as a chart where they suit one and as a table otherwise. Beside them the page says how the question was answered, and below it shows the query in each language. You can ask a follow-up at the foot of the page.
 
 #### NL Group-By with Dimension Details
 
@@ -895,6 +895,10 @@ Return up to N recent completed spans from the in-memory span buffer.
 
 **Response:** `{"traces": [...]}`
 
+#### `GET /admin/dashboard/usage`
+
+The query figures behind the [Admin Dashboard](admin.md#admin-dashboard), for your organization. `period` is `24h`, `7d` or `30d`. Needs the `observability` right, and answers `409` when the query log is off.
+
 #### `POST /admin/query-engine/reload-catalog`
 
 Hot-reload a named catalog in the federation engine coordinator via its REST API. Reconnects Provisa's internal connection and re-runs OTel DDL.
@@ -951,6 +955,17 @@ The caller needs the `create_relationship` capability.
 ```
 
 A run that fails answers `502` with code `discovery.run_failed`.
+
+#### MDM mappings
+
+An ended run can also propose views that translate an external MDM's crosswalk into Provisa's. [Entity resolution](entity-resolution.md) explains the review. Every route needs `create_relationship`.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/admin/discover/runs/{run_id}/mdm-mappings` | The tables that look like a crosswalk, each with its proposed view, what the view gives and the evidence. Answers `409` while the run is going |
+| `POST` | `/admin/discover/mdm-mappings/sql` | The view for the readings you chose, where a column reads more than one way |
+| `POST` | `/admin/discover/mdm-mappings/preview` | What your edited SQL gives. Body: `entity`, `sql` |
+| `POST` | `/admin/discover/mdm-mappings` | Create the view. Body: `name`, `domain_id`, `sql`. Also needs `create_view` |
 
 #### `GET /admin/discover/candidates`
 
@@ -1256,6 +1271,35 @@ Test an action (function or webhook) by name.
 
 ---
 
+### Agents
+
+[Agents](define-an-agent.md) have two sets of routes. The first is for anyone entitled to the agent:
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/admin/agents` | The agents you may use |
+| `GET` | `/admin/agents/{name}` | One of them |
+| `GET` | `/admin/agents/{name}/contract` | What a call takes and the results it returns |
+| `GET` | `/admin/agents/{name}/page` | The page's layout, and each setting with your value |
+| `PUT` | `/admin/agents/{name}/settings` | Save your own settings. One left out goes back to its default |
+| `POST` | `/admin/agents/{name}/widgets/{at}/rows` | The rows of the block at that place on the page, for the page values you send |
+
+The second needs `agent_rw` in the agent's domain:
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/admin/agent-definitions` | The full definitions in your domains |
+| `GET` | `/admin/agent-definitions/{name}` | One definition |
+| `PUT` | `/admin/agent-definitions/{name}` | Create or replace an agent |
+| `DELETE` | `/admin/agent-definitions/{name}` | Delete it. Refused while another agent uses it |
+| `POST` | `/admin/agent-definitions/{name}/page` | The page a definition would draw, without saving it |
+| `POST` | `/admin/agent-definitions/{name}/pin` | Add an answer from the conversation to the page |
+| `POST` | `/admin/agent-definitions/{name}/plan` | The steps of a conversation as a fixed plan, to read and save |
+| `GET` | `/admin/agent-widgets` | The blocks a page can hold, with their parameters |
+| `GET` | `/admin/agent-models` | The providers a step can name. Add `/{provider}` for its models |
+
+To talk to an agent over HTTP, see [the request and event format](embedded-agents.md#the-request-and-event-format).
+
 ### Roles
 
 All endpoints are under the `/admin/roles` prefix.
@@ -1285,6 +1329,10 @@ All endpoints are under the `/admin/users` prefix.
 | `POST` | `/admin/users/{user_id}/assignments` | Add a role assignment |
 | `DELETE` | `/admin/users/{user_id}/assignments/{assignment_id}` | Remove a role assignment |
 
+Anyone can change their own password. Creating, changing or deleting an account otherwise asks for `user_management` in `prod`, whichever environment serves the request. Role assignments belong to one environment, so they ask for it there.
+
+On a deployment with several organizations, an administrator sees only the accounts of their own organization's members. Any other account answers `404`. An account that also belongs to another organization, or holds a platform right the administrator lacks, can be changed only by that person or a platform administrator. Trying answers `403` with code `users.account_beyond_org`. The administrator can still remove that person from their organization.
+
 ---
 
 ### Organizations
@@ -1300,6 +1348,8 @@ All endpoints are under `/admin/orgs`.
 | `GET` | `/admin/orgs/{org_id}/members` | List members |
 | `POST` | `/admin/orgs/{org_id}/members` | Add a member |
 | `DELETE` | `/admin/orgs/{org_id}/members/{user_id}` | Remove a member |
+
+Membership and invitations ask for `user_management` in the organization's `prod`. Where a deployment has several organizations, an organization's administrator can name only people who are already members, and anyone else answers `403` with code `orgs.member_by_invitation`. New people join by [invitation](#invites). A platform administrator can add anyone.
 
 ---
 
@@ -1754,7 +1804,7 @@ The export applies the same filters as the rest of the snapshot:
 - An approved term a curator deprecated since publishes with its `status`, `status_reason` and `retire_on`, for each catalog to map to its own deprecation marker.
 - An edge between two terms publishes only when both endpoint terms publish.
 
-Every vendor adapter publishes the term graph natively, into a glossary container that Provisa owns and creates idempotently, and never into an existing catalog glossary:
+Every vendor adapter publishes the term graph natively, into a glossary container that Provisa owns and creates idempotently. An existing catalog glossary is left alone:
 
 | Provider | Container | Terms | Relations | Deprecation |
 | --- | --- | --- | --- | --- |

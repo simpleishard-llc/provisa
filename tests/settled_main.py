@@ -34,6 +34,7 @@ from starlette.routing import Route, Router
 import main
 from provisa.api import build_after_answer, column_drift
 from provisa.core import model_epochs
+from tests.copies_settled import copies_settled
 
 #: Where each move of the model's epochs came from, the latest last: what ended the kept reads.
 _moves: collections.deque[tuple[float, str]] = collections.deque(maxlen=50)
@@ -105,10 +106,12 @@ async def settled(_request: Request) -> JSONResponse:
     the types of their columns, and the model is built as stored. The types first recorded are a
     change of the model (REQ-2320), and no read is kept while the build they cause runs. Loaded
     here where it is not yet: a server told to look for changes every ten minutes would else serve
-    another model than the worker beside it. So are the access stamps (:func:`_read_access`)."""
+    another model than the worker beside it. So are the access stamps (:func:`_read_access`), and the
+    indexes built on the engine's copies (``tests.copies_settled``)."""
     from provisa.api import model_reload
     from provisa.api.app import rebuild_in_progress, state
     from provisa.auth.wiring import resolve_default_org_id
+    from provisa.core import config_stamp
     from provisa.core.request_context import current_org
 
     current_org.set(resolve_default_org_id(state.config))
@@ -116,12 +119,15 @@ async def settled(_request: Request) -> JSONResponse:
     if not checking:
         await model_reload.catch_up_within(state._active_runtime(), 30)
     await asyncio.to_thread(_read_access, state)
-    model = (await model_reload.health())["model"]
+    rt = state._active_runtime()
+    stored = await config_stamp.read(rt.model_db)
+    model = {"loaded": rt.model_stamp, "stored": stored[config_stamp.MODEL]}
     waits_on = {
         "checks": checking or _checks["asked"] != _checks["ended"],
         "model": model["loaded"] != model["stored"],
         "build": rebuild_in_progress(),
         "passes": build_after_answer.pending() > 0,
+        "copies": not await copies_settled(state),
     }
     return JSONResponse(
         {

@@ -68,7 +68,7 @@ JOIN targets t ON t.region = r.region
 GROUP BY r.region, t.target;</code></pre></div>
         <h3>4. Connect Tableau</h3>
         <p>Add the Provisa JDBC driver (<a href="https://provisa.dev/dl/jdbc">provisa-jdbc.jar</a>) to Tableau's driver folder and connect with <strong>Other Databases (JDBC)</strong>, or use Tableau's PostgreSQL connector against port 5439. Sign in with your Provisa user; the server assigns your role.</p>
-        <div class="hero-terminal"><div class="term-bar"><span></span><span></span><span></span></div><pre><code>jdbc:provisa://localhost:8815</code></pre></div>
+        <div class="hero-terminal"><div class="term-bar"><span></span><span></span><span></span></div><pre><code>jdbc:provisa://localhost:8000?flight_port=8815</code></pre></div>
         <h3>5. Build the dashboard</h3>
         <p>The tables appear by domain, with only the columns your role reads. Joins Tableau writes across sources run in Provisa.</p>
 

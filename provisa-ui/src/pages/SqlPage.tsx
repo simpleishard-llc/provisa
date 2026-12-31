@@ -22,7 +22,7 @@ import { closePendingCompletionOnBlur } from "../components/closePendingCompleti
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
-import { sql, PostgreSQL } from "@codemirror/lang-sql";
+import { semanticSql } from "../components/semanticSql";
 import { EditorView } from "@codemirror/view";
 import { Button, Drawer, Group, SegmentedControl, Checkbox, Text, Title } from "@mantine/core";
 import { useTranslation } from "react-i18next";
@@ -320,28 +320,6 @@ export function SqlPage() {
     [domainsData],
   );
 
-  const sqlSchema = useMemo(() => {
-    const schema: Record<string, string[] | Record<string, string[]>> = {};
-    for (const t of tables) {
-      const cols = t.columns.flatMap((c) =>
-        c.nativeFilterType
-          ? [c.computedSqlAlias, `_nf_${c.computedSqlAlias}`]
-          : [c.computedSqlAlias],
-      );
-      schema[t.tableName] = cols;
-      if (t.alias) schema[t.alias] = cols;
-      if (t.schemaName) {
-        const schemaEntry = schema[t.schemaName] as Record<string, string[]> | undefined;
-        if (!schemaEntry || Array.isArray(schemaEntry)) {
-          schema[t.schemaName] = { [t.tableName]: cols };
-        } else {
-          schemaEntry[t.tableName] = cols;
-        }
-      }
-    }
-    return schema;
-  }, [tables]);
-
   // REQ-2376 (amended 2026-12-23): what a statement names, of every domain the role reads.
   const narrows = useSelectionNarrows();
   const { names: model, error: modelError } = useModelNames(actingRoles, narrows);
@@ -384,7 +362,7 @@ export function SqlPage() {
     useMemo(() => sqlNames(sqlText, relations), [sqlText, relations]),
   );
 
-  const sqlLanguage = useMemo(() => sql({ dialect: PostgreSQL, schema: sqlSchema }), [sqlSchema]);
+  const sqlLanguage = useMemo(() => semanticSql(tables), [tables]);
   const sqlExtensions = useMemo(
     () => [
       sqlLanguage,
@@ -396,10 +374,7 @@ export function SqlPage() {
     [sqlLanguage, outside, t],
   );
 
-  const viewSqlExtensions = useMemo(
-    () => [sql({ dialect: PostgreSQL }), EditorView.lineWrapping],
-    [],
-  );
+  const viewSqlExtensions = useMemo(() => [semanticSql(), EditorView.lineWrapping], []);
 
   const viewSqlNormalized = useMemo(() => {
     const COMMENT_PREFIX = "-- provisa-params:";

@@ -18,10 +18,12 @@ signature, configuration keys and result columns (core/apoc_commands.yaml): ``gd
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
 from provisa.graph_analytics import algorithms, catalog, modes, projection
+from provisa.graph_analytics.arrays import Column, View, values_of
 from provisa.graph_analytics.catalog import Projection
 
 #: The database a projection is answered as held in: the one a Bolt client is served by default.
@@ -54,8 +56,8 @@ async def graph_project(args: dict, state: Any, role: str) -> list[dict]:
             "nodeProjection": held.projected["nodeProjection"],
             "relationshipProjection": held.projected["relationshipProjection"],
             "graphName": name,
-            "nodeCount": held.graph.number_of_nodes(),
-            "relationshipCount": held.graph.number_of_edges(),
+            "nodeCount": held.graph.node_count,
+            "relationshipCount": held.graph.relationship_count,
             "projectMillis": _project_millis(start),
         }
     ]
@@ -80,8 +82,8 @@ async def graph_project_cypher(args: dict, state: Any, role: str) -> list[dict]:
             "nodeQuery": held.projected["nodeQuery"],
             "relationshipQuery": held.projected["relationshipQuery"],
             "graphName": name,
-            "nodeCount": held.graph.number_of_nodes(),
-            "relationshipCount": held.graph.number_of_edges(),
+            "nodeCount": held.graph.node_count,
+            "relationshipCount": held.graph.relationship_count,
             "projectMillis": _project_millis(start),
         }
     ]
@@ -95,16 +97,14 @@ def _type_of(value: Any) -> str:
 
 def _schema(held: Projection) -> tuple[dict, dict]:
     """The projection's schema, and its schema with each relationship type's orientation."""
-    nodes: dict[str, dict[str, str]] = {}
-    for _node, data in held.graph.nodes(data=True):
-        for label in data["labels"]:
-            props = nodes.setdefault(label, {})
-            for prop, value in data["properties"].items():
-                props[prop] = _type_of(value)
+    # A property is of the type of the last value held of it.
+    nodes = {
+        label: {prop: _type_of(values_of(Column(*last))[0]) for prop, last in props}
+        for label, props in held.graph.node_schema()
+    }
     relationships: dict[str, dict[str, str]] = {kind: {} for kind in held.orientations}
-    for _source, _target, data in held.graph.edges(data=True):
-        for prop, value in data.get("properties", {}).items():
-            relationships[data["type"]][prop] = _type_of(value)
+    for kind, prop in held.graph.relationship_schema():
+        relationships[kind][prop] = "Float"
     oriented = {
         kind: {
             "direction": "UNDIRECTED" if orientation == "UNDIRECTED" else "DIRECTED",
@@ -121,8 +121,8 @@ def _schema(held: Projection) -> tuple[dict, dict]:
 def _listed(held: Projection, *, degrees: bool) -> dict[str, Any]:
     """One projection as gds.graph.list answers it (gds.graph.drop: without its degrees)."""
     graph = held.graph
-    n = graph.number_of_nodes()
-    m = graph.number_of_edges()
+    n = graph.node_count
+    m = graph.relationship_count
     schema, oriented = _schema(held)
     row: dict[str, Any] = {
         "graphName": held.name,
@@ -136,13 +136,14 @@ def _listed(held: Projection, *, degrees: bool) -> dict[str, Any]:
     }
     if degrees:
         row["degreeDistribution"] = algorithms.distribution(
-            [float(d) for _, d in graph.out_degree()], algorithms.CENTRALITY_PERCENTILES
+            View(graph.view(None, None)).degrees(),
+            algorithms.CENTRALITY_PERCENTILES,
         )
     row |= {
         "density": m / (n * (n - 1)) if n > 1 else 0.0,
         "creationTime": held.created.isoformat(),
         "modificationTime": held.modified.isoformat(),
-        # Neo4j's own estimate of the size it holds a graph in; it has no counterpart in networkx.
+        # Neo4j's own estimate of the size it holds a graph in; it is no size of the arrays here.
         "sizeInBytes": -1,
         "memoryUsage": "",
     }
@@ -154,7 +155,9 @@ async def graph_list(args: dict, state: Any, _role: str) -> list[dict]:
     name = args.get("graphName")
     held = await catalog.names(state)
     named = held if name in (None, "") else [n for n in held if n == name]
-    return [_listed(await catalog.get(state, n), degrees=True) for n in named]
+    return [
+        await asyncio.to_thread(_listed, await catalog.get(state, n), degrees=True) for n in named
+    ]
 
 
 async def graph_drop(args: dict, state: Any, _role: str) -> list[dict]:
@@ -169,5 +172,5 @@ async def graph_drop(args: dict, state: Any, _role: str) -> list[dict]:
     for name in names:
         held = await catalog.drop(state, name)
         if held is not None:
-            out.append(_listed(held, degrees=False))
+            out.append(await asyncio.to_thread(_listed, held, degrees=False))
     return out

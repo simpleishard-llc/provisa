@@ -24,6 +24,7 @@ from sqlalchemy import (
     String,
     bindparam,
     case,
+    cast as _sa_cast,
     delete as _delete,
     func as _sa_func,
     insert as _insert,
@@ -748,6 +749,23 @@ def _declared_key_columns(table: Table, declared: "DeclaredKeys | None") -> set[
     return keys
 
 
+def _kept_primary_key(
+    table: Table, declared: "DeclaredKeys | None", stored: "Collection[str]"
+) -> frozenset[str]:
+    """The ``stored`` primary key of ``table`` this registration leaves standing (REQ-2141): a key
+    a relationship derived, or one a person set, is kept while the registration says nothing of
+    the table's key. Stating a key replaces it; stating a column of it is no key removes it. Kept
+    whole or not at all: part of a composite key identifies no row."""
+    if (
+        table.mv_primary_key
+        or (declared is not None and declared.primary_key)
+        or any(c.is_primary_key for c in table.columns)
+    ):
+        return frozenset()
+    silent = {c.name for c in table.columns if "is_primary_key" not in c.model_fields_set}
+    return frozenset(stored) if silent.issuperset(stored) else frozenset()
+
+
 async def _holds_columns(  # REQ-1914, REQ-2248
     conn: "Connection", table_id: int, rows: list[dict[str, Any]]
 ) -> bool:
@@ -819,6 +837,7 @@ async def _upsert(
             select(
                 table_columns.c.column_name,
                 table_columns.c.data_type,
+                table_columns.c.is_primary_key,
                 table_columns.c.is_foreign_key,
                 table_columns.c.is_alternate_key,
                 table_columns.c.not_null,
@@ -1127,6 +1146,18 @@ async def _upsert(
     _derived_keys = {
         r.column_name: (bool(r.is_foreign_key), bool(r.is_alternate_key)) for r in _existing_rows
     }
+    # REQ-2141: so is a primary key, unless this registration says otherwise. A retired column's
+    # mark counts where this registration lists the column, which restores it.
+    _stated = {col.name for col in table.columns}
+    _kept_pk = _kept_primary_key(
+        table,
+        declared,
+        [
+            r.column_name
+            for r in _existing_rows
+            if r.is_primary_key and (not r.retired or r.column_name in _stated)
+        ],
+    )
     # REQ-2190: NOT NULL is recorded from the source at registration and persists with the column:
     # a re-registration that does not read the source keeps it.
     _not_null = {r.column_name for r in _existing_rows if r.not_null}
@@ -1144,6 +1175,7 @@ async def _upsert(
                 table_columns.c.synthetic_rule,
                 table_columns.c.fake_why,
                 table_columns.c.masks,
+                table_columns.c.rules_from,
             ).where(table_columns.c.table_id == table_id)
         )
     ).fetchall()
@@ -1283,8 +1315,10 @@ async def _upsert(
             f.model_dump() if hasattr(f, "model_dump") else f for f in object_fields_raw
         ]
         _data_type, _subtype = _stored[col.name]
-        _is_pk = getattr(col, "is_primary_key", False) or (
-            declared is not None and col.name in declared.primary_key  # REQ-2170
+        _is_pk = (
+            getattr(col, "is_primary_key", False)
+            or col.name in _kept_pk
+            or (declared is not None and col.name in declared.primary_key)  # REQ-2170
         )
         _is_fk = (
             getattr(col, "is_foreign_key", False) or _derived_keys.get(col.name, (False, False))[0]
@@ -1314,6 +1348,8 @@ async def _upsert(
                 column_name=col.name,
                 visible_to=_ungrant_control_plane(col.visible_to, _control_plane),
                 masks=_stored_masks[col.name],
+                # REQ-1922: kept through a save: what the column was given is not copied again.
+                rules_from=_was.rules_from if (_was := _decided.get(col.name)) else None,
                 alias=getattr(col, "alias", None),
                 description=getattr(col, "description", None),
                 data_type=_data_type,
@@ -1760,6 +1796,23 @@ def _virtually_named(table_name: str) -> "ColumnElement[bool]":
     return (registered_tables.c.alias == table_name) | (
         (registered_tables.c.alias.is_(None)) & (registered_tables.c.table_name == table_name)
     )
+
+
+async def find_named_or_numbered(conn: "Connection", given: str) -> dict | None:  # REQ-2114
+    """The registered table a change through the admin API names: by the name
+    :func:`find_by_table_name` reads, or by its id. A name is read first, so a table named with
+    another table's id is the one meant. For a change made now, never for a declaration: an id is
+    one installation's own."""
+    named = await find_by_table_name(conn, given)
+    if named is not None:
+        return named
+    # REQ-2114: compared as text, so only the id as it is written is an id.
+    found = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(_sa_cast(registered_tables.c.id, String) == given)
+        )
+    ).fetchone()
+    return None if found is None else await get(conn, found.id)
 
 
 async def find_member(conn: "Connection", name: str, domain_id: str) -> dict | None:  # REQ-1634

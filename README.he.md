@@ -124,7 +124,7 @@ Data Vault נכנס באותו אופן, שכבה אחת קודם. Hubs הם מ�
 
 ### מקורות נתונים {: #data-sources }
 
-- **87 מחברים, יותר מ-200 סוגי מקורות** — המספר הגדול סופר בנפרד את שירותי PostgreSQL המתארחים (RDS, Aurora, Cloud SQL, AlloyDB, Azure, Supabase, Neon) ואת פורמטי הקבצים של File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, מאגרי טריפלטים של SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe והשאר יושבים מאחורי API אחד. מקורות גרף ו-RDF עומדים בשורה אחת עם מקורות רלציוניים.
+- **87 מחברים, יותר מ-200 מקורות נתונים.** המחברים הגנריים (code resolvers, GraphQL, OpenAPI ו-JDBC) מגיעים הרבה מעבר למחברים הנקובים בשם, וכך גם שירותי PostgreSQL המתארחים ופורמטי הקבצים של File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, מאגרי טריפלטים של SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe והשאר יושבים מאחורי API אחד. מקורות גרף ו-RDF עומדים בשורה אחת עם מקורות רלציוניים.
 - **ניתוב חכם** — שאילתה על מקור יחיד מדלגת על הפדרציה (פחות מ-100 ms). שאילתה על כמה מקורות עוברת דרך שכבת הפדרציה, על האשכול שלכם או על העובדים המוטמעים.
 - **מקורות API** — רשמו נקודות קצה של REST, GraphQL, gRPC, WebSocket או RSS כטבלאות שניתן לשאול, כולל כלי עזר ל-SPARQL. צירופים מאוחדים בין מקורות API למקורות רלציוניים לא דורשים הגדרה נוספת.
 - **חקירת סכמה מרחוק (Remote schema introspection)** — הצביעו על כל נקודת קצה של GraphQL, OpenAPI או gRPC; פעולות מתועדות נחשפות אוטומטית כטבלאות, צמתי גרף וקצוות בנות-שאילתה עם ממשל מלא מוחל מעל
@@ -212,9 +212,9 @@ Data Vault נכנס באותו אופן, שכבה אחת קודם. Hubs הם מ�
 
 ### ממשל קשרים {: #relationship-governance }
 
-ב-SQL, תנאי JOIN חייב להתאים לקשר רשום ומאושר בין הטבלאות, ו-join שלא אושר נדחה. כל קשר נושא סיבה ותיאור קריאים, שמסבירים לאנשים ולסוכנים אוטונומיים למה הנתיב קיים. זו מדיניות ממשל ולא גבול אבטחה קשיח. שכבות 2 עד 5 מחזיקות בלי קשר לצורת ה-join, כך שעקיפה מכוונת לא חושפת שום דבר שהתפקיד לא היה מגיע אליו בשתי שאילתות נפרדות, וכל ניסיון נרשם ביומן לביקורת.
+ב-SQL, תנאי JOIN חייב להתאים לקשר רשום ומאושר בין הטבלאות, ו-join שלא אושר נדחה. כל קשר נושא סיבה ותיאור קריאים, שמסבירים לאנשים ול-AI למה הנתיב קיים. זו מדיניות ממשל ולא גבול אבטחה קשיח. שכבות 2 עד 5 מחזיקות בלי קשר לצורת ה-join, כך שעקיפה מכוונת לא חושפת שום דבר שהתפקיד לא היה מגיע אליו בשתי שאילתות נפרדות, וכל ניסיון נרשם ביומן לביקורת.
 
-אף join לא תקף לא רץ אף פעם על הנתונים שלכם. תפקידים מנוהלים כברירת מחדל, ויציאה מזה פירושה להעניק בכוונה את הזכות `ignore_relationships` לתפקיד שאתם סומכים עליו. טוקן ה-OAuth של סוכן ממופה לתפקיד, כך שסוכן מקבל את אותן שכבות כמו אדם. קטלוגי נתונים עם שכבת הקשר אומרים לסוכן מה הוא צריך לעשות; Provisa אוכף מה הוא יכול לעשות.
+אף join לא תקף לא רץ אף פעם על הנתונים שלכם. תפקידים מנוהלים כברירת מחדל, ויציאה מזה פירושה להעניק בכוונה את הזכות `ignore_relationships` לתפקיד שאתם סומכים עליו. טוקן ה-OAuth של לקוח AI ממופה לתפקיד, כך שהלקוח מקבל את אותן שכבות כמו אדם. קטלוגי נתונים עם שכבת הקשר אומרים ל-AI מה הוא צריך לעשות; Provisa אוכף מה הוא יכול לעשות.
 
 ---
 
@@ -222,7 +222,7 @@ Data Vault נכנס באותו אופן, שכבה אחת קודם. Hubs הם מ�
 
 ## התחלה מהירה {: #quick-start }
 
-### pip (כל מערכת הפעלה)
+### pip (כל מערכת הפעלה) {: #pip-any-os }
 
 ```bash
 python3.12 -m venv .venv
@@ -231,7 +231,7 @@ pip install provisa
 provisa run --demo
 ```
 
-תוספות מוסיפות יכולות: `provisa[vector]` מוסיפה את הספרייה שעליה רצים מודלי הטמעה מקומיים (חיפוש בקטלוג, ספריית העיון), ו-`provisa[demo]` את הבודק שסריקת איכות הנתונים של הדמו מריצה. ב-Linux, הוסיפו `--extra-index-url https://download.pytorch.org/whl/cpu` להתקנה עם `vector` כדי לקבל את torch ל-CPU בלבד. `provisa run --demo` מפעיל את ה-API בפורט 8000 ואת הממשק בפורט 3000, פורס את דמו חנות חיות המחמד המצורף ופותח את הדפדפן. הריצו מולו שאילתה ראשונה:
+Provisa רץ על Python 3.12. תוספות מוסיפות יכולות: `provisa[vector]` מוסיפה את הספרייה שעליה רצים מודלי הטמעה מקומיים (חיפוש בקטלוג, ספריית העיון), ו-`provisa[demo]` את הבודק שסריקת איכות הנתונים של הדמו מריצה. ב-Linux, הוסיפו `--extra-index-url https://download.pytorch.org/whl/cpu` להתקנה עם `vector` כדי לקבל את torch ל-CPU בלבד. `provisa run --demo` מפעיל את ה-API בפורט 8000 ואת הממשק בפורט 3000, פורס את דמו חנות חיות המחמד המצורף ופותח את הדפדפן. הריצו מולו שאילתה ראשונה:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \
@@ -300,8 +300,13 @@ curl -X POST https://provisa.example.com/data/graphql \
 הורידו את [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (תמיד הגרסה העדכנית ביותר) והוסיפו אותו לנתיב הדרייבר של כלי ה-BI שלכם.
 
 ```text
-jdbc:provisa://localhost:8815
+# Provisa installed on this machine
+jdbc:provisa://localhost:8000?flight_port=8815
+# a server with an https address
+jdbc:provisa:https://provisa.example.com
 ```
+
+הכתובת מציינת את הפורט של ה-API, שבו הדרייבר נכנס. `flight_port` הוא הפורט של Arrow Flight, שממנו מוזרמות התוצאות. עם כתובת https, שני החיבורים משתמשים ב-TLS.
 
 אמתו את עצמכם עם שם המשתמש והסיסמה שלכם ב-Provisa, והשרת יקצה לכם את התפקיד.
 
@@ -434,8 +439,8 @@ with adbc_connect("http://localhost:8000", user="alice", password="secret") as c
 | API ניהולי | [docs/admin.md](docs/admin.md) |
 | פריסה (Docker Compose, Kubernetes, macOS) | [docs/deployment.md](docs/deployment.md) |
 | ייבוא Hasura v2 / DDN | [docs/import.md](docs/import.md) |
-| תהליך שחרור (תגיות alpha/beta/stable) | [docs/releasing.md](docs/releasing.md) |
 | איך שינוי הופך לשחרור | [docs/release-process.md](docs/release-process.md) |
+| תהליך שחרור (תגיות alpha/beta/stable) | [docs/releasing.md](docs/releasing.md) |
 
 ## גודל (Sizing)
 

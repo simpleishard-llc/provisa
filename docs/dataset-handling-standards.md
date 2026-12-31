@@ -185,7 +185,7 @@ Every registered dataset has two forms of identity:
 - **Physical identity**: the native name as returned by the source (`findPetsByStatus`, `orders`, `pets` field in GraphQL, `StreamPets` gRPC method). This is what the query engine uses.
 - **Semantic identity**: `domainId + tableName` (the alias, normalized). This is what the API, GraphQL schema, and end users see.
 
-A reference to a dataset may use either form. Any code that needs to determine whether two references point to the same dataset must resolve both through a centralized identity service, never by ad-hoc string comparison.
+A reference to a dataset may use either form. Any code that needs to determine whether two references point to the same dataset must resolve both through a centralized identity service. Comparing the strings is not enough.
 
 ### Resolution rules
 
@@ -204,7 +204,7 @@ A dataset may also be referenced by name inside a query payload. Each query lang
 | Cypher | PascalCase node label or relationship type | `PetByStatus` |
 | GraphQL | camelCase field name | `petByStatus` |
 
-The primary control over query-language naming is the **alias** set at registration time (`registered_tables.alias`). When an alias is present it is the authoritative name. The alias is consumed differently per language: **SQL uses the alias verbatim** (no convention applied); **GQL applies its configured convention** to the alias; **Cypher derives from the GQL name** (the Cypher node label is the PascalCase GraphQL `type_name`), not directly from the alias. When no alias is set, each language derives its name from `tableName` (normalized) via its configured convention.
+The primary control over query-language naming is the **alias** set at registration time (`registered_tables.alias`). When an alias is present it is the authoritative name. The alias is consumed differently per language: **SQL uses the alias verbatim** (no convention applied); **GQL applies its configured convention** to the alias; **Cypher derives from the GQL name** (the Cypher node label is the PascalCase GraphQL `type_name`). When no alias is set, each language derives its name from `tableName` (normalized) via its configured convention.
 
 Resolution priority for the query-language name of a dataset:
 

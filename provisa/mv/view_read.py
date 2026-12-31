@@ -28,6 +28,8 @@ The query compiler's order, on every surface: query -> ONE semantic SQL statemen
   (:func:`read_stored_view_tree`) such a view's reference is read under the reader's row rules on
   its inputs and its masks (:mod:`provisa.mv.transform_view_rules`); no transform or command runs
   on a read.
+* A view declared materialized (REQ-1922) is published as a table: read from its stored rows,
+  whatever their age, under its own rules alone; its inputs are judged for no reader.
 * A view that names another region (REQ-1921) is read from the copy that region keeps, by every
   reader, with the view's own rules on top: its inputs are not read here. A request-level as-of
   reads a bitemporal view from its append log (REQ-1163).
@@ -355,6 +357,11 @@ def _stored_reads(state: Any) -> set[str]:
     return getattr(state, "stored_view_reads", None) or set()
 
 
+def read_from_store(view: str, state: Any) -> bool:
+    """Whether the view keyed ``view`` is read from its stored table alone."""
+    return view in _stored_reads(state)
+
+
 def _owned_reads(state: Any) -> set[str]:
     """REQ-2282: the stored views a domain owns -- its library documents and sections
     (``reference_library.domain_tables``) -- among the stored views: each read from its stored
@@ -362,6 +369,14 @@ def _owned_reads(state: Any) -> set[str]:
     system tables, which it is built from as the system; nothing of them is a reader's to judge,
     and no rule on them is carried to its rows."""
     return getattr(state, "owned_view_reads", None) or set()
+
+
+def _own_rules(state: Any) -> set[str]:
+    """REQ-1922: the views declared materialized that have rules of their own
+    (``source_rules.judged_by_their_own``): each is judged as the table it is, by its own
+    domain, column visibility, masks and row rules. The rules on what it is built from are not its
+    readers'."""
+    return getattr(state, "own_rules_views", None) or set()
 
 
 def lands_stored_read(
@@ -498,14 +513,14 @@ def semantic_trees(
     commands = view_commands(state)
     names = view_names(view_sql_map, gov.table_map)
     definitions = _class_bodies(tree, _definitions(view_sql_map, state), state, gov)
-    # REQ-2282: an owned view is held like another region's copy: the registered table it is, in
-    # both statements, its inputs not read here.
+    # REQ-2282, REQ-1922: an owned view, and one declared materialized, is held like another
+    # region's copy: the registered table it is, in both statements, its inputs not read here.
     read = views_read(tree, definitions, names)
     if not read:
         # REQ-2403: a statement that reads no view is governed and judged as it is: neither
         # expansion below would read one, so no copy of it is made only to be dropped.
         return None
-    owned = _owned_reads(state)
+    owned = _owned_reads(state) | _own_rules(state)
     home_copies = {view for view in read if _home_copy(view, state) or view in owned}
     bodies: dict[str, str | exp.Expr] = {}
     for view, view_sql in _views_read_here(tree, definitions, home_copies, names).items():
@@ -626,8 +641,9 @@ def statement_as_read(
 
     names = view_names(view_sql_map, gov.table_map)
     definitions = _definitions(view_sql_map, state)
-    # REQ-2282: an owned view's rows are its stored table's; it touches no system table for a reader.
-    owned = _owned_reads(state)
+    # REQ-2282: an owned view's rows are its stored table's; it touches no system table for a
+    # reader. REQ-1922: nor does a view judged by its own rules touch what it is built from.
+    owned = _owned_reads(state) | _own_rules(state)
     home_copies = {
         view
         for view in views_read(tree, definitions, names)
@@ -1036,10 +1052,11 @@ def unnarrowed_view_bodies(
                 log, spec = bitemporal[view]
                 bodies[view] = view_read(log, spec, point)
                 continue
-            if view in _stored_reads(state):
-                bodies[view] = view_sql  # REQ-2131: a reading of its stored table
+            home = _home_copy(view, state)
+            if home is None and view in _stored_reads(state):
+                bodies[view] = view_sql  # REQ-2131, REQ-1922: a reading of its stored table
                 continue
-            stored = _home_copy(view, state) or _stored_rows(view, state)
+            stored = home or _stored_rows(view, state)
             if stored is None:
                 bodies[view] = view_sql
                 pending.append(parsed_view(view_sql))
@@ -1267,8 +1284,13 @@ def _stored_views(state: Any) -> dict[str, str]:
     """The stored views -- applying a column transform (REQ-2131) or calling a code command
     (REQ-2249), or keeping its history (REQ-1163; REQ-2131, amended 2026-12-13) -- each with its
     definition."""
-    # REQ-2282: an owned view's rows are read as they are stored, under its own rules alone.
-    stored = (_stored_reads(state) | set(_bitemporal_reads(state))) - _owned_reads(state)
+    # REQ-2282, REQ-1922: an owned view's rows, and those of one declared materialized, are read as
+    # they are stored, under its own rules alone.
+    stored = (
+        (_stored_reads(state) | set(_bitemporal_reads(state)))
+        - _owned_reads(state)
+        - _own_rules(state)
+    )
     if not stored:
         return {}
     return _built_definitions(state.view_sql_map, state).of(stored)

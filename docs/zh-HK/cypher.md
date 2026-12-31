@@ -1,221 +1,291 @@
-# Cypher 查詢支援 {: #cypher-query-support }
+# 在關聯式數據上使用 Cypher {: #cypher-over-your-relational-data }
 
-Provisa 透過 `provisa/cypher/` 模組將 openCypher 的子集轉譯為 SQL。 查詢由一個自訂的遞迴下降剖析器剖析（不使用外部 Cypher 程式庫），對照模型進行結構描述解析，轉譯為 SQL 後，再路由至目標執行引擎。
+**你的資料表已經是一張圖。** 行就是節點。外部索引鍵或聯結資料表就是關係。Provisa 讓你在數據所在之處用 Cypher 查詢它們，毋須複製任何內容，也毋須載入圖形資料庫。
 
-## 已實作功能 {: #implemented-features }
+```cypher
+MATCH (c:Customer)-[:PLACED]->(o:Order)
+WHERE o.total > 1000
+RETURN c.name, count(o) AS orders
+ORDER BY orders DESC
+```
+
+## 資料表如何變成圖 {: #how-tables-become-a-graph }
+
+| 在你的模型中 | 在 Cypher 中 |
+|---|---|
+| 資料表 | 標籤 |
+| 行 | 節點 |
+| 欄位 | 節點的屬性 |
+| 有值的外部索引鍵 | 一個關係，沒有屬性 |
+| 聯結資料表的行 | 一個關係 |
+| 聯結資料表的其他欄位 | 該關係的屬性 |
+| 聯結資料表的類型欄位（如有） | 該關係的類型 |
+
+你只能看到你的角色可以看到的內容。行規則和遮罩對 Cypher 查詢的作用與對 SQL 相同，指向你的角色無法讀取的資料表的關係不會符合任何內容。
+
+讀取時，外部索引鍵的作用與聯結資料表完全相同。它能保存的內容較少：每行最多指向另一行，而且該連結沒有屬性。
+
+## 使用你熟悉的工具 {: #use-what-you-know }
+
+Provisa 通過了標準 openCypher 測試套件 3,880 個案例中的 3,570 個，沒有一個失敗。其餘 310 個是有意略過的，[一致性頁面](conformance/cypher.md)給出了每一個的原因。
+
+Neo4j Browser 和 Neo4j 驅動程式[透過 Bolt](#connect) 連線。以下程式庫已隨附：
+
+- **圖形演算法。** Neo4j 的 Graph Data Science 程式庫中的 22 個演算法以其 Neo4j 名稱執行，其中包括 PageRank 和 Louvain。參見[圖形分析](#graph-analytics)。
+- **APOC。** 你可以使用人們常用來檢查結構描述、跟隨路徑以及處理文字、清單和日期的呼叫。[Provisa 隨附的 APOC 集合](commands.md#the-apoc-set-provisa-ships)列出了每一個。
+
+有幾處與 Neo4j 不同。模型中沒有的標籤會被拒絕，這樣拼寫錯誤就不會看起來像空答案。時間以微秒精度保存。
+
+---
+
+## 連線 {: #connect }
+
+Cypher 透過三種方式存取你的數據，它們都處於相同的治理之下。
+
+**HTTP。** 用 JSON 本文傳送 `POST /data/cypher`：`{"query": "...", "params": {...}}`。讀取傳回帶類型的行，寫入傳回 `affected_rows`，其中包含它建立、設定和刪除的計數。`RETURN` 中的節點、關係和路徑以 JSON 傳回：
+
+| 值 | 欄位 |
+|---|---|
+| 節點 | `id`, `label`, `tableLabel`, `properties` |
+| 關係 | `identity`, `start`, `end`, `type`, `properties`, `startNode`, `endNode` |
+| 路徑 | `nodes`, `edges` |
+
+**Bolt。** Neo4j Browser、Bloom 和 Bolt 驅動程式像連線 Neo4j 伺服器一樣連線 Provisa。把 `PROVISA_BOLT_PORT` 設為非零值即可啟動它；預設關閉。如要使用 TLS，請設定 `PROVISA_BOLT_CERT` 和 `PROVISA_BOLT_KEY`。
+
+用 `bolt://` 或 `neo4j://` 連線，或透過 TLS 用 `bolt+s://` 或 `neo4j+s://` 連線。`neo4j://` 驅動程式會詢問應使用哪些伺服器，Provisa 以驅動程式所連線的位址回答，因此代理伺服器或對應的容器連接埠可以正常運作。沒有傳送位址的用戶端會得到 `PROVISA_HOSTNAME`（`server.hostname`）和 Bolt 連接埠。如果沒有設定它，請求會失敗並指明該設定。
+
+你以自己的 Provisa 使用者登入 Bolt，所選的資料庫就是你的角色。`SHOW DATABASES` 列出包含你業務網域的 `provisa_<role>`，以及另外加入系統網域的 `provisa_ops_<role>`。用 `:use` 切換。
+
+**Arrow Flight。** Flight 以 Arrow 記錄批次傳送結果。用它把大型結果移入數據框或檔案。參見[透過 Arrow Flight 匯出大型 Cypher 結果](cypher-over-flight.md)。
+
+透過 HTTP 和 Bolt，已註冊的命令是一個程序：`CALL command(args) YIELD col1, col2`。位置引數按順序填入命令所宣告的引數。參見[命令](commands.md)。
+
+---
+
+## 讀取 {: #read }
 
 ### 子句 {: #clauses }
 
-| 子句 | 狀態 | 備註 |
-| -------- | -------- | ------- |
-| `MATCH (n:Label)` | ✓ | 具標籤、變數、內嵌屬性的節點模式 |
-| `OPTIONAL MATCH` | ✓ | 產出 LEFT JOIN |
-| `WHERE` | ✓ | 完整運算式支援；於 MATCH 之後套用 |
-| `RETURN` | ✓ | 星號、屬性存取、運算式、別名 |
-| `RETURN DISTINCT` | ✓ | 產出 SELECT DISTINCT |
-| `WITH` | ✓ | 產出一個具名 CTE（`_w0`、`_w1`、……）；支援 `WITH … WHERE` |
-| `ORDER BY` | ✓ | ASC / DESC |
-| `SKIP` / `LIMIT` | ✓ | 對應至 SQL 的 OFFSET / LIMIT |
-| `UNION` / `UNION ALL` | ✓ | 跨子 AST 的遞迴聯集 |
-| `CALL { … }` | ✓ | 經 `cypher_calls_to_sql_list` 進行頂層 call 子查詢分解 |
-| `CALL { WITH x … }` | ✓ | 相關子查詢 → `CROSS JOIN LATERAL`；見「§相關 CALL」小節 |
-| `CALL db.labels()` | ✓ | 自模型回傳節點標籤；無 SQL 轉譯 |
-| `CALL db.relationshipTypes()` | ✓ | 自模型回傳關係型別 |
-| `CALL db.propertyKeys()` | ✓ | 回傳所有節點型別中的所有屬性鍵名稱 |
-| `UNWIND` | ✓ | 陣列展開為資料列；第一個項目成為 FROM，後續項目成為 CROSS JOIN UNNEST |
-
-### 比對模式 {: #match-patterns }
-
-| 模式 | 狀態 | 備註 |
-| --------- | -------- | ------- |
-| `(n)`（無標籤節點） | ✓ | 對所有已知型別執行 UNION ALL |
-| `(n:Label)` | ✓ | 對應至該 GraphQL 型別所註冊的資料表 |
-| `(n:Label {prop: val})` | ✓ | 內嵌屬性篩選條件成為 WHERE |
-| `(a)-[:TYPE]->(b)` | ✓ | 有向、單跳 |
-| `(a)<-[:TYPE]-(b)` | ✓ | 反向走訪；JOIN 欄位反轉 |
-| `(a)-[]->(b)` | ✓ | 任意方向的 a→b 關係；若符合多個型別則 UNION ALL |
-| `(a)-[]-(b)` | ✓ | 雙向；展開為所有正向及反向關係的 UNION ALL |
-| `(a)-[:TYPE*..N]->(b)` | ✓ | 具上界的可變長度；自我參照時使用遞迴 CTE，否則使用扁平 JOIN |
-| `(a)-[:TYPE*]->(b)`、`[*n..]` | ✓ | 無上界的可變長度；走訪至最大深度（見下文） |
-| `(a)-[]->(b)-[]->(c)` | ✓ | 多跳鏈式 JOIN |
-| `(n:DomainLabel)` | ✓ | 領域標籤 → 對該領域內所有型別執行 UNION ALL 子查詢 |
-| `(n:A\|B)` | ✓ | 標籤替代 → 將特設領域注入標籤對應表；對符合的型別執行 UNION ALL |
-| `shortestPath(…)` | ✓ | 異質端點使用扁平 JOIN；同型別／自我參照使用 WITH RECURSIVE CTE |
-| `allShortestPaths(…)` | ✓ | 與 shortestPath 相同，惟不含 LIMIT 1 |
-
-### 運算式與述詞 {: #expressions-and-predicates }
-
-| 功能 | 狀態 | SQL 對應 |
-| --------- | -------- | ------------ |
-| 屬性存取 `n.prop` | ✓ | `n."prop"` |
-| 參數 `$name` | ✓ | 位置式 `$N` |
-| 舊式參數 `{name}` | ✓ | 於剖析時正規化為 `$name` |
-| 比較 `=`、`<>`、`<`、`>`、`<=`、`>=` | ✓ | 直接對應 |
-| `AND`、`OR`、`NOT` | ✓ | 直接對應 |
-| `IS NULL` / `IS NOT NULL` | ✓ | 直接對應 |
-| `IN [list]` | ✓ | SQL IN；Cypher 的 `[...]` 中括號語法改寫為 `(...)` |
-| `STARTS WITH` | ✓ | `starts_with(col, val)` |
-| `ENDS WITH` | ✓ | `col LIKE CONCAT('%', val)` |
-| `CONTAINS` | ✓ | `strpos(col, val) > 0` |
-| `=~` 正規表達式 | ✓ | `regexp_like(col, pattern)` |
-| `exists(n.prop)` | ✓ | `(n.prop) IS NOT NULL` |
-| `EXISTS { MATCH … }` | ✓ | 相關的 `EXISTS (SELECT 1 FROM …)` 子查詢 |
-| `COUNT { MATCH … }` | ✓ | 相關的 `(SELECT count(*) FROM …)` 子查詢 |
-| `COLLECT { MATCH … RETURN x }` | ✓ | 相關的 `ARRAY(SELECT x FROM …)` 子查詢 |
-| `id(n)` | ✓ | 節點的永久整數 id：與 Bolt 為該節點傳送的 id，以及 GDS 程序以 `nodeId` 傳回的 id 相同。無論標籤為何，任何兩個節點都不會共用同一 id。鍵是一個屬性（`n._id`）。`elementId(n)` 是同一 id 的文字形式 |
-| `labels(n)` | ✓ | `ARRAY['Label']` |
-| `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
-| `type(r)` | ✓ | 於編譯時解析為 `'REL_TYPE'` 字串常值；無執行時欄位 |
-| `length(p)` | ✓ | 遞迴 CTE 路徑用 `_t.hops`；扁平 JOIN 路徑用 `1` |
-| `CASE WHEN … THEN … ELSE … END` | ✓ | 直接對應（搜尋式及簡式兩種形式） |
-| 隱含 GROUP BY | ✓ | 當任一項目含有聚合函式時，未聚合的 RETURN 項目成為 GROUP BY 鍵值 |
-
-### Map 投影 {: #map-projections }
-
-| 語法 | SQL 對應 |
-| -------- | ------------ |
-| `n { .prop1, .prop2 }` | `MAP(ARRAY['prop1','prop2'], ARRAY[n."prop1",n."prop2"])` |
-| `n { .* }` | `MAP(ARRAY[all props...], ARRAY[n."col",...])`，自結構描述展開 |
-| `n { .*, extra: expr }` | 所有結構描述屬性加上具名鍵值；合併的 MAP |
-| `n { key: expr }` | `MAP(ARRAY['key'], ARRAY[expr])` |
-
-**物件屬性。** 持有已宣告物件的欄（遠端 GraphQL 類型的嵌入物件，或任何帶物件欄位登記的欄）是映射屬性：`RETURN n.address` 以映射返回它，無論引擎以何種形式返回，節點 `n` 也在其屬性中攜帶它。指向已登記類型的遠端 GraphQL 欄位（一個物件或一個列表）不是屬性；透過其關聯到達。
-
-### 聚合函式 {: #aggregation-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `count(*)`、`count(x)` | 直接對應 |
-| `count(DISTINCT x)` | `count(DISTINCT x)` |
-| `collect(x)` | `array_agg(x)` |
-| `avg`、`sum`、`min`、`max` | 直接對應 |
-| `stDev(x)` | `stddev_samp(x)` |
-| `stDevP(x)` | `stddev_pop(x)` |
-| `percentileCont(x, p)` | `approx_percentile(x, p)` |
-| `percentileDisc(x, p)` | `approx_percentile(x, p)` |
-
-### 字串函式 {: #string-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `toLower(x)` | `lower(x)` |
-| `toUpper(x)` | `upper(x)` |
-| `ltrim(x)`、`rtrim(x)`、`trim(x)` | 直接對應 |
-| `replace(x, a, b)` | 直接對應 |
-| `reverse(x)` | 直接對應 |
-| `split(x, d)` | 直接對應 |
-| `left(x, n)` | `left(x, n)` |
-| `right(x, n)` | `right(x, n)` |
-| `substring(x, start, len)` | `substr(x, start+1, len)`（0→1 索引） |
-| `size(string)` | `char_length(string)` |
-| `size(list)` | `cardinality(list)` |
-
-### 型別轉換函式 {: #type-conversion-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `toString(x)` | `CAST(x AS VARCHAR)` |
-| `toInteger(x)` | `TRY_CAST(x AS BIGINT)` |
-| `toFloat(x)` | `TRY_CAST(x AS DOUBLE)` |
-| `toBoolean(x)` | `TRY_CAST(x AS BOOLEAN)` |
-| `toStringOrNull`、`toIntegerOrNull`、`toFloatOrNull`、`toBooleanOrNull` | `TRY_CAST` 各變體 |
-
-### 數學函式 {: #math-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `log(x)` | `ln(x)`（自然對數） |
-| `log2(x)` | `log2(x)` |
-| `range(start, end)` | `sequence(start, end)` |
-| `abs`、`sqrt`、`ceil`、`floor`、`round`、`sign` | 直接傳遞 |
-
-### 清單函式 {: #list-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `head(list)` | `element_at(list, 1)` |
-| `last(list)` | `element_at(list, -1)` |
-| `tail(list)` | `slice(list, 2, cardinality(list))` |
-| `isEmpty(list)` | `cardinality(list) = 0` |
-
-### 清單推導式 {: #list-comprehensions }
-
-| 語法 | SQL 對應 |
-| -------- | ------------ |
-| `[x IN list \| f(x)]` | `transform(list, x -> f(x))` |
-| `[x IN list WHERE p(x)]` | `filter(list, x -> p(x))` |
-| `[x IN list WHERE p(x) \| f(x)]` | `transform(filter(list, x -> p(x)), x -> f(x))` |
-| `any(x IN list WHERE p(x))` | `any_match(list, x -> p(x))` |
-| `all(x IN list WHERE p(x))` | `all_match(list, x -> p(x))` |
-| `none(x IN list WHERE p(x))` | `none_match(list, x -> p(x))` |
-| `single(x IN list WHERE p(x))` | `cardinality(filter(list, x -> p(x))) = 1` |
-| `reduce(acc = init, x IN list \| expr)` | `reduce(list, init, (acc, x) -> expr, acc -> acc)` |
-
-### 模式推導式 {: #pattern-comprehensions }
-
-| 語法 | SQL 對應 |
-| -------- | ------------ |
-| `[(a)-[:R]->(b) \| b.prop]` | `ARRAY(SELECT b."prop" FROM ... WHERE a.fk = b.pk)` |
-| `[(a)-[]->(b:Label) \| b.prop]` | 型別自模型推斷；相同的 ARRAY 子查詢型態 |
-
-### 相關 CALL 子查詢 {: #correlated-call-subqueries }
-
-`CALL { WITH x MATCH (x)-[:R]->(n) RETURN n.prop AS alias }` 轉譯為 `CROSS JOIN LATERAL (SELECT n."prop" AS alias FROM ... WHERE x."pk" = n."fk")`。 規則：
-
-- 外層作用域變數（`x`）必須出現於 `WITH` 中
-- 支援多個匯入變數（`WITH a, b`）
-- 內層 MATCH 中，來源為 lateral-bound 變數的第一個關係，決定了內層的 `FROM` 及 JOIN 條件
-- 非相關的頂層 `CALL { ... }` 區塊（無 `WITH`）由 `cypher_calls_to_sql_list` 處理
-
----
-
-## 寫入 {: #writes }
-
-Cypher 透過 `/data/cypher` 端點支援三種寫入模式，由 `provisa/cypher/write_translator.py` 執行。
-
-| Cypher | SQL |
+| 子句 | 備註 |
 |---|---|
-| `CREATE (n:Label {props})` | `INSERT INTO catalog.schema.table (cols) VALUES (vals)` |
-| `MATCH (n:Label) WHERE … DELETE n` | `DELETE FROM catalog.schema.table WHERE …` |
-| `MATCH (n:Label) WHERE … SET n.prop = val, …` | `UPDATE catalog.schema.table SET col = val, … WHERE …` |
+| `MATCH`, `OPTIONAL MATCH` | 帶有標籤、變數和內嵌屬性的節點與關係模式 |
+| `WHERE` | 位於 `MATCH`、`OPTIONAL MATCH` 或 `WITH` 之後 |
+| `RETURN`, `RETURN DISTINCT` | `*`、屬性、運算式和別名 |
+| `WITH` | 把值傳給查詢的下一部分，可帶自己的 `WHERE`、`ORDER BY`、`SKIP` 和 `LIMIT` |
+| `ORDER BY`, `SKIP`, `LIMIT` | `ASC` 或 `DESC` |
+| `UNION`, `UNION ALL` | |
+| `UNWIND` | 把清單變成行 |
+| `CALL { … }` | 子查詢。以 `WITH x` 開頭即可使用外層查詢的變數，而且每行執行一次 |
+| `CALL db.labels()`, `db.relationshipTypes()`, `db.propertyKeys()` | 你角色的圖所包含的內容 |
 
-屬性名稱經由領域前綴剝除及別名解析對應至欄位；Cypher 純量值會被強制轉換為目標欄位型別。 回應本文帶有一個 `affected_rows` 計數。
+### 模式 {: #patterns }
 
-節點的屬性是其欄位的發佈名稱：欄位有別名時用別名，否則用命名慣例下的名稱——即 GraphQL 和 SQL 讀取它所用的名稱——在 `MATCH`、`RETURN`、`CREATE`、`SET` 和 `MERGE` 中一致。
+| 模式 | 符合 |
+|---|---|
+| `(n)` | 你的角色可以看到的每個節點 |
+| `(n:Label)`, `(n:Domain:Label)` | 一張資料表的行。兩個網域有同名的資料表時，請加上網域 |
+| `(n:Domain)` | 某個網域中每張資料表的行 |
+| `(n:A\|B)` | 帶有兩個標籤中任何一個的節點 |
+| `(n:Label {prop: value})` | 具有該屬性值的節點 |
+| `(a)-[:TYPE]->(b)`, `(a)<-[:TYPE]-(b)` | 一個關係，沿箭嘴所指的方向 |
+| `(a)-[r]->(b)`, `(a)-[r]-(b)` | 一個任何類型的關係，單向或任何方向 |
+| `(a)-[:TYPE*1..5]->(b)` | 由一至五個關係組成的路徑 |
+| `(a)-[:TYPE*]->(b)`, `[*2..]` | 沒有上限的路徑，直到最大深度（參見[限制](#limits)） |
+| `shortestPath(…)`, `allShortestPaths(…)` | 對每一對端點，給出一條最短路徑，或該長度的所有路徑（參見[限制](#limits)）。兩端都需要標籤 |
 
-不屬於該標籤屬性的名稱，在任何被讀取的地方（`WHERE`、`RETURN`、`ORDER BY`、任何運算式）都是 null，如同 Neo4j 中缺少的屬性。標籤未發佈的欄位（受治理的物件欄位），或角色不可見的欄位，讀取方式相同：為 null，且沒有任何跡象顯示它存在。寫入絕不會靜默。對這類名稱做 `CREATE` 或 `SET` 會以 `<Label> has no property <name>` 被拒絕。
+可以在運算式中用 `n:Label` 或 `n IS :Label` 測試標籤。
 
-每個節點都有一個內建屬性 `_id`，即它的鍵。它是鍵欄位的值，或對複合鍵而言是節點的身分 `Label|v1|v2`（按鍵順序列出每個鍵欄位，值中的 `|` 或 `\` 以 `\` 跳脫）。`_id` 可用於 `WHERE`、`RETURN` 和 `ORDER BY`，每個傳回的模型節點都在其屬性中帶有它。由圖形工作階段建立的節點沒有任何陳述式寫入的鍵。它以所給的屬性回應（`CREATE (:X {prop: 42})` 傳回 `(:X {prop: 42})`），其 `_id` 是工作階段自己對它的控制代碼。當數據來源自己的 `_id` 欄位就是鍵時（例如 MongoDB 集合），內建屬性讀取到相同的值。
+### 運算式 {: #expressions }
 
-規則：
+運算式語法就是 openCypher 的語法。你可以使用參數（`$name`，以及較早的 `{name}`）、算術、比較、`IN`、`STARTS WITH`、`ENDS WITH`、`CONTAINS`、用於正規表示式的 `=~`、`IS NULL`、`CASE`，以及 `AND`、`OR`、`XOR` 和 `NOT`。清單和映射可以書寫、按索引存取和切片。
 
-- 該標籤必須恰好解析至一個已註冊的資料表。含糊或未知的標籤即為硬性錯誤；不進行模糊比對。無法透過 Cypher 建立新標籤或型別。
-- 每次寫入均受目標資料表寫入限制的閘控：角色需要 `write` 權利和該操作的授權，且寫入的欄位必須在授權中。不符合的角色會於編譯時被拒絕。
-- 該後端數據來源連接器必須支援 DML。唯讀數據來源（Trino 聯邦、無 Delta 連接器的 Iceberg）會於轉譯時拒絕寫入。
-- 由外部索引鍵或由其端點資料表之一上的欄位支撐的關係是唯讀的。寫入它會按名稱被拒絕。
-- 由已註冊的聯結資料表支撐的關係，可以作為邊來寫入。當兩端都已在陳述式中匹配時，`CREATE (a)-[:TYPE]->(b)` 會插入聯結列；對這類邊做 `DELETE` 會刪除該列；對其屬性做 `SET` 會更新它。這項寫入的治理方式與聯結資料表上的任何其他寫入完全相同：寫入限制、列規則、遮罩和角色的准入都適用。模型未註冊的關係類型，或註冊在與其所連接的兩個節點不同的標籤之間的關係類型，會按名稱被拒絕。兩個端點節點必須在同一陳述式中被匹配；關係寫入絕不會建立它的端點節點。
-- 寫入會經過完整的寫入管線：RLS 注入及變異後掛鉤（回應快取失效、具體化檢視標記過期、Kafka 變更事件、熱資料表重新載入）。
-- `MERGE` 在上述相同的寫入規則下，改寫為 MATCH 再 CREATE。當結果標籤恰好指名一個模型資料表時，它是受治理的模型寫入，否則是暫存的。
-- 當節點的標籤恰好指名一個模型資料表，且它所分離的每條關係都是已註冊的聯結列時，模型節點的 `DETACH DELETE` 才受治理。外部索引鍵關係無法被分離，會按名稱被拒絕。
-- `REMOVE n:Label` 會從節點移除一個工作階段標籤。對模型節點的屬性做 `REMOVE` 會被拒絕。
+| 形式 | 示例 |
+|---|---|
+| 子查詢 | `EXISTS { MATCH … }`, `COUNT { MATCH … }`, `COLLECT { MATCH … RETURN x }` |
+| 映射投影 | `n { .name, .* , extra: expr }` |
+| 清單推導 | `[x IN list WHERE x > 1 \| x * 2]` |
+| 模式推導 | `[(a)-[:R]->(b) \| b.name]` |
+| 量詞 | `any`、`all`、`none`、`single`，如 `any(x IN list WHERE x > 1)` |
+| 歸約 | `reduce(total = 0, x IN list \| total + x)` |
+
+含有彙總的 `RETURN` 或 `WITH` 會按其餘各項分組。
+
+### 函數 {: #functions }
+
+| 種類 | 函數 |
+|---|---|
+| 彙總 | `count`, `sum`, `avg`, `min`, `max`, `collect`, `stDev`, `stDevP`, `percentileCont`, `percentileDisc` |
+| 圖形 | `id`, `elementId`, `labels`, `type`, `keys`, `properties`, `nodes`, `relationships`, `startNode`, `endNode`, `length` |
+| 清單 | `size`, `head`, `last`, `tail`, `range`, `reverse`, `isEmpty`, `toStringList`, `toIntegerList`, `toFloatList`, `toBooleanList` |
+| 字串 | `toLower`, `toUpper`, `trim`, `ltrim`, `rtrim`, `btrim`, `left`, `right`, `substring`, `replace`, `reverse`, `split`, `size`, `normalize` |
+| 轉換 | `toString`、`toInteger`、`toFloat`、`toBoolean`，各有 `OrNull` 形式，以及 `valueType` |
+| 數學 | `abs`、`ceil`、`floor`、`round`、`sign`、`sqrt`、`exp`、`log`、`log10`、`log2`、`rand`、`isNaN`、`e`、`pi` 和三角函數 |
+| 日期和時間 | `date`、`datetime`、`localdatetime`、`time`、`localtime`、`duration`、`timestamp`、`date.truncate` 及其同類、`duration.between`、`duration.inMonths`、`duration.inDays`、`duration.inSeconds`、`datetime.fromEpoch`、`datetime.fromEpochMillis` |
+| 其他 | `coalesce`, `nullIf`, `exists`, `point`, `randomUUID` |
+
+`log` 是自然對數。`substring` 從 0 開始計數。Cypher 沒有的函數會被拒絕，即使底層引擎有同名的函數。
+
+### 名稱和鍵 {: #names-and-keys }
+
+節點的屬性是其欄位對外發佈的名稱：欄位有別名時用別名，否則用 GraphQL 和 SQL 讀取它時所用的名稱。同一個名稱在每個子句中都有效。
+
+讀取不是該標籤屬性的名稱會得到 null，與 Neo4j 相同。你的角色無法看到的欄位也這樣讀取，不會透露它的存在。寫入這樣的欄位會被拒絕，訊息為 `<Label> has no property <name>`。
+
+每個節點都有一個內置屬性 `_id`，即它的鍵。對於複合鍵，它是節點的識別 `Label|v1|v2`，按鍵順序包含每個鍵欄位，值中的每個 `|` 或 `\` 都用 `\` 逸出。你可以在 `WHERE`、`RETURN` 和 `ORDER BY` 中使用 `_id`。
+
+`id(n)` 則不同：它是一個固定的整數，任何其他節點都不會與它相同，無論標籤是甚麼。Bolt 傳送同一個數字，圖形演算法以 `nodeId` 傳回它。`elementId(n)` 是該 id 的文字形式。
+
+保存物件的欄位是映射，因此 `RETURN n.address` 給你一個映射。指向已註冊類型的 GraphQL 欄位是關係，沿著它即可到達。
+
+### 文字搜尋 {: #search-text }
+
+當標籤的資料表含有標記為 `natural_language` 的欄位，而你的角色讀取這些欄位時不經遮罩，就可以按文字搜尋該標籤。`SHOW INDEXES` 按名稱列出每個索引。節點索引是標籤與其網域用 `_` 連接，再加上 `_fulltext`；聯結資料表的關係有一個名為 `<TYPE>_rel_fulltext` 的索引。
+
+```cypher
+CALL db.index.fulltext.queryNodes('SalesAnalytics_Orders_fulltext', '+late delivery', {limit: 10})
+YIELD node, score
+RETURN node, score
+```
+
+搜尋字串按 Lucene 的寫法書寫：`+` 要求某個字，`-` 排除某個字。行既按關鍵字也按含義排名，最好的在前。`db.index.fulltext.queryRelationships` 對關係做同樣的事，並產出 `relationship` 和 `score`。兩者都接受 `skip` 和 `limit`。
 
 ---
 
-## 協定存取 {: #protocol-access }
+## 寫入 {: #write }
 
-Cypher 經由兩種傳輸方式抵達相同的受治理管線：
+Cypher 寫入會去往兩個地方之一。對你模型的行所做的更改儲存在數據來源中。其他一切都保存在你的[圖形工作階段](#graph-session)中，只有你能看到。
 
-- **HTTP**——`POST /data/cypher`，帶一個 JSON 本文（`{"query": "...", "params": {...}}`）。回傳具型別的資料列，或於寫入時回傳 `affected_rows`。`RETURN` 子句中的圖形變數序列化為 JSON：節點帶有 `id`、`label`、`tableLabel` 及 `properties`；邊帶有 `identity`、`start`、`end`、`type`、`properties`、`startNode` 及 `endNode`；路徑帶有 `nodes`、`edges` 及 `length`/`hops`。 已註冊的命令亦可於此處經 `CALL fn(args) YIELD col1, col2` 呼叫，位置式引數依序對應至該命令所宣告的引數名稱。
-- **Bolt**——一個相容於 Neo4j 的二進位協定伺服器（PackStream 編解碼器、分塊 framing），讓 Neo4j Browser、Bloom 及 Bolt 驅動程式可於聯邦圖形上執行 Cypher。 當 `PROVISA_BOLT_PORT` 設為非零值時啟動，預設為停用；TLS 請設定 `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY`。 Bolt 驗證將主體對應至使用者，將資料庫對應至角色：`SHOW DATABASES` 會為每個（檢視 × 角色）配對列出一筆項目，命名為 `provisa_<role>`（業務領域）或 `provisa_ops_<role>`（含系統/中繼/ops 領域）；`:use` 選取使用中的角色及檢視。 關係經由一個 `rel_ids` 資料表取得持久性整數 ID，其設計仿照 `node_ids`。 已註冊的命令可以 `CALL command(args)` 呼叫，位置式引數依序對應至已宣告的引數名稱；`CALL dbms.*` / `CALL db.*` 程序具優先權。
+| 你寫的內容 | 它的去向 |
+|---|---|
+| `CREATE (n:Customer {name: 'Ada'})`，指明一張資料表的標籤 | 數據來源中的新行 |
+| `CREATE (n:Note {text: 'call back'})`，模型中沒有的標籤 | 你的工作階段 |
+| `SET n.name = 'Ada'`，節點所屬資料表的一個欄位 | 數據來源 |
+| `SET n.score = 7`，該資料表沒有的屬性 | 你的工作階段，保存在節點旁邊 |
+| `SET n:Vip` | 你的工作階段，作為節點上的標記 |
+| `CREATE (a)-[:TYPE]->(b)`，儲存在聯結資料表中的類型，位於兩個模型節點之間 | 聯結資料表的新行 |
+| `CREATE (a)-[:NOTED]->(b)`，模型中沒有的類型 | 你的工作階段 |
 
-### 圖形分析 {: #graph-analytics }
+一條陳述式可以同時做這兩件事。在 `CREATE (c:Customer {name: 'Ada'})-[:HAS_NOTE]->(:Note {text: 'new'})` 中，客戶是數據來源中的一行，其餘部分留在你的工作階段中。
+
+### 寫入你的資料表 {: #write-to-your-tables }
+
+```cypher
+CREATE (n:Customer {name: 'Ada', region: 'East'}) RETURN n
+
+MATCH (n:Customer) WHERE n.region = 'East' SET n.tier = 'gold'
+
+MATCH (n:Customer {name: 'Ada'}) DELETE n
+
+MATCH (c:Customer {name: 'Ada'}), (p:Product) WHERE p.sku IN ['A1', 'A2']
+CREATE (c)-[:FAVOURITE {since: 2026}]->(p)
+```
+
+你需要 `write` 權限，以及涵蓋所寫欄位的操作授權。行規則和遮罩的作用與其他任何寫入相同，而且數據來源必須接受寫入：唯讀數據來源會拒絕寫入。
+
+關係和刪除有自己的規則：
+
+- 儲存在聯結資料表中的關係可以建立、更改和刪除。寫入會落到聯結資料表的行，並按對該資料表的寫入來治理。
+- 來自外部索引鍵的關係只能讀取。要更改它，請在持有鍵欄位的節點上設定該欄位。
+- `DETACH DELETE` 刪除該行以及把它與其他行連繫起來的聯結資料表的行。當節點有來自外部索引鍵的關係時，它會被拒絕，這樣就不會有其他行指向不存在的內容。
+- 對欄位使用 `REMOVE` 會被拒絕。請使用 `SET n.column = null`。
+
+寫入還會清除因它而過期的快取答案，重新整理依賴該行的複本和熱資料表，並傳送該資料表的變更事件。
+
+### MERGE
+
+`MERGE` 尋找模式，沒有相符時就建立它。`ON CREATE SET` 和 `ON MATCH SET` 在各自所指的情況下執行。
+
+```cypher
+MERGE (c:Customer {email: 'ada@example.com'})
+ON CREATE SET c.name = 'Ada'
+ON MATCH SET c.tier = 'gold'
+```
+
+尋找和建立是兩個步驟。如果兩個人在同一時刻執行同一個 `MERGE`，兩人都可能甚麼也沒找到，並且都可能建立一行。在意這一點時，請在數據來源中對該欄位加上唯一約束。
+
+---
+
+## 圖形工作階段 {: #graph-session }
+
+你有一個圖形工作階段，由你的 Bolt 連線、HTTP 請求和 MCP 呼叫共用。你在其中加入的節點、關係、標籤和屬性只有你能看到。你可以在同一個查詢中把它們與模型數據一起讀取，而數據來源永遠看不到它們。
+
+### 建立節點 {: #create-nodes }
+
+給節點任何一個模型中沒有的標籤，也可以給多個標籤或不給標籤：
+
+```cypher
+CREATE (:Note {text: 'follow up tomorrow'})
+CREATE (:Note:Urgent {text: 'call today'})
+CREATE ({text: 'no label at all'})
+```
+
+帶有兩個模型標籤的節點也只屬於你，因為沒有任何行可以屬於兩張資料表。網域的名稱不能單獨用作標籤。網域是封閉的，因此工作階段中的任何內容都不會看起來像受治理的數據。
+
+### 建立關係 {: #create-relationships }
+
+你工作階段中的關係可以是任何類型，並連接任何兩個節點，無論是你的還是模型的：
+
+```cypher
+MATCH (c:Customer {id: 42})
+CREATE (c)-[:HAS_NOTE]->(:Note {text: 'call back'})
+```
+
+然後跨兩者讀取：
+
+```cypher
+MATCH (c:Customer)-[:HAS_NOTE]->(n:Note) RETURN c.name, n.text
+```
+
+與往常一樣，讀取客戶時適用你角色的行規則和遮罩。
+
+### 設定標籤和屬性 {: #set-labels-and-properties }
+
+`SET n:Label` 為任何節點加入標籤。在模型節點上，它是你工作階段中的一個標記，`labels(n)` 把它列在模型的標籤之後。`REMOVE n:Label` 會把它去掉。
+
+該資料表沒有的屬性保存在你的工作階段中，位於節點旁邊。之後的每條陳述式都能讀到它。在你自己的節點和關係上，還可以用 `SET n = {…}` 取代全部屬性，或用 `SET n += {…}` 加入若干屬性。
+
+### 刪除 {: #delete }
+
+`DELETE` 移除你自己的節點和關係。仍有關係的節點會被拒絕，與 Neo4j 相同；`DETACH DELETE` 會把關係一併移除。你可以一次刪除多項：`DETACH DELETE n, r`。
+
+如果陳述式失敗，它寫入你工作階段的內容會被復原。它已經儲存到數據來源的行仍然保存著，錯誤訊息會說明這一點。
+
+### 為你加入的內容建立索引 {: #index-what-you-add }
+
+大型工作階段有了索引會讀得更快：
+
+```cypher
+CREATE INDEX note_day IF NOT EXISTS FOR (n:Note) ON (n.day)
+```
+
+`FOR ()-[r:HAS_NOTE]-() ON (r.day)` 為關係的屬性建立索引。`SHOW INDEXES` 列出工作階段的索引，`DROP INDEX note_day` 移除其中一個。這些索引用於你自己的標籤和類型。模型標籤會被拒絕，因為它的索引屬於數據來源。
+
+### 保留、儲存或清除它 {: #keep-it-save-it-or-clear-it }
+
+你的工作階段在最後一次使用之後保留 `temp_tables.graph_session_retention_days` 天。如果你清除它，或你的權限有變更，它會更早結束。
+
+你可以把它儲存為 Cypher 指令碼，以後執行該指令碼來重建它。Cypher 頁面在工作階段內容清單旁邊為每個操作提供了按鈕。透過 HTTP：
+
+| 請求 | 作用 |
+|---|---|
+| `GET /data/cypher/session` | 列出你擁有的標籤和關係類型及其數量 |
+| `GET /data/cypher/session/script` | 傳回建構該工作階段的陳述式，並填入其參數 |
+| `DELETE /data/cypher/session` | 清除它 |
+
+MCP 用戶端可以用工具清除它。Bolt 沒有用於此的程序。
+
+SQL 暫存資料表是另一回事：每張資料表都屬於它自己的連線。
+
+---
+
+## 圖形分析 {: #graph-analytics }
 
 圖形演算法透過 Neo4j Graph Data Science 程式庫的程序執行，使用其 Neo4j 名稱，經 HTTP 或 Bolt 以 `CALL` 呼叫。先投影一個具名圖形，在其上執行演算法，再把結果配對回你的節點。
 
 | 程序 | 作用 |
 | --- | --- |
 | [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | 由兩個 Cypher 查詢投影出一個圖形：一個傳回每個節點的 `id`，另一個傳回每個關係的 `source` 和 `target` |
-| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | 投影你指定標籤的所有節點，以及它們之間你指定類型的關係。標籤要連同其網域一起書寫，例如 `'PetStore:Pets'` |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | 投影你指定標籤的所有節點，以及它們之間你指定類型的關係。模型標籤要連同其網域一起書寫，例如 `'PetStore:Pets'`。你圖形工作階段中的標籤和類型也可以使用，既可單獨使用，也可與模型的一起使用，而 `'*'` 會取全部 |
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | 列出你投影的圖形 |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | 移除一個投影的圖形 |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 根據指向每個節點的關係為該節點評分 |
@@ -243,12 +313,11 @@ Cypher 經由兩種傳輸方式抵達相同的受治理管線：
 | [`apoc.path.spanningTree`](https://neo4j.com/docs/apoc/current/overview/apoc.path/apoc.path.spanningTree/) | 為起始節點可到達的每個節點傳回一條路徑，按關係類型、標籤和深度選擇 |
 | [`apoc.algo.dijkstra`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.dijkstra/) | 按你指定的關係屬性，找出兩個節點之間成本最低的路徑 |
 | [`apoc.algo.allSimplePaths`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.allSimplePaths/) | 傳回兩個節點之間不重複走訪任何節點的所有路徑，直至你指定的長度 |
-| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | 執行 `gds.pageRank`，並在你的圖形工作階段中把每個節點的分數設為該節點的屬性 |
-| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | 執行 `gds.wcc`，並在你的圖形工作階段中把每個節點所屬的連通分量設為該節點的屬性 |
+| `gds.<algorithm>.write` | 執行從 `gds.pageRank` 到 `gds.kcore` 的某個演算法，並在你的圖形工作階段中把每個節點的結果設為該節點的屬性。`gds.pageRank.write` 和 `gds.louvain.write` 是其中兩個 |
 | `gds.util.asNode` | 傳回 `nodeId` 所代表的節點 |
 | `gds.util.asNodes` | 按清單順序傳回一組 `nodeId` 值所代表的節點 |
 
-每個演算法都有以下三種模式。`gds.pageRank.stream` 為每個節點傳回一行，`gds.pageRank.stats` 傳回執行摘要，`gds.pageRank.mutate` 把結果設為投影圖形中的屬性。`gds.pageRank` 和 `gds.wcc` 還有第四種：`gds.pageRank.write` 和 `gds.wcc.write` 把結果設為節點本身的屬性，保存在你的[圖形工作階段](#graph-session)中。與 Neo4j 一樣，`gds.leiden`、`gds.triangleCount`、`gds.localClusteringCoefficient`、`gds.kcore` 和 `gds.spanningTree` 只在無向關係上執行：請用 `gds.graph.project` 和 `{orientation: 'UNDIRECTED'}` 投影這些關係。不在表中的 GDS 程序會按名稱被拒絕。
+每個演算法都有以下三種模式。`gds.pageRank.stream` 為每個節點傳回一行，`gds.pageRank.stats` 傳回執行摘要，`gds.pageRank.mutate` 把結果設為投影圖形中的屬性。從 `gds.pageRank` 到 `gds.kcore` 的演算法為每個節點傳回一個值，它們還有第四種：`write`（如 `gds.pageRank.write`）把結果設為節點本身的屬性，保存在你的[圖形工作階段](#graph-session)中。它傳回 `mutate` 的欄位，但以 `writeMillis` 代替 `mutateMillis`。與 Neo4j 一樣，`gds.leiden`、`gds.triangleCount`、`gds.localClusteringCoefficient`、`gds.kcore` 和 `gds.spanningTree` 只在無向關係上執行：請用 `gds.graph.project` 和 `{orientation: 'UNDIRECTED'}` 投影這些關係。不在表中的 GDS 程序會被拒絕。
 
 相似度和路徑程序有四點不同。`gds.shortestPath.dijkstra` 和 `gds.dfs` 沒有 `stats` 模式，`gds.allShortestPaths` 只有 `stream`。它們的 `mutate` 向投影圖形加入關係，類型由 `mutateRelationshipType` 指定。`gds.knn` 比較先前的 `mutate` 設定的節點屬性，因為投影不包含其他屬性。每個關係都計為距離 1。三個 `apoc` 程序不需要投影：它們沿着你的角色可以看到的關係前進。
 
@@ -308,106 +377,26 @@ CALL gds.graph.drop('companions') YIELD graphName
 
 ---
 
-## 圖形工作階段 {: #graph-session }
+## 限制 {: #limits }
 
-每個主體有一個工作階段圖，由其 Bolt 連線、HTTP Cypher 請求和 MCP 呼叫共用。在該工作階段內，你可以建立只存在於工作階段、僅該主體可見的節點和關係，並在同一個查詢中把它們與受治理的模型數據放在一起讀取。
+**沒有上限的路徑會在最大深度處停止。** 沒有上限的模式（`[*]`、`[*2..]` 或沒有上限的 `shortestPath`）預設最多走 1,000 個關係。沒有路徑會兩次使用同一個關係，因此在大多數數據上，走訪遠在此之前就結束了。到達最大值而仍可繼續的走訪會失敗，訊息為 `variable-length path exceeded the maximum depth 1000`；你絕不會得到被悄悄截斷的答案。知道數據有多深時，請寫上上限，例如 `[*..10]`。
 
-### 建立暫存節點 {: #creating-ephemeral-nodes }
+營運方用 `server.limits.graph_depth_limit` 或環境變數 `PROVISA_GRAPH_DEPTH_LIMIT` 設定最大值。它在下一個查詢生效，SPARQL 屬性路徑也使用同一個值。
 
-`CREATE` 若指名了模型未註冊的標籤，就會產生暫存節點。標籤遵循與模型節點相同的 `Domain:Table` 慣例，另有一個保留網域 `Session`：
-
-```cypher
-CREATE (:Session:Note {text: 'follow up tomorrow'})
-CREATE (:Note {text: 'draft'})           -- resolves to Session:Note
+```yaml
+server:
+  limits:
+    graph_depth_limit: 200
 ```
 
-`CREATE` 中第一個自由標籤成為節點在工作階段網域中的儲存資料表。其後的每個標籤是一個標記：它進入工作階段的 `node_labels` 資料表，讓 `MATCH (n:Tag)` 能找到該節點，`labels(n)` 列出它的所有標籤。指名網域標籤的 `CREATE` 會按名稱被拒絕；工作階段節點絕不會加入受治理的網域。
+**最短路徑是你的數據中最短的路徑。** 對每一對端點，`shortestPath` 給出一條關係數目最少的路徑，`allShortestPaths` 給出該長度的每一條路徑。下限（`[*2..5]`）或對路徑的 `WHERE`（`length(p) >= 2`）會先得到滿足，答案是滿足它的最短路徑。在兩個標籤之間，會搜尋模型中跳數限制以內的每條路線，因此兩對端點可以由不同的關係類型連接。同一對節點之間的兩個關係是兩條路徑：`allShortestPaths` 為每個關係傳回一行。
 
-指名恰好一個模型資料表、且沒有自由標籤的 `CREATE` 是受治理的模型寫入，與以往相同。
+**最短路徑搜尋有規模限制。** 一條陳述式最多包含 180 次讀取，兩個標籤之間需要更多讀取的搜尋只會走到這些讀取所能到達的跳數。如果仍可能存在更長的路徑，查詢會以 `variable-length path exceeded the maximum depth N` 失敗，其中 N 是已搜尋的跳數。無法回報這一點的查詢，例如帶有 `ORDER BY` 的查詢或 `CALL { }` 內的搜尋，會在執行前被拒絕。請寫出跳數限制（`[*..4]`）或指明關係類型，以縮小搜尋範圍。
 
-### 建立暫存關係 {: #creating-ephemeral-relationships }
+**兩個標籤之間的最短路徑需要未遮罩的鍵。** 搜尋按節點的主索引鍵把每一跳與下一跳聯結起來。如果某個角色讀到的其中一個鍵是經遮罩的，會以 `V005` 被拒絕，除非模型在兩個標籤之間只有一條路線，並且它給每一對端點最多一條路徑。
 
-暫存關係可以帶任何類型名稱。當它的類型名稱符合已註冊的聯結類型，且兩個端點節點都是已匹配的模型節點時，它是受治理的聯結寫入（見 §寫入）。其他所有關係，即一端為暫存節點、或類型為模型未註冊者，都屬於工作階段範圍。
+**`shortestPath` 要寫在 `MATCH` 中。** 請寫 `MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN length(p)`。不能在 `RETURN` 或 `WHERE` 中呼叫它。
 
-```cypher
-MATCH (c:Customer {id: 42})
-CREATE (n:Note {text: 'call back'})
-CREATE (c)-[:HAS_NOTE]->(n)
-```
+**外部索引鍵關係沒有屬性。** 在這樣的關係上，`r.since` 為 null。如果連結本身有內容要表達，請註冊聯結資料表。它的其他欄位會成為該關係的屬性，對其中一個欄位使用 `WHERE` 可以縮小所跟隨的關係範圍。
 
-`Customer` 列是受治理的；`Note` 和 `HAS_NOTE` 僅存在於工作階段。
-
-### 把工作階段數據與受治理數據並排讀取 {: #reading-session-data-beside-governed-data }
-
-對有工作階段匹配的標籤做 `MATCH`，會展開為把這些匹配與模型的資料列並列，並受角色的治理約束。沒有工作階段匹配的標籤，編譯方式與以往完全相同；對於不持有任何暫存物件的工作階段，沒有任何改變。
-
-```cypher
-MATCH (c:Customer)-[:HAS_NOTE]->(n:Note) RETURN c.name, n.text
-```
-
-如果工作階段持有 `Note` 節點，這會傳回與其工作階段備註聯結的模型客戶。受治理的 `Customer` 列一如既往，依角色的列規則和遮罩讀取。
-
-模型節點上的 `labels(n)` 傳回它的 `Domain:Table`，加上你以 `SET n:Tag` 新增的任何工作階段標記。暫存節點上則傳回 `CREATE` 給它的標籤。
-
-### 在現有節點上新增和移除標籤 {: #adding-and-removing-labels-on-live-nodes }
-
-`SET n:Label` 會為工作階段中的任何節點新增標籤。在模型節點上，它記錄一個工作階段標記；模型本身不會改變。`REMOVE n:Label` 會從模型節點移除工作階段標記，或從暫存節點移除任何標籤。模型節點上的標籤寫入隨工作階段結束。
-
-### 工作階段範圍 {: #session-scope }
-
-在每個介面（Bolt、HTTP Cypher 和 MCP）上，工作階段都屬於主體。它按主體儲存，並在最後一次使用後保留 `temp_tables.graph_session_retention_days` 天。它在主體清除它、主體的權利改變，或保留期屆滿時結束。
-
-SQL 暫存資料表屬於其自己的連線，不屬於圖形工作階段；只有圖形工作階段會在同一主體的各個連線之間共用。
-
-### 清除工作階段 {: #clearing-the-session }
-
-從 Cypher 頁面（`DELETE /data/cypher/session`）或透過 MCP 工具清除工作階段。Bolt 沒有對應的程序。
-
----
-
-## 限制 {: #limitations }
-
-### 設計限制 {: #design-constraints }
-
-1. **支援的寫入子句：**
-   - `CREATE`
-   - `MATCH … SET`
-   - `MATCH … DELETE`
-   - `MERGE`
-   - `DETACH DELETE`
-
-   每項都以受治理的資料表寫入執行。`MERGE` 在相同的寫入規則下先執行 MATCH 再執行 CREATE。當節點有確切的模型目標，且每條被分離的關係都是已註冊的聯結資料表時，`DETACH DELETE` 才受治理。`REMOVE n:Label` 會移除工作階段標籤；對模型節點的屬性做 `REMOVE` 會被拒絕。不支援 APOC 程序。
-
-2. **關係屬性只存在於由聯結資料表支撐的邊上。** 基於一對外鍵欄宣告的邊，在模型中只作為連接中繼資料存在，不儲存任何屬性，所以 `WHERE r.since > 2020` 或 `RETURN r.weight` 對它沒有意義。基於聯結資料表宣告的邊則帶有屬性。關聯表的其餘欄就是該關係的屬性，`RETURN r` 會傳回它們。對其中某個屬性的 `WHERE` 會編譯為聯結資料表別名上的謂詞，因此它約束的是走訪本身，而不是在組裝後篩選列。聯結資料表會從圖結構描述的節點一側去掉：它在這裏是邊，在其他地方都是資料表。
-
-3. **雙向走訪** `(a)-[]-(b)` 會改寫為模型中所有符合的有向關係的正向與反向 UNION ALL。模型中的每個關係都有方向，雙向語法只是展開為兩個方向的語法糖。額外的分支在查詢的最外層產生。同一查詢中後續的 MATCH 模式不會在各分支中複製，這限制了含多個 MATCH 子句的查詢中的雙向模式。
-
-4. **無界路徑止於最大深度。** 沒有上界的可變長度模式（`[*]`、`[*2..]` 或無界的 `shortestPath`）會走訪至最大深度，預設為 1000 跳。走訪在同一條路徑中絕不會兩次經過同一關係，所以在有限的圖上它會自行結束。這個上限是安全網。走到上限且仍可繼續的走訪，會以 `variable-length path exceeded the maximum depth 1000` 失敗；你絕不會得到被悄悄截斷的答案。當你知道數據有多深時，請寫上界（`[*..10]`）。
-
-   上限是營運者設定 `server.limits.graph_depth_limit`（環境變數 `PROVISA_GRAPH_DEPTH_LIMIT`）。它對下一個查詢生效，SPARQL 屬性路徑也共用它。
-
-   ```yaml
-   server:
-     limits:
-       graph_depth_limit: 200
-   ```
-
-### 行為說明 {: #behaviour-notes }
-
-5. **非自我參照路徑上的 `shortestPath` 使用扁平 JOIN，不按跳數排序。** 當起點與終點類型不同、且結構描述中不存在自我參照關係時，轉換器會沿最短的結構描述路徑產生一條扁平 JOIN 鏈。該程式碼路徑不追蹤跳數，所以不會產生 `ORDER BY hops`。結果是結構上最短的結構描述路徑，它可能不同於跨多列資料的最短路徑。
-
-6. **多條結構描述路徑會產出 `UNION ALL`。**當兩條跳數相同的結構描述路徑連接相同的起訖型別時（例如 `Person -[WORKS_AT]-> Company` 及 `Person -[MANAGES]-> Company`），兩者均以 `UNION ALL` 分支發出。 不會對兩分支中皆出現的資料列進行去重複。
-
-7. **每對來源→目標及 rel_type 組合僅有一個 `RelationshipMapping`。**若同一來源型別上的兩個 GraphQL 欄位，對同一目標型別產出相同的 `rel_type` 字串（轉大寫後），則第二次註冊會覆寫 `CypherLabelMap.relationships` 中的第一次註冊。該關係鍵值包含來源及目標型別名稱，因此具相同型別名稱的相異來源/目標配對，各自擁有獨立項目，不受影響。
-
-8. **`WITH` 子句 CTE 命名為 `_w0`、`_w1`、……** 名稱於單次轉譯呼叫內依位置指派。若將多個已轉譯查詢組合（例如批次處理）而以樸素方式串接，可能產生 CTE 名稱衝突。
-
-### 運算式與模式涵蓋範圍 {: #expression-and-pattern-coverage }
-
-Cypher 運算式會被剖析為一個 AST，並逐節點降階為 SQL（`provisa/cypher/expr_parser.py`、`provisa/gql/expr_visitor.py`）。該文法遵循 openCypher 的 `oC_Expression` 優先權層級。支援項目：常值、參數、屬性存取、`n.prop`、索引與切片、算術運算（`+ - * / % ^`）、比較、`IN`、`STARTS WITH` / `ENDS WITH` / `CONTAINS` / `=~`、`IS [NOT] NULL`、布林 `AND` / `OR` / `XOR` / `NOT`、`CASE`、清單及 map 常值、清單及模式推導式（包含 `p = (…)` 路徑繫結）、map 投影、`reduce`、`all` / `any` / `none` / `single` 量詞、存在性子查詢，以及函式呼叫。
-
-9. **標籤為固定值；您無法透過 Cypher 建立物件型別。** 標籤會解析為已知領域、已知物件型別或限定形式的 `domain:object_type`，也就是已登錄結構描述定義的封閉集合。Cypher 從不引入新的標籤或型別。您只能為可寫入資料來源中已定義的型別建立實例：`CREATE` 會向這類資料表寫入列（見 §Writes），但不能定義新的標籤或型別。兩種標籤形式都可接受，表示同一個判斷：後綴形式 `n:Label` 及完整形式 `n IS :Label`（及其否定 `n IS NOT :Label`）。限定標籤寫作 `n:domain:object_type`。
-
-10. **`shortestPath` 及 `allShortestPaths` 只能在 `MATCH` 內部使用。** 在模式中（`MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person))`），它們會轉換為 `WITH RECURSIVE` CTE，並要求起點及終點節點帶標籤。它們不支援出現在運算式位置，例如 `RETURN shortestPath((a)-[*]->(b))` 或 `WHERE length(shortestPath((a)-[*]->(b))) < 5`。遞迴改寫由 `MATCH` 子句驅動，沒有相關子查詢可以承載它。
-
-11. **清單推導式、`REDUCE` 及量詞均作用於清單值；模式推導式則進行走訪。** `reduce(...)`、`all/any/none/single(...)` 以及清單推導式 `[x IN list | …]` 作用於清單運算式，並下降為引擎的高階清單函數。它們本身不走訪圖。**模式**推導式 `[(a)-[:R]->(b) WHERE p | e]` 則會走訪：它的圖模式按相關子查詢處理，所以它的來源就是一次走訪。要把走訪結果送入清單形式，請使用 `nodes(p)` / `relationships(p)` / `collect(...)`，或直接使用模式推導式。
+**標籤和類型不能由計算得出。** 像 `(n:$label)` 這樣的模式會被拒絕；請在查詢中寫出標籤。

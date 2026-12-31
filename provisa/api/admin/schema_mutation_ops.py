@@ -965,6 +965,10 @@ async def register_table(
                         model = model.model_copy(update={"golden_record": golden_record})
                     from provisa.api.admin._declared_keys import registration_keys
 
+                    from provisa.mv import source_rules
+
+                    # REQ-1922: read before a removed view is restored, whose columns start anew.
+                    _rules_before = await source_rules.stored_rules(_conn)
                     # REQ-433: a removed source table registered again is that table restored.
                     await table_repo.restore_registered(_conn, model)
                     from provisa.api.admin._query_api_registration import registration_manifest
@@ -983,6 +987,9 @@ async def register_table(
                             if c.supplied_tags is not None
                         },
                     )
+                    # REQ-1922: a materialized view starts with its sources' masks and hidden columns.
+                    if table_id is not None:
+                        await source_rules.copy_source_rules(_conn, _rules_before, only=table_id)
                 except TagNotSupplied as _tag:
                     raise TableSaveRefused(
                         MutationResult(

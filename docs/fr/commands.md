@@ -6,7 +6,7 @@ Les commandes sont l'une des façons d'écrire de la logique métier dans Provis
 
 Une commande est un **RPC gouverné**. Ses entrées et ses sorties sont déclarées, typées, validées, tracées et reliées à la traçabilité. Une étape ETL ad hoc, un appel curl non gouverné ou un sous-processus n'ont rien de tout cela.
 
-Toute commande renvoie un jeu de données : une liste de lignes typées. Une mutation ne fait pas exception : ses lignes de retour décrivent ce qui a changé. Une commande déclarée sans colonne de sortie renvoie un jeu de données vide, pas une erreur.
+Toute commande renvoie un jeu de données : une liste de lignes typées. Les lignes d'une mutation décrivent ce qui a changé. Une commande déclarée sans colonne de sortie renvoie un jeu de données vide.
 
 ## Genres d'implémentation {: #implementation-kinds }
 
@@ -60,7 +60,7 @@ Les exemples ci-dessous utilisent `label_pets` et `random_python_set`, deux comm
 
 ### 1. Arguments primitifs seulement {: #1-primitive-arguments-only }
 
-Passez un littéral SQL là où une commande attend un scalaire. Provisa le lit comme PostgreSQL lit un littéral de type inconnu : par la fonction d'entrée propre au paramètre déclaré. `random_python_set('10')` lit `'10'` comme un entier, la même conversion que fait `SELECT '10'::integer`. Le littéral `'5.5'` passé à un paramètre `double` devient le flottant `5.5`.
+Passez un littéral SQL là où une commande attend un scalaire. Provisa le lit comme PostgreSQL lit un littéral de type inconnu : par la fonction d'entrée propre au paramètre déclaré. `random_python_set('10')` lit `'10'` comme un entier, la conversion que fait `SELECT '10'::integer`. Le littéral `'5.5'` passé à un paramètre `double` devient le flottant `5.5`.
 
 ```sql
 -- random_python_set(rows integer, seed integer)
@@ -76,13 +76,13 @@ Un littéral qui ne peut pas être converti lève une erreur avec le code d'erre
 | `22003` | Valeur hors plage pour le type | `random_python_set('99999999999')` : trop grand pour `integer` |
 | `22008` | Valeur de champ date/heure hors plage | une commande de date appelée avec `'2026-13-01'` |
 
-Les valeurs non littérales, comme une chaîne Cypher ou un `TRUE` SQL, sont vérifiées telles quelles contre le type déclaré, sans être relues par la fonction d'entrée.
+Les valeurs qui ne sont pas des littéraux, comme une chaîne Cypher ou un `TRUE` SQL, sont vérifiées telles quelles par rapport au type déclaré.
 
 ### 2. Un argument de jeu de données {: #2-one-dataset-argument }
 
 Un argument `result_set` accepte trois formes, qui ne lisent toutes que les colonnes déclarées de l'argument et appliquent la sécurité au niveau des lignes et les masques de colonnes du rôle appelant.
 
-Provisa lit la relation en entier, jusqu'au plafond de lignes strict de l'appelant. Pour les rôles qui ont une limite `max_rows`, ce plafond s'applique ; pour les rôles qui n'en ont pas, la limite par défaut du serveur s'applique. Une relation qui dépasse le plafond est refusée par son nom avant l'exécution de la commande.
+Provisa lit la relation en entier, jusqu'au plafond de lignes strict de l'appelant. Pour les rôles qui ont une limite `max_rows`, ce plafond s'applique ; pour les rôles qui n'en ont pas, la limite par défaut du serveur s'applique. Une relation qui dépasse le plafond est refusée avant l'exécution de la commande.
 
 **Nom logique servi.** Le nom doit être `schema.table`, le nom par lequel le SQL la lit dans le modèle servi. Les noms physiques à trois parties (`source.schema.table`) sont refusés.
 
@@ -106,7 +106,7 @@ SELECT * FROM label_pets(
 );
 ```
 
-Les trois mêmes formes fonctionnent sur toutes les surfaces (GraphQL, pgwire, REST, gRPC, Bolt, Arrow Flight et MCP) en passant la valeur comme chaîne sous le nom de l'argument.
+Les trois mêmes formes fonctionnent sur GraphQL, pgwire, REST, gRPC, Bolt, Arrow Flight et MCP. Passez la valeur comme chaîne sous le nom de l'argument.
 
 Un argument `table_ref` fonctionne différemment : il n'accepte qu'un nom `schema.table`. Provisa passe ce nom (plus un jeton émis et les détails de connexion) à l'appelable, qui va chercher lui-même les données. Passer une chaîne de requête ou un tableau JSON à un argument `table_ref` échoue avec `functions.table_ref_not_a_table`.
 
@@ -329,6 +329,31 @@ La variante gRPC (`enrich_grpc_set`) suit le même modèle mais précise `impl_k
       - {name: embedding, type: text}
       - {name: geo, type: text}
 ```
+
+### Ce qu'une commande dit d'elle-même {: #command-hints }
+
+Un appelant veut souvent savoir à quoi ressemble une commande avant de l'appeler, surtout quand cet appelant est un modèle d'IA. Vous pouvez déclarer quatre choses, chacune `true` ou `false` :
+
+| Indication | Signification quand elle est vraie |
+|---|---|
+| `deterministic` | La même entrée donne la même réponse |
+| `idempotent` | L'appeler deux fois ne fait rien de plus que l'appeler une fois |
+| `reversible` | Ce qu'elle change peut être annulé |
+| `reaches_outside` | Elle appelle un service que Provisa n'exploite pas |
+
+```yaml
+functions:
+  - name: label_pets
+    hints:
+      deterministic: true
+      reaches_outside: false
+```
+
+Une indication omise se lit comme non déclarée. Les indications ne font qu'informer l'appelant. Aucun droit ni aucune approbation n'en dépend. Les clients MCP reçoivent `idempotent`, `reversible` et `reaches_outside` comme annotations d'outil. En SQL, les quatre sont des colonnes de `meta.tracked_functions` et de `meta.tracked_webhooks`.
+
+Un [agent](define-an-agent.md) appelé comme commande ne déclare jamais `deterministic`. Provisa le déduit des étapes de l'agent.
+
+Provisa ajoute ce qu'il peut voir par lui-même. Il sait si la commande écrit et si un modèle y a été utilisé, et les appels passés donnent la durée et le coût habituels. Vous voyez les deux ensemble sur la page Commands.
 
 ### Interface d'administration {: #admin-ui }
 
@@ -561,7 +586,7 @@ Le réglage de déploiement `commands.allow_host_code` régit les deux genres. I
 - mettre à jour une commande vers l'un ou l'autre genre est refusé ;
 - appeler une commande existante de l'un ou l'autre genre est refusé, avec un HTTP 403 et le code `functions.host_code_refused`.
 
-Le réglage appartient à l'opérateur, jamais à une organisation. Il se trouve sur la page des paramètres de déploiement sous Security, et peut aussi être défini dans le fichier de configuration ou l'environnement :
+Seul l'opérateur peut le définir. Il se trouve sur la page des paramètres de déploiement sous Security, et peut aussi être défini dans le fichier de configuration ou l'environnement :
 
 ```yaml
 server:
@@ -655,13 +680,61 @@ Les commandes apparaissent dans la projection git de chaque environnement. Voir 
 
 Une liaison de commande est le nom qu'une commande ou une fonction emploie dans un langage donné. Chaque commande reçoit une liaison par défaut générée dans chaque surface que Provisa expose : SQL, Cypher, GraphQL, REST, MCP, SPARQL et les autres. Renommez une liaison dans un langage, ou excluez entièrement la commande d'un langage, et vous faites une déclaration explicite. Omettez un langage de la déclaration, et la commande y apparaît sous son nom généré.
 
-Une liaison SPARQL est acceptée et vérifiée comme les autres, mais le point de terminaison SPARQL n'appelle pas encore de commandes, donc elle n'y a aucun effet.
+SPARQL appelle une commande par une clause `SERVICE` qui nomme sa liaison SPARQL :
+
+```sparql
+SELECT ?step ?label ?key ?relationship WHERE {
+  SERVICE <urn:provisa:command:provisa.shortest_path> {
+    [] provisa:start_label "Customers" ; provisa:start_key "1" ;
+       provisa:end_label "Products" ; provisa:end_key "7"
+  }
+} ORDER BY ?step
+```
+
+Chaque triplet donne à un argument une valeur littérale, et un argument qui a une valeur par défaut peut être omis. Chaque colonne de sortie que la commande déclare lie la variable de son nom, et un null laisse cette variable non liée. Une commande qui modifie des données, ou qui ne déclare aucune colonne de sortie, est refusée, tout comme n'importe quel autre service.
 
 SQL est le seul langage que vous ne pouvez pas exclure. Toutes les autres surfaces se compilent en SQL, donc une commande ciblée uniquement vers Cypher a quand même une liaison SQL.
 
 Une variante qui renvoie une forme de résultat différente est sa propre commande. Quand `apoc.text.join` d'APOC renvoie une simple chaîne alors que votre commande générale `text_join` renvoie un ensemble de lignes, ce sont deux commandes avec deux implémentations. Produire des résultats dans la forme qu'attend l'appelant relève du développeur de la commande. Une liaison de commande est un nom. Les arguments, la gouvernance et les droits sont déclarés une fois sur la commande, et chaque liaison les partage.
 
 Un terme à ne pas confondre : une liaison de terme rattache un terme d'ontologie à une colonne, visible dans l'onglet **Bound columns** de la colonne. C'est un autre mécanisme. Écrivez toujours « liaison de commande » en entier.
+
+### Un gabarit pour le résultat {: #a-template-for-the-result }
+
+La liaison MCP d'une commande peut nommer un gabarit : un fichier HTML dans lequel le résultat de la commande est affiché, avec les colonnes de sortie dont il a besoin. Définissez-le dans l'onglet Bindings de la commande, ou dans le fichier de configuration :
+
+```yaml
+functions:
+  - name: change_map
+    # ...
+    output_columns:
+      - {name: initiative, type: text}
+      - {name: group, type: text}
+      - {name: severity, type: integer}
+    language_bindings:
+      mcp:
+        template:
+          name: change_map.html
+          columns: [initiative, group, severity]
+          html: |
+            <ul id="map"></ul>
+            <script>
+              window.addEventListener("message", (event) => {
+                if (event.data.method !== "ui/notifications/tool-result") return;
+                for (const row of event.data.params.structuredContent.rows) {
+                  const item = document.createElement("li");
+                  item.textContent = `${row.initiative}: ${row.severity}`;
+                  document.getElementById("map").append(item);
+                }
+              });
+            </script>
+```
+
+L'enregistrement est refusé, en nommant la colonne, quand la commande ne renvoie pas une colonne dont le gabarit a besoin. Une colonne qui a un alias est demandée par son alias, le nom que portent les lignes.
+
+Un client qui prend en charge MCP Apps ouvre le gabarit avec les lignes que l'appelant peut lire, et le chat de Provisa aussi. Chaque client reçoit également ces lignes sous forme de tableau dans la réponse de l'outil. Une commande avec un gabarit figure comme outil dans la liste courte des outils aussi bien que dans la liste complète.
+
+Le gabarit montre ce que la commande a renvoyé. Ses scripts et ses styles doivent se trouver dans le fichier : la page est servie avec une politique de contenu qui bloque toute adresse extérieure, et une requête qu'elle adresse au client est refusée.
 
 ### Quel travail cela représente-t-il ? {: #how-much-work-is-it }
 
@@ -696,7 +769,7 @@ functions:
         name: apoc.text.join
 ```
 
-Le transpileur réécrit `{list}` et `{sep}` dans le dialecte de chaque moteur à l'enregistrement de la fonction. Un gabarit cassé échoue à l'enregistrement, pas à l'appel.
+Le transpileur réécrit `{list}` et `{sep}` dans le dialecte de chaque moteur à l'enregistrement de la fonction. Un gabarit cassé échoue quand vous l'enregistrez.
 
 **Bibliothèque Python.** Supposons que vous vouliez rendre `langdetect` accessible comme fonction gouvernée. Pointez une commande `python` vers un appelable de votre base de code :
 
@@ -774,7 +847,8 @@ Les outils Cypher et les cadres d'agents appellent APOC avant d'écrire du Cyphe
 | Introspection | `apoc.meta.data`, `apoc.meta.schema`, `apoc.schema.nodes` | Une commande `builtin`, répondue depuis la carte des étiquettes du rôle agissant |
 | Fonctions | `apoc.text.join`, `capitalize`, `decapitalize`, `lpad`, `rpad`, `indexOf` ; `apoc.coll.sum`, `max`, `min`, `contains`, `toSet`, `union`, `flatten` ; `apoc.map.fromLists` ; `apoc.date.currentTimestamp` ; `apoc.convert.toString`, `toInteger`, `toFloat`, `toBoolean`, `toJson` | Une fonction `sql_expression`, poussée vers la source avec la requête |
 | Parcours | `apoc.path.expand`, `apoc.path.subgraphNodes` | Compilés vers le motif de longueur variable qu'ils parcourent, le même SQL récursif |
-| Chemins | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | Une commande `builtin`, qui lit les relations pas à pas avec le rôle agissant |
+| Chemins | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | Une commande `builtin`, qui lit les relations une étape à la fois sous le rôle agissant |
+| Nœuds et relations virtuels | `apoc.create.vNode`, `apoc.create.vNodes`, `apoc.create.vRelationship`, `apoc.create.virtual.fromNode`, `apoc.path.elements` | Partie du langage Cypher, compilée dans le SQL de l'instruction |
 
 Une commande `builtin` exécute du code livré avec Provisa, nommé dans son binding :
 
@@ -825,4 +899,23 @@ YIELD node
 RETURN DISTINCT node.name
 ```
 
-Une fonction à espace de noms à laquelle aucune fonction n'est liée, comme `apoc.util.sleep`, est refusée par son nom. Les procédures qui agissent hors du modèle, comme `apoc.create.*`, `apoc.periodic.iterate` et `apoc.load.*`, sont listées sur la page Cypher Conformance avec leurs solutions de contournement.
+Un nœud ou une relation virtuels n'existent que dans la réponse de l'instruction qui les crée. Servez-vous-en pour tracer un chemin comme une seule arête :
+
+```cypher
+MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->(e:Employees)
+RETURN p, e, apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e) AS r
+```
+
+Rien n'est écrit, ni dans le modèle ni dans la session de graphe : l'instruction n'a donc besoin d'aucun droit d'écriture. Les propriétés que vous donnez sont les valeurs que lit votre rôle, masques appliqués. Les extrémités peuvent être des nœuds du modèle, des nœuds de votre session de graphe ou d'autres nœuds virtuels. La page Graph trace un élément virtuel comme n'importe quel autre, et son détail dit qu'il est virtuel.
+
+| Nom | Arguments | Formes |
+| --- | --- | --- |
+| `apoc.create.vNode` | `labels`, `props` | Fonction, et procédure qui produit `node` |
+| `apoc.create.vNodes` | `labels`, une liste de `props` | Procédure qui produit un `node` pour chaque map |
+| `apoc.create.vRelationship` | `from`, `relType`, `props`, `to` | Fonction, et procédure qui produit `rel` |
+| `apoc.create.virtual.fromNode` | `node`, `propertyNames` | Fonction : une copie virtuelle d'un nœud avec les propriétés que vous nommez |
+| `apoc.path.elements` | `path` | Fonction : les nœuds et les relations du chemin dans une seule liste, dans l'ordre |
+
+Chaque élément virtuel a son propre identifiant, un nombre négatif qu'aucun nœud ni aucune relation stockés ne portent. Deux éléments de même type, mêmes extrémités et mêmes propriétés sont le même élément. Dans Neo4j, chaque appel en crée un nouveau, et `apoc.create.virtual.fromNode` garde l'identifiant du nœud qu'il copie.
+
+Une fonction à espace de noms à laquelle aucune fonction n'est liée, comme `apoc.util.sleep`, est refusée. Les procédures qui agissent en dehors du modèle sont listées sur la page de conformité Cypher avec leurs solutions de rechange. Ce sont le reste de `apoc.create.*`, qui pose des labels et stocke des nœuds, `apoc.periodic.iterate` et `apoc.load.*`.

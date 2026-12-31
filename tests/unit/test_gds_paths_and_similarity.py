@@ -32,6 +32,7 @@ from provisa.gql.label_map import CypherLabelMap, JunctionMapping, RelationshipM
 from provisa.graph_analytics import catalog
 from provisa.graph_analytics.catalog import Projection
 from provisa.security.selected_domains import wildcards_within
+from tests.unit.gds_graphs import compiled_graph, relationships_of
 from tests.unit.test_gds_procedures import (  # noqa: F401
     _ROLES,
     _call,
@@ -87,7 +88,7 @@ class _Held:
             self.state,
             Projection(
                 name="g",
-                graph=self.graph,
+                graph=compiled_graph(self.graph),
                 projected={"nodeProjection": {}, "relationshipProjection": {}},
                 configuration={},
                 orientations={"LINK": "UNDIRECTED" if self.undirected else "NATURAL"},
@@ -114,7 +115,7 @@ class _Held:
         held = await catalog.get(self.state, "g")
         return [
             (self.names[a], self.names[b], d.get("properties", {}))
-            for a, b, d in held.graph.edges(data=True)
+            for a, b, d in relationships_of(held.graph)
             if d["type"] == kind
         ]
 

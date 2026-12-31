@@ -20,6 +20,10 @@ import { EMPTY_AGENT, asSaved } from "../agentDraft";
 import { agentArguments, parametersOf, renamed } from "../stepDraft";
 import { StepsFields } from "../StepsFields";
 
+vi.mock("../../../hooks/useTableQueries", async (original) => ({
+  ...(await original<typeof import("../../../hooks/useTableQueries")>()),
+  useTables: () => ({ tables: [{ sqlSchema: "pet_store", sqlName: "pets", columns: [] }] }),
+}));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
 vi.mock("../../../api/agents", async (original) => ({
   ...(await original<typeof import("../../../api/agents")>()),
@@ -31,9 +35,11 @@ vi.mock("../../../components/CodeEditorField", () => ({
     label: string;
     value: string;
     onChange: (v: string) => void;
+    tables?: { sqlSchema: string; sqlName: string }[];
     "data-testid": string;
   }) => (
     <textarea
+      data-tables={p.tables?.map((x) => `${x.sqlSchema}.${x.sqlName}`).join(" ")}
       aria-label={p.label}
       value={p.value}
       onChange={(e) => p.onChange(e.currentTarget.value)}
@@ -179,6 +185,8 @@ describe("the steps of an agent being edited", () => {
 
   it("gives a statement one value for each $N it takes, typed in or picked", async () => {
     edit({ ...SALES, sql: "", params: [] });
+    // The editor is given the tables its suggestions come from.
+    expect(screen.getByTestId("agent-step-0-sql")).toHaveAttribute("data-tables", "pet_store.pets");
     type("agent-step-0-sql", "SELECT '$9' FROM s WHERE a = $1 AND b = $2");
     expect(screen.queryByTestId("agent-step-0-param-9")).toBeNull();
     await pick("agent-step-0-param-1", "region");

@@ -130,7 +130,7 @@ const selectedColumns = (form: HTMLElement, testId: string): (string | null)[] =
 describe("RelationshipsPage opened from an Unlinked tables finding", () => {
   it("opens the relationship's detail in edit", async () => {
     render(<RelationshipsPage />, {
-      initialEntries: ["/relationships?relationship=2&edit=1"],
+      initialEntries: ["/relationships?relationship=2&section=meaning&edit=1"],
     });
     const panel = await screen.findByTestId("relationships-split-panel");
     expect(await within(panel).findByTestId("relationship-same-entity")).not.toBeChecked();
@@ -214,7 +214,9 @@ describe("RelationshipsPage opened from an Unlinked tables finding", () => {
       initialEntries: [`/relationships?relationship=${id}&edit=1`],
     });
     const panel = await screen.findByTestId("relationships-split-panel");
-    await within(panel).findByTestId("relationship-same-entity");
+    await screen.findByTestId("rel-edit-save");
+    fireEvent.click(within(panel).getByTestId("relationship-section-join"));
+    await within(panel).findByTestId("rel-edit-source-column");
     return panel;
   };
   const save = (): HTMLElement => screen.getByTestId("rel-edit-save");
