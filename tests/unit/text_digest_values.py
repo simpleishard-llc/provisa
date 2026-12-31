@@ -18,7 +18,12 @@ tests/integration/test_text_digests_on_engines.py."""
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable, Sequence
 from urllib.parse import quote
+
+from provisa.compiler.sql_literals import sql_literal
+from provisa.transpiler.function_macros import FunctionRefused
+from provisa.transpiler.transpile import transpile
 
 HASHES = ("MD5", "SHA1", "SHA256", "SHA384", "SHA512")
 ENCODE_FOR_URI = "ENCODE_FOR_URI"
@@ -53,3 +58,48 @@ def expected(function: str, text: str | None) -> str | None:
     if function == ENCODE_FOR_URI:
         return quote(text, safe="-._~")
     return hashlib.new(function.lower(), text.encode("utf-8")).hexdigest()
+
+
+def call(function: str, argument: str) -> str:
+    """``function`` of ``argument`` as the semantic SQL holds it (provisa.transpiler.digests)."""
+    if function == ENCODE_FOR_URI:
+        return f"provisa_uri_encode({argument})"
+    return f"provisa_text_hash({argument}, '{function.lower()}')"
+
+
+def refused_and_wrong(
+    run: Callable[[str], list[tuple]],
+    dialect: str,
+    product: str | None = None,
+    texts: Sequence[str | None] = (*TEXTS, None),
+    relation: str | None = None,
+) -> tuple[list[str], dict[str, str]]:
+    """The functions ``dialect`` (``product``, its engine kind) refuses by name, and what each it
+    writes answers wrong when ``run`` there: of each text, a literal of the statement or, given a
+    ``relation``, its column v, by its key k (the text's place in ``texts``)."""
+    refused, wrong = [], {}
+    for function in FUNCTIONS:
+        try:
+            transpile(f"SELECT {call(function, 'v')} AS h FROM t", dialect, generated=True, engine_kind=product)  # fmt: skip
+        except FunctionRefused as refusal:
+            assert function in str(refusal)
+            refused.append(function)
+            continue
+        want = {k: expected(function, text) for k, text in enumerate(texts)}
+        try:
+            got: dict[int, str | None] = {}
+            for k, text in enumerate(texts):
+                if relation is not None:
+                    break
+                literal = "CAST(NULL AS VARCHAR)" if text is None else sql_literal(text, "postgres")
+                sql = f"SELECT {call(function, 't.v')} AS h FROM (SELECT {literal} AS v) AS t"
+                [(got[k],)] = run(transpile(sql, dialect, generated=True, engine_kind=product))
+            if relation is not None:
+                sql = f"SELECT k, {call(function, 'v')} AS h FROM {relation}"
+                got = {k: h for k, h in run(transpile(sql, dialect, generated=True, engine_kind=product))}  # fmt: skip
+        except Exception as error:  # noqa: BLE001 -- every function is reported, not the first
+            wrong[function] = f"{type(error).__name__}: {str(error)[:300]}"
+            continue
+        if got != want:
+            wrong[function] = str({texts[k]: (got.get(k), h) for k, h in want.items() if got.get(k) != h})  # fmt: skip
+    return refused, wrong
