@@ -1717,7 +1717,7 @@ _GUIDANCE = (
     "mechanism, or UI state (a search box, a filter, a stuck setting) the error does not name, "
     "and never tell the user to change something you have not seen. An error from Provisa's "
     "own machinery -- an engine, binder, planner or compiler error ('Execution failed', "
-    "'Binder Error', an internal column such as _nf_query) -- is a Provisa error: say so, quote "
+    "'Binder Error') -- is a Provisa error: say so, quote "
     "it, and offer a working way to the same answer (e.g. the same question in SQL over a "
     "registered view), never a step for the user to fix it. "
     + CUT

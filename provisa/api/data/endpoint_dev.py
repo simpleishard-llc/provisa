@@ -934,7 +934,8 @@ async def _run_table_selection(
             "You are a table selector. Given a natural-language question and a list of available tables, "
             "reply with ONLY a comma-separated list of the table names (without domain prefix) that are "
             "needed to answer the question. A table marked (requires ...) returns rows only for a "
-            "value of each parameter it names: choose it only when the question states that value. "
+            "value of each parameter it names: choose it only when the question states that value, "
+            "and otherwise choose a table that lists such rows without one. "
             "No explanation. No punctuation other than commas."
         ),
         # Room for the names of every table of a large schema (about 4 tokens a name).
@@ -1001,6 +1002,16 @@ def _build_relevant_type_names(selected_types: set[str], lm, user_nodes: dict) -
     return selected_types | hop_type_names
 
 
+def _parameters_in_sql(ctx, table_id: int) -> dict:  # REQ-355, REQ-1986
+    """Each parameter of a table, by the name SQL binds it under: its own, or its column's where
+    its own name is read as a result column (``CompilationContext.parameter_names``)."""
+    bound = ctx.parameter_names.get(table_id, {})
+    return {
+        (fact.name if fact.name.lower() in bound else fact.column): fact
+        for fact in ctx.parameters.get(table_id, ())
+    }
+
+
 def _build_schema_block(
     all_tables: list,
     relevant_type_names: set[str],
@@ -1010,7 +1021,8 @@ def _build_schema_block(
     scope: "frozenset[str] | None",
 ) -> tuple[str, dict[str, set[str]]]:
     """``scope`` (REQ-2253): no approved join to a table outside the selected domains is listed;
-    ``None`` lists every join of the role's surface."""
+    ``None`` lists every join of the role's surface. A table's parameters are listed apart from its
+    columns (REQ-355)."""
     from provisa.compiler.sql_rewrite import semantic_table_name
 
     schema_lines: list[str] = []
@@ -1024,9 +1036,17 @@ def _build_schema_block(
         ]
         col_list = ", ".join(col_names)
         tbl_sql = semantic_table_name(tbl)
-        table_columns[tbl_sql.lower()] = {c.lower() for c in col_names}
+        parameters = _parameters_in_sql(ctx, tbl.table_id)
+        table_columns[tbl_sql.lower()] = {c.lower() for c in (*col_names, *parameters)}
         schema_lines.append(f"Table {sql_domain_fn(tbl.domain_id)}.{tbl_sql}")
         schema_lines.append(f"  Columns: {col_list or '(unknown)'}")
+        for label, required in (("Needs a value", True), ("Takes a value", False)):
+            if named := [
+                f"{name} ({fact.type})"
+                for name, fact in parameters.items()
+                if fact.required is required
+            ]:
+                schema_lines.append(f"  {label}: {', '.join(named)}")
         for (src_type, _), jm in ctx.joins.items():
             if src_type == tbl.type_name and (scope is None or jm.target.domain_id in scope):
                 tgt_sql = semantic_table_name(jm.target)
@@ -1169,7 +1189,7 @@ async def _run_sql_generation_loop(
     import sqlglot
     from provisa.llm.client import ProvisaLLMClient
     from provisa.compiler.sql_validator import validate_sql
-    from provisa.nl.prompt import BEST_EFFORT_RETRY
+    from provisa.nl.prompt import BEST_EFFORT_RETRY, NEEDS_A_VALUE
     from provisa.compiler import pivot
     from provisa.nl.sql_group_by import (
         GROUP_BY_GUIDANCE,
@@ -1184,7 +1204,9 @@ async def _run_sql_generation_loop(
         f"Available tables and approved joins:\n{schema_block}\n\n"
         "STRICT RULES — violating any rule causes a validation error:\n"
         "1. Table names: use domain.table_name exactly as listed (e.g. pet_store.pets). Never quote schema names.\n"
-        "2. Column names: use ONLY the column names listed under each table, exactly as shown (case-sensitive). Never invent names.\n"
+        "2. Column names: use ONLY the column names listed under each table, exactly as shown (case-sensitive). Never invent names. "
+        f"{NEEDS_A_VALUE} In SQL such a name is listed under 'Needs a value' or 'Takes a value': "
+        "give it by equality in WHERE or an approved join, and never select it.\n"
         "3. JOINs: use ONLY the 'Approved JOIN' conditions listed above, character for character. "
         "Never write a JOIN ON condition that is not in the list above.\n"
         "4. Include a LIMIT clause (default 100).\n"
