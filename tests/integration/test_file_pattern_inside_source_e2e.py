@@ -651,8 +651,9 @@ def _kept_reads_are_refused(srv, folders: tuple[Path, Path, Path], ids: dict, on
 
 
 def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, request):
-    """However a statement reaches the engine: sent once, kept, prepared, through a view, through a
-    stored view that went stale, from a replica, or as the view's own refresh."""
+    """However a statement reaches the engine: sent once, kept, prepared, through a view, from a
+    replica, or as a stored view's own refresh. A stored view answers what it held before, however
+    old (REQ-1922), and no refresh of it is kept."""
     import psycopg
 
     srv, beside = served
@@ -682,6 +683,12 @@ def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, 
         saved = _save(srv, {name: (None, given)})
         assert saved[name]["success"], saved
         _wait_ids(srv, name, ids[name.split("_", 1)[1]])
+    # One that selects straight from its file's table: PostgreSQL hands what it asks to the adapter.
+    given = {"sourceId": "__derived__", "schemaName": "views", "mvRefreshInterval": 86400}
+    given |= {"viewSql": "SELECT id, amount FROM ops.a_1", "materialize": True}
+    saved = _save(srv, {"plain_a_1": (None, given)})
+    assert saved["plain_a_1"]["success"], saved
+    _wait_ids(srv, "plain_a_1", [1])
 
     fields = _fields(srv)
     field = {name: fields[name.replace("_", "").lower()] for name in (*ids, *views)}
@@ -719,12 +726,11 @@ def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, 
         for ask, (table, read) in asks.items():
             got, text = read()
             name = ask.split()[-1]
-            if got is None:
-                assert _REASONS[table] in text, (ask, text)
-                refused.add(ask)
-            else:  # what a stored view held before
-                assert name.startswith(_STORED), (ask, text)
+            if name.startswith(_STORED):  # what it held before
                 assert got == ids[table], (ask, text)
+            else:
+                assert got is None and _REASONS[table] in text, (ask, text)
+                refused.add(ask)
         assert _ids(srv, "a_1")[0] == [1]
         for view in _gql(srv, "{ mvList { id } }", {})["data"]["mvList"]:
             name = view["id"].split(".")[-1]
@@ -745,5 +751,8 @@ def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, 
         got, text = _subscribe(srv, registered)
         assert got is None and _REASONS[name] in text, (name, text)
     assert refreshed == {f"hand_{name}" for name in ids}
-    unrefused = {a for a in asks if not a.split()[-1].startswith("hand_")} - refused
-    assert not unrefused, unrefused
+    assert refused == {ask for ask in asks if not ask.split()[-1].startswith(_STORED)}
+    views_now = _gql(srv, "{ mvList { id lastError } }", {})["data"]["mvList"]
+    errors = {view["id"].split(".")[-1]: view["lastError"] for view in views_now}
+    for name in ids:
+        assert _REASONS[name] in (errors[f"sched_{name}"] or ""), errors

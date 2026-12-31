@@ -352,7 +352,7 @@ async def test_mv_columns_introspected_and_node_registered(monkeypatch):
         _Sched(), state=_state_with_mv(column_types=["date", "bigint"], probed=probed), log=_LOG
     )
     assert n == 1  # the one MV node
-    assert "SELECT * FROM (SELECT d, n FROM governed) AS _mv_probe LIMIT 0" in probed
+    assert "SELECT * FROM (SELECT d, n FROM governed) AS _mv_probe WHERE FALSE LIMIT 0" in probed
 
 
 @pytest.mark.asyncio
