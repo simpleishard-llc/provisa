@@ -30185,3 +30185,23 @@ Maintainer 2026-12-31 (issue 465): "the actual sql variant should be semantic sq
 **Code:** —
 
 **Tests:** —
+
+### REQ-2526 · MCP & AI Integration {#REQ-2526}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-31 (relates to [REQ-2479](#REQ-2479), [REQ-1443](#REQ-1443), [REQ-2465](#REQ-2465)): "an interesting step in the agent might be a quality check"; "checking the data". AN AGENT CAN CHECK ITS DATA BEFORE IT ANSWERS. (Lead, the detail:) (1) A check is a kind of step, beside query, command, text and model. It reads the latest results of the data quality checks on the tables its author names; the results are the ordinary rows of the checker sources, and it keeps no store of its own. (2) A check has one of three outcomes: passed, failed, could not be checked. The author chooses which checks count and, for each, what a failure does: the agent answers and says what is wrong, or it declines and names the check. Provisa applies the choice; no model decides it. (3) When every check passed the agent goes on, and the step shows what was checked and when. (4) The step reads as the person who asks, and a capability never widens what they may read. Results they may not read and a table with no check are both COULD NOT BE CHECKED: the agent answers and says that the data could not be checked, never which check or why, so a failure they may not see looks the same as no result. (5) The author names the tables; an agent whose model picks its own tables is checked on the named ones only, and the page says so. (6) A declined run is a result, not an error: a caller that is a program or another agent receives it with the check's outcome. (7) A check before a model step needs plans that hold a model step beside others, which [REQ-2479](#REQ-2479) describes and which is not built yet. Maintainer 2026-12-31 (features session): "yes, send the cuts and build order to the lead". BUILD ORDER: those plans ([REQ-2479](#REQ-2479)) first, then this check, then the check of the text ([REQ-2527](#REQ-2527)).
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2527 · MCP & AI Integration {#REQ-2527}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-31 (relates to [REQ-2526](#REQ-2526), [REQ-2479](#REQ-2479)): "same with check the prose as well though."; "you are looking for expected elements, overclaiming, etc." AN AGENT CAN CHECK ITS TEXT BEFORE IT IS SHOWN. (Lead, the detail:) (1) A check of the text is a kind of step that follows the step that wrote it. It looks for two things. (2) EXPECTED ELEMENTS: the author lists what the text must contain, such as the period covered or the source. A data check that did not pass ([REQ-2526](#REQ-2526)) is always on the list, so a text that does not mention it fails, in the words the reader may be shown. (3) OVERCLAIMING: the text says more than the data supports, such as a cause where the rows show two things moving together, all where rows were cut off or withheld, or a forecast given as fact. A model judges this in a call of its own, apart from the one that wrote the text, given the text, what the run read and the author's list, and nothing the person who asks may not read; the author may choose its provider and model as for any model step. It returns each finding with the words it is about. (4) The author chooses what a failure does: the text is written once more with the findings named and, if it fails again, is shown with its findings listed, which is the default (maintainer 2026-12-31: agree), or held back, which the author can choose; or either is done at once, without a rewrite. A held-back text leaves the other results of the agent as they are and says why it is missing. (5) A text that is checked is shown when its check is done and is not streamed before. (6) The findings are shown with the step. A judgment can miss things, and the page and the docs say so: a text that passed was checked, not proven. (7) It needs a step after a model step, which [REQ-2479](#REQ-2479) describes and which is not built yet. Figures are not checked here: Provisa puts rows and figures in place and the model never copies them ([REQ-2479](#REQ-2479)). Maintainer 2026-12-31 (features session): "yes, send the cuts and build order to the lead". BUILD ORDER: the plans of [REQ-2479](#REQ-2479), then [REQ-2526](#REQ-2526), then this.
+
+**Code:** —
+
+**Tests:** —
