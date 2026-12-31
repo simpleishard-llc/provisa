@@ -15,6 +15,7 @@ Each capability gates a specific operation. Missing capability → rejection.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
@@ -600,6 +601,34 @@ def column_served(role: dict, domain_id: str | None, column: dict, *, reaches: b
     if reaches:
         return True
     return column.get("scope") == SCOPE_PUBLIC and not column.get("native_filter_type")
+
+
+def with_served_fields(role: dict, column: dict) -> dict | None:
+    """``column``, already served to ``role``, with the object fields the role is served. A field's
+    own ``visible_to`` narrows its column's grant; an empty one inherits it (``ObjectField``). None
+    when the column has fields and the role is served none: without them it would be read as its
+    whole JSON value."""
+    declared = column.get("object_fields")
+    if not declared:
+        return column
+    if isinstance(declared, str):
+        declared = json.loads(declared)
+    served = _served_object_fields(role, declared)
+    return {**column, "object_fields": served} if served else None
+
+
+def _served_object_fields(role: dict, declared: list[dict]) -> list[dict]:
+    served = []
+    for field in declared:
+        if field.get("visible_to") and not column_served(role, None, field, reaches=True):
+            continue
+        if field.get("fields"):
+            inside = _served_object_fields(role, field["fields"])
+            if not inside:
+                continue
+            field = {**field, "fields": inside}
+        served.append(field)
+    return served
 
 
 def served_roles(  # REQ-2152

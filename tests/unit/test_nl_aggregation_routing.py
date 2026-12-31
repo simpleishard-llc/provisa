@@ -493,7 +493,13 @@ class TestExecutorRouting:
         # funcs is None and include_nodes/include are absent when the query text carries no
         # funcs=/include_nodes= suffix.
         fake_text.assert_called_once_with(
-            app_state.contexts["admin"], "Pets", ["species"], None, False, None
+            app_state.contexts["admin"],
+            app_state.schemas.get("admin"),
+            "Pets",
+            ["species"],
+            None,
+            False,
+            None,
         )
         fake_exec.assert_awaited_once()
         # split_group_by_columns: species→groupKey idx, count→agg idx.
@@ -580,7 +586,13 @@ class TestExecutorRouting:
             )
         # aggregate=true, no includeNodes param → funcs=None, include_nodes=False
         fake_text.assert_called_once_with(
-            app_state.contexts["admin"], "Pets", ["species"], None, False, []
+            app_state.contexts["admin"],
+            app_state.schemas.get("admin"),
+            "Pets",
+            ["species"],
+            None,
+            False,
+            [],
         )
         fake_exec.assert_awaited_once()
         # serialize_rows → [{"groupKey": {"species": "dog"}, "aggregate": {"count": 3}}]
@@ -639,7 +651,13 @@ class TestExecutorRouting:
                 None,
             )
         fake_text.assert_called_once_with(
-            app_state.contexts["admin"], "Pets", ["species"], None, True, []
+            app_state.contexts["admin"],
+            app_state.schemas.get("admin"),
+            "Pets",
+            ["species"],
+            None,
+            True,
+            [],
         )
         assert result == {
             "data": [
@@ -693,7 +711,13 @@ class TestExecutorRouting:
                 None,
             )
         fake_text.assert_called_once_with(
-            app_state.contexts["admin"], "Pets", ["species"], None, True, []
+            app_state.contexts["admin"],
+            app_state.schemas.get("admin"),
+            "Pets",
+            ["species"],
+            None,
+            True,
+            [],
         )
         assert result == {
             "data": [
@@ -808,7 +832,13 @@ class TestExecutorRouting:
             )
         # aggregate=true, no includeNodes param → funcs=None, include_nodes=False
         fake_text.assert_called_once_with(
-            app_state.contexts["admin"], "Pets", ["species"], None, False, []
+            app_state.contexts["admin"],
+            app_state.schemas.get("admin"),
+            "Pets",
+            ["species"],
+            None,
+            False,
+            [],
         )
         fake_exec.assert_awaited_once()
         # _execute_domain_table_aggregate for openapi: {"data": group_rows}

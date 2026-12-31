@@ -28,7 +28,7 @@ from graphql import (
 
 from provisa.api.command_fields import CommandField, command_fields
 from provisa.api.jsonapi.naming import (
-    column_fields,
+    attribute_fields,
     command_name_map,
     is_sentinel,
     scalar_name_maps,
@@ -76,6 +76,11 @@ def _non_null_schema(gql_type: Any) -> dict[str, Any]:
             return BIGINT_SCHEMA
         if gql_type == JSONScalar:
             return JSON_SCHEMA
+    if isinstance(gql_type, GraphQLObjectType):  # an object column
+        return {
+            "type": "object",
+            "properties": {n: _gql_to_schema(f.type) for n, f in gql_type.fields.items()},
+        }
     return {"type": "string"}
 
 
@@ -98,7 +103,7 @@ def _filter_schema(name: str, gql_type: Any, float_arrays: dict[str, ArrayType])
     number (its filter is a GraphQL Float, which takes no NaN or infinity) and a JSON column's
     the text the query string gives, which is not read as JSON."""
     of_value = gql_type.of_type if isinstance(gql_type, GraphQLNonNull) else gql_type
-    if of_value == JSONScalar:
+    if of_value == JSONScalar or isinstance(of_value, GraphQLObjectType):
         return {"type": "string"}
     return _column_schema(name, GraphQLNonNull(of_value), frozenset(), float_arrays)
 
@@ -162,7 +167,7 @@ def generate_jsonapi_openapi_spec(
         float_arrays = float_array_fields(surface.context, table_id)
         # REQ-1417: every name below is the physical one the router takes and serves.
         to_physical, physical_to_gql = scalar_name_maps(
-            surface.context, table_id, column_fields(schema, field_name)
+            surface.context, table_id, attribute_fields(schema, surface.context, field_name)
         )
         id_columns = resource_id_columns(surface.context, table_id, physical_to_gql)
         columns: list[tuple[str, dict[str, Any], str]] = [

@@ -513,6 +513,15 @@ def _extract_json_blob_kv(sels, blob_base: exp.Expr) -> list[exp.JSONKeyValue]:
     return pairs
 
 
+def object_value(selections, column: exp.Expr) -> exp.Expr:
+    """An object column's value: a JSON object of the fields ``selections`` reads inside it, null
+    where the column is, as a row's own object column answers."""
+    return exp.Case(
+        ifs=[exp.If(this=exp.Is(this=column.copy(), expression=exp.Null()), true=exp.Null())],
+        default=json_object(_extract_json_blob_kv(selections, column)),
+    )
+
+
 def _build_rel_json_kv(
     selections,
     ctx: CompilationContext,
@@ -589,12 +598,11 @@ def _build_rel_json_kv(
             kv_pairs.append(key_value(key, sub_value))
         else:
             if sel.selection_set and (table_meta.table_id, name) in ctx.gql_json_columns:
-                sub_kv = _extract_json_blob_kv(sel.selection_set.selections, col(name, table_alias))
-                if sub_kv:
-                    kv_pairs.append(key_value(key, json_object(sub_kv)))
-                    if built is not None:
-                        built.text.add(f"{key_prefix}{key}")
-                        built.checked = True
+                value = object_value(sel.selection_set.selections, col(name, table_alias))
+                kv_pairs.append(key_value(key, value))
+                if built is not None:
+                    built.text.add(f"{key_prefix}{key}")
+                    built.checked = True
             elif name == "__typename":  # the object's GraphQL type, not a column
                 kv_pairs.append(key_value(key, str_value(type_name)))
             else:

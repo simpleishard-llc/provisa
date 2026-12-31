@@ -34,6 +34,7 @@ from typing import Any, Protocol, cast
 import sqlglot.expressions as exp
 
 from provisa.compiler.params import IMPLIED_VALUE
+from provisa.compiler.sql_nodes import json_key
 from provisa.core.cypher_refusal import arithmetic_refusal, conversion_refusal
 from provisa.gql.mistakes import invalid_regex, kind_of_type, regex_problem, type_mismatch
 from provisa.gql import virtual
@@ -282,6 +283,10 @@ class ExprContext(Protocol):
     def resolve_graph_element(self, name: str) -> exp.Expression | None:
         """A bound node or relationship variable as its JSON object (what RETURN n or RETURN r
         answers), None for any other name."""
+        ...
+
+    def reads_object_column(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a node's declared object column or a key inside one."""
         ...
 
     def is_json_property(self, expr: CypherExpr) -> bool:
@@ -1058,6 +1063,12 @@ class ExprLowering:
             return spatial.point_property(spatial.of_json(self.lower(node.obj)), node.name)
         if not isinstance(node.obj, (MapLiteral, Variable)):
             held = self.lower(node.obj)
+            if self._ctx.reads_object_column(node.obj):
+                # n.contact.phone: a key of a map property (REQ-1991), read as the GraphQL
+                # compiler reads it and held as json: PostgreSQL's json functions take no jsonb,
+                # which the column may be.
+                key = json_key(held, node.name, scalar=False)
+                return exp.Paren(this=exp.Cast(this=key, to=exp.DataType.build("json")))
             if isinstance(node.obj, Parameter) and self._given_type(node.obj) is dict:
                 return self._ctx.resolve_property(held, node.name)
             if _json_valued(held) == "value" or self._ctx.is_json_value(node.obj):

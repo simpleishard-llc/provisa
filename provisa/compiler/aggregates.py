@@ -239,11 +239,13 @@ def _nodes_column(
     ColumnRef, the alias the table is read under and the reads joined to it, the tables it
     reads), or None when ``nodes`` is not selected. One statement: the rows are never read again
     beside it, nor joined back to the groups (REQ-196)."""
+    from provisa.compiler.object_columns import is_object_column
     from provisa.compiler.sql_selection import (
         empty_list_if_none,
         grouped_read,
         holds_decimals,
         json_member,
+        object_value,
     )
 
     assert field_node.selection_set is not None
@@ -301,6 +303,18 @@ def _nodes_column(
             joins.append(read_join)
             built.text.add(key)
             pairs.append(key_value(key, json_expr))
+        elif node_sel.selection_set and is_object_column(
+            ctx, table.type_name, table.table_id, sel_name
+        ):
+            # An object column: the fields selected inside it, never its whole value.
+            phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
+            inside = object_value(
+                node_sel.selection_set.selections,
+                _col(ctx.written(table.table_id, phys), root_alias),
+            )
+            built.text.add(key)
+            built.checked = True
+            pairs.append(key_value(key, inside))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
             value = json_member(

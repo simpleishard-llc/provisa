@@ -29,6 +29,13 @@ from provisa.compiler.naming import (
     root_field_variant,
     served_aggregate_field,
 )
+from provisa.compiler.object_columns import (
+    FieldTree,
+    is_object_column,
+    narrowed,
+    selection_text,
+    served_fields,
+)
 from provisa.grpc.proto_gen import _physical_to_proto
 
 
@@ -504,16 +511,39 @@ def grpc_table_to_graphql(
         arguments.append(f"offset: {int(offset)}")
     arguments += variables.arguments
     args = f"({', '.join(arguments)})" if arguments else ""
-    fields = _row_selection(ctx, meta.table_id, read_mask)
+    fields = _row_selection(ctx, schema, meta, type_name, read_mask)
     text = variables.operation(f"{{ {meta.field_name}{args} {{ {fields} }} }}")
     return text, dict(variables.values)
 
 
-def _row_selection(ctx: Any, table_id: int, read_mask: ReadMask | None) -> str:
-    """The GraphQL selection of a row read of ``table_id``: the table's readable columns, or
+def _served_inside(schema: Any, type_name: str, gql: str) -> FieldTree:
+    """The fields the role is served inside object column ``gql`` of the table's ``type_name``."""
+    served = served_fields(schema.get_type(type_name).fields[gql].type)
+    assert served is not None, "an object column's field is of an object type"
+    return served
+
+
+def _object_selection(served: FieldTree, column: str, tree: MaskTree | None, type_name: str) -> str:
+    """The selection inside object column ``column``: every field ``served`` to the role, or those
+    ``tree`` names. One that is not served is refused by name, as a column is."""
+    if tree is None:
+        return selection_text(served)
+    kept, unserved = narrowed(served, tree)
+    if unserved:
+        raise ReadMaskError(f"{column}.{unserved[0]}", type_name, "not a readable field")
+    return selection_text(kept)
+
+
+def _row_selection(
+    ctx: Any, schema: Any, meta: Any, type_name: str, read_mask: ReadMask | None
+) -> str:
+    """The GraphQL selection of a row read of ``meta``'s table: the table's readable columns, or
     ``read_mask``'s, each aliased to its proto field (its physical name), and each relation of the
     mask (REQ-1929) as its relationship field aliased to the proto relation field, with its own
-    selection nested. A row's keys are the ``{Type}`` message's field names."""
+    selection nested. An object column is selected with the fields read inside it
+    (:func:`_object_selection`; an error names the requested ``type_name``). A row's keys are the
+    ``{Type}`` message's field names."""
+    table_id = meta.table_id
     columns: Sequence[str] = (
         read_mask.columns
         if read_mask is not None
@@ -522,11 +552,17 @@ def _row_selection(ctx: Any, table_id: int, read_mask: ReadMask | None) -> str:
     fields = []
     for column in columns:
         gql = ctx.physical_to_gql[(table_id, column)]
-        fields.append(column if gql == column else f"{column}: {gql}")
+        text = column if gql == column else f"{column}: {gql}"
+        if is_object_column(ctx, meta.type_name, table_id, gql):
+            tree = None if read_mask is None else read_mask.sub_paths.get(_norm_name(column))
+            served = _served_inside(schema, meta.type_name, gql)
+            text += f" {{ {_object_selection(served, column, tree, type_name)} }}"
+        fields.append(text)
     for relation in read_mask.relations if read_mask is not None else ():
         name = relation.graphql_field
         alias = name if relation.field == name else f"{relation.field}: {name}"
-        inner = _row_selection(ctx, relation.mask.table_id, relation.mask)
+        target = ctx.joins[(meta.type_name, name)].target
+        inner = _row_selection(ctx, schema, target, type_name, relation.mask)
         fields.append(f"{alias} {{ {inner} }}")
     return " ".join(fields)
 
@@ -688,8 +724,50 @@ def grpc_relation_scalars(ctx: Any, type_name: str, rel_field: str) -> list[str]
     return [c for c, _t in ctx.aggregate_columns.get(join_meta.target.table_id, [])]
 
 
+class _ObjectFields(dict):
+    """The fields an ``include`` list reads inside one object column, keyed in its tree by the
+    column's GraphQL name."""
+
+    def add(self, fields: FieldTree) -> None:
+        for name, below in fields.items():
+            if below is None:
+                self[name] = None
+            else:
+                self.setdefault(name, _ObjectFields()).add(below)
+
+
+def _insert_column(
+    ctx: Any,
+    schema: Any,
+    table_id: int,
+    type_name: str,
+    tree: dict[str, Any],
+    column: str,
+    inside: list[str],
+) -> None:
+    """Select ``column`` of the table in ``tree``; ``inside`` is a path into an object column, whose
+    every served field is selected when it is empty. A path that names nothing is skipped."""
+    gql = ctx.physical_to_gql.get((table_id, column))
+    if gql is None or not is_object_column(ctx, type_name, table_id, gql):
+        if not inside:
+            tree.setdefault(column, None)
+        return
+    fields = _served_inside(schema, type_name, gql)
+    if inside:
+        wanted: MaskTree = {}
+        _add_sub_path(wanted, inside)
+        fields = narrowed(fields, wanted)[0]
+    if fields:
+        tree.setdefault(gql, _ObjectFields()).add(fields)
+
+
 def _insert_include_path(
-    ctx: Any, table_id: int, type_name: str, tree: dict[str, Any], segments: list[str]
+    ctx: Any,
+    schema: Any,
+    table_id: int,
+    type_name: str,
+    tree: dict[str, Any],
+    segments: list[str],
 ) -> None:
     """Insert one dot-path's segments into a nested selection tree, recursing through
     single-object (many-to-one/one-to-one) relations at any depth (REQ-1405/REQ-1408). A leaf
@@ -703,19 +781,17 @@ def _insert_include_path(
         child = tree.setdefault(head, {})
         if rest:
             _insert_include_path(
-                ctx, join_meta.target.table_id, join_meta.target.type_name, child, rest
+                ctx, schema, join_meta.target.table_id, join_meta.target.type_name, child, rest
             )
         else:
-            for column, _col_type in ctx.aggregate_columns.get(join_meta.target.table_id, []):
-                child.setdefault(column, None)
+            target = join_meta.target
+            for column, _col_type in ctx.aggregate_columns.get(target.table_id, []):
+                _insert_column(ctx, schema, target.table_id, target.type_name, child, column, [])
         if not child:
             tree.pop(head, None)
         return
-    if rest:
-        return
-    scalars = {c for c, _t in ctx.aggregate_columns.get(table_id, [])}
-    if head in scalars:
-        tree.setdefault(head, None)
+    if head in {c for c, _t in ctx.aggregate_columns.get(table_id, [])}:
+        _insert_column(ctx, schema, table_id, type_name, tree, head, rest)
 
 
 def _render_include_tree(tree: dict[str, Any]) -> list[str]:
@@ -723,12 +799,14 @@ def _render_include_tree(tree: dict[str, Any]) -> list[str]:
     for name, sub in tree.items():
         if sub is None:
             fields.append(apply_gql_name(name))
+        elif isinstance(sub, _ObjectFields):
+            fields.append(f"{name} {{ {selection_text(sub)} }}")
         else:
             fields.append(f"{name} {{ {' '.join(_render_include_tree(sub))} }}")
     return fields
 
 
-def _include_node_fields(ctx: Any, meta: Any, include: list[str]) -> list[str]:
+def _include_node_fields(ctx: Any, schema: Any, meta: Any, include: list[str]) -> list[str]:
     """The ``nodes { ... }`` selection for a group-by query's ``include`` list (REQ-1408).
 
     Entries are either a relationship field (``user`` — every scalar of the related table, the
@@ -737,25 +815,22 @@ def _include_node_fields(ctx: Any, meta: Any, include: list[str]) -> list[str]:
     make the gRPC ``include`` accept the same projection REST/JSON:API express through
     ``?includeNodes=id,status,assignment.employee.firstName``, so one plan drives every surface.
     Naming no base scalar keeps all of them, which is what ``include_nodes=true`` alone means.
+    An object column takes the fields read inside it as further segments (``contact.phone``).
     Entries that resolve to neither a many-to-one relation chain nor a known column are skipped,
     same as an unknown relationship field has always been.
     """
-    base_scalars = [c for c, _t in ctx.aggregate_columns.get(meta.table_id, [])]
     tree: dict[str, Any] = {}
     for entry in include:
         segments = [s for s in entry.split(".") if s]
         if segments:
-            _insert_include_path(ctx, meta.table_id, meta.type_name, tree, segments)
+            _insert_include_path(ctx, schema, meta.table_id, meta.type_name, tree, segments)
 
-    selected_base = [name for name, sub in tree.items() if sub is None]
-    rel_fields = [
-        f"{name} {{ {' '.join(_render_include_tree(sub))} }}"
-        for name, sub in tree.items()
-        if sub is not None
-    ]
-    fields = [apply_gql_name(c) for c in (selected_base or base_scalars)]
-    fields.extend(rel_fields)
-    return fields
+    base = {n: sub for n, sub in tree.items() if sub is None or isinstance(sub, _ObjectFields)}
+    relations = {n: sub for n, sub in tree.items() if n not in base}
+    if not base:
+        for column, _t in ctx.aggregate_columns.get(meta.table_id, []):
+            _insert_column(ctx, schema, meta.table_id, meta.type_name, base, column, [])
+    return [*_render_include_tree(base), *_render_include_tree(relations)]
 
 
 def _graphql_literal(val: Any) -> str:
@@ -793,6 +868,7 @@ def grpc_table_to_group_by_graphql_text(
     order_by: list[Any] | None = None,
     limit: int | None = None,
     offset: int | None = None,
+    schema: Any = None,
 ) -> str | None:
     """GraphQL query text for ``Query{Type}GroupBy`` (REQ-1359): targets the same
     ``{field}_group_by(by: [...])`` root field JSON:API/REST synthesize.
@@ -811,7 +887,9 @@ def grpc_table_to_group_by_graphql_text(
     argument, mirroring JSON:API/REST's own equality filters. The filter is checked exactly as
     ``Query{Type}``'s is (``_checked_filter``; raises :class:`FilterError`). ``order_by``
     (REQ-2007) is the request's ``{Type}GroupByOrder`` entries, in order; with ``limit`` and
-    ``offset`` they make a top N (raises :class:`GroupByOrderError` on an entry it cannot read)."""
+    ``offset`` they make a top N (raises :class:`GroupByOrderError` on an entry it cannot read).
+    ``schema`` is the role's GraphQL schema, which says what is served inside an object column that
+    ``nodes`` reads; every surface passes it."""
     meta = _find_table_meta(ctx, type_name)
     if meta is None:
         return None
@@ -823,7 +901,7 @@ def grpc_table_to_group_by_graphql_text(
     agg_selection = _agg_fields_selection(ctx, meta.table_id, funcs, columns)
     nodes_part = ""
     if include_nodes:
-        node_fields = _include_node_fields(ctx, meta, include or [])
+        node_fields = _include_node_fields(ctx, schema, meta, include or [])
         nodes_part = f" nodes {{ {' '.join(node_fields)} }}"
     where_part = _filter_graphql_where(filter_fields)
     order_part = _group_by_order_arg(ctx, meta.table_id, order_by or [])
