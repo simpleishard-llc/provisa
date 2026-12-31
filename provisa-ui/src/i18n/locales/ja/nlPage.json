@@ -62,6 +62,8 @@
     "howSentTerms_one": "{{count}} 個の用語の定義",
     "howSentTerms_other": "{{count}} 個の用語の定義",
     "howSentPassages_one": "参照ライブラリの {{count}} 個のパッセージ",
-    "howSentPassages_other": "参照ライブラリの {{count}} 個のパッセージ"
+    "howSentPassages_other": "参照ライブラリの {{count}} 個のパッセージ",
+    "leftOut": "表示されていない列: {{columns}}",
+    "leftOutOf": "{{table}}（{{columns}}）"
   }
 }

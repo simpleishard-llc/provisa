@@ -212,9 +212,9 @@ Maskierte Spalten werden in `WHERE`- und `HAVING`-Klauseln abgelehnt. Sonst kön
 
 ### Beziehungs-Governance {: #relationship-governance }
 
-In SQL muss eine JOIN-Bedingung zu einer registrierten, genehmigten Beziehung zwischen den Tabellen passen, und ein nicht genehmigter Join wird abgelehnt. Jede Beziehung trägt einen lesbaren Grund und eine Beschreibung, die Menschen und autonomen Agenten sagen, warum es diesen Pfad gibt. Das ist Governance-Policy. Es ist keine harte Sicherheitsgrenze. Die Schichten 2 bis 5 halten, wie auch immer der Join aussieht, sodass eine absichtliche Umgehung nichts preisgibt, was die Rolle nicht auch mit zwei getrennten Abfragen erreichen könnte, und jeder Versuch wird für das Audit protokolliert.
+In SQL muss eine JOIN-Bedingung zu einer registrierten, genehmigten Beziehung zwischen den Tabellen passen, und ein nicht genehmigter Join wird abgelehnt. Jede Beziehung trägt einen lesbaren Grund und eine Beschreibung, die Menschen und KI sagen, warum es diesen Pfad gibt. Das ist Governance-Policy. Es ist keine harte Sicherheitsgrenze. Die Schichten 2 bis 5 halten, wie auch immer der Join aussieht, sodass eine absichtliche Umgehung nichts preisgibt, was die Rolle nicht auch mit zwei getrennten Abfragen erreichen könnte, und jeder Versuch wird für das Audit protokolliert.
 
-Kein ungültiger Join läuft je auf Ihren Daten. Rollen sind standardmäßig gesteuert; wer davon abweichen will, vergibt bewusst das Recht `ignore_relationships` an eine Rolle, der er vertraut. Das OAuth-Token eines Agenten wird auf eine Rolle abgebildet, also bekommt ein Agent dieselben Schichten wie ein Mensch. Datenkataloge mit einer Kontextschicht sagen einem Agenten, was er tun sollte; Provisa setzt durch, was er tun kann.
+Kein ungültiger Join läuft je auf Ihren Daten. Rollen sind standardmäßig gesteuert; wer davon abweichen will, vergibt bewusst das Recht `ignore_relationships` an eine Rolle, der er vertraut. Das OAuth-Token eines KI-Clients wird auf eine Rolle abgebildet, also bekommt der Client dieselben Schichten wie ein Mensch. Datenkataloge mit einer Kontextschicht sagen der KI, was sie tun sollte; Provisa setzt durch, was sie tun kann.
 
 ---
 
@@ -231,7 +231,7 @@ pip install provisa
 provisa run --demo
 ```
 
-Extras fügen Fähigkeiten hinzu: `provisa[vector]` bringt die Bibliothek, auf der lokale Embedding-Modelle laufen (Katalogsuche, die Referenzbibliothek), und `provisa[demo]` den Prüfer, den der Datenqualitäts-Scan der Demo ausführt. Fügen Sie unter Linux einer Installation mit `vector` `--extra-index-url https://download.pytorch.org/whl/cpu` hinzu, um das reine CPU-Torch zu erhalten. `provisa run --demo` startet die API auf Port 8000 und die UI auf Port 3000, stellt die mitgelieferte Pet-Store-Demo bereit und öffnet Ihren Browser. Führen Sie eine erste Abfrage dagegen aus:
+Provisa läuft auf Python 3.12. Extras fügen Fähigkeiten hinzu: `provisa[vector]` bringt die Bibliothek, auf der lokale Embedding-Modelle laufen (Katalogsuche, die Referenzbibliothek), und `provisa[demo]` den Prüfer, den der Datenqualitäts-Scan der Demo ausführt. Fügen Sie unter Linux einer Installation mit `vector` `--extra-index-url https://download.pytorch.org/whl/cpu` hinzu, um das reine CPU-Torch zu erhalten. `provisa run --demo` startet die API auf Port 8000 und die UI auf Port 3000, stellt die mitgelieferte Pet-Store-Demo bereit und öffnet Ihren Browser. Führen Sie eine erste Abfrage dagegen aus:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

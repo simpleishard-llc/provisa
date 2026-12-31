@@ -55,6 +55,8 @@ _FUNCTIONS_SQL = [
     """CREATE FUNCTION public.relabel(i integer, r text) RETURNS TABLE(id integer, region text)
        LANGUAGE sql AS $$ UPDATE public.orders SET region = r WHERE orders.id = i
        RETURNING orders.id, orders.region $$""",
+    """CREATE FUNCTION public.relabel_all(i integer) RETURNS integer LANGUAGE sql AS
+       $$ UPDATE public.orders SET region = 'moved' RETURNING i $$""",
 ]
 
 
@@ -219,6 +221,39 @@ def _mcp(boot, role: str, sql: str) -> tuple[bool, str]:
     return asyncio.run(_call())
 
 
+def _flight(boot, role: str, text: str) -> tuple[bool, str]:
+    import pyarrow as pa
+    import pyarrow.flight as fl
+
+    client = fl.connect(f"grpc://127.0.0.1:{boot.ports['flight']}")
+    try:
+        ticket = fl.Ticket(json.dumps({"query": text, "role": role}).encode())
+        return True, json.dumps(client.do_get(ticket).read_all().to_pylist(), default=str)
+    except (fl.FlightError, pa.ArrowException) as exc:
+        return False, str(exc)
+    finally:
+        client.close()
+
+
+def _flight_sql(boot, role: str, sql: str) -> tuple[bool, str]:
+    import adbc_driver_flightsql.dbapi as flight_sql
+    import adbc_driver_manager
+
+    with (
+        flight_sql.connect(
+            f"grpc://127.0.0.1:{boot.ports['flight']}",
+            db_kwargs={"adbc.flight.sql.rpc.call_header.x-provisa-role": role},
+            autocommit=True,
+        ) as conn,
+        conn.cursor() as cursor,
+    ):
+        try:
+            cursor.execute(sql)
+            return True, json.dumps(cursor.fetch_arrow_table().to_pylist(), default=str)
+        except adbc_driver_manager.Error as exc:
+            return False, str(exc)
+
+
 def _cypher_http(boot, role: str, query: str, params: dict | None = None) -> tuple[bool, str]:
     status, body = _http(boot, role, "/data/cypher", {"query": query, "params": params or {}})
     return status == 200, body
@@ -315,6 +350,37 @@ def test_sql_an_unassigned_command_reads_as_an_unknown_name(server, source, surf
     hidden = send(server, "outsider", "SELECT * FROM region_count('east')")
     unknown = send(server, "outsider", "SELECT * FROM nosuch_cmd('east')")
     _same_answer(hidden, unknown, "region_count", "nosuch_cmd")
+
+
+_EVERY_SQL = {**_SQL_SURFACES, "flight": _flight, "flight_sql": _flight_sql}
+
+
+@pytest.mark.parametrize("name", ["relabel_all", "public.relabel_all", "nosuch_fn"])
+@pytest.mark.parametrize("surface", sorted(_EVERY_SQL))
+def test_sql_a_function_not_registered_is_not_called(server, source, surface, name):
+    """A function the source holds and nobody registered, in an expression (REQ-870)."""
+    accepted, said = _EVERY_SQL[surface](
+        server, "org_admin", f"SELECT id, {name}(id) AS c FROM sales.orders"
+    )
+    assert not accepted and "V009" in said, said
+    assert source() == _SEED
+
+
+@pytest.mark.parametrize("surface", sorted(_EVERY_SQL))
+def test_sql_a_function_of_postgresql_is_called(server, source, surface):
+    accepted, said = _EVERY_SQL[surface](
+        server, "outsider", "SELECT id, upper(region) AS c FROM sales.orders WHERE id = 1"
+    )
+    assert accepted and "EAST" in said, said
+
+
+@pytest.mark.parametrize("name", ["relabel_all", "public.relabel_all"])
+@pytest.mark.parametrize("surface", ["cypher_http", "bolt", "flight"])
+def test_cypher_a_function_not_registered_is_not_called(server, source, surface, name):
+    send = {"cypher_http": _cypher_http, "bolt": _bolt, "flight": _flight}[surface]
+    accepted, said = send(server, "org_admin", f"MATCH (n:Orders) RETURN {name}(n.id) AS c")
+    assert not accepted and "relabel_all" in said.lower(), said
+    assert source() == _SEED
 
 
 @pytest.mark.parametrize("surface", ["cypher_http", "bolt"])

@@ -6,7 +6,7 @@
 
 命令是一次**受治理的 RPC**。它的输入和输出都经过声明、定型、校验、追踪，并接入血缘。临时拼凑的 ETL 步骤、不受治理的 curl 调用或子进程，这些都不具备。
 
-每个命令都返回一个数据集，即带类型的行列表。变更也不例外：它返回的行描述了发生了什么变化。没有声明输出列的命令返回空数据集，而不是错误。
+每个命令都返回一个数据集，即带类型的行列表。变更返回的行描述了发生了什么变化。没有声明输出列的命令返回空数据集。
 
 ## 实现种类 {: #implementation-kinds }
 
@@ -59,7 +59,7 @@
 
 ### 1. 仅原始类型参数 {: #1-primitive-arguments-only }
 
-在命令需要标量的位置传入 SQL 字面量。Provisa 读取它的方式与 PostgreSQL 读取未指定类型字面量的方式相同：通过所声明参数自己的输入函数。`random_python_set('10')` 把 `'10'` 读作整数，与 `SELECT '10'::integer` 所做的转换相同。传给 `double` 参数的字面量 `'5.5'` 变成浮点数 `5.5`。
+在命令需要标量的位置传入 SQL 字面量。Provisa 读取它的方式与 PostgreSQL 读取未指定类型字面量的方式相同：通过所声明参数自己的输入函数。`random_python_set('10')` 把 `'10'` 读作整数，这就是 `SELECT '10'::integer` 所做的转换。传给 `double` 参数的字面量 `'5.5'` 变成浮点数 `5.5`。
 
 ```sql
 -- random_python_set(rows integer, seed integer)
@@ -75,13 +75,13 @@ SELECT * FROM random_python_set('5', '42');  -- seed for reproducible output
 | `22003` | 值超出该类型的范围 | `random_python_set('99999999999')` → 对 `integer` 来说太大 |
 | `22008` | 日期/时间字段值超出范围 | 以 `'2026-13-01'` 调用的日期命令 |
 
-非字面量的值（Cypher 字符串或 SQL `TRUE`）按原样依据所声明的类型检查，不会由输入函数重新读取。
+不是字面量的值，例如 Cypher 字符串或 SQL 的 `TRUE`，会按原样对照所声明的类型检查。
 
 ### 2. 一个数据集参数 {: #2-one-dataset-argument }
 
 `result_set` 参数接受三种形式，它们都只读取该参数声明的列，并应用调用角色的行级安全和列脱敏。
 
-Provisa 完整读取该关系，上限为调用方的硬性行数上限。对于有 `max_rows` 限制的角色，适用该上限；对于没有的角色，适用服务器的默认限制。超出上限的关系会在命令运行之前按名称被拒绝。
+Provisa 完整读取该关系，上限为调用方的硬性行数上限。对于有 `max_rows` 限制的角色，适用该上限；对于没有的角色，适用服务器的默认限制。超出上限的关系会在命令运行之前被拒绝。
 
 **逻辑服务名称。** 名称必须是 `schema.table`，即 SQL 在已提供的模型中读取它所用的名称。物理的三段式名称（`source.schema.table`）会被拒绝。
 
@@ -105,7 +105,7 @@ SELECT * FROM label_pets(
 );
 ```
 
-这三种形式在每个界面上都有效：GraphQL、pgwire、REST、gRPC、Bolt、Arrow Flight 和 MCP，方法是把值作为字符串以参数名传入。
+这三种形式在 GraphQL、pgwire、REST、gRPC、Bolt、Arrow Flight 和 MCP 上同样有效。把值作为字符串以参数名传入。
 
 `table_ref` 参数的工作方式不同：它只接受 `schema.table` 名称。Provisa 把该名称（外加签发的令牌和连接详情）传给可调用对象，由它自行取数。向 `table_ref` 参数传入查询字符串或 JSON 数组会以 `functions.table_ref_not_a_table` 失败。
 
@@ -328,6 +328,31 @@ gRPC 变体（`enrich_grpc_set`）遵循同样的模式，只是指定 `impl_kin
       - {name: embedding, type: text}
       - {name: geo, type: text}
 ```
+
+### 命令对自身的说明 {: #command-hints }
+
+调用方往往想在调用命令之前知道它是什么样的，当调用方是 AI 模型时尤其如此。您可以声明四件事，每件为 `true` 或 `false`：
+
+| 提示 | 为真时的含义 |
+|---|---|
+| `deterministic` | 相同的输入给出相同的应答 |
+| `idempotent` | 调用两次的效果不超过调用一次 |
+| `reversible` | 它所做的更改可以撤销 |
+| `reaches_outside` | 它调用不由 Provisa 运行的服务 |
+
+```yaml
+functions:
+  - name: label_pets
+    hints:
+      deterministic: true
+      reaches_outside: false
+```
+
+省略的提示读作未声明。提示只是告知调用方。没有任何权限或审批依赖它们。MCP 客户端以工具注解的形式收到 `idempotent`、`reversible` 和 `reaches_outside`。在 SQL 中，这四项都是 `meta.tracked_functions` 和 `meta.tracked_webhooks` 的列。
+
+作为命令调用的[智能体](define-an-agent.md)从不声明 `deterministic`。Provisa 根据该智能体的步骤推断出来。
+
+Provisa 会补充它自己能看到的内容。它知道命令是否写入、是否使用了模型，过去的调用则给出通常的时间和费用。您可以在 Commands 页面同时看到这两类信息。
 
 ### 管理 UI {: #admin-ui }
 
@@ -561,7 +586,7 @@ Provisa 不会解析原生 SQL 来判断它做什么。命令是查询还是变�
 - 调用任一类型的现有命令都会被拒绝，返回 HTTP 403 和代码
   `functions.host_code_refused`。
 
-该设置属于运维方，绝不属于某个组织。它位于“部署设置”页面的“安全”下，也可以在配置文件或环境中设置：
+只有运维方可以更改该设置。它位于“部署设置”页面的“安全”下，也可以在配置文件或环境中设置：
 
 ```yaml
 server:
@@ -655,13 +680,61 @@ provisa metadata export --api https://acme.provisa.org --token "$PROVISA_API_TOK
 
 命令绑定是命令或函数在某种特定语言中使用的名称。每个命令在 Provisa 公开的每个界面（SQL、Cypher、GraphQL、REST、MCP、SPARQL 等）中都有一个生成的默认绑定。在一种语言中重命名绑定，或把命令从某种语言中完全排除，就是在做显式声明。在声明中省略某种语言，该命令就会以生成的名称出现在那里。
 
-SPARQL 绑定会像其他绑定一样被接受和检查，但 SPARQL 终结点目前不调用命令，因此它在那里没有效果。
+SPARQL 通过指明命令的 SPARQL 绑定的 `SERVICE` 子句来调用命令：
+
+```sparql
+SELECT ?step ?label ?key ?relationship WHERE {
+  SERVICE <urn:provisa:command:provisa.shortest_path> {
+    [] provisa:start_label "Customers" ; provisa:start_key "1" ;
+       provisa:end_label "Products" ; provisa:end_key "7"
+  }
+} ORDER BY ?step
+```
+
+每个三元组为一个参数给出字面量值，有默认值的参数可以省略。命令声明的每个输出列都会绑定与它同名的变量，null 则让该变量保持未绑定。会更改数据或没有声明输出列的命令会被拒绝，任何其他服务也是如此。
 
 SQL 是唯一不能排除的语言。其他每个界面都编译为 SQL，因此只面向 Cypher 的命令仍然有 SQL 绑定。
 
 返回不同结果形状的变体是它自己的命令。当 APOC 的 `apoc.text.join` 返回纯字符串，而您通用的 `text_join` 命令返回行集时，它们就是有两种实现的两个命令。以调用方期望的形状产生结果，是命令开发者的责任。命令绑定就是一个名称。参数、治理和授权在命令上只声明一次，每个绑定都共享它们。
 
 有一个术语要区分开：术语绑定把本体术语附加到列上，在列的 **Bound columns** 选项卡上可见。那是另一种机制。请始终完整写出“命令绑定”。
+
+### 结果的模板 {: #a-template-for-the-result }
+
+命令的 MCP 绑定可以指定一个模板：用来显示命令结果的 HTML 文件，以及它需要的输出列。在命令的 Bindings 标签页或配置文件中设置它：
+
+```yaml
+functions:
+  - name: change_map
+    # ...
+    output_columns:
+      - {name: initiative, type: text}
+      - {name: group, type: text}
+      - {name: severity, type: integer}
+    language_bindings:
+      mcp:
+        template:
+          name: change_map.html
+          columns: [initiative, group, severity]
+          html: |
+            <ul id="map"></ul>
+            <script>
+              window.addEventListener("message", (event) => {
+                if (event.data.method !== "ui/notifications/tool-result") return;
+                for (const row of event.data.params.structuredContent.rows) {
+                  const item = document.createElement("li");
+                  item.textContent = `${row.initiative}: ${row.severity}`;
+                  document.getElementById("map").append(item);
+                }
+              });
+            </script>
+```
+
+如果命令不返回模板所需的某一列，保存会被拒绝并指明该列。有别名的列要按其别名请求，也就是行所携带的名称。
+
+支持 MCP Apps 的客户端会用调用方可以读取的行打开模板，Provisa 自己的聊天也是如此。每个客户端还会在工具的应答中以表格形式收到这些行。带有模板的命令在精简工具列表和完整工具列表中都会作为工具列出。
+
+模板显示命令返回的内容。它的脚本和样式必须在文件之内：页面以阻止所有外部地址的内容策略提供，它向客户端发出的请求会被拒绝。
 
 ### 工作量有多大？ {: #how-much-work-is-it }
 
@@ -696,7 +769,7 @@ functions:
         name: apoc.text.join
 ```
 
-保存函数时，转译器会把 `{list}` 和 `{sep}` 改写为各引擎的方言。有问题的模板在保存时失败，而不是在调用时。
+保存函数时，转译器会把 `{list}` 和 `{sep}` 改写为各引擎的方言。有问题的模板在保存时失败。
 
 **Python 库。** 假设您想让 `langdetect` 作为受治理的函数可用。把 `python` 命令指向您代码库中的可调用对象：
 
@@ -761,7 +834,7 @@ functions:
 
 **另一种运行时。** 当某个过程嵌入在另一个系统中，例如用 Java 写成的 Neo4j 扩展形式的图遍历，直接的办法是把该系统注册为 Provisa 来源并就地查询。Provisa 把结果与模型的其余部分联邦起来，无需复制数据。
 
-### 治理 {: #governance }
+### 治理 {: #governance_1 }
 
 每个命令都在它自己的授权下运行。调用方必须同时持有域和命令的权利。声明为 SQL 表达式模板的函数则不同：它在受治理的查询内部运行，而不是作为单独的调用，携带与语句其余部分完全相同的行级安全。无论哪种方式，调用被模拟函数的第三方库都不会读取调用方角色看不到的行。
 
@@ -774,7 +847,8 @@ Cypher 工具和智能体框架在编写 Cypher 之前会调用 APOC。例如 La
 | 内省 | `apoc.meta.data`、`apoc.meta.schema`、`apoc.schema.nodes` | `builtin` 命令，由执行角色的标签映射应答 |
 | 函数 | `apoc.text.join`、`capitalize`、`decapitalize`、`lpad`、`rpad`、`indexOf`；`apoc.coll.sum`、`max`、`min`、`contains`、`toSet`、`union`、`flatten`；`apoc.map.fromLists`；`apoc.date.currentTimestamp`；`apoc.convert.toString`、`toInteger`、`toFloat`、`toBoolean`、`toJson` | `sql_expression` 函数，随查询下推 |
 | 遍历 | `apoc.path.expand`、`apoc.path.subgraphNodes` | 编译为它们所遍历的变长模式，也就是同样的递归 SQL |
-| 路径 | `apoc.path.spanningTree`、`apoc.algo.dijkstra`、`apoc.algo.allSimplePaths` | 一个 `builtin` 命令，以当前角色逐步读取关系 |
+| 路径 | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | 一个 `builtin` 命令，以当前角色逐步读取关系 |
+| 虚拟节点和关系 | `apoc.create.vNode`, `apoc.create.vNodes`, `apoc.create.vRelationship`, `apoc.create.virtual.fromNode`, `apoc.path.elements` | Cypher 语言的一部分，编译进语句的 SQL |
 
 `builtin` 命令运行随 Provisa 一起提供的代码，在它的绑定中指名：
 
@@ -825,4 +899,23 @@ YIELD node
 RETURN DISTINCT node.name
 ```
 
-没有任何函数绑定的命名空间函数（例如 `apoc.util.sleep`）会按名称被拒绝。在模型之外起作用的过程（例如 `apoc.create.*`、`apoc.periodic.iterate` 和 `apoc.load.*`）及其变通办法，列在 Cypher 一致性页面上。
+虚拟节点或关系只存在于创建它的语句的应答中。用它把一条路径画成一条边：
+
+```cypher
+MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->(e:Employees)
+RETURN p, e, apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e) AS r
+```
+
+不会向模型或图会话写入任何内容，因此该语句不需要写入权限。您给出的属性是您的角色读取到的值，并已应用脱敏。两端可以是模型节点、您图会话中的节点或其他虚拟节点。Graph 页面像绘制其他元素一样绘制虚拟元素，其详情会说明它是虚拟的。
+
+| 名称 | 参数 | 形式 |
+| --- | --- | --- |
+| `apoc.create.vNode` | `labels`, `props` | 函数，以及产出 `node` 的过程 |
+| `apoc.create.vNodes` | `labels`，`props` 的列表 | 为每个映射产出一个 `node` 的过程 |
+| `apoc.create.vRelationship` | `from`, `relType`, `props`, `to` | 函数，以及产出 `rel` 的过程 |
+| `apoc.create.virtual.fromNode` | `node`, `propertyNames` | 函数：节点的虚拟副本，带有您指定的属性 |
+| `apoc.path.elements` | `path` | 函数：路径的节点和关系，按顺序放在一个列表中 |
+
+每个虚拟元素都有自己的 id，是一个任何已存储的节点或关系都没有的负数。类型、两端和属性都相同的两个元素是同一个元素。在 Neo4j 中每次调用都会创建新的元素，而 `apoc.create.virtual.fromNode` 会保留所复制节点的 id。
+
+没有绑定任何函数的带命名空间的函数，例如 `apoc.util.sleep`，会被拒绝。在模型之外操作的过程及其替代方案列在 Cypher 一致性页面上。它们包括设置标签和存储节点的其余 `apoc.create.*`、`apoc.periodic.iterate` 以及 `apoc.load.*`。

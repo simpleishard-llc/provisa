@@ -1,0 +1,16 @@
+{
+  "relationshipSections": {
+    "label": "Relationship sections",
+    "overview": "Overview",
+    "join": "Join",
+    "names": "Names",
+    "meaning": "Meaning",
+    "direct": "Direct join, no junction",
+    "refresh": "Materialization",
+    "chooseTable": "Choose a table.",
+    "chooseColumn": "Choose a column.",
+    "chooseFunction": "Choose a function.",
+    "junctionSourceUnpaired": "Pick as many columns as the source key has: {{columns}}.",
+    "junctionTargetUnpaired": "Pick as many columns as the target key has: {{columns}}."
+  }
+}

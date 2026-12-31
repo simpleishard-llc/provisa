@@ -1077,6 +1077,7 @@ describe("a click in the ERD on what its page's list leaves out", () => {
     expect(within(panel).queryByTestId("relationship-detail-query-links-unavailable")).toBeNull();
     expect(within(panel).queryByTestId("relationship-detail-delete")).toBeNull();
     // Both ends' domains are named, the withdrawn one's too.
+    fireEvent.click(within(panel).getByTestId("relationship-section-join"));
     expect(within(panel).getByTestId("relationship-read-target")).toHaveTextContent("sales");
   });
 

@@ -14,7 +14,7 @@ El acceso admin se rige por la capacidad `admin` asignada a un rol.
 
 ### Tokens de acceso personal {: #personal-access-tokens }
 
-Un token de acceso personal se acepta en cualquier lugar donde se acepte un token bearer, incluido este endpoint. Usted emite y revoca los suyos, porque un token es la credencial propia de quien lo tiene. Por eso vive en su perfil en la UI de administración, junto a salir de una organización y eliminar su cuenta, y no en una página de administración. Un administrador nunca emite un token en nombre de otra persona.
+Un token de acceso personal se acepta en cualquier lugar donde se acepte un token bearer, incluido este endpoint. Usted emite y revoca los suyos, porque un token es la credencial propia de quien lo tiene. Por eso vive en su perfil en la UI de administración, junto a salir de una organización y eliminar su cuenta. Un administrador nunca emite un token en nombre de otra persona.
 
 | Ruta | Efecto |
 | ------- | -------- |
@@ -55,6 +55,31 @@ La superficie de configuración abarca la redirección de resultados grandes, el
 
 La tarjeta **Servidores de conectores** nombra, para cada conector con un servidor incluido (File Crawler, SharePoint, Salesforce, ServiceNow, Cloud Inventory, Splunk, AskAmerica), una carpeta que contiene un paquete de servidor construido para este host (`connectors.<connector>.bundle_dir`, variable de entorno `PROVISA_PGWIRE_BUNDLE_<CONNECTOR>`). Vacía, el servidor del conector se obtiene desde la versión fijada de `simpleishard-llc/calcite`. Establecida, la carpeta se usa tal como está: su lanzador debe estar en `bin/pgwire-<connector>`, y una carpeta sin él impide que el servidor del conector arranque con un error que nombra la configuración; la versión nunca se obtiene en su lugar. La configuración se lee cada vez que el servidor de un conector arranca.
 
+**Decimales en JSON.** `responses.exact_decimals`, en la tarjeta **Responses** de Admin → Settings, dice cómo se escribe un decimal en una respuesta JSON. Viene desactivado.
+
+| `responses.exact_decimals` | `numeric(10,2)` con 12.5 | Qué hace un cliente |
+| --- | --- | --- |
+| desactivado | `12.50` | Lo lee como número. Un cliente que lee los números como dobles, como hace JavaScript, lo redondea más allá de unos 15 dígitos. |
+| activado | `"12.50"` | Lee los dígitos exactos, y convierte la cadena donde necesita un número. |
+
+Los dígitos son los mismos en ambos casos: los que escribe PostgreSQL, con los ceros de la escala de la columna y sin exponente. `NaN` y los infinitos son cadenas en ambos. La forma se aplica a GraphQL, `/data/sql`, Cypher sobre HTTP, REST, JSON:API y los flujos de eventos, en el nivel superior y dentro de objetos y listas anidados. El esquema GraphQL y los documentos OpenAPI declaran un decimal como `Float` o `number` cuando el ajuste está desactivado, y como `String` o `string` cuando está activado, así que los clientes generados a partir de ellos tienen que volver a generarse después de un cambio.
+
+Estos conservan su propia forma:
+
+- OData y RDF escriben la forma que nombran sus estándares.
+- gRPC, Bolt, Arrow Flight y pgwire no responden en JSON y no cambian.
+- El JSON que construye su propio SQL (`to_json`, `json_build_object`, `json_agg`) es el de PostgreSQL.
+- El resultado de una herramienta MCP escribe un decimal como su doble más cercano mientras el ajuste está desactivado.
+- Un nodo o una relación que una consulta Cypher devuelve entero (`RETURN n`) escribe sus propiedades como números en ambos casos. `RETURN n.amount` sigue el ajuste.
+
+Un cambio se aplica a la siguiente petición, y ninguna respuesta guardada en caché con un valor se entrega con el otro. Admin → Settings le pide que lo confirme. Donde nadie inicia sesión (`auth.provider: none`), establézcalo en el archivo de configuración o con `PROVISA_EXACT_DECIMALS`:
+
+```yaml
+server:
+  responses:
+    exact_decimals: true
+```
+
 La postura de seguridad, `security.mode` (`standard` | `high`), se aplica al reiniciar:
 
 ```http
@@ -68,10 +93,6 @@ Las asignaciones de modelos de IA, el registro de modelos de embeddings y vector
 GET  /admin/ai-models
 PUT  /admin/ai-models
 ```
-
-La pestaña de cifrado del admin deriva su lista de proveedores en vivo desde el registro de cifrado; los proveedores no disponibles aparecen pero no son seleccionables.
-
-`GET`/`HEAD /health` y `GET /setup/status` nunca exigen autenticación. Se saltan el requisito de `Authorization: Bearer` aunque haya un proveedor de autenticación configurado.
 
 **Dirección del hub de Hugging Face.** `embedding.hub_endpoint` nombra el hub de Hugging Face del que se descarga un modelo de embeddings local. Su valor por defecto es `https://huggingface.co`. Detrás de un firewall, póngalo en un espejo dentro de su red. Está en la tarjeta Network and TLS de Admin → Settings, y también puede establecerlo con la variable de entorno `HF_ENDPOINT` o en `embedding.hub_endpoint` del archivo de configuración:
 
@@ -89,6 +110,10 @@ The embedding model sentence-transformers/all-MiniLM-L6-v2 uses the huggingface 
 ```
 
 Instale el extra que nombra, añadiendo `--extra-index-url https://download.pytorch.org/whl/cpu` en Linux, o quite el modelo de `vector_models`. La comprobación se ejecuta esté o no habilitado el modelo.
+
+La pestaña de cifrado de administración obtiene su lista de proveedores en vivo del registro de cifrado; los proveedores no disponibles aparecen, pero no se pueden seleccionar.
+
+`GET`/`HEAD /health` y `GET /setup/status` nunca exigen autenticación. Se saltan el requisito de `Authorization: Bearer` aunque haya un proveedor de autenticación configurado.
 
 ### Motor de federación {: #federation-engine }
 
@@ -195,7 +220,7 @@ Cada fila muestra cuatro números. Key match es el solapamiento de valores de cl
 
 Confidence es la valoración propia del modelo, vacía cuando el modelo no nombró el par. Jev es la nueva puntuación de Jev, vacía cuando no hay configurada ninguna clave de Jev. Score es la media geométrica de los números que tiene un par, así que un no rotundo del modelo o de Jev rebaja un key match fuerte. Solo Score ordena la lista y decide qué filas empiezan marcadas para aceptar. Dos tipos de fila nunca empiezan marcadas: una puntuada solo por su key match, y una probable coincidencia fortuita, en la que ambas columnas son los ids enteros de sus propias tablas (`id` o `<table>_id`), cada valor leído es distinto y el modelo no nombró el par. Dos tablas cuyos ids cuentan ambos desde 1 se solapan así sin que haya ninguna relación entre ellas.
 
-El resultado es una lista estándar. Por defecto muestra los pares con un Score del 10 % o más, y cada columna (score, cardinalidad, tabla de origen, tabla de destino y los nombres de las columnas coincidentes) tiene su propio filtro. Cambie el umbral de Score o cualquier otro filtro para afinar la vista. Cada fila muestra lo que encontró la evidencia; un steward acepta un candidato para registrarlo como relación, o lo rechaza para mantenerlo fuera de futuras ejecuciones.
+El resultado es una lista estándar. Por defecto muestra los pares con un Score del 10 % o más, y cada columna tiene su propio filtro, desde el score y la cardinalidad hasta los nombres de las columnas coincidentes. Cambie el umbral de Score o cualquier otro filtro para afinar la vista. Cada fila muestra lo que encontró la evidencia; un steward acepta un candidato para registrarlo como relación, o lo rechaza para mantenerlo fuera de futuras ejecuciones.
 
 **Alcance.** El descubrimiento trabaja dentro de los dominios seleccionados en ese momento en el filtro de dominio. Lo que comprueba y lo que propone se limita a esos dominios.
 
@@ -284,40 +309,70 @@ mutation {
 
 ### Registro de Orígenes de Grafo {: #graph-source-registration }
 
-Los orígenes Neo4j y SPARQL se registran mediante endpoints REST (no la Admin API de GraphQL):
+Registre un origen Neo4j o SPARQL y sus tablas con la API GraphQL de administración, como hacen los formularios Sources y Register Table. Cada tabla lleva la consulta que produce sus filas.
 
 **Neo4j:**
 
-```bash
+```graphql
 # 1. Register the Neo4j source
-curl -X POST http://localhost:8001/admin/sources/neo4j \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "graph", "host": "neo4j", "port": 7474, "database": "neo4j"}'
+mutation {
+  createSource(input: {
+    id: "graph"
+    type: "neo4j"
+    host: "neo4j"
+    port: 7473
+    database: "neo4j"
+    username: "reader"
+    password: "${secret:graph_password}"
+    federationHintsJson: "{\"use_https\": \"true\"}"
+    cacheTtl: 300
+  }) {
+    success
+    message
+  }
+}
+```
 
+`use_https` es la casilla HTTPS del formulario. Si se omite, las peticiones y las credenciales que llevan van por http sin cifrar. Un origen declarado en la configuración lo toma en `federation_hints`, o una dirección `https://` como su `base_url`, pero no ambos.
+
+```graphql
 # 2. Preview a Cypher query (validates scalar projections)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/preview \
-  -H "Content-Type: application/json" \
-  -d '{"cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age"}'
-
-# 3. Register a table (runs preview+validate automatically)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "people", "cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age", "ttl": 300}'
+query {
+  neo4jPreview(
+    sourceId: "graph"
+    cypher: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+  ) {
+    rows
+    columns { name dataType }
+    error
+  }
+}
 ```
 
-**SPARQL:**
-
-```bash
-# 1. Register the SPARQL source
-curl -X POST http://localhost:8001/admin/sources/sparql \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "kg", "endpoint_url": "http://fuseki:3030/ds/sparql"}'
-
-# 2. Register a table (probes endpoint and infers columns)
-curl -X POST http://localhost:8001/admin/sources/sparql/kg/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "products", "sparql_query": "SELECT ?name ?category WHERE { ?p a :Product ; :name ?name ; :category ?category . }", "ttl": 600}'
+```graphql
+# 3. Register a table
+mutation {
+  registerTable(input: {
+    sourceId: "graph"
+    domainId: "people"
+    schemaName: "neo4j"
+    tableName: "people"
+    queryTemplate: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+    cacheTtl: 300
+    columns: [
+      { name: "name", dataType: "text", visibleTo: ["analyst"] }
+      { name: "age", dataType: "integer", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
+}
 ```
+
+**SPARQL:** las mismas llamadas con `type: "sparql"`, la URL del endpoint como `host`, y una consulta `SELECT` como `queryTemplate` de la tabla. Su vista previa es `sparqlPreview(sourceId, query)`.
+
+Un `updateSource` que cambia la dirección o las credenciales mueve todas las tablas ya registradas en el origen. Ninguna se registra de nuevo.
 
 Una vez registradas, las tablas aparecen en el esquema de GraphQL y son consultables como cualquier otro origen.
 
@@ -359,7 +414,7 @@ POST /admin/ossie/import
 
 **La exportación** (`GET /admin/ossie`) construye el documento YAML de Ossie a partir del modelo gobernado vivo en cada petición. No se guarda nada en caché, así que el documento nunca está desfasado. La respuesta es `text/yaml` con una cabecera `Content-Disposition: attachment`. El documento es un modelo con `version`, `name`, `datasets`, `relationships` y `metrics` en su raíz. Las tablas pasan a ser objetos `dataset`, las columnas objetos `field`, y las relaciones se corresponden con objetos `relationship` de Ossie. Un modelo sin tablas se rechaza con un `422`.
 
-**La importación** (`POST /admin/ossie/import`) acepta un documento de Ossie en YAML o JSON y detecta el formato por sí sola. Analiza el documento y devuelve como objeto JSON los registros propuestos de tablas, relaciones y métricas. No se registra nada. Solo lee la forma plana del documento, y un documento que envuelve su modelo en `semantic_model` se rechaza por su nombre. En la UI de administración, la pantalla de revisión le permite aceptar o recortar propuestas antes de que cambie nada.
+**La importación** (`POST /admin/ossie/import`) acepta un documento de Ossie en YAML o JSON y detecta el formato por sí sola. Analiza el documento y devuelve como objeto JSON los registros propuestos de tablas, relaciones y métricas. No se registra nada. Solo lee la forma plana del documento, y un documento que envuelve su modelo en `semantic_model` se rechaza. En la UI de administración, la pantalla de revisión le permite aceptar o recortar propuestas antes de que cambie nada.
 
 ### Almacenamiento de objetos {: #object-storage }
 
@@ -378,7 +433,7 @@ GET  /admin/platform/orgs/{org_id}/storage
 PUT  /admin/platform/orgs/{org_id}/storage
 ```
 
-`PUT` registra el DSN de almacenamiento propio de la organización (cifrado en reposo; nunca lo devuelve GET). Una vez establecido, las materializaciones de la organización aterrizan en su propio bucket y dejan de contar contra la asignación de la plataforma. Enviar `storage_url: null` lo borra y devuelve la organización al almacén de la plataforma.
+`PUT` registra el DSN de almacenamiento propio de la organización (cifrado en reposo). `GET` nunca lo devuelve. Una vez establecido, las materializaciones de la organización aterrizan en su propio bucket y dejan de contar contra la asignación de la plataforma. Enviar `storage_url: null` lo borra y devuelve la organización al almacén de la plataforma.
 
 ### Cifrado de la organización {: #org-encryption }
 
@@ -394,6 +449,26 @@ PUT  /admin/org-encryption
 ## GraphiQL
 
 La Admin API incluye GraphiQL en `GET /admin/graphql` en el navegador. Úselo para recorrer el esquema admin completo y probar llamadas.
+
+## Panel de administración {: #admin-dashboard }
+
+La primera página de Admin le dice si hay algo que arreglar y cómo se está usando el sistema. El selector de la parte superior fija el período en las últimas 24 horas, 7 días o 30 días.
+
+**Needs attention** aparece solo cuando hay algo sobre lo que actuar. Avisa de que el almacén de auditoría no está aceptando registros, de que faltan registros o siguen a la espera de anotarse, o de que el despliegue tiene un único administrador de la plataforma. Cada aviso tiene un botón que abre la página donde se arregla.
+
+**System health** tiene un mosaico para el motor de federación, la base de datos de metadatos, la caché, el bucle que refresca las vistas materializadas y los protocolos. Si un protocolo se ha detenido, su mosaico lo nombra. Un mosaico enlaza con sus detalles, y la tabla completa está debajo.
+
+**Model** cuenta sus orígenes, dominios, tablas, vistas, relaciones, roles y reglas de seguridad de fila.
+
+**Use** compara el período con el anterior:
+
+| Tarjeta | Qué muestra |
+| --- | --- |
+| Consultas | Cuántas sentencias se ejecutaron, con una barra por hora |
+| Tasa de aciertos de caché | La proporción de lecturas cacheables que respondió la caché, y la consulta que más veces falló en ella |
+| Tiempo de consulta del percentil 95 | El tiempo dentro del cual terminó el 95 % de las sentencias, y el origen más lento |
+
+Estas cifras proceden del registro de auditoría de consultas. Mientras ese registro está desactivado no hay nada que contar, y las tarjetas lo dicen. Leerlas necesita el derecho `observability`, y los programas pueden obtenerlas de `GET /admin/dashboard/usage?period=7d`.
 
 ## Vistas de gestión del dominio ops {: #ops-domain-management-views }
 
@@ -448,7 +523,7 @@ El panel izquierdo lista cada tabla registrada del dominio `ops`, ordenada por a
 
 ### Para qué sirven las etiquetas {: #what-tags-are-for }
 
-Una etiqueta es una marca con nombre que se aplica a una tabla, columna, origen, rol, regla de filas u otro objeto. Registra qué obligación lleva el objeto, quién es responsable de ella y en qué estado está. Cada asignación puede incluir un motivo, una sección de política citada, una caducidad y un parámetro.
+Una etiqueta es una marca con nombre que se aplica a un objeto del modelo: un origen, dominio, tabla, columna, relación, comando, columna de salida de comando, producto de datos, término de glosario, regla de filas, rol, métrica o agente, o a un documento de la biblioteca o una de sus secciones. Registra qué obligación lleva el objeto, quién es responsable de ella y en qué estado está. Cada asignación puede incluir un motivo, una sección de política citada, una caducidad y un parámetro.
 
 **Flujos de trabajo ad hoc.** Una etiqueta de flujo de trabajo es un conjunto ordenado de pasos, cada uno con un responsable. Asignar la etiqueta a un objeto lo coloca en el primer paso. El responsable lo completa y el objeto pasa al siguiente. Los pasos registran quién actuó, cuándo y una nota, de modo que el historial es la pista de auditoría del flujo. Ejemplo: un flujo `pending-steward-review` con dos pasos, `open` y luego `reviewed`. Aplíquelo a toda tabla que carezca de propietario de dominio. El informe de etiquetas muestra cada tabla en su paso actual y señala las vencidas.
 
@@ -456,11 +531,13 @@ Una etiqueta es una marca con nombre que se aplica a una tabla, columna, origen,
 
 **Estado de desarrollo.** Las etiquetas son datos consultables. Una etiqueta de ciclo de vida `needs-docs` en una columna cuyo término de glosario falta aparece en `tags_report` junto a todas las demás asignaciones de etiquetas. Consúltela en SQL, pregunte a Polly, o llegue a ella desde una tabla en el explorador de Cypher.
 
+**Encontrar tablas por etiqueta.** En las páginas Tables y Views, escriba `tag:NAME` en el cuadro de filtro para listar las tablas que llevan una etiqueta: `tag:fact`, `tag:entity_links`, `tag:pii`. Encuentra las etiquetas que Provisa deriva y las que asignan las personas, en la tabla o en cualquiera de sus columnas. Ponga `-` delante para dejar fuera esas tablas, y `or` entre dos elementos para aceptar cualquiera de ellos. El menú de etiquetas junto al cuadro escribe este texto por usted. Elija una etiqueta para añadirla y elíjala de nuevo para quitarla. **Not generated** añade `-tag:entity_links -tag:library`, que deja fuera las vistas que genera Provisa.
+
 ### Informe de etiquetas {: #tags-report }
 
 Use `tags_report` para vigilar el progreso de los flujos de trabajo, seguir el estado de desarrollo y encontrar objetos a los que faltan etiquetas requeridas o cuyas citas han derivado.
 
-`tags_report` tiene una fila por cada etiqueta de cada objeto. También tiene una fila por cada etiqueta requerida que falta en un objeto de un tipo al que se aplica la etiqueta. Polly y los clientes MCP leen las mismas filas de la tabla meta `meta.tag_instances`. El informe cubre las etiquetas que alguien asignó, las que una columna hereda de su término de glosario, las que Provisa deriva del estado registrado de un objeto, y las secciones de la biblioteca que cita cada una. Todavía no muestra atestaciones, puertas ni las personas detrás de cada etiqueta, y muestra solo el estado actual.
+`tags_report` tiene una fila por cada etiqueta de cada objeto. También tiene una fila por cada etiqueta requerida que falta en un objeto de un tipo al que se aplica la etiqueta. Polly y los clientes MCP leen las mismas filas de la tabla meta `meta.tag_instances`. El informe cubre las etiquetas que alguien asignó, las que una columna hereda de su término de glosario, las que Provisa deriva del estado registrado de un objeto, y las secciones de la biblioteca que cita cada una. Las atestaciones, las puertas y las personas detrás de cada etiqueta no están en él, y muestra solo el estado actual.
 
 Cada fila lleva el tipo, el id, el dominio y el propietario del objeto. Su nombre viene de la tabla de nombres de la última compilación del modelo, y está vacío para los tipos que esa tabla no nombra, como los roles. La fila también lleva la definición de la etiqueta, si la etiqueta es requerida y si sus asignaciones deben citar una sección de la biblioteca. Una fila asignada añade el parámetro, el motivo, la caducidad, el propósito, la fecha de revisión, y quién la asignó y cuándo.
 
@@ -468,7 +545,7 @@ La columna `via` dice cómo llegó la etiqueta al objeto. `assigned` significa q
 
 Provisa calcula las columnas de citas y el estado cada vez que lee el informe y no guarda ninguna. `citations_broken` cuenta las secciones citadas que ya no existen. `citations_drifted` cuenta las secciones cuyo texto cambió después de citarlas. `citation_missing` es verdadero cuando la etiqueta exige una cita y la asignación no tiene ninguna. `expired` es verdadero una vez pasada la fecha de caducidad. Una fila con cualquiera de ellos, una fila `missing`, o cuya definición de etiqueta cita una sección que cambió, tiene el estado `needs attention`, y `status_reason` indica por qué. Toda otra fila es `clean`.
 
-Ve una fila exactamente cuando la administración de etiquetas le mostraría esa asignación. Una etiqueta en una tabla, columna, relación, comando, producto de datos o regla de filas necesita todos los dominios que toca el objeto. Una etiqueta en un origen necesita uno de los dominios permitidos del origen, si nombra alguno. Una etiqueta en un término de glosario o en un documento de la biblioteca se lee como se lee el término o el documento. Una etiqueta en una regla de filas necesita además el derecho `access_config`. Una etiqueta en un rol necesita `user_management`, salvo que el rol sea el suyo. Una etiqueta en una métrica necesita que la lista de roles de la métrica nombre su rol.
+Ve una fila exactamente cuando la administración de etiquetas le mostraría esa asignación. Una etiqueta en una tabla, columna, relación, comando, producto de datos o regla de filas necesita todos los dominios que toca el objeto. Una etiqueta en un dominio necesita ese dominio. Una etiqueta en un origen necesita uno de los dominios permitidos del origen, si nombra alguno. Una etiqueta en un término de glosario o en un documento de la biblioteca se lee como se lee el término o el documento. Una etiqueta en una regla de filas necesita además el derecho `access_config`. Una etiqueta en un rol necesita `user_management`, salvo que el rol sea el suyo. Una etiqueta en una métrica necesita que la lista de roles de la métrica nombre su rol.
 
 Agrupe por `base_tag_id` para ver la calidad de cada etiqueta, o por `domain_id` u `object_key` para ver qué necesita atención allí.
 
@@ -535,7 +612,7 @@ WHERE d.title = 'Privacy policy';
 
 ## Vista previa de tabla {: #table-preview }
 
-Despliegue cualquier fila de tabla en la página Tablas. La sección **Identity** muestra un enlace por cada superficie de consulta en la que la tabla está expuesta, con los mismos iconos y el mismo componente que usan la sección Access del producto de datos y el panel de detalle de la relación. Cada enlace abre el editor Explore de esa superficie con una consulta lista para ejecutar sobre la tabla, con un límite de filas, usando los nombres que ve el rol. Una superficie en la que la tabla no está expuesta no muestra ningún enlace.
+Despliegue cualquier fila de tabla en la página Tablas. La sección **Identity** muestra un enlace por cada superficie de consulta en la que la tabla está expuesta, con los iconos que se ven en la sección Access de un producto de datos y en el panel de detalle de la relación. Cada enlace abre el editor Explore de esa superficie con una consulta lista para ejecutar sobre la tabla, con un límite de filas, usando los nombres que ve el rol. Una superficie en la que la tabla no está expuesta no muestra ningún enlace.
 
 El botón **Vista previa** abre un modal al 90 % de ancho con los datos gobernados en vivo de la tabla.
 

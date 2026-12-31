@@ -14,7 +14,7 @@ Admin access is governed by the `admin` capability assigned to a role.
 
 ### Personal access tokens
 
-A personal access token is accepted anywhere a bearer token is, this endpoint included. You issue and revoke your own, because a token is its holder's own credential. That's why it lives on your profile in the admin UI, beside leaving an org and deleting your account, and not under an admin page. An administrator never mints a token on someone else's behalf.
+A personal access token is accepted anywhere a bearer token is, this endpoint included. You issue and revoke your own, because a token is its holder's own credential. That's why it lives on your profile in the admin UI, beside leaving an org and deleting your account. An administrator never mints a token on someone else's behalf.
 
 | Route | Effect |
 | ------- | -------- |
@@ -220,7 +220,7 @@ Each row shows four numbers. Key match is the key-value overlap: the share of on
 
 Confidence is the model's own rating, empty where the model did not name the pair. Jev is Jev's re-score, empty where no Jev key is configured. Score is the geometric mean of the numbers a pair has, so a strong no from the model or from Jev pulls a strong key match down. Score alone orders the list and decides which rows start ticked to accept. Two kinds of row never start ticked: one scored by its key match alone, and a likely coincidence, where both columns are their own tables' integer ids (`id` or `<table>_id`), every value read is distinct, and the model did not name the pair. Two tables whose ids both count up from 1 overlap this way without any relationship between them.
 
-The result is a standard list. By default it shows pairs with a Score of 10% or above, and every column—score, cardinality, source table, target table, and the matching column names—has its own filter. Change the Score threshold or any other filter to refine the view. Each row shows what the evidence found; a steward accepts a candidate to register it as a relationship, or rejects it to keep it off future runs.
+The result is a standard list. By default it shows pairs with a Score of 10% or above, and every column has its own filter, from score and cardinality to the matching column names. Change the Score threshold or any other filter to refine the view. Each row shows what the evidence found; a steward accepts a candidate to register it as a relationship, or rejects it to keep it off future runs.
 
 **Scoping.** Discovery works within the domains currently selected in the domain filter. What it checks and what it proposes are limited to those domains.
 
@@ -414,7 +414,7 @@ POST /admin/ossie/import
 
 **Export** (`GET /admin/ossie`) builds the Ossie YAML document from the live governed model on every request. Nothing is cached, so the document is never stale. The response is `text/yaml` with a `Content-Disposition: attachment` header. The document is one model with `version`, `name`, `datasets`, `relationships` and `metrics` at its root. Tables become `dataset` objects, columns become `field` objects, and relationships map to Ossie `relationship` objects. A model with no table is refused with a `422`.
 
-**Import** (`POST /admin/ossie/import`) accepts an Ossie YAML or JSON document and detects the format itself. It parses the document and returns proposed table, relationship and metric registrations as a JSON object. Nothing is registered. It reads only the flat document shape, and a document that wraps its model in `semantic_model` is refused by name. In the admin UI, the review screen lets you accept or trim proposals before anything changes.
+**Import** (`POST /admin/ossie/import`) accepts an Ossie YAML or JSON document and detects the format itself. It parses the document and returns proposed table, relationship and metric registrations as a JSON object. Nothing is registered. It reads only the flat document shape, and a document that wraps its model in `semantic_model` is refused. In the admin UI, the review screen lets you accept or trim proposals before anything changes.
 
 ### Object Storage
 
@@ -433,7 +433,7 @@ GET  /admin/platform/orgs/{org_id}/storage
 PUT  /admin/platform/orgs/{org_id}/storage
 ```
 
-`PUT` registers the org's own storage DSN (encrypted at rest; never returned by GET). Once set, the org's materializations land in its own bucket and are no longer counted against the platform allowance. Sending `storage_url: null` clears it and moves the org back to the platform store.
+`PUT` registers the org's own storage DSN (encrypted at rest). `GET` never returns it. Once set, the org's materializations land in its own bucket and are no longer counted against the platform allowance. Sending `storage_url: null` clears it and moves the org back to the platform store.
 
 ### Org Encryption
 
@@ -449,6 +449,26 @@ PUT  /admin/org-encryption
 ## GraphiQL
 
 The admin API ships with GraphiQL at `GET /admin/graphql` in the browser. Use it to browse the full admin schema and try calls.
+
+## Admin Dashboard
+
+The first page under Admin tells you whether anything needs fixing and how the system is being used. The switch at the top sets the period to the last 24 hours, 7 days or 30 days.
+
+**Needs attention** appears only when there is something to act on. It warns that the audit store is not taking records, that some records are missing or still waiting to be entered, or that the deployment has a single platform administrator. Each warning has a button that opens the page where you fix it.
+
+**System health** has a tile for the federation engine, the metadata database, the cache, the loop that refreshes materialized views, and the protocols. If a protocol has stopped, its tile names it. A tile links to its details, and the full table is below.
+
+**Model** counts your sources, domains, tables, views, relationships, roles and row-security rules.
+
+**Use** compares the period with the one before it:
+
+| Card | What it shows |
+| --- | --- |
+| Queries | How many statements ran, with a bar for each hour |
+| Cache hit rate | The share of cacheable reads the cache answered, and the query that missed it most |
+| 95th-percentile query time | The time 95% of statements finished within, and the slowest source |
+
+These figures come from the query audit log. While that log is off there is nothing to count, and the cards say so. Reading them needs the `observability` right, and programs can get them from `GET /admin/dashboard/usage?period=7d`.
 
 ## Ops-domain management views
 
@@ -517,7 +537,7 @@ A tag is a named label you apply to an object of the model: a source, domain, ta
 
 Use `tags_report` to monitor workflow progress, track development state and find objects where required tags are missing or citations have drifted.
 
-`tags_report` has one row for each tag on each object. It also has a row for each required tag missing from an object of a kind the tag applies to. Polly and MCP clients read the same rows from the meta table `meta.tag_instances`. The report covers tags that someone assigned, tags a column inherits from its glossary term, tags Provisa derives from an object's registered state, and the library sections each of them cites. It does not yet show attestations, gates or the people behind each tag, and it shows the present state only.
+`tags_report` has one row for each tag on each object. It also has a row for each required tag missing from an object of a kind the tag applies to. Polly and MCP clients read the same rows from the meta table `meta.tag_instances`. The report covers tags that someone assigned, tags a column inherits from its glossary term, tags Provisa derives from an object's registered state, and the library sections each of them cites. Attestations, gates and the people behind each tag are not in it, and it shows the present state only.
 
 Each row carries the object's kind, id, domain and owner. Its name comes from the names table of the last model build, and is empty for kinds that table does not name, such as roles. The row also carries the tag's definition, whether the tag is required, and whether its assignments must cite a library section. An assigned row adds the parameter, reason, expiry, purpose, review date, and who assigned it and when.
 
@@ -592,7 +612,7 @@ WHERE d.title = 'Privacy policy';
 
 ## Table preview
 
-Expand any table row on the Tables page. The **Identity** section shows one link per query surface the table is exposed on—the same icons and component the data product Access section and the relationship detail panel use. Each link opens that surface's Explore editor with a ready-to-run query against the table, at a row limit, using the names the role sees. A surface the table is not exposed on shows no link.
+Expand any table row on the Tables page. The **Identity** section shows one link per query surface the table is exposed on, with the icons you see in a data product's Access section and in the relationship detail panel. Each link opens that surface's Explore editor with a ready-to-run query against the table, at a row limit, using the names the role sees. A surface the table is not exposed on shows no link.
 
 The **Preview** button opens a 90%-width modal with the table's live governed data.
 

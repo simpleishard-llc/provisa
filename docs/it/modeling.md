@@ -170,7 +170,7 @@ Un controllo segmentato in cima al modulo entity/fact alterna tra **Entity (dime
 | Domain | sì | Dominio a cui appartiene la MV |
 | Entity key | sì | Colonna/e chiave separate da virgole, es. `id` |
 | Attributes | no | Colonne di attributi separate da virgole, es. `name, region, tier` |
-| History | no | `none` / `scd2` / `snapshot`; il valore predefinito è `none` |
+| Keep history (Time Travel) | no | `Off` o `Bitemporal`; il valore predefinito è `Off` |
 | Valid time | con history | La colonna con la data che l'azienda dà al record |
 | Recorded time | con history | La colonna con il momento in cui questa versione è stata inserita o modificata |
 
@@ -643,6 +643,42 @@ GROUP BY "order_id", "customer_id"
 Il modello non decide la metodologia. Grain, conformità, scelta dello SCD e suddivisione
 hub/satellite restano decisioni del modellatore. Provisa le esegue.
 
+## Colonne calcolate {: #computed-columns }
+
+Una **colonna calcolata** è un valore ricavato dalle altre colonne della stessa riga, come un nome completo o un importo netto. La scrivete una volta sulla tabella, e ogni query che la legge riceve la stessa definizione.
+
+Aprite la tabella nella pagina Tables, modificatela e scegliete **Computed column** nella sua sezione Columns. Date alla colonna un nome e un'espressione, poi salvate la tabella. In un file di configurazione, elencatela sotto la tabella:
+
+```yaml
+tables:
+  - source_id: sales-pg
+    domain_id: sales
+    schema: public
+    table: orders
+    columns:
+      - name: amount
+      - name: discount
+    computed_columns:
+      - name: net_amount
+        expression: "amount - coalesce(discount, 0)"
+      - name: is_large
+        expression: "net_amount > 10000"
+```
+
+L'espressione è SQL PostgreSQL, qualunque database contenga la tabella. Può usare un'altra colonna calcolata, come fa qui `is_large`. Aggregati, funzioni finestra, subquery e colonne di altre tabelle vengono rifiutati al salvataggio, e così due colonne che dipendono l'una dall'altra. Un aggregato su molte righe va in una [metrica](#metrics).
+
+Una colonna calcolata si legge in SQL con il suo nome, come una qualsiasi colonna memorizzata: nell'elenco del select, in un filtro, un join, un raggruppamento o un ordinamento. È di sola lettura.
+
+```sql
+SELECT is_large, sum(net_amount)
+FROM sales.orders
+GROUP BY is_large;
+```
+
+Il valore viene calcolato da ciò che il vostro ruolo può leggere. Se una colonna che usa è mascherata per voi, l'espressione vede il valore mascherato. Se quella colonna vi è nascosta, lo è anche quella calcolata. Una regola può anche mascherare o nascondere la colonna calcolata stessa.
+
+Provisa invia l'espressione all'origine quando l'origine può valutarla esattamente. Altrimenti il motore la calcola dalle colonne che legge. `EXPLAIN` dice quale delle due cose è avvenuta per ogni colonna calcolata. Nella [derivazione](lineage.md), la colonna calcolata appare come un passo a sé tra le colonne memorizzate e ciò che la legge, con la sua espressione sulla linea.
+
 ## Metriche {: #metrics }
 
 Una **metrica** è una definizione di aggregato con nome e governata, senza una granularità propria. La granularità, cioè le dimensioni secondo cui l'aggregato viene scomposto, la fissa chi interroga al momento della query e non alla definizione. È questo che distingue una metrica da una vista. Una vista fissa la granularità alla creazione, una metrica resta aperta finché non viene interrogata.
@@ -657,9 +693,10 @@ Una **metrica** è una definizione di aggregato con nome e governata, senza una 
 | `description` | no | Definizione di business leggibile da un essere umano |
 | `ai_context` | no | Testo per i consumatori IA; proiettato su strumenti MCP, pg_description, documentazione GraphQL ed export Ossie |
 | `visible_to` | no | Elenco di ruoli; il valore predefinito è `["*"]` (tutti i ruoli) |
+| `public` | no | `true` elenca la metrica in ogni dominio anziché solo nei domini a cui appartengono le sue tabelle. Non concede nulla: è sempre `visible_to` a decidere chi la legge. Il valore predefinito è `false` |
 | `from_fact` | — | Impostato automaticamente quando la metrica è stata generata da una misura di un fact |
 
-I riferimenti alle colonne nell'espressione devono essere qualificati con la loro tabella (`orders.amount`, non solo `amount`). Una colonna non qualificata è un errore bloccante quando la metrica viene espansa, e niente la lascia passare con un semplice avviso.
+I riferimenti alle colonne nell'espressione devono essere qualificati con la loro tabella (`orders.amount`). Una colonna non qualificata è un errore bloccante quando la metrica viene espansa, e niente la lascia passare con un semplice avviso.
 
 Il repository delle metriche valida l'espressione a ogni scrittura. Un'espressione che non
 viene analizzata correttamente o che non contiene alcuna funzione di aggregazione viene
@@ -761,11 +798,7 @@ interno per passare alla modifica inline (nessuna finestra modale). **New Metric
 scheda di creazione inline sopra la tabella. La conferma di eliminazione è l'unica finestra
 modale della pagina.
 
-Il modulo di creazione/modifica offre un builder a tre selettori per le metriche originate da
-fact: scegliere la tabella di fact di origine (filtrata su `modelingRole=fact`), una colonna di
-misura e una funzione di aggregazione (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`). Il datatype viene
-derivato automaticamente: `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type` (il tipo della colonna di misura). L'area di testo dell'espressione resta la via di fuga per espressioni
-arbitrarie.
+Il modulo di creazione/modifica offre un builder a tre selettori per le metriche originate da fact: scegliere la tabella di fact di origine (filtrata su `modelingRole=fact`), una colonna di misura e una funzione di aggregazione (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`). Il datatype viene derivato automaticamente: `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type` (il tipo della colonna di misura). Per qualsiasi altra cosa, digitate voi l'espressione.
 
 ## Passare da un motore all'altro {: #moving-between-engines }
 

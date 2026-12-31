@@ -30,6 +30,7 @@ import sqlglot.expressions as exp
 from provisa.transpiler.bind_style import QMARK, BoundStatement
 
 from provisa.security.sandbox_egress import pinned_source
+from provisa.security.source_errors import source_errors
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -530,9 +531,9 @@ class SourceRowLoader:
         arrow_loader = self._keyed_arrow_loaders.get(_source_type(source))
         if arrow_loader is not None:
             return await arrow_loader(source, table, pk_columns, keys)
-        return pa.Table.from_pylist(
-            await self.load_keys(source, table, pk_columns, keys, admit=admit)
-        )
+        rows = await self.load_keys(source, table, pk_columns, keys, admit=admit)
+        with source_errors(of_a_role=True):  # REQ-2087: Arrow's error quotes a row's value
+            return pa.Table.from_pylist(rows)
 
 
 def _whole(source: Any, table: Any, rows: list[dict], cut: Any) -> list[dict]:
