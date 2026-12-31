@@ -22,7 +22,7 @@ request reaches, so nothing a request states lets it through."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sqlalchemy import select
@@ -77,11 +77,22 @@ def file_generator(body: Mapping[str, Any]) -> Generator | None:
     return generator_of({marker: body.get(marker) for marker in MARKERS})
 
 
-def written_by_a_load(body: Mapping[str, Any]) -> bool:
-    """Whether every load writes the SQL of the view in this file again from its generator
-    (:meth:`provisa.core.generated_views.GeneratedViews.settle`), so what it says is replaced."""
+def written_by_a_load(
+    body: Mapping[str, Any], domain_id: str, uncompiled: Collection[tuple[str, str, str]]
+) -> bool:
+    """Whether a load writes the SQL of the view in this file of ``domain_id`` again from its
+    generator (:meth:`provisa.core.generated_views.GeneratedViews.settle`), so what it says is
+    replaced. The marker alone does not say so: a library table is written only under the name of
+    its domain's, and a view composed of metrics only where it compiles. ``uncompiled``: those that
+    did not before the load, by source, schema and table name; one it breaks refuses the load."""
+    from provisa.reference_library.domain_tables import written_again
+
     by = file_generator(body)
-    return by is not None and by.kind in ("metrics", "library")
+    if by is None:
+        return False
+    if by.kind == "library":
+        return written_again(body["generated_kind"], body["table_name"], domain_id)
+    return by.kind == "metrics" and tuple(body[k] for k in _ADDRESS) not in uncompiled
 
 
 def keeping_generated(incoming: _Files, current: _Files) -> tuple[_Files, _Files]:

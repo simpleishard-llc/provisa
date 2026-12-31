@@ -127,12 +127,20 @@ def _called(path: str, body: Mapping[str, Any]) -> str:
     return repr(path) if held is None else repr(".".join(held))
 
 
-def problems_of(current: Tree, moves: Mapping[str, str], incoming: Tree, merged: Tree) -> list[str]:
+def problems_of(
+    current: Tree,
+    moves: Mapping[str, str],
+    incoming: Tree,
+    merged: Tree,
+    uncompiled: Collection[tuple[str, str, str]],
+) -> list[str]:
     """Why the load that renames ``moves`` cannot be made: a path another table of ``current``
     keeps, and each live object of ``merged`` whose SQL names a table by a name it no longer has.
 
     An object ``incoming`` carries was written against the incoming model, where the name may be
-    another table's; one it does not carry meant the table that had it here."""
+    another table's; one it does not carry meant the table that had it here. ``uncompiled``: the
+    views composed of metrics that do not compile here
+    (:func:`provisa.core.generated_views.uncompiled_views`)."""
     taken = [
         f"{_called(old, current[old])} is loaded as {new!r}, which "
         f"{'the retired table ' if current[new].get('retired') else ''}"
@@ -140,11 +148,15 @@ def problems_of(current: Tree, moves: Mapping[str, str], incoming: Tree, merged:
         for old, new in sorted(moves.items())
         if new in current and new not in moves
     ]
-    return taken or _named_as_before(current, moves, incoming, merged)
+    return taken or _named_as_before(current, moves, incoming, merged, uncompiled)
 
 
 def _named_as_before(
-    current: Tree, moves: Mapping[str, str], incoming: Tree, merged: Tree
+    current: Tree,
+    moves: Mapping[str, str],
+    incoming: Tree,
+    merged: Tree,
+    uncompiled: Collection[tuple[str, str, str]],
 ) -> list[str]:
     renamed = [
         (_called(old, current[old]), new, _names(old, current[old]), _names(new, incoming[new]))
@@ -165,7 +177,7 @@ def _named_as_before(
         if merged[path].get("retired"):
             continue
         try:
-            read = _read(merged[path], path)
+            read = _read(merged[path], path, uncompiled)
         except (ValueError, InvalidTag):  # InvalidTag: a row filter another key encrypted
             problems.append(
                 f"{path!r} holds SQL that cannot be read, so whether it names a table this load "
@@ -188,9 +200,11 @@ def _names(path: str, body: Mapping[str, Any]) -> TableNames:
     return TableNames.of({"alias": None, **body, "domain_id": _domain_of(path)})
 
 
-def _read(body: Mapping[str, Any], path: str) -> Collection[Said]:
+def _read(
+    body: Mapping[str, Any], path: str, uncompiled: Collection[tuple[str, str, str]]
+) -> Collection[Said]:
     """The tables the SQL in the file at ``path`` names. ``ValueError``: it cannot be read."""
-    read = {said for sql in _sql(path, body) for said in tables_in_sql(sql)}
+    read = {said for sql in _sql(path, body, uncompiled) for said in tables_in_sql(sql)}
     if table_of(path) == "metrics" and body.get("from_fact"):
         read.add((None, body["from_fact"]))
     return read
@@ -204,14 +218,16 @@ _SQL_COLUMN = {
 }
 
 
-def _sql(path: str, body: Mapping[str, Any]) -> Iterator[str]:
+def _sql(
+    path: str, body: Mapping[str, Any], uncompiled: Collection[tuple[str, str, str]]
+) -> Iterator[str]:
     from provisa.api.admin._generated_view import written_by_a_load
     from provisa.core.repositories.rls import filter_text
 
     kind = table_of(path)
     column = _SQL_COLUMN.get(kind)
-    # REQ-2281: a generated view's SQL follows a rename, as the load writes it again.
-    follows = kind == "registered_tables" and written_by_a_load(body)
+    # REQ-2281: a generated view's SQL follows a rename where the load writes it again.
+    follows = kind == "registered_tables" and written_by_a_load(body, _domain_of(path), uncompiled)
     if column is not None and body.get(column) and not follows:
         yield body[column]
     if kind == "agents":

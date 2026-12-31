@@ -134,6 +134,7 @@ class CompiledViews(NamedTuple):
 
     differing: dict[int, tuple[str, str]]  # table id: the view's name and its new definition
     broken: dict[str, str]  # by name, why a view does not compile
+    uncompiled: set[tuple[str, str, str]]  # those views' source, schema and table name
 
 
 async def compile_metric_views(conn: "Connection") -> CompiledViews:
@@ -145,6 +146,8 @@ async def compile_metric_views(conn: "Connection") -> CompiledViews:
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
                 registered_tables.c.domain_id,
                 registered_tables.c.table_name,
                 registered_tables.c.alias,
@@ -158,7 +161,7 @@ async def compile_metric_views(conn: "Connection") -> CompiledViews:
     ).fetchall()
     # A JSON null passes the SQL filter, as in regenerate_metric_views.
     composed = [r for r in rows if r.view_metrics]
-    compiled = CompiledViews({}, {})
+    compiled = CompiledViews({}, {}, set())
     if not composed:
         return compiled
     registries = await _load_registries(conn)
@@ -168,6 +171,7 @@ async def compile_metric_views(conn: "Connection") -> CompiledViews:
             sql = generate_view_metrics_sql(ViewMetricsSpec(**r.view_metrics), *registries)
         except ValueError as refused:  # an unknown metric or dimension: reported by the caller
             compiled.broken[name] = str(refused)
+            compiled.uncompiled.add((r.source_id, r.schema_name, r.table_name))
             continue
         if sql != r.view_sql:
             compiled.differing[r.id] = (name, sql)
@@ -176,9 +180,17 @@ async def compile_metric_views(conn: "Connection") -> CompiledViews:
 
 async def write_metric_views(conn: "Connection", compiled: CompiledViews) -> list[str]:
     """Store each definition of ``compiled`` that differs; the names of the views written. For a
-    load of the whole model, which asks for the right to materialize of all it wrote together."""
+    load of the whole model, which asks for the right to materialize of all it wrote together. Run
+    after the load's rows are written, so what a definition changes from is the one loaded."""
+    from provisa.mv import source_rules
+
+    if not compiled.differing:
+        return []
+    rules_before = await source_rules.stored_rules(conn)
     for table_id, (_name, sql) in compiled.differing.items():
         await table_repo.update_values(conn, table_id, {"view_sql": sql})
+        # REQ-1922: as in regenerate_metric_views.
+        await source_rules.copy_source_rules(conn, rules_before, only=table_id)
     return [name for name, _sql in compiled.differing.values()]
 
 

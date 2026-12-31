@@ -28,7 +28,8 @@ from provisa.core.env_repo import commit_files, ensure_repo
 from provisa.core.environments import org_schema
 from provisa.core.models import DERIVED_SOURCE_ID, Metric
 from provisa.core.repositories import metric as metric_repo
-from provisa.core.schema_org import registered_tables, sources
+from provisa.core.schema_org import registered_tables, sources, table_columns
+from provisa.reference_library.domain_tables import table_name
 from tests.unit.test_env_reference_doors import repository  # noqa: F401
 from tests.unit.test_metric_refused_at_save import _stock
 from tests.unit.test_source_setup_outcomes import DEV, ORG, envs  # noqa: F401
@@ -348,3 +349,85 @@ async def test_a_view_renamed_in_a_fetched_commit_stays_generated(envs, reposito
             )
         )
         assert alias.scalar_one() == "figures"
+
+
+LIBRARY = "library_documents"
+
+NOT_WRITTEN = {
+    "metric it lacks": {"view_metrics": {"metrics": ["lost"], "dimensions": [], "filters": []}},
+    "another table's name": {"view_metrics": None, "generated_kind": LIBRARY},
+}
+
+
+async def _another_booked(db) -> None:
+    async with db.acquire() as conn:
+        other = await conn.insert_returning(
+            registered_tables,
+            {
+                "source_id": "crm",
+                "domain_id": "sales",
+                "schema_name": "public",
+                "table_name": "salaries",
+                "alias": "booked",
+            },
+            returning="id",
+        )
+        await conn.execute_core(
+            insert(table_columns).values(
+                table_id=other, column_name="amount", data_type="integer", visible_to=[]
+            )
+        )
+
+
+@pytest.mark.parametrize("reused", [False, True], ids=["alias gone", "alias reused"])
+@pytest.mark.parametrize("given", NOT_WRITTEN.values(), ids=NOT_WRITTEN)
+async def test_a_view_the_load_does_not_write_again_refuses_the_rename(
+    envs,  # noqa: F811
+    given,
+    reused,
+):
+    """Its marker does not say that its SQL is written again: it would keep the old name."""
+    prod, dev = envs
+    await _stock(prod, _revenue())
+    await _orders_as(prod, "booked")
+    await env_merge.merge_model(prod, ORG, None, DEV)
+    held = "SELECT amount AS revenue FROM booked"
+    await _view(dev, held, **given)
+    await _orders_as(prod, "bookings")
+    if reused:
+        await _another_booked(prod)
+    with pytest.raises(DeployError, match="sales_figures.*names 'booked'"):
+        await env_merge.merge_model(prod, ORG, None, DEV)
+    assert await _sql(dev) == held
+
+
+@pytest.mark.parametrize("given", NOT_WRITTEN.values(), ids=NOT_WRITTEN)
+async def test_a_commit_that_renames_is_refused_by_it_too(envs, repository, given):  # noqa: F811
+    prod, dev = envs
+    await _stock(prod, _revenue())
+    await _orders_as(prod, "booked")
+    await env_merge.merge_model(prod, ORG, None, DEV)
+    held = "SELECT amount AS revenue FROM booked"
+    await _view(dev, held, **given)
+    async with dev.acquire() as conn:
+        carried = await project(conn, org_schema(ORG, DEV))
+    path = await _path(dev, org_schema(ORG, DEV), "sales_figures")
+    await _orders_as(prod, "bookings")
+    async with prod.acquire() as conn:
+        tree = {**await project(conn, org_schema(ORG)), path: carried[path]}
+    with pytest.raises(DeployError, match="sales_figures.*names 'booked'"):
+        await deploy_tree(prod, ORG, DEV, tree, ref="0" * 40)
+    assert await _sql(dev) == held
+
+
+async def test_a_domains_library_table_follows_the_rename(envs):  # noqa: F811
+    prod, dev = envs
+    await _stock(prod, _revenue())
+    await _orders_as(prod, "booked")
+    await env_merge.merge_model(prod, ORG, None, DEV)
+    name = table_name(LIBRARY, "sales")
+    held = "SELECT amount AS revenue FROM booked"
+    await _view(dev, held, view_metrics=None, generated_kind=LIBRARY, table_name=name)
+    await _orders_as(prod, "bookings")
+    report = await env_merge.merge_model(prod, ORG, None, DEV)
+    assert len(report.regenerated) == 1 and name in report.regenerated[0]

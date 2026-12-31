@@ -77,6 +77,15 @@ async def _without_entity(conn: "Connection") -> dict[str, str]:
     }
 
 
+async def uncompiled_views(conn: "Connection", schema: str) -> frozenset[tuple[str, str, str]]:
+    """The views composed of metrics that do not compile in the environment of ``schema``, each by
+    its source, schema and table name: a load that leaves one so keeps its SQL as it is."""
+    from provisa.api.admin._metric_views import compile_metric_views
+
+    async with conn.transaction(), conn.in_schema(schema):
+        return frozenset((await compile_metric_views(conn)).uncompiled)
+
+
 @dataclass(frozen=True)
 class GeneratedViews:
     """What the check after a load needs of the model before it: the views nothing could generate

@@ -44,7 +44,7 @@ because the file is the whole statement of what they are.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -445,8 +445,10 @@ async def land(
 
     schema = org_schema(org_id, env)
     scope = PROJECTED if seed else PROJECTED - SEEDED_AT_CREATION
+    from provisa.core.generated_views import GeneratedViews, ViewsNotGenerated, uncompiled_views
+
     # Asked first: it refuses a load that renames a table to where it cannot be (DeployError).
-    whole = _retiring_what_it_lacks(incoming, current, ref)
+    whole = _retiring_what_it_lacks(incoming, current, ref, await uncompiled_views(conn, schema))
 
     # REQ-1556: which of this environment's own work the incoming tree carries away. Asked against
     # the commit the two lines last shared, because ``current`` alone cannot say whether an object
@@ -482,7 +484,6 @@ async def land(
     from provisa.api.admin._metric_compile import MetricCheck
     from provisa.api.admin.materialize_right import views_held
     from provisa.compiler.metric_expand import MetricNotCompiled
-    from provisa.core.generated_views import GeneratedViews, ViewsNotGenerated
     from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
 
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
@@ -585,7 +586,10 @@ async def _refuse_taken_by_agent_triggers(
 
 
 def _retiring_what_it_lacks(
-    incoming: dict[str, dict[str, Any]], current: dict[str, dict[str, Any]], ref: str
+    incoming: dict[str, dict[str, Any]],
+    current: dict[str, dict[str, Any]],
+    ref: str,
+    uncompiled: Collection[tuple[str, str, str]],
 ) -> dict[str, dict[str, Any]]:
     """``incoming`` with each model object ``current`` holds and it lacks kept, RETIRED (REQ-2248,
     amended 2026-11-15: deploy and undo retire a model object; they no longer delete it).
@@ -606,6 +610,7 @@ def _retiring_what_it_lacks(
         True,
         by=model_change.actor(),
         why=f"removed by a deploy of {ref}",
+        uncompiled=uncompiled,
     )
 
 

@@ -43,6 +43,7 @@ THE GOVERNANCE SETTINGS travel with a whole merge and are not part of the tree (
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -214,6 +215,8 @@ async def _merge(
     target = {p: b for p, b in (await project(conn, dst_schema)).items() if in_scope(p, scope)}
 
     chosen, pulled_in = _chosen(selection, source, target, removals)
+    from provisa.core.generated_views import uncompiled_views
+
     merged = merged_tree(
         source,
         target,
@@ -221,6 +224,7 @@ async def _merge(
         removals,
         by=model_change.actor(),
         why=f"removed by a merge from {source_env or PROD}",
+        uncompiled=await uncompiled_views(conn, dst_schema),
     )
 
     report = await land(
@@ -321,6 +325,7 @@ def merged_tree(
     *,
     by: str | None = None,
     why: str = "removed by a merge",
+    uncompiled: Collection[tuple[str, str, str]] = (),
 ) -> Tree:
     """The model the target holds after the merge: its own, with every ``chosen`` object the source
     has laid over it, and -- when ``removals`` -- less every chosen object the source lacks.
@@ -337,6 +342,8 @@ def merged_tree(
 
     A table a ``chosen`` file is, which the target holds at another path, is renamed: the target's
     own is moved there, and what refers to it follows. :class:`DeployError` names what cannot.
+    ``uncompiled``: the target's views composed of metrics that do not compile, whose SQL no load
+    writes again (:func:`provisa.core.generated_views.uncompiled_views`).
     """
     stamp = retirement.stamped(why, by)
     brought = {p: source[p] for p in chosen if p in source}
@@ -355,7 +362,7 @@ def merged_tree(
                 domains.append(path)
             else:
                 del merged[path]
-    if moves and (problems := problems_of(held, moves, brought, merged)):
+    if moves and (problems := problems_of(held, moves, brought, merged, uncompiled)):
         raise DeployError(problems)
     _retire_domains(merged, source, domains, stamp)
     return merged

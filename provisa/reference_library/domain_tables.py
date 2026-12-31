@@ -335,6 +335,13 @@ async def sync(conn: "Connection") -> bool:
     return changed
 
 
+def written_again(kind: str, name: str, domain_id: str) -> bool:
+    """Whether :func:`regenerate` writes the definition of table ``name`` of ``domain_id``, recorded
+    as of ``kind``. A table is named for its domain: one of another name is a definition for
+    another domain."""
+    return kind in (DOCUMENTS, SECTIONS) and name == table_name(kind, domain_id)
+
+
 async def regenerate(conn: "Connection") -> list[str]:
     """REQ-2281 (amended 2026-12-29, A GENERATED VIEW'S SQL IS NOT EDITED): write the definition of
     each table recorded as the library's again where it differs, and nothing else of it: its
@@ -360,8 +367,7 @@ async def regenerate(conn: "Connection") -> list[str]:
     ).all()
     written: list[str] = []
     for row in rows:
-        # A table is named for its domain: one of another name is a definition for another domain.
-        if row.table_name != table_name(row.generated_kind, row.domain_id):
+        if not written_again(row.generated_kind, row.table_name, row.domain_id):
             continue
         sql = view_sql(row.generated_kind, row.domain_id)
         if row.view_sql != sql:
