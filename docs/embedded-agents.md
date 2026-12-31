@@ -1,6 +1,6 @@
 # Embed an Agent in Your Application
 
-People can talk to one of your agents inside the application they already use. In a React application, one component draws the whole chat. If you want to draw it yourself, a hook holds the conversation and leaves the screen to you.
+People can talk to one of [your agents](define-an-agent.md) inside the application they already use. In a React application, one component draws the whole chat. If you want to draw it yourself, a hook holds the conversation and leaves the screen to you.
 
 The agent is the same one people meet on its page in Provisa. It opens with the same message and suggested questions, answers from the same data, and asks for confirmation before it changes anything.
 

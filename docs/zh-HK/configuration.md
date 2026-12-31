@@ -22,7 +22,7 @@ includes:
 - 包含檔案未設定的純量或對應鍵，取自片段。
 - 兩個檔案對同一個鍵設定了不同的值，視為衝突；載入失敗，並指出衝突的鍵。
 - 兩個檔案中的相同值不視為衝突。
-- `includes` 可以巢狀。一個檔案——無論是直接還是透過另一個片段——包含自身會被拒絕。
+- includes 可以巢狀。一個檔案——無論是直接還是透過另一個片段——包含自身會被拒絕。
 - `includes` 在載入時被消耗，永遠不會出現在驗證後的組態中。
 
 ## 數據來源 {: #sources }
@@ -55,7 +55,7 @@ sources:
 | `password` | `""` | 支援 `${env:VAR}` 與 `${secret:NAME}` 認證參照 — 見[密鑰](secrets.md) |
 | `path` | `null` | 檔案型數據來源的檔案路徑或 URI |
 | `base_url` | `null` | API 數據來源的基底 URL |
-| `pool_min` / `pool_max` | `1` / `10` | 每個 worker 程序與此數據來源保持的最少和最多連線數；請參閱[到數據來源的連線](how-to-scale.md#connections-to-a-source) |
+| `pool_min` / `pool_max` | `1` / `10` | 每個工作行程與該數據來源保持的最少和最多連線數；參見[到數據來源的連線](how-to-scale.md#connections-to-a-source) |
 | `cache_enabled` | `true` | 切換此數據來源所有表的快取 |
 | `cache_ttl` | `null` | 秒；`null` 沿用全域預設；`-1` 永不過期 |
 | `federation_hints` | `{}` | 各連接器的延伸參數（dict[str,str]）；見下方類型參考。也包含引擎提示 `join`、`reorder` 和 `broadcast_size`，這是唯一送往引擎工作階段的鍵。其他每個鍵都是數據來源驅動程式或連接器的設定，所以在這裡放原始的引擎工作階段屬性沒有作用。 |
@@ -111,7 +111,7 @@ sources:
 | `neo4j` | [UNVERIFIED end-to-end mapping] | |
 | `sparql` | [UNVERIFIED end-to-end mapping] | |
 | **File** | | |
-| `sqlite` | `path` | 一律經由引擎路由（無直接集區） |
+| `sqlite` | `path` | 本機檔案直接讀取；與其他數據來源的聯結、遠端檔案的讀取，以及該檔案會給出不同答案的陳述式，由引擎執行 |
 | `csv` | `path` | |
 | `parquet` | `path` | |
 | `files` | `path`（目錄） | Glob 爬取器；將 CSV/Parquet/XLSX/JSON 呈現為表 |
@@ -318,7 +318,7 @@ sources:
 
 #### Hive / Hive S3
 
-`host` 及 `port` 指向 Hive Thrift 中繼資料存放區（預設連接埠 9083）。對於 `hive`，用 `mapping["storage"]` 選擇物件儲存後端。缺少必需的鍵會明確報錯，沒有後備值。
+`host` 和 `port` 指向 Hive Thrift 中繼存放區（預設連接埠 9083）。對於 `hive`，設定 `mapping["storage"]` 來選擇物件儲存。S3 儲存需要端點、兩個存取金鑰和區域。Azure 儲存需要儲存帳戶以及存取金鑰或 SAS 權杖。欠缺其中一項時，Trino 無法掛載該數據來源，錯誤訊息會說明儲存需要甚麼。
 
 `hive_s3` 是一個獨立類型，一律宣告 S3 儲存體；不需 `mapping.storage`。
 
@@ -651,7 +651,7 @@ tables:
 
 ### 詞形變化 {: #inflection }
 
-整個命名權威（關係欄位、別名、詞彙表術語）中的單複數形式，來自英文字典查詢。字典認識的詞採用字典中的形式（`person` 到 `people`，`loss` 到 `losses`）。字典中沒有的詞採用規則形式。
+名稱（關係欄位、別名、詞彙表術語）中的單複數形式，來自英文字典查詢。字典認識的詞採用字典中的形式（`person` 到 `people`，`loss` 到 `losses`）。字典中沒有的詞採用規則形式。
 
 名詞有多個可接受的複數時，規則形成的那個勝出（`schema` 到 `schemas`，`index` 到 `indexes`，`maximum` 到 `maximums`）。只有在沒有可接受的規則形式時，詞頻才會在不規則形式之間決定勝負。零複數和規則複數都可接受時，零複數勝出（`fish` 保持 `fish`，`salmon` 保持 `salmon`）。
 
@@ -663,7 +663,7 @@ tables:
 
 ### 名稱表 {: #names-table }
 
-每次模型建構之後，Provisa 都會具體化一張 `model_names` meta 資料表：每個模型物件在每個介面（SQL、GraphQL、Cypher、proto 和 PostgreSQL 約束名稱）上面向用戶端的名稱，連同命名慣例產生的任何命名問題（衝突、保留字、截斷）。像任何其他 meta 資料表一樣查詢它：
+每次模型建構之後，Provisa 都會具體化一張 `model_names` meta 資料表。它保存每個模型物件在 SQL、GraphQL、Cypher、proto 和 PostgreSQL 約束中的名稱，連同命名慣例產生的任何命名問題（衝突、保留字、截斷）。像任何其他 meta 資料表一樣查詢它：
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem
@@ -725,7 +725,7 @@ tables:
 
 欄位的 `visible_to` 是一份允許清單：其中指名的角色讀取該欄位，建立在它們之上的每個角色也一樣。空清單不接納任何角色。註冊時沒有清單的欄位，起始內容是註冊它的角色，加上你組織的預設讀取角色。
 
-預設讀取角色是組織設定。預設是 Viewer，所以每個建立在 Viewer 之上的角色都會讀取新欄位，直到你把 Viewer 從它的清單中移除。要更改此設定，請開啟 **Admin → Domains → Settings → Default read roles** 並選擇你組織的角色；不存在的角色會被按名稱拒絕。該設定適用於你儲存之後註冊的欄位。已註冊的欄位保留其清單。
+預設讀取角色是組織設定。預設是 Viewer，所以每個建立在 Viewer 之上的角色都會讀取新欄位，直到你把 Viewer 從它的清單中移除。要更改此設定，請開啟 **Admin → Domains → Settings → Default read roles** 並選擇你組織的角色；不存在的角色會被拒絕。該設定適用於你儲存之後註冊的欄位。已註冊的欄位保留其清單。
 
 寫入清單一開始是空的。資料表預設不持有任何寫入限制，所以任何角色都不能寫入它。一條授權給予一個角色資料表上的一種操作（`insert`、`update` 或 `delete`）。一張資料表對每個角色和操作最多持有一條授權。
 
@@ -736,7 +736,7 @@ tables:
 | `check` | `INSERT` 寫入的每一行、或 `UPDATE` 留下的每一行必須滿足的條件：SQL 謂詞。`delete` 授權沒有此項。 |
 | `presets` | 授權自己設定的欄位。陳述式不得提供這些欄位，因此預設欄位不會同時出現在 `columns` 中。 |
 
-省略 `rows` 或 `check` 時，授權採用該角色在這張資料表上的讀取行篩選器：除非授權另有規定，角色寫入的就是它能讀到的行。`"TRUE"` 表示所有行。舊的欄位層級 `writable_by` 鍵和資料表層級 `column_presets` 鍵會按名稱被拒絕；在改為 `write_grants` 之前，設定無法載入。
+省略 `rows` 或 `check` 時，授權採用該角色在這張資料表上的讀取行篩選器：除非授權另有規定，角色寫入的就是它能讀到的行。`"TRUE"` 表示所有行。舊的欄位層級 `writable_by` 鍵和資料表層級 `column_presets` 鍵會被拒絕；在改為 `write_grants` 之前，設定無法載入。
 
 每個介面上的每次寫入都按以下順序准入：角色持有 `write` 權利；角色持有資料表上該操作的授權；陳述式寫入的每個欄位都在授權中；授權的預設會加入陳述式；`rows` 謂詞以 AND 併入 `UPDATE` 或 `DELETE` 的 `WHERE`；在向數據來源發送任何內容之前，先對新行評估 `check`。`check` 無法判定的陳述式會被拒絕。授權的欄位同時決定 GraphQL 向角色提供哪些變更欄位：角色持有授權的每種操作各提供一個欄位，且恰好帶有這些欄位。
 
@@ -852,14 +852,14 @@ roles:
 | `glossary_read` | 讀取業務詞彙表。 |
 | `data_product_read` | 查看數據產品。 |
 | `usage` | 對受治理的數據執行查詢。 |
-| `chat` | 使用 Provisa 的聊天，聊天會消耗組織的 AI 模型。其他 AI 用戶端不需要此權限。 |
+| `chat` | 使用 Provisa 自己的聊天，它們會消耗組織的 AI 模型。其他 AI 用戶端不需要此權限。 |
 | `query_development` | 使用查詢開發功能。讀取數據不需要它。 |
 | `full_results` | 取得完整結果而不是樣本。 |
 | `write` | 寫入數據，限於角色有寫入限制之處。 |
 | `command_execution` | 在角色所列的網域中，運行指派給該角色的命令。單獨持有時不能讀取任何數據。meta 網域的唯讀目錄命令改為需要 `catalog_read`。 |
 | `no_aggregations` | 取消角色的聚合查詢。 |
 | `create_view` | 建立檢視。 |
-| `materialize_view` | 在檢視所屬或所讀取的每個網域中，建立具體化檢視、將檢視具體化，或更改具體化檢視的查詢。具體化檢視只保留自身的規則，因此擁有此權限的人可以使資料脫離所讀取資料表的規則。沒有此權限時，儲存會變為要求，由擁有該權限的人決定。 |
+| `materialize_view` | 在具體化檢視所在或所讀取的每個網域中，建立具體化檢視、把檢視改為具體化，或更改具體化檢視的查詢。具體化檢視只保留它自己的規則，因此此權限的持有者可以讓數據脫離它所讀取的資料表的規則。沒有此權限時，儲存會變成一個請求，由持有此權限的人決定。 |
 | `approve_view` | 批准檢視。 |
 | `create_relationship` | 定義資料表之間的關係。 |
 | `approve_relationship` | 批准關係。 |
@@ -876,6 +876,7 @@ roles:
 | `glossary_rw` | 在角色的網域內編輯詞彙表。 |
 | `org_glossary_rw` | 編輯組織中的任何詞彙表術語。 |
 | `data_product_rw` | 建立、編輯和刪除數據產品。 |
+| `agent_rw` | 建立、編輯和刪除智能體。 |
 | `dq_read` | 讀取數據品質檢查及其結果。 |
 | `dq_rw` | 管理數據品質檢查、期望和承諾。 |
 | `org_settings` | 讀取和更改組織的設定。 |
@@ -1023,7 +1024,7 @@ SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-01-01T00:00:00/2026-04-
 SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-09-30T12:00:00', as_recorded => '2026-10-01T00:00:00') AS e
 ```
 
-在該時間之後記錄的每個版本都被排除在外，然後 as-of 在它自己的時間挑出生效的版本。單獨使用 `as_recorded` 時，讀取回答每個鍵按當時記錄的生效版本。它接受一個時間，而不是範圍。
+在該時間之後記錄的每個版本都被排除在外，然後 as-of 在它自己的時間挑出生效的版本。單獨使用 `as_recorded` 時，讀取回答每個鍵按當時記錄的生效版本。它接受一個時間點。
 
 **引數放在哪裏。** 每個參照帶有自己的時間，所以一條語句可以經由兩個參照在兩個時間讀取一個檢視，沒有引數的參照則讀取當前狀態。時間也可以是繫結值 `(as_recorded => $1)`，值在請求的 `params` 中送出。只有保留其版本的關聯才接受這些引數：有歷史的資料表或檢視，以及 Iceberg 或 Delta 資料表（它依快照運作，所以只接受 `as_recorded`，即該時間的當前快照）。任何其他關聯、格式錯誤的時間、給 `as_recorded` 的範圍，或 Iceberg 或 Delta 資料表上的 `as_of`，都會以 HTTP 400 被拒絕，並指名該關聯。
 
@@ -1107,7 +1108,7 @@ views:
 | `allowed_lateness` | 窗口結束後建置等候延遲提交嘅輸入嘅秒數（預設 0） |
 | `expected_events` | 必須喺窗口結束前保持新鮮嘅輸入。省略時係檢視讀取嘅每個輸入；`[]` 即係冇。 |
 
-指定咗一個任何設定檔或 `createCalendar` 都冇宣告嘅行事曆嘅檢視，會喺事件迴圈啟動時按名稱被拒絕：`unknown calendar 'ledger'; registered: [...]`。
+檢視如果指明了任何設定檔或 `createCalendar` 都沒有宣告的行事曆，會在事件迴圈啟動時被拒絕：`unknown calendar 'ledger'; registered: [...]`。
 
 **建置一個營業日。** `refreshMv` 變更嘅 `window` 引數（一個日期）會建置喺嗰個營業日結束時封存嘅檢視：
 
@@ -1129,6 +1130,7 @@ mutation {
 cache:
   enabled: true
   redis_url: ${env:REDIS_URL}
+  redis_headroom_percent: 10    # share of Redis maxmemory cache writes leave free
   default_ttl: 300
 ```
 
@@ -1181,6 +1183,55 @@ tables:
 
 寫入會令寫入方機構為其寫入的表所持有的所有快取條目失效；其他機構對同一表的條目不受影響。如失效操作失敗，請求會失敗，而不會留下過期條目。
 
+### 為大型 GraphQL 答案規劃 Redis 大小 {: #size-redis-for-large-graphql-answers }
+
+透過 HTTP 的 GraphQL 答案無論大小都以串流傳送。行從引擎到達時，Provisa 把每個根欄位的清單以 JSON 行的形式寫入 `cache.redis_url` 處的 Redis。所有清單寫完後，回應本文作為一份普通的 GraphQL 文件從 Redis 送出。Provisa 每次只持有一批行，因此它自己的記憶體保持平穩。答案的大小要由 Redis 承擔。
+
+每個 GraphQL 清單都是如此，即使設定了 `cache.enabled: false`，因此透過 HTTP 的 GraphQL 需要能夠連到 Redis。清單保留多久由快取決定。請求選擇啟用快取時，它們與快取項目存活同樣長的時間，命中時從它們串流傳送。沒有啟用時，Provisa 在回應本文結束後刪除它們。伺服器中途停止而留下的清單會在 10 分鐘後到期。
+
+一個答案在 Redis 中佔用的空間，大約等於其未壓縮 JSON 回應本文的大小。量度方法如下：
+
+```bash
+curl -s -H 'Content-Type: application/json' -H 'X-Provisa-Role: analyst' \
+  -d '{"query": "{ orders { id amount } }"}' \
+  http://localhost:8001/data/graphql | wc -c
+```
+
+把 Redis 在最繁忙時刻保存的內容加起來：
+
+| 內容 | 記憶體 |
+| --- | --- |
+| 已快取的答案 | 同一時間保存的每個答案的大小。查詢、角色和行級安全值的每種不同組合都是獨立的項目，直到其 TTL 結束 |
+| 正在傳送的答案 | 每個傳送中的答案的大小，無論有沒有快取 |
+| 該 Redis 中的其他一切 | 熱資料表、來自其他介面的快取結果、速率限制計數器和已儲存的查詢 |
+
+十份 200 MB 的快取報表，加上四個同時執行的 500 MB 未快取匯出，大約需要 4 GB，再加上表中的最後一行。
+
+**設定 `maxmemory`。** Provisa 在每次寫入之前都會讀取這項 Redis 設定。讓它低於 Redis 主機或容器實際擁有的記憶體。在 64 位元主機上 Redis 的預設值是 `0`，此時 Provisa 看不到上限，足夠大的答案會一直增長，直到作業系統終止 Redis。
+
+Provisa 隨附的 Redis 把 `maxmemory` 設為其容器記憶體上限的 75%。其餘部分留給 Redis 在數據之外使用的內容，例如重寫它的僅附加檔案。提高上限，`maxmemory` 就隨之提高：
+
+| 安裝方式 | 設定 | 預設上限 |
+| --- | --- | --- |
+| Helm chart | `redis.resources.limits.memory` | 512 MiB |
+| Docker Compose (`docker-compose.core.yml`) | `PROVISA_REDIS_MEMORY_MB` | 1024 MiB |
+
+對於你自己執行的 Redis，請在它自己的設定中設定 `maxmemory`。
+
+**把 `maxmemory-policy` 設為 `noeviction`。** 這是 Redis 的預設值，隨附的 Redis 也這樣設定。任何其他原則都會讓 Redis 捨棄 Provisa 仍在依賴的鍵：正在傳送的答案的行，或者說明一次寫入應使哪些快取項目失效的索引。在 `noeviction` 下，寫滿的 Redis 會拒絕寫入，直到項目到期或失效，因此 Provisa 在到達那一點之前就停止快取。
+
+**餘量。** 有些請求必須由 Redis 記錄內容才能執行：計入角色速率限制的請求，或在設有 `max_live_concurrency` 的數據來源上取得許可的請求。Provisa 為這些寫入保留 `maxmemory` 的 10%。快取結果、熱資料表、已儲存的查詢以及正在傳送的答案的清單，只有在 Redis 低於其餘 90% 時才會寫入。超過之後，快取寫入會被略過，請求在沒有快取的情況下得到回答。用 `cache.redis_headroom_percent`（1 至 90）或 `PROVISA_REDIS_HEADROOM_PERCENT` 設定這個比例。如果多個 Provisa 行程在同一時刻寫入大型結果，請提高它，因為每個行程只能看到自己正在進行的寫入。如果其他應用程式也使用這個 Redis，它們仍可能佔滿餘量。
+
+**超過上限時會怎樣。** 當下一批會佔用餘量時，Provisa 停止寫入 Redis，並把其餘的行直接從引擎串流傳送。用戶端仍會得到完整的答案。它不會被快取，因此同一請求會再次執行查詢，也沒有其他項目被逐出來騰出空間。到那時回應本文已經開始傳送。如果查詢在此之後失敗，答案保持狀態 `200`，並在文件末尾的 `errors` 中帶有失敗資訊。
+
+**對於經常出現的大型答案，請使用遠端 Redis 並縱向擴充。** 讓 Redis 在自己的主機上執行，或使用託管服務，並隨著總量增長把它遷移到更大的節點。Provisa 使用一個 Redis 端點，因此上限就是那個節點的記憶體。增加 Provisa 實例不會提高它。
+
+**對於偶爾出現的大型答案，交換空間就足夠。** 給 Redis 主機交換空間，並把 `maxmemory` 設得高於其 RAM，但不超過 RAM 加交換空間。Redis 一次執行一個命令，因此一個等待換出頁面的命令會拖住其他所有呼叫。在寫入和讀取大型答案期間，速率限制、熱資料表和快取命中都會變慢。如果這種情況經常發生，請增加 RAM。
+
+沒有 `cache.redis_url`，或設定了 `PROVISA_REDIS_EMBEDDED` 時，儲存區在 Provisa 行程內執行，沒有 `maxmemory`。大型答案就會使用該行程的記憶體。在提供大型答案之前，請先設定 Redis 伺服器。
+
+[管理 GraphQL API](admin-graphql.md#cache) 上的 `cacheStats` 查詢報告 `usedMemoryBytes`、`maxMemoryBytes`、`evictedKeys` 和 `skippedWrites`。`skippedWrites` 統計該 Redis 上所有 Provisa 行程因空間不足而略過的快取寫入。如果它不斷上升，表示結果未經快取就傳送，Redis 需要更多記憶體。
+
 ## 新鮮度與負載：由誰決定 {: #freshness-and-load-who-decides }
 
 有三方共同決定結果有多新，以及一次查詢為其後端系統帶來多大負載。
@@ -1189,7 +1240,7 @@ tables:
 - **營運方。** 保護平台（即 Provisa 本身）免受背壓。上游無法自我保護時，營運方亦保護上游。相關設定位於資料來源和表上：`load_protected`、`replicate`、資料來源的 `federation_hints`、大結果重新導向門檻、sink 寫入的 Kafka 叢集，以及每張表登記的 watermark。
 - **最終用戶。** 逐個請求地在速度和新鮮度之間取捨。
 
-營運方的設定是下限。請求可以在下限之上移動，走向較舊的資料或較低的負載；選擇啟用回應快取就是常見的例子。請求永遠不能低於下限。會低於下限的請求提示會被拒絕，錯誤訊息會指明營運方的設定，既不會被悄悄套用，也不會被悄悄捨棄。
+營運方的設定是下限。請求可以在下限之上移動，走向較舊的資料或較低的負載；選擇啟用回應快取就是常見的例子。請求永遠不能低於下限。會低於下限的請求提示會被拒絕，錯誤訊息會指明營運方的設定。
 
 | 請求輸入 | 允許做甚麼 | 何時被拒絕 |
 | --- | --- | --- |
@@ -1220,6 +1271,95 @@ tables:
 下限按語句所讀取的表來判斷。不讀取任何由複本提供服務的表的語句，即使其資料來源還有其他被複製的表，也保留直連路由。
 
 複本按其宣告的主索引鍵，以及其宣告的關係所連接的欄位建立索引，索引在複本落地後建構。這些索引在哪些情況下加速聯結、複本應存放何處以及如何選擇其新鮮度，請參閱 [Replicas](replicas.md)。
+
+### 行級複製 {: #row-level-replication }
+
+非常大的資料表不適合為整張表建立複本：複製本建構得慢、佔用空間大，而且其中大部分可能永遠不會被讀取。在這樣的資料表上設定 `row_materialize: true`，Provisa 就只複製查詢所要求的行。
+
+```yaml
+tables:
+  - source_id: orders-db
+    domain_id: sales
+    schema: shop
+    table: orders
+    row_materialize: true
+    cache_ttl: 300
+    columns:
+      - name: order_id
+        data_type: bigint
+        is_primary_key: true
+        visible_to: [analyst]
+      - name: region
+        data_type: varchar
+        visible_to: [analyst]
+      - name: amount
+        data_type: decimal(12,2)
+        visible_to: [analyst]
+```
+
+在管理 UI 中，它是資料表編輯表單裡的 **Replicate row by row**。當數據來源類型能夠按鍵取得行時，表單會提供它。
+
+對訂單 42 的第一次查詢從數據來源讀取該行並儲存它。之後對訂單 42 的查詢讀取已儲存的行，直到其 TTL 到期。不會預先複製任何內容。
+
+#### 資料表必須宣告甚麼 {: #what-the-table-must-declare }
+
+- **主索引鍵。** 用 `is_primary_key: true` 標記該欄位。Provisa 信任你宣告的鍵，不會檢查數據來源中是否有重複。
+- **`cache_ttl`**，在資料表或其數據來源上。全域預設值不算。
+- **能夠按鍵取得行的數據來源。** 參見[每種數據來源接受哪些篩選](#which-filters-each-source-accepts)下的表。
+
+`row_materialize` 不能與 `materialize: true` 同時使用。違反其中任何一條規則的資料表，在載入設定和儲存資料表時都會被拒絕。
+
+#### 何時適用 {: #when-it-applies }
+
+行級複製適用於引擎無法掛載的數據來源。[引擎改變了甚麼](engines.md#what-an-engine-changes)列出每個引擎能掛載甚麼。引擎能夠掛載該數據來源時，它會即時讀取資料表並忽略 `row_materialize`。
+
+Provisa 直接傳送到某個數據來源自己驅動程式的單一來源查詢，也會即時讀取該數據來源。已儲存的行服務於引擎執行的查詢，例如與另一個數據來源的資料表進行的聯結。
+
+#### 每個查詢都需要篩選 {: #every-query-needs-a-filter }
+
+引擎執行讀取該資料表的查詢時，查詢必須以下面三種方式之一縮小範圍：
+
+- **按鍵。** `order_id = 42`、`order_id IN (42, 43)`，或用 `OR` 連接的多個這樣的等式。由多個欄位組成的鍵需要每個欄位都有值。
+- **按聯結。** `FROM customers c JOIN orders o ON o.customer_id = c.id`。Provisa 找出聯結需要哪些 `customer_id` 值，並取得這些訂單。行級資料表是寫在 `JOIN` 之後的那張，它只被聯結一次，它的 `ON` 是兩個欄位之間的一個等式，並且它的主索引鍵是單一欄位。寫在 `FROM` 之後的行級資料表需要自己的篩選。這類聯結上的 `LIMIT` 不會減少取得的內容。需要該資料表全部行的 `RIGHT` 或 `FULL JOIN` 會被拒絕，直到你為該資料表加上篩選。
+- **按其他欄位。** `region = 'east' AND amount > 100`。比較的對象是字面值或繫結參數，使用 `=`、`<>`、`<`、`<=`、`>`、`>=`、`IN`、`BETWEEN`、`LIKE` 或 `IS NULL`，並可用 `AND`、`OR` 和 `NOT` 組合。
+
+篩選要寫在指明該資料表的 `SELECT` 中。外層或巢狀查詢中的篩選不算。
+
+沒有篩選的查詢在執行之前就會被拒絕，在每種協定上都是如此。HTTP 傳回狀態 400 和代碼 `data.row_level_filter_required`：
+
+```text
+Table 'orders' is replicated row by row because it is large, so it is not read whole: add a filter on its columns, or join it on its key to a relation that is filtered.
+```
+
+篩選仍可能符合資料表的大部分內容。這時 Provisa 會在請求的時間限制內分批取得所有這些行。
+
+具體化檢視不能讀取行級資料表，因為該資料表只保存查詢要求過的行。
+
+#### 每種數據來源接受哪些篩選 {: #which-filters-each-source-accepts }
+
+| 數據來源 | 按鍵或聯結 | 按其他欄位 |
+| --- | --- | --- |
+| 透過自己的驅動程式讀取的 SQL 資料庫和數據倉庫，例如 MySQL、Oracle、SQL Server、Snowflake 和 BigQuery | 是 | 是 |
+| 透過 PgBouncer 的 PostgreSQL | 是 | 否 |
+| Cassandra, Cosmos DB, Druid, Elasticsearch, Kafka, MongoDB, Neo4j, Pinot | 是 | 否 |
+| Redis | 是，但每次取得都會掃描該資料表的全部鍵 | 否 |
+| Delta Lake, Hive, Iceberg | 是 | 否 |
+| 檔案、SharePoint、Splunk、Salesforce、ServiceNow、Jira、CloudOps | 是 | 否 |
+| 遠端 GraphQL、遠端 gRPC、OpenAPI | 按鍵，前提是鍵為單一欄位，而且 API 有一個能為鍵清單傳回行的操作 | 否 |
+
+數據來源無法套用的篩選會被拒絕，代碼為 `data.row_level_filter_not_pushable`。請改為按鍵篩選。
+
+#### 新鮮度 {: #freshness }
+
+按鍵取得的行，或按鍵上的聯結取得的行，有自己的存續時間。只要已儲存的行比讀取者的 TTL 新，查詢就會重用它；讀取者的 TTL 是資料表的 `cache_ttl` 與角色的 `role_ttl` 中較長的一個。更舊的行會重新取得，而且只重新取得該行。數據來源中已不存在的鍵會從儲存區移除。
+
+按任何其他欄位的聯結以值為單位。對於 `JOIN orders o ON o.customer_id = c.id`，第一個需要客戶 5 的查詢會取得客戶 5 的全部訂單，它們的存續時間從那次取得算起。因為某個查詢按鍵要求過而已經儲存的客戶 5 的某個訂單，不能代替其餘訂單。當那次取得早於 TTL 時，客戶 5 的全部訂單會重新取得並一起取代。如果某個訂單在來源中此後已改屬客戶 6，它會以新值保留在儲存中，因此不會從客戶 6 的訂單中缺失。
+
+按其他篩選取得的行共用那次取得的存續時間。帶有相同值的同一篩選由儲存區回答，直到 TTL 到期；不同的篩選會存取數據來源，即使它選中的行有一部分相同。重新取得某個篩選時，會一步取代它選中的所有行，因此讀取者看到的要麼是舊的一組，要麼是新的一組。
+
+對於 Kafka 數據來源，或帶有 `change_signal: debezium` 或 `change_signal: kafka` 的資料表，已儲存的行一有變更，Provisa 就會在背景重新取得該行。因此按鍵的讀取以及鍵上的聯結，在其 TTL 到期之後仍繼續使用已儲存的行。沒有人要求過的行發生變更時會被忽略。由於這一點，其他欄位上的聯結和篩選仍遵循 TTL。
+
+使用任何其他變更訊號時，每次讀取都遵循 TTL。這包括 MongoDB、Cosmos DB 和 PostgreSQL 上的 `change_signal: native`：Provisa 從這些串流中得知資料表有變更，但不知道是哪一行。
 
 ### Hot 複製 {: #hot-replication }
 
@@ -1397,7 +1537,7 @@ mutation {
 
 在 PostgreSQL 中編譯成 `SELECT DISTINCT ON (region) ...`。在沒有 `DISTINCT ON` 的方言上，Provisa 以視窗函式寫出相同的結果，這是 PostgreSQL 行為的 polyfill。[Polyfill 頁面](conformance/polyfill/index.md)列出每個引擎的 polyfill。
 
-## 寫入授權的預設 {: #write-grant-presets }
+## 寫入限制的預設 {: #write-restriction-presets }
 
 寫入限制在插入和更新時自行設定欄位。預設在授權的 `presets` 清單中宣告，按角色和操作區分。
 
@@ -1844,6 +1984,7 @@ sources:
 | `PROVISA_CONFIG` | `config/provisa.yaml` | 組態檔路徑 |
 | `TENANT_DATABASE_URL` | `postgresql+psycopg://provisa:provisa@localhost:5432/provisa` | 控制平面儲存區 URI（SQLAlchemy async）；內嵌桌面儲存區接受 `sqlite+pysqlite://…` / `duckdb://…` |
 | `PLATFORM_DATABASE_URL` | — | 平台登錄 URI（租用戶目錄、引擎登錄）；啟動時必要，無後備值 |
+| `PROVISA_REDIS_HEADROOM_PERCENT` | `10` | 快取寫入為 Redis 的 `maxmemory` 留出的空閒比例，以百分比表示；沒有已儲存的值時設定 `cache.redis_headroom_percent` |
 | `PROVISA_REDIS_EMBEDDED` | — | `1`/`true` 改用內嵌的 fakeredis 而非 Redis 伺服器 — 不需 Docker |
 | `PG_HOST` | `localhost` | PostgreSQL 主機 |
 | `PG_PORT` | `5432` | PostgreSQL 連接埠 |
@@ -1856,7 +1997,7 @@ sources:
 | `PROVISA_DATA_DIR` | `~/.provisa` | 內嵌 DuckDB 儲存區的數據目錄 |
 | `TRINO_HOST` | `localhost` | Trino 協調器主機 |
 | `TRINO_PORT` | `8080` | Trino 協調器 HTTP 連接埠 |
-| `PROVISA_ENGINE_FILES_GID` | `1000` | 當 Provisa 既不以 root 也不以 Trino 的使用者執行時（例如在 Trino 容器旁執行的原生應用程式），Trino 讀取其機密檔案（Kafka 數據來源的 SASL 設定、程式碼主機的用戶端金鑰）所用的使用者群組。Provisa 的使用者必須屬於該群組，否則檔案會被按名稱拒絕。 |
+| `PROVISA_ENGINE_FILES_GID` | `1000` | 當 Provisa 既不以 root 也不以 Trino 的使用者執行時（例如在 Trino 容器旁執行的原生應用程式），Trino 讀取其機密檔案（Kafka 數據來源的 SASL 設定、程式碼主機的用戶端金鑰）所用的使用者群組。Provisa 的使用者必須屬於該群組，否則檔案會被拒絕。 |
 | `PROVISA_PG_ENGINE_FILES_GID` | `999` | 同上，用於讀取程式碼主機用戶端金鑰的 Postgres 引擎伺服器 |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | GCP 服務帳戶金鑰 JSON 的路徑（BigQuery 引擎／數據來源） |
 | `GOOGLE_CLOUD_PROJECT` | — | 預設 GCP 專案（BigQuery；由 URL 覆寫） |
@@ -1873,6 +2014,7 @@ sources:
 | `GRPC_PORT` | `50051` | Provisa Protobuf gRPC 伺服器連接埠 |
 | `PROVISA_REDIRECT_ENABLED` | `false` | 啟用伺服器端門檻重新導向 |
 | `PROVISA_REDIRECT_THRESHOLD` | `100000` | 預設資料列數門檻 |
+| `PROVISA_EXACT_DECIMALS` | `false` | 在 JSON 中把十進位數寫成其精確數字的字串；未設定或為 `false` 時寫成數字。沒有已儲存的值時設定 `responses.exact_decimals`。參見[執行階段設定](admin.md#runtime-settings) |
 | `PROVISA_REDIRECT_FORMAT` | `parquet` | 預設重新導向格式 |
 | `PROVISA_REDIRECT_BUCKET` | `provisa-results` | 存放重新導向結果的 S3 貯體 |
 | `PROVISA_REDIRECT_ENDPOINT` | — | S3 相容端點 URL |

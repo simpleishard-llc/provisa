@@ -140,10 +140,10 @@ class RendersTrees:
         """The text an engine terminal runs for ``statement`` (:func:`ran`)."""
         return ran(statement, self.dialect)
 
-    def lends(self, statement) -> bool:
+    def lends(self, statement, *, streamed: bool = False) -> bool:
         """``EngineRuntime.lends`` (REQ-2404): a stand-in is no PostgreSQL engine, and reads no
         statement on a connection lent as a direct PostgreSQL read is."""
-        del statement
+        del statement, streamed
         return False
 
 

@@ -14,7 +14,7 @@ Der Admin-Zugriff wird durch die einer Rolle zugewiesene Capability `admin` gest
 
 ### Personal Access Tokens
 
-Ein Personal Access Token wird überall akzeptiert, wo ein Bearer-Token akzeptiert wird, auch an diesem Endpunkt. Sie stellen Ihre eigenen aus und widerrufen sie, denn ein Token ist die eigene Anmeldung seines Inhabers. Deshalb liegt es in Ihrem Profil in der Admin-Oberfläche, neben dem Verlassen einer Organisation und dem Löschen Ihres Kontos, und nicht unter einer Administrationsseite. Ein Administrator stellt nie ein Token im Namen eines anderen aus.
+Ein Personal Access Token wird überall akzeptiert, wo ein Bearer-Token akzeptiert wird, auch an diesem Endpunkt. Sie stellen Ihre eigenen aus und widerrufen sie, denn ein Token ist die eigene Anmeldung seines Inhabers. Deshalb liegt es in Ihrem Profil in der Admin-Oberfläche, neben dem Verlassen einer Organisation und dem Löschen Ihres Kontos. Ein Administrator stellt nie ein Token im Namen eines anderen aus.
 
 | Route | Wirkung |
 | ------- | -------- |
@@ -54,6 +54,31 @@ PUT  /admin/settings
 Die Einstellungsoberfläche umfasst die Umleitung großer Ergebnisse, Standard-Sampling und Zeilenlimit, Response-Cache-TTL, Namenskonvention, automatische FK-Erkennung für Relationships, Materialisierungsspeicher-DSN, Föderations-Engine-Speicher (`jvm_heap_gb`, `query_max_memory`, `query_max_memory_per_node`, `query_max_total_memory`, `fault_tolerant_execution`, `fault_tolerant_task_memory`, `exchange_spool_dir`) sowie die gesamte Tuning-Oberfläche der OpenTelemetry-Tracing-Pipeline. Remote-GraphQL-Traversierungslimits sowie Warm-Tier-/Read-Cache-Einstellungen werden ebenfalls exponiert.
 
 Die Karte **Connector-Server** benennt für jeden Connector mit einem mitgelieferten Server (File Crawler, SharePoint, Salesforce, ServiceNow, Cloud Inventory, Splunk, AskAmerica) einen Ordner mit einem für diesen Host erstellten Server-Bundle (`connectors.<connector>.bundle_dir`, Umgebungsvariable `PROVISA_PGWIRE_BUNDLE_<CONNECTOR>`). Ist er leer, wird der Server des Connectors aus dem gepinnten `simpleishard-llc/calcite`-Release abgerufen. Ist er gesetzt, wird der Ordner so verwendet, wie er ist: Sein Launcher muss unter `bin/pgwire-<connector>` liegen, und ein Ordner ohne ihn verhindert den Start des Servers dieses Connectors mit einem Fehler, der die Einstellung nennt; das Release wird nie an seiner Stelle abgerufen. Die Einstellung wird bei jedem Start eines Connector-Servers gelesen.
+
+**Dezimalzahlen in JSON.** `responses.exact_decimals`, auf der Karte **Responses** unter Admin → Settings, legt fest, wie eine Dezimalzahl in einer JSON-Antwort geschrieben wird. Ausgeliefert wird es ausgeschaltet.
+
+| `responses.exact_decimals` | `numeric(10,2)` mit 12.5 | Was ein Client tut |
+| --- | --- | --- |
+| aus | `12.50` | Liest es als Zahl. Ein Client, der Zahlen als Double liest, wie JavaScript, rundet sie jenseits von etwa 15 Stellen. |
+| ein | `"12.50"` | Liest die exakten Ziffern und wandelt den String um, wo er eine Zahl braucht. |
+
+Die Ziffern sind in beiden Fällen dieselben: die, die PostgreSQL schreibt, mit den Nullen der Skala der Spalte und ohne Exponent. `NaN` und die Unendlichkeiten sind in beiden Fällen Strings. Die Form gilt für GraphQL, `/data/sql`, Cypher über HTTP, REST, JSON:API und die Ereignisströme, auf oberster Ebene und in verschachtelten Objekten und Listen. Das GraphQL-Schema und die OpenAPI-Dokumente deklarieren eine Dezimalzahl als `Float` oder `number`, wenn die Einstellung aus ist, und als `String` oder `string`, wenn sie ein ist, daher müssen daraus generierte Clients nach einer Änderung neu generiert werden.
+
+Diese behalten ihre eigene Form:
+
+- OData und RDF schreiben die Form, die ihre Standards nennen.
+- gRPC, Bolt, Arrow Flight und pgwire antworten nicht in JSON und bleiben unverändert.
+- JSON, das Ihr eigenes SQL baut (`to_json`, `json_build_object`, `json_agg`), ist das von PostgreSQL.
+- Ein MCP-Tool-Ergebnis schreibt eine Dezimalzahl als nächstliegenden Double, solange die Einstellung aus ist.
+- Ein Knoten oder eine Beziehung, die eine Cypher-Abfrage als Ganzes zurückgibt (`RETURN n`), schreibt ihre Eigenschaften in beiden Fällen als Zahlen. `RETURN n.amount` folgt der Einstellung.
+
+Eine Änderung gilt ab der nächsten Anfrage, und keine unter dem einen Wert gecachte Antwort wird unter dem anderen ausgegeben. Admin → Settings lässt Sie sie bestätigen. Wo sich niemand anmeldet (`auth.provider: none`), setzen Sie sie in der Konfigurationsdatei oder mit `PROVISA_EXACT_DECIMALS`:
+
+```yaml
+server:
+  responses:
+    exact_decimals: true
+```
 
 Die Sicherheitsstufe `security.mode` (`standard` | `high`) wird beim Neustart angewendet:
 
@@ -195,7 +220,7 @@ Jede Zeile zeigt vier Zahlen. Key match ist die Überlappung der Schlüsselwerte
 
 Confidence ist die eigene Einstufung des Modells, leer dort, wo das Modell das Paar nicht benannt hat. Jev ist die Neubewertung durch Jev, leer dort, wo kein Jev-Schlüssel konfiguriert ist. Score ist das geometrische Mittel der Zahlen, die ein Paar hat, sodass ein deutliches Nein vom Modell oder von Jev einen starken Key match nach unten zieht. Allein der Score ordnet die Liste und entscheidet, welche Zeilen zum Annehmen vorangekreuzt sind. Zwei Arten von Zeilen sind nie vorangekreuzt: eine, die allein nach ihrem Key match bewertet wurde, und ein wahrscheinlicher Zufall, bei dem beide Spalten die ganzzahligen IDs ihrer eigenen Tabellen sind (`id` oder `<table>_id`), jeder gelesene Wert eindeutig ist und das Modell das Paar nicht benannt hat. Zwei Tabellen, deren IDs beide ab 1 hochzählen, überlappen auf diese Weise ohne jede Beziehung zwischen ihnen.
 
-Das Ergebnis ist eine Standardliste. Standardmäßig zeigt sie Paare mit einem Score ab 10 %, und jede Spalte (Score, Kardinalität, Quelltabelle, Zieltabelle und die passenden Spaltennamen) hat einen eigenen Filter. Ändern Sie die Score-Schwelle oder einen anderen Filter, um die Ansicht zu verfeinern. Jede Zeile zeigt, was die Evidenz ergab; ein Steward nimmt einen Kandidaten an, um ihn als Beziehung zu registrieren, oder lehnt ihn ab, um ihn aus künftigen Läufen herauszuhalten.
+Das Ergebnis ist eine Standardliste. Standardmäßig zeigt sie Paare mit einem Score ab 10 %, und jede Spalte hat ihren eigenen Filter, von Score und Kardinalität bis zu den passenden Spaltennamen. Ändern Sie die Score-Schwelle oder einen anderen Filter, um die Ansicht zu verfeinern. Jede Zeile zeigt, was die Evidenz ergab; ein Steward nimmt einen Kandidaten an, um ihn als Beziehung zu registrieren, oder lehnt ihn ab, um ihn aus künftigen Läufen herauszuhalten.
 
 **Eingrenzung.** Die Erkennung arbeitet innerhalb der Domänen, die im Domänenfilter gerade gewählt sind. Was sie prüft und was sie vorschlägt, ist auf diese Domänen beschränkt.
 
@@ -284,40 +309,70 @@ mutation {
 
 ### Registrierung von Graph-Quellen {: #graph-source-registration }
 
-Neo4j- und SPARQL-Quellen werden über REST-Endpunkte registriert (nicht über die GraphQL-Admin-API):
+Registrieren Sie eine Neo4j- oder SPARQL-Quelle und ihre Tabellen mit der Admin-GraphQL-API, wie es die Formulare Sources und Register Table tun. Jede Tabelle trägt die Abfrage, die ihre Zeilen erzeugt.
 
 **Neo4j:**
 
-```bash
+```graphql
 # 1. Register the Neo4j source
-curl -X POST http://localhost:8001/admin/sources/neo4j \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "graph", "host": "neo4j", "port": 7474, "database": "neo4j"}'
+mutation {
+  createSource(input: {
+    id: "graph"
+    type: "neo4j"
+    host: "neo4j"
+    port: 7473
+    database: "neo4j"
+    username: "reader"
+    password: "${secret:graph_password}"
+    federationHintsJson: "{\"use_https\": \"true\"}"
+    cacheTtl: 300
+  }) {
+    success
+    message
+  }
+}
+```
 
+`use_https` ist das HTTPS-Kontrollkästchen des Formulars. Fehlt es, gehen Anfragen und die Anmeldung, die sie tragen, über einfaches http. Eine in der Konfiguration deklarierte Quelle nimmt es unter `federation_hints` entgegen oder eine `https://`-Adresse als ihre `base_url`, aber nicht beides.
+
+```graphql
 # 2. Preview a Cypher query (validates scalar projections)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/preview \
-  -H "Content-Type: application/json" \
-  -d '{"cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age"}'
-
-# 3. Register a table (runs preview+validate automatically)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "people", "cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age", "ttl": 300}'
+query {
+  neo4jPreview(
+    sourceId: "graph"
+    cypher: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+  ) {
+    rows
+    columns { name dataType }
+    error
+  }
+}
 ```
 
-**SPARQL:**
-
-```bash
-# 1. Register the SPARQL source
-curl -X POST http://localhost:8001/admin/sources/sparql \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "kg", "endpoint_url": "http://fuseki:3030/ds/sparql"}'
-
-# 2. Register a table (probes endpoint and infers columns)
-curl -X POST http://localhost:8001/admin/sources/sparql/kg/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "products", "sparql_query": "SELECT ?name ?category WHERE { ?p a :Product ; :name ?name ; :category ?category . }", "ttl": 600}'
+```graphql
+# 3. Register a table
+mutation {
+  registerTable(input: {
+    sourceId: "graph"
+    domainId: "people"
+    schemaName: "neo4j"
+    tableName: "people"
+    queryTemplate: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+    cacheTtl: 300
+    columns: [
+      { name: "name", dataType: "text", visibleTo: ["analyst"] }
+      { name: "age", dataType: "integer", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
+}
 ```
+
+**SPARQL:** dieselben Aufrufe mit `type: "sparql"`, der Endpunkt-URL als `host` und einer `SELECT`-Abfrage als `queryTemplate` der Tabelle. Die Vorschau dazu ist `sparqlPreview(sourceId, query)`.
+
+Ein `updateSource`, das Adresse oder Anmeldung ändert, zieht jede bereits an der Quelle registrierte Tabelle mit um. Keine wird neu registriert.
 
 Nach der Registrierung erscheinen Tabellen im GraphQL-Schema und sind wie jede andere Quelle abfragbar.
 
@@ -359,7 +414,7 @@ POST /admin/ossie/import
 
 **Export** (`GET /admin/ossie`) baut das Ossie-YAML-Dokument bei jeder Anfrage aus dem lebenden gesteuerten Modell. Nichts wird zwischengespeichert, also ist das Dokument nie veraltet. Die Antwort ist `text/yaml` mit dem Header `Content-Disposition: attachment`. Das Dokument ist ein Modell mit `version`, `name`, `datasets`, `relationships` und `metrics` an der Wurzel. Tabellen werden zu `dataset`-Objekten, Spalten zu `field`-Objekten, und Beziehungen werden auf Ossie-`relationship`-Objekte abgebildet. Ein Modell ohne Tabelle wird mit `422` abgelehnt.
 
-**Import** (`POST /admin/ossie/import`) nimmt ein Ossie-Dokument in YAML oder JSON an und erkennt das Format selbst. Es parst das Dokument und gibt vorgeschlagene Registrierungen von Tabellen, Beziehungen und Metriken als JSON-Objekt zurück. Registriert wird nichts. Es liest nur die flache Dokumentform, und ein Dokument, das sein Modell in `semantic_model` einhüllt, wird namentlich abgelehnt. In der Admin-Oberfläche können Sie im Prüfbildschirm Vorschläge annehmen oder kürzen, bevor sich etwas ändert.
+**Import** (`POST /admin/ossie/import`) nimmt ein Ossie-Dokument in YAML oder JSON an und erkennt das Format selbst. Es parst das Dokument und gibt vorgeschlagene Registrierungen von Tabellen, Beziehungen und Metriken als JSON-Objekt zurück. Registriert wird nichts. Es liest nur die flache Dokumentform, und ein Dokument, das sein Modell in `semantic_model` einhüllt, wird abgelehnt. In der Admin-Oberfläche können Sie im Prüfbildschirm Vorschläge annehmen oder kürzen, bevor sich etwas ändert.
 
 ### Objektspeicher {: #object-storage }
 
@@ -378,7 +433,7 @@ GET  /admin/platform/orgs/{org_id}/storage
 PUT  /admin/platform/orgs/{org_id}/storage
 ```
 
-`PUT` registriert die eigene Speicher-DSN der Org (im Ruhezustand verschlüsselt; nie von GET zurückgegeben). Einmal gesetzt, landen die Materialisierungen der Org in ihrem eigenen Bucket und werden nicht mehr auf das Plattformkontingent angerechnet. `storage_url: null` zu senden löscht sie und bewegt die Org zurück zum Plattformspeicher.
+`PUT` registriert die eigene Speicher-DSN der Org (im Ruhezustand verschlüsselt). `GET` gibt sie nie zurück. Einmal gesetzt, landen die Materialisierungen der Org in ihrem eigenen Bucket und werden nicht mehr auf das Plattformkontingent angerechnet. `storage_url: null` zu senden löscht sie und bewegt die Org zurück zum Plattformspeicher.
 
 ### Org-Verschlüsselung {: #org-encryption }
 
@@ -394,6 +449,26 @@ PUT  /admin/org-encryption
 ## GraphiQL
 
 Die Admin API wird mit GraphiQL unter `GET /admin/graphql` im Browser ausgeliefert. Damit durchsuchen Sie das vollständige Admin-Schema und probieren Aufrufe aus.
+
+## Admin-Dashboard {: #admin-dashboard }
+
+Die erste Seite unter Admin sagt Ihnen, ob etwas behoben werden muss und wie das System genutzt wird. Der Umschalter oben setzt den Zeitraum auf die letzten 24 Stunden, 7 Tage oder 30 Tage.
+
+**Needs attention** erscheint nur, wenn es etwas zu tun gibt. Es warnt, dass der Audit-Speicher keine Datensätze annimmt, dass Datensätze fehlen oder noch auf den Eintrag warten oder dass das Deployment nur einen einzigen Plattform-Administrator hat. Jede Warnung hat eine Schaltfläche, die die Seite öffnet, auf der Sie sie beheben.
+
+**System health** hat eine Kachel für die Föderations-Engine, die Metadaten-Datenbank, den Cache, die Schleife, die materialisierte Sichten auffrischt, und die Protokolle. Ist ein Protokoll angehalten, nennt seine Kachel es. Eine Kachel verweist auf ihre Details, und die vollständige Tabelle steht darunter.
+
+**Model** zählt Ihre Quellen, Domänen, Tabellen, Sichten, Beziehungen, Rollen und Zeilensicherheitsregeln.
+
+**Use** vergleicht den Zeitraum mit dem davor:
+
+| Karte | Was sie zeigt |
+| --- | --- |
+| Abfragen | Wie viele Anweisungen gelaufen sind, mit einem Balken je Stunde |
+| Cache-Trefferquote | Der Anteil der cachefähigen Lesezugriffe, die der Cache beantwortet hat, und die Abfrage, die ihn am häufigsten verfehlt hat |
+| Abfragezeit im 95. Perzentil | Die Zeit, innerhalb derer 95 % der Anweisungen fertig waren, und die langsamste Quelle |
+
+Diese Zahlen stammen aus dem Abfrage-Audit-Log. Solange dieses Log aus ist, gibt es nichts zu zählen, und die Karten sagen das. Das Lesen braucht das Recht `observability`, und Programme erhalten die Zahlen über `GET /admin/dashboard/usage?period=7d`.
 
 ## Verwaltungsviews der Ops-Domäne {: #ops-domain-management-views }
 
@@ -448,7 +523,7 @@ Das linke Panel listet jede registrierte Tabelle in der `ops`-Domäne, sortiert 
 
 ### Wofür Tags da sind {: #what-tags-are-for }
 
-Ein Tag ist ein benanntes Label, das Sie auf eine Tabelle, Spalte, Quelle, Rolle, Zeilenregel oder ein anderes Objekt anwenden. Es hält fest, welche Verpflichtung das Objekt trägt, wer dafür verantwortlich ist und in welchem Zustand es ist. Jede Zuweisung kann eine Begründung, einen zitierten Richtlinienabschnitt, ein Ablaufdatum und einen Parameter tragen.
+Ein Tag ist ein benanntes Label, das Sie auf ein Objekt des Modells anwenden: eine Quelle, Domäne, Tabelle, Spalte, Beziehung, einen Command, eine Command-Ausgabespalte, ein Datenprodukt, einen Glossarbegriff, eine Zeilenregel, Rolle, Metrik oder einen Agenten, oder auf ein Bibliotheksdokument oder einen seiner Abschnitte. Es hält fest, welche Verpflichtung das Objekt trägt, wer dafür verantwortlich ist und in welchem Zustand es ist. Jede Zuweisung kann eine Begründung, einen zitierten Richtlinienabschnitt, ein Ablaufdatum und einen Parameter tragen.
 
 **Ad-hoc-Workflows.** Ein Workflow-Tag ist eine geordnete Menge von Schritten, jeder mit einem Bearbeiter. Das Zuweisen des Tags an ein Objekt setzt das Objekt auf den ersten Schritt. Der Bearbeiter schließt ihn ab, und das Objekt rückt zum nächsten vor. Schritte halten fest, wer gehandelt hat, wann und mit welcher Notiz, sodass die Historie der Audit-Trail des Workflows ist. Beispiel: ein Workflow `pending-steward-review` mit zwei Schritten, `open` und dann `reviewed`. Wenden Sie ihn auf jede Tabelle ohne Domänen-Eigentümer an. Der Tags-Bericht zeigt jede Tabelle bei ihrem aktuellen Schritt und markiert die überfälligen.
 
@@ -456,11 +531,13 @@ Ein Tag ist ein benanntes Label, das Sie auf eine Tabelle, Spalte, Quelle, Rolle
 
 **Entwicklungsstand.** Tags sind abfragbare Daten. Ein Lifecycle-Tag `needs-docs` auf einer Spalte, deren Glossarbegriff fehlt, erscheint in `tags_report` neben jeder anderen Tag-Zuweisung. Fragen Sie ihn in SQL ab, fragen Sie Polly oder gehen Sie im Cypher-Explorer von einer Tabelle aus dorthin.
 
+**Tabellen nach Tag finden.** Geben Sie auf den Seiten Tables und Views `tag:NAME` in das Filterfeld ein, um die Tabellen mit einem Tag aufzulisten: `tag:fact`, `tag:entity_links`, `tag:pii`. Gefunden werden die Tags, die Provisa ableitet, und die, die Personen zuweisen, an der Tabelle oder an einer ihrer Spalten. Setzen Sie `-` davor, um diese Tabellen auszulassen, und `or` zwischen zwei Angaben, um beide zuzulassen. Das Tag-Menü neben dem Feld schreibt diesen Text für Sie. Wählen Sie ein Tag, um es hinzuzufügen, und wählen Sie es erneut, um es zu entfernen. **Not generated** fügt `-tag:entity_links -tag:library` hinzu und lässt damit die Sichten aus, die Provisa erzeugt.
+
 ### Tags-Bericht {: #tags-report }
 
 Verwenden Sie `tags_report`, um den Workflow-Fortschritt zu überwachen, den Entwicklungsstand zu verfolgen und Objekte zu finden, auf denen erforderliche Tags fehlen oder Zitate abgedriftet sind.
 
-`tags_report` hat eine Zeile für jedes Tag auf jedem Objekt. Außerdem hat es eine Zeile für jedes erforderliche Tag, das einem Objekt einer Art fehlt, auf die das Tag zutrifft. Polly und MCP-Clients lesen dieselben Zeilen aus der Meta-Tabelle `meta.tag_instances`. Der Bericht deckt Tags ab, die jemand zugewiesen hat, Tags, die eine Spalte von ihrem Glossarbegriff erbt, Tags, die Provisa aus dem registrierten Zustand eines Objekts ableitet, und die Bibliotheksabschnitte, die jedes davon zitiert. Er zeigt noch keine Bestätigungen, Gates oder die Personen hinter jedem Tag, und er zeigt nur den gegenwärtigen Zustand.
+`tags_report` hat eine Zeile für jedes Tag auf jedem Objekt. Außerdem hat es eine Zeile für jedes erforderliche Tag, das einem Objekt einer Art fehlt, auf die das Tag zutrifft. Polly und MCP-Clients lesen dieselben Zeilen aus der Meta-Tabelle `meta.tag_instances`. Der Bericht deckt Tags ab, die jemand zugewiesen hat, Tags, die eine Spalte von ihrem Glossarbegriff erbt, Tags, die Provisa aus dem registrierten Zustand eines Objekts ableitet, und die Bibliotheksabschnitte, die jedes davon zitiert. Bestätigungen, Gates und die Personen hinter jedem Tag enthält er nicht, und er zeigt nur den gegenwärtigen Zustand.
 
 Jede Zeile trägt Art, ID, Domäne und Eigentümer des Objekts. Ihr Name stammt aus der Namenstabelle des letzten Modell-Builds und ist leer für Arten, die diese Tabelle nicht benennt, etwa Rollen. Die Zeile trägt außerdem die Definition des Tags, ob das Tag erforderlich ist und ob seine Zuweisungen einen Bibliotheksabschnitt zitieren müssen. Eine zugewiesene Zeile fügt Parameter, Begründung, Ablauf, Zweck, Prüfdatum sowie hinzu, wer sie wann zugewiesen hat.
 
@@ -468,7 +545,7 @@ Die Spalte `via` sagt, wie das Tag auf das Objekt kam. `assigned` bedeutet, jema
 
 Provisa berechnet die Zitatspalten und den Status bei jedem Lesen des Berichts und speichert keine davon. `citations_broken` zählt zitierte Abschnitte, die nicht mehr existieren. `citations_drifted` zählt Abschnitte, deren Text sich nach dem Zitat geändert hat. `citation_missing` ist wahr, wenn das Tag ein Zitat verlangt und die Zuweisung keines hat. `expired` ist wahr, sobald das Ablaufdatum verstrichen ist. Eine Zeile mit einem davon, eine `missing`-Zeile oder eine, deren Tag-Definition einen geänderten Abschnitt zitiert, hat den Status `needs attention`, und `status_reason` listet die Gründe. Jede andere Zeile ist `clean`.
 
-Sie sehen eine Zeile genau dann, wenn die Tag-Administration Ihnen diese Zuweisung zeigen würde. Ein Tag auf einer Tabelle, Spalte, Beziehung, einem Command, Datenprodukt oder einer Zeilenregel braucht jede Domäne, die das Objekt berührt. Ein Tag auf einer Quelle braucht eine der erlaubten Domänen der Quelle, falls sie welche nennt. Ein Tag auf einem Glossarbegriff oder einem Bibliotheksdokument wird so gelesen wie der Begriff oder das Dokument. Ein Tag auf einer Zeilenregel braucht außerdem das Recht `access_config`. Ein Tag auf einer Rolle braucht `user_management`, es sei denn, die Rolle ist Ihre eigene. Ein Tag auf einer Metrik braucht, dass die Rollenliste der Metrik Ihre Rolle nennt.
+Sie sehen eine Zeile genau dann, wenn die Tag-Administration Ihnen diese Zuweisung zeigen würde. Ein Tag auf einer Tabelle, Spalte, Beziehung, einem Command, Datenprodukt oder einer Zeilenregel braucht jede Domäne, die das Objekt berührt. Ein Tag auf einer Domäne braucht diese Domäne. Ein Tag auf einer Quelle braucht eine der erlaubten Domänen der Quelle, falls sie welche nennt. Ein Tag auf einem Glossarbegriff oder einem Bibliotheksdokument wird so gelesen wie der Begriff oder das Dokument. Ein Tag auf einer Zeilenregel braucht außerdem das Recht `access_config`. Ein Tag auf einer Rolle braucht `user_management`, es sei denn, die Rolle ist Ihre eigene. Ein Tag auf einer Metrik braucht, dass die Rollenliste der Metrik Ihre Rolle nennt.
 
 Gruppieren Sie nach `base_tag_id`, um die Qualität jedes Tags zu sehen, oder nach `domain_id` oder `object_key`, um zu sehen, was dort Aufmerksamkeit braucht.
 
@@ -535,7 +612,7 @@ WHERE d.title = 'Privacy policy';
 
 ## Tabellenvorschau {: #table-preview }
 
-Klappen Sie auf der Tables-Seite eine beliebige Tabellenzeile auf. Der Abschnitt **Identity** zeigt einen Link pro Abfrageoberfläche, auf der die Tabelle bereitgestellt wird, mit denselben Icons und derselben Komponente, die der Abschnitt Access des Datenprodukts und das Detailpanel der Beziehung verwenden. Jeder Link öffnet den Explore-Editor dieser Oberfläche mit einer fertig ausführbaren Abfrage gegen die Tabelle, mit einem Zeilenlimit, unter Verwendung der Namen, die die Rolle sieht. Eine Oberfläche, auf der die Tabelle nicht bereitgestellt wird, zeigt keinen Link.
+Klappen Sie auf der Tables-Seite eine beliebige Tabellenzeile auf. Der Abschnitt **Identity** zeigt einen Link pro Abfrageoberfläche, auf der die Tabelle bereitgestellt wird, mit den Icons, die Sie im Abschnitt Access eines Datenprodukts und im Detailpanel der Beziehung sehen. Jeder Link öffnet den Explore-Editor dieser Oberfläche mit einer fertig ausführbaren Abfrage gegen die Tabelle, mit einem Zeilenlimit, unter Verwendung der Namen, die die Rolle sieht. Eine Oberfläche, auf der die Tabelle nicht bereitgestellt wird, zeigt keinen Link.
 
 Die Schaltfläche **Preview** öffnet ein Modal mit 90 % Breite und den live governten Daten der Tabelle.
 
