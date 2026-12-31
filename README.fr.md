@@ -212,9 +212,9 @@ Les colonnes masquées sont refusées dans les clauses `WHERE` et `HAVING`. Sino
 
 ### Gouvernance des relations {: #relationship-governance }
 
-En SQL, une condition JOIN doit correspondre à une relation enregistrée et approuvée entre les tables, et une jointure non approuvée est refusée. Chaque relation porte une raison et une description lisibles, qui expliquent aux personnes et aux agents autonomes pourquoi le chemin existe. C'est une politique de gouvernance. Ce n'est pas une frontière de sécurité stricte. Les couches 2 à 5 tiennent quelle que soit la forme de la jointure : un contournement délibéré n'expose donc rien que le rôle ne puisse atteindre avec deux requêtes séparées, et chaque tentative est journalisée pour l'audit.
+En SQL, une condition JOIN doit correspondre à une relation enregistrée et approuvée entre les tables, et une jointure non approuvée est refusée. Chaque relation porte une raison et une description lisibles, qui expliquent aux personnes et à l'IA pourquoi le chemin existe. C'est une politique de gouvernance. Ce n'est pas une frontière de sécurité stricte. Les couches 2 à 5 tiennent quelle que soit la forme de la jointure : un contournement délibéré n'expose donc rien que le rôle ne puisse atteindre avec deux requêtes séparées, et chaque tentative est journalisée pour l'audit.
 
-Aucune jointure invalide ne s'exécute jamais sur vos données. Les rôles sont gouvernés par défaut, et en sortir veut dire accorder délibérément le droit `ignore_relationships` à un rôle de confiance. Le jeton OAuth d'un agent correspond à un rôle, donc un agent reçoit les mêmes couches qu'une personne. Les catalogues de données dotés d'une couche de contexte disent à un agent ce qu'il devrait faire ; Provisa impose ce qu'il peut faire.
+Aucune jointure invalide ne s'exécute jamais sur vos données. Les rôles sont gouvernés par défaut, et en sortir veut dire accorder délibérément le droit `ignore_relationships` à un rôle de confiance. Le jeton OAuth d'un client IA correspond à un rôle, donc le client reçoit les mêmes couches qu'une personne. Les catalogues de données dotés d'une couche de contexte disent à l'IA ce qu'elle devrait faire ; Provisa impose ce qu'elle peut faire.
 
 ---
 
@@ -222,7 +222,7 @@ Un rôle avec accès aux domaines, RLS et colonnes masquées a toutes les couche
 
 ## Démarrage rapide {: #quick-start }
 
-### pip (tout système)
+### pip (tout système) {: #pip-any-os }
 
 ```bash
 python3.12 -m venv .venv
@@ -231,7 +231,7 @@ pip install provisa
 provisa run --demo
 ```
 
-Les extras ajoutent des capacités : `provisa[vector]` ajoute la bibliothèque sur laquelle tournent les modèles d'embeddings locaux (la recherche dans le catalogue, la bibliothèque de référence), et `provisa[demo]` le vérificateur que lance l'analyse de qualité des données de la démo. Sous Linux, ajoutez `--extra-index-url https://download.pytorch.org/whl/cpu` à une installation avec `vector` pour obtenir torch en version CPU seule. `provisa run --demo` démarre l'API sur le port 8000 et l'UI sur le port 3000, déploie la démo pet-store fournie et ouvre votre navigateur. Lancez-y une première requête :
+Provisa fonctionne sous Python 3.12. Les extras ajoutent des capacités : `provisa[vector]` ajoute la bibliothèque sur laquelle tournent les modèles d'embeddings locaux (la recherche dans le catalogue, la bibliothèque de référence), et `provisa[demo]` le vérificateur que lance l'analyse de qualité des données de la démo. Sous Linux, ajoutez `--extra-index-url https://download.pytorch.org/whl/cpu` à une installation avec `vector` pour obtenir torch en version CPU seule. `provisa run --demo` démarre l'API sur le port 8000 et l'UI sur le port 3000, déploie la démo pet-store fournie et ouvre votre navigateur. Lancez-y une première requête :
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

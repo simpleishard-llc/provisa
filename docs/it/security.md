@@ -42,6 +42,7 @@ Un ruolo detiene l'unione delle proprie capacità, restrizioni di colonna, restr
 
 Concedere a un ruolo un dominio padre estende la sua portata a ogni dominio sotto di esso, a qualsiasi profondità, compresi i domini aggiunti in seguito. La portata scende e non sale mai. Il filtro di riga di un dominio padre viene messo in AND in ogni tabella dei domini figli. Le colonne `own-domain` sono un'eccezione: vengono servite solo ai ruoli a cui il dominio figlio è concesso direttamente, anche quando la restrizione di colonna nomina un ruolo che raggiunge quel dominio tramite un padre. Vedere [Gerarchia dei domini](access-model.md#domain-hierarchy).
 
+
 ## Modello a livelli {: #layered-model }
 
 ### Livello 0: Filtro dell'introspezione {: #layer-0-introspection-filtering }
@@ -153,6 +154,7 @@ Ogni 15 minuti la scansione di ogni organizzazione elimina le assegnazioni scadu
 Un'assegnazione di ruolo può nominare una persona con il suo indirizzo email invece che con il suo id utente. Ogni accesso registra se l'identity provider ha verificato l'indirizzo email della persona. Un'assegnazione per email si collega solo a un account il cui indirizzo è stato verificato dall'identity provider all'accesso. Un indirizzo digitato dal titolare di un account su un account locale, o uno che il provider non ha mai verificato, non corrisponde a nessuno. L'assegnazione resta in attesa come assegnazione pendente finché una persona non accede con quell'indirizzo verificato, momento in cui si collega.
 
 L'assegnazione va alla persona di cui l'identity provider si fa garante. Una persona che controlla un nome utente non controlla automaticamente le assegnazioni indirizzate all'email di quel nome.
+
 
 ### Ruoli derivati {: #derived-roles }
 
@@ -436,7 +438,7 @@ L'ereditarietà dei ruoli risolve la catena per tutte e tre. Se una risposta res
 
 ## Campionamento {: #sampling }
 
-Ogni ruolo riceve un campione dei risultati, 100 righe per impostazione predefinita, a meno che non abbia la capacità `full_results`. La dimensione si imposta con `server.limits.default_row_limit` o con la variabile d'ambiente `PROVISA_DEFAULT_ROW_LIMIT`.
+Ogni ruolo riceve un campione dei risultati, 100 righe per impostazione predefinita, a meno che non abbia la capacità `full_results`. La dimensione si imposta con `server.limits.default_row_limit` o la variabile d'ambiente `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Registrazione di audit {: #audit-logging }
 
@@ -547,15 +549,15 @@ Un'istruzione che è PostgreSQL valido, con ogni virgoletta e ogni commento chiu
 
 Una credenziale con cui l'archivio o una sorgente della vostra organizzazione accede viene riconosciuta solo nel testo della vostra organizzazione. Solo i login con cui Provisa apre i propri control plane vengono riconosciuti nel testo di ogni organizzazione. Un chiamante che non ha effettuato l'accesso a nessuna organizzazione ha i propri errori oscurati solo con i valori del deployment, e una richiesta che non supera la validazione (HTTP 422) riceve risposta senza l'input che ha inviato.
 
-Provisa non ha il compito di conoscere ogni formato sensibile. I pattern integrati coprono forme comuni; un'organizzazione aggiunge pattern per i propri formati, come matricole, identificativi di conto o nomi host interni. L'oscuramento è svolto al meglio delle possibilità: un valore scritto in una forma che nessuna regola descrive passa invariato.
-
-Le regole si trovano nella pagina **Segreti dell'organizzazione**, sotto **Regole di oscuramento**. La pagina elenca i pattern integrati, le regole del deployment (modificabili con `platform_settings`), le regole dell'organizzazione, i segreti della regola automatica solo per nome e ogni riferimento che non si risolve. Le regole vengono caricate all'avvio del server e alla costruzione del runtime di un'organizzazione, e ricaricate quando cambiano il modello o le impostazioni e quando un segreto dell'organizzazione viene salvato o rimosso.
-
 Nel sandbox, e su un server con molte organizzazioni, le regole della vostra organizzazione non possono usare `${env:NAME}`. Salvarne una viene rifiutato con `redaction.server_reference`. Usate invece `${secret:NAME}` dalla vault della vostra organizzazione. L'organizzazione del deployment mantiene `${env:NAME}`.
 
 I pattern della vostra organizzazione vengono controllati quando li salvate. Provisa rifiuta un pattern che usa un riferimento all'indietro, un lookaround, un gruppo atomico, una ripetizione possessiva o un condizionale (`redaction.pattern_unsupported`). Rifiuta anche uno che annida una ripetizione dentro una ripetizione illimitata, o mette dentro una ripetizione illimitata alternative che possono iniziare con lo stesso carattere (`redaction.pattern_backtracks`). Un pattern che si compila troppo grande viene rifiutato con `redaction.pattern_too_large`. Le regole del deployment conservano la sintassi completa delle espressioni regolari.
 
 Al momento dell'esecuzione, i vostri pattern passano per un matcher che non fa mai backtracking. Ogni ricerca ha un limite di passi che cresce con la lunghezza del testo. Se un pattern lo supera, l'intero testo viene trattenuto e sostituito dal marcatore di quella regola. Provisa registra la regola per nome a livello `ERROR`, una sola volta, e `GET /admin/redaction` la elenca sotto `exceeded`. Il pattern di un'organizzazione non può quindi bloccare la scrittura dei record di un'altra.
+
+Provisa non ha il compito di conoscere ogni formato sensibile. I pattern integrati coprono forme comuni; un'organizzazione aggiunge pattern per i propri formati, come matricole, identificativi di conto o nomi host interni. L'oscuramento è svolto al meglio delle possibilità: un valore scritto in una forma che nessuna regola descrive passa invariato.
+
+Le regole si trovano nella pagina **Segreti dell'organizzazione**, sotto **Regole di oscuramento**. La pagina elenca i pattern integrati, le regole del deployment (modificabili con `platform_settings`), le regole dell'organizzazione, i segreti della regola automatica solo per nome e ogni riferimento che non si risolve. Le regole vengono caricate all'avvio del server e alla costruzione del runtime di un'organizzazione, e ricaricate quando cambiano il modello o le impostazioni e quando un segreto dell'organizzazione viene salvato o rimosso.
 
 La lista si applica a ogni uscita che Provisa scrive:
 
@@ -718,9 +720,9 @@ Le sostituzioni per protocollo seguono la stessa denominazione delle impostazion
 
 ### Versioni TLS {: #tls-versions }
 
-Ogni listener che Provisa termina (l'API HTTP e la UI, pgwire, Bolt, MCP, gRPC e Arrow Flight) accetta TLS 1.2 e TLS 1.3 e rifiuta TLS 1.0 e 1.1. Provisa non imposta alcuna versione di protocollo né elenco di cifrari propri. I listener HTTP, pgwire e Bolt usano i valori predefiniti server del modulo `ssl` di Python (minimo TLS 1.2). gRPC e Arrow Flight usano i valori predefiniti di gRPC (minimo TLS 1.2). Le versioni non sono configurabili.
+Ogni listener che Provisa termina (l'API HTTP e la UI, pgwire, Bolt, MCP, gRPC e Arrow Flight) accetta TLS 1.2 e TLS 1.3 e rifiuta TLS 1.0 e 1.1. Provisa non imposta alcuna versione di protocollo né elenco di cifrari propri. I listener pgwire e Bolt usano i valori predefiniti server del modulo `ssl` di Python (minimo TLS 1.2). gRPC e Arrow Flight usano i valori predefiniti di gRPC (minimo TLS 1.2). Le versioni non sono configurabili.
 
-**Modifica prevista al listener HTTP.** Un listener HTTP compilato viene distribuito con Provisa ma è disattivato, quindi HTTPS si comporta come descritto sopra. Una release successiva lo attiva. Da allora, l'API HTTP e la UI rifiutano un client TLS 1.2 che offre solo suite di cifratura DHE o CBC. Un client TLS 1.2 avrà bisogno di una suite ECDHE con AES-GCM o ChaCha20-Poly1305. I client TLS 1.3 non sono interessati, e nemmeno gli altri listener.
+**Client TLS 1.2 del listener HTTP.** L'API HTTP e la UI sono servite da un listener compilato. Accetta un client TLS 1.2 che offre una suite ECDHE con AES-GCM o ChaCha20-Poly1305 e rifiuta un client che offre solo suite di cifratura DHE o CBC. I client TLS 1.3 non sono interessati, e nemmeno gli altri listener. Su Windows anche il listener HTTP usa i valori predefiniti di `ssl` di Python.
 
 ### Limitazione degli accessi {: #login-throttling }
 

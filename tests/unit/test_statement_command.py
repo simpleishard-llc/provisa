@@ -128,7 +128,8 @@ def pipeline(monkeypatch):
 
     calls: dict = {}
 
-    async def govern(sql, role_id, *, params=None):
+    async def govern(sql, role_id, *, params=None, model_statement):
+        assert model_statement  # what it calls is its author's
         calls.update(sql=sql, role_id=role_id, params=params)
         return stand_in_plan(embedded=calls.get("embedded"))
 

@@ -212,9 +212,9 @@ Provisa 对每种查询语言（GraphQL、SQL、Cypher）和每种传输方式�
 
 ### 关系治理 {: #relationship-governance }
 
-在 SQL 中，JOIN 条件必须与表之间已注册并获批准的关系相符，未获批准的联接会被拒绝。每个关系都带有易读的原因和描述，向人和自主代理说明这条路径为什么存在。这是治理策略，不是硬性的安全边界。无论联接是什么形状，第 2 至第 5 层都照样生效，所以刻意绕行也不会暴露角色用两个独立查询拿不到的任何东西，而且每次尝试都会记入日志以供审计。
+在 SQL 中，JOIN 条件必须与表之间已注册并获批准的关系相符，未获批准的联接会被拒绝。每个关系都带有易读的原因和描述，向人和 AI 说明这条路径为什么存在。这是治理策略，不是硬性的安全边界。无论联接是什么形状，第 2 至第 5 层都照样生效，所以刻意绕行也不会暴露角色用两个独立查询拿不到的任何东西，而且每次尝试都会记入日志以供审计。
 
-无效的联接永远不会在您的数据上运行。角色默认受治理，要退出，就得有意把 `ignore_relationships` 权限授予您信任的角色。代理的 OAuth 令牌映射到一个角色，所以代理得到的层与人相同。带上下文层的数据目录告诉代理它应该做什么；Provisa 强制规定它能做什么。
+无效的联接永远不会在您的数据上运行。角色默认受治理，要退出，就得有意把 `ignore_relationships` 权限授予您信任的角色。AI 客户端的 OAuth 令牌映射到一个角色，所以它得到的层与人相同。带上下文层的数据目录告诉 AI 它应该做什么；Provisa 强制规定它能做什么。
 
 ---
 
@@ -231,7 +231,7 @@ pip install provisa
 provisa run --demo
 ```
 
-附加组件会增加功能：`provisa[vector]` 加入本地嵌入模型运行所需的库（目录搜索、参考资料库），`provisa[demo]` 加入演示的数据质量扫描所运行的检查器。在 Linux 上，在带有 `vector` 的安装中加上 `--extra-index-url https://download.pytorch.org/whl/cpu`，以获得仅 CPU 的 torch。`provisa run --demo` 会在 8000 端口启动 API、在 3000 端口启动 UI，部署内置的 pet-store 演示并打开您的浏览器。对它运行第一次查询：
+Provisa 运行在 Python 3.12 上。附加组件会增加功能：`provisa[vector]` 加入本地嵌入模型运行所需的库（目录搜索、参考资料库），`provisa[demo]` 加入演示的数据质量扫描所运行的检查器。在 Linux 上，在带有 `vector` 的安装中加上 `--extra-index-url https://download.pytorch.org/whl/cpu`，以获得仅 CPU 的 torch。`provisa run --demo` 会在 8000 端口启动 API、在 3000 端口启动 UI，部署内置的 pet-store 演示并打开您的浏览器。对它运行第一次查询：
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \

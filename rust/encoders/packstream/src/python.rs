@@ -13,12 +13,12 @@ use pyo3::types::{
     PyString, PyTime, PyTimeAccess, PyTuple, PyType, PyTzInfoAccess,
 };
 
-use encoder_cells::pyval::{clock_us, days, Dt, Reader, Tz, DAY_US, P};
-use encoder_cells::rows::Kind;
+use encoder_cells::pyval::{clock_us, days, Reader, DAY_US, P};
 use encoder_cells::shapes::{Held, Holds, Unwritten};
 use encoder_cells::source::Source;
 
 use crate::pack::{self, Ends, Form, Zone};
+use crate::pg;
 use crate::records::{Batch, Cells, Records};
 
 /// Values nest no deeper than this: Python's own limit for a function that calls itself.
@@ -390,51 +390,13 @@ impl Cells for Given {
     }
 }
 
-impl Given {
-    /// The cells read of a result that is not Arrow.
-    fn cells(&mut self) -> Option<&mut Vec<Vec<P<'static>>>> {
-        match self {
-            Given::Arrow(_) => None,
-            Given::Cells(cells, _) => Some(cells),
+fn given(source: Source, offsets: bool) -> Result<Vec<Given>, encoder_cells::pyval::Error> {
+    let at = |mut cells: Vec<Vec<P<'static>>>| {
+        if offsets {
+            pg::at_offsets(&mut cells);
         }
-    }
-}
-
-/// `change` made of the value of a cell, or of each in a list.
-fn each(cell: &mut P<'static>, change: &mut impl FnMut(&mut P<'static>)) {
-    match cell {
-        P::List(items) => items.iter_mut().for_each(|item| each(item, change)),
-        value => change(value),
-    }
-}
-
-fn at_offset(p: &mut P<'static>) {
-    if let P::Dt(Dt { offset: Some(offset), tz, .. }) = p {
-        *tz = Tz::Py(*offset);
-    }
-}
-
-/// PostgreSQL's types inet and cidr, by oid.
-const ADDRESS: i64 = 869;
-const NETWORK: i64 = 650;
-
-/// An address or a network as the text of the `ipaddress` value a row holds: PostgreSQL's, but for
-/// an IPv4 address at the end of an IPv6 one that is not mapped to it (`::ffff:`), which is two more
-/// groups, and for a network inside an array, whose length the cell leaves off when it is whole.
-fn address(p: &mut P<'static>, network: bool) {
-    let P::Str(text) = p else { return };
-    let text = std::str::from_utf8(text).expect("PostgreSQL's text of an address is ASCII");
-    let (at, length) = text.split_once('/').map_or((text, None), |(at, length)| (at, Some(length)));
-    let sixth = at.contains(':');
-    let mut said = if sixth && at.contains('.') { at.parse::<std::net::Ipv6Addr>().expect("an IPv6 address").to_string() } else { at.to_string() };
-    if let Some(length) = length.or(network.then_some(if sixth { "128" } else { "32" })) {
-        said.push('/');
-        said.push_str(length);
-    }
-    *p = P::owned_str(said);
-}
-
-fn given(source: Source) -> Result<Vec<Given>, encoder_cells::pyval::Error> {
+        Given::Cells(cells, Vec::new())
+    };
     Ok(match source {
         Source::Arrow(batches) => {
             let read = |batch: arrow::array::RecordBatch| {
@@ -444,21 +406,9 @@ fn given(source: Source) -> Result<Vec<Given>, encoder_cells::pyval::Error> {
             };
             batches.into_iter().map(read).collect::<Result<_, _>>()?
         }
-        Source::Rows(batches) => batches.into_iter().map(|cells| Given::Cells(cells, Vec::new())).collect(),
-        Source::Pg(read) => {
-            let batch = |(mut cells, arena): (Vec<Vec<P<'static>>>, encoder_cells::pgraw::Arena)| {
-                for (column, kind) in cells.iter_mut().zip(read.kinds()) {
-                    if let Kind::Type(kind) = kind {
-                        if let ADDRESS | NETWORK = kind.abs() {
-                            column.iter_mut().for_each(|cell| each(cell, &mut |p| address(p, kind.abs() == NETWORK)));
-                        }
-                    }
-                }
-                Given::Cells(cells, arena.into_vec())
-            };
-            read.columns()?.into_iter().map(batch).collect()
-        }
-        Source::My(read) => read.columns()?.into_iter().map(|cells| Given::Cells(cells, Vec::new())).collect(),
+        Source::Rows(batches) => batches.into_iter().map(at).collect(),
+        Source::Pg(read) => pg::cells(&read, offsets)?.into_iter().map(|(cells, arena)| Given::Cells(cells, arena)).collect(),
+        Source::My(read) => read.columns()?.into_iter().map(at).collect(),
     })
 }
 
@@ -481,14 +431,7 @@ impl Read {
         let records = Records::of(columns.into_iter().map(holds).collect::<PyResult<Vec<_>>>()?, list_limit);
         let (source, exact) = Source::read(batches, true)?;
         let told = exact && !matches!(&source, Source::Pg(read) if !records.reads(read.kinds()));
-        let read = || {
-            let mut read = given(source)?;
-            if offsets {
-                read.iter_mut().filter_map(Given::cells).flatten().flatten().for_each(|cell| each(cell, &mut at_offset));
-            }
-            Ok(read)
-        };
-        let read = batches.py().allow_threads(read).map_err(encoder_cells::python::py_err)?;
+        let read = batches.py().allow_threads(|| given(source, offsets)).map_err(encoder_cells::python::py_err)?;
         if let Some(other) = read.iter().map(width).find(|width| *width != records.columns()) {
             return Err(PyValueError::new_err(format!("the rows have {other} columns, not {}", records.columns())));
         }
@@ -555,12 +498,13 @@ impl Read {
     }
 }
 
-fn text_of<'py>(py: Python<'py>, text: &[u8]) -> PyResult<Bound<'py, PyString>> {
+/// A string's bytes, half a character's included, as Python's `json.loads` gives them.
+pub fn text_of<'py>(py: Python<'py>, text: &[u8]) -> PyResult<Bound<'py, PyString>> {
     PyString::from_object(&PyBytes::new(py, text), "utf-8", "surrogatepass")
 }
 
 /// A value read from JSON as `json.loads` gives it.
-fn python_of<'py>(py: Python<'py>, p: &P) -> PyResult<Bound<'py, PyAny>> {
+pub fn python_of<'py>(py: Python<'py>, p: &P) -> PyResult<Bound<'py, PyAny>> {
     Ok(match p {
         P::None => py.None().into_bound(py),
         P::Bool(b) => PyBool::new(py, *b).to_owned().into_any(),

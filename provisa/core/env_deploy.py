@@ -43,7 +43,8 @@ because the file is the whole statement of what they are.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import contextlib
+from collections.abc import Callable, Collection, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -114,6 +115,10 @@ class DeployError(Exception):
     def __init__(self, problems: str | list[str]) -> None:
         self.problems = [problems] if isinstance(problems, str) else list(problems)
         super().__init__("\n".join(self.problems))
+
+
+class _TakenBack(Exception):
+    """A plan has made its writes and read what they do: they are rolled back."""
 
 
 #: The tables a deploy owns. Everything the projection writes, which is every carried and
@@ -214,6 +219,12 @@ class DeployReport:
     #: COMPARED rather than nothing collided.
     base: str | None = None
     conflicts: list["Conflict"] = field(default_factory=list)
+    #: The generated views whose definition the load writes again, because the tree's is not what
+    #: generates it here (REQ-2281, amended 2026-12-29), by name.
+    regenerated: list[str] = field(default_factory=list)
+    #: The generated views whose file, written outside this control plane, gives SQL of its own
+    #: and no longer says they are generated: they stay generated, and that SQL is not used.
+    kept_generated: list[str] = field(default_factory=list)
 
     @property
     def compared(self) -> bool:
@@ -228,6 +239,8 @@ class DeployReport:
             "base": self.base,
             "compared": self.compared,
             "conflicts": [c.as_dict() for c in self.conflicts],
+            "regenerated": self.regenerated,
+            "kept_generated": self.kept_generated,
         }
 
 
@@ -314,11 +327,17 @@ async def _load(
     # load writes the model as a whole, which the write seam does not hold to a person.
     held = readdressed(current, renames(incoming, current), incoming)
     _refuse_brought(org_id, ref, incoming, held)
+    from provisa.api.admin._generated_view import keeping_generated
+    from provisa.core.env_repo import written_here
+
+    kept, came = keeping_generated(incoming, held)
+    if came and written_here(org_id, ref):
+        came = {}  # this control plane's own commit: a generated view was replaced through a save
     return await land(
         conn,
         org_id,
         env,
-        incoming,
+        kept if came else incoming,
         current,
         ref,
         seed,
@@ -326,6 +345,7 @@ async def _load(
         apply=apply,
         agent_right=agent_right,
         view_right=view_right,
+        came=came,
     )
 
 
@@ -409,6 +429,7 @@ async def land(
     apply: bool,
     agent_right: AgentChangeRight | None = None,
     view_right: MaterializeRight | None = None,
+    came: Mapping[str, dict[str, Any]] | None = None,
 ) -> DeployReport:
     """THE ONE WAY A MODEL IS WRITTEN INTO AN ENVIRONMENT (REQ-1548): validate ``incoming`` whole,
     report what it does to ``current``, and -- when ``apply`` -- make it the environment's model.
@@ -416,14 +437,18 @@ async def land(
     A deploy, an undo, a redo and a pull hand it a commit's tree; a merge hands it the tree the
     merge produced (:mod:`provisa.core.env_merge`). Both trees are already narrowed to what this
     apply carries, and ``current`` is this environment's own projection read on this connection.
+    ``came``: the files of the views the caller kept generated, as they came
+    (:func:`provisa.api.admin._generated_view.keeping_generated`), for the report to name.
     """
     from provisa.core.env_conflicts import against_base
     from provisa.core.env_identity import readdressed, renames  # it imports this module
 
     schema = org_schema(org_id, env)
     scope = PROJECTED if seed else PROJECTED - SEEDED_AT_CREATION
+    from provisa.core.generated_views import GeneratedViews, ViewsNotGenerated, uncompiled_views
+
     # Asked first: it refuses a load that renames a table to where it cannot be (DeployError).
-    whole = _retiring_what_it_lacks(incoming, current, ref)
+    whole = _retiring_what_it_lacks(incoming, current, ref, await uncompiled_views(conn, schema))
 
     # REQ-1556: which of this environment's own work the incoming tree carries away. Asked against
     # the commit the two lines last shared, because ``current`` alone cannot say whether an object
@@ -445,11 +470,8 @@ async def land(
         # tags on them too; the tree's role files, and so their tags, are out of its scope.
         rows["tag_assignments"].extend(await _role_tags_here(conn, schema))
     await _refuse_taken_by_agent_triggers(conn, schema, rows["scheduled_triggers"])
-    if not apply:
-        if agent_right is not None:  # REQ-2465: a plan may be asked which agents it changes
-            _ask_for_agents(incoming, current, agent_right)
-        return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts)
-    _ask_for_agents(incoming, current, agent_right)
+    if apply or agent_right is not None:  # REQ-2465: a plan may be asked which agents it changes
+        _ask_for_agents(incoming, current, agent_right)
 
     # REQ-2190: the catalog's views apply a naming rule too, in PostgreSQL's regex engine.
     names = [row["table_name"] for row in rows.get("registered_tables", [])]
@@ -465,16 +487,26 @@ async def land(
     from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
 
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
+    from provisa.api.admin._generated_view import replaced_definitions
+
+    regenerated: list[str] = []
+    kept_generated: list[str] = []
     try:
         # The check and the writes it judges are one transaction, a caller's own or this one, so
-        # a refusal leaves nothing written whoever calls.
-        async with conn.transaction():
+        # a refusal leaves nothing written whoever calls. A plan makes the same writes and takes
+        # them back, so what it reports and refuses is what the load does; it records no change.
+        async with (
+            contextlib.nullcontext() if apply else model_change.committed_by_caller(),
+            conn.transaction(),
+        ):
             async with conn.in_schema(schema):
                 compiled = await MetricCheck.begin(conn)
                 views = await views_held(conn)
+                generated = await GeneratedViews.begin(conn)
                 await _remove_parts_of_agents(conn, incoming, current)
             await _apply(conn, ordered, schema, rows, delta)
-            await _resync_sequences(conn, ordered, schema)
+            if apply:  # a sequence moves whether or not its transaction is taken back
+                await _resync_sequences(conn, ordered, schema)
             async with conn.in_schema(schema):
                 await _leave_classes(conn)
                 # REQ-2219: a removed agent leaves the lists that name it. A load that writes the
@@ -485,7 +517,19 @@ async def land(
                     if "roles" not in scope:
                         await drop_agent_from_role_defaults(conn, _name_of(path)[0])
                 await compiled.require(conn, saved=brought)
-                await _ask_for_views(conn, views, view_right)
+                # Before the views are asked for: a definition written again is another query.
+                regenerated = await generated.settle(conn)
+                kept_generated = await replaced_definitions(conn, dict(came or {}))
+                if apply:
+                    await _ask_for_views(conn, views, view_right)
+            if not apply:
+                raise _TakenBack
+    except _TakenBack:
+        pass
+    except ViewsNotGenerated as refused:
+        raise DeployError(
+            [f"view {name}: {why}" for name, why in refused.broken.items()]
+        ) from refused
     except MetricNotCompiled as refused:
         raise DeployError(
             [
@@ -493,7 +537,9 @@ async def land(
                 for name, why in refused.broken.items()
             ]
         ) from refused
-    return DeployReport(env or "prod", ref, seed, delta, base_sha, conflicts)
+    return DeployReport(
+        env or "prod", ref, seed, delta, base_sha, conflicts, regenerated, kept_generated
+    )
 
 
 async def _leave_classes(conn: "Connection") -> None:
@@ -540,7 +586,10 @@ async def _refuse_taken_by_agent_triggers(
 
 
 def _retiring_what_it_lacks(
-    incoming: dict[str, dict[str, Any]], current: dict[str, dict[str, Any]], ref: str
+    incoming: dict[str, dict[str, Any]],
+    current: dict[str, dict[str, Any]],
+    ref: str,
+    uncompiled: Collection[tuple[str, str, str]],
 ) -> dict[str, dict[str, Any]]:
     """``incoming`` with each model object ``current`` holds and it lacks kept, RETIRED (REQ-2248,
     amended 2026-11-15: deploy and undo retire a model object; they no longer delete it).
@@ -561,6 +610,7 @@ def _retiring_what_it_lacks(
         True,
         by=model_change.actor(),
         why=f"removed by a deploy of {ref}",
+        uncompiled=uncompiled,
     )
 
 
