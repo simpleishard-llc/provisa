@@ -78,7 +78,8 @@ def test_every_crate_under_rust_ops_is_an_operation_the_module_links():
 
 @pytest.mark.parametrize("name", OPERATIONS)
 def test_an_operation_cannot_take_the_gil_outside_its_python_module(name):
-    """The crate's core builds without pyo3: only src/python.rs, behind the feature, names it."""
+    """The crate's core builds without pyo3: only src/python.rs and its own modules (src/python/),
+    behind the feature, name it."""
     cargo = _toml(OPS / name / "Cargo.toml")
     assert cargo["dependencies"]["pyo3"]["optional"] is True
     # An operation whose classes take another's (a session) has that one's classes with it.
@@ -89,11 +90,18 @@ def test_an_operation_cannot_take_the_gil_outside_its_python_module(name):
     if encoder is not None:
         assert encoder["optional"] is True
         optional.add("dep:json_encoder")
+    # PackStream's core writes a Bolt answer without Python: only its own feature links it.
+    if "packstream_encoder" in cargo["dependencies"]:
+        packstream = _toml(REPO / "rust" / "encoders" / "packstream" / "Cargo.toml")
+        assert packstream["dependencies"]["pyo3"]["optional"] is True
+        assert "default" not in packstream["features"]
+        optional.add("packstream_encoder/python")
     assert set(cargo["features"]) == {"python"}
     assert "dep:pyo3" in cargo["features"]["python"]
     assert set(cargo["features"]["python"]) <= optional
-    for path in (OPS / name / "src").rglob("*.rs"):
-        if path.name != "python.rs":
+    source = OPS / name / "src"
+    for path in source.rglob("*.rs"):
+        if path != source / "python.rs" and source / "python" not in path.parents:
             assert "pyo3" not in path.read_text(), path
     assert (
         '#[cfg(feature = "python")]\npub mod python;' in (OPS / name / "src" / "lib.rs").read_text()

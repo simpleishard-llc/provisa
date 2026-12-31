@@ -338,6 +338,7 @@ def _check_plan(plan: Any, result: Any, state: Any) -> None:
     encoder reads from libpq."""
     from provisa.transpiler.router import Route
 
+    _check_shared(plan)  # first: a caller's own answer is refused as that, whatever ran it
     if plan.route != Route.DIRECT or plan.source_id == "provisa-admin":
         raise kept_reads.Pythons(f"its route is {plan.route}, its source {plan.source_id}")
     if kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
