@@ -205,17 +205,31 @@ class ObservedStatement(Begun):
         """The statement with a parameter for each value of it, what each is bound to, and the
         role's own session values. ``given``: the values the request gives it, in the order it
         binds them; ``names``: of each it binds anew, by its number, the variable and its type."""
-        values = list(plan.exec_params or [])
-        if len(values) < len(given) or not all(map(_same, values, given)):
-            raise kept_reads.Pythons("the pipeline changed the values the request gave")
-        slots: list[tuple[Any, ...]] = [
-            ("variable", names[at][0], [], names[at][1]) if at in names else ("constant", value)
-            for at, value in enumerate(values, 1)
-        ]
-        statement, read = _session_values(plan, len(values))
-        constants = _constants(role, read, secured=self.secured)
-        slots += [("session", name) for name, _value in read]
-        return statement, slots, constants
+        return statement_slots(plan, role, given, names, secured=self.secured)
+
+
+def statement_slots(
+    plan: Any,
+    role: dict[str, Any],
+    given: list[Any],
+    names: Mapping[int, tuple[str, str]],
+    *,
+    secured: bool,
+    engine: Any = None,
+) -> tuple[Any, list[tuple[Any, ...]], list[tuple[str, str]]]:
+    """:meth:`ObservedStatement.slots`, for a caller that signed in or not (``secured``).
+    ``engine``: the one that runs it, of a read no source answers itself."""
+    values = list(plan.exec_params or [])
+    if len(values) < len(given) or not all(map(_same, values, given)):
+        raise kept_reads.Pythons("the pipeline changed the values the request gave")
+    slots: list[tuple[Any, ...]] = [
+        ("variable", names[at][0], [], names[at][1]) if at in names else ("constant", value)
+        for at, value in enumerate(values, 1)
+    ]
+    statement, read = _session_values(plan, len(values), engine)
+    constants = _constants(role, read, secured=secured)
+    slots += [("session", name) for name, _value in read]
+    return statement, slots, constants
 
 
 @dataclass(frozen=True)
@@ -322,22 +336,30 @@ async def observe(raw_request: Request) -> ObservedSql | None:
 def _check_plan(plan: Any, result: Any, state: Any) -> None:
     """Whether the request was one read on a PostgreSQL source's own connection, whose rows the
     encoder reads from libpq."""
-    from provisa.pgwire.served_plan import NOT_KEPT
     from provisa.transpiler.router import Route
+
+    _check_shared(plan)  # first: a caller's own answer is refused as that, whatever ran it
+    if plan.route != Route.DIRECT or plan.source_id == "provisa-admin":
+        raise kept_reads.Pythons(f"its route is {plan.route}, its source {plan.source_id}")
+    if kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
+        raise kept_reads.Pythons("its source's Python driver runs its statement")
+    check_kept_plan(plan, result.libpq_columns, state)
+
+
+def check_kept_plan(plan: Any, libpq_columns: Any, state: Any) -> None:
+    """Whether nothing but ``plan`` answers its statement, and any caller of its role: Bolt's kept
+    reads too, whose plan may be an engine's."""
+    from provisa.pgwire.served_plan import NOT_KEPT
 
     kept_reads.check_answer(plan, cached=False, probed=True, sessions=True)
     _check_shared(plan)
-    if plan.route != Route.DIRECT or plan.source_id == "provisa-admin":
-        raise kept_reads.Pythons(f"its route is {plan.route}, its source {plan.source_id}")
     # What a front checks of itself or the adapter judges on each request; pgwire's kept plans,
     # which nothing judges, hold none of them.
     judged = {"auto_deliver", "engine_landing", "replicas_read", "reads_session"}
     for name in NOT_KEPT:
         if name not in judged and getattr(plan, name):
             raise kept_reads.Pythons(f"its plan has {name}")
-    if kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
-        raise kept_reads.Pythons("its source's Python driver runs its statement")
-    kept_reads.check_route(plan, result.libpq_columns, state)
+    kept_reads.check_route(plan, libpq_columns, state)
 
 
 def _check_shared(plan: Any) -> None:
@@ -434,7 +456,9 @@ def _decided_by_role() -> frozenset[str]:
     return frozenset(decided)
 
 
-def _session_values(plan: Any, before: int) -> tuple[Any, list[tuple[str, str | None]]]:
+def _session_values(
+    plan: Any, before: int, engine: Any = None
+) -> tuple[Any, list[tuple[str, str | None]]]:
     """``plan``'s statement with parameters, numbered after its ``before`` values, in the places of
     the literals of the caller's session, and for each the variable it is of and the value it was.
 
@@ -444,15 +468,18 @@ def _session_values(plan: Any, before: int) -> tuple[Any, list[tuple[str, str | 
 
     ``Pythons`` unless every place such a value reached is known: each stands compared with a
     column, there are as many as the governed statement holds, and no other text of the statement
-    is one of them unmarked."""
+    is one of them unmarked. ``engine``: the one that runs the statement, when one does."""
     from provisa.core.request_context import OWNED_PRODUCTS_VAR
+    from provisa.transpiler.transpile import Lowered
 
+    # REQ-2404: an engine's as its read pool runs it (PgFederationRuntime.lent_read).
+    run = plan.direct if engine is None else Lowered(plan.physical_tree, engine.dialect)
     read = plan.session_read - _decided_by_role()
     if not read:
-        return plan.direct, []
+        return run, []
     if OWNED_PRODUCTS_VAR in read:
         raise kept_reads.Pythons("it reads a list of the caller's own")
-    tree = plan.direct.tree.copy()
+    tree = run.tree.copy()
     marked = _marked(tree, read)
     governed = _marked(plan.governed_tree, read)
     if Counter(n for n, _ in marked) != Counter(n for n, _ in governed) or {
@@ -475,7 +502,7 @@ def _session_values(plan: Any, before: int) -> tuple[Any, list[tuple[str, str | 
             at = numbers[name, place] = before + len(numbers) + 1
             values.append((name, node.name if isinstance(node, exp.Literal) else None))
         node.replace(exp.Parameter(this=exp.Literal.number(at)))
-    return dataclasses.replace(plan.direct, tree=tree), values
+    return dataclasses.replace(run, tree=tree), values
 
 
 def _place(node: exp.Expr) -> tuple[exp.Expr, int | None]:

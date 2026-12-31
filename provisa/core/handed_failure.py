@@ -19,7 +19,8 @@ and the audit record are what Python makes of it."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -38,6 +39,16 @@ def bind(read: int, error: Callable[[], BaseException]) -> None:
     """The current request's read numbered ``read`` (from 0, as they begin) fails with
     ``error()``. The request's own context ends it."""
     _handed.set(_Handed(read, error))
+
+
+@contextmanager
+def handed(read: int, error: Callable[[], BaseException]) -> Generator[None]:
+    """:func:`bind` for what is enclosed alone: a transport whose requests share one context."""
+    token = _handed.set(_Handed(read, error))
+    try:
+        yield
+    finally:
+        _handed.reset(token)
 
 
 def raise_for_read() -> None:

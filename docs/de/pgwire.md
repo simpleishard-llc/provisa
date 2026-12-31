@@ -146,7 +146,7 @@ DROP TABLE busy;
 - **Schreiben** mit `INSERT ... VALUES`, `INSERT ... SELECT`, `UPDATE` und `DELETE`, ohne `RETURNING` und ohne `FROM`. Ein Schreibvorgang in eine temporäre Tabelle ist keine Mutation. Er erreicht keine Quelle und keine Daten der Umgebung, funktioniert also unabhängig vom Mutationsverhalten der Umgebung und braucht kein Schreibrecht.
 - **Lesen** über ihren Namen, allein oder mit Tabellen des Modells gejoint. Die Engine berechnet den Lesevorgang.
 - **Lebensdauer.** Eine temporäre Tabelle ist kein Modellobjekt, keine andere Sitzung sieht sie, und sie endet mit der Sitzung. Bei pgwire ist eine Sitzung die Verbindung. Auf einer Oberfläche ohne eigene Verbindung (SQL über HTTP, Flight, MCP) ist eine Sitzung eine Anfrage, sodass eine temporäre Tabelle für die gemeinsam in dieser Anfrage gesendeten Anweisungen lebt.
-- **Speicherung.** Die Zeilen liegen in einem eigenen Schema der Sitzung im Store der Engine und werden gelöscht, wenn die Sitzung endet. Ein `INSERT`, `UPDATE` oder `DELETE` schreibt die ganze Tabelle über die Engine neu, sodass eine temporäre Tabelle für Arbeitsdaten taugt, nicht für große, zeilenweise geschriebene Tabellen. Ein Prozess, der anhält, ohne seine Sitzungen zu beenden, lässt deren Schemas im Store zurück; sie werden entfernt, wenn die Umgebung außer Betrieb geht.
+- **Speicherung.** Die Zeilen liegen in einem eigenen Schema der Sitzung im Store der Engine und werden gelöscht, wenn die Sitzung endet. Ein `INSERT`, `UPDATE` oder `DELETE` schreibt die ganze Tabelle über die Engine neu, sodass eine temporäre Tabelle für Arbeitsdaten taugt. Vermeiden Sie sie für eine große, zeilenweise geschriebene Tabelle. Ein Prozess, der anhält, ohne seine Sitzungen zu beenden, lässt deren Schemas im Store zurück; sie werden entfernt, wenn die Umgebung außer Betrieb geht.
 
 Dieselben Anweisungen funktionieren auf jeder SQL-Oberfläche, weil sie in der Pipeline behandelt werden, die alle teilen.
 
@@ -162,7 +162,7 @@ Zeilen einer bestehenden registrierten Tabelle werden über pgwire wie auf jeder
 
 `TRUNCATE` ist ebenfalls ein Datenschreibvorgang, wird als solcher ausgeführt und nie in ein `DELETE` umgeschrieben. Es braucht das Recht `write`, eine `delete`-Berechtigung über jede Zeile der Tabelle und eine Quelle, die Deletes unterstützt. Es leert jeweils eine Tabelle, und eine Rolle, deren Berechtigung die Zeilen einschränkt (ein Prädikat `rows` oder der Zeilenfilter der Rolle, wo die Berechtigung keines angibt), wird abgelehnt, da ein `TRUNCATE` das Prädikat nicht anwenden kann: Verwenden Sie `DELETE`, das es anwendet.
 
-Was nicht entschieden werden kann, wird namentlich abgelehnt statt im Zweifel zugelassen (ein `INSERT … SELECT`, ein Wert, der weder Literal noch gebundener Parameter ist, ein Filter, der eine Spalte liest, die die Anweisung nicht liefert).
+Was nicht entschieden werden kann, wird abgelehnt statt im Zweifel zugelassen (ein `INSERT … SELECT`, ein Wert, der weder Literal noch gebundener Parameter ist, ein Filter, der eine Spalte liest, die die Anweisung nicht liefert).
 
 ### lastval() und Sequenzfunktionen {: #lastval-and-sequence-functions }
 
@@ -178,7 +178,7 @@ Die erzeugten Spalten werden beim Ausführen des Inserts aus dem eigenen Katalog
 
 Eine Zeile, die der erzeugten Spalte einen eigenen Wert gibt, erzeugt keinen, und die Sitzung behält den Wert, den sie hatte. Bei PostgreSQL wird ein `INSERT … ON CONFLICT` nicht umgeschrieben: Die Quelle zieht einen Wert für eine Zeile, die sie dann überspringt oder aktualisiert, was nichts von dem zeigt, was sie zurückgibt, also behält die Sitzung den Wert, den sie hatte.
 
-`nextval`, `currval` und `setval` werden bei jeder Quelle namentlich abgelehnt (Provisa bildet die Sequenzen einer Quelle nicht ab).
+`nextval`, `currval` und `setval` werden bei jeder Quelle abgelehnt (Provisa bildet die Sequenzen einer Quelle nicht ab).
 
 ### COPY
 
@@ -198,6 +198,18 @@ Unterstützte Formate: `text` (tabulatorgetrennt, Standard), `csv` und `binary`,
 
 **COPY FROM STDIN** ist ein Datenschreibvorgang in eine bestehende registrierte Tabelle. Er wird durch dieselbe Schreibzulassung zugelassen wie ein `INSERT` derselben Zeilen, mit der zusätzlichen Bedingung, dass die `insert`-Berechtigung keine Presets hat (siehe [Datenschreibvorgänge](#data-writes-insert-update-delete-merge-copy-from-stdin)). Er liest `text` (Standard) und `csv`. Jedes andere Format wird mit SQLSTATE 0A000 unter Nennung des Formats abgelehnt, bevor Daten gesendet werden.
 
+Die Zeilen werden gesammelt geschrieben, nie mit einer Anweisung je Zeile:
+
+| Quelle | Wie die Zeilen geschrieben werden | Wenn das Laden scheitert |
+| --- | --- | --- |
+| PostgreSQL, CockroachDB, YugabyteDB, Greenplum | Das eigene `COPY` der Quelle, in einer Transaktion. Eine Sicht, eine Fremdtabelle, eine Tabelle mit Regeln oder Sicherheit auf Zeilenebene und eine Identitätsspalte mit `GENERATED ALWAYS` bekommen stattdessen `INSERT`-Anweisungen mit vielen Zeilen, weil sich ein `COPY` in sie von einem `INSERT` unterscheidet. Ebenso jede Tabelle eines Servers, der älter ist als PostgreSQL 10 (Greenplum 6) | Keine Zeile bleibt zurück |
+| MySQL, MariaDB, TiDB, SingleStore | `INSERT`-Anweisungen mit vielen Zeilen, in einer Transaktion | Keine Zeile bleibt zurück. Eine Tabelle, deren Storage-Engine keine Transaktionen kennt (MyISAM), kann Zeilen behalten, und der Fehler sagt das |
+| SQL Server, Azure Synapse, Microsoft Fabric, Oracle, Redshift, SAP HANA, Snowflake, BigQuery, Exasol, DuckDB, SQLite | Batches mit vielen Zeilen, in einer Transaktion | Keine Zeile bleibt zurück |
+| Eine JDBC-Quelle mit einer `jdbc:`-URL | JDBC-Batches, in einer Transaktion, wo der Treiber meldet, dass die Datenbank sie kennt | Keine Zeile bleibt zurück, wo die Datenbank Transaktionen hat, sonst können Zeilen zurückbleiben |
+| Salesforce, SharePoint und jede andere Quelle, in die über ihren eigenen pgwire-Server geschrieben wird; ClickHouse, Databricks, Hive, Athena, Spark, Trino, Qdrant; eine JDBC-Quelle, deren URL eine andere Datenbank nennt | `INSERT`-Anweisungen mit vielen Zeilen, jede beim Ausführen festgeschrieben | **Zeilen können zurückbleiben** |
+
+Wo Zeilen zurückbleiben können, gibt der Fehler die eigene Meldung der Quelle an, gefolgt von `rows written before the failure may remain`. Sehen Sie nach, was die Tabelle enthält, bevor Sie den Ladevorgang erneut senden, sonst werden die verbliebenen Zeilen doppelt geschrieben.
+
 ### Transaktionen und Sitzungsbefehle {: #transactions-and-session-commands }
 
 SET, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE, DISCARD, RESET und DEALLOCATE werden abgefangen und mit einem leeren Erfolg beantwortet. Der Server hält keinen Transaktionszustand, es gibt also keine Transaktionsisolation und kein Rollback.
@@ -213,7 +225,7 @@ Ein Feature hat ein Lese-Polyfill, ein Schreib-Polyfill oder beides.
 - **Lese-Polyfill.** Wie Provisa die Werte und Operationen des Features auf der Engine berechnet und zurückgibt. `array_length` auf DuckDB läuft zum Beispiel als die eigenen Listenfunktionen von DuckDB.
 - **Schreib-Polyfill.** Wie die Werte des Features zur Engine gelangen: in Literalen, Parametern, Prädikaten sowie in `INSERT` und `UPDATE`.
 
-Ein Polyfill kann Einschränkungen haben, jede ein ausdrücklich genannter Unterschied zu PostgreSQL. Ein Feature, das Provisa auf einer Engine nicht per Polyfill nachliefern kann, wird namentlich abgelehnt, und Ihr Client erhält den SQLSTATE und die Meldung, die das Raster dafür nennt.
+Ein Polyfill kann Einschränkungen haben, jede ein ausdrücklich genannter Unterschied zu PostgreSQL. Ein Feature, das Provisa auf einer Engine nicht per Polyfill nachliefern kann, wird abgelehnt, und Ihr Client erhält den SQLSTATE und die Meldung, die das Raster dafür nennt.
 
 Die [Polyfill-Seiten](conformance/polyfill/index.md) enthalten das Raster, eine Seite pro Engine. Jede listet jedes Feature mit einem Polyfill oder einer Einschränkung auf dieser Engine auf, mit seinem Lese-Polyfill, Schreib-Polyfill und deren Einschränkungen. Ein Feature, das eine Engine nativ und ohne Unterschied beherrscht, entfällt und wird oben auf der Seite gezählt. Die Seiten werden aus demselben Raster generiert, das der Übersetzer liest, sodass das, was sie ausgeben, auch das ist, was läuft.
 
@@ -231,7 +243,7 @@ Abgefangene Tabellen:
 
 **pg_catalog.** `pg_namespace`, `pg_class`, `pg_attribute`, `pg_type`, `pg_attrdef`, `pg_description`, `pg_index`, `pg_constraint`, `pg_proc`, `pg_roles`, `pg_auth_members`, `pg_database`, `pg_settings`, `pg_tables`, `pg_stat_user_tables`, `pg_statio_user_tables`, `pg_am`, `pg_extension`, `pg_enum`, `pg_stat_activity`
 
-`pg_constraint` wird mit echten PK- und FK-Daten befüllt, die aus den Feldern `pk_columns` und `joins` des Domänenmodells abgeleitet werden. BI-Tools, die Fremdschlüsselbeziehungen untersuchen (Tableau, DBeaver usw.), sehen den Join-Graphen, den Provisa kennt. Einspaltige Joins zwischen demselben Quelle/Ziel-Paar, deren Zielspalten zusammen den zusammengesetzten Primärschlüssel des Ziels bilden, werden zu einer einzigen FK-Zeile mit mehrelementigen `conkey`/`confkey`-Arrays zusammengefasst.
+`pg_constraint` wird mit echten PK- und FK-Daten befüllt, die aus den Feldern `pk_columns` und `joins` des Domänenmodells abgeleitet werden. BI-Tools, die Fremdschlüsselbeziehungen untersuchen (Tableau, DBeaver usw.), sehen den Join-Graphen, den Provisa kennt. Eine Beziehung über mehrere Spalten ist eine FK-Zeile mit mehrelementigen `conkey`/`confkey`-Arrays, in der Spaltenreihenfolge der Beziehung. Auch einspaltige Joins zwischen denselben zwei Tabellen werden zu einer solchen Zeile, wenn ihre Zielspalten zusammen den zusammengesetzten Primärschlüssel des Ziels bilden.
 
 Eine Junction-Beziehung erzeugt keine FK-Zeile. Sie ist eine Kante über eine assoziative Tabelle, und `pg_constraint` hat keine Form für zwei Hops, daher lässt das Domänenmodell sie in `joins` weg, und die Junction-Tabelle erscheint als gewöhnliche Tabelle mit eigenen Fremdschlüsseln zu beiden Enden. SQL-Clients erreichen sie, indem sie diese Tabelle joinen; Cypher-Clients traversieren sie als eine Beziehung.
 

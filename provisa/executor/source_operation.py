@@ -708,13 +708,10 @@ def writes_called_in(tree, commands: dict) -> list[str]:
     FROM, a value in a projection, an argument -- by command name (REQ-1924)."""
     import sqlglot.expressions as exp
 
-    return sorted(
-        {
-            node.name
-            for node in tree.find_all(exp.Anonymous)
-            if _writes(commands.get(node.name) or {})
-        }
-    )
+    from provisa.executor.command_localize import called_name
+
+    called = (called_name(node, commands) for node in tree.find_all(exp.Anonymous))
+    return sorted({name for name in called if name is not None and _writes(commands[name])})
 
 
 def refuse_writes_in_definition(sql: str, commands: dict, what: str) -> None:

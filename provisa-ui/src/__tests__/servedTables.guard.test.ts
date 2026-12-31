@@ -194,7 +194,7 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   // A file held for its source.
   "pages/sources/sourceUpload.ts": ["uploadSourceFile"],
   // Queries.
-  "plugins/table-view.tsx": ["fetchServerCsv", "fetchPage"],
+  "plugins/table-view.tsx": ["fetchPage"],
   "api/actions.ts": ["testAction"],
   "api/admin.ts": [
     // The SQL of a suggested view and its counts: read, not saved.

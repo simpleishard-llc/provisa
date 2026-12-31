@@ -114,7 +114,7 @@ The row type gives the columns:
 - In Python a row type is a dataclass, a `TypedDict`, a `NamedTuple`, a Pydantic model or any class with annotated fields. A Pydantic model's rows are sent as `model_dump(by_alias=True)` gives them, so a field with an alias becomes a column named by its alias.
 - In TypeScript a row type is an interface, a type alias or a class.
 - A `@table` function can also return or yield Arrow instead of rows: a pyarrow `Table`, `RecordBatch` or `RecordBatchReader` in Python, or an apache-arrow `Table` or `RecordBatch` in Node. Arrow is sent as it is, its columns matched to the row type's by name, and any column the row type doesn't declare is dropped. Python casts each column to its declared type; in Node each column must already have it.
-- A decimal column holds up to 29 whole digits and 9 decimal places. A value with more is refused by name and never rounded.
+- A decimal column holds up to 29 whole digits and 9 decimal places. A value with more is refused and never rounded.
 - A field's own documentation becomes its column's description when you register the table: a Pydantic `Field(description=...)`, or a doc comment on a TypeScript property.
 - A loose row type (`Any` or a `dict` in Python, `any`, `unknown` or a `Record` in TypeScript) has no columns to read, so it is refused, naming the function. Declare a typed row whose fields are the columns. A single field of a typed row may be loose; it becomes a JSON column.
 
@@ -249,7 +249,7 @@ WHERE _nf_account_id = 'A-1042'
 - A field with a default is optional. Leave it out and your default applies.
 - A field's own documentation (a Pydantic `Field(description=...)`, a doc comment on a TypeScript property) becomes its parameter's description.
 - A steward can still make an optional one required.
-- A parameter is an input, never a filter. A field named like a return column, such as `region`, is the `_nf_region` input. A condition on the `region` column reaches your function through its read context.
+- A parameter is an input. It doesn't filter the rows. A field named like a return column, such as `region`, is the `_nf_region` input. A condition on the `region` column reaches your function through its read context.
 
 Commands and `@columns` functions keep their own parameters, each its own argument.
 
@@ -883,7 +883,7 @@ Code with dependencies needs a lockfile, and every install follows it exactly. W
 - **Carried or given.** Code that carries its own lockfile installs from it: a Git repository, upload or folder with one, or an npm package whose author published `npm-shrinkwrap.json` (npm never publishes `package-lock.json`). Most npm packages, and Python packages from PyPI, carry none, so give a lockfile beside them.
 - **Why it matters.** Without one, two installs of the same code can differ, and a test that passes today can fail tomorrow on a new dependency version.
 - **A built image is fixed already.** Once you [build the source's image](#running-on-a-remote-host), its dependencies are inside it. A lockfile matters for dev mode and for each new build.
-- **No install scripts.** npm installs with `--ignore-scripts`, and Python installs wheels only, never building from a source distribution. Go runs no code while it fetches modules, and every module is checked against the code's `go.sum`; one it does not cover is refused by name.
+- **No install scripts.** npm installs with `--ignore-scripts`, and Python installs wheels only. Go runs no code while it fetches modules, and every module is checked against the code's `go.sum`; one it does not cover is refused.
 - **Your registries.** Packages come from your organization's own npm registries, PyPI indexes, Go module proxies and Git hosts, entered once under **Admin → Package registries**. The public npm registry, PyPI and Go module proxy need no entry. See [Package Registries](package-registries.md).
 - **Cached.** An install is cached by the code's content hash, so the same code installs once.
 
@@ -1114,7 +1114,7 @@ The SDK tab registers the function with `provisa.dev/sdk/go`, an ordinary module
 
 - Rust code is a library crate. Provisa compiles your crate into its host once per version of the code, with the pinned Rust toolchain. A `rust-version` newer than that toolchain is refused.
 - Tags go in the `///` doc comment, each on a line of its own, and types come from the function's signature. A `pub fn` at the crate's root is offered; a function in a module, or one that is not `pub`, is not.
-- A `@table` or `@stream` function takes nothing, one struct of its inputs, its read context, or its inputs and then its read context. An `Option` field is an optional input; any other field is required. A command takes its parameters by value, never borrowed.
+- A `@table` or `@stream` function takes nothing, one struct of its inputs, its read context, or its inputs and then its read context. An `Option` field is an optional input; any other field is required. A command takes its parameters by value.
 - The read context is a struct you declare and name `ReadContext`, with the fields of [the read context](#read-context) you read. Provisa knows it by its name and gives it the context serde makes of it.
 - A field is named as serde names it: `rename`, `rename_all`, `skip`, `flatten` and `default` are read.
 - A `@table` returns a `Vec<T>` or an `impl Iterator<Item = T>`. A `@stream` returns an iterator; an item that is a `Result` ends the stream with its error. A trailing `Result<T, E>` is how a function fails.
@@ -1314,7 +1314,7 @@ In Go the calls have the same names, capitalized (`ps.Cache.Set`, `ps.HTTP.Get`,
 
 #### Secrets {: #secrets }
 
-A key for a paid API belongs in your organization's vault, not in the code.
+A key for a paid API belongs in your organization's vault.
 
 - Under **Secrets** on the source's form, pick the organization secrets the code may read. In a config file, list them in the source's mapping:
 
@@ -1340,7 +1340,7 @@ const key = await (await fetch(`${process.env.PROVISA_SERVICES}/secrets/openrout
 - `PROVISA_SERVICES` is the one environment variable your code gets. The request goes through the same egress proxy as the rest of its traffic, and the proxy answers it itself; nothing else of Provisa is reachable that way.
 - The address carries a token only this source's worker holds. It reads only the names the source lists, and stops working when the worker stops.
 - Each read resolves the secret in the vault at that moment, so a rotated secret takes effect on the next read.
-- A name the source doesn't list is refused, and so is a secret that can't be resolved. The refusal names the secret, never its value.
+- A name the source doesn't list is refused, and so is a secret that can't be resolved. The refusal names the secret and leaves out its value.
 - Every read is recorded in the organization's audit trail with the source, the name and the time. No value is ever written to a log.
 - The host the API is on still has to be on the egress allow-list.
 
@@ -1765,7 +1765,7 @@ A command whose kind is `query`. Used for code resolvers and for commands that r
 
 **`@columns`**
 
-A batch column transform. Each parameter is one input column—a list of values in row order—and the function returns one result object per input row.
+A batch column transform. Each parameter is one input column, given as a list of values in row order, and the function returns one result object per input row.
 
 === "Docstring"
 
@@ -2011,7 +2011,7 @@ Declares a setup value the code needs. Whoever adds the source fills it in. Stac
 
 **`@discover`**
 
-A single function whose return value—a `provisa_services.Discovered`—generates tables, queries and commands at read time. The generated items share one handler function per kind.
+A single function whose return value, a `provisa_services.Discovered`, generates tables, queries and commands at read time. The generated items share one handler function per kind.
 
 The SDK has no `@discover` decorator: write it in the docstring. `@discover` is available in Python only.
 
@@ -3203,7 +3203,7 @@ A `@stream` function returns `iter.Seq2[T, error]`. An item yielded with a non-n
 
 **`@discover`**
 
-Not offered for Go: `@discover` is read from a Python code source only, and a Go function tagged with it is refused by name.
+Not offered for Go: `@discover` is read from a Python code source only, and a Go function tagged with it is refused.
 
 #### Field naming
 
