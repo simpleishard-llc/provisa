@@ -55,9 +55,15 @@ async def held(
     place. ``read_as`` is how ``role`` read every table as the turn began
     (``standing_approval.reads_as_every``). The rows unused for :data:`IDLE` are deleted."""
     from provisa.encryption.runtime import encryption_service
+    from provisa.security.redaction import note_live_credential
 
     now = datetime.now(UTC)
-    ref = secrets.token_urlsafe(32)
+    ref = note_live_credential(
+        "paused_answer",
+        secrets.token_urlsafe(32),
+        expires_in=IDLE.total_seconds(),
+        one_time=True,
+    )
     rounds = {
         "before": event["prior_messages"],
         "said": event["assistant_content"],
