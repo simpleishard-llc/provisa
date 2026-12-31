@@ -20,6 +20,9 @@ Rules:
           of one of the product's own (transpiler.server_functions), or of ``fail`` with more
           than one argument, which names the error it raises.
   V008 – No name of Provisa's own (``_provisa_...``) for a table, a column, a CTE or an output.
+  V009 – No call, in a statement as its caller wrote it, of a function that is none of
+          PostgreSQL's, the engine's or Provisa's, nor a query command the role may use
+          (called_functions, judged before the statement is prepared).
 
 Security model / layer responsibilities:
   Layer 0 – Introspection filtering (schema_gen): the GraphQL schema, SQL catalog, and
@@ -668,7 +671,7 @@ def _client_call(target: exp.Expr, table_functions: Collection[str]) -> bool:
     if isinstance(target, exp.Anonymous):
         name = target.name.lower()
         quoted = isinstance(target.this, exp.Identifier) and target.this.quoted
-        if quoted and target.name != name and name in _postgres_functions():
+        if quoted and target.name != name and name in postgres_functions():
             return False
         return name in table_functions
     written = _TYPED_TABLE_FUNCTIONS.get(type(target))
@@ -693,7 +696,7 @@ _JSON_ROWS = frozenset(
 
 
 @functools.cache
-def _postgres_functions() -> frozenset[str]:
+def postgres_functions() -> frozenset[str]:
     """The name of every function PostgreSQL ships."""
     from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
 
@@ -723,14 +726,14 @@ def _lateral_violation(  # REQ-001, REQ-266
         or (
             isinstance(call, exp.Func)
             and _client_call(call, table_functions)
-            and pg_call_name(call) in _postgres_functions()
+            and pg_call_name(call) in postgres_functions()
         )
     ):
         return None
-    return _not_governed(call)
+    return not_governed(call)
 
 
-def _not_governed(call: exp.Expr) -> ValidationViolation:
+def not_governed(call: exp.Expr) -> ValidationViolation:
     fn = pg_call_name(call).upper() if isinstance(call, exp.Func) else "?"
     return ValidationViolation("V006", f"Table function {fn!r} is not a governed relation")
 
@@ -923,7 +926,7 @@ def _check_registered_relations(  # REQ-001, REQ-266
         if view_commands and view_command(tbl, view_commands) is not None:
             continue  # REQ-2249: its table arguments are judged as the view's inputs
         if not isinstance(target, exp.Identifier):
-            violations.append(_not_governed(target))
+            violations.append(not_governed(target))
             continue
         if names_a_cte_in_scope(tbl):
             continue  # a CTE, the statement's own or an embedded statement's (EXISTS, COLLECT)
@@ -2073,6 +2076,13 @@ _NOT_SERVED = {
     "own": "it is the product's own",
     "named": "with more than one argument it raises an error under a name the statement chooses",
 }
+
+
+def not_served(name: str, why: str) -> ValidationViolation:
+    """V007 of the function ``name``, for the reason ``why`` (:data:`_NOT_SERVED`)."""
+    return ValidationViolation("V007", f"Function {name!r} is not served: {_NOT_SERVED[why]}")
+
+
 #: A function that raises an error of the code its first argument gives (Trino's ``fail(code,
 #: message)``): the name of that error is what a source's error is told by, so a statement could
 #: choose it by a row's value.
@@ -2106,10 +2116,7 @@ def _check_server_functions(tree: exp.Expr) -> list[ValidationViolation]:  # REQ
             refused[name] = why
         elif name == _NAMES_ITS_ERROR and len(call.expressions) > 1:
             refused[name] = "named"
-    return [
-        ValidationViolation("V007", f"Function {name!r} is not served: {_NOT_SERVED[why]}")
-        for name, why in sorted(refused.items())
-    ]
+    return [not_served(name, why) for name, why in sorted(refused.items())]
 
 
 def _check_masked_in_xmltable(  # REQ-040, REQ-2167

@@ -616,6 +616,42 @@ GROUP BY "order_id", "customer_id"
 模型本身不决定方法论。粒度、一致性、SCD 选择以及 hub/satellite 拆分仍然是建模者的
 决定。Provisa 只负责执行。
 
+## 计算列 {: #computed-columns }
+
+**计算列**是由同一行的其他列得出的值，例如全名或净额。您在表上写一次，每个读取它的查询都得到同样的定义。
+
+在 Tables 页面打开该表，编辑它，然后在其 Columns 部分选择 **Computed column**。给列一个名称和一个表达式，然后保存该表。在配置文件中，把它列在表之下：
+
+```yaml
+tables:
+  - source_id: sales-pg
+    domain_id: sales
+    schema: public
+    table: orders
+    columns:
+      - name: amount
+      - name: discount
+    computed_columns:
+      - name: net_amount
+        expression: "amount - coalesce(discount, 0)"
+      - name: is_large
+        expression: "net_amount > 10000"
+```
+
+无论表由哪个数据库保存，表达式都是 PostgreSQL SQL。它可以使用另一个计算列，就像这里的 `is_large`。聚合、窗口函数、子查询以及其他表的列在保存时会被拒绝，相互依赖的两列也是如此。跨多行的聚合应放在[指标](#metrics)中。
+
+在 SQL 中，计算列像任何已存储的列一样按名称读取：可用于选择列表、过滤、联接、分组或排序。它是只读的。
+
+```sql
+SELECT is_large, sum(net_amount)
+FROM sales.orders
+GROUP BY is_large;
+```
+
+该值由您的角色可以读取的内容算出。如果它使用的某一列对您脱敏，表达式看到的就是脱敏后的值。如果那一列对您隐藏，计算列也会隐藏。规则也可以对计算列本身进行脱敏或隐藏。
+
+当数据源能够精确计算表达式时，Provisa 会把它发送给数据源。否则由引擎根据它读取的列计算。`EXPLAIN` 会说明每个计算列属于哪种情况。在[血缘](lineage.md)中，计算列作为单独的一步，位于已存储的列与读取它的对象之间，其表达式标在连线上。
+
 ## 指标（Metrics） {: #metrics }
 
 **指标**是一个具名、受治理的聚合定义，本身没有粒度。粒度，即聚合按哪些维度拆分，由调用方在查询时绑定，而不是在定义时确定。这正是指标与视图的区别：视图在创建时就固定了粒度，指标则在被查询之前一直保持开放。
@@ -630,9 +666,10 @@ GROUP BY "order_id", "customer_id"
 | `description` | 否 | 人类可读的业务定义 |
 | `ai_context` | 否 | 供 AI 消费方使用的文本——投影到 MCP 工具、pg_description、GraphQL 文档以及 Ossie 导出 |
 | `visible_to` | 否 | 角色列表；默认为 `["*"]`（所有角色） |
+| `public` | 否 | `true` 会在每个域中列出该指标，而不只是在其表所属的域中。它不授予任何权限：谁能读取它仍由 `visible_to` 决定。默认为 `false` |
 | `from_fact` | — | 当指标由 fact 度量自动生成时自动设置 |
 
-表达式中的列引用必须带上表名限定（`orders.amount`，而不只是 `amount`）。未限定的列在展开指标时会直接报错，不会只给警告就放行。
+表达式中的列引用必须带上表名限定（`orders.amount`）。未限定的列在展开指标时会直接报错，不会只给警告就放行。
 
 指标仓库在每次写入时都会校验表达式。无法解析或不含任何聚合函数的表达式会被拒绝，
 永远不会被存储。
@@ -724,10 +761,7 @@ GROUP BY orders.region, orders.month
 点击 **Edit** 即可切换到内联编辑（无弹窗）。**New Metric** 会在表格上方打开一张内联
 创建卡片。删除确认是本页面上唯一的弹窗。
 
-创建/编辑表单为来源于 fact 的指标提供了一个三步选择器构建器：选择来源 fact 表（已按
-`modelingRole=fact` 过滤）、一个度量列，以及一个聚合函数（`SUM`、`AVG`、`COUNT`、
-`MIN`、`MAX`）。数据类型自动推导：`COUNT → bigint`、`AVG → numeric`、`SUM/MIN/MAX → the measure column's type`（度量列本身的类型）。
-表达式文本区仍是任意表达式的逃生出口。
+创建/编辑表单为来源于 fact 的指标提供了一个三步选择器构建器：选择来源 fact 表（已按 `modelingRole=fact` 过滤）、一个度量列，以及一个聚合函数（`SUM`、`AVG`、`COUNT`、 `MIN`、`MAX`）。数据类型自动推导：`COUNT → bigint`、`AVG → numeric`、`SUM/MIN/MAX → the measure column's type`（度量列本身的类型）。 其他情况请自己输入表达式。
 
 ## 在引擎之间迁移 {: #moving-between-engines }
 

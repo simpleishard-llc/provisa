@@ -1,6 +1,6 @@
 # Referência da CLI {: #cli-reference }
 
-O comando `provisa` é o único ponto de entrada do nível embarcado instalado via pip. Ele inicia o runtime, gerencia licenças, dispara a publicação de metadados, implanta modelos, consulta qualquer porta de entrada e controla o banner de manutenção. Você não precisa de Docker, Node nem serviços externos.
+O comando `provisa` é o único ponto de entrada do nível embarcado instalado via pip. Ele inicia o runtime, gerencia licenças, dispara a publicação de metadados, implanta modelos, consulta a instância em qualquer uma das linguagens que ela fala e controla o banner de manutenção. Você não precisa de Docker, Node nem serviços externos.
 
 O Provisa está no PyPI. Instale-o com o extra `embedded`, que também traz as extensões DuckDB offline
 e o model store PostgreSQL embutido:
@@ -61,9 +61,7 @@ export PROVISA_API_URL=https://acme.provisa.org
 export PROVISA_API_TOKEN=<token>
 ```
 
-Subcomandos que aceitam essas flags: `api`, `query`, `explain`, `metadata export`, todo subcomando
-`env` (`list`, `show`, `create`, `delete`, `diff`, `merge`, `deploy`, `revert`, `redo`,
-`fetch`, `push`, `pull`), `maintenance on`, `maintenance off`, `maintenance status`.
+Subcomandos que aceitam essas flags: `api`, `query`, `explain`, `metadata export`, todo subcomando `env` (`list`, `show`, `create`, `delete`, `bind`, `diff`, `merge`, `deploy`, `revert`, `redo`, `fetch`, `push`, `pull`), `maintenance on`, `maintenance off`, `maintenance status`.
 
 ---
 
@@ -249,7 +247,7 @@ provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SEC
 | `--token` | Token bearer; padrão `$PROVISA_API_TOKEN` |
 | `--timeout` | Padrão 30 s |
 
-A saída padrão é o corpo da resposta, byte a byte, tanto em caso de sucesso quanto de recusa, de modo que o código de erro de uma recusa fica ali para ser lido. O status HTTP não é ecoado, a menos que seja um erro, que imprime `HTTP <status>` no stderr.
+A saída padrão é o corpo da resposta, byte a byte, tanto em caso de recusa quanto de sucesso, de modo que o código de erro de uma recusa fica ali para ser lido. O status HTTP não é ecoado, a menos que seja um erro, que imprime `HTTP <status>` no stderr.
 
 | Código de saída | Significado |
 | --- | --- |
@@ -276,7 +274,7 @@ provisa api POST /admin/syncing/publish \
 
 ## provisa query {: #provisa-query }
 
-Envie uma instrução em qualquer linguagem a uma instância em execução e leia a resposta. Ela passa pela mesma porta de entrada que um cliente usa, então os direitos, as regras de linha, as máscaras e as recusas do papel são os do servidor.
+Envie uma instrução em qualquer linguagem a uma instância em execução e leia a resposta. Ela passa pelo mesmo endpoint que um cliente usa (SQL sobre HTTP ou pgwire, GraphQL, Cypher sobre Bolt, SPARQL, Arrow Flight, gRPC, REST ou MCP), então os direitos, as regras de linha, as máscaras e as recusas do papel são os do servidor.
 
 Não há modo interativo. Use psql pelo pgwire para SQL e cypher-shell pelo Bolt para Cypher.
 
@@ -310,7 +308,7 @@ A saída padrão é um documento JSON, com as chaves ordenadas. O stderr traz a 
 | 3 | `--expect-refused` não foi atendido: a instrução foi respondida, ou recusada com outro código |
 | 4 | Falhou: a instância não pôde ser alcançada, ou respondeu 5xx |
 
-Passe `--expect-refused` com o código de erro completo, nunca abreviado. Uma instrução com erro de digitação também é recusada, e uma afirmação abreviada passaria nela.
+Passe `--expect-refused` com o código de erro completo. Uma instrução com erro de digitação também é recusada, e uma asserção sem código passaria nela.
 
 ```bash
 # Run a SQL query as the analyst role
@@ -390,7 +388,7 @@ merge e de remoção, o vínculo, a proteção e os direitos do chamador são do
 seja qual for a forma como a operação é invocada.
 
 ```
-provisa env {list,show,create,delete,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
+provisa env {list,show,create,delete,bind,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
 ```
 
 ### Flags que todo subcomando aceita {: #flags-every-subcommand-takes }
@@ -419,7 +417,7 @@ estaria errado.
 
 ### provisa env list
 
-Lista os ambientes da organização e o build em que cada um está. Nenhuma flag além das compartilhadas.
+Lista os ambientes da organização, com o estado de cada um e o build em que ele está. O estado é `absent`, `present, inert` (o modelo está ali e nenhuma das suas fontes está vinculada) ou `ready`, com o número de fontes vinculadas. Nenhuma flag além das compartilhadas.
 
 ```
 provisa env list --org ORG [--json]
@@ -427,8 +425,7 @@ provisa env list --org ORG [--json]
 
 ### provisa env show
 
-Mostra um ambiente e seu build atual. Sai com 1 e `environments.unknown` quando o
-ambiente não existe.
+Mostra um ambiente, o seu estado e o seu build atual. Sai com 1 e `environments.unknown` quando o ambiente não existe.
 
 ```
 provisa env show --org ORG --env ENV [--json]
@@ -468,6 +465,50 @@ provisa env delete --org ORG --env ENV [--delete-branch] [--delete-remote-branch
 | --- | --- |
 | `--delete-branch` | Exclui também seu branch |
 | `--delete-remote-branch` | Exclui também seu branch no remoto |
+
+### provisa env bind
+
+Define onde uma das fontes de um ambiente se conecta. A vinculação vale imediatamente, e a identidade precisa da capacidade `environment_data`.
+
+```
+provisa env bind --org ORG --env ENV --source SOURCE --binding {own,copied,unbound}
+                 [--host HOST] [--port PORT] [--database DATABASE] [--username USERNAME]
+                 [--path PATH] [--password-env VAR]
+```
+
+| Flag | Obrigatória | Notas |
+| --- | --- | --- |
+| `--env` | sim | Ambiente cuja fonte é vinculada. `prod` é recusado com `environments.prod_immutable` |
+| `--source` | sim | Id da fonte a vincular |
+| `--binding` | sim | `own` dá ao ambiente uma conexão própria, `copied` copia de novo a conexão do pai, e `unbound` deixa a fonte sem conexão |
+| `--host` | não | Host da conexão própria do ambiente |
+| `--port` | não | Porta da conexão própria do ambiente, um inteiro |
+| `--database` | não | Banco de dados da conexão própria do ambiente |
+| `--username` | não | Usuário da conexão própria do ambiente |
+| `--path` | não | Caminho de arquivo da conexão própria do ambiente, para uma fonte de arquivos |
+| `--password-env VAR` | não | Nome da variável de ambiente que contém a senha |
+
+As flags de conexão e `--password-env` vão com `--binding own`. Dê a conexão inteira: nada é tirado da que a fonte tinha, então uma flag omitida é salva vazia. Uma conexão sem algo de que o tipo da fonte precisa é recusada com `environments.data_refused`, nomeando o que falta, e a fonte mantém a vinculação que tinha. Uma fonte PostgreSQL precisa de `--host`, `--port` e `--database`, por exemplo. Alguns tipos precisam de configurações que não têm flag aqui, como o caminho HTTP de um warehouse do Databricks ou o registro de uma API REST. Edite essas fontes na página Sources do ambiente.
+
+Enviar uma flag de conexão ou `--password-env` com `copied` ou `unbound` é recusado com `environments.data_refused`. Como `copied` mostra as linhas reais do pai, a identidade também precisa ter permissão para lê-las lá.
+
+Não há flag `--password`, porque qualquer processo no host pode ler os argumentos de um comando. Coloque a senha em uma variável de ambiente e passe o nome da variável. Se essa variável não está definida ou está vazia, o comando sai com 1 antes de chamar a API. Cada vinculação `own` substitui a senha armazenada, então passe `--password-env` toda vez que a conexão precisar de uma; sem ela, a senha armazenada fica vazia.
+
+| Código de saída | Significado |
+| --- | --- |
+| 0 | Vinculada |
+| 1 | Recusada pela API, ou a variável de `--password-env` não está definida ou está vazia |
+| 2 | Erro de uso, como uma flag ausente ou um `--binding` desconhecido; nenhuma chamada foi feita |
+
+```bash
+# STAGING_DB_PASSWORD is set by the CI secret store
+provisa env bind --org acme --env staging --source orders --binding own \
+  --host db.staging.internal --port 5432 --database orders --username app \
+  --password-env STAGING_DB_PASSWORD
+
+# Copy the parent's connection again
+provisa env bind --org acme --env staging --source orders --binding copied
+```
 
 ### provisa env diff
 
@@ -686,6 +727,7 @@ Maintenance notice: ON
 | `provisa env show --org ORG --env ENV` | Mostra um ambiente |
 | `provisa env create --org ORG --env ENV --data-mode MODE` | Cria um ambiente a partir de outro |
 | `provisa env delete --org ORG --env ENV` | Aposenta um ambiente |
+| `provisa env bind --org ORG --env ENV --source SOURCE --binding BINDING` | Vincular uma das fontes de um ambiente |
 | `provisa env diff --org ORG --from A --into B` | Prévia de um merge (somente leitura) |
 | `provisa env merge --org ORG --from A --into B` | Faz o merge de um ambiente em outro |
 | `provisa env deploy --org ORG --env ENV --ref REF` | Implanta uma ref em um ambiente |

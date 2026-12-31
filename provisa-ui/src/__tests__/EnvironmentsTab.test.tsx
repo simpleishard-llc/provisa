@@ -532,6 +532,31 @@ describe("EnvironmentsTab", () => {
     expect(screen.getByTestId("env-pull-conflicts")).toHaveTextContent("overwriting 1 object(s)");
   });
 
+  it("names the generated views whose SQL from the remote is not used", async () => {
+    // REQ-2281: nothing collided, and somebody's SQL still did not arrive.
+    mockPull.mockResolvedValue({
+      applied: true,
+      report: {
+        added: 0,
+        changed: 0,
+        removed: 0,
+        base: "abc1234",
+        compared: true,
+        conflicts: [],
+        kept_generated: ["sales.sales_figures"],
+      },
+      sync: syncOf(),
+    });
+    render(<EnvironmentsTab title="Admin — Environments" />);
+    await openEnv("dev");
+    fireEvent.click(await screen.findByTestId("env-panel-pull-dev"));
+    await waitFor(() => expect(notifications.show).toHaveBeenCalled());
+    const said = vi.mocked(notifications.show).mock.calls.at(-1)![0];
+    render(<>{said!.message}</>);
+    expect(screen.getByTestId("env-pull-kept-generated")).toHaveTextContent("sales.sales_figures");
+    expect(screen.queryByTestId("env-pull-conflict")).toBeNull();
+  });
+
   it("names the objects a refused pull collided on", async () => {
     // REQ-1556: "the two lines diverged" is not a statement about any particular object, and the
     // objects are what whoever has to decide is deciding about.
@@ -682,6 +707,22 @@ describe("EnvironmentsTab", () => {
         retire_source: false,
         retire_remote: false,
       }),
+    );
+  });
+
+  it("names the generated views the merge writes again", async () => {
+    // REQ-2281: a generated view's SQL is what the target generates, not what the source holds.
+    mockPreview.mockResolvedValueOnce({
+      report: { added: 1, changed: 0, removed: 0, regenerated: ["sales.sales_figures"] },
+      applied: false,
+      requires_approval: false,
+    });
+    render(<EnvironmentsTab title="Admin — Environments" />);
+    await openEnv("dev");
+    fireEvent.click(await screen.findByTestId("env-panel-merge-dev"));
+    fireEvent.click(await screen.findByTestId("env-merge-preview-run"));
+    expect(await screen.findByTestId("env-merge-regenerated")).toHaveTextContent(
+      "sales.sales_figures",
     );
   });
 

@@ -67,7 +67,7 @@ literales (`constant`).
 Una arista proveniente de una llamada de comando se representa como una línea púrpura discontinua
 en la interfaz.
 
-### Debajo de la tabla registrada
+### Debajo de la tabla registrada {: #beneath-the-registered-table }
 
 Un usuario con registro de fuentes ve un salto más debajo de cada columna de origen: el campo tal como lo lee la fuente, en un recuadro para el lugar del que se lee. El recuadro lleva el logotipo y la etiqueta de tipo de la fuente, como los muestra la página Sources, y la dirección según el tipo de fuente:
 
@@ -84,7 +84,7 @@ Un usuario con registro de fuentes ve un salto más debajo de cada columna de or
 
 El campo en bruto es la ruta de campo de la columna cuando la tiene, si no su propio nombre. La arista de él a la columna registrada nombra el cambio de nombre: `path`, `alias` o `naming` (la convención de nombres). El recuadro de la tabla registrada dice cómo se sirve: `virtual`, leída en cada sentencia, o `replica`, con su TTL y cuándo se cargó por última vez. Nunca se muestran credenciales, referencias a secretos ni el usuario, la contraseña o la query de una URL. Un usuario sin registro de fuentes ve el linaje desde la tabla registrada hacia arriba.
 
-### Enlaces
+### Enlaces {: #links }
 
 Cada elemento se abre donde está definido, cuando los permisos del usuario abren esa página. Un clic en un campo abre su tabla, vista o fuente; un doble clic en un recuadro abre su relación; un clic en la arista de un comando abre el comando. Una función SQL integrada no tiene página ni enlace.
 

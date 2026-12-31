@@ -1178,9 +1178,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ops_graph"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
+]
+
+[[package]]
 name = "ops_http_graphql"
 version = "0.1.0"
 dependencies = [
+ "encoder_cells",
  "json_encoder",
  "ops_audit",
  "ops_bind",
@@ -1191,6 +1199,7 @@ dependencies = [
  "ops_runtime",
  "ops_sqliteexec",
  "ops_token",
+ "packstream_encoder",
  "pyo3",
  "tokio",
 ]
@@ -1431,6 +1440,7 @@ dependencies = [
  "ops_audit",
  "ops_bind",
  "ops_freshness",
+ "ops_graph",
  "ops_http_graphql",
  "ops_listener",
  "ops_mysqlexec",

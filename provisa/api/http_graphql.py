@@ -53,6 +53,7 @@ import json
 import logging
 import re
 import secrets
+import sys
 import threading
 import time
 from collections.abc import Callable, Collection, Generator, Iterator
@@ -178,16 +179,18 @@ class _Front:
     secured: bool
 
 
-def _under_now() -> tuple[int, int, int]:
+def under_now() -> tuple[int, int, int]:
     """The numbers a read is decided under, as they stand: ``Begun``'s ``generation``, ``sources``
     and ``tables``."""
     return model_epochs.current(), model_epochs.sources_current(), model_epochs.tables_current()
 
 
 class _Serving:
-    """This process's adapter: one, however many sockets its servers listen on."""
+    """This process's adapter: one, however many sockets its servers listen on. ``facts``: what an
+    HTTP answer says of its server; None while no compiled HTTP listener asks it, but Bolt does
+    (``provisa.bolt.kept``)."""
 
-    def __init__(self, facts: _ServerFacts) -> None:
+    def __init__(self, facts: _ServerFacts | None) -> None:
         self.facts = facts
         self.adapter = http_graphql.Adapter(
             note_live_credential("http_listener", secrets.token_urlsafe(24), platform=True)
@@ -293,18 +296,53 @@ class _Serving:
             return True
         with self._lock:
             return (
-                self._refused_under == _under_now()
+                self._refused_under == under_now()
                 and request.refused(org_id, role) in self._refused
             )
 
     def refuse(self, observed: Begun, org_id: str, role: str | None) -> None:
         """Compile the observed request no more to find that its read is not kept."""
         under = (observed.generation, observed.sources, observed.tables)
+        self.refuse_asked(under, observed.asked.refused(org_id, role))
+
+    def refuse_asked(self, under: tuple[int, int, int], asked: _Refused) -> None:
+        """What is ``asked`` is not kept, decided ``under`` those numbers (:func:`under_now`)."""
         with self._lock:
             if self._refused_under != under or len(self._refused) >= _ENTRIES:
                 self._refused.clear()
                 self._refused_under = under
-            self._refused.add(observed.asked.refused(org_id, role))
+            self._refused.add(asked)
+
+    def is_refused(self, asked: _Refused) -> bool:
+        """Whether what is ``asked`` is known not to be kept, as things stand."""
+        with self._lock:
+            return self._refused_under == under_now() and asked in self._refused
+
+    def org(self, org_id: str) -> http_graphql.Org:
+        """The org's kept reads, with none yet when nothing of it was kept."""
+        with self._lock:
+            return self._org(org_id)
+
+    def _org(self, org_id: str) -> http_graphql.Org:
+        org = self._orgs.get(org_id)
+        if org is None:
+            org = self._orgs[org_id] = http_graphql.Org(org_id, _ENTRIES, _BYTES)
+            # What is published names each org: the next read kept for HTTP publishes this one.
+            self._front = None
+        return org
+
+    def keep_run(
+        self, under: tuple[int, int, int], org: http_graphql.Org, message: bytes, **kept: Any
+    ) -> bool:
+        """Keep in ``org`` (:meth:`org`) the read a Bolt RUN was answered by, decided ``under``
+        those numbers, unless one has moved since. False when the adapter does not write its
+        rows, or a change overtook it. ``kept``: as ``bolt_keep`` is given it."""
+        with self._lock:
+            if not self._open or under_now() != under:
+                return False
+            epochs = kept_reads.epochs(under[0])
+            org.publish(epochs)
+            return http_graphql.bolt_keep(org, self.adapter, message, epochs=epochs, **kept)
 
     def keep(
         self,
@@ -333,10 +371,7 @@ class _Serving:
                 return False
             if model_epochs.tables_current() != observed.tables:
                 return False
-            org = self._orgs.get(org_id)
-            if org is None:
-                org = self._orgs[org_id] = http_graphql.Org(org_id, _ENTRIES, _BYTES)
-                self._front = None
+            org = self._org(org_id)
             if self._front != front:
                 published = self._built(state, front, graphql, sql, cypher, sparql, tables)
                 if published is None:
@@ -416,6 +451,7 @@ class _Serving:
         from provisa.api.middleware.response_headers import WARNINGS_HEADER, request_headers
         from provisa.api.odata.headers import odata_headers
 
+        assert self.facts is not None  # begun(): an HTTP listener asks this adapter
         own = [
             *self.facts.headers,
             *answer,
@@ -458,6 +494,7 @@ class _Serving:
             if runtime is not None and runtime.model_stamp is not None:
                 orgs.append((org, runtime.model_stamp))
         rest, jsonapi, odata = tables
+        assert self.facts is not None  # begun(): an HTTP listener asks this adapter
         return http_graphql.Front(
             orgs,
             home=front.home,
@@ -691,7 +728,6 @@ _ready: Any = None
 async def adapter_for(config: uvicorn.Config) -> http_graphql.Adapter | None:
     """The adapter the compiled listener of the server of ``config`` asks first. None for a server
     whose limits only uvicorn applies, or that writes other headers than this process's first."""
-    global _serving
     if config.limit_concurrency is not None or config.limit_max_requests is not None:
         return None
     facts = _ServerFacts(
@@ -699,30 +735,44 @@ async def adapter_for(config: uvicorn.Config) -> http_graphql.Adapter | None:
         headers=tuple(config.encoded_headers),
         access_log=config.access_log and _access.isEnabledFor(logging.INFO),
     )
-    if _serving is None:
-        _serving = _Serving(facts)
-        request_deadline.expires_elsewhere(_serving.adapter.expire)
+    serving = _made()
+    if serving.facts is None:
         # uvicorn starts an application before its sockets listen.
+        serving.facts = facts
         if _ready is not None:
-            await _begin(_ready)
-    return _serving.adapter if _serving.facts == facts else None
+            _open_principals(_ready)
+            if not serving.serving:  # Bolt began it otherwise
+                serving.start(_ready)
+    return serving.adapter if serving.facts == facts else None
+
+
+def _made() -> _Serving:
+    """This process's adapter, made by the first listener that asks it."""
+    global _serving
+    if _serving is None:
+        _serving = _Serving(None)
+        request_deadline.expires_elsewhere(_serving.adapter.expire)
+    return _serving
 
 
 async def start(state: Any) -> None:
     """Keep reads from now on: the application is ready to serve."""
     global _ready
     _ready = state
+    if state._bolt_listener is not None and sys.platform != "win32":
+        # Bolt asks it, whether or not a compiled HTTP listener does. It answers none on Windows.
+        _made()
     if _serving is not None:
-        await _begin(state)
+        if _serving.facts is not None:
+            _open_principals(state)
+        _serving.start(state)
 
 
-async def _begin(state: Any) -> None:
-    assert _serving is not None
+def _open_principals(state: Any) -> None:
     if state.admin_db is not None and state.admin_db.engine.dialect.name == "postgresql":
         from provisa.auth import kept_principals
 
         kept_principals.open_store(state)
-    _serving.start(state)
 
 
 async def stop() -> None:
@@ -735,6 +785,11 @@ async def stop() -> None:
     from provisa.auth import kept_principals
 
     kept_principals.close_store()
+
+
+def serving_now() -> _Serving | None:
+    """The adapter, while reads are kept and answered."""
+    return _serving if _serving is not None and _serving.serving else None
 
 
 def served() -> int:
@@ -844,11 +899,12 @@ def serving_for(begun: Begun) -> _Serving:
     """The adapter that may be given ``begun``'s read."""
     from provisa.auth import kept_principals
 
-    if _serving is None or not _serving.serving:
+    serving = serving_now()
+    if serving is None:
         raise kept_reads.Pythons("the application is stopping")
     if begun.secured and kept_principals.opened() is None:
         raise kept_reads.Pythons("no principal is kept here")
-    return _serving
+    return serving
 
 
 @contextlib.contextmanager
@@ -1071,7 +1127,7 @@ async def begun[B: Begun](raw_request: Request, path: str, kind: type[B]) -> B |
     """The current request to ``path`` (or, of a table read by GET, under it) as ``kind``, when the adapter may be given its next like:
     called before anything is decided for it. Binds the failure the adapter met, when it handed
     this request over."""
-    if _serving is None or not _serving.serving:
+    if _serving is None or not _serving.serving or _serving.facts is None:
         return None
     from provisa.audit.writer import request_records
 
@@ -1124,7 +1180,16 @@ def _bind_failure(named: str) -> None:
     failure = _serving.adapter.take_failure(named)
     if failure is None:
         return  # a client's own header: it names nothing
-    number, kind, sqlstate, message, fields, raised = failure
+    number, kind = failure[:2]
+    # No read is begun for a client that is gone, nor one made before the read it left during.
+    handed_failure.bind(0 if kind == "left" else number, failure_of(failure))
+
+
+def failure_of(failure: tuple[Any, ...]) -> Callable[[], BaseException]:
+    """What raises as Python's own read does the ``failure`` the adapter met in one, in the request
+    it is part of: its number, its kind, its SQLSTATE, its message and the fields its source sent,
+    and the exception a run of Python's raised."""
+    _number, kind, sqlstate, message, fields, raised = failure
 
     def error() -> BaseException:
         if kind == "raised":
@@ -1138,8 +1203,7 @@ def _bind_failure(named: str) -> None:
 
         return failed_statement(None if kind == "lost" else sqlstate, message, fields)
 
-    # No read is begun for a client that is gone, nor one made before the read it left during.
-    handed_failure.bind(0 if kind == "left" else number, error)
+    return error
 
 
 # -- what may be kept -----------------------------------------------------------------------------
