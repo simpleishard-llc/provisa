@@ -45,21 +45,21 @@ A hint grants no right and lifts no approval. Leave it as not declared when you 
 
 ## Steps
 
-A step is one thing the agent does to answer. The **Steps** tab shows who does each one and what it is given, along with the result.
+A step is one thing the agent does to answer. The **Steps** tab shows each one's type and what it is given, along with the result.
 
-A new agent has a single step, and the AI model does it. The model gets the agent's instructions and tools, and works out for itself how to answer.
+A new agent has a single step, **Infer a result**, and the AI model does it. The model gets the agent's instructions and tools, and works out for itself how to answer.
 
 You can choose the provider and model for that step. A provider is an AI service your organization has set up. Leave it empty to use the organization's own model. Some providers do not list their models, and then you type the model's name.
 
 ### Set the steps yourself
 
-You can write the steps instead, so that the agent does the same thing on every call and uses no model. Remove the model's step, then choose **Add a step** and pick its kind:
+You can write the steps instead, so that the agent does the same thing on every call and uses no model. Remove the **Infer a result** step, then choose **Add a step** and pick its type:
 
 | Step | What it does |
 |---|---|
-| A query | Runs a SQL statement that reads. Write `$1`, `$2` and so on where a value goes. |
-| A command | Calls one of the agent's featured commands with the arguments you give it. |
-| A text written once | Fills a text result. Write `${region}` for a value asked with the question, and `{{sales.0.total}}` for the column `total` in the first row of the result `sales`. |
+| Run a query | Runs a SQL statement that reads. Write `$1`, `$2` and so on where a value goes. |
+| Execute a command | Calls one of the agent's featured commands with the arguments you give it. |
+| Write text | Fills a text result. Write `${region}` for a value asked with the question, and `{{sales.0.total}}` for the column `total` in the first row of the result `sales`. |
 
 Type each value in, or take it from what is asked with the question, from a setting, or from the rows of an earlier step. Under **Result**, choose which of the agent's results the step fills in.
 
