@@ -899,26 +899,19 @@ def targets() -> list[Target]:
     return out
 
 
-async def health() -> dict[str, dict[str, int | None]]:
-    """For the worker answering and the org bound to the request: the stamp each of its copies
-    was loaded at, and the stamp the control plane stores now. They differ only while a change
-    is on its way to this worker."""
-    from provisa.api.app import state
-
-    rt = state._active_runtime()
-    out: dict[str, dict[str, int | None]] = {}
-    if rt.model_db is not None and rt.tenant_db is not None:
-        stored = await config_stamp.read(rt.model_db)
-        out["model"] = {"loaded": rt.model_stamp, "stored": stored[config_stamp.MODEL]}
-        out["org_settings"] = {
-            "loaded": rt.settings_stamp,
-            "stored": stored[config_stamp.SETTINGS],
-        }
-        replicas = (await config_stamp.read(rt.tenant_db))[config_stamp.REPLICA]
-        out["replicas"] = {"loaded": rt.replica_stamp, "stored": replicas}
-    if state.admin_db is not None:
-        out["settings"] = {
+def health(
+    rt: Any, model: Mapping[str, int], state_store: Mapping[str, int], platform: Mapping[str, int]
+) -> dict[str, dict[str, int | None]]:
+    """For the worker answering and its org's runtime ``rt``: the stamp each of its copies was
+    loaded at, and the stamp the control plane stores now, of those read from the org's model and
+    state stores and the platform plane. They differ only while a change is on its way to this
+    worker."""
+    return {
+        "model": {"loaded": rt.model_stamp, "stored": model[config_stamp.MODEL]},
+        "org_settings": {"loaded": rt.settings_stamp, "stored": model[config_stamp.SETTINGS]},
+        "replicas": {"loaded": rt.replica_stamp, "stored": state_store[config_stamp.REPLICA]},
+        "settings": {
             "loaded": deployment_settings.current_stamp(),
-            "stored": (await config_stamp.read(state.admin_db))[config_stamp.SETTINGS],
-        }
-    return out
+            "stored": platform[config_stamp.SETTINGS],
+        },
+    }
