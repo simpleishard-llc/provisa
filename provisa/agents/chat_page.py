@@ -287,6 +287,8 @@ class AgentTurn:
     asked: Mapping[str, Any] | None = None
     #: How the turn stands with the person's approval in advance; None where none is asked after.
     standing: approvals.Standing | None = None
+    #: The person whose browser the answer is sent to; None where none is.
+    reader: str | None = None
     #: Whether a query or a program called it (:class:`CalledTurn`) and no person reads its chat.
     called: ClassVar[bool] = False
 
