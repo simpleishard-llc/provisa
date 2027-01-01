@@ -485,7 +485,7 @@ async def _affected(sql: str, role_id: str, state: Any) -> int:  # REQ-2175
 
     # REQ-913: the statement read once where it arrives, handed on as read
     result = await _pipeline.govern_batch_final_plan_with_fn(
-        ClientStatement(sql), role_id, state, deliver=None
+        ClientStatement(sql), role_id, state, deliver=None, may_create=True
     )
     if not isinstance(result, QueryResult):
         _pipeline.require_governed_plan(result)  # REQ-1176: verified before the engine executes
@@ -2376,12 +2376,18 @@ class ProvisaFlightServer(
         # Before the text's language is guessed: a definition statement (CREATE VIEW, DROP TABLE,
         # a Cypher CREATE INDEX …) is answered with the pipeline's one refusal — CREATE would
         # otherwise read as Cypher and DROP / ALTER as GraphQL, each with an error of its own.
-        from provisa.compiler.definitions import DefinitionNotAvailable, refuse_definition_text
+        # A CREATE TABLE ... AS SELECT is SQL, and the pipeline's to do (REQ-1926).
+        from provisa.compiler.definitions import NotAvailableHere, refuse_definition_text
+        from provisa.compiler.table_from_query import table_from_query
 
         try:
-            refuse_definition_text(query_text)
-        except DefinitionNotAvailable as exc:
+            creates = table_from_query(query_text) is not None
+            if not creates:
+                refuse_definition_text(query_text)
+        except NotAvailableHere as exc:
             raise _flight_error(str(exc), exc) from exc
+        if creates:
+            return self._do_get_sql_governed(request)
         # REQ-2070: before Cypher and SQL -- a SPARQL SELECT opens as a SQL statement does.
         if is_sparql(query_text):
             return self._do_get_sparql(request)
@@ -2546,6 +2552,7 @@ class ProvisaFlightServer(
                     serve_cached=True,
                     deliver=delivery,
                     as_of=_ticket_as_of(request),  # REQ-1163
+                    may_create=True,  # REQ-1926
                 )
             )
         except PermissionError as exc:

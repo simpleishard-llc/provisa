@@ -1,0 +1,523 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: d4b21e73-cfdf-489a-b956-6c571b6865aa
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""``CREATE TABLE target AS SELECT`` on a running server (REQ-1926, CREATE TABLE AS SELECT IS TAKEN).
+
+One server over PostgreSQL, a SQLite file and a CSV file, asked over SQL over HTTP, pgwire and
+Flight SQL:
+
+- a table made of a join of two sources of different kinds is read by name at once;
+- a person with a row rule and a mask gets a table holding only what they may read, as the source's
+  own connection reads it;
+- a person without the rights is refused, and a failure halfway undone: no table, no registration;
+- a source that takes no new table is refused by name.
+
+And, per source type that takes one, a column of every type holds what the query read.
+
+Lands on the TEST instance only: one real server over a database the harness creates."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import httpx
+import psycopg
+import pytest
+import sqlalchemy as sa
+
+from tests.integration.worker_boot_harness import WorkerBoot, _config
+
+pytestmark = [pytest.mark.integration]
+
+_PG_HOST = os.environ.get("PG_HOST", "localhost")
+_PG_PORT = int(os.environ.get("PG_PORT", "5432"))
+_MAKES = [
+    "query_development",
+    "full_results",
+    "table_registration",
+    "write",
+    "ignore_relationships",
+]
+#: Who each role is: ``maker`` reads everything, ``east`` only the east's rows and no e-mail
+#: address; the others lack one right each.
+_RIGHTS = {
+    "maker": _MAKES,
+    "east": _MAKES,
+    "no_register": [r for r in _MAKES if r != "table_registration"],
+    "no_write": [r for r in _MAKES if r != "write"],
+}
+_READERS = ["org_admin", *_RIGHTS]
+_ROLES = [
+    {"id": role, "description": "Test role.", "capabilities": rights, "domain_access": ["*"]}
+    for role, rights in _RIGHTS.items()
+]
+_HIDDEN = "hidden"
+
+
+def _table(source: str, domain: str, schema: str, name: str, columns: dict[str, str]) -> dict:
+    return {
+        "source_id": source,
+        "domain_id": domain,
+        "schema": schema,
+        "table": name,
+        "columns": [
+            {"name": n, "data_type": kind, "visible_to": _READERS} for n, kind in columns.items()
+        ],
+    }
+
+
+def _pg_source(boot: WorkerBoot) -> dict:
+    return {**_config(_PG_HOST, _PG_PORT, "unused")["sources"][0], "database": boot.database}
+
+
+def _run_on_source(boot: WorkerBoot, *statements: str) -> None:
+    """Statements the test's own setup runs at the PostgreSQL source, before it is served."""
+    engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        for statement in statements:
+            conn.exec_driver_sql(statement)
+    engine.dispose()
+
+
+@pytest.fixture(scope="module")
+def server() -> Iterator[WorkerBoot]:
+    boot = WorkerBoot(
+        1, pg_host=_PG_HOST, pg_port=_PG_PORT, env={"PROVISA_REDIRECT_ENABLED": "false"}
+    )
+    birds, prices = Path(boot.data_dir) / "birds.sqlite", Path(boot.data_dir) / "prices.csv"
+    with sqlite3.connect(birds) as db:
+        db.execute("CREATE TABLE birds (order_id INTEGER, name TEXT)")
+        db.executemany("INSERT INTO birds VALUES (?, ?)", [(1, "owl"), (2, "wren"), (3, "o\0l")])
+    db.close()
+    prices.write_text("id,price\n1,10\n")
+    customers = _table(
+        "sales-pg",
+        "sales",
+        "public",
+        "customers",
+        {"id": "integer", "region": "varchar", "email": "varchar"},
+    )
+    customers["columns"][2]["masks"] = [
+        {"to": [r for r in _READERS if r != "east"], "mask": None},
+        {"mask": {"type": "constant", "value": _HIDDEN}},
+    ]
+    boot._extra_config = {  # noqa: SLF001 -- names the launch's own database and files
+        "sources": [
+            _pg_source(boot),
+            {"id": "bird-file", "type": "sqlite", "path": str(birds)},
+            {"id": "price-list", "type": "csv", "path": str(prices)},
+        ],
+        "domains": [{"id": d, "description": "Test domain."} for d in ("sales", "zoo", "prices")],
+        "tables": [
+            _table("sales-pg", "sales", "public", "orders", {"id": "integer", "region": "varchar"}),
+            customers,
+            _table("bird-file", "zoo", "main", "birds", {"order_id": "integer", "name": "varchar"}),
+            _table("price-list", "prices", "main", "prices", {"id": "integer", "price": "integer"}),
+        ],
+        "roles": _ROLES,
+        "rls_rules": [
+            {
+                "description": "The east reads its own rows.",
+                "table_id": "customers",
+                "role_id": "east",
+                "filter": "region = 'east'",
+            }
+        ],
+    }
+    boot.create_database()
+    try:
+        _run_on_source(
+            boot,
+            "CREATE TABLE public.customers (id integer, region text, email text)",
+            "INSERT INTO public.customers VALUES (1, 'east', 'ann@x'), (2, 'west', 'bo@x'), "
+            "(3, 'east', 'cy@x')",
+            "CREATE TABLE public.already (kept integer)",
+            "INSERT INTO public.already VALUES (7)",
+        )
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        yield boot
+    finally:
+        boot.cleanup()
+
+
+# --- clients: what each answers a statement, or the error it says ---------------------------------
+
+
+class Refused(Exception):
+    pass
+
+
+def _http(boot: WorkerBoot, role: str, sql: str) -> list[tuple]:
+    resp = httpx.post(
+        f"http://127.0.0.1:{boot.ports['http']}/data/sql",
+        json={"sql": sql},
+        headers={"X-Provisa-Role": role},
+        timeout=120,
+    )
+    if resp.status_code != 200:
+        raise Refused(resp.text)
+    return [tuple(row.values()) for row in resp.json()["data"]["sql"]]
+
+
+def _connected(boot: WorkerBoot, role: str) -> psycopg.Connection:
+    return psycopg.connect(
+        host="127.0.0.1",
+        port=boot.ports["pgwire"],
+        user=role,
+        password="provisa",
+        dbname="provisa",
+        autocommit=True,
+        connect_timeout=30,
+    )
+
+
+def _pgwire(boot: WorkerBoot, role: str, sql: str) -> list[tuple]:
+    with _connected(boot, role) as conn:
+        try:
+            ran = conn.execute(sql)  # pyright: ignore[reportArgumentType]  # the test's own text
+        except psycopg.Error as exc:
+            raise Refused(str(exc)) from exc
+        if ran.description is None:
+            assert ran.statusmessage == "CREATE TABLE"
+            return []
+        return ran.fetchall()
+
+
+def _flight(boot: WorkerBoot, role: str, sql: str) -> list[tuple]:
+    import pyarrow.flight as fl
+
+    client = fl.connect(f"grpc://127.0.0.1:{boot.ports['flight']}")
+    try:
+        ticket = fl.Ticket(json.dumps({"query": sql, "role": role}).encode())
+        read = client.do_get(ticket).read_all()
+    except fl.FlightError as exc:
+        raise Refused(str(exc)) from exc
+    finally:
+        client.close()
+    return [tuple(row.values()) for row in read.to_pylist()]
+
+
+_Ask = Callable[[WorkerBoot, str, str], list[tuple]]
+_SURFACES: dict[str, _Ask] = {"http": _http, "pgwire": _pgwire, "flight": _flight}
+
+
+@pytest.fixture(params=list(_SURFACES))
+def surface(request: pytest.FixtureRequest) -> tuple[str, _Ask]:
+    return request.param, _SURFACES[request.param]
+
+
+def _at_source(boot: WorkerBoot, table: str) -> list[tuple] | None:
+    """The table's rows as the source's own connection reads them; None when there is none."""
+    engine = sa.create_engine(boot.url)
+    try:
+        with engine.connect() as conn:
+            if not sa.inspect(conn).has_table(table, schema="public"):
+                return None
+            return sorted(tuple(r) for r in conn.exec_driver_sql(f'SELECT * FROM public."{table}"'))
+    finally:
+        engine.dispose()
+
+
+def _registered(boot: WorkerBoot, table: str) -> list[dict]:
+    resp = httpx.post(
+        f"http://127.0.0.1:{boot.ports['http']}/admin/graphql",
+        json={"query": "{ tables { tableName domainId sourceId columns { columnName } } }"},
+        headers={"X-Provisa-Role": "org_admin"},
+        timeout=120,
+    )
+    assert resp.status_code == 200 and "errors" not in resp.json(), resp.text
+    return [t for t in resp.json()["data"]["tables"] if t["tableName"] == table]
+
+
+def _nothing_left(boot: WorkerBoot, table: str) -> None:
+    assert _at_source(boot, table) is None
+    assert _registered(boot, table) == []
+    with pytest.raises(Refused):
+        _http(boot, "org_admin", f"SELECT * FROM sales.{table}")
+
+
+# --- what it makes ------------------------------------------------------------------------------
+
+
+def test_a_join_of_two_kinds_of_source_is_a_table_read_by_name_at_once(server, surface):
+    name, ask = surface
+    made = f"sightings_{name}"
+    answered = ask(
+        server,
+        "maker",
+        f"CREATE TABLE sales.{made} AS SELECT o.id, o.region, b.name AS bird "
+        "FROM sales.orders o JOIN zoo.birds b ON b.order_id = o.id",
+    )
+    assert answered == []
+    rows = [(1, "east", "owl"), (2, "west", "wren")]
+    for reads in _SURFACES.values():
+        assert sorted(reads(server, "maker", f"SELECT id, region, bird FROM sales.{made}")) == rows
+    joined = f"SELECT m.bird, b.name FROM sales.{made} m JOIN zoo.birds b ON b.order_id = m.id"
+    assert sorted(ask(server, "maker", joined)) == [("owl", "owl"), ("wren", "wren")]
+    assert _at_source(server, made) == rows
+    [held] = _registered(server, made)
+    assert (held["domainId"], held["sourceId"]) == ("sales", "sales-pg")
+    assert [c["columnName"] for c in held["columns"]] == ["id", "region", "bird"]
+
+
+def test_a_person_with_a_row_rule_and_a_mask_gets_only_what_they_may_read(server, surface):
+    name, ask = surface
+    made = f"reached_{name}"
+    ask(
+        server,
+        "east",
+        f"CREATE TABLE sales.{made} AS SELECT id, region, email FROM sales.customers",
+    )
+    assert _at_source(server, made) == [(1, "east", _HIDDEN), (3, "east", _HIDDEN)]
+
+
+def test_a_query_of_no_rows_makes_an_empty_table(server):
+    _http(server, "maker", "CREATE TABLE sales.none AS SELECT id FROM sales.orders WHERE id > 99")
+    assert _at_source(server, "none") == []
+    assert _http(server, "maker", "SELECT id FROM sales.none") == []
+
+
+def test_the_extended_protocol_makes_it_once(server):
+    with _connected(server, "maker") as conn:
+        ran = conn.execute(
+            "CREATE TABLE sales.chosen AS SELECT id, region FROM sales.orders WHERE id = %s",
+            (2,),
+            prepare=True,
+        )
+        assert (ran.description, ran.statusmessage) == (None, "CREATE TABLE")
+    assert _at_source(server, "chosen") == [(2, "west")]
+
+
+def test_flight_sql_answers_an_update_with_the_rows_it_wrote(server):
+    import pyarrow as pa
+    import pyarrow.flight as fl
+
+    from provisa.api.flight import flightsql
+
+    update = flightsql.pb.CommandStatementUpdate(
+        query="CREATE TABLE sales.counted AS SELECT id FROM sales.orders"
+    )
+    client = fl.connect(f"grpc://127.0.0.1:{server.ports['flight']}")
+    try:
+        writer, answers = client.do_put(
+            fl.FlightDescriptor.for_command(flightsql.pack(update)),
+            pa.schema([]),
+            fl.FlightCallOptions(headers=[(b"x-provisa-role", b"maker")]),
+        )
+        writer.done_writing()
+        answered = flightsql.pb.DoPutUpdateResult.FromString(answers.read().to_pybytes())
+        writer.close()
+    finally:
+        client.close()
+    assert answered.record_count == 2
+    assert _at_source(server, "counted") == [(1,), (2,)]
+
+
+# --- what is refused, and leaves nothing ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "role,right", [("no_register", "table_registration"), ("no_write", "write")]
+)
+def test_a_person_without_the_rights_is_refused(server, surface, role, right):
+    _name, ask = surface
+    with pytest.raises(Refused, match=right):
+        ask(server, role, "CREATE TABLE sales.denied AS SELECT id FROM sales.orders")
+    _nothing_left(server, "denied")
+
+
+def test_a_failure_halfway_leaves_neither_table_nor_registration(server, surface):
+    name, ask = surface
+    made = f"halfway_{name}"
+    # PostgreSQL holds no zero byte in a text: the table is created, and its rows refused.
+    with pytest.raises(Refused, match="(?i)nul|0x00"):
+        ask(server, "maker", f"CREATE TABLE sales.{made} AS SELECT order_id, name FROM zoo.birds")
+    _nothing_left(server, made)
+    # Nor is its name kept: the same statement over rows PostgreSQL takes makes it.
+    ask(
+        server,
+        "maker",
+        f"CREATE TABLE sales.{made} AS SELECT order_id, name FROM zoo.birds WHERE order_id < 3",
+    )
+    assert _at_source(server, made) == [(1, "owl"), (2, "wren")]
+
+
+@pytest.mark.parametrize("domain,source", [("prices", "price-list"), ("zoo", "bird-file")])
+def test_a_source_that_takes_no_new_table_is_refused_by_name(server, surface, domain, source):
+    _name, ask = surface
+    with pytest.raises(Refused, match=source):
+        ask(server, "maker", f"CREATE TABLE {domain}.copied AS SELECT id FROM sales.orders")
+    assert _registered(server, "copied") == []
+
+
+def test_a_table_already_at_the_source_is_refused_and_kept(server, surface):
+    _name, ask = surface
+    with pytest.raises(Refused, match="already"):
+        ask(server, "maker", "CREATE TABLE sales.already AS SELECT id FROM sales.orders")
+    assert _at_source(server, "already") == [(7,)]
+    with pytest.raises(Refused, match="already exists"):
+        ask(server, "maker", "CREATE TABLE sales.orders AS SELECT id FROM sales.orders")
+    assert _at_source(server, "orders") == [(1, "east"), (2, "west")]
+
+
+# --- every type, in every type of source that takes a new table -----------------------------------
+
+_KINDS = {
+    "id": ("integer", "1"),
+    "small": ("smallint", "-7"),
+    "big": ("bigint", "9007199254740993"),
+    "ratio": ("double precision", "0.1"),
+    "price": ("numeric(12,4)", "12345.6789"),
+    "loose": ("numeric", "1.000000000000000000001"),
+    "said": ("text", "'é ''quoted'' \U0001f989'"),
+    "yes": ("boolean", "true"),
+    "day": ("date", "'2026-02-28'"),
+    "clock": ("time", "'23:59:58.123456'"),
+    "at": ("timestamp", "'2026-02-28 01:02:03.123456'"),
+    "instant": ("timestamptz", "'2026-02-28 01:02:03.123456+00'"),
+    "key": ("uuid", "'00000000-0000-0000-0000-00000000000a'"),
+    "raw": ("bytea", "'\\x00ff10'"),
+    "doc": ("jsonb", """'{"a": [1, null]}'"""),
+}
+#: Each type of source a new table is made in here: its port, and its configuration beside that.
+_TARGETS: dict[str, tuple[str, str, dict[str, str]]] = {
+    "mysql": (
+        "MYSQL_PORT",
+        "provisa",
+        {"database": "provisa", "username": "root", "password": "provisa"},
+    ),
+    "mariadb": (
+        "MARIADB_PORT",
+        "provisa",
+        {"database": "provisa", "username": "root", "password": "provisa"},
+    ),
+    "sqlserver": (
+        "SQLSERVER_PORT",
+        "dbo",
+        {"database": "master", "username": "sa", "password": "Provisa_2026!"},
+    ),
+}
+
+
+def _target_url(kind: str) -> sa.URL:
+    port, _schema, signs_in = _TARGETS[kind]
+    driver = "mssql+pyodbc" if kind == "sqlserver" else "mysql+pymysql"
+    query = (
+        {"driver": "ODBC Driver 18 for SQL Server", "TrustServerCertificate": "yes"}
+        if kind == "sqlserver"
+        else {}
+    )
+    return sa.URL.create(
+        driver, host="127.0.0.1", port=int(os.environ[port]), query=query, **signs_in
+    )
+
+
+@pytest.fixture(
+    params=[
+        "postgresql",
+        pytest.param("mysql", marks=pytest.mark.requires_mysql),
+        pytest.param("mariadb", marks=pytest.mark.requires_mariadb),
+        pytest.param("sqlserver", marks=pytest.mark.requires_sqlserver),
+    ]
+)
+def typed(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, str, str]]:
+    """A server with a table of every type in PostgreSQL, the domain the new table goes to and
+    that domain's source type."""
+    kind: str = request.param
+    boot = WorkerBoot(
+        1, pg_host=_PG_HOST, pg_port=_PG_PORT, env={"PROVISA_REDIRECT_ENABLED": "false"}
+    )
+    sources = [_pg_source(boot)]
+    kinds = _table("sales-pg", "sales", "public", "kinds", {n: t for n, (t, _v) in _KINDS.items()})
+    spans = _table("sales-pg", "sales", "public", "spans", {"id": "integer", "span": "interval"})
+    tables, domain = [kinds, spans], "sales"
+    if kind != "postgresql":
+        port, schema, signs_in = _TARGETS[kind]
+        domain = "shop"
+        sources.append(
+            {
+                "id": "shop-db",
+                "type": kind,
+                "host": "127.0.0.1",
+                "port": int(os.environ[port]),
+                **signs_in,
+            }
+        )
+        tables.append(_table("shop-db", domain, schema, "ctas_seed", {"id": "integer"}))
+        target = sa.create_engine(_target_url(kind), isolation_level="AUTOCOMMIT")
+        with target.connect() as conn:
+            conn.exec_driver_sql("DROP TABLE IF EXISTS ctas_copied")
+            conn.exec_driver_sql("DROP TABLE IF EXISTS ctas_seed")
+            conn.exec_driver_sql("CREATE TABLE ctas_seed (id INTEGER)")
+        target.dispose()
+    boot._extra_config = {  # noqa: SLF001 -- names the launch's own database
+        "sources": sources,
+        "domains": [
+            {"id": d, "description": "Test domain."} for d in dict.fromkeys(["sales", domain])
+        ],
+        "tables": tables,
+        "roles": _ROLES,
+    }
+    boot.create_database()
+    try:
+        columns = ", ".join(f'"{n}" {t}' for n, (t, _v) in _KINDS.items())
+        values = ", ".join(v for _t, v in _KINDS.values())
+        _run_on_source(
+            boot,
+            f"CREATE TABLE public.kinds ({columns})",
+            f"INSERT INTO public.kinds VALUES ({values})",
+            "INSERT INTO public.kinds (id) VALUES (2)",
+            "CREATE TABLE public.spans (id integer, span interval)",
+            "INSERT INTO public.spans VALUES (1, '2 days')",
+        )
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        yield boot, domain, kind
+    finally:
+        boot.cleanup()
+
+
+def _plain(value: Any) -> Any:
+    """A value less what only the client's type of its column says: a document held as text is its
+    document, a UUID its text."""
+    if isinstance(value, UUID):
+        return str(value).lower()
+    if isinstance(value, str) and value.startswith("{"):
+        return json.loads(value)
+    return value.lower() if isinstance(value, str) else value
+
+
+def test_a_column_of_every_type_holds_what_the_query_read(typed):
+    boot, domain, kind = typed
+    listed = ", ".join(f'"{n}"' for n in _KINDS)
+    _pgwire(boot, "maker", f"CREATE TABLE {domain}.ctas_copied AS SELECT {listed} FROM sales.kinds")
+    read = _pgwire(boot, "maker", f"SELECT {listed} FROM sales.kinds ORDER BY id")
+    copied = _pgwire(boot, "maker", f"SELECT {listed} FROM {domain}.ctas_copied ORDER BY id")
+    assert len(read) == 2
+    for original, copy in zip(read, copied, strict=True):
+        assert {n: _plain(v) for n, v in zip(_KINDS, copy, strict=True)} == {
+            n: _plain(v) for n, v in zip(_KINDS, original, strict=True)
+        }
+    spans = f"CREATE TABLE {domain}.ctas_spans AS SELECT id, span FROM sales.spans"
+    if kind == "postgresql":
+        _pgwire(boot, "maker", spans)
+        assert _pgwire(boot, "maker", "SELECT * FROM sales.ctas_spans") == _pgwire(
+            boot, "maker", "SELECT * FROM sales.spans"
+        )
+    else:
+        with pytest.raises(Refused, match="'span'.*interval"):
+            _pgwire(boot, "maker", spans)

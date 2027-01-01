@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from provisa.core import source_type_descriptor as std
+from provisa.executor.drivers import source_descriptor as sql_sources
 from provisa.executor.drivers.base import DirectDriver
 
 BOOLEAN_FACTS = {
@@ -335,6 +336,16 @@ VALUED_FACTS = {
         "athena": frozenset({"delete_using", "on_conflict", "truncate", "update_from"}),
         "qdrant": frozenset({"delete_using", "merge", "truncate", "update_from"}),
         "spark": frozenset({"delete_using", "on_conflict", "truncate", "update_from"}),
+    },
+    "new_table_types": {
+        "cockroachdb": sql_sources._POSTGRES_COLUMNS,
+        "greenplum": sql_sources._POSTGRES_COLUMNS,
+        "mariadb": sql_sources._MYSQL_COLUMNS,
+        "mysql": sql_sources._MYSQL_COLUMNS,
+        "postgresql": sql_sources._POSTGRES_COLUMNS,
+        "sqlserver": sql_sources._SQLSERVER_COLUMNS,
+        "tidb": sql_sources._MYSQL_COLUMNS,
+        "yugabytedb": sql_sources._POSTGRES_COLUMNS,
     },
     "live_strategies": {
         "kafka": frozenset({"kafka"}),

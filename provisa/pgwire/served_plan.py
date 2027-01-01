@@ -186,6 +186,7 @@ NOT_KEPT = (
     "cache_hit",
     "route_when_missed",
     "temp",
+    "makes",
     "kept",
     "two_step",
     "staged",

@@ -44,8 +44,16 @@ _HOW = (
     "is not available here: create it in the model (admin pages, admin API or config), or "
     "create it in the data source and admit it into the model."
 )
+# REQ-1926, CREATE TABLE AS SELECT IS TAKEN: SQL over HTTP, pgwire and Flight SQL take one that
+# names its domain (test_create_table_as_select_e2e.py), and ask for it here. An agent's statement
+# (MCP) and an explain take none.
+_TABLE_FROM_QUERY = "CREATE TABLE made AS SELECT * FROM sales.orders"
+_NAME_THE_DOMAIN = (
+    "CREATE TABLE made AS SELECT: name the domain the table is registered in, as "
+    "CREATE TABLE domain.table AS SELECT ..."
+)
 _SQL_DEFINITIONS = [
-    ("CREATE TABLE made AS SELECT * FROM sales.orders", "CREATE TABLE"),
+    (_TABLE_FROM_QUERY, "CREATE TABLE"),
     ("CREATE TABLE made (id INT)", "CREATE TABLE"),
     ("CREATE VIEW made AS SELECT * FROM sales.orders", "CREATE VIEW"),
     ("CREATE OR REPLACE VIEW made AS SELECT * FROM sales_pg.public.orders", "CREATE VIEW"),
@@ -72,6 +80,11 @@ _CYPHER_ERROR = {
     "CREATE INDEX": ("cypher.refused", {"reason": _INDEX_REFUSAL}),
     "DROP CONSTRAINT": ("data.definition_not_available", {"statement": "DROP CONSTRAINT"}),
 }
+
+
+def _refusal(statement: str, kind: str) -> str:
+    """What a surface that takes a CREATE TABLE ... AS SELECT answers ``statement``."""
+    return _NAME_THE_DOMAIN if statement == _TABLE_FROM_QUERY else f"{kind} {_HOW}"
 
 
 @pytest.fixture(scope="module")
@@ -194,23 +207,23 @@ def test_pgwire_refuses_a_definition(server, statement, kind):
         with pytest.raises(psycopg.Error) as raised:
             conn.execute(statement)
         assert raised.value.sqlstate == "0A000"
-        assert f"{kind} {_HOW}" in str(raised.value)
+        assert _refusal(statement, kind) in str(raised.value)
         assert conn.execute("SELECT count(*) FROM sales.orders").fetchone()[0] >= 2  # still usable
 
 
 def test_pgwire_refuses_a_definition_on_the_extended_protocol(server):
     with _pgwire(server) as conn:
         with pytest.raises(psycopg.Error) as raised:
-            conn.execute("CREATE TABLE made AS SELECT * FROM sales.orders", prepare=True)
+            conn.execute(_TABLE_FROM_QUERY, prepare=True)
         assert raised.value.sqlstate == "0A000"
-        assert f"CREATE TABLE {_HOW}" in str(raised.value)
+        assert _NAME_THE_DOMAIN in str(raised.value)
 
 
 @pytest.mark.parametrize("statement,kind", _SQL_DEFINITIONS)
 def test_sql_over_http_refuses_a_definition(server, statement, kind):
     status, body = _http(server, "POST", "/data/sql", {"sql": statement})
     assert status == 400, body
-    assert body["detail"] == f"{kind} {_HOW}"
+    assert body["detail"] == _refusal(statement, kind)
 
 
 @pytest.mark.parametrize("statement,kind", _SQL_DEFINITIONS + _CYPHER_DEFINITIONS)
@@ -219,7 +232,7 @@ def test_flight_refuses_a_definition(server, statement, kind):
 
     with pytest.raises(fl.FlightError) as raised:
         _flight(server, statement)
-    assert f"{kind} {_HOW}" in str(raised.value)
+    assert _refusal(statement, kind) in str(raised.value)
     assert "Cypher parse error" not in str(raised.value)  # the one message, not a language's own
 
 

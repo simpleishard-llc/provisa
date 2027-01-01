@@ -12,9 +12,13 @@
 
 A table or a view is a model object: it is created in the model (admin pages, admin API or
 config), or created in the data source and admitted into the model. A statement that creates,
-alters or drops a relation — ``CREATE TABLE``, ``CREATE TABLE … AS SELECT``, ``CREATE VIEW``,
-``ALTER``, ``DROP``, an index, a sequence, a schema — is refused wherever a client can send a
-statement, with one message.
+alters or drops a relation — ``CREATE TABLE``, ``CREATE VIEW``, ``ALTER``, ``DROP``, an index, a
+sequence, a schema — is refused wherever a client can send a statement, with one message.
+
+One is taken (REQ-1926): a client's ``CREATE TABLE … AS SELECT`` over SQL over HTTP, pgwire or
+Flight SQL, which creates the table and registers it in the model in one statement
+(``provisa.compiler.table_from_query``). Those surfaces read it before this check; anywhere else it
+is refused here as the rest are.
 
 The refusal is decided in ONE place: the semantic layer of the one pipeline, where a statement
 has been parsed and before it is governed or routed (``provisa.pgwire._pipeline``). Every surface

@@ -669,6 +669,7 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
                 deliver=delivery,
                 buffered=not request.paged,
                 params=request.params,
+                may_create=True,  # REQ-1926
             )
         except Exception as exc:  # allow-ble: request boundary -- answered as _sql_error maps it
             mapped = _sql_error(exc)
@@ -685,6 +686,7 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
             buffered=not request.paged,
             params=request.params,
             answered=None if observed is None else observed.answered,
+            may_create=True,  # REQ-1926
         )
     except Exception as exc:  # allow-ble: request boundary -- answered as _sql_error maps it
         mapped = _sql_error(exc)

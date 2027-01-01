@@ -132,6 +132,7 @@ MORE_THAN_A_READ = (
     "materialize",
     "auto_deliver",
     "temp",
+    "makes",
     "kept",
     "two_step",
     "staged",

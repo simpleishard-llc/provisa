@@ -15,6 +15,59 @@ from __future__ import annotations
 
 from provisa.core.source_type_descriptor import SourceDescriptor
 
+# REQ-1926: the columns of a table Provisa creates in each family, every one holding its type's
+# values whole: a date and time keeps its microseconds, a text its length.
+_POSTGRES_COLUMNS = {
+    "smallint": "SMALLINT",
+    "integer": "INTEGER",
+    "bigint": "BIGINT",
+    "float": "DOUBLE PRECISION",
+    "double": "DOUBLE PRECISION",
+    "numeric": "NUMERIC",
+    "text": "TEXT",
+    "boolean": "BOOLEAN",
+    "date": "DATE",
+    "time": "TIME",
+    "timestamp": "TIMESTAMP",
+    "timestamptz": "TIMESTAMPTZ",
+    "interval": "INTERVAL",
+    "uuid": "UUID",
+    "bytea": "BYTEA",
+    "json": "JSONB",
+}
+_MYSQL_COLUMNS = {
+    "smallint": "SMALLINT",
+    "integer": "INT",
+    "bigint": "BIGINT",
+    "float": "DOUBLE",
+    "double": "DOUBLE",
+    "text": "LONGTEXT",
+    "boolean": "BOOLEAN",
+    "date": "DATE",
+    "time": "TIME(6)",
+    "timestamp": "DATETIME(6)",
+    "timestamptz": "TIMESTAMP(6)",
+    "uuid": "CHAR(36)",
+    "bytea": "LONGBLOB",
+    "json": "JSON",
+}
+_SQLSERVER_COLUMNS = {
+    "smallint": "SMALLINT",
+    "integer": "INTEGER",
+    "bigint": "BIGINT",
+    "float": "FLOAT",
+    "double": "FLOAT",
+    "text": "NVARCHAR(MAX)",
+    "boolean": "BIT",
+    "date": "DATE",
+    "time": "TIME(6)",
+    "timestamp": "DATETIME2(6)",
+    "timestamptz": "DATETIMEOFFSET(6)",
+    "uuid": "UNIQUEIDENTIFIER",
+    "bytea": "VARBINARY(MAX)",
+    "json": "NVARCHAR(MAX)",
+}
+
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
         "postgresql",
@@ -28,6 +81,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
         runs_with_write=True,
         live_strategies=frozenset({"debezium", "kafka", "native", "poll"}),
+        new_table_types=_POSTGRES_COLUMNS,
     ),
     SourceDescriptor(
         "mysql",
@@ -39,6 +93,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
         write_row_bounds=frozenset({"limit", "order"}),
         live_strategies=frozenset({"debezium", "kafka", "poll"}),
+        new_table_types=_MYSQL_COLUMNS,
     ),
     SourceDescriptor(
         "singlestore",
@@ -57,6 +112,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
         write_row_bounds=frozenset({"limit", "order"}),
         live_strategies=frozenset({"debezium", "kafka", "poll"}),
+        new_table_types=_MYSQL_COLUMNS,
     ),
     SourceDescriptor(
         "sqlserver",
@@ -66,6 +122,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
         live_strategies=frozenset({"debezium", "kafka", "poll"}),
+        new_table_types=_SQLSERVER_COLUMNS,
     ),
     SourceDescriptor(
         "oracle",
@@ -93,6 +150,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
         write_row_bounds=frozenset({"limit", "order"}),
         runs_with_write=True,
+        new_table_types=_POSTGRES_COLUMNS,
     ),
     SourceDescriptor(
         "yugabytedb",
@@ -102,6 +160,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
         runs_with_write=True,
+        new_table_types=_POSTGRES_COLUMNS,
     ),
     SourceDescriptor(
         "greenplum",
@@ -109,6 +168,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         driver="provisa.executor.drivers.postgresql:PostgreSQLDriver",
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
+        new_table_types=_POSTGRES_COLUMNS,
     ),
     SourceDescriptor(
         "tidb",
@@ -118,6 +178,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
         write_row_bounds=frozenset({"limit", "order"}),
+        new_table_types=_MYSQL_COLUMNS,
     ),
     SourceDescriptor(
         "snowflake",

@@ -123,9 +123,29 @@ CLOSE ALL;   -- release every open cursor on this connection
 
 ### Definitions (CREATE, ALTER, DROP)
 
-Nothing is defined through pgwire. A statement that creates, alters or drops an object (`CREATE TABLE`, `CREATE TABLE … AS SELECT`, `CREATE VIEW`, `ALTER`, `DROP`, an index, a sequence or a schema) is refused with SQLSTATE 0A000, whatever the role holds; a session's own temporary table is the exception (see [Temporary tables](#temporary-tables)). A table or view is a model object: create it in the model (admin pages, admin API or config), or create it in the data source and admit it into the model. `TRUNCATE` is a data write (see [Data writes](#data-writes-insert-update-delete-merge-copy-from-stdin)) and defines nothing.
+Two statements define something through pgwire: `CREATE TABLE … AS SELECT` (see [Tables made from a query](#tables-made-from-a-query)) and a session's own temporary table (see [Temporary tables](#temporary-tables)). Any other statement that creates, alters or drops an object (`CREATE TABLE` with a column list, `CREATE VIEW`, `ALTER`, `DROP`, an index, a sequence or a schema) is refused with SQLSTATE 0A000, whatever the role holds. A table or view is a model object: create it in the model (admin pages, admin API or config), or create it in the data source and admit it into the model. `TRUNCATE` is a data write (see [Data writes](#data-writes-insert-update-delete-merge-copy-from-stdin)) and defines nothing.
 
-The refusal is made once, in the pipeline every SQL surface passes through, so SQL over HTTP, Flight and MCP refuse the same statements with the same message.
+The refusal is made once, in the pipeline every SQL surface passes through, so SQL over HTTP, Flight and MCP refuse the same statements with the same message. MCP refuses `CREATE TABLE … AS SELECT` too.
+
+### Tables made from a query
+
+`CREATE TABLE domain.table AS SELECT …` creates a table in a source, fills it with the query's rows and registers it in the model, so it can be queried by name at once. SQL over HTTP, pgwire and Flight SQL take it alike.
+
+```sql
+CREATE TABLE sales.sightings AS
+SELECT o.id, o.region, b.name AS bird
+FROM sales.orders o JOIN zoo.birds b ON b.order_id = o.id;
+```
+
+- **Rows.** The query may read any number of sources. It is governed as any read of the person's, so the table holds only what they may read, with their row rules and masks applied. A query whose rows a row limit cuts is refused.
+- **Rights.** The role needs `table_registration` in the domain and `write`. Both are asked before the query runs.
+- **Who sees it.** The table is governed as one registered by hand with no grants named: the role that made it and the organization's default read roles see its columns. The row rules and masks of the tables it was read from do not follow it. Add its own if it needs them.
+- **Where.** In the source the domain's tables sit in. If the domain has tables in several sources that can take it, name one: `"sales-pg".sales.sightings`. The source must be PostgreSQL, CockroachDB, YugabyteDB, Greenplum, MySQL, MariaDB, TiDB or SQL Server. Any other is refused by name.
+- **Columns.** Each takes the type of the query's column. One of a type the source cannot hold is refused by name: `CAST` it in the query.
+- **Failure.** If a step fails, no table and no registration is left.
+- **Environments.** In an environment other than production, it needs Direct mutation handling and a source bound to a connection of the environment's own.
+
+`OR REPLACE`, `IF NOT EXISTS`, `UNLOGGED`, a column list, storage options and `WITH [NO] DATA` are refused. The command tag is `CREATE TABLE`.
 
 ### Temporary tables
 

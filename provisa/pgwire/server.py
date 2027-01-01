@@ -766,6 +766,8 @@ def _status_of(statement: ClientStatement, result: Any, plan: Any) -> str:
     temp = getattr(plan, "temp", None) if plan is not None else None
     if temp is not None:
         return _TEMP_TAGS.get(temp.kind) or _write_tag(statement, result)
+    if plan is not None and getattr(plan, "makes", None) is not None:
+        return "CREATE TABLE"  # REQ-1926: CREATE TABLE ... AS SELECT
     return _tag_from_sql(statement.text)
 
 
@@ -1251,7 +1253,7 @@ def _undescribed_read_shape(plan: Any, shape: Any) -> list[tuple[str, str]] | No
     SELECT it is planned as, and for a write (a RETURNING write's rows keep the engine's typing)."""
     if shape is not None or plan is None or plan.result_shape is None:
         return None
-    if plan.temp is not None or plan.writes_tables:
+    if plan.temp is not None or plan.makes is not None or plan.writes_tables:
         return None
     return plan.result_shape.wire_typed()
 
