@@ -346,7 +346,7 @@ export function TermReadView({
               { col: "column" },
               { col: "table" },
               { col: "grounding" },
-              { col: "source" },
+              { col: "source", hide: 1 },
               { col: "domain" },
             ]}
             colSpan={5}

@@ -80,7 +80,9 @@ export function laneGraph(
             source: k.to,
             target: k.from,
             // REQ-2141: a grounding is named class, own or ref.
-            ...(k.grounding ? { label: groundingName(k.grounding) } : {}),
+            ...(k.grounding
+              ? { label: groundingName(k.grounding), nameAt: "source" as const }
+              : {}),
             ...(more.has(k.from) || more.has(k.to) || d.refers.has(k.id) ? { dashed: true } : {}),
           };
     }),

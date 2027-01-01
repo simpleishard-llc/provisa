@@ -290,6 +290,15 @@ export function graphStylesheet(t: GraphTokens) {
       },
     },
     {
+      selector: 'edge[nameAt = "source"]',
+      style: {
+        label: "",
+        "source-label": "data(label)",
+        "source-text-offset": 20,
+        "source-text-rotation": "none",
+      },
+    },
+    {
       selector: 'edge[arrow = "target"], edge[arrow = "both"]',
       style: { "target-arrow-shape": "triangle" },
     },

@@ -12,8 +12,12 @@
 // (a table), own (a column of a table the term classes) or ref (a column of any other table), in
 // the panel, on the lane diagram's lines and in its Mermaid text.
 
+import cytoscape from "cytoscape";
 import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
+import { graphElements } from "../../provisa-graph/model";
+import { graphStylesheet } from "../../provisa-graph/stylesheet";
+import { graphTokens } from "../../provisa-graph/tokens";
 import { edgeText } from "../entitySources";
 import { laneDiagram, laneMermaid } from "../laneDiagram";
 import { laneGraph } from "../laneGraph";
@@ -112,6 +116,18 @@ describe("a grounding's name in the ontology graph", () => {
       "c:2:id": ["term:1", "is own"],
       "c:4:customer_id": ["term:1", "is ref"],
     });
+    // Each stands beside its own column or table, not where the lines meet at the term.
+    const cy = cytoscape({
+      headless: true,
+      styleEnabled: true,
+      elements: graphElements(spec) as unknown as Parameters<typeof cytoscape>[0]["elements"],
+      style: graphStylesheet(graphTokens(false)) as unknown as Parameters<
+        typeof cytoscape
+      >[0]["style"],
+    });
+    const binding = cy.edges('[source = "c:2:id"][target = "term:1"]');
+    expect([binding.style("source-label"), binding.style("label")]).toEqual(["is own", ""]);
+    cy.destroy();
     const text = laneMermaid(
       d,
       (l) => l,

@@ -52,7 +52,9 @@ const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 async function shot(page: Page, name: string) {
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
+  if (!SHOTS) return;
+  await page.waitForTimeout(4000); // for the eye: the graph's layout has come to rest
+  await page.screenshot({ path: `${SHOTS}/${name}.png` });
 }
 
 for (const width of [1280, 1900]) {
@@ -76,7 +78,6 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("glossary-term-dag-snippet").scrollIntoViewIfNeeded();
     await page.getByTestId("glossary-term-dag-expand").click({ timeout: 60_000 });
     await expect(page.getByTestId("graph3d-dimension")).toBeVisible({ timeout: 60_000 });
-    await page.waitForTimeout(3000);
     await shot(page, `lanes-${width}`);
     await page.getByTestId("graph3d-dimension").getByText("3D", { exact: true }).click();
     await expect(page.locator('[data-testid="graph3d-stage"][data-ready]')).toBeVisible({
@@ -91,7 +92,9 @@ for (const width of [1280, 1900]) {
     await shot(page, `graph-${width}`);
     expect(await overflow(page)).toBeLessThanOrEqual(0);
 
+    // The list names each term's grounding with no term open beside it.
     await page.goto("/context/ontology");
+    await page.getByRole("button", { name: "Close the detail panel" }).click({ timeout: 90_000 });
     await expect(page.getByTestId(`glossary-grounded-to-${term}-edge`)).toBeVisible({
       timeout: 90_000,
     });
