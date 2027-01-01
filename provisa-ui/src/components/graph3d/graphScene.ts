@@ -110,6 +110,10 @@ const LABEL_RANK: Record<NodeType, number> = {
 const EDGE_LABEL_RANK_FOCUSED = 10;
 const EDGE_LABEL_RANK = 11;
 
+/** REQ-2141: how far from its term a grounding's name stands on its line. At the middle a column's
+ * own name, drawn beside a short line, is over it. */
+const GROUNDING_NAME_AT = 0.28;
+
 /** A character's width in a label at its resting size: the label font is monospace, a character
  * 0.6 of the size. */
 const LABEL_CHAR_PX = LABEL_FONT_PX * 0.6;
@@ -669,7 +673,8 @@ export class GraphScene extends BaseScene<GraphHover> {
         const share = named.get(pairKey(e)) ?? [e.id];
         // Measured from the pair's first end, whichever way each line runs, so no two coincide.
         const k = (share.indexOf(e.id) + 1) / (share.length + 1);
-        const t = e.a <= e.b ? k : 1 - k;
+        const along = e.a <= e.b ? k : 1 - k;
+        const t = e.grounding && share.length === 1 ? GROUNDING_NAME_AT : along;
         const from = nodeOf.get(e.a)?.mesh;
         if (!from) throw new Error(`edge ${e.id} starts at ${e.a}, which is not drawn`);
         const to = target.mesh;

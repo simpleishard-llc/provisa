@@ -225,7 +225,7 @@ describe("a line's name in the 3D graph", () => {
   });
 
   it("names a grounding by what it is to its term, and not one whose name was not read", async () => {
-    const { scene, labels } = await stage();
+    const { scene, inside, labels } = await stage();
     const graph = chain();
     graph.edges = [
       { id: "g1", a: "t3", b: "t2", kind: "term_binding", label: "IS", grounding: "own" },
@@ -234,6 +234,10 @@ describe("a line's name in the 3D graph", () => {
     ];
     scene.setData(graph, PLACES, true);
     expect(edgeLabels(labels).map((el) => el.textContent)).toEqual(["own", "ref"]);
+    // Nearer the term the line starts at than the column, whose own name is beside it.
+    vi.advanceTimersByTime(100);
+    const named = { ...graph, edges: graph.edges.slice(0, 2) };
+    expectOnEdges(inside, labels, named, (_e, a, b) => a.clone().lerp(b, 0.28));
     scene.dispose();
   });
 

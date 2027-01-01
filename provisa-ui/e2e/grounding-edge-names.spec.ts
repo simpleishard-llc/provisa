@@ -85,10 +85,10 @@ for (const width of [1280, 1900]) {
     });
     await expect(
       page
-        .locator(".g3d-edge-label")
+        .locator(".g3d-edge-label:visible")
         .filter({ hasText: /^(class|own|ref)$/ })
         .first(),
-    ).toBeAttached({ timeout: 60_000 });
+    ).toBeVisible({ timeout: 60_000 });
     await shot(page, `graph-${width}`);
     expect(await overflow(page)).toBeLessThanOrEqual(0);
 
