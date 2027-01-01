@@ -25,16 +25,20 @@ unchanged (REQ-840, REQ-841).
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import logging
 from contextlib import contextmanager
 from enum import Enum
 from collections.abc import Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
+from provisa.executor.result import AskedAtEnd, StreamingQueryResult
 from provisa.security.source_errors import source_errors
 from provisa.federation import file_reads
 from provisa.file_source.parquet_brotli import ParquetRefused
 from provisa.federation.execution_auth import (
+    SystemAuth,
     answer,
     answer_stream,
     asked_before_kept,
@@ -408,13 +412,52 @@ class EngineRuntime:  # REQ-825, REQ-840
         read = file_reads.files_read(self.engine, self._state, tree, authorization)
         return file_reads.refuse(self._state, read)
 
+    def _kept_read(
+        self,
+        tree: "exp.Expr | None",
+        authorization: "ExecutionAuthorization | None",
+        *,
+        written: bool = False,
+    ) -> file_reads.KeptRead | None:
+        """What the statement ``tree`` reads of files as it stands now, for one whose rows are kept:
+        the system's own (a refresh, a landing), or one ``written`` to a file or an object store.
+        Taken before :meth:`_files_asked`; asked of again once the rows are read. None for any
+        other: a role's answer is asked of as it is sent."""
+        if not (written or isinstance(authorization, SystemAuth)):
+            return None
+        return file_reads.kept_read(
+            file_reads.files_read(self.engine, self._state, tree, authorization)
+        )
+
+    def _published[T](self, result: T, kept: file_reads.KeptRead | None) -> T:
+        """``result``, once the files of a read whose rows are kept were asked of again. One still
+        to be drained is asked about at its end, which its reader is not told of when refused."""
+        if kept is None:
+            return result
+        if isinstance(result, StreamingQueryResult):
+            result.read_through(lambda batches: self._published_batches(batches, kept))
+        else:
+            kept.refuse_again(self._state)
+        return result
+
+    def _published_batches(self, batches: Any, kept: file_reads.KeptRead | None) -> Any:
+        """:meth:`_published` for a terminal that gives its batches bare."""
+        if kept is None:
+            return batches
+        # Whichever thread drains them, a store's own included, asks as the org that sent the read.
+        sent = contextvars.copy_context()
+        return AskedAtEnd(batches, lambda: sent.run(kept.refuse_again, self._state))
+
     def _admit(
         self, statement: "BoundStatement", authorization: "ExecutionAuthorization | None"
-    ) -> None:
-        """What a synchronous ENGINE terminal asks before its statement is run."""
+    ) -> file_reads.KeptRead | None:
+        """What a synchronous ENGINE terminal asks before its statement is run; what it is to ask
+        again once it has (:meth:`_kept_read`)."""
         verify_execution_authorization(authorization, statement)
         refuse_moved(authorization)
+        kept = self._kept_read(statement.lowered, authorization)
         self._files_asked(statement.lowered, authorization)
+        return kept
 
     async def execute_engine(
         self,
@@ -441,10 +484,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
         refuse_moved(authorization)
-        await file_reads.refuse_async(
-            self._state,
-            file_reads.files_read(self.engine, self._state, bound.lowered, authorization),
-        )
+        read = file_reads.files_read(self.engine, self._state, bound.lowered, authorization)
+        kept = None
+        if read and isinstance(authorization, SystemAuth):  # :meth:`_kept_read`
+            kept = await asyncio.to_thread(file_reads.kept_read, read)
+        await file_reads.refuse_async(self._state, read)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             result = await self._backend.execute(
                 self._state,
@@ -455,6 +499,8 @@ class EngineRuntime:  # REQ-825, REQ-840
                 span_attrs=span_attrs,
                 extra_table_attrs=extra_table_attrs,
             )
+        if kept is not None:
+            await kept.refuse_again_async(self._state)
         return answer(result, authorization)
 
     def execute_engine_sync(
@@ -473,10 +519,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         them exactly as their async ``execute`` does. ``statement``: as :meth:`execute_engine`'s.
         ``authorization``: as :meth:`execute_engine`'s."""
         bound = self._statement(statement)
-        self._admit(bound, authorization)
+        kept = self._admit(bound, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             result = self._backend.execute_sync(self._state, bound, session_hints=session_hints)
-        return answer(result, authorization)
+        return self._published(answer(result, authorization), kept)
 
     def lends(self, statement: "BoundStatement", *, streamed: bool = False) -> bool:
         """REQ-2404: whether the engine reads ``statement`` on a connection its read pool lends
@@ -501,8 +547,8 @@ class EngineRuntime:  # REQ-825, REQ-840
         PostgreSQL read is, a ``DirectResultStream`` whose ``libpq_columns`` say how its columns
         are encoded. SYNCHRONOUS, as :meth:`execute_engine_sync`. ``authorization``: as
         :meth:`execute_engine`'s."""
-        self._admit(statement, authorization)
-        return self._backend.lent_read(self._state, statement)
+        kept = self._admit(statement, authorization)
+        return self._published(self._backend.lent_read(self._state, statement), kept)
 
     def lent_pool(self) -> Any:
         """REQ-2404: the ``PostgreSQLDriver`` whose lender lends the connections of a read the
@@ -1230,6 +1276,7 @@ class EngineRuntime:  # REQ-825, REQ-840
 
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
+        kept = self._kept_read(physical, authorization, written=True)
         self._files_asked(physical, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             # The role's statement as the backend writes it inside its own CTAS: an error is told
@@ -1238,7 +1285,7 @@ class EngineRuntime:  # REQ-825, REQ-840
             written = self.bound(physical, values)
             with source_errors(BoundStatement(written.text, (), None), of_a_role=True):
                 result = self._backend.ctas_redirect(self._state, physical, output_format, values)
-        return answer(result, authorization)
+        return self._published(answer(result, authorization), kept)
 
     def writes_result_file(self, output_format: str) -> bool:
         """Whether this engine writes a result in ``output_format`` to a file on this host itself
@@ -1258,13 +1305,14 @@ class EngineRuntime:  # REQ-825, REQ-840
         the governed plan's whose result it writes (REQ-2302)."""
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
+        kept = self._kept_read(statement.lowered, authorization, written=True)
         self._files_asked(statement.lowered, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             with source_errors(statement):
                 result = self._backend.write_result_file(
                     self._state, statement, output_format, path
                 )
-        return answer(result, authorization)
+        return self._published(answer(result, authorization), kept)
 
     # -- engine-specific transports (REQ-825): designed, capability-gated ENGINE terminals ----
 
@@ -1282,10 +1330,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         """
         self.require(EngineCapability.ARROW)
         bound = self._statement(statement)
-        self._admit(bound, authorization)
+        kept = self._admit(bound, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             result = self._backend.execute_arrow(self._state, bound)
-        return answer(result, authorization)
+        return self._published(answer(result, authorization), kept)
 
     def execute_engine_stream(
         self,
@@ -1302,10 +1350,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         """
         self.require(EngineCapability.ARROW_STREAM)
         bound = self._statement(statement)
-        self._admit(bound, authorization)
+        kept = self._admit(bound, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             schema, batches = self._backend.execute_stream(self._state, bound)
-        return schema, answer_stream(batches, authorization)
+        return schema, self._published_batches(answer_stream(batches, authorization), kept)
 
     def execute_engine_read(
         self,
@@ -1323,10 +1371,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         ``authorization``: as :meth:`execute_engine`'s."""
         self.require(EngineCapability.ARROW_STREAM)
         bound = self._statement(statement)
-        self._admit(bound, authorization)
+        stored = self._admit(bound, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             result = self._backend.execute_read(self._state, bound, kept=kept)
-        return answer(result, authorization)
+        return self._published(answer(result, authorization), stored)
 
     async def execute(
         self,
