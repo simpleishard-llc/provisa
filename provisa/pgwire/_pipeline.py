@@ -2388,8 +2388,14 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
     # catalog statement is answered uncapped (REQ-2190), so the command's rows stay capped there.
     capped = current_catalog_request.get() is not None or not capped_by_its_statement(tree)
 
+    from provisa.api.data.argument_literals import UnknownLiteral
+    from provisa.pgwire.function_call import typed_arguments
+
     async def _run(name: str, args: dict) -> list[dict]:
-        return await invoke_tracked_function(name, args, state, role_id, capped=capped)
+        # Each argument is read as a call on its own reads it: a quoted one as its declared type.
+        values = [UnknownLiteral(v) if isinstance(v, str) else v for v in args.values()]
+        given = typed_arguments(name, values, state, role_id)
+        return await invoke_tracked_function(name, given, state, role_id, capped=capped)
 
     from provisa.api.mcp.polly_helpers import one_budget
 
@@ -2872,6 +2878,9 @@ async def _govern_and_route_planned(
     # REQ-1163: a relation's time given as a bound value is part of the statement it governs.
     if params and "=>" in sql:  # REQ-913: walk-test, only a named argument takes a bound time
         sql, params, parsed = _bind_travel_params(sql, params, parsed)
+    # REQ-1159: a command called in the statement runs before it is governed, with its values.
+    if params:
+        sql, params, parsed = _bind_command_params(sql, params, parsed, role_id)
     # REQ-2396: governed and routed in work bound once to the model of the role's surface; each
     # stage still refuses a role the model in force no longer has.
     with _role_model_held(role_id, sql):
@@ -2943,6 +2952,39 @@ def _bind_travel_params(
     # The relation is still in its call form, a function to the parser: its name is kept as
     # written, or a quoted lower-case name would be written upper-case. The text is the governed
     # statement's identity (its kept plan's key); the tree is what governance reads.
+    return tree.sql(dialect="postgres", normalize_functions=False), rest, tree.copy
+
+
+def _bind_command_params(
+    sql: str, params: list, parsed: Callable[[], Any] | None, role_id: str
+) -> tuple[str, list | None, Callable[[], Any] | None]:  # REQ-1159, REQ-913
+    """``sql`` with the bound values its command calls take given to them
+    (:func:`provisa.executor.command_localize.bind_call_arguments`), the values left and the
+    reading of the tree governance takes, as :func:`_bind_travel_params` answers them. All are
+    unchanged when no command the role may call takes a bound value."""
+    import sqlglot
+    from sqlglot.errors import SqlglotError
+
+    from provisa.api.app import state
+    from provisa.api.data.action_exec import usable_commands
+    from provisa.compiler.sql_validator import READ
+    from provisa.executor.command_localize import bind_call_arguments
+
+    commands = frozenset(usable_commands(state, role_id, webhooks=False))
+    text = sql.lower()
+    # REQ-913: walk-test, decides only whether the statement's tree is read
+    if not any(name.lower() in text for name in commands):
+        return sql, params, parsed
+    tree = None if parsed is None else parsed()
+    if tree is None:
+        try:
+            # REQ-913: client-statement -- the client's statement, read where it enters the pipeline.
+            tree = sqlglot.parse_one(sql, read=READ)
+        except SqlglotError:
+            return sql, params, parsed  # refused in PostgreSQL's words where it is governed
+    rest = bind_call_arguments(tree, commands, params)
+    if rest is params:
+        return sql, params, tree.copy
     return tree.sql(dialect="postgres", normalize_functions=False), rest, tree.copy
 
 
@@ -8925,7 +8967,7 @@ async def _run_statements(
 
     async def one(stmt: str, answered: bool) -> QueryResult:
         # REQ-913: each statement of the batch, read where the batch is split into them
-        cmd = await maybe_invoke_registered_function(ClientStatement(stmt), role_id, state)
+        cmd = await maybe_invoke_registered_function(ClientStatement(stmt), role_id, state, params)
         if cmd is not None:
             return cmd
         # Bound values are handed on only when the caller sent some: a statement sent without

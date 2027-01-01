@@ -39,6 +39,7 @@ import sqlglot
 from provisa.compiler.called_functions import name_means, written
 from provisa.compiler.sql_literals import _NON_FINITE, UnencodableLiteral, literal_expr
 from provisa.compiler.join_groups import put_in_place
+from provisa.compiler.params import ParametersDoNotFit
 from sqlglot import expressions as exp
 
 from provisa.core.ir_types import to_physical
@@ -71,7 +72,7 @@ def called_name(node: exp.Anonymous, command_names: frozenset[str] | dict) -> st
     return None
 
 
-def find_command_calls(tree: exp.Expression, command_names: frozenset[str]) -> list[exp.Table]:
+def find_command_calls(tree: exp.Expr, command_names: frozenset[str]) -> list[exp.Table]:
     """Every table-position command call in ``tree`` — an ``exp.Table`` whose ``this`` is an
     ``exp.Anonymous`` naming a registered command (e.g. ``FROM enrich('x') e``).
 
@@ -119,21 +120,99 @@ def _table_alias(tbl: exp.Table, index: int) -> str:
     return f"_cmd{index}"
 
 
+def _placeholders(node: exp.Expr) -> list[exp.Parameter]:
+    """The bound-value placeholders (``$N``) ``node`` holds."""
+    return [p for p in node.find_all(exp.Parameter) if p.name.isdigit()]
+
+
+def _bound_literal(placeholder: exp.Parameter, params: list | None) -> exp.Expression:
+    """The value of ``params`` bound to ``placeholder`` (``$N``), as its literal. A value typed by
+    its literal (a date) is its text: the argument it is given to has a type of its own."""
+    number = int(placeholder.name)
+    if params is None or not 1 <= number <= len(params):
+        raise ParametersDoNotFit(f"placeholder ${number} has no value")
+    literal = literal_expr(params[number - 1])
+    return literal.this if isinstance(literal, exp.Cast) else literal
+
+
+def bound_argument(node: exp.Expression, params: list | None) -> exp.Expression:
+    """A call's argument ``node`` with each ``$N`` it holds as the literal of its bound value
+    (REQ-913: bound on the tree, never written into the text); ``node`` itself when it holds none.
+
+    ``CAST($N AS type)``, as a client types a value JSON carries as text, is that value: the
+    command's argument is read as its own declared type. A query (a relation argument, REQ-1159)
+    takes its values in place. Any other expression is refused: a command is given values, and
+    its text would be taken for one."""
+    if not _placeholders(node):
+        return node
+    if isinstance(node.unnest(), exp.Query):
+        query = node.copy()
+        for placeholder in _placeholders(query):
+            placeholder.replace(_bound_literal(placeholder, params))
+        return query
+    value, to = node, None
+    while isinstance(value, (exp.Cast, exp.Paren)):
+        if to is None and isinstance(value, exp.Cast):
+            to = value.to
+        value = value.this
+    if not isinstance(value, exp.Parameter):
+        raise ParametersDoNotFit(
+            f"a command's argument is a value: {node.sql(dialect='postgres')} computes one from "
+            "a placeholder"
+        )
+    literal = _bound_literal(value, params)
+    if to is not None and to.this in exp.DataType.TEXT_TYPES and not isinstance(literal, exp.Null):
+        if not (isinstance(literal, exp.Literal) and literal.is_string):
+            return exp.Literal.string(literal.sql(dialect="postgres").lower())
+    return literal
+
+
+def bind_call_arguments(tree: exp.Expr, command_names: frozenset[str], params: list) -> list | None:
+    """``tree`` with each command call in it given its bound values (:func:`bound_argument`), in
+    place, the placeholders left renumbered; answers the values they take, None for none. A
+    command runs before the statement is governed, so its arguments are part of the statement,
+    as a relation's time is (REQ-1163). ``params`` itself is answered, and ``tree`` unchanged, when
+    no call takes a bound value."""
+    given = [
+        argument
+        for call in find_command_calls(tree, command_names)
+        for argument in call.this.expressions
+        if _placeholders(argument)
+    ]
+    if not given:
+        return params
+    for argument in given:
+        argument.replace(bound_argument(argument, params))
+    # One value may be the call's and the statement's both: only those no placeholder is left
+    # for are taken out.
+    left = _placeholders(tree)
+    used = sorted({int(p.name) for p in left})
+    for placeholder in left:
+        placeholder.set("this", exp.Literal.number(used.index(int(placeholder.name)) + 1))
+    return [params[n - 1] for n in used] or None
+
+
 def _arg_values(tbl: exp.Table) -> list:
     """Positional literal argument values of a command call (strings/numbers/bools/null)."""
     anon = tbl.this
     return [_literal(a) for a in anon.expressions]
 
 
+def written_number(literal: exp.Literal) -> int | float:
+    """The number a numeric literal writes."""
+    try:
+        return int(literal.this)
+    except ValueError:
+        return float(literal.this)
+
+
 def _literal(node: exp.Expression):
     if isinstance(node, exp.Literal):
         if node.is_string:
             return node.this
-        text = node.this
-        try:
-            return int(text)
-        except ValueError:
-            return float(text)
+        return written_number(node)
+    if isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal) and node.this.is_number:
+        return -written_number(node.this)
     if isinstance(node, exp.Boolean):
         return bool(node.this)
     if isinstance(node, exp.Null):

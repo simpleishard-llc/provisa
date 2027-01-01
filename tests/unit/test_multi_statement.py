@@ -50,7 +50,7 @@ def test_split_edge_cases():
 async def test_execute_sql_batch_runs_all_in_order_returns_last(monkeypatch):
     order: list[str] = []
 
-    async def _no_cmd(stmt, role, state):
+    async def _no_cmd(stmt, role, state, params=None):
         return None
 
     async def _gar(stmt, role_id, **kw):
@@ -80,7 +80,7 @@ async def test_execute_sql_batch_runs_all_in_order_returns_last(monkeypatch):
 
 
 async def test_execute_sql_batch_single_statement(monkeypatch):
-    async def _no_cmd(stmt, role, state):
+    async def _no_cmd(stmt, role, state, params=None):
         return None
 
     async def _gar(stmt, role_id, **kw):
@@ -149,7 +149,7 @@ async def test_govern_batch_final_plan_empty_batch_raises(monkeypatch):
 # execute_sql_batch_each — the same loop, one outcome per statement
 # --------------------------------------------------------------------------- #
 def _stub_pipeline(monkeypatch, order: list[str], fails: str | None = None):
-    async def _no_cmd(stmt, role, state):
+    async def _no_cmd(stmt, role, state, params=None):
         return None
 
     async def _gar(stmt, role_id, **kw):

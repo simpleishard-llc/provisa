@@ -85,7 +85,6 @@ def _state(*types: str) -> SimpleNamespace:
         "domain_id": "d",
         "visible_to": ["reader"],
         "arguments": [{"name": f"x{i}", "type": t} for i, t in enumerate(types)],
-        "output_columns": [{"name": "greeting", "type": "text"}],
     }
     role = {"id": "reader", "capabilities": ["command_execution"], "domain_access": ["d"]}
     return SimpleNamespace(
