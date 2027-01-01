@@ -283,10 +283,9 @@ stage_compose() {
 }
 
 # ── Write config ──────────────────────────────────────────────────────────────
+# Runs only while setup is not complete (main), so a config already there is a stopped setup's:
+# the choices just made replace it.
 write_config() {
-  if [ -f "${PROVISA_HOME}/config.yaml" ]; then
-    return
-  fi
   mkdir -p "$PROVISA_HOME"
 
   local hostname ui_port api_port flight_port

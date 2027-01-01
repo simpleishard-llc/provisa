@@ -35,6 +35,8 @@ fi
 
 # The plugins are their own release asset (provisa-trino-plugins-<version>.tar.gz).
 rm -rf "${tree}/trino/plugins"
+# docker-compose.core.yml mounts it, and everything in it is written at run time (.gitignore).
+mkdir -p "${tree}/trino/codehost-client"
 
 mkdir -p "$OUT_DIR"
 tar -czf "${OUT_DIR}/provisa-compose-${VERSION}.tar.gz" -C "$tree" .

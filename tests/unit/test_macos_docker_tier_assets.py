@@ -176,6 +176,20 @@ def test_a_file_neither_beside_nor_in_the_release_stops_the_launch_by_name(
     assert not (mac.provisa / ".first-launch-complete").exists()
 
 
+def test_a_setup_that_stopped_does_not_keep_its_choices_for_the_next_one(tmp_path, release):
+    """Trino with no network stops; choosing the embedded engine then sets up without Docker."""
+    mac = _Mac(tmp_path)
+    assert mac.launch(PROVISA_ENGINE="trino").returncode == 1
+    runtime = mac.beside / "runtime/bin/python3"
+    runtime.parent.mkdir(parents=True)
+    runtime.write_text("#!/bin/bash\nexit 0\n")
+    runtime.chmod(0o755)
+    done = mac.launch(PROVISA_ENGINE="duckdb")
+    assert done.returncode == 0, done.stdout + done.stderr
+    config = yaml.safe_load((mac.provisa / "config.yaml").read_text())
+    assert (config["runtime"], config["engine"]) == ("native", "duckdb")
+
+
 def test_every_file_the_staged_stack_mounts_is_there(tmp_path, release):
     """Docker creates a missing bind-mount source as an empty directory, and Trino does not start
     on an empty plugin directory: each ``./`` source the staged YAMLs name exists."""
