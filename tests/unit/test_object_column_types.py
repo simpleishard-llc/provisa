@@ -27,6 +27,7 @@ from typing import Any
 
 import duckdb
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.compiler import naming as _naming
 from provisa.compiler.context import build_context
@@ -268,14 +269,31 @@ def test_two_objects_of_one_name_inside_one_table_are_told_apart():
 
 # -- a list of objects in a group's nodes ------------------------------------------------------------
 
-_LISTED = "{ employeesGroupBy(by: [department]) { groupKey nodes { id contact { phone addr { street } } } } }"
-_ITEMS = [
-    {"phone": "555-1", "home": "1 Elm St", "addr": {"street": "Elm", "pin": "9"}},
-    {"phone": "555-2", "home": "2 Elm St", "addr": {"street": "Oak", "pin": "9"}},
+_LISTED = (
+    "{ employeesGroupBy(by: [department]) { groupKey nodes"
+    " { id contact { phone age ok pay addr { street } } } } }"
+)
+_TYPED = [
+    *_SHOWN,
+    _field("age", type="integer"),
+    _field("ok", type="boolean"),
+    _field("pay", type="number"),
 ]
+_ITEMS = [
+    {
+        "phone": 'a "b" \u00e9',
+        "home": "1 Elm St",
+        "age": 5,
+        "ok": True,
+        "pay": 1.5,
+        "addr": {"street": "Elm", "pin": "9"},
+    },
+    {"phone": None, "home": "2 Elm St", "ok": False},
+]
+#: A number and a boolean are ones, and a field the item has not is null.
 _READ = [
-    {"phone": "555-1", "addr": {"street": "Elm"}},
-    {"phone": "555-2", "addr": {"street": "Oak"}},
+    {"phone": 'a "b" \u00e9', "age": 5, "ok": True, "pay": 1.5, "addr": {"street": "Elm"}},
+    {"phone": None, "age": None, "ok": False, "pay": None, "addr": {"street": None}},
 ]
 _VALUES = [
     pytest.param(_ITEMS, _READ, id="two items"),
@@ -288,7 +306,7 @@ _VALUES = [
 
 def _listed_statement() -> Any:
     si = _schema_input()
-    si.tables[0]["columns"][2] = _column("contact", object_fields=_SHOWN)
+    si.tables[0]["columns"][2] = _column("contact", object_fields=_TYPED)
     surface = _surface(si)
     document = parse_query(surface.schema, _LISTED, {}, ctx=surface.context)
     (compiled,) = compile_query(document, surface.context, {})
@@ -324,7 +342,7 @@ def test_a_groups_nodes_answer_each_item_on_clickhouse(held, read):
         "CREATE TABLE public.employees (id Int32, department String, contact Nullable(String))"
         " ENGINE = Memory"
     )
-    said = "NULL" if held is None else f"'{json.dumps(held)}'"
+    said = "NULL" if held is None else exp.Literal.string(json.dumps(held)).sql("clickhouse")
     server.query(f"INSERT INTO public.employees VALUES (1, 'care', {said})")
     sql = transpile(compiled.sql, "clickhouse", generated=True)
     (row,) = json.loads(str(server.query(sql, "JSONCompact")))["data"]

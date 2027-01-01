@@ -14,10 +14,11 @@ selected fields of each item where the value is a list, of the value itself wher
 A remote GraphQL, gRPC or OpenAPI source registers a list of objects and an object alike, a JSON
 column with declared fields, so which of the two a value is is read from the value. The compiler
 marks the column (``object_or_items``); where the routed dialect is known the marker becomes that
-engine's own CASE of the two (``resolve_object_lists``). An item that is no object is null.
+engine's own CASE of the two (``resolve_object_lists``). An item that is no object is null. A field
+is the JSON the value holds, a number or a boolean as one, as the whole value would answer it.
 
-A dialect with no form in ``_LISTED`` reads the value as an object alone, as every dialect reads
-one outside a group's nodes: a list there answers an object of nulls."""
+A dialect with no form in ``_LISTED`` reads the value as an object alone and a field as its text, as
+every dialect reads one outside a group's nodes: a list there answers an object of nulls."""
 
 # Requirements: REQ-1408, REQ-1929
 
@@ -28,6 +29,7 @@ import json
 import sqlglot.expressions as exp
 
 from provisa.transpiler.form_templates import fill
+from provisa.transpiler.json_member import JSON_VALUE, member_marker
 
 MARKER = "provisa_object_items"
 
@@ -68,22 +70,28 @@ _CLICKHOUSE_LIST = (
 )
 
 
-def object_pairs(fields: Fields, base: exp.Expr) -> list[exp.JSONKeyValue]:
-    """The KEY/VALUE pairs of ``fields`` read inside the JSON object ``base``."""
+def object_pairs(
+    fields: Fields, base: exp.Expr, *, as_held: bool = False
+) -> list[exp.JSONKeyValue]:
+    """The KEY/VALUE pairs of ``fields`` read inside the JSON object ``base``: each field's text, or
+    the JSON it is ``as_held``."""
     from provisa.compiler.sql_nodes import json_key, json_object, key_value
 
     pairs: list[exp.JSONKeyValue] = []
     for key, field, inside in fields:
         if inside is None:
-            pairs.append(key_value(key, json_key(base.copy(), field, scalar=True)))
-        elif below := object_pairs(inside, json_key(base.copy(), field, scalar=False)):
+            value = json_key(base.copy(), field, scalar=not as_held)
+            pairs.append(key_value(key, member_marker(value, JSON_VALUE) if as_held else value))
+        elif below := object_pairs(
+            inside, json_key(base.copy(), field, scalar=False), as_held=as_held
+        ):
             pairs.append(key_value(key, json_object(below)))
     return pairs
 
 
 def object_or_items(alone: exp.Expr, column: exp.Expr, fields: Fields) -> exp.Anonymous:
-    """The marker the compiler writes for ``column``, whose value as one object is ``alone`` and
-    whose items, where it holds a list, are read by ``fields``."""
+    """The marker the compiler writes for ``column``, read by ``fields`` in an object and in each
+    item of a list; ``alone`` is its value where the dialect has no form of the two."""
     said = exp.Literal.string(json.dumps(fields))
     return exp.Anonymous(this=MARKER, expressions=[alone, column, said])
 
@@ -104,7 +112,12 @@ def _resolved(node: exp.Expr, dialect: str) -> exp.Expr:
     form = _LISTED.get(dialect)
     if form is None:
         return alone
-    item = json_object(object_pairs(json.loads(fields.name), _ITEM))
+    read: Fields = json.loads(fields.name)
+    item = json_object(object_pairs(read, _ITEM, as_held=True))
+    alone = exp.Case(
+        ifs=[exp.If(this=exp.Is(this=column.copy(), expression=exp.Null()), true=exp.Null())],
+        default=json_object(object_pairs(read, column, as_held=True)),
+    )
     if dialect == "clickhouse":
         listed = fill(_CLICKHOUSE_LIST, v=column, object=item, dialect=dialect)
         return fill(
