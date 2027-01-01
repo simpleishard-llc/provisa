@@ -14,34 +14,34 @@ import type { APIRequestContext, Page } from "@playwright/test";
 // REQ-062, SEE IT IN: the GraphQL page's Provisa panel opens its query on the gRPC, JSON:API and
 // OpenAPI pages, which run it and answer its rows, in its order.
 
-const HEADERS = { "Content-Type": "application/json", "X-Provisa-Role": "admin" };
+const HEADERS = { "Content-Type": "application/json", "X-Provisa-Role": "org_admin" };
 
 async function graphql(request: APIRequestContext, query: string) {
   const res = await request.post("/data/graphql", { headers: HEADERS, data: { query } });
   const body = await res.json();
+  expect(res.ok(), JSON.stringify(body)).toBe(true);
   expect(body.errors ?? [], JSON.stringify(body)).toEqual([]);
   return body.data;
 }
+
+interface ReadType {
+  fields?: { name: string }[] | null;
+  ofType?: ReadType | null;
+}
+
+/** The fields of the object ``type`` is, or is a list of. */
+const fieldsOf = (type: ReadType): string[] =>
+  type.ofType ? fieldsOf(type.ofType) : (type.fields ?? []).map((f) => f.name);
 
 /** The root field of the shelter's assignments: the one whose rows have a breed and an employee. */
 async function assignmentsField(request: APIRequestContext): Promise<string> {
   const { __schema: schema } = await graphql(
     request,
-    "{ __schema { queryType { fields { name args { name } type { ofType { ofType { ofType " +
-      "{ fields { name } } } } } } } } }",
+    "{ __schema { queryType { fields { name type { fields { name } ofType { fields { name } " +
+      "ofType { fields { name } ofType { fields { name } } } } } } } } }",
   );
-  const named = (f: { name: string }) => f.name;
-  const field = schema.queryType.fields.find(
-    (f: {
-      args: { name: string }[];
-      type: { ofType?: { ofType?: { ofType?: { fields?: { name: string }[] } } } };
-    }) => {
-      const columns = (f.type.ofType?.ofType?.ofType?.fields ?? []).map(named);
-      return (
-        ["breed", "employee", "breedName"].every((c) => columns.includes(c)) &&
-        f.args.map(named).includes("where")
-      );
-    },
+  const field = schema.queryType.fields.find((f: { type: ReadType }) =>
+    ["breed", "employee", "breedName"].every((name) => fieldsOf(f.type).includes(name)),
   );
   expect(field, "the schema serves the shelter's assignments").toBeTruthy();
   return field.name;
