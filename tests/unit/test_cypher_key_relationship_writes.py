@@ -795,8 +795,7 @@ def test_a_bulk_upsert_of_both_rows_and_it(s, merges, rows):
     "carried",
     [
         "MATCH (p:Pet) WITH p.id AS x MERGE (a:Pet {id: 5}) MERGE (b:Crate {id: x})",
-        "MATCH (p:Pet) WITH collect(p.id) AS ids UNWIND ids AS x MERGE (a:Pet {id: 5}) "
-        "MERGE (b:Crate {id: x})",
+        "MATCH (p:Pet) UNWIND [p.id] AS x MERGE (a:Pet {id: 5}) MERGE (b:Crate {id: x})",
         "MATCH (p:Pet) MERGE (a:Crate {id: 5}) MERGE (b:Crate {id: p.id})",
     ],
 )
