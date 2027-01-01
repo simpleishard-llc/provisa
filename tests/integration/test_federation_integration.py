@@ -370,6 +370,23 @@ def provisa(postgres, tmp_path_factory):
                 _column("label", "varchar"),
             ),
         ],
+        "relationships": [
+            {
+                "id": name,
+                "source_table_id": source,
+                "source_column": source_column,
+                "target_table_id": target,
+                "target_column": target_column,
+                "cardinality": "one-to-many",
+                "graphql_alias": name,
+                "alias": name.upper(),
+                "relation_kind": "related",
+            }
+            for name, source, source_column, target, target_column in (
+                ("paid", "orders", "id", "payout_view", "id"),
+                ("shipped", "flags", "label", "orders", "region"),
+            )
+        ],
         "rls_rules": [
             {
                 "description": "The partner reads no EU order.",
@@ -869,6 +886,25 @@ def test_an_entity_of_a_view_of_what_the_caller_cannot_read_is_null_beside_the_r
         assert resp.status_code == 200, resp.text
         found = resp.json()["data"]["_entities"]
         assert (found[0] and found[0]["total"], found[1]["region"]) == (total, "us")
+
+
+def test_a_nested_view_of_what_the_caller_cannot_read_is_null_by_itself(
+    provisa, tokens, provisa_sdl, order_type
+):
+    order = order_type[0]
+    flag, _ = _entity(provisa_sdl, "flags", "up")
+    query = (
+        "query ($r: [_Any!]!) { _entities(representations: $r) {"
+        f" ... on {order} {{ region paid {{ total }} }}"
+        f" ... on {flag} {{ label shipped {{ id paid {{ total }} }} }} }} }}"
+    )
+    reps = [{"__typename": order, "id": 3}, {"__typename": flag, "up": True}]
+    for user, paid in ((_PARTNER, None), (_AUDITOR, [])):
+        resp = _graphql(provisa, tokens[user], query, {"r": reps})
+        assert resp.status_code == 200, resp.text
+        found = resp.json()["data"]["_entities"]
+        assert (found[0]["region"], found[0]["paid"]) == ("us", paid)
+        assert (found[1]["label"], found[1]["shipped"]) == ("up", [])
 
 
 def test_no_explain_shows_how_a_row_is_read_in_clear(provisa, tokens, provisa_sdl):

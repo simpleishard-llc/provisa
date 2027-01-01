@@ -32,6 +32,8 @@ from provisa.compiler.sql_nodes import col
 from provisa.compiler.sql_where import _compile_where
 from provisa.compiler.stage2 import apply_governance
 from provisa.core.domain_policy import KEY_MARK, is_trusted_mark, without_key_marks
+from provisa.mv.transform_view_rules import read_lineage
+from provisa.mv.view_in_clear import ThroughViews
 from provisa.mv.view_read import semantic_trees
 from tests.unit.test_member_reads_statement_text import (
     _ASIA,
@@ -577,3 +579,41 @@ def test_no_statement_names_the_column_that_answers_it(sql):
     named = sqlglot.parse_one(sql.format(clear_name("code")), read="postgres")
     with pytest.raises(PermissionError, match="V00[38]"):
         apply_governance(named, _gov(_US, _EU))
+
+
+def _stored_answer(body: str) -> bool | None:
+    """Whether ``code`` of a view read from its stored rows is read in clear, by one whose every
+    row of ``t`` has its code masked."""
+    gov = _gov(_US, _EU)
+    gov.member_reads, gov.rls_rules = {}, {}
+    gov.masking_rules = {(1, "code"): (_CONSTANT, "varchar")}
+    gov.table_map = {"t": 1, "public.t": 1, "v": 2, "public.v": 2}
+    gov.all_columns[2], gov.visible_columns[2] = _COLUMNS, None
+    views, state = {"public.v": body}, SimpleNamespace(relationships=[])
+
+    def lineage(view: str):
+        return read_lineage(2, views[view], gov, state, views, {}, expands=False)
+
+    return ThroughViews(gov, views, {}, (), lineage, lambda _view: {1}).answer("public.v", "code")
+
+
+@pytest.mark.parametrize(
+    ("item", "clear"),
+    [
+        ("region", True),
+        ("upper(region)", True),
+        ("'x'", True),
+        ("code", False),
+        ("CODE", False),
+        ("trim(Code)", False),
+        ('"Code"', False),
+        ("nope", False),
+        ("region || nope", False),
+    ],
+)
+def test_a_view_read_from_its_stored_rows(item, clear):
+    assert _stored_answer(f"SELECT {item} AS code, region, n FROM public.t") is clear
+
+
+def test_a_column_a_stored_view_does_not_name_may_be_any_it_gives():
+    assert _stored_answer("SELECT region, trim(code) AS other, n FROM public.t") is False
