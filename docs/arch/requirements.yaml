@@ -69525,9 +69525,9 @@
 
     And a key the source returns no row for is deleted from the row cache
 
-    Given the same table with a query whose predicate does not resolve to a bounded PK set
+    Given the same table with a query that filters it on no key
 
-    Then the table falls back to its existing whole-table materialize or live resolution
+    Then the rows its filter matches are replicated, and a query with no filter on it is refused at planning (REQ-1915)
 
     Given a CDC event arrives for a key already present in the row cache
 
