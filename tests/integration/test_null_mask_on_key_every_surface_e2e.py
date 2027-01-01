@@ -43,39 +43,36 @@ _NEW_ROLES = ["from_file", "from_form"]
 _ROLES = ["org_admin", *_NEW_ROLES]
 
 
+def _is_orders(type_name: str) -> bool:
+    """Whether a GraphQL or OData type is the row of sales.orders, named with its domain."""
+    return type_name.lower() == "s__orders"
+
+
 def _graphql(boot, role: str) -> bool:
     answer = _ok(*_http(boot, role, "GET", "/data/introspection"))
     types = answer.get("data", answer)["__schema"]["types"]
-    (fields,) = [
-        found
-        for t in types
-        if t["kind"] == "OBJECT" and not t["name"].startswith("__")
-        for found in [{f["name"]: f["type"] for f in t["fields"]}]
-        if {"id", "region"} <= set(found)
-    ]
-    return fields["id"]["kind"] != "NON_NULL"
+    (orders,) = [t for t in types if _is_orders(t["name"])]
+    (key,) = [f for f in orders["fields"] if f["name"] == "id"]
+    return key["type"]["kind"] != "NON_NULL"
 
 
 def _rest(boot, role: str) -> bool:
-    spec = _ok(*_http(boot, role, "GET", "/data/rest/openapi.json"))
+    spec = _ok(*_http(boot, role, "GET", "/data/rest/openapi.json?domains=sales"))
     return admits_null(spec, ("id", "region"))["id"]
 
 
 def _jsonapi(boot, role: str) -> bool:
-    spec = _ok(*_http(boot, role, "GET", "/data/jsonapi/openapi.json"))
+    spec = _ok(*_http(boot, role, "GET", "/data/jsonapi/openapi.json?domains=sales"))
     return admits_null(spec, ("id", "region"))["id"]
 
 
 def _odata(boot, role: str) -> bool:
     status, body = _http(boot, role, "GET", "/data/odata/$metadata")
     assert status == 200, body
-    (declared,) = [
-        found
-        for entity in ET.fromstring(body).iter(f"{_EDM}EntityType")
-        for found in [{p.get("Name"): p for p in entity.iter(f"{_EDM}Property")}]
-        if {"id", "region"} <= set(found)
-    ]
-    return declared["id"].get("Nullable") != "false"
+    entities = ET.fromstring(body).iter(f"{_EDM}EntityType")
+    (orders,) = [e for e in entities if _is_orders(e.get("Name") or "")]
+    (key,) = [p for p in orders.iter(f"{_EDM}Property") if p.get("Name") == "id"]
+    return key.get("Nullable") != "false"
 
 
 def _pgwire(boot, role: str) -> bool:
