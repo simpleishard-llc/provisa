@@ -485,9 +485,7 @@ def _awaiting_below(state: Any, mvs: Iterable["MVDefinition"]) -> list["MVDefini
     return [mv for mv in awaiting if mv.view in below]
 
 
-async def build_inputs(
-    state: Any, mvs: Iterable["MVDefinition"], *, retry: bool = True
-) -> list[str]:
+async def build_inputs(state: Any, mvs: Iterable["MVDefinition"], *, retry: bool) -> list[str]:
     """Build each view that ``mvs`` read, directly or through another, and that was never built,
     each after those it reads, and wait for it: a build of ``mvs`` reads its stored rows alone
     (REQ-1922), and there are none yet. One whose build failed is built again where ``retry`` says
@@ -506,6 +504,8 @@ async def build_inputs(
         for mv in await settle(state, here)
         if _never_built(mv) and (retry or mv.last_error is None)
     ]
+    if not unbuilt:
+        return []
     ids = [mv.id for mv in _inputs_first(unbuilt, state)]
     for mv_id in ids:
         await rebuild(state, mv_id)
