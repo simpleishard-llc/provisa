@@ -113,7 +113,7 @@ def test_the_physical_tree_heads_its_statement_with_its_routines():
 
 def test_a_zero_row_probe_keeps_the_head():
     probe = written(shape_probe(_TREE), "trino")
-    assert _tree_kept(probe) == f"SELECT * FROM ({_TREE_STATEMENT}) AS _shape LIMIT 0"
+    assert _tree_kept(probe) == f"SELECT * FROM ({_TREE_STATEMENT}) AS _shape WHERE FALSE LIMIT 0"
 
 
 class _Engine(RendersTrees):
@@ -145,7 +145,8 @@ async def test_the_count_probe_keeps_the_head():
 async def test_the_store_shape_probe_keeps_the_head():
     engine = _Engine()
     await output_columns(engine, _TREE, reason="test")
-    assert _tree_kept(engine.runs[0]) == f"SELECT * FROM ({_TREE_STATEMENT}) AS _mv_probe LIMIT 0"
+    probe = f"SELECT * FROM ({_TREE_STATEMENT}) AS _mv_probe WHERE FALSE LIMIT 0"
+    assert _tree_kept(engine.runs[0]) == probe
 
 
 def test_a_bitemporal_create_keeps_the_head_after_as():

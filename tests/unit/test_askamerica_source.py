@@ -1185,7 +1185,7 @@ async def test_a_landed_table_is_selected_from_its_own_schema():
         return _Conn()
 
     replica = pr.ConnectorReplica(_source(), connect=connect)
-    replica.endpoint = lambda timeout=None: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
+    replica.endpoint = lambda **_k: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
     rows = await replica.load(
         SimpleNamespace(schema_name="sec", table_name="financial_facts", landing_filter=None)
     )
@@ -1553,6 +1553,8 @@ def test_a_single_schema_sibling_attaches_on_clickhouse_exactly_as_before(endpoi
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stype", _SIBLINGS)
 async def test_a_single_schema_sibling_is_landed_from_its_one_schema_as_before(stype):
+    from provisa.file_source.files_glob import files_as_read
+
     statements: list[str] = []
 
     class _Conn:
@@ -1569,7 +1571,7 @@ async def test_a_single_schema_sibling_is_landed_from_its_one_schema_as_before(s
 
     source = Source(id="my-src", type=SourceType(stype))
     replica = pr.ConnectorReplica(source, connect=connect)
-    replica.endpoint = lambda timeout=None: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
+    replica.endpoint = lambda **_k: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
     asked: list[set[str]] = []
 
     def refuse_files(tables):  # what the started server's record answers for a file inside the path
@@ -1577,6 +1579,7 @@ async def test_a_single_schema_sibling_is_landed_from_its_one_schema_as_before(s
         return True
 
     replica.refuse_files = refuse_files  # type: ignore[method-assign]
+    replica.files_as_read = lambda _tables: files_as_read("", {})  # type: ignore[method-assign]
     await replica.load(SimpleNamespace(schema_name="anything", table_name="t", landing_filter=None))
     await replica.load_keys(SimpleNamespace(schema_name="anything", table_name="t"), ["id"], [(1,)])
     assert statements == [
@@ -1932,7 +1935,7 @@ def test_an_attach_of_a_source_not_yet_in_use_sends_no_preparation(monkeypatch):
         prepare=lambda ports, password: asked.append(ports),
         in_use=False,
     )
-    replica.endpoint = lambda timeout=None: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
+    replica.endpoint = lambda **_k: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
     monkeypatch.setattr(pr, "_endpoint_replica", lambda source: replica)
     for timeout in (None, pr.DISCOVERY_READY_SECONDS):
         with pytest.raises(pr.SourceStillStartingError):
@@ -2024,7 +2027,7 @@ def test_a_replica_build_of_a_registered_table_starts_the_preparation(monkeypatc
         prepare=lambda ports, password: asked.append(ports),
         in_use=False,
     )
-    replica.endpoint = lambda timeout=None: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
+    replica.endpoint = lambda **_k: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
     monkeypatch.setattr(pr, "_endpoint_replica", lambda source: replica)
     pr.serve_for_build(_source())
     assert replica._catalog_ready and len(asked) == 1
@@ -2115,7 +2118,7 @@ def test_the_attach_itself_never_waits_for_the_catalog(monkeypatch):
         catalog_ready=False,
         prepare=lambda ports, password: release.wait(30),
     )
-    replica.endpoint = lambda timeout=None: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
+    replica.endpoint = lambda **_k: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
     monkeypatch.setattr(pr, "_endpoint_replica", lambda source: replica)
     started = time.monotonic()
     with pytest.raises(pr.SourceStillStartingError):
@@ -2132,7 +2135,7 @@ def test_a_caller_that_gives_a_wait_gets_the_endpoint_once_the_catalog_is_prepar
         catalog_ready=False,
         prepare=lambda ports, password: prepared.append(ports),
     )
-    replica.endpoint = lambda timeout=None: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
+    replica.endpoint = lambda **_k: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
     monkeypatch.setattr(pr, "_endpoint_replica", lambda source: replica)
     assert pr.ensure_endpoint(_source(), timeout=5) == pr.PortPair(5440, "127.0.0.1", 5540)
     assert len(prepared) == 1
@@ -2406,7 +2409,7 @@ def test_the_engines_attach_pass_never_waits_on_a_source_whose_catalog_is_being_
         catalog_ready=False,
         prepare=lambda ports, password: release.wait(30),
     )
-    replica.endpoint = lambda timeout=None: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
+    replica.endpoint = lambda **_k: pr.PortPair(5440, "127.0.0.1", 5540)  # type: ignore[method-assign]
     monkeypatch.setattr(pr, "_endpoint_replica", lambda source: replica)
 
     class _Runtime:
