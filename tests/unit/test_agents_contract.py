@@ -865,6 +865,32 @@ async def test_a_deploy_carries_it_and_leaves_each_persons_values(control_plane,
             assert await agent_repo.kept_values(conn, "sales_desk", "ann") == {"strict": "any_join"}
 
 
+@pytest.mark.parametrize(
+    ("saved", "may_bypass", "in_force"),
+    [(True, True, "api"), (False, True, "any_join"), (False, False, "sql_cypher")],
+)
+async def test_what_a_person_kept_of_strict_is_the_choice_it_became(
+    control_plane, monkeypatch, saved, may_bypass, in_force
+):
+    """REQ-603: their own on or off is read as they meant it, never dropped for the agent's."""
+    from provisa.agents.contract import settings_for, settings_of, values_in_force
+    from provisa.core.config_loader import apply_config, parse_config_dict
+    from tests.unit.test_column_rules_in_config import _store
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await apply_config(parse_config_dict(_config()), conn)
+        await agent_repo.keep_values(conn, "sales_desk", "ann", {"strict": saved})
+        held = await agent_repo.get(conn, "sales_desk")
+        kept = await agent_repo.kept_values(conn, "sales_desk", "ann")
+    settings = settings_for(settings_of(held), may_bypass)
+    strict = next(s for s in settings if s.name == "strict")
+    other = "sql_cypher" if in_force == "api" else "api"  # the agent's own is another
+    settings[settings.index(strict)] = strict.model_copy(
+        update={"default": other, "setter": "person"}
+    )
+    assert values_in_force(settings, ["sales"], kept, {})["strict"] == in_force
+
+
 async def test_a_deploy_of_parts_that_do_not_hold_together_is_refused(control_plane, monkeypatch):
     from provisa.core.config_loader import apply_config, parse_config_dict
     from provisa.core.env_deploy import DeployError
