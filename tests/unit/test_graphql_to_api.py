@@ -25,7 +25,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from graphql import FieldNode
+from graphql import FieldNode, parse
 
 from provisa.api.data.endpoint_grpc_proxy import aggregate_graphql_text, row_read_graphql
 from provisa.api.jsonapi import generator as jsonapi_generator
@@ -111,13 +111,16 @@ QUERIES: dict[str, tuple[str, dict]] = {
         "query Q($w: PetsWhere) { pets(where: $w) { id } }",
         {"w": {"_or": [{"id": {"eq": 1}}, {"id": {"eq": 4}}]}},
     ),
-    "variable_default": ("query Q($n: Int = 2) { pets(limit: $n) { id } }", {}),
+    "variable_default": (
+        "query Q($n: Int = 2) { pets(order_by: [{id: asc}], limit: $n) { id } }",
+        {},
+    ),
     "variable_in_a_relationship": (
         "query Q($min: Int!) { breeds { name pets(where: {id: {gt: $min}}) { id } } }",
         {"min": 2},
     ),
     "aliases": (
-        "{ mine: assignments(limit: 3) { key: id who: employee { called: name } } }",
+        "{ mine: assignments(order_by: [{id: asc}], limit: 3) { key: id who: employee { called: name } } }",
         {},
     ),
     "relationship_read_twice_alike": (
@@ -196,15 +199,33 @@ def _by_field(value, node: FieldNode):
     return out
 
 
-def _of(asked, answered):
-    """``answered`` on the fields of ``asked`` alone: an API may answer more of a row."""
+def _answers(asked, answered, node: FieldNode | None) -> bool:
+    """Whether ``answered`` holds what ``asked`` does: an API may answer more of a row. Rows the
+    query's field ``node`` gives no order may come in any: an engine promises none, and DuckDB
+    answers one such statement in two orders."""
     if isinstance(asked, dict) and isinstance(answered, dict):
-        assert asked.keys() <= answered.keys()
-        return {k: _of(v, answered[k]) for k, v in asked.items()}
+        return asked.keys() <= answered.keys() and all(
+            _answers(value, answered[name], _selected(node, name)) for name, value in asked.items()
+        )
     if isinstance(asked, list) and isinstance(answered, list):
-        assert len(asked) == len(answered)
-        return [_of(a, b) for a, b in zip(asked, answered, strict=True)]
-    return answered
+        if len(asked) != len(answered):
+            return False
+        if node is None or any(a.name.value == "order_by" for a in node.arguments):
+            return all(_answers(a, b, node) for a, b in zip(asked, answered, strict=True))
+        left = list(answered)
+        for row in asked:
+            at = next((i for i, other in enumerate(left) if _answers(row, other, node)), None)
+            if at is None:
+                return False
+            del left[at]
+        return True
+    return asked == answered
+
+
+def _selected(node: FieldNode | None, name: str) -> FieldNode | None:
+    """The field ``name`` read below ``node``; None where a row's key names no field of the query."""
+    below = node.selection_set.selections if node is not None and node.selection_set else ()
+    return next((s for s in below if s.name.value == name), None)
 
 
 def _requests(model, text: str, variables: dict):
@@ -305,7 +326,8 @@ def test_the_request_answers_the_rows_of_the_query(joined, store, monkeypatch, n
         size = dict(parse_qsl(urlsplit(request.query).query))["page[size]"]
         answered = answered[: int(size)]
     assert asked, "the query answers no row, so it tells no two requests apart"
-    assert _of(asked, answered) == asked, lowered
+    (root,) = parse(text).definitions[0].selection_set.selections
+    assert _answers(asked, answered, root), (lowered, asked, answered)
 
 
 @pytest.mark.parametrize("surface", SEE_IT_IN)

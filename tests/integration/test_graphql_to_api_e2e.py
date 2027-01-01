@@ -59,6 +59,10 @@ def _plain(name: str) -> str:
     return name.replace("_", "").lower()
 
 
+class _AnyOrder(list):
+    """Related rows the query gives no order: an engine promises none."""
+
+
 def _asked(value: Any, selection: SelectionSetNode | None) -> Any:
     """What GraphQL answered, each object keyed by its fields' own names, whatever their alias."""
     if isinstance(value, list):
@@ -69,7 +73,11 @@ def _asked(value: Any, selection: SelectionSetNode | None) -> Any:
     for node in selection.selections:
         assert isinstance(node, FieldNode)
         key = node.alias.value if node.alias else node.name.value
-        out[_plain(node.name.value)] = _asked(value[key], node.selection_set)
+        held = _asked(value[key], node.selection_set)
+        ordered = any(a.name.value == "order_by" for a in node.arguments)
+        out[_plain(node.name.value)] = (
+            _AnyOrder(held) if isinstance(held, list) and not ordered else held
+        )
     return out
 
 
@@ -102,6 +110,10 @@ def _same(asked: Any, answered: Any, at: str = "") -> None:
                 _same(value, held[name], f"{at}.{name}")
     elif isinstance(asked, list):
         assert isinstance(answered, list) and len(answered) == len(asked), (at, asked, answered)
+        if isinstance(asked, _AnyOrder):
+            asked, answered = (
+                sorted(rows, key=lambda r: str(r["id"])) for rows in (asked, answered)
+            )
         for i, (a, b) in enumerate(zip(asked, answered, strict=True)):
             _same(a, b, f"{at}[{i}]")
     elif at.rpartition(".")[2] == "id":
