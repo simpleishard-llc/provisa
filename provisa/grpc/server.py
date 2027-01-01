@@ -1215,7 +1215,11 @@ class ProvisaServicer:  # REQ-045, REQ-143
             self._emit_trailing_metadata(context, plan.warnings, redirect=delivered.redirect)
             return
 
-        if read_mask is not None and read_mask.relations:
+        # An object column's fields are columns of their own in the statement, put together again
+        # as a relation's are.
+        if any(c.nested_in is not None for c in compiled.columns) or (
+            read_mask is not None and read_mask.relations
+        ):
             async for m in self._nested_rows(context, plan, compiled, msg_cls, read_mask, batch):
                 yield m
             return
@@ -1476,8 +1480,8 @@ class ProvisaServicer:  # REQ-045, REQ-143
             await context.abort(_status_for_exception(exc), str(exc))
 
     async def _nested_rows(self, context, plan, compiled, msg_cls, read_mask, batch):
-        """A row read whose read mask names relations (REQ-1929): each row with its relations
-        nested, as the GraphQL it lowered to answers it. The compiled statement's result is put
+        """A row read whose read mask names relations (REQ-1929), or that reads an object column:
+        each row with them nested, as the GraphQL it lowered to answers it. The compiled statement's result is put
         into that GraphQL field's rows by the encoder every GraphQL answer takes (a to-one an
         object, a to-many a list), keyed by proto field (the lowering's aliases); each JSON
         sub-path selection is applied; and the encoder writes each row as a ``{Type}`` message,
@@ -1498,7 +1502,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
             return
         try:
             answer = graphql_field(result_batches(result), compiled.columns)
-            rows = [read_mask.restrict_row(row) for row in json.loads(answer.body)]
+            rows = json.loads(answer.body)
+            if read_mask is not None:
+                rows = [read_mask.restrict_row(row) for row in rows]
         except Exception as exc:
             await context.abort(_status_for_exception(exc), str(exc))
             return

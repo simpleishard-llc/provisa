@@ -51,6 +51,7 @@ from provisa.api.value_schemas import (
     float_fields,
     nullable,
 )
+from provisa.compiler.object_columns import is_object_column
 from provisa.compiler.request_names import DIRECTIONS
 from provisa.compiler.type_map import BigInt, JSONScalar
 from provisa.core.ir_arrays import ArrayType
@@ -408,6 +409,7 @@ def generate_rest_openapi_spec(
         # REQ-1929: each relationship of the row, read nested when ?fields= names a path through
         # it: a many-to-one as an object, a one-to-many as a list.
         relationships: list[tuple[str, GraphQLObjectType, bool]] = []
+        object_columns: dict[str, dict[str, Any]] = {}
         for rel_name, rel_field in inner.fields.items():
             if rel_name.startswith("_") or _is_scalar(rel_field.type):
                 continue
@@ -415,8 +417,18 @@ def generate_rest_openapi_spec(
             while isinstance(rel_type, (GraphQLNonNull, GraphQLList)):
                 is_list = is_list or isinstance(rel_type, GraphQLList)
                 rel_type = rel_type.of_type
-            if isinstance(rel_type, GraphQLObjectType):
-                relationships.append((rel_name, rel_type, is_list))
+            if not isinstance(rel_type, GraphQLObjectType):
+                continue
+            if is_object_column(
+                surface.context, surface.context.tables[field_name].type_name, table_id, rel_name
+            ):
+                object_columns[rel_name] = {
+                    "type": "object",
+                    "properties": {name: {} for name in rel_type.fields},
+                    "description": f"Present when fields names a path inside it ({rel_name}.<field>)",
+                }
+                continue
+            relationships.append((rel_name, rel_type, is_list))
 
         field_enum_name = f"{type_name}Field"
         filter_type_name = f"{type_name}Filter"
@@ -424,6 +436,7 @@ def generate_rest_openapi_spec(
 
         # Register named schemas in components
         row_properties: dict[str, Any] = {col: schema_obj for col, schema_obj in columns}
+        row_properties |= object_columns
         for rel_name, rel_type, is_list in relationships:
             nested = f"Present when fields names a path through {rel_name} ({rel_name}.<field>)"
             row_properties[rel_name] = (

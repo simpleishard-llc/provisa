@@ -40,6 +40,7 @@ passages it cites, labelled with its path and given its definition as context.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections.abc import Collection
 from dataclasses import asdict, dataclass, fields, replace
@@ -50,7 +51,7 @@ from sqlglot import exp
 from provisa.reference_library import graph, store, terms
 from provisa.reference_library.library import Embedder
 from provisa.vector.text_embedding import vectors
-from provisa.vector.text_search import NOT_READY, NotReady, cosine, of_companion, search
+from provisa.vector.text_search import NOT_READY, NotReady, of_companion, search
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
@@ -202,7 +203,7 @@ class Library:
         self._store = store
         self._model_id = model_id
         self._read = read
-        self._vectors: dict[str, list[float]] | None = None
+        self._vectors: dict[str, list[list[float]]] | None = None
         self._not_ready: set[str] = set()
 
     @property
@@ -211,20 +212,30 @@ class Library:
         library answered so far: their embeddings are not set up yet."""
         return sorted(self._not_ready)
 
-    async def vectors(self) -> dict[str, list[float]]:
-        """Every section's embedding in the companions of the tables searched, by section key."""
+    async def vectors(self) -> dict[str, list[list[float]]]:
+        """Every section's embeddings in the companions of the tables searched, by section key:
+        one to each chunk of its text (REQ-427), each of length one (:func:`_unit`)."""
         if self._vectors is None:
-            held: dict[str, list[float]] = {}
+            held: dict[str, list[list[float]]] = {}
             for table in self.tables:
                 companion = table.column.companion
                 reading = vectors(self._store, companion, self._model_id)
                 try:
-                    held.update(await of_companion(self._store, companion, reading))
+                    of_table = await of_companion(self._store, companion, reading)
                 except NotReady as exc:
                     self._not_ready.add(table.column.domain)
                     log.info("reference library: answered without a domain's sections: %s", exc)
+                    continue
+                held.update({key: [_unit(v) for v in of] for key, of in of_table.items()})
             self._vectors = held
         return self._vectors
+
+    async def nearness(self, query: Sequence[float], keys: Iterable[str]) -> dict[str, float]:
+        """How similar to ``query`` each section of ``keys`` that has embeddings is, by key: as
+        its best chunk is (REQ-427)."""
+        held = await self.vectors()
+        asked = [_unit(query)]
+        return {key: _alike(asked, held[key]) for key in keys if key in held}
 
     async def nearest(
         self, question: str, query: Sequence[float], k: int
@@ -476,7 +487,7 @@ async def _graph_candidates(
     reached = graph.walk(seeds, await term_edges(conn), readable)
 
     offered = {key for r in reached for key in cited.get(r.term_id, ()) if key in held}
-    scores = {key: cosine(query, held[key]) for key in offered}
+    scores = await library.nearness(query, offered)
     sections = await library.sections(offered)
     documents = await _documents(conn, sections.values())
     names = {t: readable[t].name for t in readable}
@@ -533,6 +544,18 @@ def _named(citation: Citation) -> str:
     return f"passage {citation.ordinal} in {citation.document_title!r}"
 
 
+def _unit(vector: Sequence[float]) -> list[float]:
+    """``vector`` at length one; a zero vector as it is, alike to none."""
+    length = math.hypot(*vector)
+    return [v / length for v in vector] if length else list(vector)
+
+
+def _alike(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -> float:  # REQ-427
+    """How alike two texts are by their chunks' vectors (:func:`_unit`): the cosine similarity of
+    their two most alike chunks."""
+    return max(math.sumprod(x, y) for x in a for y in b)
+
+
 async def _near(library: Library, key: str, k: int) -> list[str]:
     """The ``k`` sections nearest section ``key`` by embedding, nearest first, itself left out."""
     held = await library.vectors()
@@ -540,7 +563,7 @@ async def _near(library: Library, key: str, k: int) -> list[str]:
     if seed is None:
         return []
     others = sorted(
-        ((cosine(seed, v), _place(other), other) for other, v in held.items() if other != key),
+        ((_alike(seed, v), _place(other), other) for other, v in held.items() if other != key),
         key=lambda t: (-t[0], t[1]),
     )
     return [other for _, _, other in others[:k]]

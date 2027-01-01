@@ -1,32 +1,18 @@
 #!/usr/bin/env bash
-# Build the macOS DMG. One script, two editions — the same split Windows ships:
+# Build Provisa.dmg, the one macOS installer (REQ-227): the native tier, a python-build-standalone
+# interpreter with provisa + deps ALREADY pip-installed into it. It carries no compose tree, no
+# observability and no container images: first launch takes those from beside the installer, or
+# downloads them from the release, when the user chooses a deployment that runs on Docker
+# (the compose tree is build-compose-asset.sh's release asset).
 #
-#   core      (build-sfx.ps1)      native tier only: a python-build-standalone interpreter
-#                                  with provisa + deps ALREADY pip-installed into it.
-#                                  No compose, no observability, no container images.
-#   container (build-container.ps1) Docker tier only: the compose tree (compose YAMLs,
-#                                  config, db, trino minus plugins, observability + the
-#                                  OTel Java agent). Images are fetched on demand.
-#
-# Select with PROVISA_EDITION=core|container.
 # Requires: hdiutil, codesign, xcrun, python3
 set -euo pipefail
-
-EDITION="${PROVISA_EDITION:-core}"
-case "$EDITION" in
-  core|container) ;;
-  *) printf 'PROVISA_EDITION must be core or container (got %s)\n' "$EDITION" >&2; exit 1 ;;
-esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 OUT_DIR="${SCRIPT_DIR}/dist"
 APP_BUNDLE="${SCRIPT_DIR}/Provisa.app"
-if [ "$EDITION" = "container" ]; then
-  DMG_NAME="Provisa-Container.dmg"
-else
-  DMG_NAME="Provisa.dmg"
-fi
+DMG_NAME="Provisa.dmg"
 DMG_PATH="${OUT_DIR}/${DMG_NAME}"
 # LZMA-compressed DMG. The default UDZO (zlib) leaves ~40% on the table over a tree of
 # many small Python files; ULMO is what gets the DMG to Inno Setup's lzma2/ultra64 class.
@@ -91,7 +77,7 @@ check_prereqs() {
     fi
   done
   # The native payload installs uv.lock's versions (bundle_native_payload), exported by uv.
-  if [ "$EDITION" != "container" ] && ! command -v uv &>/dev/null; then
+  if ! command -v uv &>/dev/null; then
     err "Required tool not found: uv"
     exit 1
   fi
@@ -123,47 +109,6 @@ generate_assets() {
   mkdir -p "$(dirname "$icns_dst")"
   cp "$icns_src" "$icns_dst"
   ok "Icon and background generated."
-}
-
-# ── Download OTel Java agent for Trino (container edition only) ──────────────
-# Downloaded at build time (network available on build host); bundled in Resources
-# so first-launch.sh can copy it into ~/.provisa/compose/observability/trino-otel/
-# without any network access at install time. The core edition runs no Trino, so it
-# ships no agent — same as the Windows native installer.
-download_otel_agent() {
-  local dest="${APP_BUNDLE}/Contents/Resources/observability/trino-otel"
-  local jar="${dest}/opentelemetry-javaagent.jar"
-  if [ -f "$jar" ]; then
-    info "OTel Java agent cached — skipping."
-    return
-  fi
-  mkdir -p "$dest"
-  info "Downloading OTel Java agent for Trino..."
-  curl_retry \
-    "https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar" \
-    "$jar"
-  ok "OTel Java agent bundled ($(du -sh "$jar" | cut -f1))."
-}
-
-# ── Embed the compose tree (container edition only) ──────────────────────────
-# Mirrors packaging/windows/build-container.ps1: the Docker tier's compose YAMLs and
-# config live in the installer; the images are fetched on demand. The core edition
-# ships none of this — it has no Docker tier, exactly like build-sfx.ps1.
-embed_compose() {
-  local res="${APP_BUNDLE}/Contents/Resources"
-  mkdir -p "$res"
-  cp "${REPO_ROOT}/docker-compose.core.yml" "${res}/docker-compose.core.yml"
-  cp "${REPO_ROOT}/docker-compose.app.yml" "${res}/docker-compose.app.yml"
-  cp "${REPO_ROOT}/docker-compose.airgap.yml" "${res}/docker-compose.airgap.yml"
-  cp "${REPO_ROOT}/docker-compose.trino-internal-tls.yml" "${res}/docker-compose.trino-internal-tls.yml"  # REQ-2072
-  cp -r "${REPO_ROOT}/config" "${res}/config"
-  cp -r "${REPO_ROOT}/db" "${res}/db"
-  # Copy trino WITHOUT plugins/ — plugins ship as a separate release asset
-  # (provisa-trino-plugins-*.tar.gz), same as the Windows container installer.
-  mkdir -p "${res}/trino"
-  rsync -a --exclude='plugins/' "${REPO_ROOT}/trino/" "${res}/trino/"
-  cp -r "${REPO_ROOT}/observability" "${res}/observability"
-  ok "Compose files, config, and observability embedded."
 }
 
 # ── Build the React UI ───────────────────────────────────────────────────────
@@ -245,7 +190,7 @@ bundle_native_payload() {
   info "Building the provisa wheel (macOS)..."
   "$py" -m pip install --quiet --upgrade pip
   "$py" -m pip install --quiet build
-  # embed_compose already built provisa-ui/dist; reuse it (no re-run of vite).
+  # build_ui already built provisa-ui/dist; reuse it (no re-run of vite).
   if [ -x "${REPO_ROOT}/scripts/build-wheel.sh" ]; then
     PROVISA_SKIP_UI_BUILD=1 PYTHON="$py" "${REPO_ROOT}/scripts/build-wheel.sh" --wheel
   else
@@ -318,7 +263,7 @@ assert all((package / name).is_file() for name in ('_encoders.THIRD_PARTY_NOTICE
 
   # ── 3. Built UI → <site-packages>/static, where ui_server resolves it ──
   if [ ! -d "${REPO_ROOT}/provisa-ui/dist" ]; then
-    err "provisa-ui/dist not found — embed_compose must build the UI before bundle_native_payload."
+    err "provisa-ui/dist not found — build_ui must build the UI before bundle_native_payload."
     exit 1
   fi
   mkdir -p "${site}/static"
@@ -450,7 +395,7 @@ sign_app() {
   ok "App bundle signed."
 }
 
-# ── Sign the native runtime payload (core edition) ───────────────────────────
+# ── Sign the native runtime payload ──────────────────────────────────────────
 # The runtime ships in the DMG beside the .app, and the DMG is notarized, so Apple checks every
 # Mach-O in it: the interpreter, libpython, and each extension module pip installed. Each is signed
 # like the .app's own code (sign_code); executables also take the entitlements the .app is signed
@@ -479,7 +424,7 @@ sign_native_payload() {
 }
 
 # ── Verify the handoff: the .app and every signed Mach-O of the payload ──────
-# Run by the notarize job right after it unpacks stage-<edition>.tar, before anything goes to
+# Run by the notarize job right after it unpacks stage-core.tar, before anything goes to
 # Apple: a signature the handoff broke, or a binary left unsigned, fails here and names the file.
 # Each must verify strictly, chain to Apple (Developer ID, not ad hoc), and carry a secure timestamp.
 verify_signed() {
@@ -488,25 +433,23 @@ verify_signed() {
     err "${APP_BUNDLE} does not verify after the handoff."
     bad=1
   fi
-  if [ "$EDITION" = "core" ]; then
-    # The DMG carries no DuckDB extension (REQ-294): first launch stages them.
-    while IFS= read -r f; do
-      err "${f#"${SCRIPT_DIR}/"} ${DUCKDB_EXTENSIONS_REFUSAL}"
+  # The DMG carries no DuckDB extension (REQ-294): first launch stages them.
+  while IFS= read -r f; do
+    err "${f#"${SCRIPT_DIR}/"} ${DUCKDB_EXTENSIONS_REFUSAL}"
+    bad=1
+  done < <(find "${NATIVE_PAYLOAD_DIR}/runtime" -type f -name '*.duckdb_extension*')
+  while IFS= read -r f; do
+    [[ "$f" == *.duckdb_extension ]] && continue   # named above
+    # codesign -dv prints "Timestamp=" for a secure timestamp, "Signed Time=" for a local clock.
+    details="$(codesign -dv "$f" 2>&1)" || details=""
+    if ! codesign --verify --strict -R='anchor apple generic' "$f" \
+       || [[ "$details" != *$'\n'Timestamp=* ]]; then
+      err "${f#"${SCRIPT_DIR}/"} is not Developer ID signed with a secure timestamp after the handoff."
       bad=1
-    done < <(find "${NATIVE_PAYLOAD_DIR}/runtime" -type f -name '*.duckdb_extension*')
-    while IFS= read -r f; do
-      [[ "$f" == *.duckdb_extension ]] && continue   # named above
-      # codesign -dv prints "Timestamp=" for a secure timestamp, "Signed Time=" for a local clock.
-      details="$(codesign -dv "$f" 2>&1)" || details=""
-      if ! codesign --verify --strict -R='anchor apple generic' "$f" \
-         || [[ "$details" != *$'\n'Timestamp=* ]]; then
-        err "${f#"${SCRIPT_DIR}/"} is not Developer ID signed with a secure timestamp after the handoff."
-        bad=1
-      fi
-    done < <(macho_files "${NATIVE_PAYLOAD_DIR}/runtime")
-  fi
+    fi
+  done < <(macho_files "${NATIVE_PAYLOAD_DIR}/runtime")
   if [ "$bad" -ne 0 ]; then exit 1; fi
-  ok "The .app$([ "$EDITION" = "core" ] && echo " and the native runtime") verify."
+  ok "The .app and the native runtime verify."
 }
 
 # ── Create DMG ────────────────────────────────────────────────────────────────
@@ -525,28 +468,26 @@ create_dmg() {
   # provisa-core-images-arm64-<version>.sha256 (or copies pre-staged beside the installer for
   # airgapped installs).
 
-  if [ "$EDITION" = "core" ]; then
-    # Native tier payload (hidden): the interpreter with provisa already installed.
-    # first-launch.sh copies it to ~/.provisa/venv — it neither builds a venv nor pips.
-    if [ ! -x "${NATIVE_PAYLOAD_DIR}/runtime/bin/python3" ]; then
-      err "Native runtime missing at ${NATIVE_PAYLOAD_DIR}/runtime — bundle_native_payload must run first."
-      exit 1
-    fi
-    local ext
-    ext="$(find "${NATIVE_PAYLOAD_DIR}/runtime" -type f -name '*.duckdb_extension*' | head -1)"
-    if [ -n "$ext" ]; then
-      err "${ext} ${DUCKDB_EXTENSIONS_REFUSAL}"
-      exit 1
-    fi
-    cp -R "${NATIVE_PAYLOAD_DIR}/runtime" "${tmp_dmg}/runtime"
-    chflags hidden "${tmp_dmg}/runtime"
+  # Native tier payload (hidden): the interpreter with provisa already installed.
+  # first-launch.sh copies it to ~/.provisa/venv — it neither builds a venv nor pips.
+  if [ ! -x "${NATIVE_PAYLOAD_DIR}/runtime/bin/python3" ]; then
+    err "Native runtime missing at ${NATIVE_PAYLOAD_DIR}/runtime — bundle_native_payload must run first."
+    exit 1
   fi
+  local ext
+  ext="$(find "${NATIVE_PAYLOAD_DIR}/runtime" -type f -name '*.duckdb_extension*' | head -1)"
+  if [ -n "$ext" ]; then
+    err "${ext} ${DUCKDB_EXTENSIONS_REFUSAL}"
+    exit 1
+  fi
+  cp -R "${NATIVE_PAYLOAD_DIR}/runtime" "${tmp_dmg}/runtime"
+  chflags hidden "${tmp_dmg}/runtime"
 
   # Remove any existing DMG so create-dmg doesn't complain
   rm -f "${DMG_PATH}"
 
   create-dmg \
-    --volname "$([ "$EDITION" = "container" ] && echo "Provisa Container" || echo "Provisa")" \
+    --volname "Provisa" \
     --volicon "${SCRIPT_DIR}/Provisa.icns" \
     --background "${SCRIPT_DIR}/dmg-background.png" \
     --window-pos 200 120 \
@@ -567,19 +508,17 @@ create_dmg() {
 # The DMG is made from the .app AFTER notarize-dmg.sh --app has stapled it, so the .app carries
 # its own ticket and launches offline once copied out of the DMG. tar, not the artifact zip,
 # keeps the bundle's symlinks and modes, which its signature seals.
-STAGE_TAR="${OUT_DIR}/stage-${EDITION}.tar"
+STAGE_TAR="${OUT_DIR}/stage-core.tar"
 stage_app() {
   mkdir -p "$OUT_DIR"
   rm -f "$STAGE_TAR"
-  local members=(Provisa.app)
-  if [ "$EDITION" = "core" ]; then members+=(native-payload/runtime); fi
-  tar -cf "$STAGE_TAR" -C "$SCRIPT_DIR" "${members[@]}"
+  tar -cf "$STAGE_TAR" -C "$SCRIPT_DIR" Provisa.app native-payload/runtime
   ok "Staged signed app: ${STAGE_TAR}"
 }
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 # Steps (argument):
-#   stage  build and sign Provisa.app, write dist/stage-<edition>.tar. CI's build job.
+#   stage  build and sign Provisa.app, write dist/stage-core.tar. CI's build job.
 #   dmg    create the DMG from an already built (and, in CI, notarized + stapled) Provisa.app
 #          unpacked beside this script. CI's notarize job.
 #   verify check the unpacked handoff: the .app and the native runtime are Developer ID signed.
@@ -599,21 +538,14 @@ main() {
   generate_assets
 
   if [ "$step" != "dmg" ]; then
-    build_ui             # provisa-ui/dist + provisa-cli (both editions)
-    if [ "$EDITION" = "container" ]; then
-      embed_compose        # compose YAMLs, config, db, trino, observability
-      download_otel_agent  # opentelemetry-javaagent.jar into Resources/observability/trino-otel/
-    else
-      bundle_native_payload # interpreter with provisa[embedded] + UI installed
-    fi
+    build_ui             # provisa-ui/dist + provisa-cli
+    bundle_native_payload # interpreter with provisa[embedded] + UI installed
     build_launcher       # compile SwiftUI launcher and embed binary
     embed_scripts
     bake_version         # write Contents/Resources/VERSION before signing seals the bundle
     sign_jar_natives  # sign macOS natives inside Trino plugin JARs before outer bundle signing
     sign_app
-    if [ "$EDITION" = "core" ]; then
-      sign_native_payload # every Mach-O of the hidden runtime, before the stage tar carries it
-    fi
+    sign_native_payload # every Mach-O of the hidden runtime, before the stage tar carries it
   fi
   if [ "$step" = "stage" ]; then
     stage_app

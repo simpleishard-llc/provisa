@@ -567,7 +567,7 @@ def test_every_recipe_names_one_toolchain():
         in (REPO / "packaging/windows/build-sfx.ps1").read_text()
     )
     for name, jobs in (
-        ("release-macos.yml", ("build-macos-core", "build-macos-container")),
+        ("release-macos.yml", ("build-macos-core",)),
         ("release-windows.yml", ("build-windows-core",)),
         ("release-packages.yml", ("build-provisa-wheel",)),
         ("unit-tests.yml", ("rust",)),

@@ -191,8 +191,9 @@ async def me(request: Request):
             for r in org_rows
         ],
         "assignments": assignments,
-        # REQ-1528: what the caller holds by OWNING the environment this request is bound to --
-        # the same set the capability check reads, so the UI offers what the server will accept.
+        # REQ-1528: what OWNING the environment this request is bound to confers, whatever roles the
+        # request acts as: the UI reads this once and adds it while every role held is acted as, by
+        # the capability check's own rule (AuthIdentity.owner_rights).
         "env_capabilities": sorted(identity.env_capabilities),
         # REQ-2057: the derived roles the caller holds, which a request names like any role.
         "derived_roles": [

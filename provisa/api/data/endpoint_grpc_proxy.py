@@ -117,7 +117,9 @@ def _row_order(body: dict) -> list[SimpleNamespace]:  # REQ-1929
     ]
 
 
-def aggregate_graphql_text(ctx: Any, schema: Any, type_name: str, body: dict, role_id: str) -> str:
+def aggregate_graphql_text(
+    ctx: Any, type_name: str, body: dict, role_id: str, *, schema: Any
+) -> str:
     """The GraphQL an ``{Type}Aggregate`` or ``{Type}GroupBy`` read becomes (REQ-1359). Its one
     lowering: the route compiles and runs it, and an EXPLAIN stops here (REQ-2222)."""
     is_group_by = type_name.endswith("GroupBy")
@@ -455,7 +457,7 @@ async def grpc_proxy(type_name: str, request: Request):  # REQ-045, REQ-266
         schema = surface.schema
         is_group_by = type_name.endswith("GroupBy")
         include_nodes = bool(body.get("include_nodes"))
-        gql_text = aggregate_graphql_text(ctx, schema, type_name, body, role_id)
+        gql_text = aggregate_graphql_text(ctx, type_name, body, role_id, schema=schema)
 
         try:
             document = parse_query(schema, gql_text, ctx=ctx)
@@ -558,14 +560,20 @@ async def grpc_proxy(type_name: str, request: Request):  # REQ-045, REQ-266
     except Exception as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    if read_mask is not None and read_mask.relations:
+    if any(c.nested_in is not None for c in compiled.columns) or (
+        read_mask is not None and read_mask.relations
+    ):
         # REQ-1929: a mask naming relations reads each row with them nested, as the GraphQL it
-        # lowered to answers it, keyed by proto field (the lowering's aliases).
+        # lowered to answers it, keyed by proto field (the lowering's aliases). An object column's
+        # fields are columns of their own in the statement, put together again the same way.
         from provisa.api.json_response import loads
         from provisa.executor.json_encoders import graphql_field, result_batches
 
         answer = graphql_field(result_batches(result), compiled.columns)
-        return AppJSONResponse([read_mask.restrict_row(r) for r in loads(answer.body)])
+        rows = loads(answer.body)
+        if read_mask is not None:
+            rows = [read_mask.restrict_row(r) for r in rows]
+        return AppJSONResponse(rows)
 
     # Key each row by the proto field name (the physical column → proto name authority). The query
     # already selected only the masked columns; a JSON sub-path selection is applied to its value.

@@ -32,7 +32,7 @@ The CI workflow (`build-dmg.yml`, named "Build Provisa Packages") triggers on an
 1. **Resolve release metadata.** Detects channel from tag suffix, derives PEP 440 version and asset names.
 2. **Download / package Trino plugins.** Pulls Calcite Trino connectors and packages a tarball.
 3. **Pull core / obs / demo Docker images.** Saves service image tarballs (arm64, plus amd64 core for the Windows container tier)
-4. **Build macOS Core / Obs / Demo DMGs.** Run on `macos-15` (Apple Silicon), airgapped.
+4. **Build the macOS DMG.** Runs on `macos-15` (Apple Silicon). A separate job packages the compose files the macOS Docker tier downloads.
 5. **Build Linux AppImage.** Core, airgapped.
 6. **Build Windows Core installer.** Native, embedded Python, no Docker.
 7. **Build Windows Container-tier installer.** WSL2 + Trino, fetches images on demand (no VirtualBox/OVA)
@@ -56,10 +56,8 @@ Each release publishes the following assets, all attached to the GitHub Release 
 
 | Asset | Platform / Use |
 | ------- | ---------------- |
-| `Provisa-<tag>-macOS.dmg` | macOS Core (Apple Silicon, airgapped) |
-| `Provisa-Runtime-<tag>-macOS.dmg` | macOS native Python runtime (mount alongside Core) |
-| `Provisa-Obs-<tag>-macOS.dmg` | macOS Observability extension |
-| `Provisa-Demo-<tag>-macOS.dmg` | macOS Demo extension (requires Obs) |
+| `Provisa-<tag>-macOS.dmg` | The macOS installer (Apple Silicon). First launch downloads what a Docker deployment adds |
+| `provisa-compose-<tag>.tar.gz` | Compose files and config for a macOS deployment on Docker |
 | `Provisa-<tag>-linux-x86_64.AppImage` | Linux x86_64 core (airgapped) |
 | `Provisa-<tag>-windows-x64.exe` | Windows x64 native installer (embedded Python, no Docker) |
 | `Provisa-Container-<tag>-windows-x64.exe` | Windows x64 container-tier upgrade (WSL2 + Trino) |

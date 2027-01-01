@@ -256,7 +256,7 @@ def _grpc_lowered(model, call: dict):
     body = json.loads(json.dumps(call["body"]))
     type_name = model.ctx.tables[call["root_field"]].type_name + call["variant"]
     if call["variant"]:
-        return aggregate_graphql_text(model.ctx, model.schema, type_name, body, ROLE), {}
+        return aggregate_graphql_text(model.ctx, type_name, body, ROLE, schema=model.schema), {}
     text, values, _mask = row_read_graphql(
         model.ctx, model.schema, type_name, body["limit"], body, ROLE
     )

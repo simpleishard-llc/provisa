@@ -48,7 +48,12 @@ from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
 from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat
 from provisa.gql.shortest_by_length import SEARCHED, _any_in, _tells_short
-from provisa.gql.translator_helpers import _make_junction_joins, is_bound, via_column  # REQ-1586
+from provisa.gql.translator_helpers import (  # REQ-1586
+    _make_junction_joins,
+    composite_key_on,
+    is_bound,
+    via_column,
+)
 from provisa.gql.written_walk import (
     HOPS,
     NODES,
@@ -477,6 +482,9 @@ def _select_candidate_paths(
 
 def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
     """The ON condition of a single FK/PK hop from ``src_ref`` to ``tgt_alias``."""
+    composite = composite_key_on(rel, src_ref, tgt_alias)
+    if composite is not None:
+        return composite
     return exp.EQ(
         this=(
             exp.Literal.string(str(rel.source_constant))
@@ -503,7 +511,11 @@ def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
 
 def _reversed(rel: RelationshipMapping) -> RelationshipMapping:
     """``rel`` walked from its target to its source: an undirected pattern's step the other way
-    (#310). Its key columns, join expressions and junction foreign keys trade places."""
+    (#310). Its key columns, join expressions and junction foreign keys trade places; the constant
+    its source is joined by is what its new target is joined by."""
+    if rel.source_constant is not None:
+        constant = exp.Literal.string(str(rel.source_constant))
+        rel = dataclasses.replace(rel, source_constant=None, source_expr=constant)
     via = rel.via
     return dataclasses.replace(
         rel,
@@ -928,12 +940,12 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         if clause.variable and (walked or (src_var and tgt_var)):
             self._path_vars[clause.variable] = (src_var, tgt_var, walked)
 
-        # #310: an undirected walk takes each relationship either way. A link from a constant
-        # (HAS_TABLE's anchor) has no row to walk back from.
+        # #310: an undirected walk takes each relationship either way, a link from a constant
+        # (HAS_TABLE's) too where the pattern names it: back from the one row to every row it joins.
         backward: list[RelationshipMapping] = []
         either_way = allowed_rels
         if walked and is_undirected:
-            backward = [_reversed(r) for r in allowed_rels if not r.constant_source]
+            backward = [_reversed(r) for r in allowed_rels]
             either_way = [*allowed_rels, *backward]
             allowed_rels = _within_reach(
                 either_way, src_types, max_hops + 1 if by_limit else max_hops
@@ -946,7 +958,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             # taken backward.
             taken = either_way
             if not is_undirected:
-                taken = [_reversed(r) for r in allowed_rels if not r.constant_source]
+                taken = [_reversed(r) for r in allowed_rels]
             stored = backward if is_undirected else taken
             taken = _within_reach(taken, tgt_types, max_hops + 1 if by_limit else max_hops)
             if not any(r.target_label == src_type for r in taken):
@@ -1127,7 +1139,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         one_node = ends[0].variable is not None and ends[0].variable == ends[-1].variable
         if function == "allpaths" or types[0] == types[1] or one_node:
             return False
-        taken = [*rels, *(_reversed(r) for r in rels if not r.constant_source)]
+        taken = [*rels, *(_reversed(r) for r in rels)]
         routes = _routes(taken if either_way else rels, *types, *hops)
         if routes == 0:
             return False
@@ -1270,10 +1282,10 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         backward: list[RelationshipMapping] = []
         if is_undirected:
             rels = _one_per_join(rels)
-            backward = [_reversed(r) for r in rels if not r.constant_source]
+            backward = [_reversed(r) for r in rels]
             rels = [*rels, *backward]
         elif reverse:
-            rels = [_reversed(r) for r in rels if not r.constant_source]
+            rels = [_reversed(r) for r in rels]
         rels = _within_reach(rels, anchor_types, max_hops + 1 if by_limit else max_hops)
 
         reached = [r.target_label for r in rels] + (anchor_types if min_hops == 0 else [])
@@ -1783,6 +1795,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     )
                 ),
             )
+            composite = composite_key_on(rel_mapping, prev_alias, nxt_alias)
+            if composite is not None:
+                on_cond = composite
             join_table = exp.alias_(
                 exp.Table(
                     this=exp.Identifier(this=nxt_nm.sql_table_name, quoted=True),

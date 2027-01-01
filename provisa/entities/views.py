@@ -850,6 +850,26 @@ async def _checked(state: Any, plan: "EntityPlan", book: Any) -> "EntityPlan":
     )
 
 
+async def _have_copies(state: Any, signalled: Iterable[Any]) -> None:
+    """REQ-1915: have the store's copy of each source table a build reads (``signalled``) built and
+    fresh before it reads any, as a statement's read does, waiting no longer than a request may:
+    the entity's lock is held. A check reads none besides them."""
+    from provisa.core import request_deadline, settings_registry
+    from provisa.entities.runner import SourcesNotLanded
+    from provisa.federation import query_residency
+
+    tables = list(signalled)
+    with request_deadline.within(float(settings_registry.value("limits.request_timeout"))):
+        found = await query_residency.ensure_resident(
+            state,
+            {t.source_id for t in tables},
+            reader_role=None,
+            table_ids={t.table_id for t in tables},
+        )
+    if found.no_rows is not None:
+        raise SourcesNotLanded(found.no_rows.columns)
+
+
 def _record_failure(book: Any, names: Sequence[str], now: str, exc: BaseException) -> None:
     """Each of entities ``names``' scan status: this refresh, failed with ``exc``
     (``failures.failure_text``); the last build's time stands."""
@@ -1012,6 +1032,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
             name = plan.entity.name
             async with held(ENTITY_LOCKS, (*bound(), name)):
                 try:
+                    await _have_copies(state, plan.signalled)
                     signalled = [g for g in plan.signalled if g.domain_id == key]
                     signals = await signals_read(state, signalled)
                     plan = await _checked(state, plan, book)
@@ -1038,6 +1059,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
         if plan is None:
             return
         try:
+            await _have_copies(state, plan.signalled)
             signals = await signals_read(state, plan.signalled)
             plan = await _checked(state, plan, book)
             # REQ-2281 (amended 2026-12-14): the columns it reads values from, recorded before
@@ -1080,18 +1102,17 @@ async def _build_edges(state: Any, domain_id: str, store: "EntityStore", book: A
     from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, signals_read
     from provisa.entities.plans import load_edge_plan
     from provisa.entities.runner import ScanStatus, refresh_edges
-    from provisa.mv.input_signals import WatermarkReadError
 
     await _ensure(store, edge_table(domain_id))
     async with state.model_db.acquire() as conn:
         plan = await load_edge_plan(conn, _physical_node(state, conn))
     now = _now()
+    mine = [d for d in plan.signalled if d.domain_id == domain_id]
     async with held(ENTITY_LOCKS, (*bound(), "")):
         try:
-            signals = await signals_read(
-                state, [d for d in plan.signalled if d.domain_id == domain_id]
-            )
-        except WatermarkReadError as unread:
+            await _have_copies(state, mine)
+            signals = await signals_read(state, mine)
+        except Exception as unread:
             error = failure_text("entity graph", unread)
             book.edges = ScanStatus("failed", now, (), error, book.edges.built_at)
             raise
@@ -1286,6 +1307,12 @@ async def first_builds(state: Any) -> list[str]:
         mine.set_result(None)
 
 
+def first_builds_running(state: Any) -> bool:
+    """Whether a run of :func:`first_builds` is under way in this process for ``state``'s org."""
+    with _FIRST_BUILDS_LOCK:
+        return id(state.mv_registry) in _FIRST_BUILDS
+
+
 async def _first_builds(state: Any) -> list[str]:
     from provisa.federation.query_residency import builds_completed
     from provisa.mv.models import MVStatus
@@ -1367,8 +1394,8 @@ def start_first_builds(state: Any) -> concurrent.futures.Future[None] | None:
     """REQ-2281 (amended 2026-12-01): :func:`first_builds` on a background worker, detached from
     the build's after-answer pass that calls it, as ``mv.view_rebuild.rebuild_redefined`` starts
     its rebuilds: the pass, and a boot's answer to ``/health``, never wait on an entity build. A
-    read of a view before its first build ends answers as a read of any stored view not built
-    yet. The future of the work started; None when no entity view is registered."""
+    request that reads a view before its first build ends waits for it, within its deadline
+    (``query_residency.note_stored_views``). The future of the work started; None when no entity view is registered."""
     from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
 
     if not _registered_builds(state):

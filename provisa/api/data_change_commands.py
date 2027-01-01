@@ -102,10 +102,36 @@ def _signed_in(user_id: str) -> Any:
     return signed_in
 
 
+def _held_claims(acting: tuple[str, ...], signed_in: Any) -> list[str]:
+    """The role claims the call's identity carries: the roles it acts as, and with them every claim
+    of a caller's sign-in, which say what it holds in another environment where roles come from
+    claims (admin/env_rights). A personal access token's are in its ``owner_roles``."""
+    from provisa.auth.held_assignments import token_scopes
+
+    if signed_in is None or token_scopes(signed_in) is not None:
+        return list(acting)
+    return list(dict.fromkeys([*acting, *signed_in.roles]))
+
+
+async def _acts_as_all(state: Any, acting: tuple[str, ...], signed_in: Any, org_id: str) -> bool:
+    """Whether a call acting as ``acting``, which is not the role its caller's sign-in was settled
+    for, acts as every role the caller holds (REQ-1528), read now in the environment bound for the
+    call: a route may run a command as another role than the one its request acts as."""
+    if signed_in is None:
+        # Bound again from what a call captured, with no credential (EntitlementRequest): which
+        # roles its person holds is not known, so the call has its role's rights and no more.
+        return False
+    from provisa.auth.held_assignments import acts_as_all, held_assignments
+
+    held = await held_assignments(state, signed_in, org_id)
+    return acts_as_all(state, acting, [a.role_id for a in held])
+
+
 async def caller_request(state: Any, role: str) -> Any:
     """The request the admin route is handed: the caller acting as ``role``, in the org bound for
-    the call. Its rights are the caller's, as over HTTP: those of the role it acts as, and what
-    owning the environment the call is bound to confers (REQ-1528, env_routing) -- narrowed, for a
+    the call. Its rights are the caller's, as over HTTP: those of the role it acts as, and, acting
+    as every role it holds, what owning the environment the call is bound to confers (REQ-1528,
+    env_routing) -- narrowed, for a
     personal access token, to what its scopes reach (REQ-1263, amended 2026-12-15): the identity
     carries the credential the surface authenticated: its kind, its scopes, the environment it was
     issued for (REQ-1503) and the roles its owner holds by their sign-in. Several roles acting
@@ -123,7 +149,7 @@ async def caller_request(state: Any, role: str) -> Any:
         user_id=user_id,
         email=None,
         display_name=None,
-        roles=list(acting),
+        roles=_held_claims(acting, signed_in),
         active_org_id=org_id,
         acting_roles=list(acting),
         raw_claims={} if signed_in is None else dict(signed_in.raw_claims),
@@ -133,6 +159,14 @@ async def caller_request(state: Any, role: str) -> Any:
         owner_roles=None if signed_in is None else signed_in.owner_roles,
     )
     await bind_owner_capabilities(state.admin_db, org_id, active_env(), identity)
+    if signed_in is not None and signed_in.acts_as == role:
+        # The same roles the sign-in acts as: its own answer, which knows what the caller named.
+        identity.acts_as, identity.acts_as_all = role, signed_in.acts_as_all
+    elif identity.env_capabilities:
+        identity.acts_as, identity.acts_as_all = (
+            role,
+            await _acts_as_all(state, acting, signed_in, org_id),
+        )
     # The one header names the role, as a page's does: a change to another environment than the
     # one serving the call asks what that role holds there (admin/env_rights). A command call
     # carries no Idempotency-Key, so a decision applies as it always did (REQ-2216).

@@ -493,7 +493,9 @@ def test_grpc_group_by_lowers_to_the_same_statement(model):
         "order_by": [{"func": "count", "direction": "desc"}],
         "limit": 3,
     }
-    text = aggregate_graphql_text(model.ctx, model.schema, "OrdersGroupBy", call.body, "admin")
+    text = aggregate_graphql_text(
+        model.ctx, "OrdersGroupBy", call.body, "admin", schema=model.schema
+    )
     assert _compiled(model, text) == _compiled(model, graphql_query(read, model.schema, model.ctx))
 
 

@@ -32,6 +32,7 @@ from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import CypherParseError, has_write_clause
 from provisa.ephemeral import read, store, then
 from provisa.ephemeral.delete import Deleted, delete, delete_bound
+from provisa.ephemeral.judge import Judge
 from provisa.ephemeral.indexes import Indexed, index_statement, is_index_statement
 from provisa.ephemeral.labels import Labelled, write_labels, write_labels_bound
 from provisa.ephemeral.merge import governed as merge_governed
@@ -112,11 +113,33 @@ async def _write(
     if indexed is not None:
         return indexed
 
+    found = params.get(then.PARAM)
+    #: What judges the statement whole before its first write of model data.
+    judge = Judge(
+        None,
+        params,
+        model,
+        session,
+        run_read,
+        run_write,
+        done=isinstance(found, then.Found) and found.judged,
+    )
+
     async def head(split: then.Split) -> Any:
         keep = split.scope
+        judge.split = split
         if split.kind == "create":
             return await create_bound(
-                split.head, params, model, session, state, run_read, run_write, keep
+                split.head,
+                params,
+                model,
+                session,
+                state,
+                run_read,
+                run_write,
+                keep,
+                split.propertied,
+                judge,
             )
         if split.kind == "merge":
             # Whether a MERGE is the governed path's is the whole statement's to say (all its
@@ -124,31 +147,49 @@ async def _write(
             if await merge_governed(statement, params, model, store.graph(session), run_read):
                 return None
             return await merge_bound(
-                split.head, params, model, session, state, run_read, run_write, keep
+                split.head,
+                params,
+                model,
+                session,
+                state,
+                run_read,
+                run_write,
+                keep,
+                split.propertied,
+                judge,
             )
         if split.kind == "delete":
             return await delete_bound(
-                split.head, params, model, session, state, run_read, run_write, keep, statement
+                split.head,
+                params,
+                model,
+                session,
+                state,
+                run_read,
+                run_write,
+                keep,
+                statement,
+                judge,
             )
         if split.kind == "labels":
             return await write_labels_bound(
                 split.head, params, model, session, state, run_read, keep
             )
         return await write_props(
-            split.head, params, model, session, state, run_read, run_write, keep
+            split.head, params, model, session, state, run_read, run_write, keep, judge
         )
 
     async def again(statement: str, values: dict[str, Any]) -> Any:
         return await write(statement, values, model, session, state, run_read, run_write)
 
     answered = await then.write_then_read(
-        statement, params, session, head, again, run_read, run_write
+        statement, params, session, head, again, run_read, run_write, lambda: judge.done
     )
     if answered is not None:
         return answered
-    made = await create(statement, params, model, session, state, run_read, run_write)
+    made = await create(statement, params, model, session, state, run_read, run_write, judge)
     if made is None:
-        made = await merge(statement, params, model, session, state, run_read, run_write)
+        made = await merge(statement, params, model, session, state, run_read, run_write, judge)
     if made is None:
         made = await delete(statement, params, model, session, state, run_read, run_write)
     if made is not None:

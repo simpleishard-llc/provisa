@@ -40,18 +40,18 @@ def _values(rows) -> list[tuple]:
     [
         (
             "MERGE (n:Temp {k: 1})",
-            "OPTIONAL MATCH (n:Temp) WHERE n.k = 1 RETURN n AS _v_n, 1 AS _n0_k",
+            "OPTIONAL MATCH (n:Temp) WHERE n.k = 1 RETURN n AS _v_n, 1 AS _n0_0",
         ),
         (
             "MERGE (:Temp {k: 1, w: 'x'})",
             "OPTIONAL MATCH (_m0:Temp) WHERE _m0.k = 1 AND _m0.w = 'x' "
-            "RETURN _m0 AS _v__m0, 1 AS _n0_k, 'x' AS _n0_w",
+            "RETURN _m0 AS _v__m0, 1 AS _n0_0, 'x' AS _n0_1",
         ),
         (
             "UNWIND [1, 2] AS x MERGE (n:Temp {k: x})",
             # The UNWIND's rows carried by a WITH: the OPTIONAL MATCH goes on from each of them.
             "UNWIND [1, 2] AS x WITH x OPTIONAL MATCH (n:Temp) WHERE n.k = x "
-            "RETURN n AS _v_n, x AS _n0_k",
+            "RETURN n AS _v_n, x AS _n0_0",
         ),
         (
             "MATCH (a:Person), (b:Person) MERGE (a)-[r:LIKES]->(b)",

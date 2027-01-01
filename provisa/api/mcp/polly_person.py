@@ -102,7 +102,7 @@ def rights_held(state: Any, role: str, request: Any) -> frozenset[str]:
     rights = can_do.rights_of(state, acting_roles(state, role))
     identity = None if request is None else request.state.identity
     if isinstance(identity, AuthIdentity):
-        rights |= identity.env_capabilities  # REQ-1528
+        rights |= identity.owner_rights  # REQ-1528
     return rights
 
 
