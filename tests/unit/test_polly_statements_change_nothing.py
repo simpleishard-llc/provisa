@@ -888,6 +888,7 @@ class TestTheNameACommandIsCalledBy:
             "SELECT upper(region), count(*) FROM sales.orders GROUP BY 1",
             "SELECT pg_catalog.lower(region) FROM sales.orders",
             "SELECT list_sort(array_agg(id)) FROM sales.orders",
+            "SELECT region.upper() FROM sales.orders",
             "SELECT * FROM count_orders()",
             "SELECT * FROM generate_series(1, 3)",
             "SELECT current_setting('server_version')",

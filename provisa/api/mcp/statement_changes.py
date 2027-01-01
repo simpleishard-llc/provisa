@@ -74,7 +74,7 @@ _UNKNOWN = Undefined
 _PROJECTED_DEPTH = 32
 #: How many of them are judged for one statement in all: where each query projects the next one
 #: twice, a short statement holds millions.
-_PROJECTED_IN_ALL = 1000
+_PROJECTED_IN_ALL = 200
 
 
 @dataclasses.dataclass
@@ -320,7 +320,8 @@ def _refuse_functions_not_known(state: Any, role: str, statement: Any) -> None:
 
     refused = refused_calls(
         statement.as_written(statement.text),
-        commands_judged(state, role),
+        # DuckDB reads column.upper() as a call: whether a name is a column is told where it runs.
+        dataclasses.replace(commands_judged(state, role), is_column=lambda name: True),
         lambda: state.federation_engine.dialect,
         # What reads the server is refused where the statement runs, which knows if it is one of
         # the catalog.
