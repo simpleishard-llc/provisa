@@ -158,11 +158,12 @@ EXEMPT: dict[tuple[str, str], str] = {
 }
 
 
-def _tree(fn: Any) -> ast.AST | None:
-    try:
-        return ast.parse(textwrap.dedent(inspect.getsource(fn)))
-    except (OSError, TypeError, SyntaxError):
-        return None
+def _tree(fn: Any) -> ast.AST:
+    """``fn``'s source, from the file its module was loaded from. The path in its code is where it was
+    compiled, which for a test module may be another checkout (pytest reuses a copied .pyc as it is).
+    Source that cannot be read or parsed raises: a handler nobody read has not kept the rule."""
+    code = fn.__code__.replace(co_filename=fn.__globals__["__file__"])
+    return ast.parse(textwrap.dedent(inspect.getsource(code)))
 
 
 def _imported(tree: ast.AST) -> dict[str, Any]:
@@ -223,9 +224,7 @@ def _facts(fn: Any) -> SimpleNamespace:
     """What ``fn``'s own body does, and the functions of ours it calls."""
     facts = SimpleNamespace(reads=False, gated=False, right=False, calls=())
     tree = _tree(fn)
-    if tree is None:
-        return facts
-    scope = {**getattr(fn, "__globals__", {}), **_imported(tree)}
+    scope = {**fn.__globals__, **_imported(tree)}
     calls = []
     for node in ast.walk(tree):
         facts.reads = facts.reads or _reads_caller(node)
@@ -348,6 +347,18 @@ def test_a_handler_reading_the_caller_for_itself_is_named():
     for handler in (keep, keep_attribute, _caller):
         named = verdict(handler)
         assert named is not None and named.endswith(handler.__name__)
+
+
+def test_a_handler_compiled_in_another_checkout_is_still_read():
+    """pytest keeps a test module's compiled copy with the path it was compiled at, and uses it again
+    when the folder is copied elsewhere: the source is the module's file here, not that path."""
+
+    def keep(request: Any) -> dict:
+        return {"kept_for": request.state.identity.user_id}
+
+    keep.__code__ = keep.__code__.replace(co_filename="/gone/tests/unit/test_person_gates_guard.py")
+    named = verdict(keep)
+    assert named is not None and named.endswith("keep")
 
 
 def test_the_gates_that_answer_the_rule():
