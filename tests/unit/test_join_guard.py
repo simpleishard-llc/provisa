@@ -191,6 +191,28 @@ def test_a_recorded_trail_check_relates_no_subquery_to_the_rows_around_it():
     assert "combined with no condition relating them" in said
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # tied to another query than the one the check reads
+        "SELECT (SELECT MAX(c.name) FROM customers c WHERE EXISTS (SELECT 1 FROM visits v "
+        "WHERE v.customer_id = c.id AND {check})) FROM orders o",
+        # tied to a meta table, which relates nothing it is read beside
+        "SELECT o.id FROM orders o JOIN registered_tables_meta m ON TRUE WHERE EXISTS "
+        "(SELECT 1 FROM visits v WHERE v.id = m.id AND {check})",
+    ],
+)
+def test_a_recorded_trail_check_is_held_to_the_rule_where_no_relationship_reaches(statement):
+    ctx, gov = _model()
+    ctx.tables["registered_tables_meta"] = _meta(4, "registered_tables_meta", domain="meta")
+    gov.table_map["registered_tables_meta"] = 4
+    check = "STRPOS(o.region, '|' || v.id || '|') = 0"
+    walk_checks.record(sqlglot.parse_one(check, read="postgres"))
+    found = validate_sql(statement.format(check=check), ctx, gov, _ROLE, [])
+    (said,) = [v.message for v in found if v.code == "V002"]
+    assert "orders and visits are combined with no condition relating them" in said, said
+
+
 @pytest.mark.parametrize("shape", list(_OUTSIDE))
 def test_a_role_that_may_ignore_relationships_is_not_held_to_them(shape):
     assert _v002(_OUTSIDE[shape], bypass_relationship_guard=True) == []

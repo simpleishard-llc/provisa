@@ -988,6 +988,17 @@ def _own_columns(scope: Scope) -> list[exp.Column]:
     return [c for c in scope.columns if c.find_ancestor(exp.Query) is query]
 
 
+def _query_around(scope: Scope, column: exp.Column) -> Scope | None:
+    """The query around ``scope`` whose FROM holds the relation ``column``, written in ``scope``,
+    names; None where that relation is one of ``scope``'s own, or is in no FROM around it."""
+    if column.table in scope.selected_sources:
+        return None
+    at = scope.parent
+    while at is not None and column.table not in at.selected_sources:
+        at = at.parent
+    return at
+
+
 def _derived_side(scope: Scope, column: exp.Column) -> str | None:
     """``column`` as written when it is read through a derived table or a CTE of the scope it is
     named in (or one around it) -- not a plain table's alias, which names its table -- else None."""
@@ -1356,17 +1367,21 @@ def _unrelated_in(
         # A column of the statement around it: a correlated subquery is combined with the
         # instance it reaches out to.
         # What a walk's check reads of the walk is every row the walk met, each related where the
-        # walk is read; the subquery is combined with the rows around it by its other columns. One
-        # that has none is combined by the check alone, and is held to the rule.
+        # walk is read: in the FROM the subquery's other columns tie it to, which relates its own
+        # tables. What the check reads of any other query is combined with the subquery by the
+        # check alone, and is held to the rule: a check stands in for no relationship. So is what
+        # it reads beside a table the rule exempts, which relates nothing it is read beside.
         reading = _own_columns(scope)
         of_checks = {id(c) for check in checks for c in check.find_all(exp.Column)}
-        tied = any(
-            resolver.touched(scope, c) - reach
+        tied = {
+            _query_around(scope, c)
             for c in reading
-            if of_checks and id(c) not in of_checks
-        )
+            if of_checks
+            and id(c) not in of_checks
+            and any(not exempt(i) for i in resolver.touched(scope, c) - reach)
+        } - {None}
         for column in reading:
-            if tied and id(column) in of_checks:
+            if id(column) in of_checks and _query_around(scope, column) in tied:
                 continue
             # A column a marked view passes through is that view's column too: the subquery is
             # combined with the view's own instance as well, which is what its condition relates

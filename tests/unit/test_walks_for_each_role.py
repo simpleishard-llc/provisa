@@ -124,7 +124,7 @@ def _tables(model: Model, columns: dict[int, tuple[str, list[str]]]) -> list[dic
 def governed(governed_in):  # noqa: F811  # the fixture imported
     """The statement of ``query`` over ``model``, governed for ``role``."""
 
-    async def _govern(query: str, model: Model, role: str, columns=None):
+    async def _govern(query: str, model: Model, role: str, columns=None, views=None):
         columns = columns or _COLUMNS
         tables = _tables(model, columns)
         context = build_context(
@@ -166,7 +166,7 @@ def governed(governed_in):  # noqa: F811  # the fixture imported
             tables,
             rls=RLSContext(rules={table: as_rule(rule) for table, rule in rules.items()}),
             masks=_KEYS_MASKED if role == "keys masked" else {},
-            views=None,
+            views=views,
         )
 
     return _govern
@@ -874,3 +874,111 @@ async def test_a_walk_from_a_keyless_start_that_reaches_no_end_is_null(governed,
         role,
         [[name, None] for name in people],
     )
+
+
+#: A table no relationship reaches, beside the three of the model.
+_WITH_SALARIES = {**_COLUMNS, 4: ("salaries", ["id", "person", "amount"])}
+#: What each people row's salary row reads as, were it a walk that took no relationship.
+_SALARY_TRAIL = (
+    "(SELECT s.amount, '|People>People:BOSS:' || CAST(s.person AS VARCHAR) || '>1||"
+    "People>People:BOSS:' || CAST(s.person AS VARCHAR) || '>2|' AS trail "
+    "FROM public.salaries AS s) AS t"
+)
+_PET_CHECKED = (
+    "NOT EXISTS (SELECT 1 FROM public.pets AS _nxt WHERE _nxt.id = {of}.pet_id AND {check})"
+)
+_SAME_PERSON = (
+    "EXISTS (SELECT 1 FROM public.people AS mid WHERE mid.id = _cur.id AND " + _PET_CHECKED + ")"
+)
+_NAMES = "(SELECT STRING_AGG(_cur.name, ',') FROM public.people AS _cur WHERE {where})"
+#: Statements that hold people to unrelated salaries by a walk's own check alone, the check in a
+#: subquery a registered key ties to people.
+_BY_THE_CHECK_ALONE = {
+    "beside it": f"SELECT t.amount, _cur.name FROM public.people AS _cur, {_SALARY_TRAIL} "
+    f"WHERE {_PET_CHECKED.format(of='_cur', check='{check}')}",
+    "one level": f"SELECT t.amount, {_NAMES.format(where=_PET_CHECKED.format(of='_cur', check='{check}'))} "
+    f"AS who FROM {_SALARY_TRAIL}",
+    "two levels, tied to the outer": "SELECT t.amount, "
+    f"{_NAMES.format(where=_SAME_PERSON.format(of='_cur', check='{check}'))} AS who "
+    f"FROM {_SALARY_TRAIL}",
+    "two levels, tied to the inner": "SELECT t.amount, "
+    f"{_NAMES.format(where=_SAME_PERSON.format(of='mid', check='{check}'))} AS who "
+    f"FROM {_SALARY_TRAIL}",
+    "a lateral": f"SELECT t.amount, w.name FROM {_SALARY_TRAIL}, LATERAL (SELECT _cur.name "
+    f"FROM public.people AS _cur WHERE {_PET_CHECKED.format(of='_cur', check='{check}')}) AS w",
+}
+
+
+@pytest.fixture
+def after_a_walk(governed):
+    """The one recorded check ``chosen`` picks once ``query`` has been governed."""
+
+    async def _recorded(query: str, chosen, views=None) -> str:
+        walk_checks._RECORDED.clear()
+        await governed(query, _APART, "full", columns=_WITH_SALARIES, views=views)
+        return next(check for check in walk_checks._RECORDED if chosen(check))
+
+    return _recorded
+
+
+@pytest.mark.parametrize("as_view", [False, True])
+@pytest.mark.parametrize("shape", list(_BY_THE_CHECK_ALONE))
+async def test_a_walks_check_stands_in_for_no_relationship_between_the_tables_it_reads(
+    after_a_walk, shape, as_view
+):
+    from provisa.pgwire._pipeline import govern_statement
+
+    views: dict[str, str] = {}
+    check = await after_a_walk(
+        "MATCH (z:People)-[:BOSS*1..2]->(g:People) RETURN z.name, g.name",
+        lambda c: "_cur" in c and "_nxt" in c and " t.trail" in c,
+        views,
+    )
+    text = _BY_THE_CHECK_ALONE[shape].format(check=check)
+    if as_view:
+        views["public.leak"] = text
+        text = "SELECT * FROM public.leak"
+    with pytest.raises(GovernanceRefused, match="combined with no condition relating them"):
+        await govern_statement(text, "admin")
+
+
+#: People beside their pets by the registered key, and by a walk's check as well.
+_PEOPLE_AND_PETS = (
+    "FROM (SELECT id, pet_id, name, id AS \"__hops\", '|' || name || '|' AS \"__trail\" "
+    "FROM public.people) AS {few} JOIN (SELECT id, name, '|' || name || '|' AS \"__trail\" "
+    "FROM public.pets) AS {many} ON {few}.pet_id = {many}.id AND ({check})"
+)
+_BY_A_NUMBER = {
+    "one level": "SELECT {few}.name, {many}.name AS pet " + _PEOPLE_AND_PETS,
+    "two levels": "SELECT p.name FROM public.people AS p WHERE EXISTS (SELECT 1 "
+    + _PEOPLE_AND_PETS
+    + " WHERE {few}.id = p.id)",
+}
+
+
+@pytest.mark.parametrize("as_view", [False, True])
+@pytest.mark.parametrize("shape", list(_BY_A_NUMBER))
+async def test_a_walks_check_with_another_number_is_refused_once_the_check_is_kept(
+    after_a_walk, shape, as_view
+):
+    from provisa.pgwire._pipeline import govern_statement
+
+    views: dict[str, str] = {}
+    check = await after_a_walk(
+        "MATCH (z:People)-[*1..2]-(g:Pets), (z)-[*1..2]-(c:Pets) RETURN g.name, c.name",
+        lambda c: " OR " in c and '"__hops" < 1 ' in c,
+        views,
+    )
+    (few,) = re.findall(r'(\w+)\."__hops" < 1 ', check)
+    (many,) = set(re.findall(r'(\w+)\."__trail"', check)) - {few}
+
+    async def govern(said: str):
+        text = _BY_A_NUMBER[shape].format(few=few, many=many, check=said)
+        if as_view:
+            views["public.leak"] = text
+            text = "SELECT * FROM public.leak"
+        return await govern_statement(text, "admin")
+
+    await govern(check)
+    with pytest.raises(GovernanceRefused):
+        await govern(check.replace("< 1 ", "< 99 "))

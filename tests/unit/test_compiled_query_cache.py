@@ -205,6 +205,8 @@ _AS = ("analyst", "u1", "boot-1", 1, False)
         # a graph walk's trail check is known by its whole text
         ("SELECT 1 FROM w JOIN s.b ON STRPOS(w.t, CONCAT('|', b.id)) = %s", "0", "1"),
         ("SELECT 1 FROM w JOIN s.b ON STRPOS(w.t, CONCAT(%s, b.id)) = 0", "'|'", "'x'"),
+        ("SELECT 1 FROM w JOIN s.b ON w.h < %s OR STRPOS(w.t, CONCAT('|', b.id)) = 0", "1", "99"),
+        ("SELECT 1 FROM w JOIN s.b ON STRPOS(w.t, b.k) = 0 OR (b.h > 1 AND w.h < %s)", "1", "99"),
         # a code command's arguments name the tables it reads
         ("SELECT * FROM (SELECT * FROM score(%s)) AS v", "'s.a'", "'s.b'"),
     ],
