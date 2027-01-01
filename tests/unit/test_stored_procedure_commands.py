@@ -17,6 +17,7 @@ returns, else its OUT parameters as one row, else nothing."""
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -29,6 +30,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.function_gen import build_function_sql
 from provisa.core.models import Function
 from provisa.core.procedure import ProcedureParameter
+from provisa.executor.drivers.jdbc_source import _jdbc_procedures
 from provisa.executor.drivers.procedures import run_on_cursor
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.executor.pool import SourcePool
@@ -186,6 +188,18 @@ async def test_a_value_is_bound_as_its_arguments_type():
     assert driver.ran == [('CALL "shop"."close_order"(?, ?)', [date(2026, 11, 19), '{"a": 1}'])]
     with pytest.raises(ApiError, match="parameter 'on' takes a value of type Date"):
         await _dispatched("db2", command, {"on": "soon", "doc": None})
+
+
+@pytest.mark.asyncio
+async def test_an_exact_number_keeps_every_digit():
+    parameters = [{"name": "id", "mode": "in", "type": "NUMBER"}]
+    command = _command(
+        binding={"procedure": parameters}, arguments=[{"name": "id", "type": "Float"}]
+    )
+    _rows, driver = await _dispatched("oracle", command, {"id": 2**53 + 1})
+    ((_text, (bound,)),) = driver.ran
+    assert bound == Decimal(2**53 + 1)
+    assert isinstance(bound, Decimal)
 
 
 @pytest.mark.asyncio
@@ -422,6 +436,14 @@ async def test_registering_a_function_leaves_it_a_function(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_routine_the_catalog_does_not_list_is_left_as_sent(monkeypatch):
+    _offered(monkeypatch)
+    body = _sent(kind="mutation", binding={"procedure": _PARAMETERS})
+    await _as_stored_procedure(body)
+    assert body.binding == {"procedure": _PARAMETERS}
+
+
+@pytest.mark.asyncio
 async def test_an_overload_is_told_by_its_argument_names(monkeypatch):
     _offered(monkeypatch, _routine(_ID), _routine(_TOTAL))
     body = _sent(arguments=[{"name": "order_id", "type": "Int"}])
@@ -429,3 +451,75 @@ async def test_an_overload_is_told_by_its_argument_names(monkeypatch):
     assert [p["name"] for p in body.binding["procedure"]] == ["order_id"]
     with pytest.raises(ApiError, match="more than one routine named 'close_order'"):
         await _as_stored_procedure(_sent(arguments=[{"name": "other", "type": "Int"}]))
+
+
+# -- a jdbc: source's listing -----------------------------------------------------------------------
+
+
+class _Listed:
+    """A JDBC result set over ``rows``, each a mapping of its columns."""
+
+    def __init__(self, *rows: dict) -> None:
+        self._rows, self._at = rows, -1
+
+    def next(self):
+        self._at += 1
+        return self._at < len(self._rows)
+
+    def getString(self, column):
+        return self._rows[self._at][column]
+
+    getInt = getString
+
+    def getMetaData(self):
+        labels = list(self._rows[0])
+        return SimpleNamespace(
+            getColumnCount=lambda: len(labels), getColumnLabel=lambda at: labels[at - 1]
+        )
+
+    def close(self):
+        return None
+
+
+def _listed(name: str, schema: str = "A_B", **over) -> dict:
+    return {"PROCEDURE_SCHEM": schema, "PROCEDURE_NAME": name, "REMARKS": None, **over}
+
+
+def _column(name: str, parameter: str, kind: int, schema: str = "A_B", **over) -> dict:
+    sized = {"TYPE_NAME": "INTEGER", "PRECISION": 10, "SCALE": 0}
+    given = {"COLUMN_NAME": parameter, "COLUMN_TYPE": kind, **sized}
+    return {"PROCEDURE_SCHEM": schema, "PROCEDURE_NAME": name, **given, **over}
+
+
+def test_jdbc_overloads_and_look_alike_schemas_are_kept_apart():
+    procedures = _Listed(
+        _listed("P", SPECIFIC_NAME="S1"),
+        _listed("P", SPECIFIC_NAME="S2"),
+        _listed("P", "AXB", SPECIFIC_NAME="S3"),  # A_B is a pattern AXB is of
+    )
+    columns = _Listed(
+        _column("P", "ONE", 1, SPECIFIC_NAME="S1"),
+        _column("P", "TWO", 4, SPECIFIC_NAME="S2"),
+        _column("P", "ROW", 3, SPECIFIC_NAME="S2"),  # a column of its result set
+        _column("P", "OTHER", 1, "AXB", SPECIFIC_NAME="S3"),
+    )
+    md = SimpleNamespace(
+        getProcedures=lambda *_a: procedures, getProcedureColumns=lambda *_a: columns
+    )
+    assert _jdbc_procedures(md, "A_B") == [
+        ("S1", "P", None, "ONE", "IN", "INTEGER", 10, 10, 0),
+        ("S2", "P", None, "TWO", "OUT", "INTEGER", 10, 10, 0),
+    ]
+
+
+def test_a_tsql_drivers_numbered_names_are_read_as_the_names():
+    md = SimpleNamespace(
+        getProcedures=lambda *_a: _Listed(_listed("close_order;1"), _listed("purge;1")),
+        getProcedureColumns=lambda *_a: _Listed(
+            _column("close_order;1", "@RETURN_VALUE", 5), _column("close_order;1", "@total", 2)
+        ),
+    )
+    assert _jdbc_procedures(md, "A_B") == [
+        ("close_order;1", "close_order", None, "@total", "INOUT", "INTEGER", 10, 10, 0),
+        ("purge;1", "purge", None, None, None, None, None, None, None),
+    ]

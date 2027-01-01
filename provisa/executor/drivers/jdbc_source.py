@@ -341,34 +341,31 @@ _JDBC_MODES = {1: "IN", 2: "INOUT", 4: "OUT"}
 
 
 def _jdbc_procedures(md: Any, schema: str) -> list[tuple]:
-    listed: list[tuple[str, str | None]] = []
+    """The procedures of exactly ``schema``: the metadata's schema and names are LIKE patterns,
+    in which the _ of close_order stands for any character."""
+    listed: dict[str, tuple[str, str | None]] = {}
     rs = md.getProcedures(None, schema, "%")
     try:
+        key = _jdbc_procedure_key(rs)
         while rs.next():
+            if str(rs.getString("PROCEDURE_SCHEM")) != schema:
+                continue
             remarks = rs.getString("REMARKS")
-            listed.append((str(rs.getString("PROCEDURE_NAME")), str(remarks) if remarks else None))
+            # A T-SQL driver writes the procedure's number after its name ("close_order;1").
+            name = str(rs.getString("PROCEDURE_NAME")).partition(";")[0]
+            listed[str(rs.getString(key))] = (name, str(remarks) if remarks else None)
     finally:
         rs.close()
-    out: list[tuple] = []
-    for listed_name, comment in listed:
-        # A T-SQL driver writes the procedure's number after its name ("close_order;1").
-        name = listed_name.partition(";")[0]
-        parameters = _jdbc_parameters(md, schema, listed_name)
-        for parameter in parameters or [(None,) * 6]:
-            out.append((listed_name, name, comment, *parameter))
-    return out
-
-
-def _jdbc_parameters(md: Any, schema: str, procedure: str) -> list[tuple]:
-    rs = md.getProcedureColumns(None, schema, procedure.partition(";")[0], "%")
-    out: list[tuple] = []
+    parameters: dict[str, list[tuple]] = {specific: [] for specific in listed}
+    rs = md.getProcedureColumns(None, schema, "%", "%")
     try:
+        key = _jdbc_procedure_key(rs)
         while rs.next():
             mode = _JDBC_MODES.get(int(rs.getInt("COLUMN_TYPE")))
-            if mode is None:
+            if mode is None or str(rs.getString("PROCEDURE_SCHEM")) != schema:
                 continue
             precision = int(rs.getInt("PRECISION"))
-            out.append(
+            parameters[str(rs.getString(key))].append(
                 (
                     str(rs.getString("COLUMN_NAME")),
                     mode,
@@ -380,7 +377,21 @@ def _jdbc_parameters(md: Any, schema: str, procedure: str) -> list[tuple]:
             )
     finally:
         rs.close()
-    return out
+    return [
+        (specific, name, comment, *parameter)
+        for specific, (name, comment) in listed.items()
+        for parameter in parameters[specific] or [(None,) * 6]
+    ]
+
+
+def _jdbc_procedure_key(rs: Any) -> str:
+    """The column telling one overload from another: SPECIFIC_NAME, which a T-SQL driver does not
+    list, having no overloads."""
+    described = rs.getMetaData()
+    labels = {
+        str(described.getColumnLabel(at)) for at in range(1, int(described.getColumnCount()) + 1)
+    }
+    return "SPECIFIC_NAME" if "SPECIFIC_NAME" in labels else "PROCEDURE_NAME"
 
 
 def _jdbc_columns(md: Any, schema: str, table: str) -> list[tuple[str, str]]:

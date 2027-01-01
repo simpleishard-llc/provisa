@@ -555,11 +555,14 @@ GOLDEN = {
             "SELECT n.nspname, p.proname, CAST(p.prokind AS TEXT), "
             "CAST(p.provolatile AS TEXT), p.proretset, "
             "COALESCE(p.proargnames, CAST(ARRAY[] AS TEXT[])) AS arg_names, "
-            "ARRAY(SELECT FORMAT_TYPE(t, NULL) FROM UNNEST(p.proargtypes) "
+            "ARRAY(SELECT FORMAT_TYPE(t, NULL) FROM "
+            "UNNEST(COALESCE(p.proallargtypes, CAST(p.proargtypes AS _oid))) "
             "AS t) AS arg_types, OBJ_DESCRIPTION(p.oid, 'pg_proc') AS "
-            "description FROM pg_proc AS p JOIN pg_namespace AS n ON n.oid "
+            "description, COALESCE(CAST(p.proargmodes AS TEXT[]), "
+            "CAST(ARRAY[] AS TEXT[])) AS arg_modes "
+            "FROM pg_proc AS p JOIN pg_namespace AS n ON n.oid "
             "= p.pronamespace WHERE n.nspname = %(p1)s AND p.prokind IN "
-            "('f', 'p') ORDER BY p.proname",
+            "('f', 'p') ORDER BY p.proname, p.oid",
             ("sch",),
         )
     ],

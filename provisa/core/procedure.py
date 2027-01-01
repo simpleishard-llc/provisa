@@ -32,6 +32,10 @@ IN, OUT, INOUT = "in", "out", "inout"
 _MODES = frozenset({IN, OUT, INOUT})
 
 
+#: The exact decimal types as PostgreSQL, MySQL, Db2, SQL Server, Sybase and Oracle name them.
+_EXACT_TYPES = frozenset({"number", "numeric", "decimal", "dec", "decfloat", "money", "smallmoney"})
+
+
 @dataclass(frozen=True)
 class ProcedureParameter:
     """One parameter of a stored procedure, its type as its source names it."""
@@ -43,6 +47,11 @@ class ProcedureParameter:
     @property
     def takes_value(self) -> bool:
         return self.mode != OUT
+
+    @property
+    def exact(self) -> bool:
+        """Whether it holds an exact decimal number."""
+        return self.type.lower().split("(")[0].strip() in _EXACT_TYPES
 
     @property
     def gives_value(self) -> bool:

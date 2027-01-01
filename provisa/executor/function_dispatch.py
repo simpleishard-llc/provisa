@@ -640,6 +640,9 @@ def stored_procedure_call(
     try:
         if dialect != "postgres":
             types = {a["name"]: a["type"] for a in fn.get("arguments") or []}
+            # An exact number is one whatever its argument is declared: as a Float it would
+            # reach the source changed past 2^53.
+            types |= {p.name: "numeric" for p in parameters if p.exact}
             given = {
                 name: _procedure_value(fn["name"], name, types[name], value)
                 if name in types

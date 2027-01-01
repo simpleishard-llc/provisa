@@ -277,6 +277,7 @@ def _invocation_sql(self: Any, node: ProcedureInvocation) -> str:  # noqa: ANN40
         return " ".join(part for part in ("EXEC", procedure, ", ".join(given)) if part)
     given = [self.sql(argument) for argument in node.expressions]
     called = f"{procedure}({', '.join(given)})"
+    # REQ-913: writer -- the same call, as the block Oracle runs it in or as CALL.
     return f"BEGIN {called}; END;" if form == "block" else f"CALL {called}"
 
 

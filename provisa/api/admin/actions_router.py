@@ -490,8 +490,8 @@ def _as_statement(body: FunctionInput) -> None:  # REQ-2001
 async def _as_stored_procedure(body: FunctionInput) -> None:  # REQ-205
     """A command naming a stored procedure of its source is one: a mutation whose arguments are the
     procedure's that take a value, and whose binding holds its parameters as the source's catalog
-    lists them. A function of the source is left as it was sent, as is a routine of a source that
-    lists none."""
+    lists them. A function of the source is left as it was sent, as is a routine its catalog does
+    not list."""
     from provisa.api.admin.introspect import native_routines
     from provisa.api.app import state
     from provisa.core.procedure import BINDING_KEY, procedure_binding
@@ -508,6 +508,8 @@ async def _as_stored_procedure(body: FunctionInput) -> None:  # REQ-205
     if routines is None:
         return
     named = [r for r in routines if r.routine_name == body.functionName]
+    if not named:
+        return
     if not any(r.procedure is not None for r in named):
         body.binding = {k: v for k, v in body.binding.items() if k != BINDING_KEY}
         return
