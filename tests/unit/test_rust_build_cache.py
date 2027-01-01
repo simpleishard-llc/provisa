@@ -27,6 +27,14 @@ SOURCES = REPO / ".github/actions/setup-python/rust-sources.sh"
 WRITER = REPO / ".github/workflows/rust-build-cache.yml"
 
 MANIFEST = '[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
+USES = """
+[dependencies]
+ops = { path = "../ops" }
+zones = { path = "../zones" }
+
+[workspace]
+members = ["../ops", "../zones"]
+"""
 
 
 def _run(cwd: Path, *args: str, **env: str) -> str:
@@ -49,30 +57,26 @@ def _commit(repo: Path, when: str) -> None:
 
 
 class _Checkout:
-    """A repository with two crates under rust/, as the product's are: one uses the other."""
+    """A repository with crates under rust/, as the product's are: a program, a crate it uses, and
+    one whose build script names no file it reads (chrono-tz's does not)."""
 
     def __init__(self, tmp: Path) -> None:
         self.repo = tmp / "repo"
         self.kept = tmp / "kept"
         self.target = self.repo / "rust/encoders/target"
-        self.write("rust/encoders/Cargo.toml", MANIFEST.format(name="top") + self._uses("../ops"))
+        member = MANIFEST + 'workspace = "../encoders"\n'
+        self.write("rust/encoders/Cargo.toml", MANIFEST.format(name="top") + USES)
         self.write("rust/encoders/src/main.rs", 'fn main() { println!("{}", ops::answer()); }\n')
-        self.write(
-            "rust/ops/Cargo.toml", MANIFEST.format(name="ops") + 'workspace = "../encoders"\n'
-        )
+        self.write("rust/ops/Cargo.toml", member.format(name="ops"))
         self.write("rust/ops/src/lib.rs", "pub fn answer() -> u32 { 1 }\n")
-        self.write("rust/ops/build.rs", "fn main() {}\n")
-        self.write("rust/ops/zones/africa", "a\n")
+        self.write("rust/zones/Cargo.toml", member.format(name="zones"))
+        self.write("rust/zones/src/lib.rs", "")
+        self.write("rust/zones/build.rs", "fn main() {}\n")
+        self.write("rust/zones/tz/africa", "a\n")
         self.write(".gitignore", "target/\n")
         _run(self.repo, "git", "init", "-q")
         _run(self.repo / "rust/encoders", "cargo", "generate-lockfile", "--offline")
         _commit(self.repo, "2026-06-01T00:00:00Z")
-
-    @staticmethod
-    def _uses(path: str) -> str:
-        return (
-            f'\n[dependencies]\nops = {{ path = "{path}" }}\n\n[workspace]\nmembers = ["{path}"]\n'
-        )
 
     def write(self, name: str, text: str) -> None:
         path = self.repo / name
@@ -136,11 +140,11 @@ def test_only_the_crate_that_changed_is_rebuilt(checkout: _Checkout):
 def test_a_file_a_build_script_may_read_is_rebuilt_for(checkout: _Checkout, change: str):
     """A build script that names no file is run again when any file of its crate changes."""
     if change == "added":
-        checkout.write("rust/ops/zones/asia", "b\n")
+        checkout.write("rust/zones/tz/asia", "b\n")
     else:
-        (checkout.repo / "rust/ops/zones/africa").unlink()
+        (checkout.repo / "rust/zones/tz/africa").unlink()
     _commit(checkout.repo, "2001-01-01T00:00:00Z")
-    assert "Compiling ops" in checkout.next_run()
+    assert "Compiling zones" in checkout.next_run()
 
 
 def _steps() -> list[dict]:

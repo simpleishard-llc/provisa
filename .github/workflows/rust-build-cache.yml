@@ -10,9 +10,6 @@ on:
   schedule:
     - cron: "0 5 * * *"
   workflow_dispatch:
-  push: # proof on this branch only, removed before landing
-    branches: [fix/unit-shard-setup-once]
-    paths: [.github/workflows/rust-build-cache.yml]
 
 permissions:
   contents: read
@@ -24,6 +21,7 @@ concurrency:
 jobs:
   write:
     name: keep main's Rust build
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -31,7 +29,3 @@ jobs:
       - uses: ./.github/actions/setup-python
         with:
           rust-build: write
-      - name: What the build folder holds (proof only)
-        run: |
-          du -sh rust/encoders/target rust/encoders/target/release/*
-          du -ah rust/encoders/target/release | sort -rh | head -60

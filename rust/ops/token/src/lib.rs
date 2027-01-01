@@ -389,3 +389,4 @@ mod tests {
         assert_eq!(names(" , "), "");
     }
 }
+// Proof only: a changed source is rebuilt on a kept build. Reverted in the next commit.
