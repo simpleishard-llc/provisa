@@ -112,7 +112,12 @@ def server(source_pg, duck_file, tmp_path_factory):
         "domains": [{"id": "er", "description": "a merge writes a row once"}],
         "roles": [],
         "sources": [
-            {"id": "file-duck", "type": "duckdb", "path": str(duck_file)},
+            {
+                "id": "file-duck",
+                "type": "duckdb",
+                "path": str(duck_file),  # what the engine attaches
+                "database": str(duck_file),  # what the source's own pool opens
+            },
             {
                 "id": "other-pg",
                 "type": "postgresql",
