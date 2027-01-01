@@ -20,6 +20,7 @@ import json
 import os
 
 import psycopg2
+import psycopg2.extras
 import pytest
 
 from provisa.executor.result import QueryResult
@@ -124,6 +125,9 @@ def test_the_generated_cypher_on_postgresql(docker_postgres, place, role, held, 
         user=os.environ.get("PG_USER", "provisa"),
         password=os.environ.get("PG_PASSWORD", "provisa"),
     )
+    # As Provisa's own driver reads them: the JSON's text, which its answer is decoded from.
+    psycopg2.extras.register_default_json(con, loads=str)
+    psycopg2.extras.register_default_jsonb(con, loads=str)
     try:
         cur = con.cursor()
         cur.execute(
