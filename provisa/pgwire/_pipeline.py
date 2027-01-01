@@ -1564,9 +1564,6 @@ async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None
         for sid in sorted(sources)
         if read_through_its_server(engine, state.source_types.get(sid, "")) and sid not in kept
     ]
-    from provisa.federation.bundled_duckdb import refuse_brotli_on_engine
-
-    await refuse_brotli_on_engine(state, [sid for sid in sources if sid not in kept])
     if not served:
         return
     backend = engine.backend

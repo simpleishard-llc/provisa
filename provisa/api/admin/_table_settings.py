@@ -576,6 +576,48 @@ async def load_protection_refusal(
     )
 
 
+async def freshness_command_refusal(
+    conn: "Connection", model: "Table", *, is_view: bool
+) -> MutationResult | None:  # REQ-858
+    """Why a table cannot be judged by the freshness command it names, or None: the command is not
+    registered or does not declare the contract, or the table is one no command is asked about."""
+    from provisa.core.change_signal import resolve
+    from provisa.core.freshness_contract import refusal
+    from provisa.core.schema_org import tracked_functions, tracked_webhooks
+
+    if model.probe_type != "command" and model.freshness_command is None:
+        return None
+    commands: dict[str, dict] = {}
+    for registry in (tracked_functions, tracked_webhooks):
+        found = await conn.execute_core(
+            select(registry.c.name, registry.c.freshness_contract).where(
+                registry.c.name == model.freshness_command
+            )
+        )
+        commands |= {r.name: {"freshness_contract": r.freshness_contract} for r in found.fetchall()}
+    source = (
+        await conn.execute_core(
+            select(sources.c.change_signal).where(sources.c.id == model.source_id)
+        )
+    ).fetchone()
+    refused = refusal(
+        named=f"table {model.table_name!r}",
+        probe_type=model.probe_type,
+        freshness_command=model.freshness_command,
+        is_view=is_view,
+        change_signal=resolve(model.change_signal, source.change_signal if source else None),
+        commands=commands,
+    )
+    if refused is None:
+        return None
+    return MutationResult(
+        success=False,
+        message=refused,
+        code="schema.freshness_command_refused",
+        params={"table": model.table_name, "reason": refused},
+    )
+
+
 async def save_carried_region(
     info: Any,
     conn: "Connection",

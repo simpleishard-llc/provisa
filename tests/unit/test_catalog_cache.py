@@ -802,6 +802,9 @@ async def test_the_adapter_is_asked_for_a_schemas_columns_in_one_statement(monke
         pr, "listening_endpoint", lambda source: pr.PortPair(5440, "127.0.0.1", 5540)
     )
     monkeypatch.setattr(pr, "_pg_connect", _connect)
+    # What the source's running server says of its tables: none is reached through a link out.
+    running = SimpleNamespace(tables_inside=lambda names: names)
+    monkeypatch.setattr(pr, "_served_by", lambda _source_id: running)
     columns = await pr.schema_columns(SimpleNamespace(id="test", type="files"), "sec")
 
     assert columns == {"filings": ["cik", "form"], "financial_facts": ["cik"]}
@@ -1730,9 +1733,14 @@ async def test_stopping_a_walk_inside_an_adapter_read_does_not_wait_for_the_read
     reading, answer = threading.Event(), threading.Event()
     events: list[str] = []
 
+    def _adapter_read() -> None:
+        # Announced from inside the read: between two to_thread calls there is an await, where a
+        # cancellation ends the walk before its read starts.
+        reading.set()
+        answer.wait(10)
+
     async def _walk() -> None:
-        await asyncio.to_thread(reading.set)
-        await asyncio.to_thread(answer.wait, 10)  # the adapter read, inline on its loop
+        await asyncio.to_thread(_adapter_read)  # inline on its loop
         events.append("read answered")
         await asyncio.sleep(0)
         events.append("walk went on")

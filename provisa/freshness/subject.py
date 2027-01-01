@@ -58,6 +58,11 @@ class FreshnessSubject(Protocol):  # REQ-857
         """
         ...
 
+    def freshness_error(self) -> str | None:
+        """Why the subject's freshness command gave no token (REQ-858): it failed, answered late
+        or outside its contract. None when it answered, or for a subject no command answers for."""
+        ...
+
     def refresh_token(self) -> str | None:
         """The freshness_token captured at the last refresh (PROBE baseline)."""
         ...

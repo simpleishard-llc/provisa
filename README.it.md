@@ -6,7 +6,7 @@ Governato fin dalla prima query.
 
 ---
 
-Provisa è un control plane dei dati: un compilatore e un runtime che trasformano i componenti che avete già in un data fabric neutrale rispetto ai fornitori, on-premise, nel cloud o a cavallo di entrambi sotto un unico modello. Dichiarate un piccolo insieme di primitive semantiche e ne segue l'intera API governata.
+Provisa è un data fabric neutrale rispetto ai fornitori e nativo per l'IA, costruito per carichi di lavoro misti (operativi e analitici, letture e scritture). Sotto c'è un control plane dei dati: un compilatore e un runtime che trasformano i componenti che avete già in quel data fabric, on-premise, nel cloud o a cavallo di entrambi sotto un unico modello. Dichiarate un piccolo insieme di primitive semantiche e ne segue l'intera API governata.
 
 È costruito come si costruisce un sistema operativo. I driver delle sorgenti, dei motori e dei segreti si inseriscono e si sostituiscono senza reinstallare, i command binding rispondono alle chiamate di altri strumenti, e i client si collegano tramite protocolli standard.
 
@@ -18,7 +18,7 @@ Provisa compila ogni richiesta e la consegna al vostro motore. I risultati torna
 
 Dall'unico modello derivano quattro cose:
 
-- **Query tra sorgenti.** 76 driver di sorgente raggiungono più di 200 tipi di sorgente, tra cui Salesforce, ServiceNow e Stripe. I sistemi SaaS su cui gira la vostra attività si leggono come tabelle accanto ai vostri database, dove si trovano, senza prima una pipeline verso un data warehouse. La federazione è dichiarata nel modello; la esegue il motore che scegliete.
+- **Query tra sorgenti.** Qualsiasi database SQL, API o archivio di file può essere una sorgente, compresi Salesforce, ServiceNow e Stripe. I sistemi SaaS su cui gira la vostra attività si leggono come tabelle accanto ai vostri database, dove si trovano, senza prima una pipeline verso un data warehouse. La federazione è dichiarata nel modello; la esegue il motore che scegliete.
 - **Metriche.** Una metrica è un aggregato con un nome e governato. La si definisce una volta, e ogni strumento e linguaggio che la chiede riceve la stessa definizione.
 - **Ontologia.** Il glossario aziendale è un grafo di concetti, delle loro definizioni e di come si collegano. Provisa lo associa alle tabelle e alle colonne che contengono i valori. Un concetto resta una bozza finché non raggiunge i dati. Il glossario dice che cos'è un concetto; una metrica dice come si calcola un numero.
 - **Governance.** Sei livelli di controlli sono compilati in ogni piano di query, in ogni linguaggio e su ogni protocollo. Ogni richiesta viene registrata allo stesso modo: chi ha interrogato cosa, con quale ruolo, sotto quale politica. Tracce, metriche e log sono registrati come tabelle interrogabili accanto ai vostri dati aziendali.
@@ -124,7 +124,7 @@ Questi sono i protocolli di connessione. SQL, GraphQL e Cypher viaggiano su di e
 
 ### Origini dati {: #data-sources }
 
-- **87 connettori, oltre 200 sorgenti dati.** I connettori generici (code resolver, GraphQL, OpenAPI e JDBC) arrivano ben oltre quelli nominati, così come i servizi PostgreSQL ospitati e i formati di file del File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestore SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe e gli altri stanno dietro un'unica API. Le sorgenti a grafo e RDF stanno alla pari con quelle relazionali.
+- **Qualsiasi database SQL, API o archivio di file.** I connettori generici (code resolver, GraphQL, OpenAPI e JDBC) arrivano ben oltre quelli nominati, così come i servizi PostgreSQL ospitati e i formati di file del File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestore SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe e gli altri stanno dietro un'unica API. Le sorgenti a grafo e RDF stanno alla pari con quelle relazionali.
 - **Routing intelligente.** Una query su una sola sorgente passa diretta al driver (meno di 100 ms). Una query su più sorgenti passa per il motore, sul vostro cluster o sui worker embedded.
 - **Sorgenti API.** Registrate endpoint REST, GraphQL, gRPC, WebSocket o RSS come tabelle interrogabili, con helper SPARQL inclusi. I join tra sorgenti API e sorgenti relazionali non richiedono configurazioni aggiuntive.
 - **Introspezione degli schemi remoti.** Puntate a qualsiasi endpoint GraphQL, OpenAPI o gRPC, e le sue operazioni documentate vengono esposte come tabelle interrogabili, nodi e archi del grafo, con governance completa applicata sopra.
