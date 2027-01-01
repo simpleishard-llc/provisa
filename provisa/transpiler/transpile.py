@@ -87,6 +87,7 @@ from provisa.transpiler.nested_reads import (
     per_parent_row,
 )
 from provisa.transpiler.duckdb_json_once import json_written_once
+from provisa.transpiler.duckdb_merge import once_per_row
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
 from provisa.transpiler.polyfill import ported as polyfill_ported
@@ -3153,6 +3154,9 @@ def _lowered(
     tree = digests.lower(said, tree, target_dialect, engine_kind)
     # REQ-2404: after every step that writes an ORDER BY or a relation it reads.
     tree = null_order.plain_keys(tree, target_dialect)
+    if target_dialect == "duckdb":
+        # REQ-066: after every step that writes an expression of the MERGE, which it copies.
+        tree = once_per_row(tree)
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")
