@@ -330,10 +330,13 @@ def test_a_graph_is_declared_read_by_each_role_and_dropped_on_each(server, surfa
     assert len(read(server, "owner", hidden)) == 3
     with pytest.raises(Exception, match="email"):
         read(server, "reader", hidden)
-    for refused in (
+    # A deployment with no sign-in, as this one is, asks no right of an HTTP or a Flight caller
+    # (admin.capabilities.no_rights_asked); a pgwire caller is the role it signs in as.
+    asked = (
         f"DROP PROPERTY GRAPH sales.{name}",
         _DECLARED.replace(", email", "").format(name="other"),
-    ):
+    )
+    for refused in asked if surface.startswith("pgwire") else ():
         with pytest.raises(Exception, match="not dropped|not created"):
             change("reader", refused)
     with pytest.raises(Exception, match="already"):

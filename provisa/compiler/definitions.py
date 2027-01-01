@@ -47,6 +47,10 @@ _HOW = (
 )
 
 
+#: The definitions the SQL surfaces carry out (REQ-2515).
+CARRIED_OUT = frozenset({"CREATE PROPERTY GRAPH", "DROP PROPERTY GRAPH"})
+
+
 class NotAvailableHere(ValueError):
     """A statement a surface does not carry at all — refused whatever the role, before anything
     is governed or sent to a source. pgwire answers it 0A000 (feature_not_supported)."""
