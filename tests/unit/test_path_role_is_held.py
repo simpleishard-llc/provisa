@@ -34,7 +34,7 @@ import provisa.api.app as appmod
 from provisa.api.acting_role import header_role, held_role, named_role
 from provisa.api.data import endpoint_dev, endpoint_grpc_proxy
 from provisa.api.errors import ApiError
-from provisa.auth.models import RoleAssignment
+from provisa.auth.models import AuthIdentity, RoleAssignment
 
 A, B = "role_a", "role_b"
 
@@ -367,18 +367,16 @@ def test_a_remote_mcp_caller_may_name_only_a_role_it_holds():
 
     r1 = server._request_role.set(A)  # the role the bearer token maps to
     r2 = server._request_identity.set(
-        types.SimpleNamespace(
-            user_id="u1", roles=[A, "role_c"], acting_roles=[A, "role_c"], raw_claims={}
-        )
+        AuthIdentity(user_id="u1", email=None, display_name=None, roles=[A, "role_c"])
     )
     r3 = server._request_may_name.set([A, "role_c"])  # what the principal holds, as read
     try:
-        assert server.named_role(A, _MCP_STATE) == A
+        assert _tool_named_role(A, _MCP_STATE) == A
         assert (
-            server.named_role("role_c", _MCP_STATE) == "role_c"
+            _tool_named_role("role_c", _MCP_STATE) == "role_c"
         )  # another role the principal holds
         with pytest.raises(PermissionError, match=f"'{B}' is not assigned"):
-            server.named_role(B, _MCP_STATE)
+            _tool_named_role(B, _MCP_STATE)
     finally:
         server._request_role.reset(r1)
         server._request_identity.reset(r2)
@@ -391,21 +389,21 @@ def test_the_tokens_own_mapped_role_qualifies_even_when_no_claim_names_it():
     # A mapping rule can resolve a token to a role its roles claim does not list.
     r1 = server._request_role.set(A)
     r2 = server._request_identity.set(
-        types.SimpleNamespace(user_id="u1", roles=[], acting_roles=[], raw_claims={})
+        AuthIdentity(user_id="u1", email=None, display_name=None, roles=[])
     )
     r3 = server._request_may_name.set([A])  # the mapped role alone
     try:
-        assert server.named_role(A, _MCP_STATE) == A
+        assert _tool_named_role(A, _MCP_STATE) == A
         with pytest.raises(PermissionError):
-            server.named_role(B, _MCP_STATE)
+            _tool_named_role(B, _MCP_STATE)
     finally:
         server._request_role.reset(r1)
         server._request_identity.reset(r2)
         server._request_may_name.reset(r3)
 
 
-def _local_named_role(named: str, state: Any) -> str:
-    """The MCP server's role resolution for a local call, in a copy of the test's context as the
+def _tool_named_role(named: str, state: Any) -> str:
+    """The MCP server's role resolution for a call, in a copy of the test's context as the
     tool wrapper runs it on its request thread: it binds the principal's entitlements (REQ-1105),
     which must not outlive the call into later tests."""
     from provisa.api.mcp import server
@@ -419,7 +417,7 @@ def test_a_local_stdio_mcp_client_names_a_role_within_its_pin(monkeypatch):
     bound_principal(monkeypatch)  # REQ-1105: the principal the operator named
     monkeypatch.setenv("PROVISA_MCP_ROLE", f"{A},{B}")
     assert server._request_identity.get() is None
-    assert _local_named_role(B, _MCP_STATE) == B
+    assert _tool_named_role(B, _MCP_STATE) == B
 
 
 def test_a_local_stdio_mcp_client_naming_no_role_acts_as_its_pin(monkeypatch):
@@ -429,9 +427,9 @@ def test_a_local_stdio_mcp_client_naming_no_role_acts_as_its_pin(monkeypatch):
     monkeypatch.setattr(meta_role, "ensure_meta_role", lambda st, m: meta_role.meta_role_id(m))
     bound_principal(monkeypatch)  # REQ-1105: the principal the operator named
     monkeypatch.setenv("PROVISA_MCP_ROLE", A)
-    assert _local_named_role(server._pinned_stdio_role(), _MCP_STATE) == A
+    assert _tool_named_role(server._pinned_stdio_role(), _MCP_STATE) == A
     monkeypatch.setenv("PROVISA_MCP_ROLE", f"{B},{A}")
-    assert _local_named_role(server._pinned_stdio_role(), _MCP_STATE) == meta_role.meta_role_id(
+    assert _tool_named_role(server._pinned_stdio_role(), _MCP_STATE) == meta_role.meta_role_id(
         [A, B]
     )
 
@@ -585,6 +583,7 @@ async def test_the_holder_of_access_config_compiles_as_any_role(compiled_as):
 
 # An org that records no member attributes and declares no claim type (REQ-2057).
 _MCP_STATE = RoleState()
+_MCP_STATE.auth_config = {"assignments_source": "provisa"}
 
 
 def test_a_remote_mcp_caller_names_a_set_of_held_roles(monkeypatch):
@@ -594,17 +593,15 @@ def test_a_remote_mcp_caller_names_a_set_of_held_roles(monkeypatch):
     monkeypatch.setattr(meta_role, "ensure_meta_role", lambda st, m: meta_role.meta_role_id(m))
     r1 = server._request_role.set(A)
     r2 = server._request_identity.set(
-        types.SimpleNamespace(
-            user_id="u1", roles=["role_c"], acting_roles=["role_c"], raw_claims={}
-        )
+        AuthIdentity(user_id="u1", email=None, display_name=None, roles=["role_c"])
     )
     r3 = server._request_may_name.set([A, "role_c"])
     try:
-        assert server.named_role(f"role_c,{A}", _MCP_STATE) == meta_role.meta_role_id([A, "role_c"])
+        assert _tool_named_role(f"role_c,{A}", _MCP_STATE) == meta_role.meta_role_id([A, "role_c"])
         with pytest.raises(PermissionError, match=f"'{B}' is not assigned"):
-            server.named_role(f"{A},{B}", _MCP_STATE)
+            _tool_named_role(f"{A},{B}", _MCP_STATE)
         with pytest.raises(PermissionError, match="is not a role"):
-            server.named_role(meta_role.meta_role_id([A, "role_c"]), None)
+            _tool_named_role(meta_role.meta_role_id([A, "role_c"]), None)
     finally:
         server._request_role.reset(r1)
         server._request_identity.reset(r2)
@@ -618,6 +615,6 @@ def test_a_local_stdio_mcp_client_names_a_set_within_its_pin(monkeypatch):
     monkeypatch.setattr(meta_role, "ensure_meta_role", lambda st, m: meta_role.meta_role_id(m))
     bound_principal(monkeypatch)  # REQ-1105: the principal the operator named
     monkeypatch.setenv("PROVISA_MCP_ROLE", f"{A},{B},role_c")
-    assert _local_named_role(f"{B},{A}", _MCP_STATE) == meta_role.meta_role_id([A, B])
+    assert _tool_named_role(f"{B},{A}", _MCP_STATE) == meta_role.meta_role_id([A, B])
     with pytest.raises(PermissionError, match="is not a role"):
         server.named_role(meta_role.meta_role_id([A, B]), None)

@@ -238,9 +238,17 @@ fn serve(
             packet(&mut *s, &mut seq, &err(1146, "42S02", "Table 'db.missing' doesn't exist"));
         } else if sql.starts_with("INSERT") {
             packet(&mut *s, &mut seq, &ok(3, 41, status));
+        } else if sql == "CALL fails()" {
+            // A transaction begun and left open; the error says nothing of it.
+            status |= 0x0001;
+            packet(&mut *s, &mut seq, &err(1062, "23000", "Duplicate entry"));
         } else {
-            if sql == "SET AUTOCOMMIT = 1" {
-                status |= 0x0002;
+            match sql.as_str() {
+                "SET AUTOCOMMIT = 1" => status |= 0x0002,
+                "CALL manual()" => status &= !0x0002,
+                "CALL leaves()" => status |= 0x0001,
+                "ROLLBACK" => status &= !0x0001,
+                _ => {}
             }
             packet(&mut *s, &mut seq, &ok(0, 0, status));
         }

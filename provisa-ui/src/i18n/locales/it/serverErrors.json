@@ -19,7 +19,10 @@
       "system_command_read_only": "'{{name}}' è un comando di sistema: la sua definizione non può essere modificata",
       "system_command_not_found": "'{{name}}' non è un comando di sistema",
       "agent_exists": "Un agente, che è anche un comando, si chiama '{{name}}'",
-      "template_column_not_returned": "Comando {{name}}: il suo modello {{template}} richiede la colonna {{column}}, che il comando non restituisce"
+      "template_column_not_returned": "Comando {{name}}: il suo modello {{template}} richiede la colonna {{column}}, che il comando non restituisce",
+      "definition_refused": "Impossibile salvare il comando '{{name}}': {{reason}}",
+      "procedure_ambiguous": "Comando '{{name}}': l'origine ha più di una routine denominata '{{function}}'. Indicare i nomi degli argomenti di quella che chiama.",
+      "procedure_not_listed": "Comando '{{name}}': l'origine '{{source}}' non elenca alcuna stored procedure '{{function}}' che un comando possa chiamare."
     },
     "ai_models": {
       "vector_model_fields_required": "ogni voce di vector_models richiede id, provider e dimensions",
@@ -271,7 +274,8 @@
       "no_plain_list": "Nessuna operazione della sorgente '{{source_id}}' senza un parametro obbligatorio restituisce le righe di '{{operation}}', quindi la sua tabella resta attiva",
       "plain_list_unregistered": "'{{operation}}' della sorgente '{{source_id}}' restituisce le righe del suo elenco {{lists}}; registrare prima quell'elenco come tabella",
       "table_has_dependents": "La tabella '{{table}}' della funzione '{{name}}' è ancora referenziata da altri oggetti; rimuovere prima quei riferimenti",
-      "statement_failed": "Il comando '{{name}}' è fallito: {{error}}"
+      "statement_failed": "Il comando '{{name}}' è fallito: {{error}}",
+      "procedure_not_committed": "Il comando '{{name}}' non è stato confermato: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspezione non riuscita: {{error}}",

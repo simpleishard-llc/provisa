@@ -1750,9 +1750,11 @@ async def graph_counts(  # REQ-392, REQ-2376
     ``domains`` (repeated): the navbar domain filter's selection. The sweep is a listing, a
     wildcard, so it counts only those domains' labels and the system domains' (REQ-2376); a
     request sending none is narrowed by nothing."""
+    from provisa.federation.query_residency import first_builds_not_awaited
     from provisa.security.selected_domains import wildcards_within
 
-    with wildcards_within(None if domains is None else frozenset(domains)):
+    within = wildcards_within(None if domains is None else frozenset(domains))
+    with within, first_builds_not_awaited():
         return await _graph_counts(request)
 
 

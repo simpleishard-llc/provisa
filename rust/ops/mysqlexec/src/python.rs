@@ -148,6 +148,23 @@ impl PyLent {
         self.conn().as_ref().is_some_and(Conn::no_backslash_escapes)
     }
 
+    /// Whether the server last said a transaction is open (`ping` asks it).
+    #[getter]
+    fn in_transaction(&self) -> bool {
+        self.conn().as_ref().is_some_and(Conn::in_transaction)
+    }
+
+    /// Whether the server last said each statement commits by itself.
+    #[getter]
+    fn autocommit(&self) -> bool {
+        self.conn().as_ref().is_some_and(Conn::autocommit)
+    }
+
+    /// Ask the server for its status: an error a statement ended with carries none.
+    fn ping(&self, py: Python<'_>) -> PyResult<()> {
+        self.with(py, Conn::ping)
+    }
+
     /// Whether a result's rows are still arriving.
     #[getter]
     fn in_rows(&self) -> bool {
@@ -187,7 +204,8 @@ impl PyLent {
         py.allow_threads(|| pool.kill(id)).map_err(raise)
     }
 
-    /// Back to the pool: kept when it can serve the next statement and was not killed.
+    /// Back to the pool: kept when it can serve the next statement (never inside a transaction) and
+    /// was not killed.
     fn give_back(&self, py: Python<'_>) {
         let conn = self.conn().take();
         if let Some(conn) = conn {
