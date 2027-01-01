@@ -999,3 +999,33 @@ async def test_a_source_that_begins_to_keep_commit_times_has_its_copy_built_agai
     await model.build(key)
     keeps = False  # or it could not be asked: the copy holds what it was given
     assert (await converge_replicas(model.state)).requested == []
+
+
+@pytest.mark.parametrize(
+    ("tier", "org", "converged"),
+    [
+        ("true", "default", False),
+        ("true", "sbxtplretail", True),
+        ("true", "sbxrtier", True),
+        ("false", "default", True),
+    ],
+)
+async def test_the_sandbox_tier_leaves_the_deployments_replicas_to_the_deployment(
+    model, monkeypatch, tier, org, converged
+):
+    """REQ-2006: the sandbox tier builds the deployment's org too, on DuckDB, which reads a SQLite
+    file in place. The copies the deployment's Trino reads were undeclared there, so a tier
+    process's start retired them, and they were dropped an hour later. Each tier converges its
+    own orgs."""
+    key = model.declare("pets")
+    await converge_replicas(model.state)
+    await model.build(key)
+    del model.tables[key]  # this process's engine reads the source in place
+    monkeypatch.setenv("PROVISA_SANDBOX_TIER", tier)
+    token = current_org.set(org)
+    try:
+        await converge_logged(model.state)
+        assert not replica_converge.last_error
+    finally:
+        current_org.reset(token)
+    assert ((await model.record(key)).retired_at is not None) is converged
