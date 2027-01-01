@@ -93,7 +93,7 @@ def engine_runtime(monkeypatch):
     monkeypatch.setenv("PROVISA_MATERIALIZE_URL", _pg_dsn())
     engine = build_duckdb_engine()
     # config=None → the backend's lazy source-attach is a no-op; we only exercise the store terminal.
-    rt = EngineRuntime(engine, SimpleNamespace(config=None, engine_conn_kwargs={}))
+    rt = EngineRuntime(engine, SimpleNamespace(config=None, engine_conn_kwargs={}, source_types={}))
     yield rt
     engine.backend.close(rt._state)
 

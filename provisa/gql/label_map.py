@@ -19,6 +19,7 @@ import copy
 import functools
 import json
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -57,6 +58,17 @@ def _read_as(published: Published, column: str) -> str:
 def _read_side(published: Published, declared: str) -> str:
     """A relationship's declared key columns (``key_list``) as :func:`_read_as`."""
     return ",".join(_read_as(published, column) for column in key_list(declared))
+
+
+@dataclass(frozen=True)
+class ColumnFacts:
+    """What a write of a relationship a foreign key gives asks of a table's columns (REQ-665), each
+    by its property."""
+
+    #: The columns that may not be empty: declared so by the source, or of the primary key.
+    not_null: frozenset[str]
+    #: The columns the role does not read as they are stored: masked, or faked.
+    masked: frozenset[str]
 
 
 @dataclass
@@ -127,6 +139,9 @@ class NodeMapping:
     #: physical name when the alias is that name's SQL spelling). A tuple, as property_types is.
     property_aliases: tuple[tuple[str, str], ...] = ()
     published: Published = ()
+    #: What a write of a relationship a foreign key gives asks of the table's columns (REQ-665);
+    #: None on a map no write is made over.
+    column_facts: ColumnFacts | None = None
 
     def read_as(self, column: str) -> str:
         """The name a read of this node writes its stored ``column`` by."""
@@ -969,10 +984,14 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         ctx: object,  # object-ok: circular import boundary — CompilationContext imported inside method body
         domain_access: list[str] | None,
         all_tables: list[dict] | None = None,
+        masked: Mapping[int, frozenset[str]] | None = None,
     ) -> "CypherLabelMap":
         """Build CypherLabelMap from an existing CompilationContext.
 
         ``all_tables`` is the registry: each table's whole key and its modeling role.
+
+        ``masked``: by table id, the columns the role does not read as they are stored
+        (``cypher_plan.GraphModel.masked``), given for a map writes are made over.
 
         A table the role is served no column of is no node (REQ-442): every hop to it is refused,
         so it is kept only as what a refusal names (``unserved``).
@@ -997,7 +1016,9 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         ctx_typed: CompilationContext = ctx  # type: ignore[assignment]
 
         target_pk = _build_target_pk(ctx_typed)
-        _build_node_mappings(ctx_typed, target_pk, nodes, domains, nodes_by_table, all_tables)
+        _build_node_mappings(
+            ctx_typed, target_pk, nodes, domains, nodes_by_table, all_tables, masked
+        )
         aliases = _build_relationship_mappings(ctx_typed, relationships)
 
         _drop_junction_nodes(
@@ -1205,6 +1226,24 @@ def _published_property(ctx_typed: "CompilationContext", table_id: int, column: 
     return _apply_cql_property(column)
 
 
+def _column_facts(
+    ctx_typed: "CompilationContext", table: dict, masked: Mapping[int, frozenset[str]]
+) -> ColumnFacts:
+    """The facts of the registered ``table``'s columns, each by its property."""
+
+    def props(columns: Iterable[str]) -> frozenset[str]:
+        return frozenset(_published_property(ctx_typed, table["id"], c) for c in columns)
+
+    return ColumnFacts(
+        not_null=props(
+            c["column_name"]
+            for c in table["columns"]
+            if c.get("not_null") or c.get("is_primary_key")
+        ),
+        masked=props(masked[table["id"]] if table["id"] in masked else ()),
+    )
+
+
 def _build_node_mappings(
     ctx_typed: "CompilationContext",
     target_pk: dict[str, str],
@@ -1212,6 +1251,7 @@ def _build_node_mappings(
     domains: dict[str, list[str]],
     nodes_by_table: dict[str, list[str]],
     all_tables: list[dict] | None = None,
+    masked: Mapping[int, frozenset[str]] | None = None,
 ) -> None:
     """Populate nodes/domains/nodes_by_table from ctx tables. Mutates all three dicts.
     ``all_tables`` is the registry (every column, whoever may read it), what a table's key is read
@@ -1331,6 +1371,8 @@ def _build_node_mappings(
             ),
             published=_published_names(ctx_typed, table_meta.table_id),
         )
+        if masked is not None and _table is not None and _table.get("columns"):
+            nodes[table_meta.type_name].column_facts = _column_facts(ctx_typed, _table, masked)
 
         if domain_label:
             domains.setdefault(domain_label, []).append(table_meta.type_name)

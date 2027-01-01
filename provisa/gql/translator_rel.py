@@ -46,6 +46,7 @@ from provisa.gql.translator_helpers import (
     _node_table_expr,
     _src_col_expr_for_rm,
     _tgt_col_expr_for_rm,
+    composite_key_on,
 )
 
 from provisa.gql.translator_types import CypherTranslateError
@@ -462,7 +463,9 @@ class _RelJoinMixin:  # mixin for _Translator
         )
         src_col_expr = _src_col_expr_for_rm(rel_mapping, src_table_ref, src_nm)
         tgt_col_expr = _tgt_col_expr_for_rm(rel_mapping, tgt_alias)
-        on_cond = exp.EQ(this=src_col_expr, expression=tgt_col_expr)
+        on_cond = composite_key_on(rel_mapping, src_table_ref, tgt_alias)
+        if on_cond is None:
+            on_cond = exp.EQ(this=src_col_expr, expression=tgt_col_expr)
         return {"table": join_table, "on": on_cond, "join_type": join_type}
 
     def _handle_unlabeled_rel_pattern(

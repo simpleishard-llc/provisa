@@ -39,6 +39,11 @@ in a `*.auto.tfvars` file or as `TF_VAR_<name>`. The 519 release first stopped o
 `acme_email` and `askamerica_api_key` after its test copies were made; the preflight now names each
 missing variable before anything is created.
 
+V1 has no migrations. When the kept control database needs its rows changed for the release, set
+`CONTROL_DB_CONVERSION` to a file of SQL: one transaction, `BEGIN` to `COMMIT`, safe to run twice.
+The release runs it on the new pair's test copy, and on the real database just before the proxy
+closes. Unset, nothing runs. The preflight refuses a file that is missing or empty.
+
 The script writes `blue-green.auto.tfvars.json` in that directory. It holds `coordinator_slots` and
 `active_slot`, and only the script edits it.
 
@@ -185,6 +190,9 @@ same tag, skips every phase it has reached.
 Before each walk of the published demos, the release resets the demo tier on the new sandbox VM: the
 demo templates and the regions tier's two orgs are removed, and the tier imports them again from its
 image. Visitors' sandboxes stay. The reset runs once on the test copy and once on the real disks.
+
+The walk opens one demo at a time, for up to an hour. `DEMO_WALK_AT_ONCE` opens that many beside one
+another, and `DEMO_WALK_DEADLINE_S` changes the limit in seconds.
 
 Until `closed`, users see nothing of the release. The old pair serves as before. The script holds
 the old coordinator awake while it works, since the cost guard scales every engine to zero once the

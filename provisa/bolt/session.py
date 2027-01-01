@@ -2156,6 +2156,7 @@ def _bolt_label_map(
             ctx,
             domain_access=domain_access,
             all_tables=model.registry.get("tables"),
+            masked=model.masked(),
         )
 
     # REQ-1877: a pure function of the registry — built once per schema generation and kept.
