@@ -119,6 +119,29 @@ Unternehmensquellen unterstützen selten Echtzeit. Daten kommen per Batch-Ladung
 
 Eine Probe, die nichts zum Vergleichen hat (kein Watermark, Sentinel oder keine Probe-Abfrage), fällt auf die TTL zurück.
 
+### Ein Aktualitätsbefehl {: #a-freshness-command }
+
+Ein registrierter [Befehl](commands.md) kann für eine Tabelle antworten, wenn ein anderes System weiß, dass sich ihre Daten geändert haben, etwa ein dbt-Lauf, ein Dateimanifest oder eine gespeicherte Prozedur. Provisa ruft den Befehl mit dem Namen der Tabelle auf, `source_id.schema.table`, und bewahrt den einen Wert, den er zurückgibt, neben der Kopie der Tabelle auf. Dieser Wert ist eine Version: Ein Zeitstempel, eine Lauf-ID oder ein Hash genügt. Gibt ein späterer Aufruf einen anderen Wert zurück, ist die Kopie veraltet.
+
+Der Befehl muss schreibgeschützt sein, ein Textargument annehmen und eine Zeile mit einem Wert zurückgeben. Setzen Sie in seinem Formular das Häkchen bei **Beantwortet, ob eine Tabelle aktuell ist** und füllen Sie die drei Einstellungen aus. In einer Konfigurationsdatei bilden sie den `freshness_contract` des Befehls:
+
+```yaml
+    freshness_contract:
+      min_interval: 60      # seconds between two calls about one table
+      time_limit: 5         # seconds one call may take
+      role: data_steward    # the role it is called as, whoever's query needs the answer
+```
+
+Wählen Sie dann den Befehl an der Tabelle aus, mit dem Änderungssignal `probe` oder `ttl_probe`:
+
+```yaml
+    change_signal: probe
+    probe_type: command
+    freshness_command: orders_version
+```
+
+Bis `min_interval` verstrichen ist, gilt die letzte Antwort. Ein Aufruf, der fehlschlägt oder länger als `time_limit` dauert, lässt die Aktualität der Tabelle unbekannt. Die Seite der Tabelle zeigt dann den Fehler, und eine Abfrage, die auf die Aktualität der Tabelle wartet, wird mit diesem Fehler abgelehnt. Sichten folgen ihren Eingaben und können keinen Aktualitätsbefehl angeben.
+
 ### Nahezu Echtzeit aus einem Change-Feed {: #near-real-time-from-a-change-feed }
 
 Wo eine Quelle keine Live-Abfragelast verträgt, ihre Änderungen aber bereits veröffentlicht, liefert ein Change-Feed Daten in nahezu Echtzeit, ohne die Quelle zur Abfragezeit anzufassen. Abfragen lesen das lokale Replikat, das schnell ist und die Quelle nicht belastet, während die Event-Schleife Änderungen anwendet, sobald sie eintreffen. Die Daten hinken nur um den Feed hinterher, typischerweise Sekunden.
