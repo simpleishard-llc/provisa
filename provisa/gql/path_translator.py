@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from sqlglot import exp
 
+from provisa.compiler.sql_types import key_list
 from provisa.gql.ir import PathFunction
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 
@@ -122,6 +123,11 @@ def path_to_recursive_sql(  # REQ-345, REQ-346, REQ-348, REQ-351
 
     src_full = _table(src_meta.catalog_name, src_meta.schema_name, src_meta.sql_table_name, "src")
     tgt_full = _table(tgt_meta.catalog_name, tgt_meta.schema_name, tgt_meta.sql_table_name, "tgt")
+    if rel_mapping.via is None and len(key_list(rel_mapping.join_source_column)) > 1:
+        raise PathTranslateError(
+            f"variable-length path over {rel_mapping.rel_type!r} is not supported: it joins on a "
+            "composite key, which a path step has no end id to pair with"
+        )
     tgt_id_col = rel_mapping.target_read
     src_pk = src_meta.id_column
     tgt_pk = tgt_meta.id_column

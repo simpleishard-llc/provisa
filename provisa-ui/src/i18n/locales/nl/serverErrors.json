@@ -19,7 +19,10 @@
       "system_command_read_only": "'{{name}}' is een systeemopdracht: de definitie kan niet worden bewerkt",
       "system_command_not_found": "'{{name}}' is geen systeemopdracht",
       "agent_exists": "Een agent, ook een commando, heet '{{name}}'",
-      "template_column_not_returned": "Opdracht {{name}}: het sjabloon {{template}} heeft de kolom {{column}} nodig, die de opdracht niet teruggeeft"
+      "template_column_not_returned": "Opdracht {{name}}: het sjabloon {{template}} heeft de kolom {{column}} nodig, die de opdracht niet teruggeeft",
+      "definition_refused": "Opdracht '{{name}}' kan niet worden opgeslagen: {{reason}}",
+      "procedure_ambiguous": "Opdracht '{{name}}': de bron heeft meer dan één routine met de naam '{{function}}'. Geef de argumentnamen op van de routine die wordt aangeroepen.",
+      "procedure_not_listed": "Opdracht '{{name}}': bron '{{source}}' vermeldt geen opgeslagen procedure '{{function}}' die een opdracht mag aanroepen."
     },
     "ai_models": {
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",
@@ -270,7 +273,8 @@
       "no_plain_list": "Geen enkele bewerking van bron '{{source_id}}' zonder verplichte parameter geeft de rijen van '{{operation}}' terug, dus de tabel blijft ingeschakeld",
       "plain_list_unregistered": "'{{operation}}' van bron '{{source_id}}' geeft de rijen van de lijst {{lists}} terug; registreer die lijst eerst als tabel",
       "table_has_dependents": "Naar de tabel '{{table}}' van functie '{{name}}' wordt nog verwezen door andere objecten; verwijder eerst die verwijzingen",
-      "statement_failed": "Opdracht '{{name}}' is mislukt: {{error}}"
+      "statement_failed": "Opdracht '{{name}}' is mislukt: {{error}}",
+      "procedure_not_committed": "Opdracht '{{name}}' is niet doorgevoerd: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspectie mislukt: {{error}}",
@@ -776,7 +780,8 @@
       "relationship_unread": "Een relatie kon niet worden gelezen, dus de randen ervan worden niet getoond: {{statement}}: {{reason}}",
       "_modelPartKept": "De modelgegevens die deze instructie vóór de fout heeft geschreven, blijven behouden; wat ze in de grafsessie heeft geschreven, is ongedaan gemaakt.",
       "nested_too_deep": "De query is te diep genest om door deze engine te worden gepland. Elke hop van een pad voegt een niveau toe: geef het pad een hoplimiet, of een lagere.",
-      "too_many_stages": "De query heeft meer fasen dan deze engine in één query uitvoert. Elke hop van een pad voegt fasen toe: geef het pad een lagere hoplimiet of noem minder relatietypen."
+      "too_many_stages": "De query heeft meer fasen dan deze engine in één query uitvoert. Elke hop van een pad voegt fasen toe: geef het pad een lagere hoplimiet of noem minder relatietypen.",
+      "relationship_kept_in_session": "De relatie {{type}} is alleen in de sessie bewaard: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Uw recht om relaties goed te keuren reikt niet tot een domein dat dit verzoek raakt ({{domains}})",

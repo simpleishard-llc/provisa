@@ -19,7 +19,10 @@
       "system_command_read_only": "'{{name}}' is a system command: its definition cannot be edited",
       "system_command_not_found": "'{{name}}' is not a system command",
       "agent_exists": "An agent, a command too, is named '{{name}}'",
-      "template_column_not_returned": "Command {{name}}: its template {{template}} needs the column {{column}}, which the command does not return"
+      "template_column_not_returned": "Command {{name}}: its template {{template}} needs the column {{column}}, which the command does not return",
+      "definition_refused": "Command '{{name}}' cannot be saved: {{reason}}",
+      "procedure_ambiguous": "Command '{{name}}': the source has more than one routine named '{{function}}'. Give the argument names of the one it calls.",
+      "procedure_not_listed": "Command '{{name}}': source '{{source}}' lists no stored procedure '{{function}}' that a command may call."
     },
     "ai_models": {
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",
@@ -270,7 +273,8 @@
       "no_plain_list": "No operation of source '{{source_id}}' without a required parameter returns the rows of '{{operation}}', so its table stays on",
       "plain_list_unregistered": "'{{operation}}' of source '{{source_id}}' returns the rows of its list {{lists}}; register that list as a table first",
       "table_has_dependents": "The table '{{table}}' of function '{{name}}' is still referred to by other objects; remove those references first",
-      "statement_failed": "Command '{{name}}' failed: {{error}}"
+      "statement_failed": "Command '{{name}}' failed: {{error}}",
+      "procedure_not_committed": "Command '{{name}}' was not committed: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspection failed: {{error}}",
@@ -776,7 +780,8 @@
       "relationship_unread": "A relationship could not be read, so its edges are not shown: {{statement}}: {{reason}}",
       "_modelPartKept": "The model data this statement wrote before it failed is kept; what it wrote in the graph session is undone.",
       "nested_too_deep": "The query is nested too deeply for this engine to plan. Each hop of a path adds a level: give the path a hop limit, or a lower one.",
-      "too_many_stages": "The query has more stages than this engine runs in one query. Each hop of a path adds stages: give the path a lower hop limit, or name fewer relationship types."
+      "too_many_stages": "The query has more stages than this engine runs in one query. Each hop of a path adds stages: give the path a lower hop limit, or name fewer relationship types.",
+      "relationship_kept_in_session": "The relationship {{type}} was kept in the session only: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Your right to approve relationships does not reach a domain this request touches ({{domains}})",

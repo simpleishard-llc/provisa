@@ -1753,10 +1753,11 @@ class TestGqlJsonBlobExtraction:
         results = compile_query(doc, ctx, flat=False)
         sql = results[0].sql
         assert "->>" in sql, f"Expected JSON extraction (->>) for blob field, got: {sql}"
-        # employee blob must be expanded into a json_object with extracted sub-fields
-        assert "'employee': JSON_OBJECT(" in sql, (
-            f"Expected employee to produce nested json_object, got: {sql}"
-        )
+        # employee blob must be expanded into a json_object with extracted sub-fields, null where
+        # the blob is
+        assert (
+            '\'employee\': CASE WHEN "t1"."employee" IS NULL THEN NULL ELSE JSON_OBJECT(' in sql
+        ), f"Expected employee to produce nested json_object, got: {sql}"
 
     def test_json_blob_raw_column_not_selected_in_agg(self):
         """The raw 'employee' blob column must not appear as a bare VALUE in the

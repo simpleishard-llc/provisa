@@ -66,6 +66,7 @@ from provisa.gql.translator_types import (
 from provisa.gql.translator_helpers import (  # REQ-1586
     RelEndpoints,
     _make_junction_joins,
+    composite_key_on,
     edge_properties_column,
     never_matches,
     oriented_rel,
@@ -75,6 +76,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586
 from provisa.gql.translator_helpers import via_column as _via_column  # REQ-1586
 
 if TYPE_CHECKING:
+    from provisa.compiler.object_columns import ServedObject
     from collections.abc import Callable, Iterator
 
     from provisa.gql.expr_ast import ListComprehension
@@ -1192,6 +1194,27 @@ class TranslatorExprContext:
             or name in t._drawn_vars
         )
 
+    def reads_object_column(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a node's declared object column (a map property, REQ-1991) or a key
+        inside one, at any depth."""
+        from provisa.gql.expr_ast import Paren, Property
+
+        while isinstance(expr, (Paren, Property)):
+            if isinstance(expr, Paren):
+                expr = expr.inner
+                continue
+            if isinstance(expr.obj, Variable):
+                nm = self._t._var_table.get(expr.obj.name, (None, None))[1]
+                return isinstance(nm, NodeMapping) and expr.name in nm.map_properties
+            expr = expr.obj
+        return False
+
+    def served_object(self, var: str, prop: str) -> ServedObject | None:
+        """What the role is served of the object column ``prop`` of the node ``var``; None for any
+        other property."""
+        nm = self._t._var_table.get(var, (None, None))[1]
+        return dict(nm.served_objects).get(prop) if isinstance(nm, NodeMapping) else None
+
     def is_json_property(self, expr: CypherExpr) -> bool:
         """Whether ``expr`` is a property held as one JSON value: a column of type json, as a
         session label holds a property written with values of several kinds (REQ-2176: 0 on one
@@ -1337,6 +1360,8 @@ class TranslatorExprContext:
                 and expr.obj.name in self._t._cte_sources
             ):
                 return self._carried_node_type(expr.obj.name, expr.name) is None
+            if not isinstance(expr.obj, Variable) and self.reads_object_column(expr):
+                return True
             # A key of a map a command answered, at any depth: its JSON.
             inner = expr.obj
             while isinstance(inner, (Property, Index, Paren)):
@@ -2488,10 +2513,9 @@ class TranslatorExprContext:
             src_ref: exp.Expression = cast("exp.Expression", exp.convert(rel.source_constant))
         else:
             src_ref = _col(rel.source_read, src_alias)
-        join_cond: exp.Expression = exp.EQ(
-            this=src_ref,
-            expression=_col(rel.target_read, tgt_alias),
-        )
+        join_cond = composite_key_on(rel, src_alias, tgt_alias)
+        if join_cond is None:
+            join_cond = exp.EQ(this=src_ref, expression=_col(rel.target_read, tgt_alias))
         where = join_cond if pred is None else exp.And(this=join_cond, expression=pred)
         select = exp.select(proj).from_(exp.alias_(tgt_table, tgt_alias)).where(where)
         return _anon("ARRAY", select)

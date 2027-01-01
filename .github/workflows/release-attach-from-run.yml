@@ -132,9 +132,7 @@ jobs:
             linux linux-dist
           REQUIRED: |
             ${{ steps.meta.outputs.dmg_name }}
-            ${{ steps.meta.outputs.dmg_container_name }}
-            ${{ steps.meta.outputs.dmg_obs_name }}
-            ${{ steps.meta.outputs.dmg_demo_name }}
+            ${{ steps.meta.outputs.compose_name }}
             ${{ steps.meta.outputs.linux_name }}
             ${{ steps.meta.outputs.windows_name }}
             ${{ steps.meta.outputs.windows_container_name }}

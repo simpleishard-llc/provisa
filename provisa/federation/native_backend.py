@@ -402,15 +402,13 @@ class NativeEngineBackend(EngineBackend):
         redaction.release(self._opened_with(catalog, source_id))
 
     def _forget(self, match: Callable[[tuple[str, str, str, str]], bool], why: str) -> None:
-        """Forget every table of ``match``, keeping ``why`` for each that was attached. The walk
-        that attached them still stands for its registry state: the next statement that reads one
-        attaches it again. Caller holds ``_walk_lock``."""
-        dropped = {key for key in self._attached if match(key)}
+        """Forget every table of ``match``, keeping ``why`` for each that was attached or whose
+        attach had failed. The walk that tried them still stands for its registry state: the next
+        statement that reads one attaches it again. Caller holds ``_walk_lock``."""
+        dropped = {key for key in (*self._attached, *self._failed) if match(key)}
         held_sets = [self._attached, self._detached, self._starting]
         for held in [*held_sets, *(walk.refused for walk in self._walks.values())]:
             held.difference_update({key for key in held if match(key)})
-        for key in [key for key in self._failed if match(key)]:
-            del self._failed[key]
         self._failed.update(dict.fromkeys(dropped, why))
 
     # -- runtime (subclass hook) ----------------------------------------------

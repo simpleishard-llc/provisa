@@ -129,16 +129,14 @@ def test_a_prebuilt_ui_that_is_not_there_is_refused(tmp_path: Path) -> None:
     assert "provisa-ui/dist holds no built UI" in said
 
 
-def test_the_core_and_container_jobs_download_the_built_ui() -> None:
+def test_the_core_job_downloads_the_built_ui() -> None:
     text = (Path(__file__).resolve().parents[2] / ".github/workflows/release-macos.yml").read_text()
-    jobs = yaml.safe_load(text)["jobs"]
-    for name in ("build-macos-core", "build-macos-container"):
-        steps = jobs[name]["steps"]
-        [at] = [i for i, s in enumerate(steps) if "build-dmg.sh stage" in str(s.get("run"))]
-        assert steps[at]["env"]["PROVISA_SKIP_UI_BUILD"] == "1", name
-        taken = [
-            s["with"]["path"]
-            for s in steps[:at]
-            if (s.get("with") or {}).get("name") == "provisa-ui-dist"
-        ]
-        assert taken == ["provisa-ui/dist/"], name
+    steps = yaml.safe_load(text)["jobs"]["build-macos-core"]["steps"]
+    [at] = [i for i, s in enumerate(steps) if "build-dmg.sh stage" in str(s.get("run"))]
+    assert steps[at]["env"]["PROVISA_SKIP_UI_BUILD"] == "1"
+    taken = [
+        s["with"]["path"]
+        for s in steps[:at]
+        if (s.get("with") or {}).get("name") == "provisa-ui-dist"
+    ]
+    assert taken == ["provisa-ui/dist/"]

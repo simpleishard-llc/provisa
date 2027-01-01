@@ -19,7 +19,10 @@
       "system_command_read_only": "'{{name}}' 是系統命令：其定義不可編輯",
       "system_command_not_found": "'{{name}}' 不是系統命令",
       "agent_exists": "已有名為「{{name}}」的代理，代理也是命令",
-      "template_column_not_returned": "指令 {{name}}：其範本 {{template}} 需要欄 {{column}}，而該指令不傳回此欄"
+      "template_column_not_returned": "指令 {{name}}：其範本 {{template}} 需要欄 {{column}}，而該指令不傳回此欄",
+      "definition_refused": "無法儲存命令 '{{name}}'：{{reason}}",
+      "procedure_ambiguous": "命令 '{{name}}'：資料來源中有多個名為 '{{function}}' 的常式。請提供所呼叫常式的引數名稱。",
+      "procedure_not_listed": "命令 '{{name}}'：來源 '{{source}}' 未列出可供命令呼叫的預存程序 '{{function}}'。"
     },
     "ai_models": {
       "vector_model_fields_required": "每個 vector_models 項目都需要 id、provider 及 dimensions",
@@ -270,7 +273,8 @@
       "no_plain_list": "來源 '{{source_id}}' 中沒有不帶必需參數的操作傳回 '{{operation}}' 的列，因此其表保持開啟",
       "plain_list_unregistered": "來源 '{{source_id}}' 的 '{{operation}}' 傳回其清單 {{lists}} 的列；請先將該清單註冊為表",
       "table_has_dependents": "函數 '{{name}}' 的表 '{{table}}' 仍被其他物件引用；請先移除這些引用",
-      "statement_failed": "指令「{{name}}」失敗：{{error}}"
+      "statement_failed": "指令「{{name}}」失敗：{{error}}",
+      "procedure_not_committed": "命令 '{{name}}' 未提交：{{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "內省失敗：{{error}}",
@@ -776,7 +780,8 @@
       "relationship_unread": "有一項關係無法讀取，因此不顯示其邊：{{statement}}：{{reason}}",
       "_modelPartKept": "此陳述式在失敗前寫入的模型資料會保留；它在圖形工作階段中寫入的內容已復原。",
       "nested_too_deep": "查詢巢狀過深，此引擎無法為其產生計劃。路徑的每一跳都會增加一層：請為路徑設定跳數上限，或降低該上限。",
-      "too_many_stages": "此查詢的階段數超過了此引擎在一個查詢中可執行的數量。路徑的每一跳都會增加階段：請降低路徑的跳數上限，或指定較少的關係類型。"
+      "too_many_stages": "此查詢的階段數超過了此引擎在一個查詢中可執行的數量。路徑的每一跳都會增加階段：請降低路徑的跳數上限，或指定較少的關係類型。",
+      "relationship_kept_in_session": "關係 {{type}} 僅保留在工作階段中：{{reason}}"
     },
     "requests": {
       "approver_outside_domains": "你核准關係的權限未涵蓋此請求涉及的任何網域（{{domains}}）",
