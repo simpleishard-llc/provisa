@@ -45,6 +45,7 @@ from provisa.gql.select_builder import (
 from provisa.gql.translator_helpers import (
     _const_literal,
     _make_junction_joins,
+    composite_key_on,
     edge_properties_column,
     edge_type_column,
     via_alias_for,
@@ -899,6 +900,7 @@ class _UnionMixin:  # mixin for _Translator
                 for d in _make_junction_joins(rm, False, tgt_nm, ta, sa, "INNER", via_alias):
                     branch = branch.join(d["table"], on=d["on"], join_type=d["join_type"])
             else:
+                composite = composite_key_on(rm, sa, ta)
                 branch = branch.join(
                     exp.alias_(
                         exp.Table(
@@ -929,7 +931,9 @@ class _UnionMixin:  # mixin for _Translator
                                 table=exp.Identifier(this=ta),
                             )
                         ),
-                    ),
+                    )
+                    if composite is None
+                    else composite,
                     join_type="INNER",
                 )
             own_nm = self._lm.nodes[rm.source_label]

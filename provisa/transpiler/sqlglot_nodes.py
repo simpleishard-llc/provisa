@@ -132,6 +132,28 @@ class ObjectOperation(exp.Expression):
     arg_types: ClassVar[dict[str, bool]] = {"this": True, "verb": True}
 
 
+# provisa.transpiler.procedure_call
+
+
+class ProcedureInvocation(exp.Expression):
+    """A stored procedure's call (REQ-205): its table node (``this``), its arguments, and the form
+    it is written in: ``call``, ``exec`` or ``block``."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "expressions": False, "form": True}
+
+
+class ProcedureBatch(exp.Expression):
+    """A T-SQL batch around a procedure's invocation (``this``): the variables of its OUTPUT
+    parameters ``declared``, those that take a value ``held``, and all of them ``read`` after."""
+
+    arg_types: ClassVar[dict[str, bool]] = {
+        "this": True,
+        "declared": True,
+        "held": False,
+        "read": True,
+    }
+
+
 # provisa.transpiler.pg_forms_geometric
 
 
@@ -216,6 +238,66 @@ class XmlExists(exp.Expression, exp.Func):
 
     _sql_names: ClassVar[list[str]] = ["XMLEXISTS"]
     arg_types: ClassVar[dict[str, bool]] = {"this": True, "expression": True}
+
+
+# provisa.transpiler.graph_table (REQ-2515: SQL/PGQ, ISO/IEC 9075-16)
+
+
+class GraphTable(exp.Expression):
+    """``GRAPH_TABLE (graph MATCH pattern, ... [WHERE condition] COLUMNS (...))``: ``this`` the
+    graph's name (:class:`GraphName`), ``expressions`` its path patterns (:class:`GraphPath`),
+    ``columns`` what it answers. An item of FROM; written out as joins by provisa.gql.pgq before a
+    statement is governed."""
+
+    arg_types: ClassVar[dict[str, bool]] = {
+        "this": True,
+        "expressions": True,
+        "where": False,
+        "columns": True,
+    }
+
+
+class GraphName(exp.Expression):
+    """A property graph's name, with its schema (``db``) where one is written. It is no table
+    reference: nothing that reads a statement's tables reads it."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "db": False}
+
+
+class GraphPath(exp.Expression):
+    """One path pattern: ``expressions`` its nodes and edges in turn, a node first and last."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"expressions": True}
+
+
+class GraphNode(exp.Expression):
+    """``(variable IS label WHERE condition)``, each part optional."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": False, "label": False, "where": False}
+
+
+class GraphEdge(exp.Expression):
+    """``-[variable IS label WHERE condition]->``: ``direction`` is RIGHT, LEFT or ANY (a Var)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {
+        "this": False,
+        "label": False,
+        "where": False,
+        "direction": True,
+    }
+
+
+class GraphLabel(exp.Expression):
+    """One label: ``expressions`` the identifiers of its name, its domain's first where one is
+    written; none for ``%``, any label."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"expressions": False}
+
+
+class GraphLabelOr(exp.Expression):
+    """``a|b``: any one of its labels (:class:`GraphLabel`)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"expressions": True}
 
 
 # provisa.transpiler.json_standard
