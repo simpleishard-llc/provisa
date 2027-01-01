@@ -29,7 +29,7 @@ def _call(status: int, monkeypatch) -> list[dict]:
         name="version_of",
         url="https://api.example.com/version?key=s3cret",
         kind="query",
-        domain_id="ops",
+        domain_id="shop",
         visible_to=[ROLE],
     )
     return call_webhook(
