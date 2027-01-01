@@ -101,7 +101,7 @@ def _reset(
             "set -euo pipefail",
             f'STAGE="{stage}"',
             "NODE=provisa-saas-sandbox",
-            'ssh_node() { bash -c "$1"; }',
+            'ssh_node() { if [ -n "${REMOTE_STDIN:-}" ]; then bash -c "$1" <"$REMOTE_STDIN"; else bash -c "$1"; fi; }',
             'run_sql() { echo "control plane: $2" >> "$LOG"; cat "$1" >> "$LOG.sql";'
             " [ \"$2\" != kept-templates ] || printf 'Tuples only is on.\\n%s\\n' $KEPT; }",
             'KEEPALIVE_PID=""',
