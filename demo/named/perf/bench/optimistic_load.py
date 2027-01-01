@@ -209,7 +209,7 @@ class CypherHttpClient(_HttpClient):
     def _send(self, query: Query, role: str) -> dict[str, Any]:
         resp = self._http.post(
             "/data/cypher",
-            json={"query": query.cypher, "params": {}},
+            json={"query": query.cypher, "variables": {}},
             headers=self._headers(role),
         )
         checked(resp)

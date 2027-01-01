@@ -231,9 +231,16 @@ class _TableIndex:
         for pos, t in enumerate(tables):
             self._rows.setdefault(int(t["id"]), []).append((pos, t))
         self._sql_names = {id(t): apply_sql_name(t["table_name"]) for t in tables}
+        self._named: dict[str, list[dict]] = {}
+        for t in tables:
+            self._named.setdefault(t["table_name"], []).append(t)
         self.row_materialize = frozenset(
             t.get("table_name") for t in tables if t.get("row_materialize")
         )
+
+    def named(self, table_name: str) -> list[dict]:
+        """The registered tables whose registered name is ``table_name``."""
+        return self._named.get(table_name, [])
 
     def row(self, table_id: int) -> dict:
         """The registered table of id ``table_id``, the first the list registers."""
@@ -306,6 +313,41 @@ def statement_reads(
         rows = [r for r in by_name.get(table, ()) if _is_read_of(state, node, r)]
         reads.append(_TableRead(key, node.name, rows[0] if len(rows) == 1 else None))
     return reads
+
+
+def read_apis_by_stored_names(state, tree: exp.Expr) -> bool:  # REQ-301, REQ-2267, REQ-913
+    """The routed statement ``tree``, in place, with each column of an API table it still reads at
+    the table's own address read by the name it is held under there. Governance reads an API's
+    column by its SQL name (``sql_rewrite.materialized_tables``), which is what the rows this
+    stage puts in for the table carry. A table it put none in for is read where the engine finds
+    it: at its source's sidecar, under the name the code declares (``attach.builtin_served_names``),
+    or in its replica, under the name it is registered with. Whether it changed."""
+    import sqlglot.expressions as exp
+
+    from provisa.codesource.attach import attached, builtin_served_names
+    from provisa.compiler.complexity import api_source_types
+    from provisa.compiler.sql_rewrite import read_stored_names
+
+    api_backed = api_source_types()
+    index = _table_index(state)
+    names: dict[tuple[str, str, str], dict[str, str]] = {}
+    for node in tree.find_all(exp.Table):
+        if not node.catalog or not node.db:
+            continue
+        for row in index.named(node.name):
+            if state.source_types.get(row["source_id"]) not in api_backed:
+                continue
+            if not _is_read_of(state, node, row):
+                continue
+            held = (
+                builtin_served_names(state, row)
+                if attached(state, row)
+                else {_sql_name(c["column_name"]): c["column_name"] for c in row["columns"]}
+            )
+            apart = {read.lower(): name for read, name in held.items() if read != name}
+            if apart:
+                names[(node.catalog.lower(), node.db.lower(), node.name.lower())] = apart
+    return read_stored_names(tree, names)
 
 
 # The indexes of the lists recently published, by the list's id: one per runtime serving reads

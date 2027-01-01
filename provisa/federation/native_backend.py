@@ -62,7 +62,7 @@ from provisa.security.source_errors import SourceBatches, source_errors, told_st
 _tracer = _get_tracer(__name__)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     import pyarrow as pa
     from sqlalchemy.engine import URL
@@ -1659,17 +1659,23 @@ class NativeEngineBackend(EngineBackend):
         if broker is not None:
             yield StoreBrokerSession(broker)
             return
-        session = self._cache_session(
-            rt.connection, dialect=self.dialect, placeholder=self._cache_bind_placeholder
-        )
-        # Every runtime declares the lock its run() holds on this connection (``connection_lock``),
-        # and the session is held under it: a runtime whose run() shares one DBAPI connection
-        # across executor threads (SqlAlchemyFederationRuntime: PyMySQL's connection is not
-        # shareable between threads, and two statements in flight on it put its replies out of
-        # sequence and close its socket, REQ-1912, REQ-2236) declares that lock; the others declare
-        # none. A runtime that declares nothing raises AttributeError naming the attribute.
+        with self._cache_connection(rt) as conn:
+            yield self._cache_session(
+                conn, dialect=self.dialect, placeholder=self._cache_bind_placeholder
+            )
+
+    @contextmanager
+    def _cache_connection(self, rt: Any) -> Iterator[Any]:
+        """The connection the cache terminal's session runs on: the runtime's own.
+
+        Every runtime declares the lock its run() holds on this connection (``connection_lock``),
+        and the session is held under it: a runtime whose run() shares one DBAPI connection
+        across executor threads (SqlAlchemyFederationRuntime: PyMySQL's connection is not
+        shareable between threads, and two statements in flight on it put its replies out of
+        sequence and close its socket, REQ-1912, REQ-2236) declares that lock; the others declare
+        none. A runtime that declares nothing raises AttributeError naming the attribute."""
         with rt.connection_lock:
-            yield session
+            yield rt.connection
 
     def _materialize_store_ref(self, state: Any) -> str | None:
         """A native engine's source exposure is not itself a durable catalog, so API results a source

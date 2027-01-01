@@ -342,6 +342,35 @@ def test_a_kept_truncate_hides_the_rows_before_it_and_reset_restores_them(boot):
     assert _rows(boot, "emptied") == prod
 
 
+def test_a_kept_merge_that_would_write_a_row_twice_is_refused_and_keeps_nothing(boot):
+    """REQ-1942: as PostgreSQL refuses it (SQLSTATE 21000)."""
+    prod = _rows(boot, None)
+    _environment(boot, "twice", "inherit")
+    status, body = _call(
+        boot,
+        "PATCH",
+        f"/admin/orgs/{boot.org_id}/environments/twice/data",
+        {"mutation_handling": "reversible"},
+    )
+    assert status == 200, body
+    merge = (
+        "MERGE INTO sales.orders AS t USING (VALUES (1, 'a'), (1, 'b'), (5, 'new')) "
+        "AS s(id, region) ON t.id = s.id {} THEN UPDATE SET region = s.region "
+        "WHEN NOT MATCHED THEN INSERT (id, region) VALUES (s.id, s.region)"
+    )
+    status, body = _call(boot, "POST", "/data/sql", {"sql": merge.format("WHEN MATCHED")}, "twice")
+    assert status == 400, body
+    assert "MERGE command cannot affect row a second time" in body["error"]
+    assert _rows(boot, "twice") == prod
+    _sql(boot, "twice", merge.format("WHEN MATCHED AND s.region <> 'b'"))
+    assert _rows(boot, "twice") == [
+        {"id": 1, "region": "a"},
+        {"id": 2, "region": "west"},
+        {"id": 5, "region": "new"},
+    ]
+    assert _rows(boot, None) == prod
+
+
 def test_a_kept_merge_writes_what_each_clause_would(boot):
     """REQ-1942: under Reversible a MERGE is kept as the versions its clauses would write."""
     prod = _rows(boot, None)

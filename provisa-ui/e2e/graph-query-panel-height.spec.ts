@@ -21,7 +21,7 @@ test("query panel expands to show all lines without clipping", async ({ page }) 
   // Pre-warm DuckDB for PetStore:Inquiries in case the server restarted mid-suite
   // (uvicorn --reload restarts cold DuckDB; this ensures the cache is hot before the graph query).
   await page.request.post(`${BACKEND_URL}/data/cypher`, {
-    data: { query: "MATCH (n:PetStore:Inquiries) RETURN n LIMIT 5", params: {} },
+    data: { query: "MATCH (n:PetStore:Inquiries) RETURN n LIMIT 5", variables: {} },
   });
   await page.goto("/graph");
 
@@ -82,7 +82,7 @@ test("query panel in expanded modal shows all lines without clipping", async ({ 
   // Pre-warm DuckDB for PetStore:Inquiries in case the server restarted mid-suite
   // (uvicorn --reload restarts cold DuckDB; this ensures the cache is hot before the graph query).
   await page.request.post(`${BACKEND_URL}/data/cypher`, {
-    data: { query: "MATCH (n:PetStore:Inquiries) RETURN n LIMIT 5", params: {} },
+    data: { query: "MATCH (n:PetStore:Inquiries) RETURN n LIMIT 5", variables: {} },
   });
   await page.goto("/graph");
 

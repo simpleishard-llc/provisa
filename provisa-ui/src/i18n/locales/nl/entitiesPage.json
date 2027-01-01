@@ -46,8 +46,6 @@
     "blockingKeysDefault": "Fonetische sleutel en eerste woord",
     "blockSizeLimitLabel": "Limiet voor blokgrootte",
     "blockSizeLimitHelp": "Een blok met meer rijen dan dit wordt nooit vergeleken; het staat op Context Health zodat de sleutel kan worden versmald.",
-    "hubSizeLimitLabel": "Limiet voor samenvoegen",
-    "hubSizeLimitHelp": "Rijen die zouden samengaan tot één record met meer rijen dan dit blijven gescheiden en staan op Context Health, waar een steward ze vrijgeeft of gescheiden houdt.",
     "blockingKey": {
       "phonetic": "Fonetische sleutel",
       "first_token": "Eerste woord",
@@ -193,7 +191,6 @@
       "accepted": "Toegevoegde aliassen: {{count}}.",
       "declined": "Afgewezen aliassen: {{count}}.",
       "empty": "Geen aliasvoorstellen.",
-      "hidden": "Verborgen voor uw rol: {{count}}",
       "signal": {
         "match": "Overeenkomstscore",
         "similarity": "Naamgelijkenis",
@@ -204,7 +201,8 @@
         "fuzzy": "{{column}} (bijna-overeenkomst)",
         "column": "{{column}} (alias van twee namen)",
         "mention": "Gescande tekst"
-      }
+      },
+      "hidden": "Verborgen voor uw rol: {{count}}"
     },
     "foundNames": {
       "title": "Namen gevonden in tekst",
@@ -264,6 +262,10 @@
     "definitionGenerated": "Gegenereerd",
     "textSource": "namen gevonden in tekst",
     "textSourceOf": "Namen gevonden in gescande tekst zijn records van deze entiteit: {{type}}.",
-    "textHandling": "Hoe namen gevonden in tekst worden behandeld"
+    "textHandling": "Hoe namen gevonden in tekst worden behandeld",
+    "goldenKept": "Kolom {{column}} is leeg: de entiteit heeft deze niet meer. De kolom blijft behouden omdat deze wordt gebruikt door: {{users}}",
+    "goldenKeptOthers": "objecten die u niet kunt zien ({{count}})",
+    "hubSizeLimitLabel": "Limiet voor samenvoegen",
+    "hubSizeLimitHelp": "Rijen die zouden samengaan tot één record met meer rijen dan dit blijven gescheiden en staan op Context Health, waar een steward ze vrijgeeft of gescheiden houdt."
   }
 }

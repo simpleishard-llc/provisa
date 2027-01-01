@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from provisa.compiler.ontology_classes import DEFINITION_TABLES
 from provisa.core.ontology_exclusion import BUILT_IN_TECHNICAL_DOMAINS, EXCLUDING_TAG
-from provisa.sparql_query.vocabulary import OWL, RDF, RDFS, SKOS, xsd_of_sql
+from provisa.sparql_query.vocabulary import DCTERMS, OWL, RDF, RDFS, SKOS, xsd_of_sql
 
 
 #: The definition tables, in the order their views are created (provisa.compiler.ontology_classes).
@@ -278,8 +278,11 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # REQ-2163: the ontology stated as RDFS/OWL/SKOS, one triple a row, for SPARQL to lower its
     # RDFS/OWL/SKOS patterns to (SQL's alone: no GraphQL field, no Cypher label). A subject is a
     # term, named by its name (the answer writes its IRI); an object is a term, an IRI or a literal.
-    # A retired term states nothing, nor one the ontology leaves out (REQ-2141, amended
-    # 2026-12-08). Class terms are owl:Class and Property terms owl:*Property; a
+    # A term the ontology leaves out states nothing (REQ-2141, amended 2026-12-08). REQ-1387
+    # (ENDINGS ARE PUBLISHED): a retired term stays, marked owl:deprecated true, with its label, its
+    # definition and its imported IRI, and dcterms:isReplacedBy the successor a person named (the
+    # confirmed REPLACES edge its retirement wrote); it is no class or property, and no live term
+    # states it as its class, domain or range. Class terms are owl:Class and Property terms owl:*Property; a
     # kind-of edge from a Class is rdfs:subClassOf, from a Property rdfs:subPropertyOf. A
     # Property's rdfs:domain is the Class term of each table it binds a column of, and also (as
     # object_table_id, which SPARQL answers as the table's class IRI for the tables its role reads)
@@ -294,13 +297,14 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # gave it (glossary_terms.iri) is stated equivalent to it.
     "_axioms": f"""
         CREATE OR REPLACE VIEW _axioms_ontology AS
-        WITH t AS (
+        WITH stated AS (
             -- iri: the IRI an ontology import gave the term, stated equivalent below.
             SELECT o.id, o.name, o.definition, o.is_class, o.is_property, o.term_domains,
-                   o.tenant_id, g.iri
+                   o.tenant_id, g.iri, o.retired
             FROM _terms_ontology o JOIN glossary_terms g ON g.id = o.id
-            WHERE NOT o.retired AND {_in_ontology_sql("o.id")}
+            WHERE {_in_ontology_sql("o.id")}
         ),
+        t AS (SELECT * FROM stated WHERE NOT retired),
         bound AS (
             SELECT r.term_id, rt.class_term_id AS domain_term_id, tc.data_type,
                    r.table_id AS bound_table_id, r.column_name AS bound_column,
@@ -311,6 +315,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                       AND rel.cardinality = 'many-to-one' AND rel.via_table_id IS NULL
                       AND tt.class_term_id IS NOT NULL) AS range_term_id
             FROM glossary_term_refs r
+            JOIN t bt ON bt.id = r.term_id
             JOIN registered_tables rt ON rt.id = r.table_id
             LEFT JOIN table_columns tc
               ON tc.table_id = r.table_id AND tc.column_name = r.column_name
@@ -359,12 +364,19 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                         WHEN is_property THEN '{OWL}equivalentProperty'
                         ELSE '{SKOS}exactMatch' END,
                    NULL, iri, NULL, NULL
-            FROM t WHERE iri IS NOT NULL
+            FROM stated WHERE iri IS NOT NULL
             UNION
-            SELECT id, '{SKOS}prefLabel', NULL, NULL, name, NULL FROM t
+            SELECT id, '{SKOS}prefLabel', NULL, NULL, name, NULL FROM stated
             UNION
             SELECT id, '{SKOS}definition', NULL, NULL, definition, NULL
-            FROM t WHERE TRIM(COALESCE(definition, '')) <> ''
+            FROM stated WHERE TRIM(COALESCE(definition, '')) <> ''
+            UNION
+            SELECT id, '{OWL}deprecated', NULL, NULL, 'true', NULL FROM stated WHERE retired
+            UNION
+            SELECT r.id, '{DCTERMS}isReplacedBy', e.from_term_id, NULL, NULL, NULL
+            FROM glossary_term_edges e
+            JOIN stated r ON r.id = e.to_term_id
+            WHERE e.rel_type = 'REPLACES' AND e.status = 'confirmed' AND r.retired
         )
         SELECT CAST(x.subject_id AS TEXT) || ' ' || x.predicate || ' '
                    || COALESCE(CAST(x.object_id AS TEXT), x.object_iri, 'table ' || CAST(x.object_table_id AS TEXT),
@@ -374,9 +386,10 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                x.object_id AS object_term_id, o.name AS object, x.object_iri, x.object_literal,
                x.object_table_id, s.term_domains AS subject_domains, o.term_domains AS object_domains, s.tenant_id
         FROM x
-        JOIN t s ON s.id = x.subject_id
-        LEFT JOIN t o ON o.id = x.object_id
-        WHERE x.object_id IS NULL OR o.id IS NOT NULL
+        JOIN stated s ON s.id = x.subject_id
+        LEFT JOIN stated o ON o.id = x.object_id
+        -- Only a retired term's successor may itself be retired.
+        WHERE x.object_id IS NULL OR (o.id IS NOT NULL AND (s.retired OR NOT o.retired))
     """,
     # REQ-2163: rdfs:subClassOf and rdfs:subPropertyOf closed over, for SPARQL's * and + paths and
     # the instances of a class's sub-classes (SQL's alone, as _axioms is). One row per (predicate,
