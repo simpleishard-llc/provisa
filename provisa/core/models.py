@@ -32,6 +32,7 @@ from pydantic import (
 )
 
 from provisa.core.command_hints import CommandHints
+from provisa.core.freshness_contract import FreshnessContract
 from provisa.agents.contract import (
     AgentContract,
     AgentSetting,
@@ -2665,6 +2666,9 @@ class Table(
     # source's capability class (probe_capabilities) and implies the landing shape (watermark → append,
     # else replace). None → resolved per class at wiring time (ttl forces none). Validated at parse.
     probe_type: str | None = None
+    # REQ-858: the registered command that answers for the table's freshness, under probe_type
+    # "command"; it declares the freshness contract (core.freshness_contract).
+    freshness_command: str | None = None
     # REQ-1668: the query a query-API source (neo4j) runs to produce this table's rows — the
     # Cypher text, verbatim as authored. Required on a table registered under a neo4j source and
     # forbidden anywhere else; validated at config parse. Persisted on the table's api_endpoints
@@ -3650,6 +3654,8 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
     exposed_as_table: bool | None = None
     # REQ-2478: what its author declares of it, for its callers to read.
     hints: CommandHints = Field(default_factory=CommandHints)
+    # REQ-858: declared by a command that answers whether a table is fresh; None for any other.
+    freshness_contract: FreshnessContract | None = None
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -3753,6 +3759,13 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
         self.writes_table = found.writes
         return self
 
+    @model_validator(mode="after")
+    def _keeps_its_freshness_contract(self) -> "Function":  # REQ-858
+        from provisa.core.freshness_contract import check
+
+        check(self)
+        return self
+
     @model_validator(mode="before")
     @classmethod
     def _one_role_list(cls, data: Any) -> Any:
@@ -3786,6 +3799,15 @@ class Webhook(BaseModel):  # REQ-209, REQ-210, REQ-211
     requires_approval: bool = False
     # REQ-2478: what its author declares of it, for its callers to read.
     hints: CommandHints = Field(default_factory=CommandHints)
+    # REQ-858: declared by a command that answers whether a table is fresh; None for any other.
+    freshness_contract: FreshnessContract | None = None
+
+    @model_validator(mode="after")
+    def _keeps_its_freshness_contract(self) -> "Webhook":  # REQ-858
+        from provisa.core.freshness_contract import check
+
+        check(self)
+        return self
 
     @model_validator(mode="before")
     @classmethod

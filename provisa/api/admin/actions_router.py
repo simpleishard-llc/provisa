@@ -23,6 +23,8 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
 from provisa.api.errors import ApiError
+from provisa.core import freshness_contract
+from provisa.core.freshness_contract import FreshnessContract
 from provisa.core.host_code import refuse_host_code
 from provisa.core.command_hints import (
     CommandHints,
@@ -76,6 +78,12 @@ def _args_from_ui(raw: list[dict]) -> list[dict]:
     return out
 
 
+def _contract_read(row: dict) -> dict | None:  # REQ-858
+    """The freshness contract a command declares, as the admin API writes it."""
+    contract = freshness_contract.of(row)
+    return None if contract is None else contract.model_dump(by_alias=True)
+
+
 def _row_to_function(row: dict) -> dict:
     return {
         "name": row["name"],
@@ -102,6 +110,7 @@ def _row_to_function(row: dict) -> dict:
         "sourceType": row.get("source_type"),  # REQ-1986
         "exposedAsTable": row.get("exposed_as_table"),  # REQ-1986
         "hints": as_admin_reads(row),  # REQ-2478
+        "freshnessContract": _contract_read(row),  # REQ-858
     }
 
 
@@ -120,6 +129,7 @@ def _row_to_webhook(row: dict) -> dict:
         "kind": row.get("kind", "mutation"),
         "requiresApproval": bool(row["requires_approval"]),  # REQ-209, REQ-1924
         "hints": as_admin_reads(row),  # REQ-2478
+        "freshnessContract": _contract_read(row),  # REQ-858
     }
 
 
@@ -230,6 +240,7 @@ class FunctionInput(BaseModel):  # REQ-205, REQ-206, REQ-304, REQ-305, REQ-306
     # default (on unless a plain list of the same type exists).
     exposedAsTable: bool | None = None
     hints: CommandHints = Field(default_factory=CommandHints)  # REQ-2478
+    freshnessContract: FreshnessContract | None = None  # REQ-858
 
 
 class WebhookInput(BaseModel):  # REQ-209, REQ-210, REQ-211
@@ -246,6 +257,7 @@ class WebhookInput(BaseModel):  # REQ-209, REQ-210, REQ-211
     kind: str = "mutation"
     requiresApproval: bool = False  # REQ-209, REQ-1924: each call approved before it is made
     hints: CommandHints = Field(default_factory=CommandHints)  # REQ-2478
+    freshnessContract: FreshnessContract | None = None  # REQ-858
 
 
 async def _as_source_operation(body: FunctionInput) -> "Operation | None":
@@ -686,6 +698,32 @@ def _check_written_table(body: FunctionInput) -> None:
         )
 
 
+def _check_freshness_contract(
+    request: Request, name: str, body: "FunctionInput | WebhookInput"
+) -> None:  # REQ-858
+    """A command that declares the freshness contract can keep it, and its role is one the caller
+    may have a command run as, as a scheduled trigger's is."""
+    from provisa.api.admin.contract_right import request_contract_right
+
+    contract = body.freshnessContract
+    if contract is None:
+        return
+    function = isinstance(body, FunctionInput)
+    refused = freshness_contract.unkept(
+        name,
+        contract,
+        {
+            "kind": body.kind,
+            "arguments": _args_from_ui(body.arguments),
+            "impl_kind": body.implKind if function else None,
+            "output_columns": body.outputColumns if function else None,
+        },
+    )
+    if refused is not None:
+        raise ApiError(422, "actions.freshness_contract_unkept", refused, name=name, reason=refused)
+    request_contract_right(request)(name, contract.role)
+
+
 def _saved_domain(request: Request, name: str, domain_id: str) -> str:  # REQ-1531
     """The domain a command or webhook is being saved into: it must name one, and the caller
     must reach it."""
@@ -919,6 +957,7 @@ async def register_function(
     _check_native_sql(body)  # REQ-1988
     _check_command_bindings(body)  # REQ-2168
     _check_written_table(body)
+    _check_freshness_contract(request, body.name, body)
     from provisa.api.app import state
     from provisa.core.repositories import function as function_repo
     from provisa.core.repositories.command_template import TemplateColumnNotReturned
@@ -948,6 +987,7 @@ async def register_function(
         source_type=_source_type_of(body),  # REQ-1986
         exposed_as_table=body.exposedAsTable,  # REQ-1986
         hints=body.hints,  # REQ-2478
+        freshness_contract=body.freshnessContract,  # REQ-858
         language_bindings=_command_bindings(body),  # REQ-2168
         # REQ-1159: the wire model carries the raw [{name,type}] the UI posts (the update path
         # below writes it straight into a JSON column); the domain model wants the typed contract.
@@ -1005,6 +1045,7 @@ async def update_function(
     _check_native_sql(body)  # REQ-1988
     _check_command_bindings(body)  # REQ-2168
     _check_written_table(body)
+    _check_freshness_contract(request, name, body)
     bindings = _command_bindings(body)  # REQ-2168
     body.name = name
     hidden = await _settle_table(request, body, operation, stored)  # REQ-1986
@@ -1049,6 +1090,7 @@ async def update_function(
             source_type=_source_type_of(body),  # REQ-1986
             exposed_as_table=body.exposedAsTable,  # REQ-1986
             hints=body.hints.model_dump(),  # REQ-2478
+            freshness_contract=function_repo.stored_contract(body.freshnessContract),
         )
         _checked_function(name, _model_fields({**stored, **values}))
         try:
@@ -1209,6 +1251,7 @@ async def create_webhook(
     # REQ-2006: a held org's webhook reaches public destinations only; refused by name.
     sandbox_egress.require_endpoint_url_allowed(body.url)
     body.domainId = _saved_domain(request, body.name, body.domainId)
+    _check_freshness_contract(request, body.name, body)
     from provisa.api.app import state
 
     if state.model_db is None:
@@ -1241,6 +1284,7 @@ async def create_webhook(
                 "kind": body.kind,
                 "requires_approval": body.requiresApproval,  # REQ-209, REQ-1924
                 "hints": body.hints.model_dump(),  # REQ-2478
+                "freshness_contract": function_repo.stored_contract(body.freshnessContract),
             },
         )
         # REQ-209: a webhook is exposed only after a steward approves it. Approval is tracked
@@ -1281,6 +1325,7 @@ async def update_webhook(request: Request, name: str, body: WebhookInput):  # RE
     # REQ-2006: a held org's webhook reaches public destinations only; refused by name.
     sandbox_egress.require_endpoint_url_allowed(body.url)
     body.domainId = _saved_domain(request, name, body.domainId)
+    _check_freshness_contract(request, name, body)
     from provisa.api.app import state
 
     if state.model_db is None:
@@ -1311,6 +1356,7 @@ async def update_webhook(request: Request, name: str, body: WebhookInput):  # RE
                 kind=body.kind,
                 requires_approval=body.requiresApproval,  # REQ-209, REQ-1924
                 hints=body.hints.model_dump(),  # REQ-2478
+                freshness_contract=function_repo.stored_contract(body.freshnessContract),
             ),
         )
 

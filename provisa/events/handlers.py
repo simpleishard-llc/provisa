@@ -262,11 +262,13 @@ def make_source_build(
         kick()
         return None
 
-    async def verified() -> None:
+    async def verified(at: datetime | None = None) -> None:
         """REQ-855: the node's probe found the source unchanged; the replica is current as of
         now, and a reader's tolerance of its age is measured from now."""
         async with db.acquire() as conn:
-            await replica_state.record_verified(conn, key, now=datetime.now(UTC))
+            await replica_state.record_verified(
+                conn, key, now=at if at is not None else datetime.now(UTC)
+            )
 
     land.replica_key = key  # type: ignore[attr-defined]
     land.verified = verified  # type: ignore[attr-defined]

@@ -1,0 +1,19 @@
+{
+  "freshnessCommand": {
+    "declares": "Indica se una tabella è aggiornata",
+    "declaresHelp": "Si limita a leggere, accetta il nome della tabella come unico argomento di testo e restituisce un valore: una versione che cambia quando cambia la tabella.",
+    "minInterval": "Tempo minimo tra le chiamate (secondi)",
+    "minIntervalHelp": "Per una stessa tabella non viene chiamato più spesso di così. Fino ad allora vale la sua ultima risposta.",
+    "timeLimit": "Durata massima di una chiamata (secondi)",
+    "timeLimitHelp": "Una risposta successiva non conta e la freschezza della tabella è sconosciuta.",
+    "role": "Chiamato come ruolo",
+    "roleHelp": "Il ruolo con cui viene chiamato, di chiunque sia la query che ha bisogno della risposta.",
+    "probeTypeOption": "comando → replace",
+    "command": "Comando di freschezza",
+    "commandHelp": "Gli viene chiesta la versione attuale della tabella, confrontata con quella da cui è stata creata la copia. Sono elencati solo i comandi che indicano se una tabella è aggiornata.",
+    "commandPlaceholder": "Scegliere un comando",
+    "freshness": "Freschezza",
+    "unknown": "Freschezza sconosciuta",
+    "roleNeeded": "Scegliere il ruolo con cui il comando viene chiamato quando indica se una tabella è aggiornata."
+  }
+}

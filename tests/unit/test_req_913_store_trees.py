@@ -48,7 +48,10 @@ FOLLOWING = '"cat"."embeddings"."following"'
 MATCH = "domain_id = 'sales' AND table_name = 'notes' AND column_name = 'body'"
 AT = "CAST('2026-12-02 12:00:00' AS TIMESTAMP)"
 VECTOR = "CAST(ARRAY[1.0, 2.5] AS REAL[])"
-INTO_EMBEDDING = f"INSERT INTO {EMBEDDING} (row_key, vector, text_hash, model, embedded_at) VALUES "
+INTO_EMBEDDING = (
+    f"INSERT INTO {EMBEDDING} (row_key, chunk, chunk_start, chunk_stop, vector, text_hash, model, "
+    "embedded_at) VALUES "
+)
 INTO_PROGRESS = (
     f"INSERT INTO {PROGRESS} "
     "(domain_id, table_name, column_name, texts, model, started_at, finished_at) VALUES "
@@ -74,21 +77,22 @@ def _started(texts: int, model: str) -> list[str]:
     return [
         f"{INTO_PROGRESS}('sales', 'notes', 'body', {texts}, '{model}', {AT}, "
         "CAST(NULL AS TIMESTAMP))",
-        f"SELECT COUNT(*) FROM {EMBEDDING} WHERE model = '{model}'",
+        f"SELECT COUNT(*) FROM {EMBEDDING} WHERE model = '{model}' AND chunk = 0",
         f"SELECT COUNT(*) FROM {REFUSED} WHERE ({MATCH}) AND model = '{model}'",
     ]
 
 
 def _hashes(keys: str) -> list[str]:
     return [
-        f"SELECT row_key, text_hash FROM {EMBEDDING} WHERE row_key IN ({keys})",
+        f"SELECT row_key, text_hash FROM {EMBEDDING} WHERE chunk = 0 AND row_key IN ({keys})",
         f"SELECT row_key, text_hash FROM {REFUSED} WHERE ({MATCH}) AND row_key IN ({keys})",
     ]
 
 
 def _made(model: str, hashes: str) -> str:
     return (
-        f"SELECT text_hash, vector FROM {EMBEDDING} WHERE model = '{model}' "
+        f"SELECT text_hash, chunk_start, chunk_stop, vector FROM {EMBEDDING} "
+        f"WHERE model = '{model}' "
         f"AND text_hash IN ({hashes})"
     )
 
@@ -113,13 +117,14 @@ COMPANION_TEXT = [
     "(domain_id TEXT, table_id BIGINT, table_name TEXT, column_name TEXT)",
     'CREATE SCHEMA IF NOT EXISTS "cat"."sales"',
     f"CREATE TABLE IF NOT EXISTS {EMBEDDING} "
-    "(row_key TEXT, vector REAL[], text_hash TEXT, model TEXT, embedded_at TIMESTAMP)",
+    "(row_key TEXT, chunk BIGINT, chunk_start BIGINT, chunk_stop BIGINT, vector REAL[], "
+    "text_hash TEXT, model TEXT, embedded_at TIMESTAMP)",
     f"DELETE FROM {MANIFEST} WHERE {MATCH}",
     f"INSERT INTO {MANIFEST} (domain_id, table_id, table_name, column_name) VALUES "
     "('sales', 7, 'notes', 'body')",
     "SELECT domain_id, table_id, table_name, column_name FROM "
     f"{MANIFEST} ORDER BY domain_id, table_name, column_name",
-    f"SELECT row_key, vector FROM {EMBEDDING} WHERE model = 'm''1'",
+    f"SELECT row_key, vector FROM {EMBEDDING} WHERE model = 'm''1' ORDER BY row_key, chunk",
     # The first refresh: two new rows.
     f"SELECT DISTINCT model FROM {EMBEDDING}",
     f"SELECT DISTINCT model FROM {REFUSED} WHERE {MATCH}",
@@ -129,22 +134,26 @@ COMPANION_TEXT = [
     *_started(2, "m"),
     *_hashes("'k1', 'gone'"),
     _made("m", "'old', 'h'"),
-    f"{INTO_EMBEDDING}('k1', {VECTOR}, 'old', 'm', {AT}), ('gone', {VECTOR}, 'h', 'm', {AT})",
+    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k1', 'gone')",
+    f"{INTO_EMBEDDING}('k1', 0, 0, 5, {VECTOR}, 'old', 'm', {AT}), "
+    f"('gone', 0, 0, 1, {VECTOR}, 'h', 'm', {AT})",
     f"DELETE FROM {FOLLOWING} WHERE {MATCH}",
     _follows("CAST(NULL AS TIMESTAMP)", 0),
     _ended(2, "m"),
     # A full check over held rows: one changed, one new.
     *_hashes("'k1', 'k''2'"),
     _made("m", "'h1', 'h2'"),
-    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k1')",
-    f"{INTO_EMBEDDING}('k1', {VECTOR}, 'h1', 'm', {AT}), ('k''2', {VECTOR}, 'h2', 'm', {AT})",
+    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k1', 'k''2')",
+    f"{INTO_EMBEDDING}('k1', 0, 0, 4, {VECTOR}, 'h1', 'm', {AT}), "
+    f"('k''2', 0, 0, 1, {VECTOR}, 'h2', 'm', {AT})",
     # The cleanup of the one gone.
-    f"SELECT COUNT(*) FROM {EMBEDDING}",
+    f"SELECT COUNT(*) FROM {EMBEDDING} WHERE chunk = 0",
     f"SELECT COUNT(*) FROM {REFUSED} WHERE {MATCH}",
-    f"SELECT row_key FROM {EMBEDDING} ORDER BY row_key LIMIT 50000",
+    f"SELECT row_key FROM {EMBEDDING} WHERE chunk = 0 ORDER BY row_key LIMIT 50000",
     f"SELECT row_key FROM {REFUSED} WHERE {MATCH} ORDER BY row_key LIMIT 50000",
     f"DELETE FROM {EMBEDDING} WHERE row_key IN ('gone')",
     f"DELETE FROM {REFUSED} WHERE ({MATCH}) AND row_key IN ('gone')",
+    f"SELECT row_key FROM {EMBEDDING} GROUP BY row_key HAVING MIN(chunk) > 0",
     _follows(AT, 1),
     # One after a model change: every row rebuilt.
     f"DELETE FROM {EMBEDDING} WHERE model <> 'newer'",
@@ -152,7 +161,8 @@ COMPANION_TEXT = [
     *_started(1, "newer"),
     *_hashes("'k1'"),
     _made("newer", "'h1'"),
-    f"{INTO_EMBEDDING}('k1', {VECTOR}, 'h1', 'newer', {AT})",
+    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k1')",
+    f"{INTO_EMBEDDING}('k1', 0, 0, 4, {VECTOR}, 'h1', 'newer', {AT})",
     _ended(1, "newer"),
     # One over a row a change event named, and a new one found by its key.
     f"DELETE FROM {CHANGED} WHERE ({MATCH}) AND row_key IN ('k1')",
@@ -161,7 +171,8 @@ COMPANION_TEXT = [
     _started(2, "newer")[0],
     *_hashes("'k''2'"),
     _made("newer", "'h2'"),
-    f"{INTO_EMBEDDING}('k''2', {VECTOR}, 'h2', 'newer', {AT})",
+    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k''2')",
+    f"{INTO_EMBEDDING}('k''2', 0, 0, 1, {VECTOR}, 'h2', 'newer', {AT})",
     f"DELETE FROM {CHANGED} WHERE ({MATCH}) AND noted IN ('b1')",
     _ended(2, "newer"),
     f"DROP TABLE IF EXISTS {EMBEDDING}",

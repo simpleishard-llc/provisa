@@ -379,6 +379,7 @@ def _build_registered_tables(registered: list[dict]) -> list[Any]:
                 off_peak_tz=rt["off_peak_tz"],
                 region=rt["region"],  # REQ-1921
                 probe_type=rt["probe_type"],  # REQ-982
+                freshness_command=rt["freshness_command"],  # REQ-858
                 # REQ-1443: a checker table's rows are the results of running its contract, so
                 # the registered contract rides with the table.
                 dq_contract=rt["dq_contract"],
