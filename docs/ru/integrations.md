@@ -29,13 +29,13 @@ Provisa реализует проводной протокол PostgreSQL (ве�
 ### psql
 
 ```bash
-psql -h localhost -p 5433 -U alice
+psql -h localhost -p 5433 -U alice -d provisa
 ```
 
 ### DBeaver
 
 1. New Connection → PostgreSQL
-2. Host: `localhost`, Port: `5433`
+2. Host: `localhost`, Port: `5433`, Database: `provisa`
 3. Имя пользователя / пароль, как настроено в Provisa
 4. Загрузка дополнительного драйвера не требуется
 

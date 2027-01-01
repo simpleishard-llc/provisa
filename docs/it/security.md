@@ -780,7 +780,7 @@ Un nome è una richiesta, non una concessione. Raggiunge ovunque lo stesso resol
 
 Un token di accesso personale viene emesso per un'organizzazione e la nomina da sé. Apre solo quell'organizzazione: una richiesta che ne nomina un'altra viene rifiutata, anche quando il proprietario del token appartiene a entrambe.
 
-Un deployment single-tenant non ha un'organizzazione da nominare. Nessuna superficie vi legge un nome host, un nome di database o un'intestazione a tale scopo.
+Un deployment single-tenant non ha un'organizzazione da nominare. Nessuna superficie vi legge un nome host, un nome di database o un'intestazione a tale scopo. Su pgwire il nome del database viene comunque verificato: `provisa` e `postgres` sono accettati, e qualsiasi altro nome è rifiutato con SQLSTATE 3D000, `database "<name>" does not exist`.
 
 ## Segreti tra organizzazioni {: #secrets-across-organizations }
 

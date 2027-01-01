@@ -780,7 +780,7 @@ Um nome é um pedido, não uma concessão. Ele chega em todo lugar ao mesmo reso
 
 Um token de acesso pessoal é emitido para uma organização e a nomeia ele mesmo. Ele abre só essa organização: uma requisição que nomeia outra é recusada, mesmo quando o dono do token pertence às duas.
 
-Uma implantação single-tenant não tem organização a nomear. Nenhuma superfície lê ali um nome de host, um nome de banco de dados ou um cabeçalho para isso.
+Uma implantação single-tenant não tem organização a nomear. Nenhuma superfície lê ali um nome de host, um nome de banco de dados ou um cabeçalho para isso. No pgwire o nome do banco de dados ainda é verificado: `provisa` e `postgres` são aceitos, e qualquer outro nome é recusado com SQLSTATE 3D000, `database "<name>" does not exist`.
 
 ## Segredos entre organizações {: #secrets-across-organizations }
 

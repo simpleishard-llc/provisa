@@ -29,13 +29,13 @@ Provisa מיישמת את פרוטוקול ה-wire של PostgreSQL (גרסת פ�
 ### psql
 
 ```bash
-psql -h localhost -p 5433 -U alice
+psql -h localhost -p 5433 -U alice -d provisa
 ```
 
 ### DBeaver
 
 1. New Connection → PostgreSQL
-2. Host: `localhost`, Port: `5433`
+2. Host: `localhost`, Port: `5433`, Database: `provisa`
 3. שם משתמש / סיסמה כפי שהוגדרו ב-Provisa
 4. אין צורך בהורדת מנהל התקן נוסף
 

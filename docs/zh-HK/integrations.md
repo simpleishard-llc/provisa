@@ -29,13 +29,13 @@ JDBC 驅動程式經 Arrow Flight 傳輸查詢，使用它需要部署 `provisa-
 ### psql
 
 ```bash
-psql -h localhost -p 5433 -U alice
+psql -h localhost -p 5433 -U alice -d provisa
 ```
 
 ### DBeaver
 
 1. New Connection → PostgreSQL
-2. Host：`localhost`，Port：`5433`
+2. Host：`localhost`，Port：`5433`，Database：`provisa`
 3. 使用者名稱／密碼依 Provisa 中的設定
 4. 不需要額外下載驅動程式
 

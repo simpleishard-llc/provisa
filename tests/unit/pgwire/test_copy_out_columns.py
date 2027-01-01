@@ -227,7 +227,12 @@ def typed_pg(request, monkeypatch) -> Iterator[_PgServer]:
 
 def _connect(pg: _PgServer) -> psycopg.Connection:
     return psycopg.connect(
-        host="127.0.0.1", port=pg.port, user="u", dbname="d", sslmode="disable", autocommit=True
+        host="127.0.0.1",
+        port=pg.port,
+        user="u",
+        dbname="provisa",
+        sslmode="disable",
+        autocommit=True,
     )
 
 
@@ -235,7 +240,7 @@ def _connect(pg: _PgServer) -> psycopg.Connection:
 def test_copy_out_response_declares_each_column_and_its_format(pg, fmt):
     """The CopyOutResponse, as read off the wire by a raw client: format, count, per-column format."""
     with socket.create_connection(("127.0.0.1", pg.port)) as conn:
-        startup = struct.pack("!i", 196608) + b"user\x00u\x00database\x00d\x00\x00"
+        startup = struct.pack("!i", 196608) + b"user\x00u\x00database\x00provisa\x00\x00"
         conn.sendall(struct.pack("!i", len(startup) + 4) + startup)
         rfile = conn.makefile("rb")
         while _read_exact(rfile, 1) != b"Z":
@@ -297,7 +302,7 @@ def test_psql_reads_the_copy(pg):
     done = subprocess.run(
         [
             str(POSTGRES_BIN_PATH / "psql"),
-            f"host=127.0.0.1 port={pg.port} user=u dbname=d sslmode=disable gssencmode=disable",
+            f"host=127.0.0.1 port={pg.port} user=u dbname=provisa sslmode=disable gssencmode=disable",
             "-X",
             "-c",
             "COPY (SELECT id, name FROM t) TO STDOUT",

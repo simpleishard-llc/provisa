@@ -320,13 +320,13 @@ Provisa speaks the PostgreSQL wire protocol on port 5439. Any client that can co
 
 ```bash
 # psql — connect as analyst role
-psql -h localhost -p 5439 -U analyst
+psql -h localhost -p 5439 -U analyst -d provisa
 
 # psql — connect as admin role
-psql -h localhost -p 5439 -U admin
+psql -h localhost -p 5439 -U admin -d provisa
 
 # asyncpg (Python) — role = username, password ignored in trust mode
-conn = await asyncpg.connect(host="localhost", port=5439, user="analyst", password="x")
+conn = await asyncpg.connect(host="localhost", port=5439, user="analyst", password="x", database="provisa")
 rows = await conn.fetch("SELECT id, amount FROM orders WHERE region = 'west'")
 
 # SQLAlchemy

@@ -780,7 +780,7 @@ A name is a request, not a grant. It reaches the same resolver everywhere, which
 
 A personal access token is issued for one org and names it itself. It opens that org only: a request naming a different org is refused, even when the token's owner belongs to both.
 
-A single-tenant deployment has no org to name. No surface reads a hostname, a database name or a header for one there.
+A single-tenant deployment has no org to name. No surface reads a hostname, a database name or a header for one there. Over pgwire the database name is still checked: `provisa` and `postgres` are accepted, and any other name is refused with SQLSTATE 3D000, `database "<name>" does not exist`.
 
 ## Secrets across organizations
 

@@ -87,7 +87,7 @@
             </div>
             <div class="proto-panel" role="tabpanel" id="panel-sql" aria-labelledby="tab-sql">
               <pre><code><span class="c-comment"># psql, Tableau or any Postgres driver</span>
-<span class="c-cmd">psql</span> <span class="c-flag">-h</span> localhost <span class="c-flag">-p</span> 5439 <span class="c-flag">-U</span> analyst
+<span class="c-cmd">psql</span> <span class="c-flag">-h</span> localhost <span class="c-flag">-p</span> 5439 <span class="c-flag">-U</span> analyst <span class="c-flag">-d</span> provisa
 
 <span class="c-kw">SELECT</span> c.name, c.email, o.total
 <span class="c-kw">FROM</span> customers c

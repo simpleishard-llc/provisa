@@ -780,7 +780,7 @@ Ein Name ist eine Anfrage, keine Freigabe. Er erreicht überall denselben Resolv
 
 Ein Personal Access Token wird für eine Org ausgestellt und nennt sie selbst. Es öffnet nur diese Org: Eine Anfrage, die eine andere Org nennt, wird abgelehnt, auch wenn der Eigentümer des Tokens beiden angehört.
 
-Ein Deployment mit einem Mandanten hat keine Org zu benennen. Keine Oberfläche liest dort einen Hostnamen, einen Datenbanknamen oder einen Header dafür.
+Ein Deployment mit einem Mandanten hat keine Org zu benennen. Keine Oberfläche liest dort einen Hostnamen, einen Datenbanknamen oder einen Header dafür. Über pgwire wird der Datenbankname dennoch geprüft: `provisa` und `postgres` werden angenommen, jeder andere Name wird mit SQLSTATE 3D000, `database "<name>" does not exist`, abgelehnt.
 
 ## Secrets über Organisationen hinweg {: #secrets-across-organizations }
 

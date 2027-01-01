@@ -29,13 +29,13 @@ JDBC 驱动通过 Arrow Flight 传输查询，使用它需要部署 `provisa-jdb
 ### psql
 
 ```bash
-psql -h localhost -p 5433 -U alice
+psql -h localhost -p 5433 -U alice -d provisa
 ```
 
 ### DBeaver
 
 1. 新建连接 → PostgreSQL
-2. 主机：`localhost`，端口：`5433`
+2. 主机：`localhost`，端口：`5433`，数据库：`provisa`
 3. 用户名 / 密码按 Provisa 配置
 4. 无需下载额外驱动
 

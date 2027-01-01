@@ -59,7 +59,7 @@ provisa open    # the UI, in your browser</code></pre></div>
         <p>In the UI, open <strong>Sources</strong> and add Postgres, Snowflake and a Google Sheet. Provisa reads each source's catalog; pick the tables to register. Nothing is copied. Queries go to the data where it lives.</p>
         <h3>3. Check the join in SQL</h3>
         <p>Provisa speaks the Postgres wire protocol on port 5439. The user name selects the role:</p>
-        <div class="hero-terminal"><div class="term-bar"><span></span><span></span><span></span></div><pre><code>psql -h localhost -p 5439 -U analyst
+        <div class="hero-terminal"><div class="term-bar"><span></span><span></span><span></span></div><pre><code>psql -h localhost -p 5439 -U analyst -d provisa
 
 SELECT r.region, SUM(o.total) AS revenue, t.target
 FROM orders o
@@ -67,7 +67,7 @@ JOIN regions r ON r.id = o.region_id
 JOIN targets t ON t.region = r.region
 GROUP BY r.region, t.target;</code></pre></div>
         <h3>4. Connect Tableau</h3>
-        <p>Add the Provisa JDBC driver (<a href="https://provisa.dev/dl/jdbc">provisa-jdbc.jar</a>) to Tableau's driver folder and connect with <strong>Other Databases (JDBC)</strong>, or use Tableau's PostgreSQL connector against port 5439. Sign in with your Provisa user; the server assigns your role.</p>
+        <p>Add the Provisa JDBC driver (<a href="https://provisa.dev/dl/jdbc">provisa-jdbc.jar</a>) to Tableau's driver folder and connect with <strong>Other Databases (JDBC)</strong>, or use Tableau's PostgreSQL connector against port 5439, database <code>provisa</code>. Sign in with your Provisa user; the server assigns your role.</p>
         <div class="hero-terminal"><div class="term-bar"><span></span><span></span><span></span></div><pre><code>jdbc:provisa://localhost:8000?flight_port=8815</code></pre></div>
         <h3>5. Build the dashboard</h3>
         <p>The tables appear by domain, with only the columns your role reads. Joins Tableau writes across sources run in Provisa.</p>

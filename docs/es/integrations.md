@@ -29,13 +29,13 @@ Elija JDBC para herramientas de BI con un asistente de conexión JDBC integrado 
 ### psql
 
 ```bash
-psql -h localhost -p 5433 -U alice
+psql -h localhost -p 5433 -U alice -d provisa
 ```
 
 ### DBeaver
 
 1. Nueva conexión → PostgreSQL
-2. Host: `localhost`, Puerto: `5433`
+2. Host: `localhost`, Puerto: `5433`, Base de datos: `provisa`
 3. Nombre de usuario / contraseña según lo configurado en Provisa
 4. No se requiere descargar ningún driver adicional
 

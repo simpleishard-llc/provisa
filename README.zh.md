@@ -320,13 +320,13 @@ Provisa 在 5439 端口上使用 PostgreSQL 线协议。任何能连接 Postgres
 
 ```bash
 # psql — connect as analyst role
-psql -h localhost -p 5439 -U analyst
+psql -h localhost -p 5439 -U analyst -d provisa
 
 # psql — connect as admin role
-psql -h localhost -p 5439 -U admin
+psql -h localhost -p 5439 -U admin -d provisa
 
 # asyncpg (Python) — role = username, password ignored in trust mode
-conn = await asyncpg.connect(host="localhost", port=5439, user="analyst", password="x")
+conn = await asyncpg.connect(host="localhost", port=5439, user="analyst", password="x", database="provisa")
 rows = await conn.fetch("SELECT id, amount FROM orders WHERE region = 'west'")
 
 # SQLAlchemy

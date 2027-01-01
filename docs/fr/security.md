@@ -780,7 +780,7 @@ Un nom est une demande, pas une autorisation. Il atteint partout le même résol
 
 Un jeton d'accès personnel est émis pour une organisation et la nomme lui-même. Il n'ouvre que cette organisation : une requête qui en nomme une autre est refusée, même lorsque le propriétaire du jeton appartient aux deux.
 
-Un déploiement mono-tenant n'a pas d'organisation à nommer. Aucune surface n'y lit un nom d'hôte, un nom de base de données ou un en-tête à cet effet.
+Un déploiement mono-tenant n'a pas d'organisation à nommer. Aucune surface n'y lit un nom d'hôte, un nom de base de données ou un en-tête à cet effet. Sur pgwire, le nom de la base de données est tout de même vérifié : `provisa` et `postgres` sont acceptés, et tout autre nom est refusé avec SQLSTATE 3D000, `database "<name>" does not exist`.
 
 ## Secrets entre organisations {: #secrets-across-organizations }
 

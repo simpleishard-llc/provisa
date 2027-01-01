@@ -780,7 +780,7 @@ Un nombre es una petición, no una concesión. Llega en todas partes al mismo re
 
 Un token de acceso personal se emite para una organización y la nombra él mismo. Solo abre esa organización: una solicitud que nombra otra se rechaza, aunque el propietario del token pertenezca a ambas.
 
-Un despliegue de un solo inquilino no tiene organización que nombrar. Ninguna superficie lee ahí un nombre de host, un nombre de base de datos ni una cabecera para ello.
+Un despliegue de un solo inquilino no tiene organización que nombrar. Ninguna superficie lee ahí un nombre de host, un nombre de base de datos ni una cabecera para ello. En pgwire el nombre de la base de datos sí se comprueba: se aceptan `provisa` y `postgres`, y cualquier otro nombre se rechaza con SQLSTATE 3D000, `database "<name>" does not exist`.
 
 ## Secretos entre organizaciones {: #secrets-across-organizations }
 
