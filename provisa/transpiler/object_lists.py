@@ -59,6 +59,7 @@ _LISTED = {
         "@item -> CASE WHEN json_type(@item) = 'OBJECT' THEN __item END)) "
         "WHEN json_type(CAST(__v AS JSON)) = 'OBJECT' THEN __object END"
     ),
+    # Its JSON is text too, as json_format writes it.
     "trino": _TRINO,
     "presto": _TRINO,
     "athena": _TRINO,
@@ -72,6 +73,11 @@ _CLICKHOUSE_LIST = (
     "concat('[', arrayStringConcat(arrayMap(@item -> if(JSONType(@item) = 'Object', "
     "__item, 'null'), JSONExtractArrayRaw(ifNull(__v, ''))), ','), ']')"
 )
+
+
+#: The dialects whose form is JSON text: cast to JSON it would be a string, and so it would inside
+#: an object where nothing says it is JSON.
+_WRITES_TEXT = frozenset({"trino", "presto", "athena"})
 
 
 class ObjectListRefused(ValueError):
@@ -127,6 +133,8 @@ def _resolved(node: exp.Expr, dialect: str) -> exp.Expr:
     if isinstance(node, exp.Cast) and dialect not in _LISTED and _marked(node.this):
         # Cypher's marker is cast to the JSON its form is; the whole column is answered as it is.
         return _resolved(node.this, dialect)
+    if isinstance(node, exp.Cast) and dialect in _WRITES_TEXT and _marked(node.this):
+        return exp.ParseJSON(this=_resolved(node.this, dialect))
     if not _marked(node):
         return node
     column, said, *whole = node.expressions
@@ -165,5 +173,7 @@ def _object(base: exp.Expr, fields: Fields, dialect: str, depth: int) -> exp.JSO
             if inside is None
             else _read(value, inside, dialect, depth + 1)
         )
+        if inside is not None and dialect in _WRITES_TEXT:
+            read = exp.FormatJson(this=read)
         pairs.append(key_value(key, read))
     return json_object(pairs)
