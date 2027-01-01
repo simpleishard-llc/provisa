@@ -132,6 +132,28 @@ class ObjectOperation(exp.Expression):
     arg_types: ClassVar[dict[str, bool]] = {"this": True, "verb": True}
 
 
+# provisa.transpiler.procedure_call
+
+
+class ProcedureInvocation(exp.Expression):
+    """A stored procedure's call (REQ-205): its table node (``this``), its arguments, and the form
+    it is written in: ``call``, ``exec`` or ``block``."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "expressions": False, "form": True}
+
+
+class ProcedureBatch(exp.Expression):
+    """A T-SQL batch around a procedure's invocation (``this``): the variables of its OUTPUT
+    parameters ``declared``, those that take a value ``held``, and all of them ``read`` after."""
+
+    arg_types: ClassVar[dict[str, bool]] = {
+        "this": True,
+        "declared": True,
+        "held": False,
+        "read": True,
+    }
+
+
 # provisa.transpiler.pg_forms_geometric
 
 

@@ -217,6 +217,7 @@
     ["provisa/cypher/write_translator.py", "WriteTranslator.erase", "values", "values bound into a write"],
     ["provisa/entitlements/access_review.py", "export_csv", "format", "an access review's decisions, exported"],
     ["provisa/ephemeral/delete.py", "_gone", "values", "values bound into a write"],
+    ["provisa/ephemeral/delete.py", "_governed_unrelate", "values", "values bound into a write"],
     ["provisa/ephemeral/types.py", "_jsonable", "values", "values bound into a write"],
     ["provisa/executor/function_dispatch.py", "_exec_script", "json", "rows between an engine or Provisa and code in a worker"],
     ["provisa/executor/function_dispatch.py", "_output_bytes", "json", "rows between an engine or Provisa and code in a worker"],

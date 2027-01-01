@@ -1624,7 +1624,13 @@
     choice cannot answer, no nearest query is written in its place: the answer says why, and names the next
     choice that can, if the role may use it; the choice is never changed for the person. An agent saved
     with Strict on becomes API; one with it off becomes SQL / Cypher, any join. This replaces what is said
-    above of strict and non-strict, the closest expressible query included; every other control still applies.'
+    above of strict and non-strict, the closest expressible query included; every other control still applies.
+    (Amended 2027-01-01, recommended option applied, from fix/graph-hops-after-session-label, REPLACES THE
+    LIMIT OF 500 WAYS in WALKS OVER SEVERAL TYPES above:) A walk of more than 3,000 ways, or over more than
+    200 relationships counted at each hop, is not written out; one joined flat is limited to 500 ways. An
+    unbounded walk over several types is searched as far as it can be written out, at most 20 hops, and
+    is refused by name when rows go on past that; it is never answered in part. Where a role''s or the model''s
+    depth limit is shorter than the model''s longest path, an unbounded path that was cut by it says so.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -73936,44 +73942,43 @@
   type: behavioral
   target: 2026-Q4
   description: 'Replication is bounded, single and survivable. Replicating a table never holds the table
-    in a worker''s memory: where the engine can reach the source, the copy runs inside the engine and
-    no row passes through the server process; otherwise rows move from a cursor on the source into the
-    store in bounded batches. Memory used by a replication does not grow with the size of the table. A
-    refresh writes into a fresh table and swaps it in only when complete, so a reader never sees an empty
-    or half-filled replica and a process that dies mid-copy leaves the previous replica intact. At most
-    one copy of a table runs at a time across every worker and instance, coordinated by a lock the store
-    or control plane guarantees. A copy is started by the read that finds no usable replica, and it continues
-    after that request ends. The request waits for it up to its own deadline; if the replica is not ready
-    by then the request fails with an error that names the table, says its replica is still being built,
-    and gives the progress so far. Later requests join the copy that is running and never start another.
-    Progress (rows copied) is recorded per table. A statement that reads a table replicated row by row
-    without binding its key, on an engine that cannot attach the source, is refused at planning with an
-    error naming the table and its key, on every surface alike; it is never answered from whatever rows
-    happen to be replicated, and it never triggers a copy of the whole table. Before this requirement
-    a whole-table copy was read into the worker three times over and written one row at a time, each worker
-    started its own copy, and some surfaces answered an unfiltered read of a row-level table from a partial
-    replica. (Amended 2026-10-01, replicas are built eagerly, not on the first query:) A replica starts
-    building when the decision to replicate takes effect, in the background, without waiting for a read.
-    [SUPERSEDED by REQ-1915 amendment, 2026-10-03 -- there are no save triggers; one convergence step
-    at the end of every model build requests and retires builds. Kept here for history; do not implement
-    against it.] Three things start it: an operator saving a table or source as always replicated or load-protected;
-    a boot that finds a table set to always replicated with no replica; and a table crossing its Hot threshold,
-    where the promotion itself is the trigger. [END SUPERSEDED BLOCK] It is the same single copy job described
-    above, run under the single scheduler holder. While a replica is being built, a table under a Hot
-    threshold is read live and switches to the replica when it is ready, so no read waits and none fails;
-    a table that is always replicated or load-protected may not be read live, so a read waits up to its
-    deadline and then gets the still-being-built error with the progress. A replica is also refreshed
-    ahead of time: the scheduler starts the refresh when the TTL passes (REQ-1907), so a read waits for
-    a refresh only when the replica is older than its maximum age. A read that finds no replica and no
-    build in progress still starts one; that is the backstop for a failed build or a wiped store, not
-    the normal path. The Load Management and Timeliness panel shows the state of the replica of a table:
-    not built, building with the rows copied so far, ready with its age, or failed with the error, and
-    lets the operator start a build or refresh. (Amended 2026-10-01, central state and central scheduling:)
-    The state of every replica is held in one place, the control plane: for each replicated table, whether
-    it is not built, building, ready or failed, the rows copied so far, when it was last completed, when
-    its next refresh is due, the last error, and which process holds the build. [SUPERSEDED by REQ-1661,
-    2026-10-03 -- REQ-1661 (amended 2026-10-01, staleness decided in memory) gives each process a copy
-    of the record: provisa/federation/replica_state_view.py:10-25, read first at provisa/federation/query_residency.py:381-384.
+    in a worker''s memory: where the engine can reach the source, the copy runs inside the engine and no
+    row passes through the server process; otherwise rows move from a cursor on the source into the store
+    in bounded batches. Memory used by a replication does not grow with the size of the table. A refresh
+    writes into a fresh table and swaps it in only when complete, so a reader never sees an empty or half-filled
+    replica and a process that dies mid-copy leaves the previous replica intact. At most one copy of a table
+    runs at a time across every worker and instance, coordinated by a lock the store or control plane guarantees.
+    A copy is started by the read that finds no usable replica, and it continues after that request ends.
+    The request waits for it up to its own deadline; if the replica is not ready by then the request fails
+    with an error that names the table, says its replica is still being built, and gives the progress so
+    far. Later requests join the copy that is running and never start another. Progress (rows copied) is
+    recorded per table. A statement that reads a table replicated row by row without binding its key, on
+    an engine that cannot attach the source, is refused at planning with an error naming the table and its
+    key, on every surface alike; it is never answered from whatever rows happen to be replicated, and it
+    never triggers a copy of the whole table. Before this requirement a whole-table copy was read into the
+    worker three times over and written one row at a time, each worker started its own copy, and some surfaces
+    answered an unfiltered read of a row-level table from a partial replica. (Amended 2026-10-01, replicas
+    are built eagerly, not on the first query:) A replica starts building when the decision to replicate
+    takes effect, in the background, without waiting for a read. [SUPERSEDED by REQ-1915 amendment, 2026-10-03
+    -- there are no save triggers; one convergence step at the end of every model build requests and retires
+    builds. Kept here for history; do not implement against it.] Three things start it: an operator saving
+    a table or source as always replicated or load-protected; a boot that finds a table set to always replicated
+    with no replica; and a table crossing its Hot threshold, where the promotion itself is the trigger.
+    [END SUPERSEDED BLOCK] It is the same single copy job described above, run under the single scheduler
+    holder. While a replica is being built, a table under a Hot threshold is read live and switches to the
+    replica when it is ready, so no read waits and none fails; a table that is always replicated or load-protected
+    may not be read live, so a read waits up to its deadline and then gets the still-being-built error with
+    the progress. A replica is also refreshed ahead of time: the scheduler starts the refresh when the TTL
+    passes (REQ-1907), so a read waits for a refresh only when the replica is older than its maximum age.
+    A read that finds no replica and no build in progress still starts one; that is the backstop for a failed
+    build or a wiped store, not the normal path. The Load Management and Timeliness panel shows the state
+    of the replica of a table: not built, building with the rows copied so far, ready with its age, or failed
+    with the error, and lets the operator start a build or refresh. (Amended 2026-10-01, central state and
+    central scheduling:) The state of every replica is held in one place, the control plane: for each replicated
+    table, whether it is not built, building, ready or failed, the rows copied so far, when it was last
+    completed, when its next refresh is due, the last error, and which process holds the build. [SUPERSEDED
+    by REQ-1661, 2026-10-03 -- REQ-1661 (amended 2026-10-01, staleness decided in memory) gives each process
+    a copy of the record: provisa/federation/replica_state_view.py:10-25, read first at provisa/federation/query_residency.py:381-384.
     Kept here for history; do not implement against it.] Every worker and instance reads that one record;
     none keeps its own view of whether a replica exists or is fresh. [END SUPERSEDED BLOCK] The triggers
     are managed centrally as well: the single scheduler holder decides, from that record and the operator
@@ -73981,110 +73986,132 @@
     builds requested by a saved setting, a boot, a Hot threshold crossing, an operator action or the read
     backstop, which all enqueue a request in the central record and do not copy anything themselves. Row-level
     replication does not use this path: a table replicated row by row is filled by the keyed reads that
-    ask for its rows, on the request that needs them, and has no whole-table build, schedule or build
-    state. (Amended 2026-10-01, guidance for large tables:) A whole-table replica is the wrong tool for
-    a large table. The recommendation, stated in the operator documentation, in the sizing and tuning
-    guide (REQ-1911) and in the Load Management and Timeliness panel, is to use row-level replication,
-    so only the rows that are asked for are copied, and/or scheduled materialized views that hold the
-    enriched or aggregated subset that is actually queried, refreshed on a schedule. When an operator
-    sets a table to always replicated and its size is above the automatic-promotion size guard, the panel
-    says so and names these two alternatives; it does not refuse, because an explicit Always is the operator''s
-    decision. (Amended 2026-10-01, replication always streams:) Replication is always a stream. No replication
-    path, whole-table or refresh, on any engine or store, reads a result into memory and then writes it.
-    Where rows pass through the server process they move in bounded batches from the source''s streaming
-    read to the store''s bulk write: ideally as Arrow record batches, the same buffers the Flight path
-    carries, and otherwise through a cursor on the source that is fetched a bounded batch at a time. Either
-    way the whole result is never held, and rows are never written one statement at a time. A source driver
-    that offers neither an Arrow stream nor a cursor is given one before it may be replicated from; a
-    store that cannot take a bulk write of a batch is given one. A copy that runs inside the engine (the
-    engine reading the source and writing the replica itself) is a stream by construction and is preferred
-    where the engine can reach the source. (Amended 2026-10-01, the engine always performs the copy:)
-    The engine always performs the copy and the coordinator (REQ-1916) only orchestrates it: it submits
-    the work to the engine, records the engine''s job or statement identifier in the central record, follows
-    its status, and updates the record. When the engine can reach the source, the copy is a job or statement
-    on the engine (an asynchronous job where the engine has a job service, otherwise a statement the coordinator
-    runs on it) and no row passes through any Provisa process. The single exception is a source the engine
-    cannot reach: the coordinator extracts it as a stream (Arrow batches or a cursor, as above) into the
-    engine''s own bulk loader, or to a stage the engine can read from which the engine then loads, so
-    the engine still performs the write and Provisa is only the extract. No Provisa process writes replica
-    rows into a store itself. The schedule stays with Provisa: the coordinator triggers every build and
-    refresh from the central record and the operator settings; an engine-owned schedule (an object the
-    engine refreshes by itself) is not used unless an operator chooses it explicitly for a table. Each
-    engine backend declares what it offers (an asynchronous job service, a statement-level copy, a bulk
-    loader, a stage), and the coordinator uses the first of those that applies. A coordinator that restarts
-    or takes over resumes following a recorded job; it does not start another. Row-level replication is
-    the one exception to all of this paragraph: a table replicated row by row is not copied by the engine
-    and has no job. The request that needs a row fetches it from the source by key and writes it into
-    the row-level replica itself, in the query node, as part of answering that request, and only for the
-    keys the request binds. (Amended 2026-10-01, the data replicator:) Every whole-table copy is produced
-    by one component, the data replicator. It takes the capabilities of the three parties (what the source
-    can do: be reached by the engine, stream Arrow batches, be read through a cursor, export to a stage;
-    what the target store can do: take a statement-level copy, a bulk load of a stream, a load from a
-    stage, an atomic swap of a finished table; what the engine can do: reach this source, run an asynchronous
-    job, run a statement-level copy) and produces the correct job for that combination: an engine job,
-    an engine statement, a streamed extract into the bulk loader, or an extract to a stage followed by
-    an engine load. The choice is a pure decision from declared capabilities, so it is testable as a table
-    of every source, store and engine combination without running any of them, and the same table is the
-    documentation of what a replica of a given source on a given engine costs and how it is built. A combination
-    for which no job can be produced is refused at config validation, naming what is missing. Each kind
-    of job has one executor, which the coordinator runs and follows. Capabilities are declared by each
-    source driver, store and engine backend in one place each; nothing else in the code decides how a
-    copy is made. Replica builds and refreshes use this tool, and so does every other whole-table write
-    Provisa makes into a store. Row-level replication does not. (Amended 2026-10-01, what counts as binding
-    the key:) The refusal is decided once, where the pipeline resolves key bounds, before the response
+    ask for its rows, on the request that needs them, and has no whole-table build, schedule or build state.
+    (Amended 2026-10-01, guidance for large tables:) A whole-table replica is the wrong tool for a large
+    table. The recommendation, stated in the operator documentation, in the sizing and tuning guide (REQ-1911)
+    and in the Load Management and Timeliness panel, is to use row-level replication, so only the rows that
+    are asked for are copied, and/or scheduled materialized views that hold the enriched or aggregated subset
+    that is actually queried, refreshed on a schedule. When an operator sets a table to always replicated
+    and its size is above the automatic-promotion size guard, the panel says so and names these two alternatives;
+    it does not refuse, because an explicit Always is the operator''s decision. (Amended 2026-10-01, replication
+    always streams:) Replication is always a stream. No replication path, whole-table or refresh, on any
+    engine or store, reads a result into memory and then writes it. Where rows pass through the server process
+    they move in bounded batches from the source''s streaming read to the store''s bulk write: ideally as
+    Arrow record batches, the same buffers the Flight path carries, and otherwise through a cursor on the
+    source that is fetched a bounded batch at a time. Either way the whole result is never held, and rows
+    are never written one statement at a time. A source driver that offers neither an Arrow stream nor a
+    cursor is given one before it may be replicated from; a store that cannot take a bulk write of a batch
+    is given one. A copy that runs inside the engine (the engine reading the source and writing the replica
+    itself) is a stream by construction and is preferred where the engine can reach the source. (Amended
+    2026-10-01, the engine always performs the copy:) The engine always performs the copy and the coordinator
+    (REQ-1916) only orchestrates it: it submits the work to the engine, records the engine''s job or statement
+    identifier in the central record, follows its status, and updates the record. When the engine can reach
+    the source, the copy is a job or statement on the engine (an asynchronous job where the engine has a
+    job service, otherwise a statement the coordinator runs on it) and no row passes through any Provisa
+    process. The single exception is a source the engine cannot reach: the coordinator extracts it as a
+    stream (Arrow batches or a cursor, as above) into the engine''s own bulk loader, or to a stage the engine
+    can read from which the engine then loads, so the engine still performs the write and Provisa is only
+    the extract. No Provisa process writes replica rows into a store itself. The schedule stays with Provisa:
+    the coordinator triggers every build and refresh from the central record and the operator settings;
+    an engine-owned schedule (an object the engine refreshes by itself) is not used unless an operator chooses
+    it explicitly for a table. Each engine backend declares what it offers (an asynchronous job service,
+    a statement-level copy, a bulk loader, a stage), and the coordinator uses the first of those that applies.
+    A coordinator that restarts or takes over resumes following a recorded job; it does not start another.
+    Row-level replication is the one exception to all of this paragraph: a table replicated row by row is
+    not copied by the engine and has no job. The request that needs a row fetches it from the source by
+    key and writes it into the row-level replica itself, in the query node, as part of answering that request,
+    and only for the keys the request binds. (Amended 2026-10-01, the data replicator:) Every whole-table
+    copy is produced by one component, the data replicator. It takes the capabilities of the three parties
+    (what the source can do: be reached by the engine, stream Arrow batches, be read through a cursor, export
+    to a stage; what the target store can do: take a statement-level copy, a bulk load of a stream, a load
+    from a stage, an atomic swap of a finished table; what the engine can do: reach this source, run an
+    asynchronous job, run a statement-level copy) and produces the correct job for that combination: an
+    engine job, an engine statement, a streamed extract into the bulk loader, or an extract to a stage followed
+    by an engine load. The choice is a pure decision from declared capabilities, so it is testable as a
+    table of every source, store and engine combination without running any of them, and the same table
+    is the documentation of what a replica of a given source on a given engine costs and how it is built.
+    A combination for which no job can be produced is refused at config validation, naming what is missing.
+    Each kind of job has one executor, which the coordinator runs and follows. Capabilities are declared
+    by each source driver, store and engine backend in one place each; nothing else in the code decides
+    how a copy is made. Replica builds and refreshes use this tool, and so does every other whole-table
+    write Provisa makes into a store. Row-level replication does not. (Amended 2026-10-01, what counts as
+    binding the key:) The refusal is decided once, where the pipeline resolves key bounds, before the response
     cache is read and before a route is chosen, so every surface refuses the same statements and a cached
     answer never stands in for it. It is decided per reference to the table, not per statement. A reference
-    is bound when the SELECT that names it carries, as a top-level AND term of its own WHERE or of one
-    of its JOIN ON conditions, a predicate that gives concrete values for the primary key. That is key
-    equals value, key IN a list of values, or an OR made only of such equalities on the one key column,
-    each value a literal or a bound parameter. A composite key needs exactly one value per column. A reference
-    is also bound when a join pushes the key down, which holds when the statement is a SELECT, the reference
-    is the target of a JOIN, that JOIN is the only one naming the table, its ON condition is a single
-    equality between one column of the table and a column of another relation, and the primary key is
-    a single column. Nothing else binds it. No predicate, a predicate on another column, a range on the
-    key, a key predicate in an enclosing or nested query, a second join to the same table and a join inside
-    a UNION are all refused. The table an INSERT, UPDATE, DELETE or MERGE writes is not a read of it.
-    The error is HTTP 400 with code data.row_level_key_required and params table and key, and the wire
-    protocols report the same message as text. The whole-table path for a row-level table is removed from
-    the read path. A source whose tables are all row-level is never landed by a read. (Amended 2026-10-01,
-    a row-level table needs a filter, not a key:) Requiring a read by key is too limiting. The rule for
-    a table replicated row by row, on an engine that cannot attach its source, is that the statement must
-    FILTER that table: any predicate on its columns, or a join that supplies its key, counts. A statement
-    that reads it with no filter at all is still refused at planning, and the error says why: the table is replicated row by row because it is large, so it is not read whole; add a filter. For a filtered
-    read the request pushes the filter to the source, fetches the rows that match in bounded batches and
-    within its deadline, writes them into the row-level replica, and is answered from it; the filter and
-    the time it was fetched are recorded, so the same filter is served from the replica until its TTL
-    passes, as the parameter sets of an API source already are. A key filter stays the cheapest case and
-    keeps its per-row freshness. A filter can be written to match most of a table, and that is accepted. It is bounded in memory and by the request deadline like any other read, and it is the choice of
-    whoever wrote it. Until this is built the earlier rule stands in the code -- a read is accepted only
-    when it binds the key or a join supplies it -- and the block above describing what binds a key describes
-    that interim behaviour. (Amended 2026-10-03, ATOMIC REPLACE, IDENTITY KEPT:) A reader sees the whole
-    old copy or the whole new copy, and the replica keeps its key, its grants and its comment across a
-    rebuild. The swap is a rename only where the store keeps identity across it (PostgreSQL, SQL Server,
-    the MySQL and MariaDB paired rename, DuckDB, ClickHouse EXCHANGE). Snowflake and Databricks use INSERT
-    OVERWRITE, BigQuery one MERGE, and Fabric and any other transactional dialect DELETE followed by INSERT
-    ... SELECT in one transaction. A store that offers neither is refused. (Amended 2026-10-03, THE LOAD
-    METHOD IS A DECLARED CAPABILITY OF THE STORE:) Each store declares whether it is loaded by bulk stream
-    or by row copy. SQL Server, MySQL and MariaDB stores use row copy, which works within limits and is
-    not suited to very large datasets; this is guidance and no build is refused for size. Oracle uses
-    direct path load and PostgreSQL uses COPY. (Amended 2026-10-03, A SOURCE THAT CANNOT BE READ BY ROW
-    IS SPOOLED:) A source that cannot be read by row or by cursor (the single-document kinds) is spooled
-    to a temporary file while it is replicated, always, for the kinds that can be. The spool is bounded
-    by `replication.spool_max_bytes` (2 GiB, node-wide); a build that would exceed it fails with an error
-    naming the limit. Spooling is marked as not optimal. Provisa writes no other data files to its own
-    disk. (Amended 2026-10-03, CONVERGENCE REPLACES TRIGGERS:) There are no save triggers and no delete
-    calls. One step at the end of every model build, on every coordinator-capable node, compares the model
-    with replica state: it requests a build for each replica that is missing or whose definition changed,
-    and retires each replica whose table is gone or no longer replicated. A retired replica is dropped
-    after the grace period, and a node drops one only when the model stamp it has loaded is at least the
-    stamp on the retirement record. A failed build is retried after `replication.retry_interval`. (Amended
-    2026-10-03, A REPLICA IS NEVER CUT SHORT:) A build that reaches an API endpoint''s `max_pages`, or
-    a GraphQL connection''s `max_rows`, while the remote still has more, fails with an error naming the
-    limit (`replication.page_limit_reached`, `replication.row_limit_reached`). A replica never holds a
-    truncated copy. (Amended 2026-10-03, NO WHOLE COPY, NO WHOLE BUILD:) A table that has no whole copy
-    (parameterized or row-level) is never built whole, by convergence, by the runner or by the read backstop.
-    Its parameter-set fills live in the store''s API cache schema, not in the control plane, and call
-    the remote through `call_api`. (Amended 2026-10-05, ANY FILTER) A read of a table replicated row by row (row_materialize, on an engine that cannot attach its source) that the engine federates must filter it: a key bound (=, IN, or an OR of key equalities), a key a join supplies, or any predicate on the table''s own columns with literals or bound parameters (= <> < <= > >= IN BETWEEN LIKE, IS [NOT] NULL, AND/OR/NOT); with none it is refused at planning, data.row_level_filter_required naming the table. The filter is translated into the source''s own query and pushed down; matching rows are streamed and replace that filter''s rows in the copy in one transaction; each fetch is recorded by the filter''s exact hash and served from the copy within the reader''s TTL. A filter a source type cannot evaluate natively is refused by name, data.row_level_filter_not_pushable naming the table, source type and reason, and is never answered by a whole fetch. (Amended 2026-10-15, lead ruling: scope of the pushdown) The filter is pushed down for a source read through a SQL direct driver, as a WHERE in the source''s dialect, with the region''s row rule pushed beside it where it reads only the table''s columns. Every other source type is refused by name for a filter, data.row_level_filter_not_pushable (its key still reads it); per-type translations (bool queries, find filters, CQL restrictions, label matchers and the like) are not part of this requirement. This requirement is complete for that scope. [SUPERSEDED by REQ-1865, 2026-10-23 -- a type is refused row_materialize when it declares no row fetch by primary keys; API sources and govdata keep their own reasons. Kept here for history; do not implement against it.] Registration refuses row_materialize on API sources (filtered by their own parameters), on govdata (read live) and on types no connector reaches. [END SUPERSEDED BLOCK] A single-source read through the source''s own driver (DIRECT, maintainer 2026-10-05) reads the source live, with no filter required and nothing fetched into the copy; the copy serves only federated reads, and a statement that filters such a table neither way is never answered from the response cache.'
+    is bound when the SELECT that names it carries, as a top-level AND term of its own WHERE or of one of
+    its JOIN ON conditions, a predicate that gives concrete values for the primary key. That is key equals
+    value, key IN a list of values, or an OR made only of such equalities on the one key column, each value
+    a literal or a bound parameter. A composite key needs exactly one value per column. A reference is also
+    bound when a join pushes the key down, which holds when the statement is a SELECT, the reference is
+    the target of a JOIN, that JOIN is the only one naming the table, its ON condition is a single equality
+    between one column of the table and a column of another relation, and the primary key is a single column.
+    Nothing else binds it. No predicate, a predicate on another column, a range on the key, a key predicate
+    in an enclosing or nested query, a second join to the same table and a join inside a UNION are all refused.
+    The table an INSERT, UPDATE, DELETE or MERGE writes is not a read of it. The error is HTTP 400 with
+    code data.row_level_key_required and params table and key, and the wire protocols report the same message
+    as text. The whole-table path for a row-level table is removed from the read path. A source whose tables
+    are all row-level is never landed by a read. (Amended 2026-10-01, a row-level table needs a filter,
+    not a key:) Requiring a read by key is too limiting. The rule for a table replicated row by row, on
+    an engine that cannot attach its source, is that the statement must FILTER that table: any predicate
+    on its columns, or a join that supplies its key, counts. A statement that reads it with no filter at
+    all is still refused at planning, and the error says why: the table is replicated row by row because
+    it is large, so it is not read whole; add a filter. For a filtered read the request pushes the filter
+    to the source, fetches the rows that match in bounded batches and within its deadline, writes them into
+    the row-level replica, and is answered from it; the filter and the time it was fetched are recorded,
+    so the same filter is served from the replica until its TTL passes, as the parameter sets of an API
+    source already are. A key filter stays the cheapest case and keeps its per-row freshness. A filter can
+    be written to match most of a table, and that is accepted. It is bounded in memory and by the request
+    deadline like any other read, and it is the choice of whoever wrote it. Until this is built the earlier
+    rule stands in the code -- a read is accepted only when it binds the key or a join supplies it -- and
+    the block above describing what binds a key describes that interim behaviour. (Amended 2026-10-03, ATOMIC
+    REPLACE, IDENTITY KEPT:) A reader sees the whole old copy or the whole new copy, and the replica keeps
+    its key, its grants and its comment across a rebuild. The swap is a rename only where the store keeps
+    identity across it (PostgreSQL, SQL Server, the MySQL and MariaDB paired rename, DuckDB, ClickHouse
+    EXCHANGE). Snowflake and Databricks use INSERT OVERWRITE, BigQuery one MERGE, and Fabric and any other
+    transactional dialect DELETE followed by INSERT ... SELECT in one transaction. A store that offers neither
+    is refused. (Amended 2026-10-03, THE LOAD METHOD IS A DECLARED CAPABILITY OF THE STORE:) Each store
+    declares whether it is loaded by bulk stream or by row copy. SQL Server, MySQL and MariaDB stores use
+    row copy, which works within limits and is not suited to very large datasets; this is guidance and no
+    build is refused for size. Oracle uses direct path load and PostgreSQL uses COPY. (Amended 2026-10-03,
+    A SOURCE THAT CANNOT BE READ BY ROW IS SPOOLED:) A source that cannot be read by row or by cursor (the
+    single-document kinds) is spooled to a temporary file while it is replicated, always, for the kinds
+    that can be. The spool is bounded by `replication.spool_max_bytes` (2 GiB, node-wide); a build that
+    would exceed it fails with an error naming the limit. Spooling is marked as not optimal. Provisa writes
+    no other data files to its own disk. (Amended 2026-10-03, CONVERGENCE REPLACES TRIGGERS:) There are
+    no save triggers and no delete calls. One step at the end of every model build, on every coordinator-capable
+    node, compares the model with replica state: it requests a build for each replica that is missing or
+    whose definition changed, and retires each replica whose table is gone or no longer replicated. A retired
+    replica is dropped after the grace period, and a node drops one only when the model stamp it has loaded
+    is at least the stamp on the retirement record. A failed build is retried after `replication.retry_interval`.
+    (Amended 2026-10-03, A REPLICA IS NEVER CUT SHORT:) A build that reaches an API endpoint''s `max_pages`,
+    or a GraphQL connection''s `max_rows`, while the remote still has more, fails with an error naming the
+    limit (`replication.page_limit_reached`, `replication.row_limit_reached`). A replica never holds a truncated
+    copy. (Amended 2026-10-03, NO WHOLE COPY, NO WHOLE BUILD:) A table that has no whole copy (parameterized
+    or row-level) is never built whole, by convergence, by the runner or by the read backstop. Its parameter-set
+    fills live in the store''s API cache schema, not in the control plane, and call the remote through `call_api`.
+    (Amended 2026-10-05, ANY FILTER) A read of a table replicated row by row (row_materialize, on an engine
+    that cannot attach its source) that the engine federates must filter it: a key bound (=, IN, or an OR
+    of key equalities), a key a join supplies, or any predicate on the table''s own columns with literals
+    or bound parameters (= <> < <= > >= IN BETWEEN LIKE, IS [NOT] NULL, AND/OR/NOT); with none it is refused
+    at planning, data.row_level_filter_required naming the table. The filter is translated into the source''s
+    own query and pushed down; matching rows are streamed and replace that filter''s rows in the copy in
+    one transaction; each fetch is recorded by the filter''s exact hash and served from the copy within
+    the reader''s TTL. A filter a source type cannot evaluate natively is refused by name, data.row_level_filter_not_pushable
+    naming the table, source type and reason, and is never answered by a whole fetch. (Amended 2026-10-15,
+    lead ruling: scope of the pushdown) The filter is pushed down for a source read through a SQL direct
+    driver, as a WHERE in the source''s dialect, with the region''s row rule pushed beside it where it reads
+    only the table''s columns. Every other source type is refused by name for a filter, data.row_level_filter_not_pushable
+    (its key still reads it); per-type translations (bool queries, find filters, CQL restrictions, label
+    matchers and the like) are not part of this requirement. This requirement is complete for that scope.
+    [SUPERSEDED by REQ-1865, 2026-10-23 -- a type is refused row_materialize when it declares no row fetch
+    by primary keys; API sources and govdata keep their own reasons. Kept here for history; do not implement
+    against it.] Registration refuses row_materialize on API sources (filtered by their own parameters),
+    on govdata (read live) and on types no connector reaches. [END SUPERSEDED BLOCK] A single-source read
+    through the source''s own driver (DIRECT, maintainer 2026-10-05) reads the source live, with no filter
+    required and nothing fetched into the copy; the copy serves only federated reads, and a statement that
+    filters such a table neither way is never answered from the response cache. (Amended 2027-01-01, lead,
+    as built:) The refresh of an entity asks for each copy it reads and waits for it. It fails by name where
+    a source has not landed, and never resolves a missing source as empty.'
   use_case: An operator can set a large table to be replicated without taking the server down, and a reader
     either gets a complete answer from the replica or a clear statement that it is not ready yet.
   related_reqs:
@@ -82158,7 +82185,292 @@
   feature: product-tour-and-demos-sandbox
   priority: SHOULD
   type: behavioral
-  description: 'provisa.dev has a live demos page with one card for each published named demo: its title, description and screenshot, and an "Open live demo" button. The button opens a cloud.provisa.dev sandbox of that demo that needs no signup, with the demo''s example queries and the product tour. A named demo says whether it is published, and what its card shows, in demo/named/<name>/demo.yaml (title, description, screenshot, published: true or false); the site build generates the page from those files, as it generates the source picker, and CI fails when the page is out of step with them. Every published demo is lightweight, and its data is seeded ahead of time: never at a visitor''s request, and never by a live traffic generator. Opening the page warms the cloud coordinator in the background through the front door''s wake-on-hit, so that a visitor''s click rarely meets the waking page. The cloud side: each published demo has a template organization on the sandbox tier, built from the demo''s published bundle, whose own sources it reads live from the stores the tier''s node runs (REQ-2049); only a SaaS-account source is landed, when the bundle is built. Opening the demo (cloud.provisa.dev/demos/<name>, no account) opens a sandbox: an organization of its own (id sbx<hex>) whose model is copied from the template, reading the demo''s own sources live and any replica the template holds copied into its own file, so nothing is seeded at the visitor''s request. The visitor is a user minted for the sandbox with the sandbox role and a personal access token the browser keeps (REQ-1035: no identity-provider sign-in). A signed-in person''s "Try it Out" sandbox (POST /sandboxes/<name>) is the same organization model under their own identity, the same one from every device they use. Every sandbox runs on an in-process DuckDB engine of its own, pinned to the file in its folder (REQ-1992); real organizations stay on their own engine. Exactly one process ever opens a sandbox''s file: the sandbox tier, a single-worker API of its own (PROVISA_SANDBOX_TIER), which serves only sandbox and template organizations; the UI server sends a sandbox''s requests there by its address, and every other process refuses a sandbox by name (421 sandbox.wrong_tier). Inside it, concurrent requests share the one engine; a write-write conflict DuckDB raises is refused by name (engine.write_conflict), never retried, and two creates of one source id leave one created and the other refused (schema.source_id_taken). Model edits go through the model store''s guards as any organization''s do. Nobody else can join a sandbox of either kind: the sandbox role holds no user_management (REQ-1597), so no one can be invited into it. Limits, each an operator setting with a settings UI: sandbox.max_concurrent (past it, a visitor is asked to try again shortly, sandbox.at_capacity), sandbox.memory_limit (the sandbox engine''s DuckDB memory_limit), sandbox.disk_limit (the sandbox''s folder, its DuckDB file and uploads together; a write past it is refused, sandbox.disk_full), and sandbox.idle_ttl (a sandbox no request has reached for that long is deleted whole: its organization, engine, folder and token). A sandbox''s sources may reach only the destinations its demo declares and public addresses, checked at registration and again at each connection, each connection made to the checked address (sources.private_destination, sources.unpinnable_destination). A named sandbox''s person is told plainly that this is a lightweight version with limits, each named with its value read from the settings, in the sandbox''s welcome notice and on the hosted-sandbox docs page: it runs on a single-process DuckDB engine, not the engine production organizations use; the memory cap and the disk cap (DuckDB file plus uploads); concurrent writes from several devices can be refused with a conflict, to retry; it expires after the inactivity period; its person can''t invite people, or switch or manage environments; the sample sources are read-only and writes stay inside the sandbox. All of it is translated in every locale, with no requirement ids in the UI. A sandbox''s AI -- Polly and every AI-model role (column and table descriptions, relationship inference, natural-language SQL, table selection) -- uses one OpenAI-wire endpoint and model the sandbox tier''s operator names (sandbox.ai_base_url, sandbox.ai_model, default anthropic/claude-haiku-5.5 through OpenRouter), off until the endpoint and its key are set; the key is a ${secret:...} in the deployment organization''s vault, resolved there for that endpoint only, while every credential a visitor writes resolves in the sandbox''s own vault. A sandbox has no embedding model. (Amended 2026-10-17, A DEMO SEEDED INTO AN ORDINARY ORG:) On a deployment of many organizations, an ordinary org created with the deployment''s demo holds the demo''s sources, which the operator wrote as a template''s are: those sources reach the destinations the demo declares, private ones included, as a sandbox''s demo sources do. Every other source of that org -- one its members add, at the demo''s own host or anywhere else -- is held to public destinations, when it is saved and at each connection. (Amended 2026-10-18, TEMPLATE BUILDS A FEW AT A TIME:) The tier builds its demos'' templates through a queue, sandbox.template_builds_at_once of them together (an operator setting, default 2, read when the tier starts): built all at once after a restart, a 2-vCPU tier was too busy to serve visitors. A visitor who opens a demo whose template is still waiting is told it is still being prepared (sandbox.demo_not_ready) and the demo is built next. A template that cannot be built is logged with its cause and leaves the others to build. (Amended 2026-10-24, A DEPLOYMENT CAPS EVERY ENGINE:) An operator setting, engine.duckdb_memory_limit (bytes, on the settings page''s engine card, env PROVISA_ENGINE_DUCKDB_MEMORY_LIMIT), caps the memory of every DuckDB engine the deployment builds, not only a sandbox''s; past it a query spills to disk or is refused by name. Unset, an engine keeps DuckDB''s own limit (most of the host''s memory), for a host the engine has to itself. A sandbox''s engine keeps its own cap (sandbox.memory_limit). The UI e2e lanes set it for each backend, which shares a 16 GB runner with the demo sources and the browser. (Amended 2026-10-29, A VISITOR WAITS, NEVER REFUSED ON THE WAY:) J393: the tier builds every published template ahead, one at a time, for versions it has pulled, and the first open no longer pays for it. An open waits up to 120 seconds for its template and stores rather than refusing. The front door wakes the sandbox VM with the coordinator on demo paths only. The demo page waits across every starting state and states the stage; a tier or template that cannot start is named as failed, never left starting. (Amended 2026-10-29, A DEMO NEEDS ITS STORES HEALTHY:) An open refuses a demo whose stores are not reachable, or whose Elasticsearch index is red, naming it failed. The sandbox VM keeps only the bundle and engine versions in use. (Amended 2026-11-01, TRADE AFFIRMATION DEMO:) Maintainer 2026-11-01: "add that demo", of "a python code table as the matching engine, and maybe a command that will log the match when found", "we use polly surface to drive it", "polly can use the explore surface to drive queries as well". A named demo of post-trade matching and affirmation at an asset manager: trades split across order, execution, broker and custodian systems; a Python code table matches them and names each break; a command logs the affirmation; Polly drives the tour and puts its queries in Explore. Each break shows the time to the cutoff and the penalty a failed settlement would accrue. (Amended 2026-11-03, A patch keeps warm demo templates:) Maintainer 2026-11-03: a cloud patch keeps the demo templates that are still good, so the first open of each demo after a deploy does not wait for its template to rebuild. The reset exists because there are no migrations: a template built by older code keeps its old tables, and a sandbox opened from it fails on a column added since. So (the lead''s rule, carrying out the decision) a patch keeps a template when both its demo bundle''s version and the shape of the control-plane tables the current code creates (a fingerprint of their DDL) match what built it, and resets and rebuilds it otherwise. Sandboxes opened from a kept template are reset as before. (Amended 2026-11-03, The sandbox VM stops only when every tier is idle:) Lead 2026-11-03, from J575''s finding (the VM''s idle stop powered it off under visitors: each of the VM''s three tiers judged idleness by its own use alone, and the VM stopped after 30 idle minutes while an open sandbox lives for sandbox.idle_ttl): the sandbox VM stops itself only when no demo sandbox is open on any of its tiers and no tier on it has been used for the idle window. Each tier records its last use where the others can read it. The cost is a longer idle runtime: up to sandbox.idle_ttl after the last request, then the idle window. (Amended 2026-11-04, DEMO SANDBOXES PREPARED ON WAKE:) When the sandbox node starts after idling, it prepares each published demo''s template and stores at once, before any visitor asks, so a visitor who arrives during or after the wake waits only for their own sandbox''s copy, not for the template''s first start as well. A sandbox''s environments are made from the template''s prepared environments rather than rebuilt per sandbox. (Amended 2026-11-04, SANDBOX ENVIRONMENT BUILT AT OPEN:) Opening a sandbox copies its environments'' rows, generation records and synthetic bindings from the template''s prepared environment, and builds each environment''s runtime once during the open, cloned from the template''s, so that no tour step waits on an environment build. (Amended 2026-11-14, EVERY DEMO MUST WORK; TIME TO OPEN IS RELAXED:) Maintainer 2026-11-14, for release 509: every demo must open and work, and that gates a release. The time a demo takes to open does not: the bound on a demo opened again is 20 s on the server, in place of the 11 s accepted on 2026-11-03, which was measured on the embedded PostgreSQL and is exceeded in the release''s core lane (9.5 to 13.4 s against the compose PostgreSQL). Making the open faster continues as ordinary work. (Amended 2026-11-16, WEBHOOKS AND SCHEDULED TRIGGERS ARE HELD TO PUBLIC DESTINATIONS:) Maintainer 2026-11-16 (''MUST be public address'', ''except in local dev mode''). On a server of many organizations the address a webhook action or a scheduled trigger calls is held to public destinations exactly as a source''s is: when it is saved and at each connection, judged on the resolved address, redirects included. A single-organization install, a local development start among them, is not held, as it is not for sources: calling its own internal services is the use case there. (Amended 2026-11-16, SYNCING AND METADATA-EXPORT ENDPOINTS ARE HELD TO PUBLIC DESTINATIONS:) Maintainer 2026-11-16 (relayed by the audit session). On a server of many organizations the endpoint a catalog sync or a metadata export sends to is held to public destinations as a webhook is, although it is not a source: when it is saved and at each call. A single-organization install is not held. (Amended 2026-11-16, THE SANDBOX TIER''S PUBLIC INVITE IS PART OF THE DEPLOYMENT; ONLY A RESET WIPES ACCOUNTS:) Maintainer 2026-11-16 (''fix cloud dev'', after a deploy wiped the cloud deployment''s accounts and its public sandbox invite). The sandbox org''s public visitor invite is part of the deployment''s configuration, with a stable token, re-created by every start and every reset, so no deploy removes the link the public site publishes. Deploying code or configuration keeps accounts, orgs, invites and the platform-admin claim; only an explicit reset returns a deployment to its first start. (Amended 2026-11-19, TRADE AFFIRMATION DEMO FIGURES:) Maintainer 2026-11-19. The trade affirmation demo reads its desk clock as 2026-11-18 21:15 UTC. A trade''s cutoff is 9 pm New York time on trade date for US trades and 11 pm local time for German, French and Dutch trades. A failed settlement accrues 1.25 basis points a day for US trades (as funding cost) and 1 basis point a day for EU trades (the CSDR rate for liquid shares). Polly''s part in the tour uses the existing step kinds: stored Polly answers and a live Explore-agent step. (Amended 2026-11-28, maintainer, start demos faster without more cloud cost.) An idle sandbox VM is suspended rather than stopped, so a wake resumes its running servers instead of rebooting them. A visit to a demo whose VM is off or suspended wakes it within 5 seconds of the request, never after a long connect wait. Suspended state bills disk and stored memory only. (Amended 2026-11-29, recommended option accepted) Demo templates are prepared in this order. Demos with an order in demo.yaml come first, lowest first (Start here), then demos a visitor asked for in the order asked, then the rest in the order queued, then templates that failed. A failed template is not retried by itself. It is queued again, at the back, only when an open asks for it, and until a worker takes it a visitor is refused by name with its failure, not left waiting. (Amended 2026-11-30, maintainer accepts recommended option) A VM suspended mid-transaction must not leave its sessions holding locks. Every control-plane PostgreSQL connection sets idle_in_transaction_session_timeout to 60 seconds, so the server ends any transaction left idle that long and frees its locks, whatever froze the client (a VM suspend, a hung thread). After a resume, the cut session fails once and the pools reconnect. (Amended 2026-11-30, maintainer) Supersedes the 2026-11-29 rule that a failed template is not retried by itself. A template that fails to prepare goes back on the build queue by itself after 2 minutes, at most 5 times, each attempt logged with its cause; until a worker takes it, a visitor is refused by name with its failure. A live-landing template waits up to 120 seconds for the demo stores'' Kafka to accept a bootstrap with every partition led before its preparation fails. (Amended 2026-11-30, maintainer; highest priority) Demos must work with no human intervention. Every dataset a demo reads, including every replica any of its tables, views or tour steps can read (not only tables always read from a replica), is built into its template before the template is ready, and a visitor''s sandbox opens with all of them built, so no read in a demo waits on a replica build. After either machine reboots, every demo service, store and template comes back by itself and every published demo opens without anyone acting. A deploy verifies that every published demo opens and answers its tour, not only one. (Amended 2026-11-30, maintainer) Supersedes the single-worker sandbox tier process. Each demo template and each visitor sandbox runs in its own Python process on the sandbox machine, started when the template is prepared or the sandbox opens and stopped when it closes or idles; the UI server routes each sandbox host to its own process. A template''s background landing and refresh never run in a visitor''s process, so it cannot slow a visitor''s queries. Exactly one process ever opens a given DuckDB file. (Amended 2026-11-30, maintainer accepts recommended option) Refines the process-per-sandbox rule of 72b0ac7751. A DuckDB file is never open in two processes at the same time. A sandbox is opened in its template''s process, which writes the new sandbox''s file from the template''s data and closes it; only then is the sandbox''s own process started, and it owns that file from then on. (Amended 2026-11-30, recommended option accepted) With one process per sandbox, a sandbox of a demo that searches by meaning loads its embedding model when its first search asks for it, never at start; a sandbox that is not searched holds no model. All demo templates stay resident on the sandbox VM, sized e2-highmem-8 (maintainer 2026-11-30). (Amended 2026-12-01, maintainer, supersedes loading the embedding model on first search only) A sandbox or template process preloads an embedding model only when its demo declares one, so the first search stays inside its request timeout. A process whose demo declares none loads neither torch nor spaCy. (Amended 2026-12-01, maintainer) Each sandbox child''s pgwire servers (code-source sidecars and connector servers) listen only on a block of ports of its own. The supervisor divides the deployment''s PROVISA_SANDBOX_PGWIRE_PORTS range into equal blocks, one per child port, and gives each child its block as PROVISA_PGWIRE_PORTS; the deployed range gives each child 16 ports. A server past a child''s block is refused naming the source and the block, and a process given no block scans from the default ports. (Amended 2026-12-02, maintainer) The sandbox supervisor starts at most PROVISA_SANDBOX_STARTS_AT_ONCE children at a time, deployed as the sandbox VM''s CPU count. A start past it waits its turn, a child a visitor''s request needs (its sandbox, or its demo''s template) ahead of every template being prepared in the background. A child''s 240-second ready limit counts from its own start, not from its wait in the queue. (Amended 2026-12-02, maintainer) While a visitor''s demo waits for a start slot, the page says all demo servers are busy, shows the visitor''s place in line, updated live as starts ahead of it begin, and an estimated wait from the recent average start time once there is enough history, and says the demo starts by itself with nothing to do. It is shown as a normal waiting state, not an error, and gives way to the demo''s preparing progress when its start begins. (Amended 2026-12-05, maintainer, DEMO BUNDLES ARE PINNED:) A server runs only the demo bundles built for the code it runs: the pinned bundle version travels with the build (release, or the deployed commit), and the demo-stores sync fetches that version, never the most recent build. A newer bundle reaches a server only with the code that built it, in the same deploy. (cloud.provisa.dev lost its profiling and streaming demos on 2026-12-04 when a bundle built from main was pulled under older code.) (Amended 2026-12-05, maintainer, NO DOWNLOAD AT RUN TIME:) A running server never fetches demo bundles. The pinned bundles arrive with the code, in the same step: the deploy that ships the code (deploy-cloud) or the install that lays it down (first launch, release install) fetches each pinned version once into the node''s local bundle store, keyed by version, so a redeploy of the same version fetches nothing; bundles stay out of the container image because of their size. The periodic demo-stores sync timer is removed; the sandbox tier serves what is in the local store and refuses by name a demo whose pinned version is absent. (Amended 2026-12-05, maintainer, THE DEMO TIER IS A CONTAINER IMAGE; supersedes NO DOWNLOAD AT RUN TIME and the pin file as the delivery path:) The sandbox tier (and the regions tier) runs a demo image built per release, and per deployed commit for cloud.provisa.dev: the release''s app image with that build''s published demo bundles baked in and each demo template already prepared, so a node fetches nothing and prepares nothing at run time. A template that fails to prepare fails the image build, never a running server. Code and demos cannot drift because they are one image; a rollback runs the previous image. Large demo data may sit in a separate data layer so a code-only change does not re-push it. The demo-stores sync, its timer and run-time bundle pulls are removed. (Amended 2026-12-08, lead, accepted recommendation from demo-image-patch-517) The demo image of a deployed commit is published by a push to main or by a manual build of that commit dispatched with publish set; a manual build without publish builds and checks the image and publishes nothing. A cloud patch over a release builds its commit''s image this way. Preparing a template runs no scheduled job of the template (a profiler source''s cron included), so the prepared template is the same whatever time of day the image is built. (Amended 2026-12-05, maintainer accepted recommendation, SANDBOX DISK BOUNDED:) The sandbox tier keeps its usage records (trace telemetry) for a retention window, default 7 days, set by the operator setting sandbox.telemetry_retention_days on the settings page; housekeeping removes whole older days. Each sandbox deploy removes images no longer in use and the build cache, and every demo-store container log is capped (100 MB, 3 files), so the sandbox disk cannot fill and stall the demo stores. (Amended 2026-12-05, maintainer accepted recommendation, HOW THE DEMO IMAGE IS PREPARED:) A build job (CI, with docker) starts the demo stores from the staged bundles, prepares each template against a throwaway control plane, and exports each prepared template (its DuckDB file and its control-plane rows); the demo image carries those exports, and a template that fails to prepare fails the job and the image. At start the tier imports each prepared template (a file copy and a row insert: no landing, profiling or scanning) and refuses by name one that is absent. The demo image carries each demo bundle chosen as the newest built from the image''s commit or an ancestor, recorded in demo-image.json. The demo stores start once at node start and at deploy from the image''s bundles through one oneshot unit; there is no sync, timer, path unit, on-demand start or pull. (Amended 2026-12-06, maintainer accepted recommendation, CONTROL DB LOAD:) An idle visitor sandbox is deleted after 30 minutes without use by default (sandbox.idle_ttl); templates are not reaped. A sandbox open reads its schema''s own relations, never a whole-catalog scan, so its cost does not grow with the number of open sandboxes. (Amended 2026-12-06, maintainer accepted recommendations, DEMO STORES FROM THE IMAGE; supersedes A VISITOR WAITS, PREPARED ON WAKE and heal-on-resume:) The demo stores start at node start and at deploy from the image''s bundles (one oneshot unit); there is no request, linger, in-use handshake or resume signal between tier and node. Healing stores after a VM resume is an operator command (demo_stores.py heal), not automatic. A deploy that changes a demo''s version removes the old version''s stores; sandboxes open on it end, as a deploy restarts the tier and reaps sandboxes of another release. (Amended 2026-12-06, maintainer accepted recommendations, PREPARED TEMPLATE EXPORTS:) A prepared template export never carries the org''s vault or encryption key, which are sealed under the build deployment''s key; the importing tier re-seeds the demo''s declared secrets. A template absent from the image or refused at import is refused by name (sandbox.demo_not_prepared); the tier never prepares it at run time. The regions tier''s templates are carried the same way, its region stores included (follow-up); until then the regions tier prepares at start. (Amended 2026-12-08, accepted recommendation, A SANDBOX CHILD RUNS NO DEPLOYMENT BOOT:) A sandbox-tier child process (a demo template''s or a visitor sandbox''s) builds only its own org: it takes no deployment boot lock and never lays out the default org''s schema, seeds the built-in sources or rebuilds the org registry view at its start. The deployment boot runs once for the tier, at the supervisor''s start. A child''s start time does not grow with the number of demos or sandboxes running. (Amended 2026-12-08, lead, accepted recommendation B from the sandbox-control-db-load report) A demo template''s child process stops when no sandbox of that demo is open and the template has had no request for sandbox.idle_ttl, releasing its memory and its control-database connections; opening the demo starts the template again before its sandbox is copied, so a visitor still meets an opened sandbox, after the template''s start time. (Amended 2026-12-12, A LOCK''S HOLDER THAT STOPS MOVING GIVES IT UP:) A control-plane lock is never held without bound. A connection whose other end has gone silent, as when a machine is suspended, is noticed in about one minute, by the server and by the client. A holder that finishes no statement for 240 seconds has its statement cancelled, its connection ended and its lock released; one that keeps finishing statements keeps its lock however long it takes. Waiters wait 300 seconds. The boot lock is bounded at 1,500 seconds for the whole boot, and its waiters wait 1,800; a boot that passes the bound fails. Work done on other connections under a lock (an idempotent request, a catalog publication) is bounded at 3,600 seconds. Only the holder''s own process gives a lock up: it is never taken from it. (Amended 2026-12-12, maintainer, THE CLOUD READS ITS IMAGES FROM GOOGLE CLOUD:) The demo image and the two engine images (the Trino engine and Zaychik) that cloud.provisa.dev runs are read from a registry in the same Google Cloud project, by the demo server and the engine nodes with their own service accounts: no GitHub login and no public package is needed. The build publishes a commit''s demo image there, and the release its engine images; the GitHub packages are where customers get a release''s images. Before the deploy changes anything it checks that the demo server and the engine nodes can read the images, and the demo image is on the server before the new code is. The registry keeps the images of the last few deploys, and any image a running engine uses, and removes older ones. (Amended 2026-12-13, maintainer, THE PUBLIC SANDBOX INVITE NEEDS NO ACCOUNT:) The public site''s "Use your own data" link carries the sandbox org''s public invite. Opening it needs no account and shows no sign-in page: it creates a one-off sandbox for that visitor, as opening a live demo does, whatever login the browser already holds, and leaves that login as it was. The visitor can connect their own sources in it, under the limits and the public-destination rule of every sandbox, and it is deleted after the idle time. Every other invitation still needs an account. (Amended 2026-12-13, A SANDBOX THAT IS OVER SAYS SO.) Lead decision 2026-12-13, open to the maintainer; reported by the maintainer on cloud.provisa.dev. A live demo''s visitor is never sent to the sign-in page. A sandbox that has ended, or whose address is opened in a tab that does not hold its visit, shows a page saying the sandbox has ended or is open in another tab, with a button that opens the demo again. The page does not say more about a sandbox than that. (Amended 2026-12-14, maintainer asked for a faster start, A COLD OPEN STARTS BOTH PROCESSES AT ONCE, AND A VISITOR IS TOLD THEIR PLACE:) When a demo has no process ready, the process of its template and the process of the sandbox start together, not one after the other, and one that nobody takes is stopped after 5 minutes. While the template waits its turn the visitor is told their place in line, with an estimate once enough turns have been timed. The page states the usual time as under a minute, or up to three minutes when the demo server is busy. Every open writes one log line with the time of each stage, for a refusal too. (Amended 2026-12-21, maintainer) Only a person wakes a sleeping coordinator: the front door wakes it only on a same-origin POST /__front-door/wake from its own waiting page''s script, on the browser port (Origin equal to the site, Sec-Fetch-Site same-origin when sent). Any other hit, on any port, wakes nothing: HTTPS requests get the waiting page or the 503 JSON, a pgwire client is refused with an error saying to open the web UI first, and Bolt, Flight and gRPC clients are closed. A plain visit to a demo path no longer starts the sandbox VM; the waiting page''s wake request does. The status port''s token-protected wake for deploys is unchanged. This supersedes any hit or any public visitor waking the coordinator. (Amended 2026-12-24, lead:) A TEMPLATE IS MADE ONLY FROM VIEWS THAT ARE BUILT. A demo''s template is refused, naming the view, while a view of it has a recorded error, a refresh under way, or a history with no finished build. A process that is stopping starts no refresh and waits for those running. In the image build every demo''s tour is walked by the same code as the deploy''s walk; there alone a view outside its load window is no failure. A view still being built fails a walk at once, by name. (Amended 2026-12-28, maintainer: a live demo that a visitor opens from the demo page is counted. Asked how visits are counted, the maintainer chose "Open the demo"; asked how long the records are kept, "12 months". A record holds which demo it was, the label on the link or the host of the site that held it, the sandbox''s random id, the time it was opened and the time of the first query. It holds nothing about the visitor: no name, email address, IP address or query text. Records are deleted after 12 months, and the privacy page says what is recorded and for how long. Counting never holds up or fails the opening of a demo.) (Amended 2026-12-31, lead:) The transaction that holds a graph session while a projection is read may stay idle for 60 seconds plus the time its request has left, because the read it waits for is its own; every other transaction keeps the 60 seconds.'
+  description: 'provisa.dev has a live demos page with one card for each published named demo: its title,
+    description and screenshot, and an "Open live demo" button. The button opens a cloud.provisa.dev sandbox
+    of that demo that needs no signup, with the demo''s example queries and the product tour. A named demo
+    says whether it is published, and what its card shows, in demo/named/<name>/demo.yaml (title, description,
+    screenshot, published: true or false); the site build generates the page from those files, as it generates
+    the source picker, and CI fails when the page is out of step with them. Every published demo is lightweight,
+    and its data is seeded ahead of time: never at a visitor''s request, and never by a live traffic generator.
+    Opening the page warms the cloud coordinator in the background through the front door''s wake-on-hit,
+    so that a visitor''s click rarely meets the waking page. The cloud side: each published demo has a template
+    organization on the sandbox tier, built from the demo''s published bundle, whose own sources it reads
+    live from the stores the tier''s node runs (REQ-2049); only a SaaS-account source is landed, when the
+    bundle is built. Opening the demo (cloud.provisa.dev/demos/<name>, no account) opens a sandbox: an organization
+    of its own (id sbx<hex>) whose model is copied from the template, reading the demo''s own sources live
+    and any replica the template holds copied into its own file, so nothing is seeded at the visitor''s
+    request. The visitor is a user minted for the sandbox with the sandbox role and a personal access token
+    the browser keeps (REQ-1035: no identity-provider sign-in). A signed-in person''s "Try it Out" sandbox
+    (POST /sandboxes/<name>) is the same organization model under their own identity, the same one from
+    every device they use. Every sandbox runs on an in-process DuckDB engine of its own, pinned to the file
+    in its folder (REQ-1992); real organizations stay on their own engine. Exactly one process ever opens
+    a sandbox''s file: the sandbox tier, a single-worker API of its own (PROVISA_SANDBOX_TIER), which serves
+    only sandbox and template organizations; the UI server sends a sandbox''s requests there by its address,
+    and every other process refuses a sandbox by name (421 sandbox.wrong_tier). Inside it, concurrent requests
+    share the one engine; a write-write conflict DuckDB raises is refused by name (engine.write_conflict),
+    never retried, and two creates of one source id leave one created and the other refused (schema.source_id_taken).
+    Model edits go through the model store''s guards as any organization''s do. Nobody else can join a sandbox
+    of either kind: the sandbox role holds no user_management (REQ-1597), so no one can be invited into
+    it. Limits, each an operator setting with a settings UI: sandbox.max_concurrent (past it, a visitor
+    is asked to try again shortly, sandbox.at_capacity), sandbox.memory_limit (the sandbox engine''s DuckDB
+    memory_limit), sandbox.disk_limit (the sandbox''s folder, its DuckDB file and uploads together; a write
+    past it is refused, sandbox.disk_full), and sandbox.idle_ttl (a sandbox no request has reached for that
+    long is deleted whole: its organization, engine, folder and token). A sandbox''s sources may reach only
+    the destinations its demo declares and public addresses, checked at registration and again at each connection,
+    each connection made to the checked address (sources.private_destination, sources.unpinnable_destination).
+    A named sandbox''s person is told plainly that this is a lightweight version with limits, each named
+    with its value read from the settings, in the sandbox''s welcome notice and on the hosted-sandbox docs
+    page: it runs on a single-process DuckDB engine, not the engine production organizations use; the memory
+    cap and the disk cap (DuckDB file plus uploads); concurrent writes from several devices can be refused
+    with a conflict, to retry; it expires after the inactivity period; its person can''t invite people,
+    or switch or manage environments; the sample sources are read-only and writes stay inside the sandbox.
+    All of it is translated in every locale, with no requirement ids in the UI. A sandbox''s AI -- Polly
+    and every AI-model role (column and table descriptions, relationship inference, natural-language SQL,
+    table selection) -- uses one OpenAI-wire endpoint and model the sandbox tier''s operator names (sandbox.ai_base_url,
+    sandbox.ai_model, default anthropic/claude-haiku-5.5 through OpenRouter), off until the endpoint and
+    its key are set; the key is a ${secret:...} in the deployment organization''s vault, resolved there
+    for that endpoint only, while every credential a visitor writes resolves in the sandbox''s own vault.
+    A sandbox has no embedding model. (Amended 2026-10-17, A DEMO SEEDED INTO AN ORDINARY ORG:) On a deployment
+    of many organizations, an ordinary org created with the deployment''s demo holds the demo''s sources,
+    which the operator wrote as a template''s are: those sources reach the destinations the demo declares,
+    private ones included, as a sandbox''s demo sources do. Every other source of that org -- one its members
+    add, at the demo''s own host or anywhere else -- is held to public destinations, when it is saved and
+    at each connection. (Amended 2026-10-18, TEMPLATE BUILDS A FEW AT A TIME:) The tier builds its demos''
+    templates through a queue, sandbox.template_builds_at_once of them together (an operator setting, default
+    2, read when the tier starts): built all at once after a restart, a 2-vCPU tier was too busy to serve
+    visitors. A visitor who opens a demo whose template is still waiting is told it is still being prepared
+    (sandbox.demo_not_ready) and the demo is built next. A template that cannot be built is logged with
+    its cause and leaves the others to build. (Amended 2026-10-24, A DEPLOYMENT CAPS EVERY ENGINE:) An operator
+    setting, engine.duckdb_memory_limit (bytes, on the settings page''s engine card, env PROVISA_ENGINE_DUCKDB_MEMORY_LIMIT),
+    caps the memory of every DuckDB engine the deployment builds, not only a sandbox''s; past it a query
+    spills to disk or is refused by name. Unset, an engine keeps DuckDB''s own limit (most of the host''s
+    memory), for a host the engine has to itself. A sandbox''s engine keeps its own cap (sandbox.memory_limit).
+    The UI e2e lanes set it for each backend, which shares a 16 GB runner with the demo sources and the
+    browser. (Amended 2026-10-29, A VISITOR WAITS, NEVER REFUSED ON THE WAY:) J393: the tier builds every
+    published template ahead, one at a time, for versions it has pulled, and the first open no longer pays
+    for it. An open waits up to 120 seconds for its template and stores rather than refusing. The front
+    door wakes the sandbox VM with the coordinator on demo paths only. The demo page waits across every
+    starting state and states the stage; a tier or template that cannot start is named as failed, never
+    left starting. (Amended 2026-10-29, A DEMO NEEDS ITS STORES HEALTHY:) An open refuses a demo whose stores
+    are not reachable, or whose Elasticsearch index is red, naming it failed. The sandbox VM keeps only
+    the bundle and engine versions in use. (Amended 2026-11-01, TRADE AFFIRMATION DEMO:) Maintainer 2026-11-01:
+    "add that demo", of "a python code table as the matching engine, and maybe a command that will log the
+    match when found", "we use polly surface to drive it", "polly can use the explore surface to drive queries
+    as well". A named demo of post-trade matching and affirmation at an asset manager: trades split across
+    order, execution, broker and custodian systems; a Python code table matches them and names each break;
+    a command logs the affirmation; Polly drives the tour and puts its queries in Explore. Each break shows
+    the time to the cutoff and the penalty a failed settlement would accrue. (Amended 2026-11-03, A patch
+    keeps warm demo templates:) Maintainer 2026-11-03: a cloud patch keeps the demo templates that are still
+    good, so the first open of each demo after a deploy does not wait for its template to rebuild. The reset
+    exists because there are no migrations: a template built by older code keeps its old tables, and a sandbox
+    opened from it fails on a column added since. So (the lead''s rule, carrying out the decision) a patch
+    keeps a template when both its demo bundle''s version and the shape of the control-plane tables the
+    current code creates (a fingerprint of their DDL) match what built it, and resets and rebuilds it otherwise.
+    Sandboxes opened from a kept template are reset as before. (Amended 2026-11-03, The sandbox VM stops
+    only when every tier is idle:) Lead 2026-11-03, from J575''s finding (the VM''s idle stop powered it
+    off under visitors: each of the VM''s three tiers judged idleness by its own use alone, and the VM stopped
+    after 30 idle minutes while an open sandbox lives for sandbox.idle_ttl): the sandbox VM stops itself
+    only when no demo sandbox is open on any of its tiers and no tier on it has been used for the idle window.
+    Each tier records its last use where the others can read it. The cost is a longer idle runtime: up to
+    sandbox.idle_ttl after the last request, then the idle window. (Amended 2026-11-04, DEMO SANDBOXES PREPARED
+    ON WAKE:) When the sandbox node starts after idling, it prepares each published demo''s template and
+    stores at once, before any visitor asks, so a visitor who arrives during or after the wake waits only
+    for their own sandbox''s copy, not for the template''s first start as well. A sandbox''s environments
+    are made from the template''s prepared environments rather than rebuilt per sandbox. (Amended 2026-11-04,
+    SANDBOX ENVIRONMENT BUILT AT OPEN:) Opening a sandbox copies its environments'' rows, generation records
+    and synthetic bindings from the template''s prepared environment, and builds each environment''s runtime
+    once during the open, cloned from the template''s, so that no tour step waits on an environment build.
+    (Amended 2026-11-14, EVERY DEMO MUST WORK; TIME TO OPEN IS RELAXED:) Maintainer 2026-11-14, for release
+    509: every demo must open and work, and that gates a release. The time a demo takes to open does not:
+    the bound on a demo opened again is 20 s on the server, in place of the 11 s accepted on 2026-11-03,
+    which was measured on the embedded PostgreSQL and is exceeded in the release''s core lane (9.5 to 13.4
+    s against the compose PostgreSQL). Making the open faster continues as ordinary work. (Amended 2026-11-16,
+    WEBHOOKS AND SCHEDULED TRIGGERS ARE HELD TO PUBLIC DESTINATIONS:) Maintainer 2026-11-16 (''MUST be public
+    address'', ''except in local dev mode''). On a server of many organizations the address a webhook action
+    or a scheduled trigger calls is held to public destinations exactly as a source''s is: when it is saved
+    and at each connection, judged on the resolved address, redirects included. A single-organization install,
+    a local development start among them, is not held, as it is not for sources: calling its own internal
+    services is the use case there. (Amended 2026-11-16, SYNCING AND METADATA-EXPORT ENDPOINTS ARE HELD
+    TO PUBLIC DESTINATIONS:) Maintainer 2026-11-16 (relayed by the audit session). On a server of many organizations
+    the endpoint a catalog sync or a metadata export sends to is held to public destinations as a webhook
+    is, although it is not a source: when it is saved and at each call. A single-organization install is
+    not held. (Amended 2026-11-16, THE SANDBOX TIER''S PUBLIC INVITE IS PART OF THE DEPLOYMENT; ONLY A RESET
+    WIPES ACCOUNTS:) Maintainer 2026-11-16 (''fix cloud dev'', after a deploy wiped the cloud deployment''s
+    accounts and its public sandbox invite). The sandbox org''s public visitor invite is part of the deployment''s
+    configuration, with a stable token, re-created by every start and every reset, so no deploy removes
+    the link the public site publishes. Deploying code or configuration keeps accounts, orgs, invites and
+    the platform-admin claim; only an explicit reset returns a deployment to its first start. (Amended 2026-11-19,
+    TRADE AFFIRMATION DEMO FIGURES:) Maintainer 2026-11-19. The trade affirmation demo reads its desk clock
+    as 2026-11-18 21:15 UTC. A trade''s cutoff is 9 pm New York time on trade date for US trades and 11
+    pm local time for German, French and Dutch trades. A failed settlement accrues 1.25 basis points a day
+    for US trades (as funding cost) and 1 basis point a day for EU trades (the CSDR rate for liquid shares).
+    Polly''s part in the tour uses the existing step kinds: stored Polly answers and a live Explore-agent
+    step. (Amended 2026-11-28, maintainer, start demos faster without more cloud cost.) An idle sandbox
+    VM is suspended rather than stopped, so a wake resumes its running servers instead of rebooting them.
+    A visit to a demo whose VM is off or suspended wakes it within 5 seconds of the request, never after
+    a long connect wait. Suspended state bills disk and stored memory only. (Amended 2026-11-29, recommended
+    option accepted) Demo templates are prepared in this order. Demos with an order in demo.yaml come first,
+    lowest first (Start here), then demos a visitor asked for in the order asked, then the rest in the order
+    queued, then templates that failed. A failed template is not retried by itself. It is queued again,
+    at the back, only when an open asks for it, and until a worker takes it a visitor is refused by name
+    with its failure, not left waiting. (Amended 2026-11-30, maintainer accepts recommended option) A VM
+    suspended mid-transaction must not leave its sessions holding locks. Every control-plane PostgreSQL
+    connection sets idle_in_transaction_session_timeout to 60 seconds, so the server ends any transaction
+    left idle that long and frees its locks, whatever froze the client (a VM suspend, a hung thread). After
+    a resume, the cut session fails once and the pools reconnect. (Amended 2026-11-30, maintainer) Supersedes
+    the 2026-11-29 rule that a failed template is not retried by itself. A template that fails to prepare
+    goes back on the build queue by itself after 2 minutes, at most 5 times, each attempt logged with its
+    cause; until a worker takes it, a visitor is refused by name with its failure. A live-landing template
+    waits up to 120 seconds for the demo stores'' Kafka to accept a bootstrap with every partition led before
+    its preparation fails. (Amended 2026-11-30, maintainer; highest priority) Demos must work with no human
+    intervention. Every dataset a demo reads, including every replica any of its tables, views or tour steps
+    can read (not only tables always read from a replica), is built into its template before the template
+    is ready, and a visitor''s sandbox opens with all of them built, so no read in a demo waits on a replica
+    build. After either machine reboots, every demo service, store and template comes back by itself and
+    every published demo opens without anyone acting. A deploy verifies that every published demo opens
+    and answers its tour, not only one. (Amended 2026-11-30, maintainer) Supersedes the single-worker sandbox
+    tier process. Each demo template and each visitor sandbox runs in its own Python process on the sandbox
+    machine, started when the template is prepared or the sandbox opens and stopped when it closes or idles;
+    the UI server routes each sandbox host to its own process. A template''s background landing and refresh
+    never run in a visitor''s process, so it cannot slow a visitor''s queries. Exactly one process ever
+    opens a given DuckDB file. (Amended 2026-11-30, maintainer accepts recommended option) Refines the process-per-sandbox
+    rule of 72b0ac7751. A DuckDB file is never open in two processes at the same time. A sandbox is opened
+    in its template''s process, which writes the new sandbox''s file from the template''s data and closes
+    it; only then is the sandbox''s own process started, and it owns that file from then on. (Amended 2026-11-30,
+    recommended option accepted) With one process per sandbox, a sandbox of a demo that searches by meaning
+    loads its embedding model when its first search asks for it, never at start; a sandbox that is not searched
+    holds no model. All demo templates stay resident on the sandbox VM, sized e2-highmem-8 (maintainer 2026-11-30).
+    (Amended 2026-12-01, maintainer, supersedes loading the embedding model on first search only) A sandbox
+    or template process preloads an embedding model only when its demo declares one, so the first search
+    stays inside its request timeout. A process whose demo declares none loads neither torch nor spaCy.
+    (Amended 2026-12-01, maintainer) Each sandbox child''s pgwire servers (code-source sidecars and connector
+    servers) listen only on a block of ports of its own. The supervisor divides the deployment''s PROVISA_SANDBOX_PGWIRE_PORTS
+    range into equal blocks, one per child port, and gives each child its block as PROVISA_PGWIRE_PORTS;
+    the deployed range gives each child 16 ports. A server past a child''s block is refused naming the source
+    and the block, and a process given no block scans from the default ports. (Amended 2026-12-02, maintainer)
+    The sandbox supervisor starts at most PROVISA_SANDBOX_STARTS_AT_ONCE children at a time, deployed as
+    the sandbox VM''s CPU count. A start past it waits its turn, a child a visitor''s request needs (its
+    sandbox, or its demo''s template) ahead of every template being prepared in the background. A child''s
+    240-second ready limit counts from its own start, not from its wait in the queue. (Amended 2026-12-02,
+    maintainer) While a visitor''s demo waits for a start slot, the page says all demo servers are busy,
+    shows the visitor''s place in line, updated live as starts ahead of it begin, and an estimated wait
+    from the recent average start time once there is enough history, and says the demo starts by itself
+    with nothing to do. It is shown as a normal waiting state, not an error, and gives way to the demo''s
+    preparing progress when its start begins. (Amended 2026-12-05, maintainer, DEMO BUNDLES ARE PINNED:)
+    A server runs only the demo bundles built for the code it runs: the pinned bundle version travels with
+    the build (release, or the deployed commit), and the demo-stores sync fetches that version, never the
+    most recent build. A newer bundle reaches a server only with the code that built it, in the same deploy.
+    (cloud.provisa.dev lost its profiling and streaming demos on 2026-12-04 when a bundle built from main
+    was pulled under older code.) (Amended 2026-12-05, maintainer, NO DOWNLOAD AT RUN TIME:) A running server
+    never fetches demo bundles. The pinned bundles arrive with the code, in the same step: the deploy that
+    ships the code (deploy-cloud) or the install that lays it down (first launch, release install) fetches
+    each pinned version once into the node''s local bundle store, keyed by version, so a redeploy of the
+    same version fetches nothing; bundles stay out of the container image because of their size. The periodic
+    demo-stores sync timer is removed; the sandbox tier serves what is in the local store and refuses by
+    name a demo whose pinned version is absent. (Amended 2026-12-05, maintainer, THE DEMO TIER IS A CONTAINER
+    IMAGE; supersedes NO DOWNLOAD AT RUN TIME and the pin file as the delivery path:) The sandbox tier (and
+    the regions tier) runs a demo image built per release, and per deployed commit for cloud.provisa.dev:
+    the release''s app image with that build''s published demo bundles baked in and each demo template already
+    prepared, so a node fetches nothing and prepares nothing at run time. A template that fails to prepare
+    fails the image build, never a running server. Code and demos cannot drift because they are one image;
+    a rollback runs the previous image. Large demo data may sit in a separate data layer so a code-only
+    change does not re-push it. The demo-stores sync, its timer and run-time bundle pulls are removed. (Amended
+    2026-12-08, lead, accepted recommendation from demo-image-patch-517) The demo image of a deployed commit
+    is published by a push to main or by a manual build of that commit dispatched with publish set; a manual
+    build without publish builds and checks the image and publishes nothing. A cloud patch over a release
+    builds its commit''s image this way. Preparing a template runs no scheduled job of the template (a profiler
+    source''s cron included), so the prepared template is the same whatever time of day the image is built.
+    (Amended 2026-12-05, maintainer accepted recommendation, SANDBOX DISK BOUNDED:) The sandbox tier keeps
+    its usage records (trace telemetry) for a retention window, default 7 days, set by the operator setting
+    sandbox.telemetry_retention_days on the settings page; housekeeping removes whole older days. Each sandbox
+    deploy removes images no longer in use and the build cache, and every demo-store container log is capped
+    (100 MB, 3 files), so the sandbox disk cannot fill and stall the demo stores. (Amended 2026-12-05, maintainer
+    accepted recommendation, HOW THE DEMO IMAGE IS PREPARED:) A build job (CI, with docker) starts the demo
+    stores from the staged bundles, prepares each template against a throwaway control plane, and exports
+    each prepared template (its DuckDB file and its control-plane rows); the demo image carries those exports,
+    and a template that fails to prepare fails the job and the image. At start the tier imports each prepared
+    template (a file copy and a row insert: no landing, profiling or scanning) and refuses by name one that
+    is absent. The demo image carries each demo bundle chosen as the newest built from the image''s commit
+    or an ancestor, recorded in demo-image.json. The demo stores start once at node start and at deploy
+    from the image''s bundles through one oneshot unit; there is no sync, timer, path unit, on-demand start
+    or pull. (Amended 2026-12-06, maintainer accepted recommendation, CONTROL DB LOAD:) An idle visitor
+    sandbox is deleted after 30 minutes without use by default (sandbox.idle_ttl); templates are not reaped.
+    A sandbox open reads its schema''s own relations, never a whole-catalog scan, so its cost does not grow
+    with the number of open sandboxes. (Amended 2026-12-06, maintainer accepted recommendations, DEMO STORES
+    FROM THE IMAGE; supersedes A VISITOR WAITS, PREPARED ON WAKE and heal-on-resume:) The demo stores start
+    at node start and at deploy from the image''s bundles (one oneshot unit); there is no request, linger,
+    in-use handshake or resume signal between tier and node. Healing stores after a VM resume is an operator
+    command (demo_stores.py heal), not automatic. A deploy that changes a demo''s version removes the old
+    version''s stores; sandboxes open on it end, as a deploy restarts the tier and reaps sandboxes of another
+    release. (Amended 2026-12-06, maintainer accepted recommendations, PREPARED TEMPLATE EXPORTS:) A prepared
+    template export never carries the org''s vault or encryption key, which are sealed under the build deployment''s
+    key; the importing tier re-seeds the demo''s declared secrets. A template absent from the image or refused
+    at import is refused by name (sandbox.demo_not_prepared); the tier never prepares it at run time. The
+    regions tier''s templates are carried the same way, its region stores included (follow-up); until then
+    the regions tier prepares at start. (Amended 2026-12-08, accepted recommendation, A SANDBOX CHILD RUNS
+    NO DEPLOYMENT BOOT:) A sandbox-tier child process (a demo template''s or a visitor sandbox''s) builds
+    only its own org: it takes no deployment boot lock and never lays out the default org''s schema, seeds
+    the built-in sources or rebuilds the org registry view at its start. The deployment boot runs once for
+    the tier, at the supervisor''s start. A child''s start time does not grow with the number of demos or
+    sandboxes running. (Amended 2026-12-08, lead, accepted recommendation B from the sandbox-control-db-load
+    report) A demo template''s child process stops when no sandbox of that demo is open and the template
+    has had no request for sandbox.idle_ttl, releasing its memory and its control-database connections;
+    opening the demo starts the template again before its sandbox is copied, so a visitor still meets an
+    opened sandbox, after the template''s start time. (Amended 2026-12-12, A LOCK''S HOLDER THAT STOPS MOVING
+    GIVES IT UP:) A control-plane lock is never held without bound. A connection whose other end has gone
+    silent, as when a machine is suspended, is noticed in about one minute, by the server and by the client.
+    A holder that finishes no statement for 240 seconds has its statement cancelled, its connection ended
+    and its lock released; one that keeps finishing statements keeps its lock however long it takes. Waiters
+    wait 300 seconds. The boot lock is bounded at 1,500 seconds for the whole boot, and its waiters wait
+    1,800; a boot that passes the bound fails. Work done on other connections under a lock (an idempotent
+    request, a catalog publication) is bounded at 3,600 seconds. Only the holder''s own process gives a
+    lock up: it is never taken from it. (Amended 2026-12-12, maintainer, THE CLOUD READS ITS IMAGES FROM
+    GOOGLE CLOUD:) The demo image and the two engine images (the Trino engine and Zaychik) that cloud.provisa.dev
+    runs are read from a registry in the same Google Cloud project, by the demo server and the engine nodes
+    with their own service accounts: no GitHub login and no public package is needed. The build publishes
+    a commit''s demo image there, and the release its engine images; the GitHub packages are where customers
+    get a release''s images. Before the deploy changes anything it checks that the demo server and the engine
+    nodes can read the images, and the demo image is on the server before the new code is. The registry
+    keeps the images of the last few deploys, and any image a running engine uses, and removes older ones.
+    (Amended 2026-12-13, maintainer, THE PUBLIC SANDBOX INVITE NEEDS NO ACCOUNT:) The public site''s "Use
+    your own data" link carries the sandbox org''s public invite. Opening it needs no account and shows
+    no sign-in page: it creates a one-off sandbox for that visitor, as opening a live demo does, whatever
+    login the browser already holds, and leaves that login as it was. The visitor can connect their own
+    sources in it, under the limits and the public-destination rule of every sandbox, and it is deleted
+    after the idle time. Every other invitation still needs an account. (Amended 2026-12-13, A SANDBOX THAT
+    IS OVER SAYS SO.) Lead decision 2026-12-13, open to the maintainer; reported by the maintainer on cloud.provisa.dev.
+    A live demo''s visitor is never sent to the sign-in page. A sandbox that has ended, or whose address
+    is opened in a tab that does not hold its visit, shows a page saying the sandbox has ended or is open
+    in another tab, with a button that opens the demo again. The page does not say more about a sandbox
+    than that. (Amended 2026-12-14, maintainer asked for a faster start, A COLD OPEN STARTS BOTH PROCESSES
+    AT ONCE, AND A VISITOR IS TOLD THEIR PLACE:) When a demo has no process ready, the process of its template
+    and the process of the sandbox start together, not one after the other, and one that nobody takes is
+    stopped after 5 minutes. While the template waits its turn the visitor is told their place in line,
+    with an estimate once enough turns have been timed. The page states the usual time as under a minute,
+    or up to three minutes when the demo server is busy. Every open writes one log line with the time of
+    each stage, for a refusal too. (Amended 2026-12-21, maintainer) Only a person wakes a sleeping coordinator:
+    the front door wakes it only on a same-origin POST /__front-door/wake from its own waiting page''s script,
+    on the browser port (Origin equal to the site, Sec-Fetch-Site same-origin when sent). Any other hit,
+    on any port, wakes nothing: HTTPS requests get the waiting page or the 503 JSON, a pgwire client is
+    refused with an error saying to open the web UI first, and Bolt, Flight and gRPC clients are closed.
+    A plain visit to a demo path no longer starts the sandbox VM; the waiting page''s wake request does.
+    The status port''s token-protected wake for deploys is unchanged. This supersedes any hit or any public
+    visitor waking the coordinator. (Amended 2026-12-24, lead:) A TEMPLATE IS MADE ONLY FROM VIEWS THAT
+    ARE BUILT. A demo''s template is refused, naming the view, while a view of it has a recorded error,
+    a refresh under way, or a history with no finished build. A process that is stopping starts no refresh
+    and waits for those running. In the image build every demo''s tour is walked by the same code as the
+    deploy''s walk; there alone a view outside its load window is no failure. A view still being built fails
+    a walk at once, by name. (Amended 2026-12-28, maintainer: a live demo that a visitor opens from the
+    demo page is counted. Asked how visits are counted, the maintainer chose "Open the demo"; asked how
+    long the records are kept, "12 months". A record holds which demo it was, the label on the link or the
+    host of the site that held it, the sandbox''s random id, the time it was opened and the time of the
+    first query. It holds nothing about the visitor: no name, email address, IP address or query text. Records
+    are deleted after 12 months, and the privacy page says what is recorded and for how long. Counting never
+    holds up or fails the opening of a demo.) (Amended 2026-12-31, lead:) The transaction that holds a graph
+    session while a projection is read may stay idle for 60 seconds plus the time its request has left,
+    because the read it waits for is its own; every other transaction keeps the 60 seconds. (Amended 2027-01-01,
+    lead, as built:) The sandbox server keeps and refreshes copies, runs builds and runs the event loop
+    only for its own organizations, never for the deployment''s.'
   use_case: A visitor to provisa.dev picks a scenario close to their own (a web shop's logs, say) and is querying it in Provisa a few seconds later, without an account.
   scenario: 'Given demo/named/weblogs/demo.yaml says published: true
 
@@ -91161,11 +91473,16 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: glossary-tags-ontology-terms
   priority: SHOULD
   type: behavioral
-  description: 'A term can be linked to the commands that carry it out, as it is bound to the tables and columns that
-    hold its data. A process, policy or operational term ("close of day", "refresh customer 360") names the governed
-    commands that perform it; the link is a steward''s, kept with the term''s other links, and shown on the term and on
-    the command. Term discovery returns a term''s linked commands; an agent reaches a command from its term and invokes
-    it under the command''s own grants. A linked command does not make a term grounded: grounding stays a path to data.'
+  description: 'A term can be linked to the commands that carry it out, as it is bound to the tables and
+    columns that hold its data. A process, policy or operational term ("close of day", "refresh customer
+    360") names the governed commands that perform it; the link is a steward''s, kept with the term''s other
+    links, and shown on the term and on the command. Term discovery returns a term''s linked commands; an
+    agent reaches a command from its term and invokes it under the command''s own grants. A linked command
+    does not make a term grounded: grounding stays a path to data. (Amended 2026-12-31, recommended option
+    applied:) A retired term keeps its command links as its record, as it keeps its experts; its successor
+    does not take them. Loading or merging a configuration that removes a command takes that command''s
+    links from the terms the target keeps, and an incoming file that links a term to an unknown command
+    is refused.'
   scenario: 'Given an approved term "refresh customer 360" linked to the command refresh_customer_360
     When an agent searches terms for "refresh customer 360"
     Then the result names the command, and the agent may invoke it if its role holds the command''s grant'

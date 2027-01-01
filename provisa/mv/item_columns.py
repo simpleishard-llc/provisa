@@ -112,9 +112,9 @@ _DUCKDB = frozenset(
     list_unique list_value list_var_pop list_var_samp list_where list_zip listagg ln log log10
     log2 lower ltrim lttb mad make_timestamp_ms make_timestamp_ns make_type map map_concat
     map_contains map_contains_entry map_contains_value map_entries map_extract map_extract_value
-    map_from_entries map_keys map_to_pg_oid map_values max max_by md5_number md5_number_lower
-    md5_number_upper mean median microsecond millennium millisecond min min_by minute mismatches
-    mod month monthname multiply nanosecond nextafter nfc_normalize normalized_interval
+    map_from_entries map_keys map_to_pg_oid map_type_id_to_pg_oid map_values max max_by
+    md5_number md5_number_lower md5_number_upper mean median microsecond millennium millisecond
+    min min_by minute mismatches mod month monthname multiply nanosecond nextafter nfc_normalize normalized_interval
     not_ilike_escape not_like_escape nullif ord overlay parse_dirname parse_dirpath
     parse_duckdb_log_message parse_filename parse_formatted_bytes parse_path path_join pow power
     prefix printf product quantile quantile_cont quantile_disc quarter random range reduce

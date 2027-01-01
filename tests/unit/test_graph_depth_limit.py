@@ -22,9 +22,11 @@ import pytest
 from provisa.core.statement_warnings import NoWarningChannel, collecting
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.assembler import take_cut
+from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 from provisa.gql.translator import cypher_to_sql
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind
-from tests.unit.test_cypher_min_hops import _orders, _people, _sql
+from tests.unit.ephemeral_harness import Session
+from tests.unit.test_cypher_min_hops import _node, _orders, _people, _rel, _sql
 
 
 @pytest.fixture
@@ -100,6 +102,43 @@ def test_a_flat_path_is_cut_when_the_schema_has_a_longer_path(monkeypatch):
     assert '"customer_id"' not in cut and f"THEN 1 ELSE 0 END AS {CUT_COLUMN}" in cut
     monkeypatch.setenv("PROVISA_GRAPH_DEPTH_LIMIT", "2")
     assert CUT_COLUMN not in _sql("MATCH (o:Order)-[*1..]->(c:City) RETURN o.name", _orders())
+
+
+def test_a_flat_path_is_cut_when_the_next_longer_path_is_two_hops_past_the_limit(monkeypatch):
+    """Order to City in one hop, and in three by way of Customer and Region: none of two."""
+    tables = {
+        "Order": "orders",
+        "Customer": "customers",
+        "Region": "regions",
+        "City": "cities",
+    }
+    lm = CypherLabelMap(
+        nodes={label: _node(label, table) for label, table in tables.items()},
+        relationships={
+            "SHIPS_TO": _rel("SHIPS_TO", "Order", "City", "ship_city_id"),
+            "PLACED_BY": _rel("PLACED_BY", "Order", "Customer", "customer_id"),
+            "LIVES_IN": _rel("LIVES_IN", "Customer", "Region", "region_id"),
+            "HAS": _rel("HAS", "Region", "City", "city_id"),
+        },
+    )
+    read = "MATCH (o:Order)-[*1..]->(c:City) RETURN o.name"
+    for limit, cut in (("1", True), ("2", True), ("3", False)):
+        monkeypatch.setenv("PROVISA_GRAPH_DEPTH_LIMIT", limit)
+        assert (CUT_COLUMN in _sql(read, lm)) is cut, limit
+
+
+def test_a_walk_written_out_is_cut_when_the_schema_has_a_longer_one(monkeypatch):
+    """Two people who own one pet are two hops apart, and no walk over OWNS is longer."""
+    owns = RelationshipMapping("OWNS", "Person", "Pet", "petId", "id", "pet")
+    model = {
+        "Person": ({"id": "integer", "name": "text", "petId": "integer"}, ""),
+        "Pet": ({"id": "integer", "name": "text"}, ""),
+    }
+    lm = Session(monkeypatch, model, relationships=[owns]).model
+    read = "MATCH (z:Person)-[*1..]-(g:Person) RETURN z.name, g.name"
+    for limit, cut in (("1", True), ("2", False)):
+        monkeypatch.setenv("PROVISA_GRAPH_DEPTH_LIMIT", limit)
+        assert (CUT_COLUMN in _sql(read, lm)) is cut, limit
 
 
 @pytest.mark.usefixtures("limit3")
