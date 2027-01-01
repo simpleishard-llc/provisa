@@ -41,8 +41,6 @@ reasons:
     defect: 'Failed: Timeout >N.0s'
   assertionerror-regex-pattern-did-not-match:
     defect: 'AssertionError: Regex pattern did not match.'
-  failed-unexpected-poll-result-n:
-    defect: 'Failed: unexpected poll result: N'
   assertionerror-assert-n-connstatus-bad-n:
     defect: 'AssertionError: assert N == <ConnStatus.BAD: N>'
   psycopg-operationalerror-password-encryption-fai:
@@ -382,8 +380,6 @@ expected:
   tests.pq.test_pgconn::test_cancel_conn_blocking: failed-timeout-n-0s
   tests.pq.test_pgconn::test_cancel_conn_nonblocking: failed-timeout-n-0s
   tests.pq.test_pgconn::test_change_password_error: assertionerror-regex-pattern-did-not-match
-  tests.pq.test_pgconn::test_connect_async_bad: failed-unexpected-poll-result-n
-  tests.pq.test_pgconn::test_connectdb_error: assertionerror-assert-n-connstatus-bad-n
   tests.pq.test_pgconn::test_encoding: assertionerror-assert-b-b
   tests.pq.test_pgconn::test_encrypt_password_query: psycopg-operationalerror-password-encryption-fai
   tests.pq.test_pgconn::test_notify: attributeerror-object-has-no-attribute
@@ -474,7 +470,6 @@ expected:
   tests.test_connection::test_broken_connection: assert-false
   tests.test_connection::test_commit: assertionerror-assert-none-b
   tests.test_connection::test_commit_error: psycopg-errors-featurenotsupported-drop-table-is
-  tests.test_connection::test_connect_bad: failed-did-not-raise-operationalerror
   tests.test_connection::test_context_commit: failed-on-setup-with
   tests.test_connection::test_context_inerror_rollback_no_clobber: psycopg-errors-internalerror-invalid-input-error
   tests.test_connection::test_context_rollback: failed-on-setup-with
@@ -502,7 +497,6 @@ expected:
   tests.test_connection_async::test_broken_connection[asyncio]: assert-false
   tests.test_connection_async::test_commit[asyncio]: assertionerror-assert-none-b
   tests.test_connection_async::test_commit_error[asyncio]: psycopg-errors-featurenotsupported-drop-table-is
-  tests.test_connection_async::test_connect_bad[asyncio]: failed-did-not-raise-operationalerror
   tests.test_connection_async::test_context_commit[asyncio]: failed-on-setup-with
   tests.test_connection_async::test_context_inerror_rollback_no_clobber[asyncio]: psycopg-errors-internalerror-invalid-input-error
   tests.test_connection_async::test_context_rollback[asyncio]: failed-on-setup-with
@@ -1317,8 +1311,6 @@ expected:
   tests.test_errors::test_error_pickle: assert-false
   tests.test_errors::test_exception_class: assert-false
   tests.test_errors::test_exception_class_fallback: assert-class-is-class
-  tests.test_errors::test_pgconn_error: failed-did-not-raise-operationalerror
-  tests.test_errors::test_pgconn_error_pickle: failed-did-not-raise-operationalerror
   tests.test_errors::test_pgresult: assertionerror-assert-b-b
   tests.test_errors::test_pgresult_pickle: assertionerror-assert
   tests.test_errors::test_query_context: assertionerror-v006-relation-is-not-a-registered
@@ -1725,8 +1717,6 @@ expected:
   tests.test_typeinfo::test_fetch_async[asyncio-utf8-None-name1]: attributeerror-object-has-no-attribute
   tests.test_typeinfo::test_fetch_by_schema_qualified_string[name1]: psycopg-errors-featurenotsupported-create-schema
   tests.test_typeinfo::test_fetch_by_schema_qualified_string[testschema.testtype]: psycopg-errors-featurenotsupported-create-schema
-  tests.test_waiting::test_wait_conn_bad: failed-did-not-raise-operationalerror
-  tests.test_waiting_async::test_wait_conn_bad[asyncio]: failed-did-not-raise-operationalerror
   tests.types.test_array::test_all_chars[0-b]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_array::test_all_chars[0-s]: assert
   tests.types.test_array::test_all_chars[0-t]: assert
