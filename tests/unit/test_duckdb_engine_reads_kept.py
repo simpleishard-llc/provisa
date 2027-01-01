@@ -568,7 +568,10 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, rec
         assert late.status == 504
         assert late == pythons
         told = ("status_code", "table_names", "query_hash", "enforced", "sources")
-        [its], [pythons_own] = kept, records.rest()
+        pythons_rows = records.rest()
+        # One record each, the request's: a failure here shows what else was recorded.
+        assert (len(kept), len(pythons_rows)) == (1, 1), (kept, pythons_rows)
+        [its], [pythons_own] = kept, pythons_rows
         assert {k: its[k] for k in told} == {k: pythons_own[k] for k in told}
         assert its["status_code"] == 504
         assert _ask(server, _JOINED, {"n": 1}).status == 200
