@@ -355,6 +355,9 @@ class _LentEngine(_Engine):
     def lends(self, statement, *, streamed: bool = False) -> bool:
         return True
 
+    def names_its_databases(self, statement) -> bool:
+        return False
+
     def execute_engine_lent(self, statement, *, authorization=None):
         return self.cursor
 

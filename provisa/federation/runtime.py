@@ -457,6 +457,12 @@ class EngineRuntime:  # REQ-825, REQ-840
         they may be more than one batch."""
         return self._backend.lends(self._state, statement, streamed=streamed)
 
+    def names_its_databases(self, statement: "BoundStatement") -> bool:
+        """REQ-2404: whether ``statement``, one the engine :meth:`lends`, may call a function or an
+        operator its database defines under a name of the engine's own, which has it read as any
+        other. Waits for the engine: never called on the event loop."""
+        return self._backend.names_its_databases(self._state, statement)
+
     def execute_engine_lent(
         self,
         statement: "BoundStatement",
@@ -494,6 +500,11 @@ class EngineRuntime:  # REQ-825, REQ-840
     def keeps(self, tree: "exp.Expr") -> bool:
         """REQ-2404: whether the engine's own driver runs a kept read of the lowered ``tree``."""
         return self._backend.keeps(self._state, tree)
+
+    def defines(self, tree: "exp.Expr") -> bool:
+        """REQ-2404: whether all the lowered ``tree`` calls is the engine's own, or Provisa's
+        (``server_functions.acts_on_its_server``)."""
+        return self._backend.defines(self._state, tree)
 
     def execute_engine_kept(
         self,

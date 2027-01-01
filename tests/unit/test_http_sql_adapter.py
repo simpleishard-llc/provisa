@@ -24,6 +24,7 @@ import urllib.parse
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import psutil
@@ -445,7 +446,6 @@ _ROWS = "SELECT id FROM sales.orders ORDER BY id"
         (f"{_ROWS}; {_ROWS}", None, {}),
         ("SELECT id, id FROM sales.orders ORDER BY id", None, {}),
         ("SELECT costs FROM sales.kinds ORDER BY id", None, {}),
-        ("SELECT now() AS at", None, {}),
         ("SELECT id FROM sales.orders WHERE id = $1", [1, 2], {}),
         ("SELECT nothing FROM sales.orders", None, {}),
         ("SELECT id FROM sales.nowhere", None, {}),
@@ -457,8 +457,27 @@ _ROWS = "SELECT id FROM sales.orders ORDER BY id"
 def test_what_only_python_answers_is_never_kept(server, sql, params, how):
     pythons = _ask(server, sql, params, **how, **_PYTHONS)
     answer = _never_kept(server, sql, params, **how)
-    if "now()" not in sql and "X-Provisa-Stats" not in how:
+    if "X-Provisa-Stats" not in how:
         assert answer == pythons
+
+
+def test_a_read_of_no_table_is_kept_and_run_for_each_request(server):
+    """The engine runs it, so it is kept (REQ-2404), and no request is given another's time."""
+    sql = "SELECT now() AS at"
+
+    def told(answer: Answer) -> tuple[datetime, dict[str, Any]]:
+        document = json.loads(answer.body)
+        [row] = document["data"].pop("sql")
+        assert answer.status == 200 and list(row) == ["at"]
+        return datetime.fromisoformat(row["at"]), document
+
+    before, pythons = told(_ask(server, sql, **_PYTHONS))
+    _kept(server, sql)
+    served = _state(server)["served"]
+    first, second = (told(_ask(server, sql)) for _ in range(2))
+    assert _state(server)["served"] == served + 2
+    assert before < first[0] < second[0]
+    assert first[1] == second[1] == pythons
 
 
 def test_a_body_that_names_the_role_it_is_sent_as_is_kept(server):

@@ -1638,7 +1638,7 @@ def _kept_field(
             compiled.agg_alias if compiled.is_aggregate else None,
         )
         if engine is not None:
-            read = _EngineRead.of(plan, engine, *how)
+            read = _EngineRead.of(plan, engine, plan.physical_tree, *how)
         else:
             # REQ-2152: whose names an error is told in.
             statement = replace(plan.direct, served=plan.ctx)
@@ -1689,6 +1689,10 @@ class _DriverRead:
     kind: str  # "rows", "one" or "aggregate"
     limit: int | None
     alias: str | None
+
+    def writer(self) -> Any:  # noqa: ANN401 -- graphql.FieldWriter
+        """What writes its rows a batch at a time."""
+        return _rows_writer(self)
 
     def answer(self, job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
         """Runs the statement with ``job``'s values, and hands ``job`` the field's text."""
@@ -1744,13 +1748,18 @@ class _EngineRead:
     alias: str | None
 
     @classmethod
-    def of(cls, plan: Any, engine: Any, *how: Any) -> _EngineRead:  # noqa: ANN401 -- _Plan
+    def of(cls, plan: Any, engine: Any, tree: Any, *how: Any) -> _EngineRead:  # noqa: ANN401
+        """``tree``: ``plan``'s physical tree, or the same with a tighter bound of its rows."""
         from provisa.core.request_context import active_env, require_current_org
         from provisa.federation.execution_auth import plan_authorization
 
         authorization = plan_authorization(plan)
-        tree, served = plan.physical_tree, plan.ctx
-        return cls(engine, tree, served, authorization, require_current_org(), active_env(), *how)
+        org_id, env = require_current_org(), active_env()
+        return cls(engine, tree, plan.ctx, authorization, org_id, env, *how)
+
+    def writer(self) -> Any:  # noqa: ANN401 -- graphql.FieldWriter
+        """What writes its rows a batch at a time."""
+        return _rows_writer(self)
 
     def answer(self, job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
         """Runs the statement with ``job``'s values, and hands ``job`` the field's text."""
@@ -1790,9 +1799,62 @@ class _EngineRead:
         return None
 
 
+@dataclass(frozen=True)
+class _EngineStatement(_EngineRead):
+    """A kept ``/data/sql`` statement as the engine's own driver runs it: its rows as
+    ``json_response.dumps`` writes them. ``columns``: each one's name, whether its values are
+    written as integers, and whether as the JSON their text holds."""
+
+    exact: bool = False  # REQ-2171: whether a decimal is written as text
+
+    def writer(self) -> Any:  # noqa: ANN401 -- graphql.FieldWriter
+        from provisa.executor.json_encoders import _encoders
+
+        return _encoders().graphql.open_statement(self.columns, self.exact)
+
+
+def engine_statement_field(
+    plan: Any,  # noqa: ANN401 -- _Plan
+    tree: Any,  # noqa: ANN401 -- its physical tree, its rows bounded
+    state: Any,  # noqa: ANN401
+    opens: bytes,
+    template: bind.Template,
+    columns: list[tuple[str, bool, bool]],
+    *,
+    cut_at: int | None,
+    record: AuditRecord | None,
+) -> http_graphql.Field:
+    """A ``/data/sql`` statement the engine's own driver runs, as the adapter answers it (REQ-2404).
+    ``columns``: as :class:`_EngineStatement`'s."""
+    from provisa.core.settings_catalog_responses import exact_decimals
+
+    assert _serving is not None  # http_sql.ObservedStatement.keep_answered
+    run = kept_reads.run_of(plan, state)
+    assert isinstance(run, kept_reads.OnLine)  # the engine has a kept_line
+    how = (columns, None, "rows", None, None, exact_decimals())
+    return http_graphql.Field.by_python(
+        opens,
+        template,
+        _serving.lines.line(run.driver, run.name),
+        _EngineStatement.of(plan, state.federation_engine, tree, *how),
+        list=True,
+        cut_at=cut_at,
+        replicas=kept_reads.judged_replicas(plan),
+        record=record,
+        stats=None,
+    )
+
+
 def _held(batches: Iterator[Any]) -> Iterator[Any]:
     """The Arrow batches that hold rows."""
     return (batch for batch in batches if batch.num_rows)
+
+
+def _rows_writer(read: _DriverRead | _EngineRead) -> Any:  # noqa: ANN401 -- graphql.FieldWriter
+    """What writes the rows of a root field's list."""
+    from provisa.executor.json_encoders import _encoders, plan_tuples
+
+    return _encoders().graphql.open_field(plan_tuples(read.columns, read.written_by), read.limit)
 
 
 def _write_field(
@@ -1805,18 +1867,14 @@ def _write_field(
     them as the encoders read them."""
     from provisa.executor.json_encoders import (
         _encoded,
-        _encoders,
         graphql_aggregate,
         graphql_field,
-        plan_tuples,
         single_row_body,
     )
 
     rows_read = 0
     if read.kind == "rows":
-        writer = _encoders().graphql.open_field(
-            plan_tuples(read.columns, read.written_by), read.limit
-        )
+        writer = read.writer()
         for batch in batches:
             rows_read += len(batch)
             text = kept_reads.writing(lambda: _encoded(lambda: writer.push(source([batch]))))

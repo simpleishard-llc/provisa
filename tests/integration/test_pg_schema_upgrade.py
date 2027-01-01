@@ -692,6 +692,7 @@ _CREATE_ONLY = {
         "id entity hub_key domain_id table_name column_name raw_value reason excluded_by "
         "excluded_at reversed reversal_reason reversed_by reversed_at tenant_id"
     ),
+    "entity_held_decisions": "entity hub_key decision decided_by decided_at tenant_id",
     "entity_groundings": (
         "table_id column_name term_id role key_space survivorship confirmed_by "
         "confirmed_at tenant_id"
