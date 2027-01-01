@@ -51,6 +51,9 @@ class FakeSubject:
     def freshness_token(self) -> str | None:
         return self.token
 
+    def freshness_error(self) -> str | None:
+        return None  # REQ-858: no command answers for it
+
     def refresh_token(self) -> str | None:
         return self.baseline
 

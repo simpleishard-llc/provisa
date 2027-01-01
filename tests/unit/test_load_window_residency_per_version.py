@@ -226,6 +226,7 @@ def _table(i: int, sid: str, source_id: str | None = None) -> SimpleNamespace:
         row_materialize=False,
         read_wait=None,
         freshness_gate=None,
+        probe_type=None,
         columns=[],
         cache_ttl=300,
         role_ttl={},

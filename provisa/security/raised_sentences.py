@@ -36,6 +36,7 @@ STATES = frozenset(
 #: Each SQLSTATE's sentences.
 _RAISED_WITH = {
     "21000": """
+        MERGE command cannot affect row a second time
         more than one value returned by column XPath expression
     """,
     "22000": """

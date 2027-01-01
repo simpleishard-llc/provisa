@@ -157,7 +157,7 @@ async def test_an_apply_leaves_the_orgs_policy_its_own(runtime, monkeypatch):
 
     seen: list[tuple[bool | None, str]] = []
 
-    async def _apply(config, conn, engine, *, naming_by) -> list[str]:
+    async def _apply(config, conn, engine, *, naming_by, contract_right) -> list[str]:
         domain_policy.configure(False, "applied")
         seen.append(domain_policy.snapshot())
         return []

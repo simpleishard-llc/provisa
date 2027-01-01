@@ -22,7 +22,8 @@
       "template_column_not_returned": "コマンド {{name}}: テンプレート {{template}} には列 {{column}} が必要ですが、コマンドはこの列を返しません",
       "definition_refused": "コマンド '{{name}}' を保存できません: {{reason}}",
       "procedure_ambiguous": "コマンド '{{name}}': ソースに '{{function}}' という名前のルーチンが複数あります。呼び出すルーチンの引数名を指定してください。",
-      "procedure_not_listed": "コマンド '{{name}}': ソース '{{source}}' には、コマンドが呼び出せるストアドプロシージャ '{{function}}' がありません。"
+      "procedure_not_listed": "コマンド '{{name}}': ソース '{{source}}' には、コマンドが呼び出せるストアドプロシージャ '{{function}}' がありません。",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",
@@ -366,7 +367,8 @@
       "catalog_view_refused": "{{view}} は meta ドメインのカタログビューであり、データソースのテーブルと同じ 1 つのステートメントでは読み取れません。2 つのステートメントに分けて読み取ってください。",
       "engine_starting": "クエリエンジン {{engine}} はまだ起動中であり、このクエリにはそれが必要です。しばらくしてからもう一度お試しください。",
       "function_unsupported": "{{function}}() には {{dialect}} での対応する形式がありません。",
-      "audit_unavailable": "クエリは実行されませんでした。監査レコードを保存できず、このデプロイメントはレコードなしではクエリを実行しません。しばらくしてからもう一度お試しください。"
+      "audit_unavailable": "クエリは実行されませんでした。監査レコードを保存できず、このデプロイメントはレコードなしではクエリを実行しません。しばらくしてからもう一度お試しください。",
+      "freshness_unknown": "{{table}} が最新かどうかは不明です: {{reason}}"
     },
     "replication": {
       "answer_not_json": "{{table}} のレプリカ用に読み取った応答は有効な JSON ではありません: [{{content_type}}] {{cause}}（応答のバイト {{before_byte}} より前の {{kib}} KiB 内）。",
@@ -649,7 +651,8 @@
       "view_sql_from_entities": "ビュー '{{view}}' のSQLは組織のエンティティから生成されています。エンティティを変更するか、このビューを読み取る独自のビューを作成してください",
       "view_sql_from_library": "ビュー '{{view}}' のSQLはリファレンスライブラリから生成されています。ライブラリの文書を変更するか、このビューを読み取る独自のビューを作成してください",
       "view_sql_from_metrics": "ビュー '{{view}}' のSQLはメトリクスから生成されています。メトリクスを変更するか、構成するメトリクスとディメンションを選び直すか、このビューを読み取る独自のビューを作成してください",
-      "golden_record_materialized": "ビュー '{{view}}' はエンティティ '{{entity}}' のゴールデンレコードを保持しているため、マテリアライズされたままです。採用をやめるにはビューを削除してください"
+      "golden_record_materialized": "ビュー '{{view}}' はエンティティ '{{entity}}' のゴールデンレコードを保持しているため、マテリアライズされたままです。採用をやめるにはビューを削除してください",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -663,7 +666,8 @@
       "unknown_mode": "不明なセキュリティモード「{{mode}}」です",
       "data_residency_refused": "{{object}} のリージョンを設定できません: data_residency の付与は {{value}} を含みません。それを含む data_residency 付与があれば可能です",
       "data_residency_missing": "{{object}} のリージョンを設定できません: 呼び出し元の data_residency 付与はいずれも {{value}} を含みません。それを含む data_residency 付与があれば可能です",
-      "withdraw_residency_refused": "{{object}} を取り下げられません: 保持されている {{value}} を含む data_residency 付与が呼び出し元にありません。それを含む data_residency 付与があれば可能です"
+      "withdraw_residency_refused": "{{object}} を取り下げられません: 保持されている {{value}} を含む data_residency 付与が呼び出し元にありません。それを含む data_residency 付与があれば可能です",
+      "session_value_refused": "セッション値に、どのステートメントにも含めることのできない文字が含まれています"
     },
     "settings": {
       "auth_required": "認証が設定されるまで {{field}} は変更できません。",

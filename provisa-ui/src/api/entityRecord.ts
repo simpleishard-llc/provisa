@@ -40,9 +40,26 @@ export interface AdoptedView extends Omit<GoldenRecordView, "relationships"> {
   columns: { name: string; lineage: string }[];
 }
 
-/** What matched a source row to the record. */
+/** REQ-2375: the rule a source row belongs to its record by. A surrogate: no rule matched the row
+ * to another, so the record is its own, under a key made for it. */
+export type MatchRule =
+  "identity_relationship" | "identifier" | "key" | "name" | "alias" | "surrogate";
+
+/** REQ-2375: a value rows of the record belong by, as one column spells it and the reader reads it.
+ * Each spelling is listed once, however many rows hold it. */
+export interface Spelling extends ColumnPlace {
+  value: string;
+  /** How many of the record's rows hold it. */
+  rows: number;
+  /** The number its equals share; null for a value read masked, which is said to equal nothing. */
+  equals: number | null;
+}
+
+/** Why a source row belongs to the record. */
 export interface MatchEvidence {
-  rung: "locator" | "identifier" | "key" | "name" | "probabilistic";
+  rule: MatchRule;
+  /** The values its rule compared, by their places in the record's spellings. */
+  values: number[];
   /** The identifier's kind, the key's table or the locator's column; null where the match has none
    * or the reader is not served it. */
   key_space: string | null;
@@ -92,6 +109,7 @@ export interface EntityRecord {
     views: AdoptedView[];
   } & Pick<GoldenRecords, "hidden_count" | "domains" | "request_domains">;
   sources: SourceRow[];
+  spellings: Spelling[];
   /** As far as the reader may read the texts, the surest first. */
   mentions: TextMention[];
   /** The type of name found in text whose names are records of the entity. */

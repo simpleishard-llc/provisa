@@ -71,6 +71,7 @@ from provisa.core.environments import PROD, org_schema
 from provisa.core.repositories import retirement
 
 if TYPE_CHECKING:
+    from provisa.core.freshness_contract import ContractRight
     from provisa.core.database import Connection, Database
 
 Tree = dict[str, dict[str, Any]]
@@ -173,10 +174,12 @@ async def merge_model(
     selection: list[str] | None = None,
     agent_right: AgentChangeRight | None = None,
     view_right: MaterializeRight | None = None,
+    contract_right: ContractRight | None = None,
 ) -> MergeReport:
     """Merge ``source_env``'s model into ``target_env``. One transaction: whole or not at all.
     ``agent_right`` is asked for every agent the merge changes in the target (REQ-2465), and
-    ``view_right`` for the views it materializes there (REQ-2516)."""
+    ``view_right`` for the views it materializes there (REQ-2516), and ``contract_right`` for every
+    freshness contract it stores that the target did not hold (REQ-858)."""
     async with db.acquire() as conn, conn.transaction():
         return await _merge(
             conn,
@@ -188,6 +191,7 @@ async def merge_model(
             apply=True,
             agent_right=agent_right,
             view_right=view_right,
+            contract_right=contract_right,
         )
 
 
@@ -202,6 +206,7 @@ async def _merge(
     apply: bool,
     agent_right: AgentChangeRight | None = None,
     view_right: MaterializeRight | None = None,
+    contract_right: ContractRight | None = None,
 ) -> MergeReport:
     src_schema = org_schema(org_id, source_env)
     dst_schema = org_schema(org_id, target_env)
@@ -241,6 +246,7 @@ async def _merge(
         apply=apply,
         agent_right=agent_right,
         view_right=view_right,
+        contract_right=contract_right,
     )
     # The settings are the model's too, and a scoped merge carries the objects it named alone.
     settings = (
