@@ -1,0 +1,12 @@
+{
+  "queryChoice": {
+    "label": "Antwoorden mogen gebruiken",
+    "help": "Wat antwoorden mogen gebruiken",
+    "api": "API",
+    "sql_cypher": "SQL / Cypher",
+    "any_join": "SQL / Cypher, elke join",
+    "api_help": "API: query's die de API-talen kunnen uitdrukken, langs goedgekeurde relaties. Er wordt niets aan toegevoegd.",
+    "sql_cypher_help": "SQL / Cypher: alles van SQL en Cypher, langs goedgekeurde relaties.",
+    "any_join_help": "SQL / Cypher, elke join: alles van SQL en Cypher, en tabellen mogen zonder goedgekeurde relatie worden gekoppeld."
+  }
+}

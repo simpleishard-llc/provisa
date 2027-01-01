@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from provisa.federation.mssql_warehouse_runtime import driver_error
@@ -63,6 +64,14 @@ class _MssqlWarehouseBackend(NativeEngineBackend):
             database=os.environ.get(self._database_env, ""),
             engine_name=self._engine_name,
         )
+
+    @contextmanager
+    def _cache_connection(self, rt: Any) -> Iterator[Any]:
+        """One of the runtime's pooled connections: an ODBC connection serves one statement at a
+        time, and what the session writes is committed as it is written, for the statements that
+        read it on theirs."""
+        with rt.borrowed() as conn:
+            yield conn
 
     async def place_rows(
         self, state: Any, runtime: Any, placed: Sequence[PlacedRows], *, reason: str

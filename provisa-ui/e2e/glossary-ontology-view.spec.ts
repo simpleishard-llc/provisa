@@ -75,8 +75,9 @@ test.describe("the Glossary page's Ontology View, read from the meta domain", ()
     await shows(page.locator('[data-testid="ontology-stage"][data-ready]'), refused, 60_000);
     await expect(page.getByTestId("glossary-list")).toHaveCount(0);
 
+    // REQ-2141: a term's role is keyed with its marker.
     expect(await legend(page, "ontology-stage")).toEqual(
-      expect.arrayContaining(["domain", "property"]),
+      expect.arrayContaining(["domain", "●property"]),
     );
     // The Terms dropdown: retired terms hidden until asked for.
     await expect(page.getByTestId("ontology-terms-menu")).toHaveText("Terms: 4 of 5");

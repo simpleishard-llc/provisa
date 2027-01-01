@@ -1,4 +1,4 @@
-name: pgwire bundle, Trino plugin, Maven jar, JDBC driver Maven and Python runtime wheel cache (main's)
+name: pgwire bundle, Trino plugin, Maven jar, JDBC driver Maven, Python runtime wheel and Rust toolchain cache (main's)
 
 # The pgwire connector bundles in the default branch's cache scope (REQ-294). A run reads the caches
 # of its own ref and of the default branch, never a sibling branch's, so this is the one entry every
@@ -19,6 +19,9 @@ name: pgwire bundle, Trino plugin, Maven jar, JDBC driver Maven and Python runti
 # So is the Maven repository the JDBC driver's verify runs from (.github/actions/jdbc-driver-maven):
 # five branches each held the same 96 MB on 2026-12-23, and a run whose copy was evicted downloaded
 # all of it from Maven Central (Integration suite run 51467634294: HTTP 429).
+#
+# So is the Rust toolchain the unit tests build code sources with (.github/actions/rust-toolchain):
+# each shard fetched its 267 MB from static.rust-lang.org (Unit Tests run 53065272035).
 
 on:
   push:
@@ -44,6 +47,9 @@ on:
       # What the wheels are built from (the action's key for them).
       - "provisa/runtime_deps/python_runtime_wheels.py"
       - "packaging/python-runtime/build_wheels.py"
+      - ".github/actions/rust-toolchain/**"
+      # Its pins (the action's key moves with the toolchain's alone).
+      - "provisa/runtime_deps/code_runtimes.py"
       - ".github/workflows/pgwire-bundle-cache.yml"
   schedule:
     - cron: "41 * * * *"
@@ -123,3 +129,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/python-runtime-wheels
+
+  keep-rust-toolchain:
+    name: keep the pinned Rust toolchain in main's cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          phase: keep

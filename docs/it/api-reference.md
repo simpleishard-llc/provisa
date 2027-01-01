@@ -290,7 +290,6 @@ Le query Cypher possono anche essere inviate all'endpoint dedicato `POST /data/c
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }

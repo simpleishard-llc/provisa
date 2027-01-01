@@ -8,6 +8,8 @@
 #   - every cache of a tag no run is using: no other ref can read it;
 #   - every images-* cache on any ref (one saved before lane.yml stopped saving them, or by a
 #     release branch cut before that);
+#   - main's rust-build-* caches but the newest: rust-build-cache.yml writes one of about 230 MB
+#     most nights, and the last rule never takes main's;
 #   - while the rest is over 8 GB, the least recently used entry of a ref no run is using, never
 #     main's. A live release branch goes on saving its extension builds, about 7 GB of them.
 # A deletion sweeps too because one run at a time waits in the concurrency group: the next
@@ -66,13 +68,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - name: Delete the caches of gone branches and finished tags, image caches, and the oldest over 8 GB
+      - name: Delete the caches of gone branches and finished tags, image caches, main's old Rust builds, and the oldest over 8 GB
         run: |
           set -euo pipefail
           limit=8000000000
           # The caches are listed first: a branch or a run that starts after that is seen below.
           caches="$(gh api --paginate "repos/$REPO/actions/caches?per_page=100" \
-            --jq '.actions_caches[] | "\(.last_accessed_at) \(.id) \(.size_in_bytes) \(.ref) \(.key)"' \
+            --jq '.actions_caches[] | "\(.last_accessed_at) \(.id) \(.size_in_bytes) \(.created_at) \(.ref) \(.key)"' \
             | sort -u)"
           [ -n "$caches" ] || { echo "no caches"; exit 0; }
           branches="$(gh api --paginate "repos/$REPO/branches?per_page=100" --jq '.[].name')"
@@ -96,9 +98,13 @@ jobs:
             gh api -X DELETE "repos/$REPO/actions/caches/$1"
           }
 
+          # The one saved last: a branch behind main may have read an older one since.
+          newest_rust_build="$(awk '$5 == "refs/heads/main" && $6 ~ /^rust-build-/ { print $4, $2 }' \
+            <<< "$caches" | sort | tail -n 1 | cut -d' ' -f2)"
+
           total=0
           kept=""
-          while read -r accessed id size ref key; do
+          while read -r accessed id size created ref key; do
             reason=""
             case "$ref" in
               refs/heads/*)
@@ -115,6 +121,11 @@ jobs:
             if [ -z "$reason" ]; then
               case "$key" in
                 images-*) reason="image cache" ;;
+                rust-build-*)
+                  if [ "$ref" = refs/heads/main ] && [ "$id" != "$newest_rust_build" ]; then
+                    reason="saved $created, main has a newer Rust build"
+                  fi
+                  ;;
               esac
             fi
             if [ -n "$reason" ]; then

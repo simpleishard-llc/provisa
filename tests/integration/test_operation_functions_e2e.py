@@ -409,7 +409,7 @@ def test_a_role_with_a_row_rule_gets_the_governed_rows_of_the_table(served, pet,
 def _cypher(server, query: str, role: str = _ADMIN) -> httpx.Response:
     return httpx.post(
         f"{server.base_url}/data/cypher",
-        json={"query": query, "params": {}},
+        json={"query": query, "variables": {}},
         headers={"X-Provisa-Role": role},
         timeout=300,
     )

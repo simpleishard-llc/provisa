@@ -213,7 +213,9 @@ def _query_answer(args: argparse.Namespace, statement: str, arguments: dict[str,
             args, "POST", "/data/graphql", {"query": statement, "variables": arguments}
         )
     if language == "cypher":
-        return _json_call(args, "POST", "/data/cypher", {"query": statement, "params": arguments})
+        return _json_call(
+            args, "POST", "/data/cypher", {"query": statement, "variables": arguments}
+        )
     if language == "sparql":
         return _sparql_call(args, statement)
     if language == "grpc":
