@@ -65,8 +65,13 @@ _Read = tuple[exp.Expr | None, str, list[str]]
 
 
 #: What the read of a MERGE's matched rows gives each key column of the target row as it stood by, a
-#: number after it: a SET may give the row another key.
-_MATCHED_KEY = "_provisa_merge_key_"
+#: number after it: a SET may give the row another key. No source column is registered under one
+#: (``domain_policy.OWN_RELATIONS``).
+_MATCHED_KEY = "_provisa_merge_key"
+
+
+def _matched_keys(key: list[str]) -> list[str]:
+    return [f"{_MATCHED_KEY}{n}" for n in range(len(key))]
 
 
 def _named(name: str) -> exp.Identifier:
@@ -151,8 +156,11 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[_Read]:
 
     target, source, on = tree.this, tree.args["using"], tree.args["on"]
     alias = target.alias_or_name
-    stood = {f"{_MATCHED_KEY}{n}": exp.column(_named(k), _named(alias)) for n, k in enumerate(key)}
-    matched_keys = [exp.alias_(column, _named(name)) for name, column in stood.items()]
+    stood = _matched_keys(key)
+    matched_keys = [
+        exp.alias_(exp.column(_named(k), _named(alias)), _named(name))
+        for k, name in zip(key, stood, strict=True)
+    ]
     steps: list[_Read] = []
     earlier: dict[bool, list[exp.Expr]] = {True: [], False: []}  # a row takes the first
     for when in tree.args["whens"].expressions:
@@ -209,13 +217,13 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[_Read]:
     return steps
 
 
-def _refuse_a_row_twice(found: list[tuple[str, list[dict[str, Any]]]]) -> None:
+def _refuse_a_row_twice(found: list[tuple[str, list[dict[str, Any]]]], stood: list[str]) -> None:
     """Refuse a MERGE whose matched clauses write one target row for two source rows, as PostgreSQL
-    does; the key each matched row was read with (:data:`_MATCHED_KEY`) is taken out of it."""
+    does; the key each matched row was read with, under the names ``stood``, is taken out of it."""
     written: set[str] = set()
     for _op, rows in found:
         for row in rows:
-            key = [row.pop(name) for name in list(row) if name.startswith(_MATCHED_KEY)]
+            key = [row.pop(name) for name in stood if name in row]
             if not key:
                 continue  # an insert's
             told = repr(key)  # a key may be of a type that does not hash (an array)
@@ -292,7 +300,7 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
             result = await _execute_plan(plan, state)
             rows = [dict(zip(given, r, strict=True)) for r in result.rows]
         found.append((op, rows))
-    _refuse_a_row_twice(found)
+    _refuse_a_row_twice(found, _matched_keys(key))
     types = log_types(table["columns"], state.tenant_db, state)
     typed = dict(types)
     as_text = [
