@@ -234,7 +234,7 @@ describe("a term's Grounded in tables", () => {
     api.grounded.set(1, [10, 11]);
     render(<GlossaryGroundedTables termId={1} canEdit={false} onChanged={vi.fn()} />);
     expect(await screen.findByTestId("glossary-grounded-tables-list")).toHaveTextContent(
-      "sales.customers glossaryTab.groundingEdge_class, sales.orders glossaryTab.groundingEdge_class",
+      "sales.customers class, sales.orders class",
     );
     expect(screen.queryByTestId("glossary-grounded-tables-select")).toBeNull();
   });
