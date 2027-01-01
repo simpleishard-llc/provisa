@@ -542,7 +542,7 @@ async def test_a_view_the_stored_model_no_longer_holds_leaves_the_others_to_be_b
 
 
 @pytest.fixture
-def first_read(entity_views, monkeypatch):
+async def first_read(entity_views, monkeypatch):
     """The link view's first build held until ``release`` is set, and a read of its stored rows."""
     from provisa.federation.query_residency import note_stored_views
     from tests.helpers import stand_in_plan
@@ -577,14 +577,26 @@ def first_read(entity_views, monkeypatch):
         return sorted(plan.views_read)
 
     name = state.mv_registry.get(links.mv_id).name
-    return SimpleNamespace(
-        state=state, links=links, release=release, table=table, read=read, name=name
+    started: list[asyncio.Task] = []
+    yield SimpleNamespace(
+        state=state,
+        links=links,
+        release=release,
+        table=table,
+        read=read,
+        name=name,
+        started=started,
     )
+    # A test that failed leaves its builds held, and the view's lock with them.
+    for task in started:
+        task.cancel()
+    await asyncio.gather(*started, return_exceptions=True)
 
 
 async def _building(first_read) -> asyncio.Task:
     """The first builds, started and held in the link view's."""
     running = asyncio.create_task(views.first_builds(first_read.state))
+    first_read.started.append(running)
     await asyncio.sleep(0)
     assert id(first_read.state.mv_registry) in views._FIRST_BUILDS
     return running
