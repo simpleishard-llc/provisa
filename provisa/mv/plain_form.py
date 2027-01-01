@@ -54,6 +54,8 @@ from provisa.mv.transform_view_rules import (
     grouped_select,
     tables_read,
 )
+from provisa.pgcatalog_core.pg_text import pg_tokens
+from provisa.transpiler.sqlglot_ext import CallsAsWrittenParser
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
@@ -104,35 +106,32 @@ _SPOKEN_CALLS: dict[type, str] = {
 _SPOKEN = frozenset({"CAST", "EXTRACT", "TRIM", "POSITION", "SUBSTRING"})
 
 
-class _WrittenParser(PostgresParser):
-    """PostgreSQL's parser, reading each function call as it is written: its name and what it is
-    given. sqlglot's own reads another dialect's function of a name (``ifnull``), or one quoted
-    (``"Upper"``), as the PostgreSQL function it takes it for, and leaves out what it is given
-    beyond that one's arguments."""
-
-    FUNCTIONS = {}
-    FUNCTION_PARSERS = {
-        name: read for name, read in PostgresParser.FUNCTION_PARSERS.items() if name in _SPOKEN
-    }
-    NO_PAREN_FUNCTION_PARSERS = {
-        name: read
-        for name, read in PostgresParser.NO_PAREN_FUNCTION_PARSERS.items()
-        if name in ("ANY", "CASE", "VARIADIC")
-    }
+# The parser reads each function call as it is written: its name and what it is given. sqlglot's own
+# tables read another dialect's function of a name (``ifnull``), or one quoted (``"Upper"``), as the
+# PostgreSQL function they take it for, and leave out what it is given beyond that one's arguments.
+CallsAsWrittenParser.FUNCTIONS = {}
+CallsAsWrittenParser.FUNCTION_PARSERS = {
+    name: read for name, read in PostgresParser.FUNCTION_PARSERS.items() if name in _SPOKEN
+}
+CallsAsWrittenParser.NO_PAREN_FUNCTION_PARSERS = {
+    name: read
+    for name, read in PostgresParser.NO_PAREN_FUNCTION_PARSERS.items()
+    if name in ("ANY", "CASE", "VARIADIC")
+}
 
 
 @functools.lru_cache(maxsize=512)
 def _as_written(sql: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-    """``sql``, a view's definition, with each call as it is written (:class:`_WrittenParser`):
+    """``sql``, a view's definition, with each call as it is written (:class:`CallsAsWrittenParser`):
     one tree for every read of it, so never changed."""
-    dialect = Dialect.get_or_raise("postgres")
-    tokens = dialect.tokenize(sql)
+    tokens = pg_tokens(sql)
     for name, opened in itertools.pairwise(tokens):
         if name.token_type == TokenType.IDENTIFIER and opened.token_type == TokenType.L_PAREN:
             if name.text.upper() in _SPOKEN:
                 raise _NotPlain(f'calls "{name.text}", which is none of the functions listed')
     try:
-        (tree, *more) = [t for t in _WrittenParser(dialect=dialect).parse(tokens, sql) if t]
+        parser = CallsAsWrittenParser(dialect=Dialect.get_or_raise("postgres"))
+        (tree, *more) = [t for t in parser.parse(tokens, sql) if t]
     except ParseError as why:
         raise _NotPlain("is written in a form that is not read") from why
     if more:
