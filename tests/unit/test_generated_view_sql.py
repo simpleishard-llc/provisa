@@ -33,7 +33,12 @@ from tests.unit.test_table_update_left_out import (  # noqa: F401  (fixtures)
 )
 
 OTHER = "SELECT id, email, amount FROM sales.invoices WHERE amount > 1"
-GOLDEN = {"entity": "party", "made_by": "ana", "made_at": "2026-12-29T10:00:00+00:00"}
+GOLDEN = {
+    "entity": "party",
+    "made_by": "ana",
+    "made_at": "2026-12-29T10:00:00+00:00",
+    "columns": ["id", "email", "amount"],
+}
 
 GENERATED = [
     (
