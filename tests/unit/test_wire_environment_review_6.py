@@ -32,10 +32,11 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
-from provisa.auth.models import AuthIdentity
+from provisa.auth.models import AuthIdentity, RoleAssignment
 from provisa.core.env_authority import ENVIRONMENT_OWNER_CAPABILITIES
 
 _ORG = "acme"
@@ -64,7 +65,9 @@ def _state() -> Any:
         org_id="root",
         multitenancy=True,
         admin_db=object(),
+        auth_config={"assignments_source": "provisa"},
         roles=_ROLES,
+        surfaces={_SCOPE: object()},
         contexts={_SCOPE: object()},
         user_attributes={},
         meta_qualifiers={},
@@ -90,7 +93,8 @@ def _token(credential: str | None) -> AuthIdentity:
 
 @pytest.fixture(autouse=True)
 def _owner_of_dev(monkeypatch) -> None:
-    """``_OWNER`` created ``_ENV``; the org's prod role definitions are ``_ROLES``."""
+    """``_OWNER`` created ``_ENV`` and holds ``_SCOPE`` there; the org's prod role definitions are
+    ``_ROLES``."""
     from provisa.auth import derived_roles, middleware
     from provisa.core import env_authority
 
@@ -102,6 +106,11 @@ def _owner_of_dev(monkeypatch) -> None:
         assert org_id == _ORG, org_id
         return _ROLES
 
+    async def _read_held(_pool, _identity, _source, _defaults):
+        return [RoleAssignment(_SCOPE, "*")]
+
+    monkeypatch.setattr("provisa.auth.held_assignments.read_held", _read_held)
+    monkeypatch.setattr("provisa.auth.held_assignments.org_roles", AsyncMock(return_value=_ROLES))
     monkeypatch.setattr(env_authority, "capabilities_within", _within)
     monkeypatch.setattr(middleware, "_org_roles", _org_roles)
     monkeypatch.setattr(derived_roles, "declared_derived_roles", lambda _state: [])

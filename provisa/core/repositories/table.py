@@ -953,6 +953,7 @@ async def _upsert(
         "change_signal": getattr(table, "change_signal", None),
         "probe_query": getattr(table, "probe_query", None),
         "probe_type": getattr(table, "probe_type", None),
+        "freshness_command": table.freshness_command,  # REQ-858
         "load_protected": getattr(table, "load_protected", None),  # REQ-1141
         "replicate": getattr(table, "replicate", None),  # REQ-826
         "region": getattr(table, "region", None),  # REQ-1921
@@ -1033,6 +1034,7 @@ async def _upsert(
         "change_signal",
         "probe_query",
         "probe_type",
+        "freshness_command",  # REQ-858
         "load_protected",  # REQ-1141
         "replicate",  # REQ-826
         "region",  # REQ-1921

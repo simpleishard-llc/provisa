@@ -279,9 +279,14 @@ async def test_the_deletion_does_not_wait_for_a_catalog_walk_inside_an_adapter_r
 
     reading, answer = threading.Event(), threading.Event()
 
+    def _adapter_read() -> None:
+        # Announced from inside the read: between two to_thread calls there is an await, where a
+        # cancellation ends the walk before its read starts.
+        reading.set()
+        answer.wait(10)
+
     async def _walk() -> None:
-        await asyncio.to_thread(reading.set)
-        await asyncio.to_thread(answer.wait, 10)  # inline on its background loop
+        await asyncio.to_thread(_adapter_read)  # inline on its background loop
 
     walk = spawn_background(_walk(), name=index_task_name("index", "api"))
     try:

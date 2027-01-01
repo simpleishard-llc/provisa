@@ -22,7 +22,8 @@
       "template_column_not_returned": "Comando {{name}}: su plantilla {{template}} necesita la columna {{column}}, que el comando no devuelve",
       "definition_refused": "No se puede guardar el comando '{{name}}': {{reason}}",
       "procedure_ambiguous": "Comando '{{name}}': el origen tiene más de una rutina llamada '{{function}}'. Indique los nombres de los argumentos de la que llama.",
-      "procedure_not_listed": "Comando '{{name}}': la fuente '{{source}}' no incluye ningún procedimiento almacenado '{{function}}' al que un comando pueda llamar."
+      "procedure_not_listed": "Comando '{{name}}': la fuente '{{source}}' no incluye ningún procedimiento almacenado '{{function}}' al que un comando pueda llamar.",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requiere id, provider y dimensions",
@@ -366,7 +367,8 @@
       "catalog_view_refused": "{{view}} es una vista de catálogo del dominio meta y no se puede leer en una instrucción junto con una tabla de un origen de datos: léalas en dos instrucciones.",
       "engine_starting": "El motor de consultas {{engine}} aún se está iniciando y esta consulta lo necesita. Inténtelo de nuevo en breve.",
       "function_unsupported": "{{function}}() no tiene equivalente en {{dialect}}.",
-      "audit_unavailable": "La consulta no se ejecutó: no se pudo guardar su entrada de auditoría y este despliegue no ejecuta ninguna consulta sin ella. Inténtelo de nuevo en breve."
+      "audit_unavailable": "La consulta no se ejecutó: no se pudo guardar su entrada de auditoría y este despliegue no ejecuta ninguna consulta sin ella. Inténtelo de nuevo en breve.",
+      "freshness_unknown": "No se sabe si {{table}} está actualizada: {{reason}}"
     },
     "replication": {
       "answer_not_json": "La respuesta leída para la réplica de {{table}} no es JSON válido: [{{content_type}}] {{cause}} (en los {{kib}} KiB anteriores al byte {{before_byte}} de la respuesta).",
@@ -649,7 +651,8 @@
       "view_sql_from_entities": "El SQL de la vista '{{view}}' se genera a partir de las entidades de la organización: cambie la entidad o cree una vista propia que la lea",
       "view_sql_from_library": "El SQL de la vista '{{view}}' se genera a partir de la biblioteca de referencia: cambie sus documentos o cree una vista propia que la lea",
       "view_sql_from_metrics": "El SQL de la vista '{{view}}' se genera a partir de sus métricas: cámbielas, cambie qué métricas y dimensiones la componen o cree una vista propia que la lea",
-      "golden_record_materialized": "La vista '{{view}}' contiene los registros maestros de la entidad '{{entity}}', por lo que sigue materializada; elimine la vista para dejar de adoptarlos"
+      "golden_record_materialized": "La vista '{{view}}' contiene los registros maestros de la entidad '{{entity}}', por lo que sigue materializada; elimine la vista para dejar de adoptarlos",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -663,7 +666,8 @@
       "unknown_mode": "modo de seguridad desconocido: '{{mode}}'",
       "data_residency_refused": "No se puede establecer la región de {{object}}: la concesión data_residency no cubre {{value}}; una concesión data_residency que lo incluya lo permite",
       "data_residency_missing": "No se puede establecer la región de {{object}}: ninguna concesión data_residency del usuario cubre {{value}}; una concesión data_residency que lo incluya lo permite",
-      "withdraw_residency_refused": "No se puede retirar {{object}}: ninguna concesión data_residency del llamante cubre {{value}}, donde se conserva; una concesión data_residency que lo incluya lo permite"
+      "withdraw_residency_refused": "No se puede retirar {{object}}: ninguna concesión data_residency del llamante cubre {{value}}, donde se conserva; una concesión data_residency que lo incluya lo permite",
+      "session_value_refused": "un valor de sesión contiene un carácter que ninguna sentencia puede contener"
     },
     "settings": {
       "auth_required": "{{field}} no se puede cambiar hasta que se configure la autenticación.",

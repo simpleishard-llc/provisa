@@ -14,7 +14,8 @@ Each ``natural_language`` column the caller may read is searched two ways:
 
 * by meaning: the question's vector against the column's companion embeddings
   (:mod:`provisa.vector.text_embedding`), nearest row keys first, ranked by the store
-  (:func:`_ranked`): no vector is read into Provisa;
+  (:func:`_ranked`): no vector is read into Provisa. A long text is embedded in chunks (REQ-427):
+  a row ranks by its best chunk, and its snippet is of that chunk;
 * by keyword: a governed read of the rows whose text holds the question's words, less the
   words common in any UI language (:func:`words`), each in every form the dictionary gives it
   (:func:`provisa.core.inflection.word_forms`: deliveries finds delivery, paid finds paying). A
@@ -92,10 +93,12 @@ from provisa.entities.sql_tree import (
     num,
     or_all,
     paren,
+    row_number,
     select,
 )
 from provisa.vector.common_words import COMMON_WORDS
 from provisa.vector.by_source import Piece, SourceAnswer, as_sources_finish
+from provisa.vector.chunks import Span, chunks
 from provisa.vector.similarity import distance_to
 from provisa.vector.text_embedding import Companion, Store, key_values, row_key
 
@@ -213,6 +216,16 @@ class NotReady(RuntimeError):
 
 class SearchFailed(RuntimeError):
     """No column was searched: every database failed or was too slow."""
+
+
+@dataclass(frozen=True)
+class _Near:
+    """A row as the store ranks it: how similar its best chunk is to the question, where in its
+    text that chunk is, and the hash of that text."""
+
+    similarity: float
+    chunk: Span
+    text_hash: str
 
 
 @dataclass(frozen=True)
@@ -385,14 +398,40 @@ def keyword_score(text: str, terms: Sequence[Term]) -> float:
     return len(_found_at(text, terms)) / len(terms)
 
 
-def snippet(text: str, terms: Sequence[Term]) -> str:
-    """Up to SNIPPET_CHARS of ``text``, around the first of ``terms`` it holds."""
-    if len(text) <= SNIPPET_CHARS:
-        return text
-    at = min(_found_at(text, terms), default=0)
-    start = max(0, min(at - SNIPPET_CHARS // 4, len(text) - SNIPPET_CHARS))
-    piece = text[start : start + SNIPPET_CHARS]
-    return ("…" if start > 0 else "") + piece + ("…" if start + SNIPPET_CHARS < len(text) else "")
+def snippet(text: str, terms: Sequence[Term], chunk: Span | None = None) -> str:  # REQ-427
+    """Up to SNIPPET_CHARS of ``text``, or of its ``chunk``, around the first of ``terms`` it
+    holds."""
+    within = Span(0, len(text)) if chunk is None else chunk
+    start, stop = within
+    if stop - start > SNIPPET_CHARS:
+        at = start + min(_found_at(text[start:stop], terms), default=0)
+        start = max(start, min(at - SNIPPET_CHARS // 4, stop - SNIPPET_CHARS))
+        stop = start + SNIPPET_CHARS
+    return ("…" if start > 0 else "") + text[start:stop] + ("…" if stop < len(text) else "")
+
+
+def _hash_of(col: SearchColumn, text: str) -> str:
+    """The hash ``col``'s companion holds ``text`` by: a library section's is its fingerprint,
+    which leaves out how its whitespace is laid out."""
+    if col.source is None:
+        from provisa.reference_library.citations import text_hash
+
+        return text_hash(text)
+    from provisa.entities.text.scanner import content_key
+
+    return content_key(text)
+
+
+def _quoted(col: SearchColumn, text: str, near: _Near | None) -> Span | None:
+    """The chunk of ``text``, a row as the caller reads it, that its snippet is of: its best one.
+    None, for the whole text, where it has none: a row found by keyword that is not embedded yet,
+    or whose column is not ranked by meaning."""
+    # REQ-427: the best chunk is of the text that was embedded. Where the caller reads another (a
+    # mask, or a change since), which chunk it is would tell of words the caller does not read.
+    if near is None or near.text_hash != _hash_of(col, text):
+        return None
+    # A section laid out anew has the same fingerprint and other chunks until it is cut again.
+    return near.chunk if near.chunk in chunks(text) else None
 
 
 def _as_caller(statement: exp.Expr) -> str:
@@ -485,23 +524,40 @@ def _ranking(
     exact: bool,
     keys: Sequence[str] | None,
 ) -> exp.Select:
-    """``SELECT row_key, <distance to the question> AS distance FROM companion WHERE model = m
-    ORDER BY distance LIMIT limit``: the order a vector index serves. ``exact`` writes it so that
-    none does, rows equally far in key order; ``keys`` ranks only the rows of those keys. A row
-    another model made is not comparable with the question and is left out until it is replaced."""
+    """``SELECT row_key, chunk_start, chunk_stop, text_hash, <distance to the question> AS distance
+    FROM companion WHERE model = m ORDER BY distance LIMIT limit``: the nearest chunks, in the
+    order a vector index serves. ``exact`` ranks rows, each by its nearest chunk, and is written so
+    that no index serves it, rows equally far in key order; ``keys`` ranks only the rows of those
+    keys. A row another model made is not comparable with the question and is left out until it is
+    replaced."""
     distance: exp.Expr = distance_to(exp.column("vector"), question.vector, question.model_id)
-    order = [exp.column("distance")]
     if exact:
         distance = exp.Coalesce(this=distance, expressions=[exp.Literal.number(NO_DISTANCE)])
-        order.append(exp.column("row_key"))
     where: exp.Expr = eq(exp.column("model"), lit(question.model_id))
     if keys is not None:
         where = and_all([where, in_values(exp.column("row_key"), [lit(k) for k in keys])])
-    return (
-        exp.select(exp.column("row_key"), exp.alias_(distance, "distance"))
+    place = ("row_key", "chunk_start", "chunk_stop", "text_hash")
+    by_chunk = (
+        exp.select(*(exp.column(n) for n in place), exp.alias_(distance, "distance"))
         .from_(store.table(companion.schema_name, companion.name))
         .where(where)
-        .order_by(*(exp.Ordered(this=c, desc=False) for c in order))
+    )
+
+    def ascending(*names: str) -> list[exp.Ordered]:
+        return [exp.Ordered(this=exp.column(n), desc=False) for n in names]
+
+    if not exact:
+        return by_chunk.order_by(*ascending("distance")).limit(limit)
+    columns = (*place, "distance")
+    nearest = row_number([exp.column("row_key")], ascending("distance", "chunk_start"))
+    placed = exp.select(*(exp.column(n) for n in columns), exp.alias_(nearest, "nth")).from_(
+        by_chunk.subquery("by_chunk")
+    )
+    return (
+        exp.select(*(exp.column(n) for n in columns))
+        .from_(placed.subquery("by_row"))
+        .where(eq(exp.column("nth"), num(1)))
+        .order_by(*ascending("distance", "row_key"))
         .limit(limit)
     )
 
@@ -526,12 +582,17 @@ async def _ranked(  # REQ-2282
     *,
     exact: bool = True,
     keys: Sequence[str] | None = None,
-) -> dict[str, float]:
-    """The similarity to the question of the ``limit`` rows of ``companion`` nearest it, nearest
-    first, by row key: computed and ranked by the store."""
+) -> dict[str, _Near]:
+    """The ``limit`` rows of ``companion`` nearest the question, nearest first, by row key, each
+    with its best chunk: computed and ranked by the store. Not ``exact``, they are the rows of the
+    ``limit`` nearest chunks, and may be fewer."""
     ranking = _ranking(store, companion, question, limit, exact=exact, keys=keys)
     rows = await of_companion(store, companion, store.read(ranking))
-    return {str(key): _similarity(distance) for key, distance in rows}
+    found: dict[str, _Near] = {}
+    for key, start, stop, text_hash, distance in rows:
+        chunk = Span(int(start), int(stop))
+        found.setdefault(str(key), _Near(_similarity(distance), chunk, str(text_hash)))
+    return found
 
 
 def _similarity(distance: float | None) -> float:
@@ -593,15 +654,15 @@ async def _by_meaning(  # REQ-2282
     question: _Question,
     store: Store,
     read: ReadAsCaller,
-    near: dict[str, float],
+    near: dict[str, _Near],
     texts: dict[str, str | None],
 ) -> None:
-    """Into ``near`` and ``texts``, the similarity and the text of the rows nearest the question
+    """Into ``near`` and ``texts``, the best chunk and the text of the rows nearest the question
     that the caller reads: the nearest ``question.k`` of them at least, or all there are.
     ``near`` holds the nearest rows of all, and ``texts`` the rows already read."""
     tried: set[str] = set()
 
-    async def enough(ranked: dict[str, float]) -> bool:
+    async def enough(ranked: dict[str, _Near]) -> bool:
         """Read the rows of ``ranked`` not tried yet, nearest first, until there are enough."""
         new = [key for key in ranked if key not in tried]
         for at in range(0, len(new), KEYS_PER_READ):
@@ -621,10 +682,12 @@ async def _by_meaning(  # REQ-2282
     own = await _own_rows(col, read)
     if own is not None:
         # Every row the caller reads is ranked, and no other.
-        ranked: dict[str, float] = {}
+        ranked: dict[str, _Near] = {}
         for page in own:
             ranked.update(await _ranked(store, col.companion, question, question.limit, keys=page))
-        best = heapq.nsmallest(question.limit, ranked, key=lambda key: (-ranked[key], key))
+        best = heapq.nsmallest(
+            question.limit, ranked, key=lambda key: (-ranked[key].similarity, key)
+        )
         await enough({key: ranked[key] for key in best})
         return
     limit = question.limit
@@ -658,7 +721,7 @@ async def _column_hits(
             return {}
         return _keyed(col, await read(_as_caller(_keyword_read(col, terms, question.limit))))
 
-    async def nearest() -> dict[str, float] | NotReady:
+    async def nearest() -> dict[str, _Near] | NotReady:
         if not by_meaning:
             return {}
         try:
@@ -682,9 +745,11 @@ async def _column_hits(
         if text is None:
             continue
         kw = keyword_score(text, terms)
+        best = near.get(key)
         if by_meaning:
             # A row found by keyword and not embedded yet has no vector to rank it by.
-            score = MEANING_WEIGHT * near.get(key, 0.0) + KEYWORD_WEIGHT * kw
+            meaning = 0.0 if best is None else best.similarity
+            score = MEANING_WEIGHT * meaning + KEYWORD_WEIGHT * kw
         else:
             score = kw
         hits.append(
@@ -693,7 +758,7 @@ async def _column_hits(
                 "table": col.table,
                 "row_key": key,
                 "column": col.column,
-                "snippet": snippet(text, terms),
+                "snippet": snippet(text, terms, _quoted(col, text, best)),
                 "score": round(score, 4),
                 "ranked_by": ["meaning", "keyword"] if by_meaning else ["keyword"],
                 "_score": score,

@@ -474,6 +474,8 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     changeSignal
     probeQuery
     probeType
+    freshnessCommand
+    freshnessUnknown
     apiEndpoint
     apiEndpointError
     viewSql

@@ -28,6 +28,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from provisa.core.read_refusal import FreshnessUnknown
+
 log = logging.getLogger(__name__)
 
 #: The change signals whose freshness predicate asks a probe (``source_gate.source_strategy``).
@@ -47,7 +49,8 @@ async def source_token(state: Any, source: Any, table: Any, sources: list[Any]) 
     when the table is not probed, or its probe gave no token; a probe that fails gives none
     (REQ-857, REQ-982: the source cannot produce a token this call, and its reads degrade to the
     TTL), which is logged with its cause. ``sources`` are the org's registered sources, whose
-    vault a source's own adapter is asked under."""
+    vault a source's own adapter is asked under. Raises FreshnessUnknown where the command that
+    answers for the table could not (REQ-858): that is no reason to ask for a build."""
     from provisa.events.app_wiring import (
         build_adapter_loaders,
         make_probe_scalar,
@@ -71,6 +74,8 @@ async def source_token(state: Any, source: Any, table: Any, sources: list[Any]) 
     )()
     try:
         return await probe()
+    except FreshnessUnknown:
+        raise
     except Exception as failed:  # allow-ble: REQ-857: a probe that fails is one with no token, whatever its transport raised; logged with its cause, and the read asks for a build
         log.warning(
             "freshness probe of %s.%s.%s failed, so it gives no token: %s",

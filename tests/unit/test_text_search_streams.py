@@ -690,7 +690,7 @@ async def embeddings(databases, monkeypatch, tmp_path) -> Any:
     from provisa.entities.runner import BrokerStore
     from provisa.federation.materialize_broker import get_broker
     from provisa.vector import providers
-    from provisa.vector.text_embedding import Companion, Embedded, declare, write
+    from provisa.vector.text_embedding import Chunk, Companion, Embedded, declare, write
 
     class Service:
         async def embed(self, texts: Any, model: Any) -> Any:
@@ -709,7 +709,7 @@ async def embeddings(databases, monkeypatch, tmp_path) -> Any:
     )
     quick = Companion(1, "sales", "quick_notes", "body")
     await declare(store, quick)
-    made = [("1", "h1", [1.0, 0.0]), ("2", "h2", [0.0, 1.0])]
+    made = [("1", "h1", [Chunk(0, 9, [1.0, 0.0])]), ("2", "h2", [Chunk(0, 9, [0.0, 1.0])])]
     now = "2026-12-14 12:00:00"
     await write(store, quick, "m", Embedded(made, []), held=[], held_refused=[], now=now)
     databases.tables = {"quick_notes": "quick", "new_notes": "slow"}

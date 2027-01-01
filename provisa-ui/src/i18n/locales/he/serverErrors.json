@@ -22,7 +22,8 @@
       "template_column_not_returned": "הפקודה {{name}}: התבנית {{template}} שלה זקוקה לעמודה {{column}}, שהפקודה אינה מחזירה",
       "definition_refused": "לא ניתן לשמור את הפקודה '{{name}}': {{reason}}",
       "procedure_ambiguous": "פקודה '{{name}}': למקור יש יותר משגרה אחת בשם '{{function}}'. ציינו את שמות הארגומנטים של השגרה שהפקודה קוראת לה.",
-      "procedure_not_listed": "פקודה '{{name}}': המקור '{{source}}' אינו מציג פרוצדורה שמורה '{{function}}' שפקודה רשאית לקרוא לה."
+      "procedure_not_listed": "פקודה '{{name}}': המקור '{{source}}' אינו מציג פרוצדורה שמורה '{{function}}' שפקודה רשאית לקרוא לה.",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
@@ -366,7 +367,8 @@
       "catalog_view_refused": "{{view}} היא תצוגת קטלוג של תחום meta ולא ניתן לקרוא אותה בהוראה אחת יחד עם טבלה של מקור נתונים: קראו אותן בשתי הוראות.",
       "engine_starting": "מנוע השאילתות {{engine}} עדיין עולה, והשאילתה הזו זקוקה לו. נסה שוב בקרוב.",
       "function_unsupported": "ל-{{function}}() אין מקבילה ב-{{dialect}}.",
-      "audit_unavailable": "השאילתה לא הופעלה: לא ניתן היה לשמור את רשומת הביקורת שלה, ופריסה זו אינה מפעילה שאילתה בלעדיה. נסה שוב בקרוב."
+      "audit_unavailable": "השאילתה לא הופעלה: לא ניתן היה לשמור את רשומת הביקורת שלה, ופריסה זו אינה מפעילה שאילתה בלעדיה. נסה שוב בקרוב.",
+      "freshness_unknown": "לא ידוע אם {{table}} עדכנית: {{reason}}"
     },
     "replication": {
       "answer_not_json": "התשובה שנקראה עבור הרפליקה של {{table}} אינה JSON תקין: [{{content_type}}] {{cause}} (ב-{{kib}} KiB שלפני בית {{before_byte}} בתשובה).",
@@ -649,7 +651,8 @@
       "view_sql_from_entities": "ה-SQL של התצוגה '{{view}}' נוצר מהישויות של הארגון: שנו את הישות, או צרו תצוגה משלכם שקוראת אותה",
       "view_sql_from_library": "ה-SQL של התצוגה '{{view}}' נוצר מספריית העיון: שנו את המסמכים שלה, או צרו תצוגה משלכם שקוראת אותה",
       "view_sql_from_metrics": "ה-SQL של התצוגה '{{view}}' נוצר מהמדדים שלה: שנו אותם או את בחירת המדדים והממדים שמרכיבים אותה, או צרו תצוגה משלכם שקוראת אותה",
-      "golden_record_materialized": "התצוגה '{{view}}' מכילה את רשומות הזהב של הישות '{{entity}}', ולכן היא נשארת ממומשת; הסירו את התצוגה כדי להפסיק לאמץ אותן"
+      "golden_record_materialized": "התצוגה '{{view}}' מכילה את רשומות הזהב של הישות '{{entity}}', ולכן היא נשארת ממומשת; הסירו את התצוגה כדי להפסיק לאמץ אותן",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -663,7 +666,8 @@
       "unknown_mode": "מצב אבטחה לא מוכר '{{mode}}'",
       "data_residency_refused": "לא ניתן להגדיר את האזור של {{object}}: הרשאת data_residency אינה מכסה את {{value}}; הרשאת data_residency שכוללת אותו מתירה זאת",
       "data_residency_missing": "לא ניתן להגדיר את האזור של {{object}}: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}; הרשאת data_residency שכוללת אותו מתירה זאת",
-      "withdraw_residency_refused": "לא ניתן להסיר את {{object}} מהייצור: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}, שבו הוא נשמר; הרשאת data_residency שכוללת אותו מתירה זאת"
+      "withdraw_residency_refused": "לא ניתן להסיר את {{object}} מהייצור: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}, שבו הוא נשמר; הרשאת data_residency שכוללת אותו מתירה זאת",
+      "session_value_refused": "ערך סשן מכיל תו שאף משפט אינו יכול להכיל"
     },
     "settings": {
       "auth_required": "לא ניתן לשנות את {{field}} עד שהאימות יוגדר.",

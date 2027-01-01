@@ -49,6 +49,7 @@ COMMAND = {
     "language_bindings": {},
     "binding": {},
     "hints": {},
+    "freshness_contract": None,
 }
 NAMING = {"domain_prefix": True, "convention": "apollo_graphql"}
 

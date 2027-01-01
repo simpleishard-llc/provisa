@@ -46,6 +46,7 @@ def _table(*columns: str, read_wait: int | None = None) -> SimpleNamespace:
         table_name="orders",
         read_wait=read_wait,
         freshness_gate=None,
+        probe_type=None,
         landing_filter=None,
         columns=[
             SimpleNamespace(

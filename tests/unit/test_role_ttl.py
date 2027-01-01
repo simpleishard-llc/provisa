@@ -151,6 +151,7 @@ def _landing_cfg(table_kw, source_kw):
         materialize=False,
         row_materialize=False,
         freshness_gate=None,
+        probe_type=None,
     )
     tbl.update(table_kw)
     return SimpleNamespace(sources=[SimpleNamespace(**src)], tables=[SimpleNamespace(**tbl)])
