@@ -1179,6 +1179,7 @@ def test_an_engine_read_is_kept_by_one_rule_on_every_front(monkeypatch, front):
             sources=["s"],
             source_id=None,
             physical_tree=sqlglot.parse_one(sql, read="postgres"),
+            stamp=_pipeline._mint_stamp(),  # a plan the one pipeline minted (REQ-1760)
         )
         read = SimpleNamespace(
             plan=plan,
