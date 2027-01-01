@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import sqlglot.expressions as exp
 
 from provisa.compiler import walk_checks
-from provisa.compiler.sql_selection import WALK
+from provisa.compiler.sql_selection import MOST_WAYS, WALK
 from provisa.compiler.sql_types import fill_alias
 from provisa.core import settings_registry
 from provisa.gql.label_map import (
@@ -72,6 +72,19 @@ Trail = Literal["append", "prepend"]
 # ---------------------------------------------------------------------------
 # Module-level pure helpers (no mixin state)
 # ---------------------------------------------------------------------------
+
+
+def _goes_past(
+    lm: CypherLabelMap, rels: list[RelationshipMapping], start: str, ends: set[str], limit: int
+) -> bool:
+    """Whether a walk over ``rels`` from ``start`` to one of ``ends``, as long as the schema says
+    (written_walk.furthest), can take more hops than ``limit``, the depth limit, which cuts it
+    there (REQ-2135, REQ-348). One of more ways than are written out (None) can."""
+    rels = [r for r in rels if r.source_label in lm.nodes and r.target_label in lm.nodes]
+    return any(
+        ways_between(lm, rels, start, end, limit + 1, MOST_WAYS, by_limit=True) != []
+        for end in ends
+    )
 
 
 def _extract_path_nodes(
@@ -895,7 +908,10 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             max_hops,
         )
         if written_flat is not None and not needs_recursive:
-            max_hops, by_limit = written_flat, False  # no path is longer
+            longest, goes_on = written_flat
+            if goes_on:
+                self._cut_checks.append(exp.true())
+            max_hops, by_limit = longest, False
 
         between = not needs_recursive and self._searched_between(
             clause,
@@ -1028,10 +1044,11 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         either_way: bool,
         hops: tuple[int, int],
         by_limit: bool,
-    ) -> int | None:
+    ) -> tuple[int, bool] | None:
         """The hops of the longest path between two labels (``types``) where the schema's own
         paths, joined flat (_translate_path_flat_branch), are every path the data can hold within
-        ``hops``; None where a walk may take another, or takes none."""
+        ``hops``, and whether the depth limit cuts longer ones there (``by_limit``, REQ-2135);
+        None where a walk may take another, or takes none."""
         if types[0] == types[1] or (either_way and any(r.constant_source for r in rels)):
             return None
         taken = [*rels, *(_reversed(r) for r in rels)] if either_way else rels
@@ -1049,7 +1066,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             tuple(r.join for r in p) for p in _select_candidate_paths(paths, True, either_way)
         }
         same = joined == {tuple(r.join for r in way) for way in ways} and len(joined) == len(ways)
-        return longest if same and all(len(set(way)) == len(way) for way in joined) else None
+        if not same or any(len(set(way)) != len(way) for way in joined):
+            return None
+        return longest, by_limit and _goes_past(self._lm, taken, types[0], {types[1]}, hops[1])
 
     def _to_held_end(
         self, clause: MatchClause, pf: PathFunction, end: NodePattern, held: set[str]
@@ -2151,6 +2170,10 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         )
         if written is None:
             return None
+        if by_limit and written.searched is None:
+            # As far as the schema goes, or as the depth limit does.
+            if _goes_past(self._lm, hops.rels, src_nm.type_name, ends, bounds[1]):
+                self._cut_checks.append(exp.true())
         if not written.ends and free_end is None:
             if clause.variable:
                 self._path_vars[clause.variable] = (src_alias, tgt_alias, False)
