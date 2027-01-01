@@ -479,6 +479,8 @@ _MAPPING = {
 def _governed(monkeypatch, org, table_id: int) -> None:
     """``agent`` reads the messages table whole; ``visitor`` reads it without its subject and
     body."""
+    from provisa.compiler.stage2 import GovernanceContext
+
     meta = types.SimpleNamespace(
         table_id=table_id, domain_id="support", display_name="messages", field_name="messages"
     )
@@ -492,9 +494,7 @@ def _governed(monkeypatch, org, table_id: int) -> None:
     }
 
     def governance(_state, role):
-        return types.SimpleNamespace(
-            published={}, masking_rules={}, visible_columns={table_id: served[role]}
-        )
+        return GovernanceContext(role_id=role, visible_columns={table_id: served[role]})
 
     async def execute_sql_batch(sql, role, _state, buffered):
         assert buffered and role == "agent", "a role served neither column sends no statement"
