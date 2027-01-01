@@ -13,11 +13,13 @@
 // layout takes: the places, the focus, the filter, the panel, the ticked domains, Show withdrawn
 // and the parameterized tables. ErdView is real; the canvas and the stores are stood in for.
 
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { notifications } from "@mantine/notifications";
 import { render } from "../test-utils/render";
+import { useNavPayload } from "../hooks/useNavPayload";
 import type { ErdDiagramState, LayoutArrangement } from "../api/erdLayouts";
 import type { OpenedFavorite } from "../api/favorites";
 import * as favoritesApi from "../api/favorites";
@@ -39,10 +41,19 @@ vi.mock("../api/erdLayouts", () => ({
 vi.mock("../api/favorites", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/favorites")>()),
   createFavorite: vi.fn(),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] as unknown[] })),
   fetchFavorite: vi.fn(),
+  deleteFavorite: vi.fn(async (id: number) => ({ deleted: id })),
 }));
 const createFavorite = vi.mocked(favoritesApi.createFavorite);
+const deleteFavorite = vi.mocked(favoritesApi.deleteFavorite);
 const fetchFavorite = vi.mocked(favoritesApi.fetchFavorite);
+/** The star, once the favorites are read. */
+const star = async () => {
+  const button = await screen.findByTestId("erd-favorite");
+  await waitFor(() => expect(button).toBeEnabled());
+  return button;
+};
 
 const model = vi.hoisted(() => ({
   tables: [] as { id: number; tableName: string; domainId: string; columns: unknown[] }[],
@@ -79,22 +90,31 @@ vi.mock("../components/list/panelLeave", () => ({
   useLeaveGuard: () => (go: () => void) => go(),
 }));
 
-const canvas = vi.hoisted(() => ({ x: 10, drawn: true, stood: null as unknown }));
+const canvas = vi.hoisted(() => ({
+  x: 10,
+  drawn: true,
+  stood: null as unknown,
+  /** Says the places changed, as the canvas does when a box stops. */
+  moved: () => {},
+}));
 vi.mock("../components/erd/ErdPanel", () => ({
   ErdPanel: ({
     layoutMenu,
     overlay,
     savedLayout,
     placesRef,
+    onPlaces,
     tables,
   }: {
     layoutMenu: React.ReactNode;
     overlay: React.ReactNode;
     savedLayout: LayoutArrangement | null;
     placesRef: { current: (() => unknown) | null };
+    onPlaces: () => void;
     tables: { id: number }[];
   }) => {
     canvas.stood = savedLayout;
+    canvas.moved = onPlaces;
     placesRef.current = () =>
       canvas.drawn
         ? {
@@ -209,8 +229,9 @@ beforeEach(() => {
 describe("the star keeps the ERD as it stands", () => {
   it("reads the places at the press, under Automatic, and names it by the filter", async () => {
     openErd("/tables?view=erd&objects=sales.orders&erdFilter=orders", "1");
+    const button = await star();
     canvas.x = 99; // moved after the page was drawn
-    fireEvent.click(await screen.findByTestId("erd-favorite"));
+    fireEvent.click(button);
     await waitFor(() => expect(createFavorite).toHaveBeenCalledTimes(1));
     const [label, target] = createFavorite.mock.calls[0];
     expect(label).toBe("orders");
@@ -241,7 +262,7 @@ describe("the star keeps the ERD as it stands", () => {
 
   it("is named by its page with no filter, and keeps no panel when none is open", async () => {
     openErd("/tables?view=erd");
-    fireEvent.click(await screen.findByTestId("erd-favorite"));
+    fireEvent.click(await star());
     await waitFor(() => expect(createFavorite).toHaveBeenCalledTimes(1));
     const [label, target] = createFavorite.mock.calls[0];
     expect(label).toBe("Tables");
@@ -252,7 +273,7 @@ describe("the star keeps the ERD as it stands", () => {
     canvas.drawn = false;
     const said = vi.spyOn(notifications, "show");
     openErd("/tables?view=erd");
-    fireEvent.click(await screen.findByTestId("erd-favorite"));
+    fireEvent.click(await star());
     await waitFor(() =>
       expect(said).toHaveBeenCalledWith({ color: "red", message: "The diagram is not drawn yet" }),
     );
@@ -262,6 +283,46 @@ describe("the star keeps the ERD as it stands", () => {
   it("is idle when the filter leaves no table", async () => {
     openErd("/tables?view=erd&erdFilter=nothing-of-that-name");
     expect(await screen.findByTestId("erd-favorite")).toBeDisabled();
+  });
+});
+
+describe("the star of a diagram in Favorites", () => {
+  it("is filled in while the diagram stands as it was kept, and a press takes it out", async () => {
+    openErd("/tables?view=erd");
+    fireEvent.click(await star());
+    await waitFor(() => expect(createFavorite).toHaveBeenCalledTimes(1));
+    const button = await star();
+    await waitFor(() => expect(button).toHaveAttribute("data-filled", "true"));
+    expect(button).toHaveAccessibleName("Remove from favorites");
+    // A box moved: another diagram, not kept.
+    canvas.x = 50;
+    act(() => canvas.moved());
+    expect(button).toHaveAttribute("data-filled", "false");
+    // Within a pixel of where it stood, it is the one kept.
+    canvas.x = 10.6;
+    act(() => canvas.moved());
+    expect(button).toHaveAttribute("data-filled", "true");
+    fireEvent.click(button);
+    await waitFor(() => expect(deleteFavorite).toHaveBeenCalledWith(7));
+    await waitFor(() => expect(button).toHaveAttribute("data-filled", "false"));
+    expect(createFavorite).toHaveBeenCalledTimes(1);
+  });
+
+  it("is filled in on a visit whose diagram is one kept before", async () => {
+    openErd("/tables?view=erd");
+    fireEvent.click(await star());
+    await waitFor(() => expect(createFavorite).toHaveBeenCalledTimes(1));
+    const kept = createFavorite.mock.calls[0][1] as { state: ErdDiagramState };
+    cleanup();
+    const { state: _state, ...listed } = favorite(kept.state);
+    vi.mocked(favoritesApi.fetchFavorites).mockResolvedValueOnce({
+      favorites: [listed, { ...listed, id: 8, objectId: "views" }],
+    });
+    fetchFavorite.mockResolvedValue(favorite(kept.state));
+    openErd("/tables?view=erd");
+    await waitFor(async () => expect(await star()).toHaveAttribute("data-filled", "true"));
+    // Another page's diagram is not read for it.
+    expect(fetchFavorite.mock.calls).toEqual([[7]]);
   });
 });
 
@@ -280,6 +341,28 @@ describe("a diagram favorite opened", () => {
     // It makes no shared layout: the menu says Automatic, unsaved.
     expect(screen.getByTestId("erd-layout-menu").textContent).toContain("Automatic");
     expect(screen.getByTestId("erd-layout-unsaved")).toBeInTheDocument();
+  });
+
+  it("is put back on a page that draws its diagram only once its list is read", async () => {
+    function LoadingPage() {
+      useNavPayload(() => undefined);
+      const [loaded, setLoaded] = useState(false);
+      return loaded ? (
+        <ErdView page="tables" onOpen={() => undefined} />
+      ) : (
+        <button data-testid="loaded" onClick={() => setLoaded(true)} />
+      );
+    }
+    render(
+      <>
+        <LoadingPage />
+        <Where />
+      </>,
+      { initialEntries: [PRESSED] },
+    );
+    fireEvent.click(screen.getByTestId("loaded"));
+    await waitFor(() => expect(link().get("erdFilter")).toBe("orders"));
+    expect(selectDomains).toHaveBeenCalledWith(["sales"]);
   });
 
   it("offers a table new since the save that matches in the tray, and no other", async () => {

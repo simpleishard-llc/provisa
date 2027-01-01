@@ -339,6 +339,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # (exclusions, text edges and their log, the names the statistical model found) stay with
         # the environment whose data produced them.
         "entity_exclusions",
+        # REQ-2375: and what its stewards decided of its held hub rows, by its own hub keys.
+        "entity_held_decisions",
         "entity_edge_exclusions",
         # REQ-2394: its own hub rows' keys, which those name, and its linked rows'.
         "entity_hub_keys",

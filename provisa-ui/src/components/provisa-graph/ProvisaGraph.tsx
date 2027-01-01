@@ -62,6 +62,7 @@ import {
 import { GRAPH_NODE_CAPS, graphNodeCount, type CappedGraph } from "./cap";
 import { graphElements, standingsDrawn, typesDrawn, type Detail, type GraphSpec } from "./model";
 import { readPlaces, standPlaces, type GraphPlaces, type Pt, type StandPlaces } from "./places";
+import { usePlacesChanged } from "./usePlacesChanged";
 import { GROUPED_ELK_LAYOUT } from "./presets";
 import { graphStylesheet } from "./stylesheet";
 import { drawNames, lineLength } from "./names";
@@ -175,6 +176,8 @@ export interface ProvisaGraphProps {
   places?: StandPlaces | null;
   /** Set to a reader of the graph's places, for a save; it reads null before the canvas is. */
   placesRef?: MutableRefObject<(() => GraphPlaces | null) | null>;
+  /** What ``placesRef`` reads changed: a layout ended, or something was moved. Kept stable. */
+  onPlaces?: () => void;
   /** The reader edited the arrangement: moved, resized or collapsed something. */
   onArrange?: () => void;
   /** The view's header row (its menus), above the canvas. */
@@ -307,6 +310,7 @@ function GraphCanvas({
   command = null,
   places = null,
   placesRef,
+  onPlaces,
   onArrange,
   header,
   overlay,
@@ -894,6 +898,7 @@ function GraphCanvas({
     placesRef.current = () =>
       placedRef.current === null ? null : readPlaces(placedRef.current as unknown as CyInstance);
   }, [placesRef]);
+  usePlacesChanged(placedRef, drawnAt, onPlaces);
 
   // ── the card ─────────────────────────────────────────────────────────────────────────────
   useLayoutEffect(() => {

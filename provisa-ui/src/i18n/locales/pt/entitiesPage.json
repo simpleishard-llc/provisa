@@ -46,6 +46,8 @@
     "blockingKeysDefault": "Chave fonética e primeira palavra",
     "blockSizeLimitLabel": "Limite de tamanho do bloco",
     "blockSizeLimitHelp": "Um bloco com mais linhas do que este limite nunca é comparado; ele é listado em Context Health para que sua chave possa ser restringida.",
+    "hubSizeLimitLabel": "Limite de tamanho da mesclagem",
+    "hubSizeLimitHelp": "As linhas que se mesclariam em um registro com mais linhas do que este limite ficam separadas e são listadas em Context Health, onde um steward as libera ou as mantém separadas.",
     "blockingKey": {
       "phonetic": "Chave fonética",
       "first_token": "Primeira palavra",
@@ -258,12 +260,12 @@
     "pickNoTerm": "Nenhum termo serve? Uma entidade precisa primeiro de um termo.",
     "pickCreate": "Criar um termo no glossário",
     "pickCreateNamed": "Criar o termo \"{{name}}\" no glossário",
-    "linkCount_many": "{{count}} de vínculos",
-    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios.",
     "goldenRelationships": "Relacionamentos criados com ela:",
     "definitionGenerated": "Gerada",
     "textSource": "nomes encontrados no texto",
     "textSourceOf": "Os nomes encontrados no texto analisado são registros desta entidade: {{type}}.",
-    "textHandling": "Como os nomes encontrados no texto são tratados"
+    "textHandling": "Como os nomes encontrados no texto são tratados",
+    "linkCount_many": "{{count}} de vínculos",
+    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios."
   }
 }

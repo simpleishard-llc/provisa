@@ -32,6 +32,11 @@ export type FavoriteTarget =
   | { kind: "diagram"; objectId: ErdPage; state: ErdDiagramState }
   | { kind: "diagram"; objectId: GraphDiagramId; state: GraphDiagramState };
 
+/** A diagram on the screen: `read` answers it as it stands, and null while it is not drawn. */
+export type DrawnDiagram =
+  | { kind: "diagram"; objectId: ErdPage; read: () => ErdDiagramState | null }
+  | { kind: "diagram"; objectId: GraphDiagramId; read: () => GraphDiagramState | null };
+
 /** A 2D or 3D graph as it was left: a copy of everything the browser keeps for it (GraphExplorer,
  *  useGraphOptions), by the same names, and of its focus. The camera is not kept. */
 export interface GraphDiagramState {

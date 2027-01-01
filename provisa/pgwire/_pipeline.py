@@ -179,9 +179,9 @@ class _Plan:
     # (``direct_engine_kind``, :func:`_engine_product`): its JSON forms can be its own
     # (``json_member.PRODUCT_FORMS``). None where the dialect is one product's.
     product: str | None = None
-    # REQ-913: the governed statement ``sql`` was written from: what a DIRECT read's terminal
-    # checks (refuse_client_settings, refuse_server_reads), never ``sql``, and what a kept read of
-    # either route finds the session's values in (REQ-2404, http_sql._session_values).
+    # REQ-913: the governed statement a routed read's plan was made from: on a DIRECT plan, what
+    # the terminal's own checks read (refuse_client_settings, refuse_server_reads), never ``sql``;
+    # on either route, where a kept read finds the values of the caller's session (REQ-2404).
     governed_tree: Any = field(default=None, repr=False)
     # the engine-specific: catalog-qualified postgres SQL (pre-transpile, for NF args extraction)
     exec_sql: str | None = field(default=None)
@@ -483,7 +483,7 @@ class _Plan:
     # REQ-1914: the sources as the model this plan is governed by was read with them
     # (``org_runtime.SourcesRead``). None for a plan minted under no model.
     sources_read: "SourcesRead | None" = field(default_factory=_sources_read, repr=False)
-    # REQ-2404: a DIRECT read's own audit record and span attributes, opened again for another
+    # REQ-2404: a routed read's own audit record and span attributes, opened again for another
     # request its plan answers (``pgwire.served_plan``): the governed statement, its role and its
     # memo are the plan's, the acting principal and the text the caller's. None: not answered
     # again.
@@ -5991,6 +5991,9 @@ async def route_governed(
                 if _no_retry(state, _sources, writes=_is_mutation)
                 else None
             ),
+            audit_again=functools.partial(
+                _audit_again, sql, role_id, _parsed_input, gov_ctx, governed.memo, governed.tree
+            ),
         )
     else:
         dialect = decision.dialect or "postgres"
@@ -8188,7 +8191,11 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             await prepare_engine_residency(state, plan)  # REQ-1661/REQ-1865
         statement = engine_statement(plan, engine)
         # An engine that lends takes no session properties (native_backend.execute_sync).
-        if plan.tier_caps is None and engine.lends(statement, streamed=plan.rows_pulled):
+        if (
+            plan.tier_caps is None
+            and engine.lends(statement, streamed=plan.rows_pulled)
+            and not await asyncio.to_thread(engine.names_its_databases, statement)
+        ):
             return await _lent_plan_rows(plan, state, statement)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
         try:
@@ -8530,6 +8537,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         deliv = cast(Delivery, plan.auto_deliver)
         threshold = deliv.config.threshold
         statement = engine_statement(plan, engine)
+        handed_failure.raise_for_read()  # REQ-2404
 
         def _drain() -> tuple[list[str], list[str] | None, list[tuple], bool]:
             stream = engine.execute_engine_sync(
@@ -8576,6 +8584,7 @@ async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027
         plan.read_live()  # the source itself answers: a live read, whatever is replicated
     if plan.route == Route.ENGINE:
         assert plan.physical_sql is not None
+        handed_failure.raise_for_read()  # REQ-2404
         # ENGINE terminal (REQ-825): hand the federated SQL to the bound engine.
         result = await engine.execute_engine(
             engine_statement(plan, engine),
