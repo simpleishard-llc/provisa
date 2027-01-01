@@ -119,6 +119,8 @@ function people(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [column(1, "first_name"), column(2, "last_name")],
     writeGrants: [],
     uniqueConstraints: [],

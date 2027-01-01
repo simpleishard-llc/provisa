@@ -19,7 +19,8 @@
       "system_command_read_only": "'{{name}}' est une commande système : sa définition ne peut pas être modifiée",
       "system_command_not_found": "'{{name}}' n'est pas une commande système",
       "agent_exists": "Un agent, qui est aussi une commande, s'appelle « {{name}} »",
-      "template_column_not_returned": "Commande {{name}} : son modèle {{template}} nécessite la colonne {{column}}, que la commande ne renvoie pas"
+      "template_column_not_returned": "Commande {{name}} : son modèle {{template}} nécessite la colonne {{column}}, que la commande ne renvoie pas",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "chaque entrée vector_models requiert id, provider et dimensions",
@@ -362,7 +363,8 @@
       "catalog_view_refused": "{{view}} est une vue de catalogue du domaine meta et ne peut pas être lue dans une même instruction avec une table d'une source de données : lisez-les en deux instructions.",
       "engine_starting": "Le moteur de requêtes {{engine}} est encore en cours de démarrage et cette requête en a besoin. Réessayez sous peu.",
       "function_unsupported": "{{function}}() n'a pas d'équivalent sur {{dialect}}.",
-      "audit_unavailable": "La requête n'a pas été exécutée : son enregistrement d'audit n'a pas pu être sauvegardé, et ce déploiement n'exécute aucune requête sans lui. Réessayez sous peu."
+      "audit_unavailable": "La requête n'a pas été exécutée : son enregistrement d'audit n'a pas pu être sauvegardé, et ce déploiement n'exécute aucune requête sans lui. Réessayez sous peu.",
+      "freshness_unknown": "On ne sait pas si {{table}} est à jour : {{reason}}"
     },
     "replication": {
       "answer_not_json": "La réponse lue pour la réplique de {{table}} n'est pas du JSON valide : [{{content_type}}] {{cause}} (dans les {{kib}} Kio précédant l'octet {{before_byte}} de la réponse).",
@@ -645,7 +647,8 @@
       "view_sql_from_entities": "Le SQL de la vue '{{view}}' est généré à partir des entités de l'organisation : modifiez l'entité ou créez votre propre vue qui la lit",
       "view_sql_from_library": "Le SQL de la vue '{{view}}' est généré à partir de la bibliothèque de référence : modifiez ses documents ou créez votre propre vue qui la lit",
       "view_sql_from_metrics": "Le SQL de la vue '{{view}}' est généré à partir de ses métriques : modifiez-les, changez les métriques et dimensions qui la composent ou créez votre propre vue qui la lit",
-      "golden_record_materialized": "La vue '{{view}}' contient les enregistrements de référence de l'entité '{{entity}}' et reste donc matérialisée ; supprimez la vue pour ne plus les adopter"
+      "golden_record_materialized": "La vue '{{view}}' contient les enregistrements de référence de l'entité '{{entity}}' et reste donc matérialisée ; supprimez la vue pour ne plus les adopter",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",

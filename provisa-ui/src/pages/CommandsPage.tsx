@@ -77,6 +77,8 @@ import { TagControl } from "../components/TagControl";
 import { entityName } from "../components/entityName";
 import { CommandHintFields } from "./commands/CommandHints";
 import { NO_HINTS } from "./commands/hints";
+import { FreshnessContractFields } from "./commands/FreshnessContractFields";
+import { contractOf, mayDeclareContract } from "./commands/freshnessContract";
 import {
   fetchAgentDefinition,
   fetchAgentDefinitions,
@@ -420,6 +422,7 @@ export function CommandsPage() {
         languageBindings: fn.languageBindings ?? {}, // REQ-2168
         exposedAsTable: fn.exposedAsTable ?? null, // REQ-1986
         hints: fn.hints ?? NO_HINTS, // REQ-2478
+        freshnessContract: fn.freshnessContract ?? null, // REQ-858
         enteredCode: entered?.enteredCode ?? "",
         enteredDependencies: entered?.enteredDependencies ?? "",
       };
@@ -452,6 +455,7 @@ export function CommandsPage() {
       languageBindings: {},
       exposedAsTable: null, // REQ-1986: a webhook has no table form
       hints: wh.hints ?? NO_HINTS, // REQ-2478
+      freshnessContract: wh.freshnessContract ?? null, // REQ-858
       enteredCode: "",
       enteredDependencies: "",
     };
@@ -535,6 +539,10 @@ export function CommandsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (contractOf(form)?.role === "") {
+      setError(t("freshnessCommand.roleNeeded"));
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -581,6 +589,7 @@ export function CommandsPage() {
             languageBindings: form.languageBindings, // REQ-2168
             exposedAsTable: form.exposedAsTable ?? undefined, // REQ-1986
             hints: form.hints, // REQ-2478
+            freshnessContract: contractOf(form), // REQ-858
           },
           editingName, // the open command is updated; a new one is created
         );
@@ -600,6 +609,7 @@ export function CommandsPage() {
             kind: form.kind,
             requiresApproval: form.requiresApproval, // REQ-209
             hints: form.hints, // REQ-2478
+            freshnessContract: contractOf(form), // REQ-858
           },
           editingName,
         );
@@ -671,6 +681,13 @@ export function CommandsPage() {
   const hintsOfForm = (
     <FormLayout>
       <CommandHintFields hints={form.hints} onChange={(hints) => setForm({ ...form, hints })} />
+      {mayDeclareContract(form) && (
+        <FreshnessContractFields
+          contract={form.freshnessContract}
+          roles={roles.map((r) => r.id)}
+          onChange={(freshnessContract) => setForm({ ...form, freshnessContract })}
+        />
+      )}
     </FormLayout>
   );
   const formFieldsProps = {

@@ -19,7 +19,8 @@
       "system_command_read_only": "'{{name}}' is a system command: its definition cannot be edited",
       "system_command_not_found": "'{{name}}' is not a system command",
       "agent_exists": "An agent, a command too, is named '{{name}}'",
-      "template_column_not_returned": "Command {{name}}: its template {{template}} needs the column {{column}}, which the command does not return"
+      "template_column_not_returned": "Command {{name}}: its template {{template}} needs the column {{column}}, which the command does not return",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",
@@ -362,7 +363,8 @@
       "catalog_view_refused": "{{view}} is a catalog view of the meta domain and cannot be read in one statement with a table of a data source: read them in two statements.",
       "engine_starting": "The query engine {{engine}} is still starting and this query needs it. Try again shortly.",
       "function_unsupported": "{{function}}() has no form on {{dialect}}.",
-      "audit_unavailable": "The query was not run: its audit record could not be saved, and this deployment runs no query without one. Try again shortly."
+      "audit_unavailable": "The query was not run: its audit record could not be saved, and this deployment runs no query without one. Try again shortly.",
+      "freshness_unknown": "Whether {{table}} is fresh is not known: {{reason}}"
     },
     "replication": {
       "answer_not_json": "The answer read for the replica of {{table}} is not valid JSON: [{{content_type}}] {{cause}} (in the {{kib}} KiB before byte {{before_byte}} of the answer).",
@@ -645,7 +647,8 @@
       "view_sql_from_entities": "The SQL of view '{{view}}' is generated from the org's entities: change the entity, or make a view of your own that reads it",
       "view_sql_from_library": "The SQL of view '{{view}}' is generated from the reference library: change its documents, or make a view of your own that reads it",
       "view_sql_from_metrics": "The SQL of view '{{view}}' is generated from its metrics: change them, or which of them and which dimensions it is composed of, or make a view of your own that reads it",
-      "golden_record_materialized": "View '{{view}}' holds the golden records of the entity '{{entity}}', so it stays materialized; remove the view to stop adopting them"
+      "golden_record_materialized": "View '{{view}}' holds the golden records of the entity '{{entity}}', so it stays materialized; remove the view to stop adopting them",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
