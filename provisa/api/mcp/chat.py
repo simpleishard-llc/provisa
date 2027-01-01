@@ -55,7 +55,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from provisa.api.admin._platform_guard import is_unsecured_user
-from provisa.agents import approvals, as_command, chat_page, mcp_address
+from provisa.agents import approvals, as_command, chat_page, mcp_address, paused
 from provisa.agents.chat_page import AgentTurn
 from provisa.agents.contract import IMAGE_COLUMNS, image_of
 from provisa.api.mcp import (
@@ -1717,7 +1717,7 @@ _GUIDANCE = (
     "mechanism, or UI state (a search box, a filter, a stuck setting) the error does not name, "
     "and never tell the user to change something you have not seen. An error from Provisa's "
     "own machinery -- an engine, binder, planner or compiler error ('Execution failed', "
-    "'Binder Error', an internal column such as _nf_query) -- is a Provisa error: say so, quote "
+    "'Binder Error') -- is a Provisa error: say so, quote "
     "it, and offer a working way to the same answer (e.g. the same question in SQL over a "
     "registered view), never a step for the user to fix it. "
     + CUT
@@ -2838,10 +2838,16 @@ def _as_agent(
     return _execute
 
 
+def _statements_withheld(agent: AgentTurn | None, person: Person) -> bool:
+    """Whether the browser is sent none of the statements the turn runs: an agent's are shown only
+    to a person who may open the Explore pages (REQ-2469)."""
+    return agent is not None and not person.explores()
+
+
 def _badge(event: dict, agent: AgentTurn | None, person: Person) -> dict:
-    """``event`` as the browser is sent it. An agent's step shows what it was given, a statement
-    among it, only to a person who may open the Explore pages (REQ-2469)."""
-    if agent is None or person.explores() or event["type"] != "tool_use":
+    """``event`` as the browser is sent it: a step shows what it was given, a statement among it,
+    only where statements are shown."""
+    if not _statements_withheld(agent, person) or event["type"] != "tool_use":
         return event
     return {k: v for k, v in event.items() if k != "input"}
 
@@ -2849,9 +2855,9 @@ def _badge(event: dict, agent: AgentTurn | None, person: Person) -> dict:
 def _done(rounds: list[Any], agent: AgentTurn | None, person: Person) -> dict:
     """The end of an answer, with ``rounds``, those of its tool rounds that ran on the server
     alone: the browser sends them again with later questions (as REQ-1850's, of a paused answer),
-    so a later answer knows what this one ran and read. They hold its statements, so an agent's
-    are left out for a person who may not open the Explore pages (REQ-2469)."""
-    if not rounds or (agent is not None and not person.explores()):
+    so a later answer knows what this one ran and read. They hold its statements, so they are left
+    out where those are withheld."""
+    if not rounds or _statements_withheld(agent, person):
         return {"type": "done"}
     return {"type": "done", "prior_messages": rounds}
 
@@ -5006,12 +5012,27 @@ async def run_chat(
         return
 
     vendor = await _resolve_vendor(state) if named is None else named[0]
-    # A reply that was stopped or failed before it said anything comes back as a blank assistant
-    # turn. It holds nothing to tell the model, and Anthropic refuses a message with empty content.
-    convo: list[Any] = [m for m in messages if not _said_nothing(m)]
     # REQ-2246: what the person may do, read as the turn begins. Off the event loop: the first turn
     # with a set of rights reads the admin API's own checks for it.
     person = await asyncio.to_thread(person_of, state, role, request)
+    # REQ-1850: an agent's paused answer goes on with what is kept of it, by who, as what and with
+    # whom it is asked, and by how the role reads as the turn begins.
+    asking: dict[str, Any] | None = None
+    if (
+        agent is not None
+        and agent.reader is not None
+        and (_statements_withheld(agent, person) or paused.marks(messages))
+    ):
+        asking = {
+            "person": agent.reader,
+            "role": role,
+            "agent": agent.name,
+            "read_as": await asyncio.to_thread(standing_approval.reads_as_every, state, role),
+        }
+        messages = await paused.restored(state, messages, **asking)
+    # A reply that was stopped or failed before it said anything comes back as a blank assistant
+    # turn. It holds nothing to tell the model, and Anthropic refuses a message with empty content.
+    convo: list[Any] = [m for m in messages if not _said_nothing(m)]
     # REQ-1174: the turn is held to the LLM budget of the roles it acts as, in the org's control
     # plane: admitted once its model is known, ended at its role's per-call cap, debited at its end.
     from provisa.security import llm_budget
@@ -5071,6 +5092,14 @@ async def run_chat(
                 answered &= event["type"] not in ("awaiting_client_tools", "error")
                 if event["type"] == "usage" and debits:
                     await budget.debit(_event_usage(event), event["model"])
+                if (
+                    event["type"] == "awaiting_client_tools"
+                    and not unread
+                    and _statements_withheld(agent, person)
+                ):
+                    if asking is None:
+                        raise RuntimeError("an agent's answer that pauses names its reader")
+                    event = await paused.held(state, event, **asking)
                 yield event
     except BaseException as failure:
         turn_log.finish(failure)

@@ -13,6 +13,8 @@
 // (server-paged viewer). Plain text keeps meaning "contains", so a filter typed before this
 // existed means what it always did.
 
+import { written } from "./sortGroup";
+
 export type ColumnKind = "text" | "number" | "date" | "boolean";
 
 export type FilterOp =
@@ -272,7 +274,7 @@ const blank = (v: unknown) => v == null || v === "";
 
 /** The text a checklist shows and matches for a cell. */
 export function cellKey(v: unknown): string {
-  return blank(v) ? EMPTY_VALUE : String(v);
+  return blank(v) ? EMPTY_VALUE : written(v);
 }
 
 /** A plain decimal number as typed: no exponent, no sign other than a leading minus. The same test
@@ -316,7 +318,7 @@ export function matchesFilter(kind: ColumnKind, spec: FilterSpec, v: unknown): b
       // Typed in the box (a: "ci") the list matches whole values ignoring case; ticked from the
       // checklist it matches the exact values listed.
       return spec.a === "ci"
-        ? !blank(v) && (spec.values ?? []).some((x) => x.toLowerCase() === String(v).toLowerCase())
+        ? !blank(v) && (spec.values ?? []).some((x) => x.toLowerCase() === written(v).toLowerCase())
         : (spec.values ?? []).includes(cellKey(v));
     default:
   }
@@ -355,7 +357,7 @@ export function matchesFilter(kind: ColumnKind, spec: FilterSpec, v: unknown): b
   }
   // text, and boolean's string form
   if (v == null) return spec.op === "notContains";
-  const s = String(v).toLowerCase();
+  const s = written(v).toLowerCase();
   const x = (spec.a ?? "").toLowerCase();
   switch (spec.op) {
     case "contains":
@@ -423,10 +425,11 @@ export function effectiveSpec(
 export function distinctValues(
   rows: Record<string, unknown>[],
   col: string,
+  valueOf: (row: Record<string, unknown>, col: string) => unknown = (row, c) => row[c],
 ): { value: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const r of rows) {
-    const k = cellKey(r[col]);
+    const k = cellKey(valueOf(r, col));
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   return [...counts.entries()]

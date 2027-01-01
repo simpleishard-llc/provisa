@@ -3856,6 +3856,12 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.build_stamp = _stamps[_config_stamp.BUILD]
     _rt.sources_at = _stamps[_config_stamp.MODEL]
 
+    # REQ-2100, REQ-2267: what a schema build tells the engine's connectors of the env's code
+    # sources is the env's own (REQ-1529), and PROD's build told them PROD's alone.
+    from provisa.codesource.attach import prepare as _prepare_code_hosts
+
+    await _prepare_code_hosts(state)
+
     # --- Schema versioning ---
     next_schema_version()
 
