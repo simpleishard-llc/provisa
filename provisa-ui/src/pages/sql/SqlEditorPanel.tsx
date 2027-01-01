@@ -19,7 +19,6 @@ import {
   Input,
   Menu,
   NumberInput,
-  Switch,
   Text,
   TextInput,
   useComputedColorScheme,
@@ -33,6 +32,8 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
 import { nlToSql } from "../../api/admin";
+import { QueryChoiceSelect } from "../../components/QueryChoiceSelect";
+import { useQueryChoice } from "../../hooks/useQueryChoice";
 import { useViewDomains } from "../../lib/viewDomains";
 import type { SqlTab } from "./types";
 import type { NamedObject } from "../../lib/queryNames/names";
@@ -182,7 +183,7 @@ export function SqlEditorPanel({
   const { t } = useTranslation();
   // Follows the app colour scheme; undefined = CodeMirror's own light theme.
   const cmTheme = useComputedColorScheme("light") === "dark" ? oneDark : undefined;
-  const [nlStrict, setNlStrict] = React.useState(true);
+  const nlChoice = useQueryChoice(role, setNlError); // REQ-603
   // REQ-2253: NL-to-SQL works only within the navbar's selected domains.
   const viewDomains = useViewDomains();
   // Why the last "Update view" was not saved: the server's refusal, or the error it raised.
@@ -210,7 +211,7 @@ export function SqlEditorPanel({
     setNlLoading(true);
     setNlError("");
     try {
-      const result = await nlToSql(nlText.trim(), role, nlStrict, viewDomains);
+      const result = await nlToSql(nlText.trim(), role, nlChoice.value, viewDomains);
       if (result.error) {
         setNlError(result.error);
       } else {
@@ -300,17 +301,7 @@ export function SqlEditorPanel({
             }}
           />
         </Box>
-        <Tip text={t("sqlEditorPanel.nlStrictHint")}>
-          <Switch
-            size="xs"
-            label={t("sqlEditorPanel.nlStrict")}
-            checked={nlStrict}
-            onChange={(e) => setNlStrict(e.currentTarget.checked)}
-            data-testid="sql-nl-strict-toggle"
-            style={{ whiteSpace: "nowrap" }}
-            styles={{ body: { height: NL_ROW_HEIGHT, alignItems: "center" } }}
-          />
-        </Tip>
+        <QueryChoiceSelect {...nlChoice} size="xs" saves={false} testId="sql-nl-choice" />
         <Button
           data-changes="true"
           size="xs"

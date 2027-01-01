@@ -108,7 +108,7 @@ async def _sql(server, sql: str, role: str = "org_admin") -> list[dict[str, Any]
 
 
 async def _cypher(server, query: str, role: str = "org_admin") -> list[dict[str, Any]]:
-    resp = await _ask(server, "POST", "/data/cypher", role, {"query": query, "params": {}})
+    resp = await _ask(server, "POST", "/data/cypher", role, {"query": query, "variables": {}})
     assert resp.status_code == 200, resp.text
     return resp.json()["rows"]
 
@@ -168,7 +168,7 @@ async def _read_class(server, language: str, role: str) -> httpx.Response:
         (label,) = [n for n in resp.json()["node_labels"] if n["label"] == "Ontology:Order"]
         (source,) = [p for p in label["properties"] if _names_source_table(p)]
         cypher = f"MATCH (n:Ontology:Order) RETURN n.{source} AS s"
-        return await _ask(server, "POST", "/data/cypher", role, {"query": cypher, "params": {}})
+        return await _ask(server, "POST", "/data/cypher", role, {"query": cypher, "variables": {}})
     if language == "graphql":
         field = await _graphql_field(server, "order")
         query = f"{{ {field} {{ s: sourceTable }} }}"

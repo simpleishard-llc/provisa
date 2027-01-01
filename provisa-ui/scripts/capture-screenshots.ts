@@ -204,7 +204,7 @@ async function waitFor(url: string, timeoutMs = 30_000): Promise<void> {
 // NL captures show results instead of "server is still initializing" errors.
 async function waitForFederation(timeoutMs = 240_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  const body = JSON.stringify({ query: FEDERATION_PROBE, params: {} });
+  const body = JSON.stringify({ query: FEDERATION_PROBE, variables: {} });
   const probeOnce = async (): Promise<boolean> => {
     try {
       const res = await fetch(`${BACKEND_URL}/data/cypher`, {

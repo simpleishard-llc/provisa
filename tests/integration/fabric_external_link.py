@@ -23,12 +23,18 @@ here.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from http import HTTPStatus
 
 from provisa.federation.fabric_shortcuts import _Fabric, connection_name
 
 _LAKEHOUSE = "provisa_shortcuts"  # the name fabric_shortcuts.ensure_lakehouse gives it
+
+# Fabric answers a shortcut's DELETE before the shortcut is gone: a read right after it can still be
+# 200 (run 53162717145). How long the read-back waits for the 404, and how often it asks.
+_SHORTCUT_GONE_LIMIT_S = 120
+_SHORTCUT_GONE_POLL_S = 2
 
 
 @dataclass(frozen=True)
@@ -76,7 +82,7 @@ def _delete(fab: _Fabric, path: str) -> None:
 
 
 def remove_shortcut(workspace_id: str, shortcut: str) -> None:
-    """Delete ``Files/<shortcut>`` from the lakehouse, and read back that it is gone. No lakehouse,
+    """Delete ``Files/<shortcut>`` from the lakehouse, and read back until it is gone. No lakehouse,
     or no such shortcut, means the attach never got as far as creating it."""
     fab = _Fabric()
     lakehouse = _lakehouse_id(fab, workspace_id)
@@ -86,9 +92,20 @@ def remove_shortcut(workspace_id: str, shortcut: str) -> None:
     st, payload = fab._req("GET", path)
     if st == HTTPStatus.OK:
         _delete(fab, path)
+        deadline = time.monotonic() + _SHORTCUT_GONE_LIMIT_S
         st, payload = fab._req("GET", path)
+        while st == HTTPStatus.OK:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(
+                    f"Fabric shortcut Files/{shortcut} still answers ({st}) "
+                    f"{_SHORTCUT_GONE_LIMIT_S}s after its delete: {payload}"
+                )
+            time.sleep(_SHORTCUT_GONE_POLL_S)
+            st, payload = fab._req("GET", path)
     if st != HTTPStatus.NOT_FOUND:
-        raise RuntimeError(f"Fabric shortcut Files/{shortcut} still answers ({st}): {payload}")
+        raise RuntimeError(
+            f"Fabric refused the read of shortcut Files/{shortcut} ({st}): {payload}"
+        )
 
 
 def remove_lakehouse(workspace_id: str, before: Found) -> None:

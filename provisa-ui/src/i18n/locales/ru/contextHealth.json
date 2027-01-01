@@ -126,6 +126,7 @@
     "syncRunFailed_few": "Последняя синхронизация: сбоев — {{count}}",
     "syncRunFailed_many": "Последняя синхронизация: сбоев — {{count}}",
     "relationshipsUnread_few": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
-    "relationshipsUnread_many": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}"
+    "relationshipsUnread_many": "Проверок по данным, которые вы не можете читать, не выполнено: {{count}}",
+    "relationshipsCheck_one_side_repeats": "Значения, повторяющиеся на стороне «один» связи: {{count}}"
   }
 }

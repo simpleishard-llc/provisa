@@ -62,7 +62,7 @@ const inView = (d: Awaited<ReturnType<typeof graphInCanvas>>) =>
 /** The result graph of QUERY, drawn and laid out. */
 async function graphDrawn(page: Page) {
   await page.request.post(`${BACKEND_URL}/data/cypher`, {
-    data: { query: QUERY, params: {} },
+    data: { query: QUERY, variables: {} },
     timeout: 90_000,
   });
   await page.goto("/graph", { timeout: 30_000 });

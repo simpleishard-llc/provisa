@@ -45,6 +45,8 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "pages/agents/TypedValueInput.tsx":
     "one reusable control: a typed value beside an agent's question, or a setting on its page",
   "components/admin/RegionSelect.tsx": "one reusable control, placed by the form that uses it",
+  "components/QueryChoiceSelect.tsx":
+    "one reusable control: what an answer may use, in the toolbar or question box that places it",
   "components/admin/TriggerLoad.tsx":
     "the window and ranking pickers above the trigger load view's lists, each applied on its choice",
   "components/admin/RepoBrowser.tsx": "the pickers of what the repository browser shows",

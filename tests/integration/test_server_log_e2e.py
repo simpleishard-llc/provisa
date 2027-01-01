@@ -62,7 +62,7 @@ def test_a_module_loggers_error_is_on_the_servers_stderr_exactly_once(server):
         f"{server.base_url}/data/cypher",
         json={
             "query": f"MATCH (t:{_LABEL}) WHERE t.id = $v RETURN t.name AS name",
-            "params": {"v": "seven"},
+            "variables": {"v": "seven"},
         },
         headers={"X-Provisa-Role": _ROLE},
         timeout=server.request_timeout + 10,
