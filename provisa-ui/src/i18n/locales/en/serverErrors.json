@@ -1288,6 +1288,9 @@
     },
     "config": {
       "materialize_view_required": "Materializing a view, or changing the query of a materialized one, needs the right 'materialize_view' in every domain it is in or reads. Views: {{views}}. Domains: {{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "The time between scans is a whole number of minutes from 1 to {{most}}."
     }
   }
 }

@@ -1288,6 +1288,9 @@
     },
     "config": {
       "materialize_view_required": "Materializzare una vista, o modificare la query di una vista materializzata, richiede il diritto 'materialize_view' in ogni dominio a cui appartiene o da cui legge. Viste: {{views}}. Domini: {{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "Il tempo tra le scansioni è un numero intero di minuti da 1 a {{most}}."
     }
   }
 }

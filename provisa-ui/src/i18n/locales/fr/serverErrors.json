@@ -1288,6 +1288,9 @@
     },
     "config": {
       "materialize_view_required": "Matérialiser une vue, ou modifier la requête d'une vue matérialisée, exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit. Vues : {{views}}. Domaines : {{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "Le temps entre les analyses est un nombre entier de minutes de 1 à {{most}}."
     }
   }
 }

@@ -97,6 +97,13 @@
     "agentHint": "यह आपके लिए काम करता है, उसी सीमा में जो आपने इसके पेज पर स्वीकृत की है। स्वीकृति के बिना यह कुछ नहीं करता।",
     "personLabel": "किसके लिए काम करता है",
     "validationAgentRequired": "वह एजेंट चुनें जिसे यह शुरू करता है।",
-    "agentsLoadFailed": "एजेंट पढ़े नहीं जा सके: {{error}}"
+    "agentsLoadFailed": "एजेंट पढ़े नहीं जा सके: {{error}}",
+    "kindTextScan": "टेक्स्ट स्कैन",
+    "textScanName": "एंटिटी के लिए टेक्स्ट स्कैन",
+    "everyMinutes_one": "हर मिनट",
+    "everyMinutes_other": "हर {{count}} मिनट",
+    "intervalLabel": "अंतराल",
+    "setInLabel": "यहाँ सेट होता है",
+    "setInEntities": "एंटिटी, सेटिंग्स टैब"
   }
 }

@@ -1288,6 +1288,9 @@
     },
     "config": {
       "materialize_view_required": "Materializar uma view, ou alterar a consulta de uma view materializada, exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê. Views: {{views}}. Domínios: {{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "O tempo entre varreduras é um número inteiro de minutos de 1 a {{most}}."
     }
   }
 }

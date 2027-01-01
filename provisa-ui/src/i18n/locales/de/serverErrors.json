@@ -1288,6 +1288,9 @@
     },
     "config": {
       "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "Die Zeit zwischen Scans ist eine ganze Zahl von Minuten von 1 bis {{most}}."
     }
   }
 }

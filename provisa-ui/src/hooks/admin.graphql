@@ -1355,6 +1355,7 @@ query ScheduledTasks {
     name
     firesOn
     cronExpression
+    everyMinutes
     onTable
     onEvent
     webhookUrl

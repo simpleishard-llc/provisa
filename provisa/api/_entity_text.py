@@ -14,7 +14,7 @@
   pattern list rebuilt, then the tagged text columns worked through at the org's budget.
 * :func:`scan_now` -- the items of one table (or one column) scanned at once, outside the budget.
 * :func:`status` -- the scanner's one status line.
-* :func:`register_scan_job` -- the cycle on the views' scheduler, as the entity refresh is.
+The cycle's schedule is ``provisa.scheduler.text_scan``.
 
 Texts are read on the serving engine as the system; mentions are written to the source domain's
 link table in the entities store (``_entity_tables.entity_store``); found values and edges to the
@@ -79,22 +79,34 @@ def _now() -> str:
 # -- what a cycle reads ---------------------------------------------------------------------------
 
 
-async def load_settings(conn: "Connection") -> TextScanSettings:
-    """The org's ``text_scan`` setting, checked against its entities."""
+async def _stored_block(conn: "Connection") -> Any:
+    """The org's ``text_scan`` block as stored; None where it set none."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import org_settings
+    from provisa.entities.text.ner import SETTINGS_KEY
+
+    held = select(org_settings.c.value).where(org_settings.c.key == SETTINGS_KEY)
+    row = (await conn.execute_core(held)).fetchone()
+    return None if row is None else row.value
+
+
+async def scan_interval(conn: "Connection") -> int:
+    """The minutes between the org's scan cycles."""
+    from provisa.entities.text.ner import interval_of
+
+    return interval_of(await _stored_block(conn))
+
+
+async def load_settings(conn: "Connection") -> TextScanSettings:
+    """The org's ``text_scan`` setting, checked against its entities."""
     from provisa.entities import store
     from provisa.entities.text import type_entities
-    from provisa.entities.text.ner import SETTINGS_KEY, parse_settings
+    from provisa.entities.text.ner import parse_settings
 
-    row = (
-        await conn.execute_core(
-            select(org_settings.c.value).where(org_settings.c.key == SETTINGS_KEY)
-        )
-    ).fetchone()
+    block = await _stored_block(conn)
     names = [e["name"] for e in await store.list_entities(conn)]
-    settings = parse_settings(None if row is None else row.value, names)
+    settings = parse_settings(block, names)
     against = {name for s in settings.types.values() for name in s.resolve_against}
     listed = [await store.entity_for_build(conn, name) for name in sorted(against)]
     return replace(
@@ -758,23 +770,3 @@ async def status() -> dict:
             for t in targets
         ],
     }
-
-
-def register_scan_job(scheduler: Any, *, wiring: tuple[str, str], seconds: int) -> None:
-    """Register the scanner's cycle of the org environment ``wiring`` on the views' ``scheduler``
-    every ``seconds``: one job per org environment, replaced when registered again."""
-    from apscheduler.triggers.interval import IntervalTrigger
-
-    from provisa.events.app_wiring import bound_to
-
-    async def _fire() -> None:
-        with bound_to(wiring):
-            await scan_cycle()
-
-    org_id, env = wiring
-    scheduler.add_job(
-        _fire,
-        trigger=IntervalTrigger(seconds=seconds),
-        id=f"entities:text_scan:org_{org_id}:env_{env}",
-        replace_existing=True,
-    )

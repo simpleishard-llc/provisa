@@ -171,7 +171,7 @@ from provisa.api.admin.schema_common import (  # noqa: E402
     CreationRequestType,
     _resolve_admin_context,
 )
-from provisa.core.models import DERIVED_SOURCE_ID  # noqa: E402
+from provisa.core.models import DERIVED_SOURCE_ID, SCAN_TRIGGER_ID  # noqa: E402
 from provisa.core.secrets_store import bound_to_request_org as _bound_to_request_org  # noqa: E402
 
 
@@ -777,6 +777,49 @@ async def _visible_triggers(info: StrawberryInfo) -> list[dict]:
         rows = await trigger_repo.list_all(conn)
     reads = _names_read(state, catalog_scope(info))
     return [row for row in rows if row["on_table"] is None or reads(row["on_table"])]
+
+
+async def _text_scan_task(run: dict | None) -> ScheduledTaskType | None:
+    """The scan of text for entities as the Triggers page lists it (REQ-2282, REQ-2054), its last
+    ``run`` as kept; None for a demo template, which has none (REQ-2006)."""
+    from provisa.api._entity_text import scan_interval
+    from provisa.api.admin._table_ops import _get_pool
+    from provisa.api.app import state
+    from provisa.core.org_ids import is_template_org
+    from provisa.core.request_context import active_env, require_current_org
+    from provisa.scheduler import text_scan
+
+    org_id = require_current_org()
+    if is_template_org(org_id):
+        return None
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        minutes = await scan_interval(conn)
+    scheduler = state._scheduler
+    job = None if scheduler is None else scheduler.get_job(text_scan.job_id(org_id, active_env()))
+    due = None if job is None else job.next_run_time
+    return ScheduledTaskType(
+        id=SCAN_TRIGGER_ID,
+        name="Text scan for entities",
+        fires_on="schedule",
+        cron_expression=None,
+        every_minutes=minutes,
+        on_table=None,
+        on_event=None,
+        webhook_url=None,
+        kind="text_scan",
+        sql=None,
+        command=None,
+        agent=None,
+        person=None,
+        role=None,
+        enabled=True,
+        last_run_at=None if run is None else run["ran_at"].isoformat(),
+        last_outcome=None if run is None else run["outcome"],
+        last_error=None if run is None else run["error"],
+        last_fired_by=None,
+        next_run_at=None if due is None else due.isoformat(),
+    )
 
 
 async def erd_relationships(
@@ -2943,6 +2986,7 @@ class Query:  # REQ-021, REQ-042
                         else "event"
                     ),
                     cron_expression=row["cron"],
+                    every_minutes=None,
                     on_table=row["on_table"],
                     on_event=row["on_event"],
                     webhook_url=row["url"],
@@ -2960,7 +3004,8 @@ class Query:  # REQ-021, REQ-042
                     next_run_at=next_run,
                 )
             )
-        return result
+        scan = await _text_scan_task(runs.get(SCAN_TRIGGER_ID))
+        return result if scan is None else [*result, scan]
 
     @strawberry.field
     async def trigger_load(

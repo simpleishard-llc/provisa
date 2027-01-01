@@ -97,6 +97,13 @@
     "agentHint": "Hij handelt voor u, binnen wat u op zijn pagina hebt goedgekeurd. Zonder goedkeuring doet hij niets.",
     "personLabel": "Handelt voor",
     "validationAgentRequired": "Kies de agent die hij start.",
-    "agentsLoadFailed": "De agents konden niet worden gelezen: {{error}}"
+    "agentsLoadFailed": "De agents konden niet worden gelezen: {{error}}",
+    "kindTextScan": "Tekstscan",
+    "textScanName": "Tekstscan naar entiteiten",
+    "everyMinutes_one": "Elke minuut",
+    "everyMinutes_other": "Elke {{count}} minuten",
+    "intervalLabel": "Interval",
+    "setInLabel": "Ingesteld in",
+    "setInEntities": "Entiteiten, tabblad Instellingen"
   }
 }

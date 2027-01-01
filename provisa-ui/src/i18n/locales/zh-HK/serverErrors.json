@@ -1288,6 +1288,9 @@
     },
     "config": {
       "materialize_view_required": "具體化檢視，或更改已具體化檢視的查詢，需要在其所屬或所讀取的每個網域中擁有 'materialize_view' 權限。檢視：{{views}}。網域：{{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "掃描間隔是 1 到 {{most}} 之間的整數分鐘。"
     }
   }
 }

@@ -1288,6 +1288,9 @@
     },
     "config": {
       "materialize_view_required": "物化视图，或更改已物化视图的查询，需要在其所属或所读取的每个域中拥有 'materialize_view' 权限。视图：{{views}}。域：{{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "扫描间隔是 1 到 {{most}} 之间的整数分钟。"
     }
   }
 }

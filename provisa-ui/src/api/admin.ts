@@ -3013,11 +3013,14 @@ export interface ScheduledTask {
   /** "schedule" (cronExpression), or "change" / "event" (onTable, for onEvent). */
   firesOn: "schedule" | "change" | "event";
   cronExpression: string | null;
+  /** The text scan's schedule, in place of a cron expression. */
+  everyMinutes: number | null;
   onTable: string | null;
   /** change | error | quarantine. */
   onEvent: string | null;
   webhookUrl: string | null;
-  kind: "webhook" | "sql" | "command" | "agent";
+  /** "text_scan": the scan of text for entities (REQ-2282), changed in the Entities settings. */
+  kind: "webhook" | "sql" | "command" | "agent" | "text_scan";
   sql: string | null;
   command: string | null;
   /** The agent it starts, and the person it acts for (REQ-2471). */

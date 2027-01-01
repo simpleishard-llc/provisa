@@ -97,6 +97,15 @@
     "agentHint": "Он действует за вас в пределах того, что вы одобрили на его странице. Без одобрения он ничего не делает.",
     "personLabel": "Действует за",
     "validationAgentRequired": "Выберите агента, которого он запускает.",
-    "agentsLoadFailed": "Не удалось прочитать агентов: {{error}}"
+    "agentsLoadFailed": "Не удалось прочитать агентов: {{error}}",
+    "kindTextScan": "Сканирование текста",
+    "textScanName": "Поиск сущностей в тексте",
+    "everyMinutes_one": "Каждую {{count}} минуту",
+    "everyMinutes_few": "Каждые {{count}} минуты",
+    "everyMinutes_many": "Каждые {{count}} минут",
+    "everyMinutes_other": "Каждые {{count}} минуты",
+    "intervalLabel": "Интервал",
+    "setInLabel": "Настраивается в",
+    "setInEntities": "Сущности, вкладка «Настройки»"
   }
 }

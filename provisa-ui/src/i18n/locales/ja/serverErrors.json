@@ -1288,6 +1288,9 @@
     },
     "config": {
       "materialize_view_required": "ビューをマテリアライズする、またはマテリアライズ済みビューのクエリを変更するには、属する、または読み取るすべてのドメインで 'materialize_view' 権限が必要です。ビュー: {{views}}。ドメイン: {{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "スキャンの間隔は 1 から {{most}} までの整数 (分) です。"
     }
   }
 }

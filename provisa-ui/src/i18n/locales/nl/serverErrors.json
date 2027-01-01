@@ -1288,6 +1288,9 @@
     },
     "config": {
       "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "De tijd tussen scans is een geheel aantal minuten van 1 tot en met {{most}}."
     }
   }
 }

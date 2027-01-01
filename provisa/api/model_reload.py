@@ -583,6 +583,17 @@ async def reschedule_triggers(rt: "OrgRuntime") -> None:
     await register_org_triggers(state._scheduler, rt.org_id, rt.env)
 
 
+async def reschedule_text_scan(org_id: str, env: str) -> None:
+    """Schedule the scan of text for entities at the interval the org's setting now holds, on this
+    worker's scheduler (REQ-2282): the worker that saved it, and each that reads it again."""
+    from provisa.api.app import state
+    from provisa.scheduler import text_scan
+
+    if state._scheduler is None:
+        return  # this process runs no scheduler
+    await text_scan.register(state._scheduler, org_id, env)
+
+
 async def prune_region_state(rt: "OrgRuntime") -> None:
     """Remove this region's state rows whose model owner no longer exists (REQ-1922;
     ``integrity.prune_state_parts``)."""
@@ -728,12 +739,15 @@ async def reload_org_settings(rt: "OrgRuntime") -> None:
         return
     before = rt.settings_overrides.get("naming")
     before_redaction = rt.settings_overrides.get("redaction")
+    before_scan = rt.settings_overrides.get("text_scan")
     await load_org_settings(rt)
     if rt.settings_overrides.get("redaction") != before_redaction:
         # REQ-2087: the org's redaction rules, saved on another worker.
         from provisa.api.redaction_load import refresh_org
 
         await refresh_org(rt.org_id)
+    if rt.settings_overrides.get("text_scan") != before_scan:
+        await reschedule_text_scan(rt.org_id, rt.env)
     if rt.settings_overrides.get("naming") == before:
         return
 

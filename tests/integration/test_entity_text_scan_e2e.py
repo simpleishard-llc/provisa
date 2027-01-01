@@ -198,6 +198,7 @@ async def _handle(srv, **handled: str) -> dict:
             ],
             "placement": "server",
             "budget": setting["budget"],
+            "interval_minutes": 45,
         },
     )
 
@@ -364,6 +365,16 @@ async def scanned(tmp_path_factory):
         # tests/unit/test_entity_text_builtin.py).
         saved = await _handle(srv)
         assert {t["handling"] for t in saved["types"]} == {"ignore"}, saved
+        # How often it runs is taken at once, and listed beside the org's triggers.
+        assert saved["interval_minutes"] == 45, saved
+        answer = await _send(
+            srv,
+            "POST",
+            "/admin/graphql",
+            {"query": "{ scheduledTasks { kind everyMinutes nextRunAt } }"},
+        )
+        [scan] = [t for t in answer["data"]["scheduledTasks"] if t["kind"] == "text_scan"]
+        assert scan["everyMinutes"] == 45 and scan["nextRunAt"] is not None, scan
         status = await _send(srv, "POST", "/admin/entity-text/scan", {})
         assert status["items"] and all(i["current"] for i in status["items"]), status
         for domain in ("sales", "policy", "crm"):

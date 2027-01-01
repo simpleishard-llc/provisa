@@ -35,6 +35,8 @@
     },
     "budgetLabel": "Budget",
     "budgetHelp": "Testi riscansionati per ciclo.",
+    "intervalLabel": "Minuti tra le scansioni",
+    "intervalHelp": "Ogni quanto inizia una scansione. La pagina Trigger mostra quando è stata eseguita l'ultima e quando è prevista la prossima.",
     "saved": "Impostazione di scansione del testo salvata",
     "scanNow": "Scansiona ora"
   }

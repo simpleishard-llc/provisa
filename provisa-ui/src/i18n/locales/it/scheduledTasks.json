@@ -97,6 +97,14 @@
     "agentHint": "Agisce per te, entro ciò che hai approvato nella sua pagina. Senza un'approvazione non fa nulla.",
     "personLabel": "Agisce per",
     "validationAgentRequired": "Scegli l'agente che avvia.",
-    "agentsLoadFailed": "Impossibile leggere gli agenti: {{error}}"
+    "agentsLoadFailed": "Impossibile leggere gli agenti: {{error}}",
+    "kindTextScan": "Scansione del testo",
+    "textScanName": "Scansione del testo per entità",
+    "everyMinutes_one": "Ogni minuto",
+    "everyMinutes_many": "Ogni {{count}} minuti",
+    "everyMinutes_other": "Ogni {{count}} minuti",
+    "intervalLabel": "Intervallo",
+    "setInLabel": "Si imposta in",
+    "setInEntities": "Entità, scheda Impostazioni"
   }
 }
