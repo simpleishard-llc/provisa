@@ -349,6 +349,7 @@ async def test_a_session_keeps_what_its_sign_in_settled(owned, signing_in):
     from provisa.auth.derived_roles import principal_scope
 
     owned.held, identity = ["viewer"], _owner()
+    owned.state.auth_config["default_role"] = "viewer"
     assert await _pgwire(owned.state, identity, None) == (True, "viewer")
     owned.held = ["analyst", "viewer"]
     with principal_scope(owned.state, identity, "viewer"):
