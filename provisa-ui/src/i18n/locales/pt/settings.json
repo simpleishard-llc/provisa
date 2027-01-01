@@ -863,8 +863,8 @@
         "help": "O máximo de saltos que um caminho de comprimento variável do Cypher ou um property path do SPARQL percorre quando a consulta não define um limite próprio. Um caminho Cypher não repete nenhum relacionamento e, se fosse além, falha com um erro explícito; um resultado SPARQL cortado nesta profundidade informa que foi cortado. Muito grande por padrão (1000)."
       },
       "union_limit": {
-        "label": "Máximo de predicados que um predicado variável abrange",
-        "help": "Um padrão SPARQL cujo predicado é uma variável lê cada predicado mapeado que poderia corresponder, um ramo para cada. Uma consulta que precisa de mais ramos é recusada, indicando o limite."
+        "label": "Máximo de ramos que um padrão de grafo lê",
+        "help": "Um padrão SPARQL cujo predicado é uma variável lê cada predicado mapeado que poderia corresponder, e um padrão GRAPH_TABLE lê cada combinação de tabelas e relacionamentos que os seus rótulos permitem, um ramo para cada. Uma consulta que precisa de mais ramos é recusada, indicando o limite."
       }
     },
     "codesource": {

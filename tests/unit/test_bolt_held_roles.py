@@ -278,7 +278,7 @@ def ran(monkeypatch) -> list[tuple[str, str]]:
     monkeypatch.setattr(BoltSession, "_graph_session", _graph_session)
     monkeypatch.setattr(BoltSession, "_member_orgs", _orgs)
     monkeypatch.setattr(
-        BoltSession, "_principal_scope", lambda self, state, role: contextlib.nullcontext()
+        BoltSession, "_principal_scope", lambda self, state, role, named: contextlib.nullcontext()
     )
     state = _state("provisa", multitenancy=True)
     state.config = None

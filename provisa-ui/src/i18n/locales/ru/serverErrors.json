@@ -663,7 +663,8 @@
       "unknown_mode": "неизвестный режим безопасности '{{mode}}'",
       "data_residency_refused": "Нельзя задать регион {{object}}: разрешение data_residency не покрывает {{value}}; это позволяет разрешение data_residency, где оно указано",
       "data_residency_missing": "Нельзя задать регион {{object}}: ни одно разрешение data_residency вызывающего не покрывает {{value}}; это позволяет разрешение data_residency, где оно указано",
-      "withdraw_residency_refused": "Нельзя вывести {{object}} из эксплуатации: ни одно разрешение data_residency вызывающего не покрывает {{value}}, где он хранится; это позволяет разрешение data_residency, где оно указано"
+      "withdraw_residency_refused": "Нельзя вывести {{object}} из эксплуатации: ни одно разрешение data_residency вызывающего не покрывает {{value}}, где он хранится; это позволяет разрешение data_residency, где оно указано",
+      "session_value_refused": "значение сеанса содержит символ, который не может содержать ни один оператор"
     },
     "settings": {
       "auth_required": "{{field}} нельзя изменить, пока не настроена аутентификация.",

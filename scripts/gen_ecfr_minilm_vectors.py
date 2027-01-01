@@ -10,7 +10,8 @@
 model, sentence-transformers/all-MiniLM-L6-v2, without loading it: every text the case embeds is
 looked up in ``tests/fixtures/ecfr/banksecrecy-minilm.json``. This writes that file with the real
 model: each section of the 31 CFR sections in ``tests/fixtures/ecfr`` as a domain's sections table
-holds it (its passages under one heading path and page, joined as ``meta.library_sections`` joins them),
+holds it (its passages under one heading path and page, joined as ``meta.library_sections`` joins
+them) in the chunks a companion embeds it by (REQ-427, ``provisa.vector.chunks``),
 each glossary term of the demo's config.yaml as a term is embedded (name, then definition), and the
 case's questions (:data:`QUESTIONS`, kept as the test's). Run it again after changing a section,
 the demo's glossary or a question.
@@ -36,6 +37,7 @@ from sentence_transformers import SentenceTransformer  # noqa: E402
 from provisa.reference_library import extract  # noqa: E402
 from provisa.reference_library.passages import cut  # noqa: E402
 from provisa.reference_library.terms import Term, embedded_text  # noqa: E402
+from provisa.vector.chunks import chunks  # noqa: E402
 
 MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 ECFR = _REPO / "tests" / "fixtures" / "ecfr"
@@ -58,7 +60,7 @@ def _sections() -> list[str]:
             place = (p.section, p.page, p.path)
             between = " " if p.continues else "\n\n"
             grouped[place] = f"{grouped[place]}{between}{p.text}" if place in grouped else p.text
-        texts += grouped.values()
+        texts += [text[c.start : c.stop] for text in grouped.values() for c in chunks(text)]
     return texts
 
 

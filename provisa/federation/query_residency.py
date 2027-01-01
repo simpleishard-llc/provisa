@@ -50,8 +50,9 @@ import functools
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterable
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -417,7 +418,9 @@ async def note_stored_views(state: Any, plan: Any) -> None:
 
     REQ-2224: one never built, whose own setting is to answer no rows, is read as empty. REQ-860:
     the rebuild of each that is out of date is started, and not waited for. REQ-2066: one outside
-    its load management window is refused, a view the statement names or one read through it."""
+    its load management window is refused, a view the statement names or one read through it.
+    REQ-2281: an entity view's first build runs after the model that registers it is served, so a
+    request that reads the view before it has ended waits for it (:func:`_first_builds_awaited`)."""
     if not plan.stored_views:
         return
     from provisa.mv.load_window import refuse_stored_outside_window
@@ -437,6 +440,9 @@ async def note_stored_views(state: Any, plan: Any) -> None:
     if undated:
         await build_first(state, undated)
     rebuild_stale(state, mvs)
+    unanswered = [mv for mv in undated if mv.stored_table().name not in empty]
+    if unanswered:
+        completed |= await _first_builds_awaited(state, unanswered)
     for mv in mvs:
         at = completed.get(mv.id)
         if at is not None:
@@ -445,6 +451,67 @@ async def note_stored_views(state: Any, plan: Any) -> None:
             raise ViewAgeUnknown(mv.name)
     if empty:
         _answer_empty(plan, NoRows(state.federation_engine.dialect, empty))
+
+
+#: Whether a read that finds an entity view not built yet is refused at once.
+_FIRST_BUILDS_NOT_AWAITED: ContextVar[bool] = ContextVar("first_builds_not_awaited", default=False)
+
+
+@contextmanager
+def first_builds_not_awaited() -> Generator[None]:
+    """For a request that runs many statements and answers for each apart (the graph page's counts,
+    REQ-392): one that reads an entity view not built yet is refused at once, where its wait would
+    spend the time of every statement after it."""
+    token = _FIRST_BUILDS_NOT_AWAITED.set(True)
+    try:
+        yield
+    finally:
+        _FIRST_BUILDS_NOT_AWAITED.reset(token)
+
+
+async def _first_builds_awaited(state: Any, unbuilt: list[Any]) -> dict[str, datetime]:
+    """When the first build of each of ``unbuilt``, views with no completed build, completed, by
+    view id, once the request has waited for those under way: up to the view's own read wait
+    (REQ-2224), else the request's deadline, as a read waits for a replica's build. A view is left
+    out, and its read refused, when its build failed, when none is coming, or when the wait is over.
+
+    Only entity views are waited for (REQ-2281): any other view never built is refused (REQ-1922).
+    Only a request waits: a build that reads a view has no deadline to end its wait, and the view's
+    own build may be queued behind it."""
+    from provisa.core import request_deadline
+    from provisa.federation.registry_view import registered_tables
+    from provisa.mv.view_rebuild import first_build_coming
+
+    budget = request_deadline.remaining()
+    if (
+        budget is None
+        or _FIRST_BUILDS_NOT_AWAITED.get()
+        or any(mv.entity_view is None for mv in unbuilt)
+    ):
+        return {}
+    limits = {
+        (t.schema_name, t.table_name): float(t.read_wait)
+        for t in await registered_tables(state)
+        if t.read_wait is not None
+    }
+    own = {mv.id: limits.get((mv.view_schema, mv.view_table)) for mv in unbuilt}
+    started = time.monotonic()
+    # REQ-2224: while a view's own limit bounds the wait, the wait is not the request's to time.
+    bounds = [limit for limit in own.values() if limit is not None]
+    with request_deadline.clock_stopped(max(bounds, default=0.0)):
+        while True:
+            # Asked before the record is read: a build that ends in between has recorded itself. By
+            # id, as registered now: a build may load the model again.
+            now = [state.mv_registry.get(mv.id) for mv in unbuilt]
+            coming = {mv.id for mv in now if mv is not None and first_build_coming(state, mv)}
+            completed = await builds_completed(state, unbuilt)
+            waited = time.monotonic() - started
+            left = [mv.id for mv in unbuilt if mv.id not in completed]
+            if not left or any(
+                mv_id not in coming or _wait_over(own[mv_id], budget, waited) for mv_id in left
+            ):
+                return completed
+            await asyncio.sleep(_BUILD_POLL_S)
 
 
 async def builds_completed(state: Any, mvs: list[Any]) -> dict[str, datetime]:
@@ -979,7 +1046,7 @@ async def ensure_resident(
         )
 
     from provisa.federation.replica_converge import builds_here, home_region, whole_copy
-    from provisa.federation.replica_routing import home_keeps_by_key, home_keeps_replica
+    from provisa.federation.replica_routing import HOME_KEYED, HOME_REPLICA, read_from_home
 
     tables_by_source: dict[str, list[Any]] = {}
     elsewhere: list[tuple[Any, str]] = []
@@ -995,7 +1062,8 @@ async def ensure_resident(
             # too, under the reader's governance (REQ-1921). Here it must be readable in place:
             # a copy here would be one kept outside its region.
             assert home is not None  # builds_here is True for a table naming no region
-            if home_keeps_by_key(by_id[t.source_id], t, state.foreign_regions[home]):
+            how = read_from_home(by_id[t.source_id], t, state.foreign_regions[home])
+            if how == HOME_KEYED:
                 from provisa.core.region_stores import HomeRegionUnavailable
 
                 raise HomeRegionUnavailable(
@@ -1004,7 +1072,7 @@ async def ensure_resident(
                     "holds only the rows that region's own reads fetched by key, so it is not "
                     "read from another region",
                 )
-            if home_keeps_replica(by_id[t.source_id], t, state.foreign_regions[home]):
+            if how == HOME_REPLICA:
                 elsewhere.append((t, home))
                 continue
             read_here += 1

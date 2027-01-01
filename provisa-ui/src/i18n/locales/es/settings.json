@@ -863,8 +863,8 @@
         "help": "El máximo de saltos que recorre una ruta de longitud variable de Cypher o una ruta de propiedades de SPARQL cuando la consulta no fija su propio límite. Una ruta de Cypher no repite ninguna relación y, si fuera más lejos, falla con un error explícito; un resultado de SPARQL cortado a esta profundidad indica que se cortó. Muy grande por defecto (1000)."
       },
       "union_limit": {
-        "label": "Máximo de predicados que cubre un predicado variable",
-        "help": "Un patrón SPARQL cuyo predicado es una variable lee cada predicado asignado que podría coincidir, una rama por cada uno. Una consulta que necesita más ramas se rechaza y se indica el límite."
+        "label": "Máximo de ramas que lee un patrón de grafo",
+        "help": "Un patrón SPARQL cuyo predicado es una variable lee cada predicado asignado que podría coincidir, y un patrón GRAPH_TABLE lee cada combinación de tablas y relaciones que permiten sus etiquetas, una rama por cada una. Una consulta que necesita más ramas se rechaza y se indica el límite."
       }
     },
     "codesource": {
