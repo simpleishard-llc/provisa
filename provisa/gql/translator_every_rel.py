@@ -67,6 +67,7 @@ if TYPE_CHECKING:
         NodeMapping,
         RelationshipMapping,
     )
+    from provisa.gql.written_walk import WrittenWalk
 
     #: A relationship's own source and target: each the alias and the mapping it is read by.
     _Ends = tuple[tuple[str, NodeMapping], tuple[str, NodeMapping]]
@@ -195,6 +196,7 @@ class _EveryRelMixin:  # mixin for _Translator
             domain_name: str,
             only: NodeMapping | None = None,
             apart_from: list[NodeMapping] | None = None,
+            walked: WrittenWalk | None = None,
         ) -> exp.Expression: ...
 
         def _typed_rel_value(self, name: str) -> exp.Expression: ...  # pyright: ignore[reportPrivateImportUsage]
@@ -809,13 +811,14 @@ class _EveryRelMixin:  # mixin for _Translator
             None,
         )
         typed_carried = any(
-            k and node.variable in sources and node.variable in self._union_types
-            for k, (node, _held, _nm, _first) in zip(keyed, ends, strict=True)
+            node.variable in sources and node.variable in self._union_types
+            for node, _held, _nm, _first in ends
         )
         if replaceable and carried is not None and (clause.optional or typed_carried):
             # An OPTIONAL MATCH from a node a WITH carries: that WITH's rows, each kept whether
             # or not the hop matches from it (REQ-347). A hop from a node of no one type it
-            # carries joins its rows of the type read (_read_carried_as_one_type) on its key.
+            # carries joins its rows of the type read (_read_carried_as_one_type) on its key, or
+            # on its identity where the type is a session's label.
             if from_expr is None or from_expr.alias_or_name != carried:
                 from_expr = exp.Table(this=exp.to_identifier(carried))
             replaceable = False

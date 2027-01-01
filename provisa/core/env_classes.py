@@ -79,6 +79,7 @@ CARRIED: frozenset[str] = frozenset(
         "glossary_term_value_refs",  # REQ-2385: a term bound to one value of a column
         "glossary_term_edges",
         "glossary_term_experts",
+        "glossary_term_commands",  # REQ-2178: the commands that carry a term out
         "glossary_term_statements",  # REQ-2237: what an imported ontology stated about a term
         "glossary_term_sources",  # REQ-2247: the catalogs a term was sourced from
         "glossary_term_domains",

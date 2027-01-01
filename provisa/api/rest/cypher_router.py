@@ -474,11 +474,11 @@ async def _run_plan(plan: Any, state: AppState, *, sql_shown: bool) -> QueryResu
             transport="cypher_http",
             setting=setting,
         )
+    except (PermissionError, ReadRefused, ApiError):
+        raise  # a refusal is answered by its own handler, not as an execution failure
     except OSError as exc:
         log.warning("Cypher execution: network error: %s", exc)
         return _exec_error(503, exc, answered_sql)
-    except (PermissionError, ReadRefused, ApiError):
-        raise  # a refusal is answered by its own handler, not as an execution failure
     except Exception as exc:
         # Engine driver errors are classified through the seam (no engine-specific exception
         # import): connection loss → 503, query error → 400. Then HTTP-transport failures → 503,

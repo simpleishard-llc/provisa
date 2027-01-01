@@ -862,7 +862,8 @@ def build_mcp_server(state: Any):
         """Look up business-glossary terms by name or definition, each with its status, definition,
         physical refs, experts and paths to data. Use before writing SQL to find which fields mean
         a business concept, and cite it. links_not_grounding: related terms (ANTONYM_OF, ...) with
-        their own grounding: a lead, never a binding."""
+        their own grounding: a lead, never a binding. commands: those you may call that carry it
+        out."""
         # REQ-1387: approved terms, and defined drafts on a path to data through an approved term,
         # are returned; grounded_pending when the path runs through terms not yet approved; an
         # undefined term appears only as an anonymous hop.

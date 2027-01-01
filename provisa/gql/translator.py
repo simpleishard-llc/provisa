@@ -80,9 +80,9 @@ from provisa.gql.path_expr import PathExprMixin
 from provisa.gql.terms import TermsMixin
 from provisa.gql.path_functions import PathFunctionsMixin
 from provisa.gql.path_walk import SessionWalkMixin
-from provisa.gql.shortest_by_length import SEARCHED, reads_itself
+from provisa.gql.shortest_by_length import SEARCHED
 from provisa.gql.shortest_per_pair import free_names
-from provisa.gql.select_builder import ELEMENTS_BUILT, SelectBuilderMixin
+from provisa.gql.select_builder import ELEMENTS_BUILT, NODE_KEY_PROPERTY, SelectBuilderMixin
 from provisa.gql.correlated_call import CorrelatedCallMixin, union_imports
 from provisa.gql.group_by import GroupByMixin, _columns_read, _has_aggregate
 from provisa.gql.readings import (
@@ -134,6 +134,7 @@ from provisa.gql.translator_types import (
     map_key_column,
 )
 from provisa.gql.translator_every_rel import _EveryRelMixin
+from provisa.gql.written_walk import WrittenWalk, reads_itself, with_walks
 from provisa.gql.translator_rel import _RelJoinMixin
 from provisa.gql.translator_union import (
     CarriedUnion,
@@ -183,7 +184,10 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
     kept translation records them, server-side."""
     # REQ-2426: a hop along a relationship the reader cannot follow matches nothing, before
     # anything else reads the statement.
-    ast, left_out = leave_out(ast, label_map)
+    from provisa.gql.label_sets import labels_together
+
+    # REQ-2176: (z:Person:Star) is the nodes holding both labels.
+    ast, left_out = leave_out(labels_together(ast, label_map), label_map)
     ast = _null_bound_matches(_named_nodes(ast))
     # REQ-2168: a list a WITH binds of the client's parameters is that list where it is read.
     ast = inline_given_lists(ast, params)
@@ -858,6 +862,42 @@ def _properties_read(node: Any, var: str) -> bool:
     return any(_properties_read(getattr(node, f.name), var) for f in dataclasses.fields(node))
 
 
+def _none_after_none(joins: list[dict]) -> list[dict]:
+    """``joins`` with each one of a hop that matches nothing (``never``) reading no row
+    (_reads_no_row), and each table joined on a key of such a hop's end, a further hop's from it,
+    too: it matches nothing either."""
+    none: set[str] = set()
+    out: list[dict] = []
+    for join in joins:
+        table, on = join["table"], join["on"]
+        keys = list(on.flatten()) if isinstance(on, exp.And) else [on]
+        after = isinstance(table, exp.Table) and any(
+            isinstance(key, exp.EQ) and any(c.table in none for c in key.find_all(exp.Column))
+            for key in keys
+        )
+        if join.get("never") or after:
+            none.add(table.alias)
+            join = _reads_no_row(join)
+        out.append(join)
+    return out
+
+
+def _reads_no_row(join: dict) -> dict:
+    """``join``, of a hop whose type connects no node of its one end's label to one of the
+    other's: its table read with no row, as the end of a walk that reaches none is
+    (path_functions._no_path). The hop matches nothing -- null for an OPTIONAL MATCH -- and pairs
+    no row of the two tables (REQ-603)."""
+    table = join["table"].copy()
+    alias = table.alias
+    table.set("alias", None)
+    none = exp.select(exp.Star()).from_(table).where(exp.false())
+    return {
+        **join,
+        "table": exp.alias_(exp.Subquery(this=none), alias=alias, table=True),
+        "on": exp.true(),
+    }
+
+
 def labels_read(node: Any, var: str) -> bool:
     """Whether ``node`` (an IR tree) reads the labels of ``var``: ``labels(var)``, or a label
     test of it (``var:L``)."""
@@ -1495,6 +1535,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # The comprehensions read one row per item so far (expr_context.resolve_element_rows)
         self._element_row_count = 0
         self._outer_identities: dict[str, exp.Expression] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        # A node of no one type -> the walk its union reads, where it is a walk's end (written_walk)
+        self._walks_to: dict[str, WrittenWalk | None] = {}
+        # The nodes of one type a stage reads as the rows a walk reached, whose relation has the
+        # walk's own columns beside the node's (path_functions._to_reached_row)
+        self._walk_rows: set[str] = set()
         # REQ-348: a walk's path variable -> its start's and end's identities (path_walk, path_functions)
         self._walk_paths: dict[str, tuple[exp.Expression, exp.Expression]] = {}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-751: a session walk's path or relationship variable -> the walk's trail, its nodes'
@@ -1672,7 +1717,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 return node
             _alias, nm = self._var_table[held]
             labels = list(node.labels)
-            if not walk and (of_session if nm is None else in_session or is_session_node(nm)):
+            if not walk and (in_session or (nm is not None and is_session_node(nm))):
                 return node  # a session's one relationships relation goes on from any node
             if nm is not None:
                 known = not labels or self._resolve_node_type(labels)[0] == nm.type_name
@@ -1690,8 +1735,6 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             tied[held] = f"__at_{held}"
             return replace(node, variable=tied[held], labels=labels)
 
-        # A graph session holding nothing reads the model's own maps (ephemeral.read.walkable).
-        of_session = any(is_session_node(nm) for nm in self._lm.nodes.values())
         in_session = False
         matches: list[MatchClause] = []
         for clause in step.matches:
@@ -2019,7 +2062,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 )
                 where_expr = _and(where_expr, kept)
             joins = _optional_step_matches_whole(joins, step_vars)
-        joins = [j for j in joins if not (j.get("one_row") and j.get("never"))]
+        joins = _none_after_none([j for j in joins if not (j.get("one_row") and j.get("never"))])
         return where_expr, joins, [self._optional_step(*of, joins) for of in picked]
 
     def _build_main_query(
@@ -2423,15 +2466,13 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         typed = self._of_one_type(dict(stages))
         defined = 0
         for (cte_name, cte_query), made in zip(stages, walks_by_stage, strict=True):
-            for walk_name, walk_expr in self._recursive_ctes[defined:made]:
-                result = result.with_(walk_name, as_=walk_expr, copy=False)
+            result = with_walks(result, self._recursive_ctes[defined:made])
             defined = made
             result = result.with_(cte_name, as_=cte_query)
             for typed_name, typed_query in typed.get(cte_name, []):
                 result = result.with_(typed_name, as_=typed_query)
-        for cte_name, cte_expr in self._recursive_ctes[defined:]:
-            result = result.with_(cte_name, as_=cte_expr, copy=False)
-        if any(reads_itself(walk) for _name, walk in self._recursive_ctes):
+        result = with_walks(result, self._recursive_ctes[defined:])
+        if any(reads_itself(name, walk) for name, walk in self._recursive_ctes):
             # The statement's WITH is recursive, whichever of its CTEs came first.
             result.args["with_"].set("recursive", True)
         return result, order_exprs
@@ -2914,7 +2955,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         """An UNWIND source as a SQLGlot expression: a parameter is its Parameter node, as a parse
         of the statement's text reads ``$N`` (REQ-913), and a variable is its bare name, resolved
         by the engine."""
-        if isinstance(expr, Variable):
+        if isinstance(expr, Variable) and expr.name not in self._varlen_rel_vars:
             return exp.Column(this=exp.Identifier(this=expr.name, quoted=False))
         if isinstance(expr, ExprLiteral) and expr.kind == "null":
             # UNWIND null is no rows, as UNWIND [] is (openCypher).
@@ -3648,11 +3689,19 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 path = self._build_path_object(bare)
                 exprs.append(exp.alias_(path, alias or bare, quoted=True))
                 continue
+            if bare is not None and bare in self._varlen_rel_vars:
+                # The relationships of a walk go on as the list RETURN r answers.
+                exprs.append(exp.alias_(self._parse_expr(expr), alias or bare, quoted=True))
+                continue
             if bare is not None and bare in self._var_table:
                 expr_text = bare
                 held_in, meta = self._var_table[expr_text]
                 if expr_text in self._union_columns:
                     # A node of a union of labels goes on as its union's columns, read by name.
+                    walked = self._walked_columns(expr_text)
+                    if walked is not None:
+                        exprs.extend(walked)
+                        continue
                     if grouped:
                         exprs.extend(self._union_row_columns(expr_text))
                         continue
@@ -3683,7 +3732,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                         exp.alias_(self._parse_expr(expr), alias or expr_text, quoted=True)
                     )
                     continue
-                if grouped and isinstance(meta, NodeMapping):
+                if (grouped or held_in in self._walk_rows) and isinstance(meta, NodeMapping):
                     exprs.extend(self._row_columns(held_in, meta))
                     continue
                 # The node's row goes on as its columns: a new name (WITH a AS b) is the
@@ -3885,6 +3934,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 self._path_vars.pop(key, None)
                 self._path_step_either_way.pop(key, None)
                 self._optional_paths.pop(key, None)
+        # The relationships of a walk (``[r*1..2]``) are, after the WITH, the list it carries.
+        for name in self._varlen_rel_vars:
+            self._walk_trails.pop(name, None)
+        self._varlen_rel_vars.clear()
         # A relationship or node of a union the WITH does not carry is out of scope after it: a
         # later MATCH naming it binds it anew (MATCH (me)-[r1]->() WITH me MATCH (me)-[r1]->()).
         self._all_rels_rel_vars &= set(new_var_table)
@@ -3896,7 +3949,8 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         self._var_table = new_var_table
         self._union_columns = union_columns
         # The unions a stage draws nodes from, and the type it reads each as, are that stage's.
-        self._union_arms, self._union_types = {}, {}
+        self._union_arms, self._union_types, self._walks_to = {}, {}, {}
+        self._walk_rows = set()
         self._carried_unions, self._typed_reads = {}, {}
         self._cte_sources = set(new_var_table.keys())
         self._temporal_kinds = kinds
@@ -4015,16 +4069,33 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             self._call_of[0]._labels_are_read(name) for name in scopes[0][1]
         )
 
+    def _keys_are_read(self) -> bool:
+        """Whether the statement, or the one a CALL { } body stands in, reads a node's ``_id``
+        (NODE_KEY_PROPERTY): each node it holds as a value then carries it."""
+        from provisa.gql.expr_ast import MapProjection, Property, walk
+
+        for node in (n for e in _statement_exprs(self._ast) for n in walk(e)):
+            if isinstance(node, Property) and node.name == NODE_KEY_PROPERTY:
+                return True
+            if isinstance(node, MapProjection) and NODE_KEY_PROPERTY in node.properties:
+                return True
+        return self._call_of is not None and self._call_of[0]._keys_are_read()
+
     def _leave_union(self, var: str) -> None:
         """Hold the node ``var`` no longer as a row of a union of labels: a relationship it is an
         end of gives it as its one table's row, or as the value a read of relationships holds."""
-        for of_union in (self._domain_nodes, self._union_columns, self._union_arms):
+        for of_union in (
+            self._domain_nodes,
+            self._union_columns,
+            self._union_arms,
+            self._walks_to,
+        ):
             of_union.pop(var, None)
 
     def _required_var_props(self, var: str) -> list[str]:
         """The properties of ``var`` a MATCH's WHERE filters its rows on (_required_properties):
         a node of a type lacking one of them is never matched. An OPTIONAL MATCH's WHERE removes
-        no row (REQ-347), so it requires none."""
+        no row (REQ-347), so it requires none. A node of every type has its ``_id``."""
         wheres = [
             step.where.expression
             for step in self._ast.pipeline
@@ -4032,7 +4103,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             and step.where
             and not any(m.optional for m in step.matches)
         ]
-        return _required_properties(var, wheres)
+        return [p for p in _required_properties(var, wheres) if p != NODE_KEY_PROPERTY]
 
     def _node_as_one_value(self, var: str) -> bool:
         """Whether ``var`` is a domain node the statement returns, or a WITH carries, bare: each

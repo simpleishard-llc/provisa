@@ -103,6 +103,7 @@ def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
     if not isinstance(table.this, exp.Identifier) or is_write_target(table):
         return None
     name = folded_identifier(table.this)
+    alike = name.lower()
     below: exp.Expr = table
     node = table.parent
     within: exp.CTE | None = None  # the CTE, of the WITH next above, that ``table`` is in
@@ -115,7 +116,9 @@ def cte_in_scope(table: exp.Table) -> exp.CTE | None:  # REQ-039
             if below is with_ and not with_.args.get("recursive"):
                 visible = visible[: next(i for i, cte in enumerate(visible) if cte is within)]
             for cte in visible:
-                if folded_name(cte) == name:
+                # Two names that fold alike are alike without case: the cheap half first, as a wide
+                # statement asks this of every CTE for each of its references.
+                if cte.args["alias"].this.name.lower() == alike and folded_name(cte) == name:
                     return cte
         below = node
         node = node.parent
