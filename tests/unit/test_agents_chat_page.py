@@ -547,6 +547,7 @@ async def test_the_chats_one_route_runs_a_turn_as_the_agent_it_names(desk, ran):
     [turn] = ran
     assert turn["agent"].name == "vault"
     assert turn["agent"].showing == {"shows": "2026"}
+    assert turn["agent"].reader == "cora"
     assert turn["domains"] == ["hr", "sales"]
     await desk.post()
     assert ran[1]["agent"] is None and ran[1]["domains"] is None

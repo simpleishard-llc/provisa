@@ -289,6 +289,8 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "acceptAliases",
     "declineAliases",
     "reverseEntityExclusion",
+    // What a steward decided of a held hub row (REQ-2375): kept here, acted on at the next refresh.
+    "decideHeldHubRow",
   ],
   "api/environments.ts": [
     // Another environment than the one shown, or its repository.

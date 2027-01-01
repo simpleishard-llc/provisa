@@ -109,30 +109,35 @@ def _table_ttl(state: Any, table: dict) -> int | None:
 
 
 class FetchCache:
-    """The fetch cache of one dev-mode source's sidecar, in the org it was prepared for.
+    """The fetch cache of one dev-mode source's sidecar, in the org and environment it serves: the
+    environment's tables give the TTL, and its place holds the entry.
     ``reads_with`` is the sidecar's own (``Prepared.reads_with``), not the source's as stored now:
     a sidecar still answering as the account before keeps its answers under that account."""
 
     def __init__(
-        self, org_id: str, source_id: str, source_type: str, content_hash: str, reads_with: str
+        self,
+        org_id: str,
+        env: str,
+        source_id: str,
+        source_type: str,
+        content_hash: str,
+        reads_with: str,
     ) -> None:
         self.org_id = org_id
+        self.env = env
         self.source_id = source_id
         self.source_type = source_type
         self.content_hash = content_hash
         self.reads_with = reads_with
 
     def _bound(self, work: Callable[[Any], Any]) -> Any:
-        """``work(state)`` with this sidecar's org bound: a sidecar call runs on a thread of its
-        own, outside any request."""
+        """``work(state)`` with this sidecar's org and environment bound: a sidecar call runs on a
+        thread of its own, outside any request."""
         from provisa.api.app import state
-        from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.core.request_context import serving
 
-        token = set_current_org(self.org_id)
-        try:
+        with serving(self.org_id, self.env):
             return work(state)
-        finally:
-            reset_current_org(token)
 
     def plan(self, message: dict) -> Kept | None:
         """Where the answer of the sidecar ``call`` ``message`` is kept, or None for a call

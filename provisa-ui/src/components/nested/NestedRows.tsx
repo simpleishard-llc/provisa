@@ -8,13 +8,14 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// A table row whose lists open under it, each as a subtable (REQ-2427): the GraphQL results table's
-// and an answer's table's. The rows are those of lib/nestedValues, whose records are columns already.
+// A table row whose lists open under it, each as a subtable (REQ-2427): the GraphQL results table's,
+// an answer's table's and the SQL results grid's. The rows are those of lib/nestedValues, whose records are columns already.
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { ActionIcon } from "@mantine/core";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { columnLabel } from "../../lib/columnKeys";
 import {
   labelIn,
   listTable,
@@ -40,19 +41,25 @@ export function NestedRowOf({
   columns,
   lists,
   draw,
+  rowProps,
+  cellProps,
 }: {
   row: NestedRow;
   columns: string[];
   lists: ReadonlySet<string>;
-  /** A value that is no list, as the table writes it. */
-  draw: (value: unknown) => ReactNode;
+  /** A value that is no list, as the table writes it in a column. */
+  draw: (value: unknown, column: string) => ReactNode;
+  /** What the table gives the row itself. */
+  rowProps?: ComponentProps<"tr">;
+  /** What the table gives a cell of its own. */
+  cellProps?: (value: unknown) => ComponentProps<"td">;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const held = columns.filter((c) => holdsItems(row[c]));
   return (
     <>
-      <tr>
+      <tr {...rowProps}>
         {lists.size > 0 && (
           <td className="nested-toggle">
             {held.length > 0 && (
@@ -73,13 +80,13 @@ export function NestedRowOf({
         {columns.map((c) => {
           const cell = row[c];
           return (
-            <td key={c}>
+            <td key={c} {...cellProps?.(cell)}>
               {Array.isArray(cell) ? (
                 <span className="nested-count">
                   {t("sqlResultsPanel.rowCount", { count: cell.length })}
                 </span>
               ) : (
-                draw(cell)
+                draw(cell, c)
               )}
             </td>
           );
@@ -105,13 +112,13 @@ function Subtable({
 }: {
   path: string;
   items: unknown[];
-  draw: (value: unknown) => ReactNode;
+  draw: (value: unknown, column: string) => ReactNode;
 }) {
   const { columns, rows, lists } = useMemo(() => listTable(path, items), [path, items]);
   const page = useListPage(rows, "nested");
   return (
     <div data-testid={`nested-${path}`}>
-      <div className="nested-name">{path}</div>
+      <div className="nested-name">{columnLabel(path)}</div>
       <table className="nested-table">
         <thead>
           <tr>

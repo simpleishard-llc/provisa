@@ -32,6 +32,13 @@ if TYPE_CHECKING:
 
 NlTarget = Literal["cypher", "graphql", "sql", "grpc", "jsonapi", "openapi"]
 
+#: REQ-355: when a table that needs a value is read, said to every language's writer.
+NEEDS_A_VALUE = (
+    "A table that needs a value returns rows only for that value: read it only when the question "
+    "states the value or a registered relationship to the table supplies it, and otherwise read "
+    "another table that lists such rows."
+)
+
 #: REQ-2427, THE COLUMNS OF AN ANSWER: what an answer shows is the role's rights and the question's
 #: words, never the model's choice. The schema each prompt carries lists what the role is served.
 EVERY_COLUMN: dict[NlTarget, str] = {
@@ -70,6 +77,8 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
         "Use ONLY the node labels and relationship types listed in the GRAPH SCHEMA block below — "
         "do not invent or guess labels.\n"
         "For aggregations like COUNT, use WITH + RETURN.\n"
+        f"{NEEDS_A_VALUE} Such a table's root field in the SDL has a required argument "
+        "other than `by`.\n"
         f"{EVERY_COLUMN['cypher']}\n"
         "Cypher can express everything SQL can and more — always generate a Cypher query. "
         "Never respond NOT_APPLICABLE.\n"
@@ -88,6 +97,7 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
         "the type from which every table the question needs is reachable through those fields: "
         "that is often the table linking the others (e.g. an assignment linking an employee to a "
         "breed), not the first table the question names.\n"
+        f"{NEEDS_A_VALUE} Such a table's root field has a required argument other than `by`.\n"
         "Always wrap the query with a named operation: query SomeCamelCaseName { ... } "
         "where the name is a concise CamelCase slug of the question (e.g. UsersWithInquiryCount).\n"
         "GROUP BY and aggregations (COUNT, SUM, AVG, MIN, MAX) ARE supported, but not via bare "
