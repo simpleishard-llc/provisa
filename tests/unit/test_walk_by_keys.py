@@ -30,6 +30,7 @@ from provisa.compiler import walk_checks
 from provisa.compiler.sql_types import ALIAS_HOLE
 from provisa.core.source_indexes import Reference, TableValues
 from provisa.cypher.parser import parse_cypher
+from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.transpiler.key_only_nodes import without_key_only_nodes
 from tests.unit.shortest_path_graphs import (
@@ -213,7 +214,9 @@ def test_a_hop_keeps_no_value_a_relationship_computes_its_join_from(hops, form):
         this=exp.to_identifier("name", quoted=True), table=exp.Placeholder(this=ALIAS_HOLE)
     )
     computed = dataclasses.replace(knows, via=None, join_source_column="name", source_expr=column)
-    lm = dataclasses.replace(lm, relationships={"KNOWS": computed}, aliases={"KNOWS": [computed]})
+    lm = CypherLabelMap(
+        nodes=lm.nodes, relationships={"KNOWS": computed}, aliases={"KNOWS": [computed]}
+    )
     query = f"MATCH {_walk('KNOWS', 'right', hops)} WHERE a.id = 1 RETURN DISTINCT b.id"
     ast, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
     assert _form(ast.sql("duckdb")) == form
