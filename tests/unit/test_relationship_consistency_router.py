@@ -271,11 +271,12 @@ async def test_the_suspicious_relationships_cover_the_navbar_selection_only(mode
 
 
 async def _base_related(conn) -> None:
-    """The model's two relationships as related, a kind with no data check of its own."""
+    """The model's two relationships as related, whose one data check is that the one side repeats
+    nothing (REQ-1652)."""
     await conn.execute_core(update(relationships).values(relation_kind="related"))
 
 
-async def test_context_health_lists_an_identity_across_terms_as_suspicious(model):
+async def test_context_health_lists_an_identity_across_terms_as_suspicious(model, monkeypatch):
     """REQ-2281 rule 9: an identity relationship between tables grounded to two different terms is
     listed, with the two terms, confirmed or not, and leaves the list once one term is a kind of
     the other."""
@@ -296,6 +297,15 @@ async def test_context_health_lists_an_identity_across_terms_as_suspicious(model
                 relation_kind=RelationKind.identity,
             ),
         )
+
+    def published(state: Any, role: str, check: checks.Check):
+        return {e.table_id: '"t"' for e in check.ends}, {e: e.column for e in check.ends}
+
+    async def no_repeats(sql: str, role: str) -> list[tuple]:
+        return [(0,)]
+
+    monkeypatch.setattr(relationship_checks_router, "_published", published)
+    monkeypatch.setattr(relationship_checks_router, "_rows", no_repeats)
     found = await relationship_checks_router.suspicious(_REQUEST, domains=None)
     assert found["suspicious"] == [
         {
@@ -397,7 +407,8 @@ async def test_context_health_lists_an_identity_whose_names_disagree(model, monk
     assert (set(roles), found["unread"]) == ({"admin"}, 0)
     unread.add(ids["customers"])
     found = await relationship_checks_router.suspicious(_REQUEST, domains=None)
-    assert (found["suspicious"], found["unread"]) == ([], 1)
+    # The names check, and that customers.id repeats nothing for each of the three onto it.
+    assert (found["suspicious"], found["unread"]) == ([], 4)
 
 
 async def test_each_waiting_relationship_names_its_draft_terms_the_caller_reads(model, monkeypatch):

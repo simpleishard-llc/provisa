@@ -11,9 +11,10 @@
 """REQ-2371 (amended 2026-12-03): the checks that list a relationship as suspicious -- a Cypher
 name whose relationships disagree on kind; a lookup whose keys do not hold (a key the referenced
 table repeats, a referencing value it lacks); a hierarchy's cycles, and a child with two parents
-in a many-to-one one. A junction-backed hierarchy may give a child several parents."""
+in a many-to-one one. A junction-backed hierarchy may give a child several parents. REQ-1652
+(amended 2026-11-06): any other many-to-one or one-to-many whose one side repeats values."""
 
-# Requirements: REQ-2371
+# Requirements: REQ-2371, REQ-1652
 
 from __future__ import annotations
 
@@ -68,9 +69,47 @@ def test_names_whose_relationships_disagree_on_kind_are_listed():
     ]
 
 
-def test_identity_and_related_ask_no_data_check():
-    assert checks.plan(_row("identity")) == []
-    assert checks.plan(_row("related")) == []
+@pytest.mark.parametrize("kind", ["identity", "related"])
+def test_an_identitys_and_a_related_ones_one_side_is_checked_for_repeats(kind):
+    # REQ-1652 (amended 2026-11-06). Many-to-one: the target is the one side; one-to-many: the source.
+    assert checks.plan(_row(kind)) == [Check("r", checks.ONE_SIDE_REPEATS, (End(T, "key"),))]
+    assert checks.plan(_row(kind, "one-to-many")) == [
+        Check("r", checks.ONE_SIDE_REPEATS, (End(S, "fk"),))
+    ]
+    # Through a junction neither end is a one side.
+    assert checks.plan(_row(kind, via_table_id=J)) == []
+
+
+def test_repeats_on_the_one_side_are_counted_and_no_value_is_read():
+    (check,) = checks.plan(_row("related"))
+    sql = checks.statement(check, {T: '"sales"."status"'}, {End(T, "key"): "code"})
+    assert sql == (
+        'SELECT COUNT(*) AS repeated FROM (SELECT "code" FROM "sales"."status" '
+        'WHERE "code" IS NOT NULL GROUP BY "code" HAVING COUNT(*) > 1) AS r'
+    )
+    assert checks.findings(check, [(0,)]) is None
+    found = checks.findings(check, [(3,)])
+    assert found is not None
+    assert (found.check, found.count, found.sample) == ("one_side_repeats", 3, ())
+
+
+def test_every_kind_has_its_check_that_the_one_side_repeats_nothing():
+    def asked(*row: Any, **more: Any) -> list[tuple]:
+        return [(c.check, *c.ends) for c in checks.repeat_checks(_row(*row, **more))]
+
+    assert asked("related") == [(checks.ONE_SIDE_REPEATS, End(T, "key"))]
+    assert asked("identity", "one-to-many") == [(checks.ONE_SIDE_REPEATS, End(S, "fk"))]
+    assert asked("lookup") == [(checks.LOOKUP_KEY_REPEATS, End(T, "key"))]
+    assert asked("hierarchical", "one-to-many") == [(checks.TWO_PARENTS, End(S, "fk"))]
+    assert asked("identity", "one-to-one") == [
+        (checks.ONE_TO_ONE_REPEATS, End(S, "fk")),
+        (checks.ONE_TO_ONE_REPEATS, End(T, "key")),
+    ]
+    assert asked("lookup", "one-to-one") == [
+        (checks.ONE_TO_ONE_REPEATS, End(S, "fk")),
+        (checks.LOOKUP_KEY_REPEATS, End(T, "key")),
+    ]
+    assert asked("related", via_table_id=J) == []
 
 
 def test_a_lookups_keys_are_checked_on_its_one_side():
@@ -221,7 +260,7 @@ def _rel(rel_id: str, source: str, target: str, **more: Any) -> Relationship:
     )
 
 
-async def test_the_control_plane_lists_names_disagreeing_and_plans_each_lookup_and_hierarchy(
+async def test_the_control_plane_lists_names_disagreeing_and_plans_each_relationship(
     plane,
 ):
     async with plane.acquire() as conn:
@@ -254,6 +293,7 @@ async def test_the_control_plane_lists_names_disagreeing_and_plans_each_lookup_a
         )
         named = checks.name_kind_disagreements(await checks.served_names(conn))
         planned = await checks.checked_relationships(conn)
+        one = await checks.checked_relationships(conn, "team-org")
         orgs = (
             await conn.execute_core(
                 select(registered_tables.c.id).where(registered_tables.c.table_name == "orgs")
@@ -262,7 +302,9 @@ async def test_the_control_plane_lists_names_disagreeing_and_plans_each_lookup_a
     assert [(s.name, s.relationships, s.kinds) for s in named] == [
         ("REPORTS_TO", ("org-parent", "team-org"), ("hierarchical", "related"))
     ]
-    assert [r["id"] for r in planned] == ["org-parent", "team-hidden"]
+    assert [r["id"] for r in planned] == ["org-parent", "team-hidden", "team-org"]
+    assert [r["id"] for r in one] == ["team-org"]
+    assert checks.plan(one[0]) == [Check("team-org", checks.ONE_SIDE_REPEATS, (End(orgs, "id"),))]
     assert checks.plan(planned[0]) == [
         Check("org-parent", checks.TWO_PARENTS, (End(orgs, "id"),)),
         Check("org-parent", checks.HIERARCHY_CYCLE, (End(orgs, "id"), End(orgs, "parent_id"))),

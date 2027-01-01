@@ -13,7 +13,7 @@ scheduler runs the relationship kind checks every ``relationships.check_interval
 system execution role, through the governed pipeline, and records the run's counts as the latest,
 which Context Health's read returns beside the checks it runs as its reader."""
 
-# Requirements: REQ-2371
+# Requirements: REQ-2371, REQ-1652
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from provisa.core.request_context import current_org
 from provisa.core.schema_org import domains, registered_tables, sources
 from provisa.scheduler import relationship_checks as scheduled
 from provisa.scheduler.executor import background_scheduler
+from provisa.security.masking import MaskingRule, MaskType
 from provisa.security.rights import ORG_ADMIN_ROLE
 
 
@@ -96,7 +97,8 @@ def _tbl(name: str, columns: list[str], domain: str = "sales") -> Table:
 async def plane(control_plane, monkeypatch):
     """Orders referencing a status lookup, and two relationships sharing a name with different
     kinds, in sales; staff referencing a team lookup, in hr; the app state bound to this control
-    plane, and the governed pipeline answered: each lookup's key ``s1`` held twice."""
+    plane, and the governed pipeline answered: each lookup's key ``s1`` held twice, as is the one
+    side of ``status-order``."""
     db = control_plane.org()
     async with db.acquire() as conn:
         await conn.execute_core(insert(domains).values(id="sales", description=""))
@@ -155,6 +157,7 @@ async def plane(control_plane, monkeypatch):
     from provisa.api import app as app_module
 
     monkeypatch.setattr(app_module, "state", SimpleNamespace(model_db=db))
+    monkeypatch.setattr(router, "require_domain_request", lambda request, domain_id: None)
     ran: list[tuple[str, str, Any]] = []
 
     def published(state: Any, role: str, check: checks.Check):
@@ -163,11 +166,14 @@ async def plane(control_plane, monkeypatch):
 
     async def rows(sql: str, role: str) -> list[tuple]:
         ran.append((sql, role, current_org.get()))
+        if sql.startswith("SELECT COUNT(*)"):
+            return [(1,)]
         return [("s1",)] if "HAVING COUNT(*) > 1" in sql else []
 
+    own_published = router._published
     monkeypatch.setattr(router, "_published", published)
     monkeypatch.setattr(router, "_rows", rows)
-    return SimpleNamespace(db=db, ran=ran)
+    return SimpleNamespace(db=db, ran=ran, ids=ids, published=own_published)
 
 
 async def test_a_scheduled_run_fires_and_records_each_checks_count(plane):
@@ -192,6 +198,7 @@ async def test_a_scheduled_run_fires_and_records_each_checks_count(plane):
         checks.HIERARCHY_CYCLE: 0,
         checks.TWO_PARENTS: 0,
         checks.ONE_TO_ONE_REPEATS: 0,
+        checks.ONE_SIDE_REPEATS: 1,
         checks.IDENTITY_ACROSS_TERMS: 0,
         checks.IDENTITY_NAMES_DISAGREE: 0,
     }
@@ -202,7 +209,7 @@ async def test_a_second_run_replaces_the_first(plane, monkeypatch):
     await scheduled.run_org("default")
 
     async def clean(sql: str, role: str) -> list[tuple]:
-        return []
+        return [(0,)] if sql.startswith("SELECT COUNT(*)") else []
 
     monkeypatch.setattr(router, "_rows", clean)
     await scheduled.run_org("default")
@@ -224,6 +231,7 @@ async def test_context_health_reads_its_own_checks_and_the_latest_scheduled_coun
     assert {f["check"] for f in first["suspicious"]} == {
         checks.NAME_KINDS_DISAGREE,
         checks.LOOKUP_KEY_REPEATS,
+        checks.ONE_SIDE_REPEATS,
     }
     assert {role for _sql, role, _org in plane.ran} == {"steward"}
     await scheduled.run_org("default")
@@ -253,3 +261,117 @@ async def test_the_scheduled_counts_narrow_to_the_selected_domains(plane, monkey
     assert (hr[checks.NAME_KINDS_DISAGREE], hr[checks.LOOKUP_KEY_REPEATS]) == (0, 1)
     assert sum((await counts(["finance"])).values()) == 0
     assert await counts(None) == whole
+
+
+# -- one relationship's own page: REQ-1652 (amended 2026-11-06) --------------------------------
+
+
+async def _add(db: Any, rel_id: str, cardinality: Cardinality, kind: RelationKind) -> None:
+    """A relationship of ``kind`` and ``cardinality`` between orders and statuses."""
+    from_orders = cardinality is not Cardinality.one_to_many
+    async with db.acquire() as conn:
+        await rel_repo.upsert(
+            conn,
+            Relationship(
+                id=rel_id,
+                source_table_id="orders" if from_orders else "statuses",
+                target_table_id="statuses" if from_orders else "orders",
+                source_column="status_code" if from_orders else "code",
+                target_column="code" if from_orders else "status_code",
+                cardinality=cardinality,
+                alias=rel_id.upper(),
+                relation_kind=kind,
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    ("kind", "cardinality", "ends"),
+    [
+        (RelationKind.related, Cardinality.many_to_one, ["target"]),
+        (RelationKind.related, Cardinality.one_to_many, ["source"]),
+        (RelationKind.identity, Cardinality.many_to_one, ["target"]),
+        (RelationKind.identity, Cardinality.one_to_one, ["source", "target"]),
+        (RelationKind.lookup, Cardinality.many_to_one, ["target"]),
+        (RelationKind.lookup, Cardinality.one_to_one, ["source", "target"]),
+        (RelationKind.hierarchical, Cardinality.many_to_one, ["target"]),
+        (RelationKind.hierarchical, Cardinality.one_to_many, ["source"]),
+    ],
+)
+async def test_a_relationships_page_says_which_one_side_repeats_and_how_many_values(
+    plane, monkeypatch, kind, cardinality, ends
+):
+    monkeypatch.setattr(router, "require_active_org_id", lambda request: "default")
+    await _add(plane.db, "r", cardinality, kind)
+    request = SimpleNamespace(state=SimpleNamespace(role="steward"))
+    read = await router.repeats(request, "r")  # type: ignore[arg-type]
+    # Counts, never a value.
+    assert read == {"repeats": [{"end": e, "count": 1} for e in ends], "unread": 0}
+    assert all(sql.startswith("SELECT COUNT(*)") for sql, _role, _org in plane.ran)
+    assert {role for _sql, role, _org in plane.ran} == {"steward"}
+
+
+async def test_a_relationships_page_says_nothing_where_its_one_side_repeats_nothing(
+    plane, monkeypatch
+):
+    monkeypatch.setattr(router, "require_active_org_id", lambda request: "default")
+
+    async def clean(sql: str, role: str) -> list[tuple]:
+        return [(0,)]
+
+    monkeypatch.setattr(router, "_rows", clean)
+    request = SimpleNamespace(state=SimpleNamespace(role="steward"))
+    read = await router.repeats(request, "status-order")  # type: ignore[arg-type]
+    assert read == {"repeats": [], "unread": 0}
+
+
+async def test_an_unknown_relationship_is_not_found(plane, monkeypatch):
+    from provisa.api.errors import ApiError
+
+    monkeypatch.setattr(router, "require_active_org_id", lambda request: "default")
+    request = SimpleNamespace(state=SimpleNamespace(role="steward"))
+    with pytest.raises(ApiError) as refused:
+        await router.repeats(request, "none")  # type: ignore[arg-type]
+    assert refused.value.status_code == 404
+
+
+async def test_a_one_side_read_masked_is_counted_unread_and_never_asked(plane, monkeypatch):
+    """Governance refuses to filter on a column its reader reads masked (REQ-040), so its check is
+    not run and is counted; the reader of its values runs it."""
+    from provisa.api.app import state
+
+    statuses = plane.ids["statuses"]
+    context = SimpleNamespace(
+        tables={name: SimpleNamespace(table_id=i, name=name) for name, i in plane.ids.items()},
+        physical_to_sql={(statuses, "code"): "code"},
+    )
+    state.contexts = {"steward": context, "clerk": context}
+    state.masking_rules = {
+        (statuses, "clerk"): {
+            "code": (MaskingRule(mask_type=MaskType.constant, value="x"), "varchar")
+        }
+    }
+    monkeypatch.setattr("provisa.profiler.run._published_name", lambda tm: f"sales.{tm.name}")
+    monkeypatch.setattr(router, "_published", plane.published)
+    monkeypatch.setattr(router, "require_active_org_id", lambda request: "default")
+    clerk = SimpleNamespace(state=SimpleNamespace(role="clerk"))
+    assert await router.repeats(clerk, "status-order") == {  # type: ignore[arg-type]
+        "repeats": [],
+        "unread": 1,
+    }
+    assert plane.ran == []
+    steward = SimpleNamespace(state=SimpleNamespace(role="steward"))
+    assert await router.repeats(steward, "status-order") == {  # type: ignore[arg-type]
+        "repeats": [{"end": "source", "count": 1}],
+        "unread": 0,
+    }
+
+
+async def test_one_key_named_by_several_relationships_is_read_once_a_run(plane):
+    await _add(plane.db, "again", Cardinality.one_to_many, RelationKind.identity)
+    await scheduled.run_org("default")
+    asked = [sql for sql, _role, _org in plane.ran]
+    assert len(asked) == len(set(asked))
+    async with plane.db.acquire() as conn:
+        latest = await checks.latest_run(conn)
+    assert latest is not None and latest["counts"][checks.ONE_SIDE_REPEATS] == 2

@@ -12,10 +12,10 @@
 
 ``GET /admin/relationships/suspicious`` lists each Cypher name whose relationships disagree on
 kind and each identity relationship between tables grounding two different terms (REQ-2281 rule 9),
-and runs each lookup's, hierarchy's and one-to-one's data checks
+and runs each table relationship's data checks
 (:mod:`provisa.core.relationship_checks`) and each identity relationship's names check
 (:mod:`provisa.entities.identity_names`) through the governed pipeline as the caller's role, so a check reads only what the caller reads.
-A check over a table or column the caller does not read is not run, and counted. It also gives the
+A check over a table or column the caller does not read, or reads masked, is not run, and counted. It also gives the
 latest scheduled run's counts (``provisa.scheduler.relationship_checks``), narrowed by the stored
 relationships of each finding. Gated on
 ``table_registration``, the right a relationship's kind is changed with.
@@ -28,16 +28,20 @@ proposed term edges; and the keyed entities, counted as keyed
 (:mod:`provisa.core.relationship_consistency`). A relationship is listed when the caller reads
 both its tables and counted otherwise; a draft term is named when the caller reads it. Same right.
 
-REQ-1387 (amended 2026-12-15): neither counts, lists or links a relationship joining a table of a
+``GET /admin/relationships/{relationship_id}/repeats`` (REQ-1652, amended 2026-11-06): how many
+values each side one relationship declares as its one side holds more than once, for its own page,
+as the caller reads them; counts, never a value. Read by whoever reads the relationship.
+
+REQ-1387 (amended 2026-12-15): none counts, lists or links a relationship joining a table of a
 system domain or a derived or internal table (:mod:`provisa.core.health_scope`), for any caller.
 
-REQ-2259 (amended 2026-12-04): both take the navbar's selected ``domains``
+REQ-2259 (amended 2026-12-04): the first two take the navbar's selected ``domains``
 (:mod:`provisa.api.admin.view_domains`) and count only what is in them: a relationship is in a
 domain of its source or its target table, a term edge in a domain of either term, an entity in its
 class term's domains -- a pair spanning two domains counts when either is selected.
 """
 
-# Requirements: REQ-2371, REQ-2281
+# Requirements: REQ-2371, REQ-2281, REQ-1652
 
 from __future__ import annotations
 
@@ -47,7 +51,9 @@ from fastapi import APIRouter, Query, Request
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import _require_right
+from provisa.api.admin.capabilities import require_domain_request
 from provisa.api.admin.view_domains import in_view, selection
+from provisa.api.errors import ApiError
 from provisa.core.health_scope import health_relationship, health_scope, health_table_ids
 from provisa.security.rights import Capability
 
@@ -63,14 +69,22 @@ def _published(
     state: Any, role: str, check: "Check"
 ) -> tuple[dict[int, str], dict["End", str]] | None:
     """Each table ``check`` reads by its quoted published name and each end's published column,
-    as ``role`` reads them; None when ``role`` does not read one of them."""
+    as ``role`` reads them; None when ``role`` does not read one of them, or reads it masked: a
+    mask says nothing of which values repeat, and governance refuses to filter on the column
+    (REQ-040)."""
     from provisa.discovery.gather import _published_as
+    from provisa.security.masking import columns_masked_for
 
+    masked = columns_masked_for(state.masking_rules, role)
     relations: dict[int, str] = {}
     columns: dict[End, str] = {}
     for end in check.ends:
         published = _published_as(state, role, end.table_id)
-        if published is None or end.column not in published[1]:
+        if (
+            published is None
+            or end.column not in published[1]
+            or (end.table_id, end.column) in masked
+        ):
             return None
         relations[end.table_id], exposed = published
         columns[end] = exposed[end.column]
@@ -88,8 +102,7 @@ async def run_checks(
     state: Any, role: str, viewed: frozenset[str] | None = None
 ) -> tuple[list["Suspicious"], int]:
     """Every check, as ``role`` reads: the names disagreeing on kind, the identity relationships
-    across terms, and what each lookup's, hierarchy's, one-to-one's and identity's data checks
-    find through the governed pipeline; with the number of data checks not
+    across terms, and what each table relationship's data checks find through the governed pipeline; with the number of data checks not
     run for want of a read right. Context Health's read and the scheduled run both run this.
     ``viewed`` (None: every relationship) limits them to the checks of those relationships and the
     names serving any of them."""
@@ -122,6 +135,14 @@ async def run_checks(
         found = [f for f in found if any(r in viewed for r in f.relationships)]
         planned = [c for c in planned if c.relationship in viewed]
     unread = 0
+    # Relationships onto one key ask the same statement of it: it is read once.
+    read: dict[str, list[tuple]] = {}
+
+    async def once(sql: str) -> list[tuple]:
+        if sql not in read:
+            read[sql] = await _rows(sql, role)
+        return read[sql]
+
     for check in planned:
         published = _published(state, role, check)
         if published is None:
@@ -131,7 +152,7 @@ async def run_checks(
             rows = await _rows(identity_names.statement(check, *published), role)
             finding = identity_names.findings(check, rows)
         else:
-            finding = checks.findings(check, await _rows(checks.statement(check, *published), role))
+            finding = checks.findings(check, await once(checks.statement(check, *published)))
         if finding is not None:
             found.append(finding)
     return found, unread
@@ -211,6 +232,53 @@ async def suspicious(
             "unread": latest["unread"],
         }
     return {"suspicious": [f.as_dict() for f in found], "unread": unread, "scheduled": scheduled}
+
+
+@router.get("/{relationship_id}/repeats")
+async def repeats(request: Request, relationship_id: str) -> dict:
+    """REQ-1652 (amended 2026-11-06): each side ``relationship_id`` declares as its one side that
+    holds values more than once (``source`` or ``target``), with how many; and the number of sides not checked, for the caller does not read one or reads it masked."""
+    from sqlalchemy import select
+
+    from provisa.api.app import state
+    from provisa.core import relationship_checks as checks
+    from provisa.core.schema_org import registered_tables, relationships
+
+    require_active_org_id(request)
+    assert state.model_db is not None
+    async with state.model_db.acquire() as conn:
+        _conn = cast("Connection", conn)
+        row = (
+            await _conn.execute_core(
+                select(registered_tables.c.domain_id)
+                .join(relationships, relationships.c.source_table_id == registered_tables.c.id)
+                .where(relationships.c.id == relationship_id)
+            )
+        ).fetchone()
+        if row is None:
+            raise ApiError(
+                404,
+                "entity.edge_relationship_not_found",
+                f"No relationship {relationship_id!r}",
+                relationship=relationship_id,
+            )
+        require_domain_request(request, row.domain_id)
+        held = await checks.checked_relationships(_conn, relationship_id)
+    role = request.state.role
+    found: list[dict] = []
+    unread = 0
+    for rel in held:
+        source = checks.End(rel["source_table_id"], rel["source_column"])
+        for check in checks.repeat_checks(rel):
+            published = _published(state, role, check)
+            if published is None:
+                unread += 1
+                continue
+            ((count,),) = await _rows(checks.repeats_statement(check, *published), role)
+            if count:
+                (end,) = check.ends
+                found.append({"end": "source" if end == source else "target", "count": count})
+    return {"repeats": found, "unread": unread}
 
 
 def _term_edge(edge: tuple[int, int, str], names: dict[int, str]) -> dict:

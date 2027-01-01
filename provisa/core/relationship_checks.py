@@ -19,6 +19,11 @@
 * REQ-2281 rule 5 and 7: a one-to-one relationship is checked against the data as a lookup is:
   a value either end holds more than once is listed (:data:`ONE_TO_ONE_REPEATS`); a one-to-one
   lookup's referenced end is the lookup's own key check.
+* REQ-1652 (amended 2026-11-06): the side any other many-to-one or one-to-many relationship
+  declares as its one side holds no value twice; one that does is listed
+  (:data:`ONE_SIDE_REPEATS`), as a count and never a value. A relationship's own page shows how
+  many values its one side repeats, of whichever kind (:func:`repeat_checks`), so the steward
+  corrects the cardinality or relates the two many-to-many.
 * IDENTITY ACROSS TERMS (REQ-2281 rule 9). An identity relationship between tables grounding two
   different terms is listed (:data:`IDENTITY_ACROSS_TERMS`,
   :func:`provisa.core.relationship_consistency.identities_across_terms`).
@@ -42,7 +47,7 @@ only close within one table's rows, so hierarchies between two tables are checke
 parents alone.
 """
 
-# Requirements: REQ-2371, REQ-2281
+# Requirements: REQ-2371, REQ-2281, REQ-1652
 
 from __future__ import annotations
 
@@ -66,6 +71,7 @@ LOOKUP_KEY_MISSING = "lookup_key_missing"
 HIERARCHY_CYCLE = "hierarchy_cycle"
 TWO_PARENTS = "two_parents"
 ONE_TO_ONE_REPEATS = "one_to_one_repeats"
+ONE_SIDE_REPEATS = "one_side_repeats"
 IDENTITY_ACROSS_TERMS = "identity_across_terms"
 IDENTITY_NAMES_DISAGREE = "identity_names_disagree"
 #: Every check, in the order a run's counts are given.
@@ -76,8 +82,13 @@ CHECKS: tuple[str, ...] = (
     HIERARCHY_CYCLE,
     TWO_PARENTS,
     ONE_TO_ONE_REPEATS,
+    ONE_SIDE_REPEATS,
     IDENTITY_ACROSS_TERMS,
     IDENTITY_NAMES_DISAGREE,
+)
+#: The checks that the one side of a relationship holds no value twice, each kind's own.
+REPEATS: frozenset[str] = frozenset(
+    {LOOKUP_KEY_REPEATS, TWO_PARENTS, ONE_TO_ONE_REPEATS, ONE_SIDE_REPEATS}
 )
 
 #: How many offending values a listing names; it counts them all.
@@ -178,8 +189,8 @@ def _single(column: str | None) -> bool:
 
 def plan(rel: Mapping[str, Any]) -> list[Check]:
     """The data checks a relationship row asks: a one-to-one's uniqueness of each end, then its
-    kind's -- none for identity and related, a lookup's two, and a hierarchy's (see the module
-    docstring)."""
+    kind's -- an identity's or related one's uniqueness of its one side, a lookup's two, and a
+    hierarchy's (see the module docstring)."""
     kind = RelationKind(rel["relation_kind"])
     rel_id = rel["id"]
     junction = rel["via_table_id"] is not None
@@ -203,18 +214,18 @@ def _kind_checks(
 ) -> list[Check]:
     """The data checks ``rel``'s kind asks (see :func:`plan`)."""
     rel_id = rel["id"]
+    cardinality = Cardinality(rel["cardinality"])
+    one, many = (source, target) if cardinality is Cardinality.one_to_many else (target, source)
     if kind is RelationKind.lookup and not junction:
-        one, many = (
-            (source, target)
-            if Cardinality(rel["cardinality"]) is Cardinality.one_to_many
-            else (target, source)
-        )
         return [
             Check(rel_id, LOOKUP_KEY_REPEATS, (one,)),
             Check(rel_id, LOOKUP_KEY_MISSING, (many, one)),
         ]
     if kind is not RelationKind.hierarchical:
-        return []
+        # A junction's ends are both many; a one-to-one's two ends are checked by :func:`plan`.
+        if junction or cardinality is Cardinality.one_to_one:
+            return []
+        return [Check(rel_id, ONE_SIDE_REPEATS, (one,))]
     if junction:
         if source.table_id != target.table_id or not (
             _single(rel["via_source_column"]) and _single(rel["via_target_column"])
@@ -242,6 +253,12 @@ def _kind_checks(
     return checks
 
 
+def repeat_checks(rel: Mapping[str, Any]) -> list[Check]:
+    """The checks of :func:`plan` that a side ``rel`` declares as its one side holds no value
+    twice: one, or a one-to-one's two."""
+    return [c for c in plan(rel) if c.check in REPEATS]
+
+
 def _q(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
@@ -249,6 +266,8 @@ def _q(name: str) -> str:
 def statement(check: Check, relations: Mapping[int, str], columns: Mapping[End, str]) -> str:
     """``check``'s statement, ``relations`` each table's quoted published name and ``columns``
     each end's published column name."""
+    if check.check == ONE_SIDE_REPEATS:
+        return repeats_statement(check, relations, columns)
     if check.check in (LOOKUP_KEY_REPEATS, TWO_PARENTS, ONE_TO_ONE_REPEATS):
         (key,) = check.ends
         col = _q(columns[key])
@@ -273,6 +292,19 @@ def statement(check: Check, relations: Mapping[int, str], columns: Mapping[End, 
             f"WHERE {c} IS NOT NULL AND {p} IS NOT NULL"
         )
     raise ValueError(f"no statement for check {check.check!r}")
+
+
+def repeats_statement(
+    check: Check, relations: Mapping[int, str], columns: Mapping[End, str]
+) -> str:
+    """How many values the one side ``check`` (one of :data:`REPEATS`) reads holds more than
+    once: one row, holding no value of the column."""
+    (key,) = check.ends
+    col = _q(columns[key])
+    return (
+        f"SELECT COUNT(*) AS repeated FROM (SELECT {col} FROM {relations[key.table_id]} "
+        f"WHERE {col} IS NOT NULL GROUP BY {col} HAVING COUNT(*) > 1) AS r"
+    )
 
 
 def cycles(edges: Iterable[tuple[Any, Any]]) -> list[tuple[Any, ...]]:
@@ -337,6 +369,11 @@ def findings(check: Check, rows: list[tuple]) -> Suspicious | None:
         return Suspicious(
             check.check, (check.relationship,), count=len(found), sample=tuple(found[:SAMPLE])
         )
+    if check.check == ONE_SIDE_REPEATS:
+        ((repeated,),) = rows
+        if not repeated:
+            return None
+        return Suspicious(check.check, (check.relationship,), count=repeated)
     if not rows:
         return None
     return Suspicious(
@@ -347,33 +384,31 @@ def findings(check: Check, rows: list[tuple]) -> Suspicious | None:
     )
 
 
-async def checked_relationships(conn: "Connection") -> list[dict]:
-    """Every relationship in service that asks a data check: a lookup, a hierarchy, or a
-    one-to-one of any kind; none joining a table of a system domain or a derived or internal
-    table (REQ-1387, amended 2026-12-15)."""
-    rows = await conn.execute_core(
-        select(
-            relationships.c.id,
-            relationships.c.relation_kind,
-            relationships.c.cardinality,
-            relationships.c.source_table_id,
-            relationships.c.source_column,
-            relationships.c.target_table_id,
-            relationships.c.target_column,
-            relationships.c.via_table_id,
-            relationships.c.via_source_column,
-            relationships.c.via_target_column,
-        )
-        .where(
-            relationships.c.retired.is_(False),
-            relationships.c.relation_kind.in_(
-                [RelationKind.lookup.value, RelationKind.hierarchical.value]
-            )
-            | (relationships.c.cardinality == Cardinality.one_to_one.value),
-            health_relationships(),
-        )
-        .order_by(relationships.c.id)
+async def checked_relationships(
+    conn: "Connection", relationship_id: str | None = None
+) -> list[dict]:
+    """Every relationship in service between two tables, of which :func:`plan` says the data
+    checks; none joining a table of a system domain or a derived or internal table (REQ-1387,
+    amended 2026-12-15). ``relationship_id`` (None: every one) limits them to that one."""
+    asked = select(
+        relationships.c.id,
+        relationships.c.relation_kind,
+        relationships.c.cardinality,
+        relationships.c.source_table_id,
+        relationships.c.source_column,
+        relationships.c.target_table_id,
+        relationships.c.target_column,
+        relationships.c.via_table_id,
+        relationships.c.via_source_column,
+        relationships.c.via_target_column,
+    ).where(
+        relationships.c.retired.is_(False),
+        relationships.c.target_table_id.is_not(None),
+        health_relationships(),
     )
+    if relationship_id is not None:
+        asked = asked.where(relationships.c.id == relationship_id)
+    rows = await conn.execute_core(asked.order_by(relationships.c.id))
     return [dict(r._mapping) for r in rows.fetchall()]
 
 
