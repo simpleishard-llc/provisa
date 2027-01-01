@@ -270,7 +270,7 @@ class TestEachLanguage:
         monkeypatch.setattr("provisa.api.data.endpoint_grpc_proxy.aggregate_graphql_text", lowered)
         response = await _explain(door, "grpc", name)
         _assert_explained(response, "grpc")
-        assert lowered.call_args.args[2] == name
+        assert lowered.call_args.args[1] == name
 
     @pytest.mark.parametrize(
         "statement",
