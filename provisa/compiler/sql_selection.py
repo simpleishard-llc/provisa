@@ -678,9 +678,14 @@ JSON_VALUES = frozenset({NODE_VALUE, NODE_VALUE_FROM, EDGE_PROPERTIES})
 #: The columns of a walk's rows that hold the keys of its last relationship's two nodes, as text.
 EDGE_ENDS = frozenset({"__rel_start", "__rel_end"})
 #: What the name of a walk's relation starts with, and the most ways through the model a walk over
-#: nodes of several types is written out for (gql.written_walk): past it, it is one recursion.
+#: nodes of several types is written out for (gql.written_walk): past it, it is one recursion. Hops
+#: are shared by the ways over them, so cost follows MOST_TAKEN: the demo's walk of 525 ways over
+#: 103 relationships took 22 s in CI, and its walk of 3,056 over 161 took 35 s.
 WALK = "_traverse_"
-MOST_WAYS = 500
+MOST_WAYS = 3000
+#: The most ways a walk joined flat is looked for over (gql.written_walk.ways_between): each is
+#: written there as joins of its own.
+MOST_JOINED = 500
 #: The most relationships such a walk is written out over, each counted at every hop that may take
 #: it. What a walk costs to check and plan follows them, not its ways: one of 64 is an eighth of
 #: the request timeout (limits.request_timeout), and one of 200 under half of it.

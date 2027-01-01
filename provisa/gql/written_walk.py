@@ -40,6 +40,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.sql_selection import (
     EDGE_PROPERTIES,
+    MOST_JOINED,
     MOST_TAKEN,
     MOST_WAYS,
     NODE_VALUE,
@@ -380,7 +381,7 @@ def ways_between(
     by_limit: bool,
 ) -> "list[list[RelationshipMapping]] | None":
     """Each sequence of ``rels`` that a walk of ``least`` to ``most`` hops from ``start`` to ``end``
-    can take, whatever the rows hold; None where they are more than are written out, or where no
+    can take, whatever the rows hold; None where they are more than are joined flat, or where no
     bound of the walk's own (``by_limit``) or of the schema's says how long it is."""
     leading = _leading(rels, {end})
     rels = [r for r in rels if r.target_label in leading]
@@ -389,7 +390,7 @@ def ways_between(
         most = min(most, longest)
     elif by_limit:
         return None
-    if most > MOST_WAYS:
+    if most > MOST_JOINED:
         return None
     standing = _standing(rels, start, {end}, least, most)
     onward = _onward(rels, lm)
@@ -399,7 +400,7 @@ def ways_between(
         taken = [way for way in taken if rels[way[-1]].target_label in standing[hop]]
         if hop >= least:
             found += [[rels[n] for n in w] for w in taken if rels[w[-1]].target_label == end]
-        if len(taken) > MOST_WAYS or len(found) > MOST_WAYS:
+        if len(taken) > MOST_JOINED or len(found) > MOST_JOINED:
             return None
         taken = [[*way, n] for way in taken for n in onward[way[-1]]]
     return found

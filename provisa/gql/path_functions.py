@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import sqlglot.expressions as exp
 
 from provisa.compiler import walk_checks
-from provisa.compiler.sql_selection import MOST_WAYS, WALK
+from provisa.compiler.sql_selection import MOST_JOINED, WALK
 from provisa.compiler.sql_types import fill_alias
 from provisa.core import settings_registry
 from provisa.gql.label_map import (
@@ -79,10 +79,10 @@ def _goes_past(
 ) -> bool:
     """Whether a walk over ``rels`` from ``start`` to one of ``ends``, as long as the schema says
     (written_walk.furthest), can take more hops than ``limit``, the depth limit, which cuts it
-    there (REQ-2135, REQ-348). One of more ways than are written out (None) can."""
+    there (REQ-2135, REQ-348). One of more ways than are joined flat (None) can."""
     rels = [r for r in rels if r.source_label in lm.nodes and r.target_label in lm.nodes]
     return any(
-        ways_between(lm, rels, start, end, limit + 1, MOST_WAYS, by_limit=True) != []
+        ways_between(lm, rels, start, end, limit + 1, MOST_JOINED, by_limit=True) != []
         for end in ends
     )
 

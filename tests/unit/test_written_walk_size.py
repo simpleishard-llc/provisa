@@ -251,6 +251,21 @@ def test_a_walks_own_columns_are_named_once_in_an_object_on_duckdb():
     assert written.count("seen") > 1
 
 
+def test_a_walk_of_many_ways_over_few_relationships_is_written_out(s, monkeypatch):
+    """What it costs follows the relationships its hops take (REQ-603): one of more than 500 ways
+    over half of those allowed is answered, and one past the most ways is not."""
+    ways, taken = _ways_of(monkeypatch), []
+    counted = written_walk._taken
+    monkeypatch.setattr(
+        written_walk, "_taken", lambda *args: taken.append(counted(*args)) or taken[-1]
+    )
+    assert "RECURSIVE" not in s.sql(_NAMED.format(8))
+    assert 500 < ways[-1] <= MOST_WAYS and taken[-1] < MOST_TAKEN / 2
+    assert violations(s, _NAMED.format(8)) == []
+    assert "RECURSIVE" in s.sql(_NAMED.format(14))
+    assert ways[-1] > MOST_WAYS
+
+
 def test_a_walk_past_the_ways_written_out_is_refused_by_that_number(s):
     """It is one recursion, which names the node it stands at by no relationship's condition: what
     is said is the number of ways, and what to do."""
