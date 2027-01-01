@@ -77,6 +77,7 @@ def documents(monkeypatch) -> Any:
     """The analyst reads the sales domain's library sections and documents, nothing tagged."""
     from provisa.api import catalog_commands
     from provisa.api.mcp import column_state, tools
+    from provisa.compiler.stage2 import GovernanceContext
     from provisa.core.builtin_commands import declared
     from provisa.entities.text import scope
     from provisa.pgwire import _pipeline
@@ -113,7 +114,9 @@ def documents(monkeypatch) -> Any:
     monkeypatch.setattr(text_runtime, "declared_keys", declared_keys)
     monkeypatch.setattr(text_runtime, "companion_store", lambda state: None)
     monkeypatch.setattr(column_state, "column_state", lambda gov, tid, col: "plain")
-    monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
+    monkeypatch.setattr(
+        catalog_commands, "_role_governance", lambda state, role: GovernanceContext(role_id=role)
+    )
     monkeypatch.setattr(tools, "enabled_embedding_model", no_model)
     monkeypatch.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
     monkeypatch.setattr(_pipeline, "admit_read", admit_read)
