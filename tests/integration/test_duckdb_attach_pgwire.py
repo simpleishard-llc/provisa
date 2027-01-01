@@ -77,7 +77,7 @@ _TABLES = [
         "columns": [
             {"column_name": "id", "visible_to": ["admin"]},
             {"column_name": "amount", "visible_to": ["admin"]},
-            {"column_name": "region", "visible_to": ["admin"]},
+            {"column_name": "region", "visible_to": ["admin", "clerk"]},
         ],
     },
     {
@@ -130,34 +130,41 @@ def _free_port() -> int:
     return lease_port()
 
 
+# ``admin`` is served every column of ``orders``, ``clerk`` its ``region`` alone.
+_ROLES = {
+    role_id: {
+        "description": "Test role.",
+        "id": role_id,
+        "capabilities": ["usage"],
+        "domain_access": ["*"],
+    }
+    for role_id in ("admin", "clerk")
+}
+
+
+def _context_of(role: dict):
+    return build_context(
+        SchemaInput(
+            tables=_TABLES,
+            relationships=[],
+            column_types=_COL_TYPES,
+            naming_rules=[],
+            role=dict(role),
+            domains=[{"id": "sales", "graphql_alias": None}],
+        )
+    )
+
+
 def _build_state():
     _naming.configure(gql="snake")
-    si = SchemaInput(
-        tables=_TABLES,
-        relationships=[],
-        column_types=_COL_TYPES,
-        naming_rules=[],
-        role={
-            "description": "Test role.",
-            "id": "admin",
-            "domain_access": ["*"],
-            "capabilities": ["usage"],
-        },
-        domains=[{"id": "sales", "graphql_alias": None}],
-    )
-    ctx = build_context(si)
-
     state = with_surfaces(no_replica_routes(MagicMock()))
-    state.contexts = {"admin": ctx}
+    state.contexts = {role_id: _context_of(role) for role_id, role in _ROLES.items()}
     state.rls_contexts = {}
-    state.roles = {
-        "admin": {
-            "description": "Test role.",
-            "id": "admin",
-            "capabilities": ["usage"],
-            "domain_access": ["*"],
-        }
-    }
+    state.roles = {role_id: dict(role) for role_id, role in _ROLES.items()}
+    # The registry a server loads, whose visible_to governance serves a role its columns by: since
+    # DuckDB 2.0.1 a scan with an ORDER BY is described before its COPY, and a Describe is governed
+    # by the pipeline itself, not by the seams below.
+    state.tables = _TABLES
     state.schema_build_cache = {"column_types": _COL_TYPES, "tables": [], "domains": []}
     # As the real state: the org this deployment serves, which a sign-in without a credential's own
     # org is served in and every request span names (REQ-1266). Left to the mock, the span recorder
@@ -286,11 +293,11 @@ def pgwire_port(recorder_left_on):
             held.close()
 
 
-def _attach(port: int):
+def _attach(port: int, user: str = "admin"):
     con = duckdb.connect()
     con.execute("INSTALL postgres")
     con.execute("LOAD postgres")
-    dsn = f"host=127.0.0.1 port={port} dbname=provisa user=admin password=x"
+    dsn = f"host=127.0.0.1 port={port} dbname=provisa user={user} password=x"
     con.execute(f"ATTACH '{dsn}' AS prov (TYPE postgres, READ_ONLY)")
     return con
 
@@ -343,6 +350,37 @@ def test_scan_reads_numeric_dates_and_timestamps(pgwire_port):
     rows = con.execute("SELECT price, day, made_at FROM prov.sales.payments").fetchall()
     con.close()
     assert rows == _PAYMENTS
+
+
+def test_a_role_without_the_columns_is_refused_and_recorded(pgwire_port):
+    """The scan the admin reads is refused a role that is served ``region`` alone, naming the
+    columns it is not served (V003, REQ-039), and the refusal is recorded against a table the
+    record can name (REQ-1386)."""
+    from provisa.audit import pipeline as audit_pipeline
+    from provisa.audit.query_log import qualified_table_names
+
+    port, state = pgwire_port
+    recorded = []
+
+    def _record(pending, status_code, _state=None, **_outcome):
+        recorded.append((pending, status_code))
+
+    con = _attach(port, user="clerk")
+    with patch.object(audit_pipeline, "enqueue_audit", _record):
+        with pytest.raises(duckdb.Error, match="V003") as refused:
+            con.execute(
+                "SELECT * FROM postgres_query('prov', "
+                "'SELECT id, amount, region FROM sales.orders ORDER BY id')"
+            ).fetchall()
+    con.close()
+    assert "Column 'id' is not visible" in str(refused.value)
+    assert "Column 'amount' is not visible" in str(refused.value)
+    assert "Column 'region'" not in str(refused.value)
+    denials = [(pending, status) for pending, status in recorded if pending.kind == "denial"]
+    assert denials, "the refusal was not recorded"
+    for pending, status in denials:
+        assert (pending.role_id, pending.surface, status) == ("clerk", "pgwire", 403)
+        assert qualified_table_names(pending.table_ids, state.tables) == ["sales-pg.public.orders"]
 
 
 # --- capability (4): transaction control accepted as no-ops ---------------------

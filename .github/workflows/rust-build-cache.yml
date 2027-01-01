@@ -1,0 +1,31 @@
+name: Rust build cache (main's)
+
+# Cargo's build folder for provisa._encoders and provisa-connectors, built once from main's source
+# and kept in the default branch's cache scope, which every run reads. Every job that installs
+# Provisa restores the nearest one and cargo rebuilds what changed since
+# (.github/actions/setup-python). Nothing else writes it. At the nightly's hour (nightly-main.yml),
+# and by hand from main. An entry already there for main's rust/ is left as it is.
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-build-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  write:
+    name: keep main's Rust build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          rust-build: write
