@@ -380,3 +380,24 @@ def test_a_live_term_has_no_ending(con):
         [(t("Customer"), None), (t("Party"), None), (t("client"), True)],
         key=lambda r: tuple(map(str, r)),
     )
+
+
+def test_an_optional_reads_what_the_ontology_states_of_a_term_already_found(con):
+    """Every ending with its successor where one was named, and the successor's label: an OPTIONAL
+    about a term an axiom bound was answered as if the term were a literal, always unbound."""
+    con.execute(
+        "INSERT INTO pg.public._axioms_ontology VALUES (90, 'fax', ?, NULL, NULL, 'true', NULL)",
+        [f"{OWL}deprecated"],
+    )
+    rows = _answer(
+        con,
+        "SELECT ?t ?by ?l WHERE { ?t owl:deprecated true "
+        "OPTIONAL { ?t dcterms:isReplacedBy ?by OPTIONAL { ?by skos:prefLabel ?l } } }",
+    )
+    assert rows == [(t("client"), t("Customer"), "Customer"), (t("fax"), None, None)]
+    # A label is a literal, which nothing is stated of, though a term is named by the same text.
+    rows = _answer(
+        con,
+        "SELECT ?l ?d WHERE { term:client skos:prefLabel ?l OPTIONAL { ?l owl:deprecated ?d } }",
+    )
+    assert rows == [("client", None)]

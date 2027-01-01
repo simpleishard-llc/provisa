@@ -223,6 +223,14 @@ def _is_axiom(p: Any, o: Any) -> bool:
     )
 
 
+def _names_a_term(value: CypherExpr) -> bool:
+    """A variable bound to ``value`` names a glossary term, which the ontology's axioms are about:
+    an axiom's subject or object, or one an OPTIONAL binds where it matched."""
+    if isinstance(value, Case):
+        return bool(value.whens) and all(_names_a_term(v) for _, v in value.whens)
+    return isinstance(value, (TermIri, AxiomObject))
+
+
 RDF_NIL = URIRef(f"{RDF}nil")
 
 # The functions the back end lowers by the name given here, each of the arguments named.
@@ -2423,9 +2431,21 @@ class _Lowering:
                 if kind == _TERM
                 else AxiomObject(var, self._table_iris() if iri == f"{RDFS}domain" else {})
                 if kind == _EITHER
-                # Compared, never cast: the column holds labels and definitions on other rows.
-                else Binary(
-                    "=", Property(Variable(var), "object_literal"), Literal("true", "string")
+                # Compared, never cast: the column holds labels and definitions on other rows. A
+                # CASE, as in _either: one value no comparison beside it can split.
+                else Case(
+                    None,
+                    [
+                        (
+                            Binary(
+                                "=",
+                                Property(Variable(var), "object_literal"),
+                                Literal("true", "string"),
+                            ),
+                            Literal(True, "boolean"),
+                        )
+                    ],
+                    Literal(False, "boolean"),
                 )
                 if kind == _BOOLEAN
                 else Property(Variable(var), "object_literal")
@@ -3665,8 +3685,11 @@ class _Lowering:
         (REQ-2135). Returns the labels with the OPTIONALs' nodes."""
         for opt in group.optionals:
             if any(
-                _is_var(s) and str(s) in bindings and str(s) not in labels
-                for s, _, _ in opt.triples
+                _is_var(s)
+                and str(s) in bindings
+                and str(s) not in labels
+                and not (_is_axiom(p, o) and _names_a_term(bindings[str(s)][0]))
+                for s, p, o in opt.triples
             ):
                 continue  # its subject is a value in this part: a literal has no triples
             opt_labels = self._optional_labels(opt, labels)
