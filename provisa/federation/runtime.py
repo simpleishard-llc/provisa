@@ -32,6 +32,8 @@ from collections.abc import Callable, Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.security.source_errors import source_errors
+from provisa.federation import file_reads
+from provisa.file_source.parquet_brotli import ParquetRefused
 from provisa.federation.execution_auth import (
     answer,
     answer_stream,
@@ -391,6 +393,29 @@ class EngineRuntime:  # REQ-825, REQ-840
         """The reference-engine connection backing the ENGINE terminal (the engine dbapi conn)."""
         return self._state.engine_conn
 
+    def reads_files(self, tree: "exp.Expr", authorization: "ExecutionAuthorization") -> bool:
+        """Whether a terminal asks of files before it runs ``tree`` (:meth:`_files_asked`): such a
+        read is not handed to a driver that runs it past the terminals."""
+        return bool(file_reads.files_read(self.engine, self._state, tree, authorization))
+
+    def _files_asked(
+        self, tree: "exp.Expr | None", authorization: "ExecutionAuthorization | None"
+    ) -> bool:
+        """What every ENGINE terminal asks of the statement it runs, by the tree the engine runs:
+        that a table of a files source it reads is inside its source, and that the source holds no
+        file its server is not given (REQ-788, CVE-2026-111497; ``file_reads``). Whether each such
+        source was asked: one whose server does not run here yet asks as it is attached."""
+        read = file_reads.files_read(self.engine, self._state, tree, authorization)
+        return file_reads.refuse(self._state, read)
+
+    def _admit(
+        self, statement: "BoundStatement", authorization: "ExecutionAuthorization | None"
+    ) -> None:
+        """What a synchronous ENGINE terminal asks before its statement is run."""
+        verify_execution_authorization(authorization, statement)
+        refuse_moved(authorization)
+        self._files_asked(statement.lowered, authorization)
+
     async def execute_engine(
         self,
         statement: "exp.Expr | BoundStatement",
@@ -416,6 +441,10 @@ class EngineRuntime:  # REQ-825, REQ-840
         bound = self._statement(statement)
         verify_execution_authorization(authorization, bound)
         refuse_moved(authorization)
+        await file_reads.refuse_async(
+            self._state,
+            file_reads.files_read(self.engine, self._state, bound.lowered, authorization),
+        )
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             result = await self._backend.execute(
                 self._state,
@@ -444,8 +473,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         them exactly as their async ``execute`` does. ``statement``: as :meth:`execute_engine`'s.
         ``authorization``: as :meth:`execute_engine`'s."""
         bound = self._statement(statement)
-        verify_execution_authorization(authorization, bound)
-        refuse_moved(authorization)
+        self._admit(bound, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             result = self._backend.execute_sync(self._state, bound, session_hints=session_hints)
         return answer(result, authorization)
@@ -467,7 +495,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         PostgreSQL read is, a ``DirectResultStream`` whose ``libpq_columns`` say how its columns
         are encoded. SYNCHRONOUS, as :meth:`execute_engine_sync`. ``authorization``: as
         :meth:`execute_engine`'s."""
-        verify_execution_authorization(authorization, statement)
+        self._admit(statement, authorization)
         return self._backend.lent_read(self._state, statement)
 
     def lent_pool(self) -> Any:
@@ -507,6 +535,12 @@ class EngineRuntime:  # REQ-825, REQ-840
         Python's to answer. ``authorization``: as :meth:`execute_engine`'s."""
         verify_execution_authorization(authorization, statement)
         refuse_moved(authorization)
+        try:
+            asked = self._files_asked(statement.lowered, authorization)
+        except (file_reads.TableReadOutsideSource, ParquetRefused):
+            return None  # refused by name in Python's answer
+        if not asked:
+            return None
         result = self._backend.kept_read(self._state, statement)
         return None if result is None else answer(result, authorization)
 
@@ -514,7 +548,9 @@ class EngineRuntime:  # REQ-825, REQ-840
         """The result SHAPE of governed physical SQL — column names and declared types, zero rows —
         without running the statement (the pgwire Describe, REQ-589). ``None`` when this engine
         cannot describe a statement without running it; the caller then runs it (documented)."""
-        return self._backend.describe_sync(self._state, self._statement(statement))
+        bound = self._statement(statement)
+        self._files_asked(bound.lowered, None)
+        return self._backend.describe_sync(self._state, bound)
 
     @contextmanager
     def isolated_sync(self):
@@ -679,6 +715,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         params: list | None,
         result_formats: list[int],
         *,
+        tree: "exp.Expr",
         described_oids: list[int] | None,
         authorization: "ExecutionAuthorization | None" = None,
     ) -> ResultStream:
@@ -688,11 +725,14 @@ class EngineRuntime:  # REQ-825, REQ-840
         applies, on one connection borrowed from the engine runtime's own read pool. Callers catch
         :class:`PassthroughError` (the passthrough does not apply) and take the
         ``execute_engine_sync`` decode/re-encode path; a :class:`PassthroughFailure` fails the
-        request (REQ-1863). ``authorization``: the governed plan's (REQ-2302)."""
-        from provisa.pgwire.pg_passthrough import open_passthrough
+        request (REQ-1863). ``authorization``: the governed plan's (REQ-2302). ``tree``: the
+        plan's physical tree, which ``sql`` is the render of."""
+        from provisa.pgwire.pg_passthrough import PassthroughError, open_passthrough
 
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
+        if not self._files_asked(tree, authorization):
+            raise PassthroughError("a files source it reads is attached first")
 
         # REQ-1867: the passthrough runs the statement on a raw connection, past the runtime's own
         # per-statement preparation, so in-place reads it names are re-pointed here first.
@@ -1174,6 +1214,7 @@ class EngineRuntime:  # REQ-825, REQ-840
 
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
+        self._files_asked(physical, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             # The role's statement as the backend writes it inside its own CTAS: an error is told
             # by the text it wrote. Its text alone, with no tree: the error can be the results
@@ -1201,6 +1242,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         the governed plan's whose result it writes (REQ-2302)."""
         verify_governed_authorization(authorization)
         refuse_moved(authorization)
+        self._files_asked(statement.lowered, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             with source_errors(statement):
                 result = self._backend.write_result_file(
@@ -1224,8 +1266,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         """
         self.require(EngineCapability.ARROW)
         bound = self._statement(statement)
-        verify_execution_authorization(authorization, bound)
-        refuse_moved(authorization)
+        self._admit(bound, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             result = self._backend.execute_arrow(self._state, bound)
         return answer(result, authorization)
@@ -1245,8 +1286,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         """
         self.require(EngineCapability.ARROW_STREAM)
         bound = self._statement(statement)
-        verify_execution_authorization(authorization, bound)
-        refuse_moved(authorization)
+        self._admit(bound, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             schema, batches = self._backend.execute_stream(self._state, bound)
         return schema, answer_stream(batches, authorization)
@@ -1267,8 +1307,7 @@ class EngineRuntime:  # REQ-825, REQ-840
         ``authorization``: as :meth:`execute_engine`'s."""
         self.require(EngineCapability.ARROW_STREAM)
         bound = self._statement(statement)
-        verify_execution_authorization(authorization, bound)
-        refuse_moved(authorization)
+        self._admit(bound, authorization)
         with asked_before_kept(authorization):  # REQ-1914: a write is asked again after its wait
             result = self._backend.execute_read(self._state, bound, kept=kept)
         return answer(result, authorization)

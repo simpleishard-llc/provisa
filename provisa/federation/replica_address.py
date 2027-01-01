@@ -35,6 +35,7 @@ import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -363,6 +364,12 @@ class ReplicaRoutes:
 
     def __bool__(self) -> bool:
         return bool(self.routes) or bool(self.ambiguous)
+
+    @cached_property
+    def by_target(self) -> Mapping[TableKey, ReplicaRoute]:
+        """Each route by where its replica is read; not a table read from a generated copy
+        (REQ-1939), which holds none of its rows."""
+        return {route.target: route for route in self.routes.values() if route.dataset is None}
 
 
 def off_source(routes: ReplicaRoutes, other: ReplicaRoutes) -> ReplicaRoutes:

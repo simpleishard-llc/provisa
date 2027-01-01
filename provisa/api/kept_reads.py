@@ -253,6 +253,7 @@ def check_route(plan: Any, libpq_columns: Any, state: Any, *, files: bool = Fals
     every one. ``files``: the front reads a SQLite source's file too (:func:`read_from_file`,
     REQ-2444)."""
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
+    from provisa.federation.execution_auth import plan_authorization
     from provisa.pgwire._pipeline import wakes_engine
     from provisa.transpiler.router import CODE_SOURCES
 
@@ -269,6 +270,11 @@ def check_route(plan: Any, libpq_columns: Any, state: Any, *, files: bool = Fals
         # are encoded from libpq: libpq_columns.
         if libpq_columns is None and not state.federation_engine.keeps(plan.physical_tree):
             raise Pythons("the encoder reads it from no libpq, and no driver of the engine runs it")
+        # The adapter sends a lent connection the statement itself, past the engine's terminals.
+        if libpq_columns is not None and state.federation_engine.reads_files(
+            plan.physical_tree, plan_authorization(plan)
+        ):
+            raise Pythons("the files it reads are asked of before each read")  # REQ-788
     elif plan.route != Route.DIRECT or plan.direct is None or plan.direct_explain is not None:
         raise Pythons(f"its route is {plan.route}")
     else:

@@ -1164,12 +1164,15 @@ class EngineBackend:
             merged = self._merged_source(source, schema_name, table_name)
             import duckdb
 
+            from provisa.file_source.files_glob import FileOutsideSourceGlob
+
             try:
                 with listing_runtime() as runtime:
                     return runtime.introspect_columns(merged)
-            except duckdb.Error:
+            except (duckdb.Error, FileOutsideSourceGlob):
                 # Engine can't reach the source right now (e.g. offline extension install,
-                # source down): keep declared types. Introspection only augments — logged.
+                # source down), or the table's stored file pattern is refused (REQ-788: the save
+                # that puts it right is made through here): keep declared types. Introspection only augments — logged.
                 _log.warning(
                     "duckdb introspection of %s.%s failed; keeping declared types",
                     schema_name,
