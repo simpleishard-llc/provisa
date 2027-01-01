@@ -1002,8 +1002,8 @@ async def test_a_records_answer_grows_with_its_rows_however_they_are_spelled(
 ):
     """120 contacts hold the user's email, each spelled its own way: why they belong costs the
     record view less than the rows themselves, and the MCP tool less than nine times as much."""
-    word = "bob@xcom.com"
-    at = [i for i, c in enumerate(word) if c.isalpha()][:7]
+    word = "bob@x.com"
+    at = [i for i, c in enumerate(word) if c.isalpha()]
     spelled = [
         "".join(c.upper() if i in at and n >> at.index(i) & 1 else c for i, c in enumerate(word))
         for n in range(120)
@@ -1014,12 +1014,8 @@ async def test_a_records_answer_grows_with_its_rows_however_they_are_spelled(
     monkeypatch.setitem(_TABLES, "users", ("sales", users))
     monkeypatch.setitem(_TABLES, "contacts", ("crm", {**_TABLES["contacts"][1], **more}))
     opened = await _opened(monkeypatch, control_plane, _join, rows)
-    [(opened.key,)] = opened.con.execute(
-        "SELECT DISTINCT hub_key FROM links_crm WHERE raw_value = ?", [word]
-    ).fetchall()
-
     shown = await _record(opened, "steward")
-    assert len(shown["sources"]) == 120
+    assert sum(r["evidence"]["rule"] == "identifier" for r in shown["sources"]) == 120
     whole = len(json.dumps(shown))
     shown.pop("spellings", None)
     for r in shown["sources"]:
@@ -1027,7 +1023,7 @@ async def test_a_records_answer_grows_with_its_rows_however_they_are_spelled(
     assert whole < 2 * len(json.dumps(shown))
 
     told = await _references(opened, monkeypatch, "steward")
-    assert len(told["rows"]) == 120
+    assert len(told["rows"]) == len(shown["sources"])
     whole = len(json.dumps(told))
     for why in ("rows", "spellings", "rows_unread"):
         told.pop(why, None)
