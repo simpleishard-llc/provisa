@@ -601,6 +601,19 @@ def _engine_text() -> Iterator[None]:
         raise ChdbRefused(str(refused)) from refused
 
 
+def _require_unicode(*texts: str) -> None:
+    """Refuse text with a lone surrogate, which has no UTF-8. chdb takes it for an argument of
+    another type and repeats every argument in its error: the statement, and the rows an INSERT
+    writes in it (REQ-2087)."""
+    try:
+        for text in texts:
+            text.encode()
+        return
+    except UnicodeEncodeError:
+        pass  # refused below: the encoder's own error holds the whole text
+    raise ValueError("the statement holds text that is not Unicode (a lone surrogate)")
+
+
 class _EmbeddedBackend:
     """chdb — the ClickHouse engine in-process. ``path`` persists the store; None is in-memory."""
 
@@ -629,8 +642,14 @@ class _EmbeddedBackend:
     # its escaped form, so each value is formatted the way clickhouse-connect formats one for the
     # server (a backslash or a tab in a string survives as itself).
     def command(self, sql: str, params: dict | None = None) -> None:
+        self._ask(sql, params=params)
+
+    def _ask(self, sql: str, *form: str, params: dict | None) -> Any:
+        """chdb's answer of ``sql``, in the format ``form`` names."""
+        given = _server_text(params)
+        _require_unicode(sql, *(given or {}).values())
         with _engine_text():
-            self._session.query(sql, params=_server_text(params))
+            return self._session.query(sql, *form, params=given)
 
     #: The request's zone is in the statement (:attr:`zone_in_statement`); chdb takes no cancel.
     write = command
@@ -638,8 +657,7 @@ class _EmbeddedBackend:
     # chdb runs the query in-process inside one blocking C call and exposes no cancel/interrupt API
     # (chdb/session/state.py: query/send_query only), so the request deadline cannot pre-empt it.
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
-        with _engine_text():
-            raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
+        raw = self._ask(sql, "ArrowStream", params=params).bytes()
         if not raw:
             return [], []
         table = _answer_of(raw)
@@ -650,8 +668,7 @@ class _EmbeddedBackend:
     def query_arrow(self, sql: str, params: dict | None = None) -> pa.Table:
         import pyarrow as pa
 
-        with _engine_text():
-            raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
+        raw = self._ask(sql, "ArrowStream", params=params).bytes()
         if not raw:
             return pa.table({})
         return _answer_of(raw)
@@ -664,8 +681,7 @@ class _EmbeddedBackend:
         # Flight ARROW_STREAM transport is uniform across backends (REQ-986).
         import pyarrow as pa
 
-        with _engine_text():
-            raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
+        raw = self._ask(sql, "ArrowStream", params=params).bytes()
         if not raw:
             empty = pa.table({})
             return empty.schema, iter(())

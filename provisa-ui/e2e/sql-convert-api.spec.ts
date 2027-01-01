@@ -32,7 +32,9 @@ for (const width of [1280, 1900]) {
     expect((await converted).ok()).toBeTruthy();
 
     const modal = page.getByTestId("sql-convert-modal");
-    await expect(page.getByTestId("sql-convert-query-graphql")).toContainText("GroupBy(by: [species]");
+    await expect(page.getByTestId("sql-convert-query-graphql")).toContainText(
+      "GroupBy(by: [species]",
+    );
     await testInfo.attach(`sql-convert-graphql-${width}.png`, {
       body: await page.screenshot({
         path: testInfo.outputPath(`sql-convert-graphql-${width}.png`),
@@ -69,4 +71,19 @@ test("Convert to API names the clause a surface has no equivalent for", async ({
   await page.getByTestId("sql-convert-api").click();
   const none = page.getByTestId("sql-convert-none-graphql");
   await expect(none).toContainText("DISTINCT");
+});
+
+test("Convert to API gives JSON:API's first page of a statement with no LIMIT", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/sql");
+  await page.waitForSelector(".cm-content", { timeout: 30000 });
+  await typeSql(page, "select name, species from pet_store.pets");
+  await page.getByTestId("sql-convert-api").click();
+  await page.getByTestId("sql-convert-tab-jsonapi").click();
+  await expect(page.getByTestId("sql-convert-query-jsonapi")).toContainText("page[size]=1000");
+  await expect(page.getByTestId("sql-convert-first-page-jsonapi")).toContainText("links.next");
+  await page.getByTestId("sql-convert-open-jsonapi").click();
+  await expect(page).toHaveURL(/\/jsonapi$/);
 });

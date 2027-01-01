@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING, Any
 from provisa.core.models import SourceType
 from provisa.federation.execution_auth import system_auth
 from provisa.federation.model_answers import answers_in_force, model_answers, served_from_replica
+from provisa.security.source_errors import source_errors
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -1744,25 +1745,31 @@ async def _land_unless_newer(
         lock_landing,
     )
 
-    async with conn.transaction():
-        await lock_landing(conn, table)
-        for start in range(0, len(rows), LAND_BATCH_ROWS):
-            batch = rows[start : start + LAND_BATCH_ROWS]
-            keys = [tuple(row.get(c) for c in pk_columns) for row in batch]
-            newer = await conn.execute_core(
-                select(*[table.c[c] for c in pk_columns])
-                .where(_named(table, pk_columns, keys))
-                .where(table.c[_ROW_CACHED_AT] > fetched_at)
-            )
-            kept = {_same_form(row) for row in newer.fetchall()}
-            await land_rows(
-                conn,
-                table,
-                pk_columns,
-                [row for row, key in zip(batch, keys, strict=True) if _same_form(key) not in kept],
-                resolved_cache_ttl=reap_horizon,
-                now=fetched_at,
-            )
+    # REQ-2087: the rows are not yet read by the role's rules, here and in each landing below.
+    with source_errors(of_a_role=True):
+        async with conn.transaction():
+            await lock_landing(conn, table)
+            for start in range(0, len(rows), LAND_BATCH_ROWS):
+                batch = rows[start : start + LAND_BATCH_ROWS]
+                keys = [tuple(row.get(c) for c in pk_columns) for row in batch]
+                newer = await conn.execute_core(
+                    select(*[table.c[c] for c in pk_columns])
+                    .where(_named(table, pk_columns, keys))
+                    .where(table.c[_ROW_CACHED_AT] > fetched_at)
+                )
+                kept = {_same_form(row) for row in newer.fetchall()}
+                await land_rows(
+                    conn,
+                    table,
+                    pk_columns,
+                    [
+                        row
+                        for row, key in zip(batch, keys, strict=True)
+                        if _same_form(key) not in kept
+                    ],
+                    resolved_cache_ttl=reap_horizon,
+                    now=fetched_at,
+                )
 
 
 async def replace_fetched(
@@ -1834,8 +1841,12 @@ async def land_whole(
     from provisa.core import request_deadline
     from provisa.federation.region_rows import admit_rows, fetch_predicate
 
+    async def landed() -> list[tuple[Any, ...]]:
+        with source_errors(of_a_role=True):  # REQ-2087
+            return await land(refetched, asked)
+
     refetched: list[Any] = []
-    while left := await land(refetched, asked):
+    while left := await landed():
         request_deadline.check()
         rows = await loader.load_keys_arrow(
             source, table, pk_columns, left, admit=fetch_predicate(state, table)
@@ -2784,38 +2795,46 @@ async def _land_row_cache(
     off ``_row_cached_at``, REQ-1907). A row landed by a fetch begun after it is left as it is."""
     if not rows:
         return
-    if _is_duckdb_store(backend, state):
-        from provisa.federation.materialize_exec import (
-            _ROW_CACHED_AT,
-            _ROW_EXPIRES_AT,
-            _UpsertEvent,
-        )
+    with source_errors(of_a_role=True):  # REQ-2087
+        if _is_duckdb_store(backend, state):
+            from provisa.federation.materialize_exec import (
+                _ROW_CACHED_AT,
+                _ROW_EXPIRES_AT,
+                _UpsertEvent,
+            )
 
-        runtime = _duckdb_runtime(backend, state)
-        runtime.ensure_materialize_attached()  # REQ-1901: resolves runtime._store_broker
-        from provisa.core.cache_ttl import expires_after
+            runtime = _duckdb_runtime(backend, state)
+            runtime.ensure_materialize_attached()  # REQ-1901: resolves runtime._store_broker
+            from provisa.core.cache_ttl import expires_after
 
-        # Naive UTC: a stamp with a zone is stored in the zone of the machine the store is on, and
-        # read back as UTC it would be hours old, or hours ahead.
-        now = fetched_at.replace(tzinfo=None)
-        expires_at = expires_after(now, reap_horizon)  # REQ-2031: -1 never
-        stamped = [{**r, _ROW_CACHED_AT: now, _ROW_EXPIRES_AT: expires_at} for r in rows]
-        full_columns = list(columns) + [
-            (_ROW_CACHED_AT, "timestamp"),
-            (_ROW_EXPIRES_AT, "timestamp"),
-        ]
-        runtime._store_broker.apply_cdc(
-            schema, name, full_columns, pk_columns, [_UpsertEvent(r) for r in stamped]
-        )
-        return
-    dsn = engine.engine.materialize_store()
-    from provisa.federation.replica_guard import require_store_replica_table
+            # Naive UTC: a stamp with a zone is stored in the zone of the machine the store is on, and
+            # read back as UTC it would be hours old, or hours ahead.
+            now = fetched_at.replace(tzinfo=None)
+            expires_at = expires_after(now, reap_horizon)  # REQ-2031: -1 never
+            stamped = [{**r, _ROW_CACHED_AT: now, _ROW_EXPIRES_AT: expires_at} for r in rows]
+            full_columns = list(columns) + [
+                (_ROW_CACHED_AT, "timestamp"),
+                (_ROW_EXPIRES_AT, "timestamp"),
+            ]
+            runtime._store_broker.apply_cdc(
+                schema, name, full_columns, pk_columns, [_UpsertEvent(r) for r in stamped]
+            )
+            return
+        dsn = engine.engine.materialize_store()
+        from provisa.federation.replica_guard import require_store_replica_table
 
-    async with _row_cache_connection(dsn, schema, name) as conn:
-        await require_store_replica_table(conn, schema, name, action="write the row-level replica")
-        await _land_unless_newer(
-            conn, cache_table, pk_columns, rows, fetched_at=fetched_at, reap_horizon=reap_horizon
-        )
+        async with _row_cache_connection(dsn, schema, name) as conn:
+            await require_store_replica_table(
+                conn, schema, name, action="write the row-level replica"
+            )
+            await _land_unless_newer(
+                conn,
+                cache_table,
+                pk_columns,
+                rows,
+                fetched_at=fetched_at,
+                reap_horizon=reap_horizon,
+            )
 
 
 async def _tombstone_row_cache(
@@ -2974,7 +2993,8 @@ async def ensure_rows_resident(
                 source, table, pk_columns, still_needed, admit=fetch_predicate(state, table)
             )
             refuse_moved(state, [source.id])  # REQ-1914: its rows of another place are not kept
-            fetched = admit_row_dicts(state, table, fetched)
+            with source_errors(of_a_role=True):  # REQ-2087
+                fetched = admit_row_dicts(state, table, fetched)
             fetched_keys = {tuple(row.get(pk) for pk in pk_columns) for row in fetched}
             # Tombstone: a requested key the source returned no row for (section 6a) -- deleted
             # synchronously, inline, here, never deferred.
