@@ -29,6 +29,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -556,7 +557,7 @@ def test_the_refusal_does_not_tell_whether_a_row_has_the_value(server, case, sur
         with pytest.raises(Refused) as refusal:
             _APIS[surface](server, role, build(name, compared))
         # REST's refusal repeats the condition it was sent.
-        return str(refusal.value).replace(str(compared), "<value>")
+        return re.sub(rf"\b{compared}\b", "<value>", str(refusal.value))
 
     held = said(column, value)
     assert said(column, 987654) == held
