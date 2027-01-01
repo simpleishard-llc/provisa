@@ -103,6 +103,30 @@ async def test_a_retirement_overrides_what_the_ontology_said_of_the_term(api):  
     }
 
 
+async def test_only_the_successor_a_person_named_is_written_for_a_retired_term(api):  # noqa: F811
+    """A successor the ontology stated gives way to the retirement's own, or to none."""
+    stated = f"""
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+<{EX}Customer> a owl:Class .
+<{EX}Client> a owl:Class ; dcterms:isReplacedBy <{EX}Old> .
+<{EX}Fax> a owl:Class ; dcterms:isReplacedBy <{EX}Old> .
+<{EX}Telex> a owl:Class ; owl:deprecated true ; dcterms:isReplacedBy <{EX}Old> .
+""".encode()
+    import_id = await _import(api, stated, "crm.ttl")
+    terms = await _terms(api)
+    await _retire(api, terms["client"]["id"], terms["customer"]["id"])
+    await _retire(api, terms["fax"]["id"], None)
+    assert _endings(_graph(await _export(import_id))) == {
+        (_iri("Client"), OWL.deprecated, Literal(True)),
+        (_iri("Client"), DCTERMS.isReplacedBy, _iri("Customer")),
+        (_iri("Fax"), OWL.deprecated, Literal(True)),
+        # Not retired here: what the ontology states of it is kept as it was read.
+        (_iri("Telex"), OWL.deprecated, Literal(True)),
+        (_iri("Telex"), DCTERMS.isReplacedBy, _iri("Old")),
+    }
+
+
 async def test_a_successor_from_outside_the_import_is_named_by_its_iri(api):  # noqa: F811
     import_id = await _import(api, TURTLE, "crm.ttl")
     await _import(

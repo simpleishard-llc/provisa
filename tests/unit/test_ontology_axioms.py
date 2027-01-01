@@ -20,7 +20,7 @@ Cypher label; SPARQL reaches it by lowering these patterns to it."""
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import insert, text
+from sqlalchemy import insert, text, update
 
 from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.api._ontology_views import ONTOLOGY_TABLE_VIEWS, ONTOLOGY_TABLES
@@ -204,6 +204,43 @@ async def test_the_glossary_is_stated_as_rdfs_owl_and_skos(control_plane):
         _lit("dropped", f"{OWL}deprecated", "true"),
     }
     assert axioms == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("term, successor", [(SEGMENT, AMOUNT), (CUSTOMER, PARTY)])
+@pytest.mark.parametrize("domain, read_in", [("sales", {"|sales|"}), ("meta", set())])
+async def test_a_term_retired_from_its_columns_or_tables_keeps_their_domains(
+    control_plane, term, successor, domain, read_in
+):
+    """REQ-1387, REQ-1591: a Property's columns and a Class's tables go to the successor, and its
+    ending is read where the term was: in their domains, and nowhere when those are technical."""
+    from provisa.api.startup_seed import _adapt_view_ddl
+    from provisa.core.repositories import glossary as glossary_repo
+
+    db = control_plane.org()
+    try:
+        async with db.acquire() as conn:
+            await _seed(conn)
+            if domain != "sales":
+                await conn.execute_core(insert(domains).values(id=domain, description=""))
+                await conn.execute_core(update(registered_tables).values(domain_id=domain))
+            await conn.execute(_adapt_view_ddl(_META_TABLE_VIEWS["table_columns"]))
+            for ddl in ONTOLOGY_TABLE_VIEWS.values():
+                await conn.execute(_adapt_view_ddl(ddl))
+            await glossary_repo.retire_term(
+                conn, term, reason="merged", successor=successor, by="alice"
+            )
+            rows = (
+                await conn.execute_core(
+                    text(
+                        "SELECT subject_domains FROM _axioms_ontology "
+                        f"WHERE subject_term_id = {term} AND predicate = '{OWL}deprecated'"
+                    )
+                )
+            ).fetchall()
+    finally:
+        await db.close()
+    assert {r[0] for r in rows} == read_in
 
 
 def test_axioms_are_the_ontology_schemas_and_sql_s_alone():
