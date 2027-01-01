@@ -196,3 +196,62 @@ async def test_a_label_governance_refuses_is_uncounted_and_the_other_labels_are_
     assert uncounted["count"] is None
     assert refusal in uncounted["error"]
     assert body["node_count"] is None
+
+
+async def test_a_label_whose_read_is_refused_as_it_runs_is_uncounted_and_the_others_are_counted(
+    monkeypatch,
+):
+    """A read the deployment cannot answer now may be refused once its plan runs (a source that
+    does not answer): that label's entry too, never the whole page's 503."""
+    import json
+    from types import SimpleNamespace
+
+    from provisa.api.app import state
+    from provisa.api.rest import cypher_router
+    from provisa.compiler import sql_rewrite
+    from provisa.core.read_refusal import SourceUnavailable
+    from provisa.cypher import parser
+    from provisa.executor.result import QueryResult
+    from provisa.pgwire import _pipeline
+
+    monkeypatch.setattr(state, "contexts", {"analyst": object()}, raising=False)
+    monkeypatch.setattr(state, "roles", {"analyst": {"domain_access": ["*"]}}, raising=False)
+    monkeypatch.setattr(cypher_router, "_resolve_role_id", lambda request, st: "analyst")
+    monkeypatch.setattr(cypher_router, "_build_label_map", lambda ctx, role, st: None)
+    monkeypatch.setattr(
+        cypher_router, "_countable_labels", lambda label_map, reads: (["Away", "Breed"], ["OF"])
+    )
+    monkeypatch.setattr(
+        cypher_router, "_build_sql_from_ast", lambda ast, *a: (ast_sql(ast), None, None)
+    )
+    monkeypatch.setattr(sql_rewrite, "make_semantic_sql", lambda sql, ctx: sql)
+    monkeypatch.setattr(parser, "parse_cypher", lambda cypher: cypher)
+
+    def ast_sql(cypher: str) -> exp.Expr:
+        table = "away" if ":Away)" in cypher else "breed"
+        return sqlglot.parse_one(f"SELECT COUNT(*) AS cnt FROM {table}")
+
+    async def _govern(statement, role_id, **kw):
+        sql, _ = entry_parts(statement)
+        return stand_in_plan(sql=sql)
+
+    async def _run(plan, st, *, sql_shown):
+        if "away" in plan.exec_sql:
+            raise SourceUnavailable("crm")
+        return QueryResult(rows=[(4,)], column_names=["cnt"])
+
+    monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", _govern)
+    monkeypatch.setattr(cypher_router, "_run_plan", _run)
+
+    request = SimpleNamespace(query_params={})
+    response = await cypher_router.graph_counts(request)  # type: ignore[arg-type]
+    assert response.status_code == 200
+    assert json.loads(bytes(response.body)) == {
+        "node_count": None,
+        "rel_count": 4,
+        "label_counts": {
+            "Away": {"count": None, "error": str(SourceUnavailable("crm"))},
+            "Breed": {"count": 4},
+        },
+        "rel_counts": {"OF": {"count": 4}},
+    }
