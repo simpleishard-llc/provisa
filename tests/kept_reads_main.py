@@ -261,6 +261,23 @@ async def _watcher(request: Request) -> JSONResponse:
     return JSONResponse({})
 
 
+async def _reload(_request: Request) -> JSONResponse:
+    """Reload the default org's model as this worker's watcher does when it looked while a save's
+    model was being built (REQ-1914): it saw a newer stamp, and by its turn the save has built it."""
+    from provisa.api import model_reload
+    from provisa.api.app import state
+    from provisa.auth.wiring import resolve_default_org_id
+    from provisa.core.connection_loop import spawn_background
+    from provisa.core.request_context import current_org
+
+    current_org.set(resolve_default_org_id(state.config))
+    reloading = spawn_background(
+        model_reload.reload_model(state._active_runtime()), name="test-reload"
+    )
+    await asyncio.wrap_future(reloading)
+    return JSONResponse({})
+
+
 async def _scratch(_request: Request) -> JSONResponse:
     """The scratch tables the engine holds (REQ-1986)."""
     from provisa.api.app import state
@@ -411,6 +428,7 @@ _OWN = Router(
         Route("/test/moves", epoch_moves),
         Route("/test/engines", _left_to_the_engine),
         Route("/test/watcher", _watcher, methods=["PUT"]),
+        Route("/test/reload", _reload, methods=["PUT"]),
         Route("/test/scratch", _scratch),
         Route("/test/signals", _signals),
         Route("/test/egress", _egress),
