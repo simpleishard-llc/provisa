@@ -25,12 +25,17 @@ from provisa.mv.store_sql import beneath_head
 
 def shape_probe(select: exp.Expr, alias: str = "_shape") -> exp.Expr:
     """A zero-row read of the physical statement ``select``: its columns alone. A geometric
-    form's routines are kept ahead of the read (REQ-2171, ``store_sql.beneath_head``)."""
+    form's routines are kept ahead of the read (REQ-2171, ``store_sql.beneath_head``).
+
+    The condition no row meets keeps PostgreSQL from opening the source: given the limit alone,
+    postgres_fdw sends it on as ``LIMIT 0::bigint``, which the file adapter's server does not
+    parse (REQ-788)."""
     return beneath_head(
         select,
         lambda s: (
             exp.select(exp.Star())
             .from_(exp.Subquery(this=s, alias=exp.TableAlias(this=exp.to_identifier(alias))))
+            .where(exp.false())
             .limit(0)
         ),
     )
