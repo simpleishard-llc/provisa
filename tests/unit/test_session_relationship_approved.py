@@ -20,6 +20,7 @@ import pytest
 import sqlglot
 
 from provisa.compiler import temp_tables
+from provisa.compiler.join_guard import as_node_identity, as_session_rows, unrelated_tables
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_validator import built_as_read, validate_sql
 from provisa.compiler.stage2 import GovernanceContext
@@ -107,6 +108,29 @@ _BOTH = [("ann", "rex"), ("bo", "tom")]
             "MATCH (p:Person)-[:LIKES*1..2]->(q:Pet) RETURN p.name, q.name",
             [*_BOTH, ("cy", "kit")],
         ),
+        # In a subquery of the row around it: the rows it relates to that row, and no others.
+        (
+            "MATCH (q:Pet) CALL { WITH q OPTIONAL MATCH (p:Person)-[:LIKES]->(q) "
+            "RETURN p.name AS n } RETURN n, q.name",
+            [*_BOTH, (None, "kit")],
+        ),
+        (
+            "MATCH (q:Pet) CALL { WITH q MATCH (p:Person)-[:LIKES]->(q) "
+            "OPTIONAL MATCH (p)-[:KNOWS]->(o:Person) RETURN p.name AS n, o.name AS k } "
+            "RETURN n, q.name, k",
+            [("ann", "rex", "bo"), ("bo", "tom", None)],
+        ),
+        (
+            "MATCH (q:Pet) CALL { WITH q MATCH (p:Person) OPTIONAL MATCH (p)-[:KNOWS]->(:Person) "
+            "MATCH (p)-[:LIKES]->(q) RETURN p.name AS n } RETURN n, q.name",
+            _BOTH,
+        ),
+        (
+            "MATCH (q:Pet) CALL { WITH q MATCH (p:Person)-[:LIKES]->(q) OPTIONAL MATCH "
+            "(p)-[:KNOWS]->(x:Person) MATCH (x)-[:LIKES]->(z:Pet) RETURN z.name AS n } "
+            "RETURN q.name, n",
+            [("rex", "tom")],
+        ),
     ],
 )
 async def test_the_rows_it_relates_are_matched_along_it(held, statement, rows):
@@ -141,6 +165,110 @@ async def test_the_rows_it_relates_are_matched_along_it(held, statement, rows):
 async def test_it_relates_no_other_rows_of_the_two_tables(held, statement):
     with pytest.raises(PermissionError, match=_REFUSED):
         await held.read(statement, {})
+
+
+_OPTIONAL = "MATCH (p:Person) OPTIONAL MATCH (p)-[:LIKES]->(q)"
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        f"MATCH (q:Pet) CALL {{ WITH q {_OPTIONAL} RETURN p.name AS n }} RETURN n, q.name",
+        "MATCH (q:Pet) CALL { WITH q MATCH (p:Person) OPTIONAL MATCH (p)-[r:LIKES]->(q) "
+        "RETURN p AS p, r AS r } RETURN p.name, q.name, r.n",
+        "MATCH (p:Person) CALL { WITH p MATCH (q:Pet) OPTIONAL MATCH (p)-[:LIKES]->(q) "
+        "RETURN q.name AS n } RETURN p.name, n",
+        f"MATCH (q:Pet) RETURN q.name, COLLECT {{ {_OPTIONAL} RETURN p.name }} AS n",
+        f"MATCH (q:Pet) RETURN q.name, COUNT {{ {_OPTIONAL} RETURN p.name }} AS n",
+        f"MATCH (q:Pet) WHERE EXISTS {{ {_OPTIONAL} RETURN p }} RETURN q.name",
+        "MATCH (q:Pet) CALL { WITH q OPTIONAL MATCH (p:Person) OPTIONAL MATCH (p)-[:LIKES]->(q) "
+        "RETURN p.name AS n } RETURN n, q.name",
+        "MATCH (q:Pet) CALL { WITH q MATCH (p:Person) OPTIONAL MATCH (p)-[:LIKES]->(x:Pet) "
+        "WHERE x = q RETURN p.name AS n } RETURN n, q.name",
+        "MATCH (q:Pet) CALL { WITH q MATCH (p:Person) OPTIONAL MATCH (p)-[:LIKES]->(q) "
+        "OPTIONAL MATCH (q)<-[:LIKES]-(p) RETURN p.name AS n } RETURN n, q.name",
+        # Related in the optional match's own filter alone, and a table between the two.
+        "MATCH (q:Pet) CALL { WITH q MATCH (p:Person) OPTIONAL MATCH (p)-[:KNOWS]->(o:Person) "
+        "WHERE (p)-[:LIKES]->(q) RETURN p.name AS n } RETURN n, q.name",
+        "MATCH (q:Pet) CALL { WITH q MATCH (p:Person) CALL { WITH p, q MATCH (x:Town) "
+        "OPTIONAL MATCH (p)-[:LIKES]->(q) RETURN 1 AS k } RETURN p.name AS n } RETURN n, q.name",
+    ],
+)
+async def test_an_optional_match_in_a_subquery_relates_no_row_around_it(held, statement):
+    with pytest.raises(PermissionError, match="Invalid JOIN: "):
+        await held.read(statement, {})
+
+
+_VIA = "MATCH (p:Person)-[:LIKES]->(v:Via)-[:LIKES]->(q:Pet)"
+
+
+@pytest.mark.parametrize("read, by", [("elementId", "elementId(v) = '{}'"), ("id", "id(v) = {}")])
+async def test_a_session_node_is_held_to_its_own_id(held, read, by):
+    [(at,)] = await _read(held, f"MATCH (v:Via) RETURN {read}(v) AS i")
+    where = by.format(at)
+    assert await _read(held, f"{_VIA} WHERE {where} RETURN p.name, q.name") == [("cy", "kit")]
+    other = by.format(f"{at}0")
+    assert await _read(held, f"{_VIA} WHERE {other} RETURN p.name, q.name") == []
+    with pytest.raises(PermissionError, match=_REFUSED):
+        await held.read(
+            f"MATCH (v:Via)-[:LIKES]->(q:Pet), (p:Person) WHERE {where} RETURN p.name, q.name", {}
+        )
+
+
+_TABLES = {"person": 1, "pet": 2, "town": 3}
+
+
+def _pairs(sql: str) -> set[tuple[int, int]]:
+    """The tables the guard refuses together in ``sql``, its reads of the session's relationships
+    and each node's identity marked as the graph compiler marks them."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    for table in tree.find_all(sqlglot.exp.Table):
+        if table.name == "cypher__rels":
+            as_session_rows(table, "from_id", "to_id")
+    for identity in tree.find_all(sqlglot.exp.DPipe):
+        as_node_identity(identity)
+    found = unrelated_tables(
+        tree,
+        resolve_table_id=lambda t: _TABLES[t.name] if t.db == "s" else None,
+        columns_of=lambda _: {"id", "name"},
+        registered=set(),
+        exempt_table=lambda _: False,
+        same_remote_source=lambda _a, _b: False,
+        primary_keys={i: frozenset({"id"}) for i in _TABLES.values()},
+    )
+    return {(f.left_table, f.right_table) for f in found}
+
+
+_CTES = (
+    "WITH r AS (SELECT from_id, to_id FROM cypher__rels), "
+    "c AS (SELECT id, name FROM s.person), d AS (SELECT id, name FROM s.pet) "
+)
+
+
+@pytest.mark.parametrize(
+    "read, refused",
+    [
+        ("(c JOIN s.town AS t ON c.id = t.id)", {(1, 3)}),
+        ("(c CROSS JOIN s.town AS t)", {(1, 3)}),
+        ("(c CROSS JOIN d)", {(1, 2)}),
+        ("((c CROSS JOIN d) CROSS JOIN s.town AS t)", {(1, 2)}),
+        ("((c CROSS JOIN c AS e) CROSS JOIN s.town AS t)", {(1, 1)}),
+    ],
+)
+async def test_a_join_in_brackets_is_judged_beside_it(read, refused):
+    assert _pairs(f"{_CTES}SELECT 1 FROM (SELECT c.name FROM {read}) AS v, r") >= refused
+    assert _pairs(f"{_CTES}SELECT 1 FROM {read}, r") >= refused
+
+
+async def test_a_join_in_brackets_is_read_before_an_outer_join():
+    """Every row of it comes out, whatever the outer join of the session's relationships holds."""
+    on = "x.from_id = c.i AND x.to_id = d.i"
+    ctes = (
+        "WITH c AS (SELECT 'Person|' || id AS i FROM s.person), "
+        "d AS (SELECT 'Pet|' || id AS i FROM s.pet) "
+    )
+    for read in ("c CROSS JOIN d", "(c CROSS JOIN d)", "(s.person AS a CROSS JOIN d) CROSS JOIN c"):
+        assert _pairs(f"{ctes}SELECT 1 FROM {read} LEFT JOIN cypher__rels AS x ON {on}")
 
 
 async def test_a_table_it_does_not_reach_is_refused_beside_it(held):

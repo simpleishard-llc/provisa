@@ -81,6 +81,8 @@ _ID_PATHS = (
 _SESSION_TABLE = -1
 #: The most nodes the copies of a statement's CTEs are written out to (:func:`_session_apart`).
 _MOST_APART = 20_000
+#: What a reading of a CTE holds that is written out with it.
+_A_READING = frozenset({"this", "alias", "joins"})
 
 
 def as_session_rows(table: exp.Table, *ends: str) -> None:  # REQ-665
@@ -580,15 +582,16 @@ class _Pieces:
         return found
 
     def connected(self, choice: _Choice) -> bool:
-        """Whether every set ``choice`` may be is one connected piece."""
-        return all(len(self._join(s, choice.reach)) < 2 for s in self.of(choice))
+        """Whether every set ``choice`` may be is one connected piece, a session's rows aside."""
+        return all(sum(p.held for p in self._join(s, choice.reach)) < 2 for s in self.of(choice))
 
     def whole(self, choice: _Choice) -> list[tuple[tuple[int, bool], ...]]:
         """Each distinct set of pieces ``choice``'s sets make, nothing beyond them: each piece by
-        its least instance, and whether that has a never-true partner in the set."""
+        its least instance, and whether that has a never-true partner in the set. A session's rows
+        alone are none: they relate what holds them, and are refused for nothing (REQ-665)."""
         return list(
             dict.fromkeys(
-                tuple((p.least, p.named) for p in self._join(s, choice.reach))
+                tuple((p.least, p.named) for p in self._join(s, choice.reach) if p.held)
                 for s in self.of(choice)
             )
         )
@@ -770,8 +773,8 @@ class _Resolver:
     def source(self, scope: Scope, item: exp.Expr) -> _Choice:
         """The sets of instances ``item``, of ``scope``'s FROM or a join of it, combines."""
         self.choices(scope)
-        held = self._sources[id(scope)].get(item.this.alias_or_name)
-        return self.one(frozenset()) if held is None else held
+        held = self._sources[id(scope)]
+        return self.all_of([held[name] for name in _names_in(item) if name in held])
 
     def alternatives(self, scope: Scope) -> list[frozenset[int]]:
         """Each set of instances ``scope`` combines, listed (:meth:`choices`, expanded)."""
@@ -1001,10 +1004,44 @@ def _of_few_hops(tree: exp.Expr) -> exp.Expr | None:
     return tree
 
 
+def _query_of(scope: Scope) -> exp.Expr | None:
+    """The SELECT or set operation ``scope`` is of, inside whatever wraps it; None for none."""
+    query: Any = scope.expression
+    while not isinstance(query, (exp.Select, exp.SetOperation)):
+        query = query.args.get("this")
+        if not isinstance(query, exp.Expr):
+            return None
+    return query
+
+
 def _read_by(select: exp.Expr) -> list[exp.Expr]:
     """What ``select`` reads: its FROM and its joins."""
     from_ = select.args.get("from_")
     return [*([from_] if from_ is not None else []), *(select.args.get("joins") or [])]
+
+
+def _names_in(item: exp.Expr) -> list[str]:
+    """The name of each source ``item``, of a FROM or a join, reads: one, or each of those it
+    joins in brackets."""
+    names: list[str] = []
+    pending = [item.this]
+    while pending:
+        node = pending.pop()
+        pending += [join.this for join in node.args.get("joins") or []]
+        if (
+            isinstance(node, exp.Subquery)
+            and not node.alias
+            and isinstance(node.this, (exp.Table, exp.Subquery))
+        ):
+            pending.append(node.this)
+        else:
+            names.append(node.alias_or_name)
+    return names
+
+
+def _is_outer(read: exp.Expr) -> bool:
+    """Whether ``read`` is a join whose rows may come out as nulls: a LEFT or a FULL one."""
+    return isinstance(read, exp.Join) and read.side in ("LEFT", "FULL")
 
 
 def _session_apart(tree: exp.Expr) -> exp.Expr | None:  # REQ-665
@@ -1028,12 +1065,16 @@ def _session_apart(tree: exp.Expr) -> exp.Expr | None:  # REQ-665
         left -= max(0, len(readings) - 1) * sum(1 for _ in cte.this.walk())
         if itself or named > 1 or left < 0:
             return None
+        if any(v for t in readings for k, v in t.args.items() if k not in _A_READING):
+            return None  # a sample or a pivot of it, say: not its rows as they are
         for table in readings:
             alias = exp.TableAlias(
                 this=exp.to_identifier(table.alias_or_name, quoted=True),
                 columns=[c.copy() for c in cte.args["alias"].columns],
             )
-            table.replace(exp.Subquery(this=cte.this.copy(), alias=alias))
+            # What it is joined to in brackets is moved, a reading of the same CTE there with it.
+            joins = table.args.get("joins")
+            table.replace(exp.Subquery(this=cte.this.copy(), alias=alias, joins=joins))
         cte.pop()
         if not around.expressions:
             around.pop()
@@ -1400,16 +1441,45 @@ def _unrelated_in(
         pair(left_bases, right_bases, condition if sides != (None, None) else None, sides)
         return True
 
+    def unmatched(scope: Scope) -> list[_Choice]:  # REQ-665
+        """For each outer join of ``scope``, what comes out where it and those after it match
+        nothing: what ``scope`` reads but for what they bring, and for each join after them whose
+        condition reads of that."""
+        query = _query_of(scope)
+        if not isinstance(query, exp.Select):
+            return []
+        read = _read_by(query)
+        own = {id(c) for c in _own_columns(scope)}
+        found: list[_Choice] = []
+        for first in (n for n, r in enumerate(read) if _is_outer(r)):
+            kept = [resolver.source(scope, r) for r in read[:first]]
+            missing: set[int] = set()
+            for after in read[first:]:
+                on = after.args.get("on")
+                columns = [] if on is None else [c for c in on.find_all(exp.Column) if id(c) in own]
+                drawn = set().union(*(resolver.touched(scope, c) for c in columns))
+                if _is_outer(after) or drawn & missing:
+                    missing |= resolver.source(scope, after).reach
+                else:
+                    kept.append(resolver.source(scope, after))
+            found.append(resolver.all_of(kept))
+        return found
+
+    def beside_outer_joins(scope: Scope, instance: int, outer: _Choice) -> None:  # REQ-665
+        """Combine ``outer``, rows around ``scope`` that it reads ``instance`` of, with what it, and
+        each query between, gives where an outer join matches nothing: those rows come out for
+        every row around them, whatever the join's own condition relates."""
+        at: Scope | None = scope
+        while at is not None and instance not in resolver.choices(at).reach:
+            groups.extend(resolver.all_of([kept, outer]) for kept in unmatched(at))
+            at = at.parent
+
     for scope in scopes:
         own = resolver.choices(scope)
         groups.append(own)
         reach = own.reach
         mine = {id(c) for c in _own_columns(scope)}
-        query = scope.expression
-        while not isinstance(query, (exp.Select, exp.SetOperation)):
-            query = query.args.get("this")
-            if not isinstance(query, exp.Expr):
-                break
+        query = _query_of(scope)
         conditions: list[exp.Expr] = []
         # REQ-665: an outer join's own condition -> the instances it joins: it filters those alone.
         joins_only: dict[int, frozenset[int]] = {}
@@ -1417,7 +1487,7 @@ def _unrelated_in(
             read_before = _read_by(query)[:1]
             for join in query.args.get("joins") or []:
                 on = join.args.get("on")
-                if session and join.side in ("LEFT", "FULL"):
+                if session and _is_outer(join):
                     # Every row of what is read before it comes out, matched or not: they are
                     # related by themselves, never by what the join brings.
                     groups.append(resolver.all_of([resolver.source(scope, r) for r in read_before]))
@@ -1464,7 +1534,8 @@ def _unrelated_in(
         conditions = [c for c in conditions if not walk_checks.compiled(c)]
 
         def one_instance(side: exp.Expr, scope: Scope = scope, mine: set[int] = mine) -> int | None:
-            """The one instance every column of ``side`` is a plain column of, else None."""
+            """The one instance every column of ``side`` is a plain column of, else None. A
+            session's rows are none: no relationship registered is of a column of theirs."""
             columns = [side] if isinstance(side, exp.Column) else list(side.find_all(exp.Column))
             drawn: set[int] = set()
             for column in columns:
@@ -1474,7 +1545,7 @@ def _unrelated_in(
                 if len(bases) != 1:
                     return None
                 drawn |= {b.instance for b in bases}
-            return next(iter(drawn)) if len(drawn) == 1 else None
+            return next(iter(drawn)) if len(drawn) == 1 and not drawn & resolver.links else None
 
         for condition in conditions:
             tested = condition.this.unnest() if isinstance(condition, exp.Not) else condition
@@ -1596,6 +1667,8 @@ def _unrelated_in(
                 if own.reach:
                     outer = frozenset({instance} | (through_views - reach))
                     groups.append(resolver.all_of([own, resolver.one(outer)]))
+                    if session:
+                        beside_outer_joins(scope, instance, resolver.one(outer))
 
     # A view is combined with the instances its own SQL reads (that SQL is checked as written).
     edges |= resolver.view_edges
