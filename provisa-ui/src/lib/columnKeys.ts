@@ -12,9 +12,13 @@
 // by its column's key, so each column gets a key of its own, by position: the first column of a
 // name keeps the name, and each later one is the name plus a separator no column name holds and
 // its position. A header, a download and a copy show the column's name (columnLabel), repeats as
-// they are.
+// they are. A nested column's path (lib/nestedValues) starts with its column's key, so the
+// separator can stand inside one.
 
 const SEP = "\u0000";
+
+/** The key of the column named `name` at position `i`, where the name alone would not do. */
+export const keyAt = (name: string, i: number): string => `${name}${SEP}${i}`;
 
 /** One key per column, in order: unique, and the name itself where the name is. */
 export function columnKeys(names: readonly string[]): string[] {
@@ -24,14 +28,16 @@ export function columnKeys(names: readonly string[]): string[] {
       seen.add(name);
       return name;
     }
-    return `${name}${SEP}${i}`;
+    return keyAt(name, i);
   });
 }
 
-/** The column's name, as the result named it. */
+// eslint-disable-next-line no-control-regex -- the separator is one no column name holds
+const POSITION = /\u0000\d+/g;
+
+/** The column's name, as the result named it; a nested column's whole path. */
 export function columnLabel(key: string): string {
-  const at = key.indexOf(SEP);
-  return at === -1 ? key : key.slice(0, at);
+  return key.replace(POSITION, "");
 }
 
 /** A positional row as an object keyed by its columns' keys. */
