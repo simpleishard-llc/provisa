@@ -74864,7 +74864,17 @@
     table are kept, where they are kept at all, only in the home region''s stores. That covers a landed
     or redirected result, a saved result and an agent run''s kept rows, as well as replicas, hot copies
     and cached responses. Who sees what, from any region, is the ordinary rules'' work: row and column rules,
-    roles and grants, with the region of the request as an attribute they can read.'
+    roles and grants, with the region of the request as an attribute they can read. (Amended 2027-01-01,
+    maintainer, A MATERIALIZED VIEW OF A HOMED TABLE IS STORED IN ITS HOME REGION:) "what data you can see
+    (with a region being considered) is strictly about existing security rules"; "homing is strictly about
+    storing data. Homed tables should never be the source of a view in another region if its a MV." A materialized
+    view that reads a homed table, directly or through other views, is built and stored only in that table''s
+    home region. One that names no region takes the home region and is not built in each region; one that
+    names another region, or that reads tables homed in two regions, is refused when it is saved and when
+    a configuration is loaded, with an error naming the tables and their regions. This supersedes, for a
+    view that reads a homed table, the rules above that a view naming no region is built in every region
+    and that a view may name any of its org''s regions. A reader elsewhere reads the view where it is stored,
+    under the ordinary rules. A view that is not materialized stores nothing and is unaffected.'
   use_case: A regulated enterprise holds data that must stay in a country but still wants one governed
     layer over the whole estate, in which most data may be read from anywhere. Rules on user attributes
     already limit who sees what; what was missing was a guarantee that the platform itself never quietly
