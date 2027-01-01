@@ -458,7 +458,12 @@ function DefaultInput({ value, onChange }: { value: Typed; onChange: (v: AgentVa
       <FormField size="medium">
         <Select
           label={label}
-          data={options}
+          // REQ-603: what an answer may use is chosen by its name, not by the value kept.
+          data={
+            value.name === "strict"
+              ? options.map((o) => ({ value: o, label: t(`queryChoice.${o}`) }))
+              : options
+          }
           value={value.default as string | null}
           onChange={onChange}
         />

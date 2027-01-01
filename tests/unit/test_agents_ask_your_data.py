@@ -562,6 +562,20 @@ async def test_its_generator_is_told_to_the_model_as_the_one_that_answers(model)
     assert mcp_address.current() is None
 
 
+@pytest.mark.parametrize("choice", list(QUERY_CHOICES))
+async def test_an_agent_of_the_api_choice_is_sent_to_sql_nowhere_it_is_not_told_otherwise(
+    model,  # noqa: F811
+    choice,
+):
+    """REQ-1400: the whole of what it is told, where the page's own words and the choice's meet."""
+    model.script("Fine.")
+    await _say(AgentTurn(_served(**{STRICT: choice})))
+    [sent] = model.calls()
+    assert ("Read other data with run_sql" in sent.system) is (choice != API)
+    assert ("this is followed instead" in sent.system) is (choice == API)
+    assert QUERY_CHOICES[choice] in sent.system
+
+
 # -- the languages a job writes --------------------------------------------------------------------
 
 

@@ -1356,16 +1356,19 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
         account = accounts[key]
         return None if account is None else account.to_dict(sent[source], key[1], nl_query)
 
-    async def _governed(target: NlTarget, query: str, own: Any = None) -> str | None:
+    async def _governed(
+        target: NlTarget, query: str, own: Any = None, *, by_model: bool = False
+    ) -> str | None:
         """``own``: the SQL tree Provisa wrote ``query`` from (the API choice's compiled GraphQL), run as
         Provisa's own statement (REQ-266) with the hints ``query`` carries; None: ``query`` is
-        run as a client's text."""
+        run as a client's text. ``by_model``: the model wrote ``query``, so the choice's own
+        limit on its joins is checked; a metric's query is Provisa's."""
         from provisa.compiler.sql_validator import GovernanceRefused
 
         run = bind_run()
         started = time.perf_counter()
         try:
-            if choice == SQL_CYPHER:
+            if by_model and choice == SQL_CYPHER:
                 refuse_unapproved_joins(target, query, role, app_state)
             checked[(target, query)] = (
                 await _execute(query, target, role, app_state, deliver=deliver)
@@ -1394,7 +1397,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             if not compiled.valid:
                 return compiled
             shown = opted_out_cypher(query) if any_join and target == "cypher" else query
-            error = await _governed(target, shown)
+            error = await _governed(target, shown, by_model=True)
             return CompileResult(valid=error is None, error=error)
 
         return _check
@@ -1479,7 +1482,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                     role,
                     app_state,
                     pre_selected_types=shared_selected_types,
-                    check=lambda query: _governed("sql", query),
+                    check=lambda query: _governed("sql", query, by_model=True),
                     scope=scope,
                     paths=_paths("sql"),
                     context=question_context,

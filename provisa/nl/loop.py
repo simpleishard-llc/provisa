@@ -114,10 +114,10 @@ async def generation_loop(  # REQ-355, REQ-356
 
         generated = generated.strip()
         # REQ-603: a question declined is asked once more, so that one which can be answered is,
-        # and then declined for good.
+        # and then declined for good; with no attempt left to ask in, the first is the answer.
         decline = declined(generated)
         if decline is not None:
-            if said is not None:
+            if said is not None or iteration == max_iterations - 1:
                 raise decline
             said = decline
             prior_error = asked_again(decline)

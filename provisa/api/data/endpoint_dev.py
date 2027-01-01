@@ -1194,6 +1194,10 @@ def _check_missing_aggregate(question: str, tree) -> str | None:  # REQ-1362
     return None
 
 
+#: How often a statement is asked for before its last error is the answer.
+_SQL_ATTEMPTS = 3
+
+
 async def _run_sql_generation_loop(
     question: str,
     schema_block: str,
@@ -1279,8 +1283,9 @@ async def _run_sql_generation_loop(
     attempt: int = 0
     current_prompt: str = question
     said: CannotAnswer | None = None
+    outside: str | None = None  # the error that refused a join outside the relationships
 
-    for attempt in range(1, 4):
+    for attempt in range(1, _SQL_ATTEMPTS + 1):
         if last_error:
             current_prompt = (
                 f"{question}\n\nPrevious attempt:\n{last_sql}\n\n"
@@ -1295,7 +1300,7 @@ async def _run_sql_generation_loop(
         last_sql = last_sql.strip()
         decline = declined(last_sql)
         if decline is not None:
-            if said is not None:
+            if said is not None or attempt == _SQL_ATTEMPTS:
                 raise decline
             said = decline
             last_error = asked_again(decline)
@@ -1356,11 +1361,16 @@ async def _run_sql_generation_loop(
             )
             if violations:
                 last_error = "; ".join(f"[{v.code}] {v.message}" for v in violations)
+                if any(v.code == "V002" for v in violations):
+                    outside = last_error
                 continue
 
         last_error = ""
         break
 
+    if last_error and last_error == outside:
+        # REQ-603: every attempt needed a join the choice does not allow.
+        raise CannotAnswer("RELATIONSHIP", last_error)
     return last_sql, attempt, last_error
 
 

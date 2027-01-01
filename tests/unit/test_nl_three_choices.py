@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any, get_args
+from unittest.mock import patch
 
 import pytest
 import sqlglot
@@ -31,7 +32,7 @@ from provisa.nl.junctions import ends_of
 from provisa.nl.loop import CompileResult, generation_loop
 from provisa.nl.prompt import build_prompt
 from tests.unit.test_high_security_relationship_guard import _GUARD_OFF, _MODELER
-from tests.unit.test_nl_breed_path import _sql_domain, demo  # noqa: F401
+from tests.unit.test_nl_breed_path import _ROLE, _app_state, _sql_domain, demo  # noqa: F401
 
 pytestmark = pytest.mark.unit
 
@@ -108,6 +109,19 @@ async def test_a_decline_said_twice_is_the_answer():
     assert len(model.prompts) == 2
 
 
+@pytest.mark.asyncio
+async def test_a_decline_in_the_last_attempt_is_the_answer():
+    """There is nobody left to ask again: the reader is given the reason, not what was asked."""
+    model = _Says("{ a }", "{ b }", _NO)
+
+    def _never(_query: str) -> CompileResult:
+        return CompileResult(valid=False, error="unknown field")
+
+    with pytest.raises(CannotAnswer, match="^GraphQL divides no count by another"):
+        await generation_loop("q", "graphql", "", _never, model, max_iterations=3)  # type: ignore[arg-type]
+    assert model.replies == []
+
+
 @pytest.mark.parametrize("target", ["graphql", "cypher", "sql"])
 @pytest.mark.parametrize("error", [None, "unknown field"])
 def test_no_writer_is_told_to_write_the_nearest_query(target, error):
@@ -140,6 +154,23 @@ def test_sql_cypher_holds_a_role_that_ignores_relationships_to_the_approved_ones
         refuse_unapproved_joins("sql", _JOINED, "modeler", _state_of(_MODELER))
     assert {v.code for v in refused.value.violations} == {"V002"}
     refuse_unapproved_joins("sql", "SELECT id FROM sales.orders", "modeler", _state_of(_MODELER))
+
+
+def test_sql_cypher_holds_that_role_s_cypher_too(demo):  # noqa: F811
+    """Two kinds of node matched by a property they share, with no relationship between them."""
+    state = _app_state(demo)
+    state.roles[_ROLE]["capabilities"] = ["ignore_relationships"]
+    pets, people = demo.types["pets"], demo.types["employees"]
+    label = {t: demo.label_map.nodes[t].label for t in (pets, people)}
+    unrelated = (
+        f"MATCH (p:{label[pets]}), (e:{label[people]}) WHERE p.name = e.first_name RETURN p.name"
+    )
+    with patch("provisa.pgwire.governed_plan.role_governance", return_value=None):
+        with pytest.raises(GovernanceRefused) as refused:
+            refuse_unapproved_joins("cypher", unrelated, _ROLE, state)
+        assert {v.code for v in refused.value.violations} == {"V002"}
+        alone = f"MATCH (p:{label[pets]}) RETURN p.name"
+        refuse_unapproved_joins("cypher", alone, _ROLE, state)
 
 
 def test_a_role_its_pipeline_holds_is_left_to_it():
@@ -218,6 +249,104 @@ async def test_sql_cypher_answers_it_through_the_junction(demo, monkeypatch, any
     assert ("use ONLY the 'Approved JOIN'" in told[0]) is not any_join
     assert ("CANNOT ANSWER (RELATIONSHIP)" in told[0]) is not any_join
     assert "closest query" not in told[0] and "CANNOT ANSWER (DATA)" in told[0]
+
+
+class _Repeats:
+    """The SQL writer, giving these replies in turn."""
+
+    replies: list[str] = []
+
+    def __init__(self, *_a: Any, **_k: Any) -> None: ...
+
+    async def complete(self, prompt: str, **_k: Any) -> str:
+        return self.replies.pop(0)
+
+
+async def _written(demo, monkeypatch, *replies: str, **kwargs: Any):  # noqa: F811
+    every, _, _, _, _ = _offered(demo)
+    block, columns = endpoint_dev._build_schema_block(
+        every, {demo.types["pets"]}, demo.ctx, _sql_domain, [], None
+    )
+    monkeypatch.setattr(_Repeats, "replies", list(replies))
+    monkeypatch.setattr("provisa.llm.client.ProvisaLLMClient", _Repeats)
+    return await endpoint_dev._run_sql_generation_loop(
+        "q", block, demo.ctx, None, {}, [], columns, any_join=False, scoped=False, **kwargs
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_statement_declined_in_the_last_attempt_is_the_answer(demo, monkeypatch):  # noqa: F811
+    wrong = "SELECT pets.no_such_column FROM pet_store.pets"
+    said = "CANNOT ANSWER (RELATIONSHIP): No relationship joins pets to orders."
+    with pytest.raises(CannotAnswer, match="^No relationship joins") as raised:
+        await _written(demo, monkeypatch, wrong, wrong, said)
+    assert raised.value.obstacle == "RELATIONSHIP"
+
+
+@pytest.mark.asyncio
+async def test_a_statement_that_never_keeps_to_the_relationships_is_declined(demo, monkeypatch):  # noqa: F811
+    """The SQL page then names the choice that can join them, as the other surfaces do."""
+    refusal = SimpleNamespace(code="V002", message="pets to employees is no relationship")
+    monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", lambda *_a, **_k: [refusal])
+    joined = "SELECT pets.id FROM pet_store.pets"
+    with pytest.raises(CannotAnswer, match="is no relationship") as raised:
+        await _written(demo, monkeypatch, joined, joined, joined)
+    assert raised.value.obstacle == "RELATIONSHIP"
+
+
+@pytest.mark.parametrize("choice", list(QUERY_CHOICES))
+@pytest.mark.asyncio
+async def test_the_whole_job_answers_it_or_names_the_choice_that_can(demo, choice):  # noqa: F811
+    """The question's tables are pets and a junction, which no API type and no node is of."""
+    from provisa.nl.job import InMemoryJobStore, NlJob, new_job_id
+    from provisa.nl.runner import GUARD_OPT_OUT, run_nl_job
+
+    _, _, _, _, junctions = _offered(demo)
+    selected = {t.type_name for t in junctions if t.table_name == "adoptions"}
+    selected |= {demo.types["pets"]}
+
+    async def _select(*_a: Any, **_k: Any) -> set[str]:
+        return selected
+
+    async def _execute(_q, _target, _role, _state, *, deliver):
+        return {"columns": ["rate"], "rows": [[0.5]]}
+
+    class _Model:
+        def __init__(self, *_a: Any, **_k: Any) -> None: ...
+
+        async def complete(self, prompt: str, system: str = "", **_k: Any) -> str:
+            return _RATE if "SQL generator" in system else _NO
+
+    store, job_id = InMemoryJobStore(), new_job_id()
+    await store.put(NlJob(job_id=job_id, nl_query=_TOTAL, role=_ROLE))
+    with (
+        patch("provisa.api.data.endpoint_dev._run_table_selection", _select),
+        patch("provisa.pgwire.governed_plan.role_governance", return_value=None),
+        patch("provisa.nl.executor.execute", side_effect=_execute),
+        patch("provisa.llm.client.ProvisaLLMClient", _Model),
+    ):
+        await run_nl_job(
+            job_id,
+            _TOTAL,
+            _ROLE,
+            _app_state(demo),
+            store,
+            _Model(),  # type: ignore[arg-type]
+            choice,
+            deliver=None,
+        )
+    job = await store.get(job_id)
+    assert job is not None
+    sql = job.branches["sql"]
+    if choice == API:
+        assert sql.query is None
+        assert "divides no count" in sql.error
+        assert "SQL / Cypher can express it." in sql.error
+        return
+    assert sql.error is None and "adoptions" in sql.query
+    assert (GUARD_OPT_OUT in sql.query) is (choice == ANY_JOIN)
+    for derived in ("graphql", "jsonapi", "openapi", "grpc"):
+        assert "divides no count" in job.branches[derived].error
 
 
 @pytest.mark.parametrize(

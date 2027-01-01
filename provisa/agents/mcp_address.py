@@ -124,7 +124,8 @@ def _may_use(choice: QueryChoice) -> str:
     return (
         f"{said} An answer is a query the API languages can express, and nothing is added on top "
         "of it to finish what they cannot: no SQL over its rows, no run_sql or other tool in its "
-        "place, no Python, and no arithmetic of your own."
+        "place, no Python, and no arithmetic of your own. Where the rules above send you to "
+        "run_sql for an answer, this is followed instead."
     )
 
 
