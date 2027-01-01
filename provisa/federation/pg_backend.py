@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import psycopg2
@@ -228,6 +228,13 @@ class PgBackend(NativeEngineBackend):
         from provisa.federation.placed_rows import commit_in_store
 
         await asyncio.to_thread(commit_in_store, self._runtime_for(state)._engine_dsn, placed)
+
+    def store_commit(self, state: Any) -> Callable[[Sequence[exp.Expr]], None]:
+        """One transaction in this engine's own database."""
+        from provisa.federation.placed_rows import commit_in_store
+
+        dsn = self._runtime_for(state)._engine_dsn
+        return lambda statements: commit_in_store(dsn, (), statements)
 
     def replica_indexer(self, state: Any, *, address: Any) -> Any:
         """REQ-2015: a replica in this engine's own database is indexed there, and read through

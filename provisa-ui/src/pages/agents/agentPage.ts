@@ -130,6 +130,11 @@ export function lastExchange(messages: ChatMsg[]): ChatMsg[] {
   return messages.length === 0 ? [] : messages.slice(exchangeStart(messages, messages.length - 1));
 }
 
+/** What the person said that `message` answers. */
+export function questionBefore(messages: ChatMsg[], message: ChatMsg): string {
+  return messages[exchangeStart(messages, messages.indexOf(message))].text;
+}
+
 /** The question a version answered, and the plan followed for it. */
 export function madeFor(
   messages: ChatMsg[],
