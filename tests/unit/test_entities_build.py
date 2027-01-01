@@ -14,7 +14,7 @@ survive by their own rule after the canonical sources, a closed entity mints hub
 canonical sources alone and lists the rest as unmatched, the key stays stable across refreshes, a
 retired hub row is never deleted, and exclusions and negative aliases survive every refresh."""
 
-# Requirements: REQ-2281, REQ-2282, REQ-2373, REQ-2374
+# Requirements: REQ-2281, REQ-2282, REQ-2373, REQ-2374, REQ-2375
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ from provisa.entities.crosswalk import named_sets, resolved
 from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.sql_tree import lit, query
 from provisa.entities.weights import DECLARED_M, NameWeight, explain
-from tests.helpers import finishing, hub_key_of, resolve_in_duckdb
+from tests.helpers import KEYRING, finishing, hub_key_of, resolve_in_duckdb
 
 TARGETS = BuildTargets(
     obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
@@ -53,6 +53,7 @@ TARGETS = BuildTargets(
     values_table=lambda entity: exp.table_(f"values_{entity}", quoted=True),
     weights_table=lambda domain: exp.table_(f"weights_{domain}", quoted=True),
     blocks_table=lambda domain: exp.table_(f"blocks_{domain}", quoted=True),
+    held_table=lambda domain: exp.table_(f"held_{domain}", quoted=True),
     hub_keys_table=lambda entity: exp.table_(f"hub_keys_{entity}", quoted=True),
     row_keys_table=lambda entity: exp.table_(f"row_keys_{entity}", quoted=True),
 )
@@ -131,6 +132,8 @@ def _refresh(
     found=(),
     alias_lists=(),
     crosswalks=(),
+    released=(),
+    keys=KEYRING,
 ):
     """One refresh, as the runner runs it: each domain's observations (of ``domains``, or every
     one), then the resolution of every feeding domain's. A domain holding an alias list or an
@@ -160,8 +163,9 @@ def _refresh(
         now=at,
         found=found,
         crosswalks=crosswalks,
+        released=released,
     )
-    resolve_in_duckdb(con, resolution)
+    resolve_in_duckdb(con, resolution, keys)
 
 
 def _hub(con, entity="party"):
@@ -1406,6 +1410,204 @@ def test_a_closed_entitys_row_never_links_to_a_canonical_row_it_conflicts_with(c
     [veto] = _vetoes(con, "reg")
     assert {veto[5], veto[10]} == {"LEI-1", "LEI-2"}
     assert canonical in {veto[2], veto[7]}
+
+
+# -- REQ-2375: a hub row that would gather too much is held for a steward --------------------------
+
+
+def _held(con, domain, entity="party"):
+    """The held hub rows ``domain`` lists: key, size, limit, name, and a gathered identifier's kind
+    and value."""
+    return con.execute(
+        "SELECT hub_key, size, size_limit, name, key_space, raw_value "
+        f"FROM \"held_{domain}\" WHERE entity = '{entity}' "
+        "ORDER BY hub_key, key_space NULLS FIRST, raw_value"
+    ).fetchall()
+
+
+@pytest.fixture
+def chained(con):
+    """Three CRM rows chained by the names they share: the first with the second by Acme, the
+    second with the third by Apex."""
+    con.execute("CREATE TABLE suppliers (id INTEGER, sname VARCHAR, trading_as VARCHAR)")
+    con.execute(
+        "INSERT INTO suppliers VALUES (1, 'Acme', NULL), (2, 'Acme', 'Apex'), (3, 'Apex', NULL)"
+    )
+    return [
+        _g("crm", "suppliers", "sname", "name"),
+        _g("crm", "suppliers", "trading_as", "name"),
+    ]
+
+
+LIMITED = Entity(name="party", hub_size_limit=2)
+
+
+def _in_service(con):
+    return [h for h in _hub(con) if not h[5]]
+
+
+def test_rows_chained_past_the_size_limit_are_held_and_listed_not_merged(con, chained):
+    _refresh(con, chained, entity=LIMITED)
+    # Each row is alone in a hub row of its own, two of one name among them.
+    assert sorted(h[1] for h in _hub(con)) == ["Acme", "Acme", "Apex"]
+    assert len({h[0] for h in _hub(con)}) == 3
+    assert {r[4:] for r in _links(con, "crm")} == {(1.0, "exact")}
+    rungs = con.execute('SELECT DISTINCT rung FROM "links_crm"').fetchall()
+    assert rungs == [("unresolved",)]
+    # It is listed under the key the merged hub row would have.
+    assert _held(con, "crm") == [(hub_key_of("party", "n||acme"), 3, 2, "Acme", None, None)]
+
+
+def test_a_hub_row_at_the_size_limit_merges_and_is_not_listed(con, chained):
+    _refresh(con, chained, entity=Entity(name="party", hub_size_limit=3))
+    [(key, *_)] = _hub(con)
+    assert key == hub_key_of("party", "n||acme")
+    assert _held(con, "crm") == []
+
+
+def test_a_hub_row_that_grows_past_the_limit_is_retired_while_it_is_held(con, chained):
+    con.execute("DELETE FROM suppliers WHERE id = 3")
+    _refresh(con, chained, entity=LIMITED)
+    [(key, *_)] = _hub(con)
+    con.execute("INSERT INTO suppliers VALUES (3, 'Apex', NULL)")
+    _refresh(con, chained, entity=LIMITED, at="2026-11-30 11:00:00")
+    assert [h[0] for h in _hub(con) if h[5]] == [key]
+    assert len(_in_service(con)) == 3
+    assert [h[0] for h in _held(con, "crm")] == [key]
+
+
+def test_a_released_hub_row_merges_and_stays_merged_at_every_refresh(con, chained):
+    _refresh(con, chained, entity=LIMITED)
+    [(key, *_)] = _held(con, "crm")
+    for at in ("2026-11-30 11:00:00", "2026-11-30 12:00:00"):
+        _refresh(con, chained, entity=LIMITED, at=at, released=[key])
+        assert [h[0] for h in _in_service(con)] == [key]
+        assert {r[3] for r in _links(con, "crm")} == {key}
+        # Still listed: the steward may change the choice.
+        assert [h[0] for h in _held(con, "crm")] == [key]
+    _refresh(con, chained, entity=LIMITED, at="2026-11-30 13:00:00")
+    assert len(_in_service(con)) == 3
+
+
+def test_a_release_holds_in_a_store_built_from_nothing(con, chained):
+    # Another region's store, or one rebuilt, knows no key until it asks for them.
+    key = hub_key_of("party", "n||acme")
+    _refresh(con, chained, entity=LIMITED, released=[key])
+    assert [h[0] for h in _hub(con)] == [key]
+
+
+def test_rows_held_apart_keep_their_hub_keys_at_the_next_refresh(con, chained):
+    _refresh(con, chained, entity=LIMITED)
+    first = {h[0] for h in _in_service(con)}
+    assert len(first) == 3
+    _refresh(con, chained, entity=LIMITED, at="2026-11-30 11:00:00")
+    assert {h[0] for h in _in_service(con)} == first
+
+
+@pytest.fixture
+def two_leis(con):
+    """Two rows of one domain each holding two LEIs, one of them shared, so neither vetoes the
+    other (REQ-2373): together they hold three."""
+    con.execute("CREATE TABLE companies (id INTEGER, lei VARCHAR, former_lei VARCHAR)")
+    con.execute("INSERT INTO companies VALUES (1, 'LEI-1', 'LEI-2'), (2, 'LEI-3', 'LEI-2')")
+    return [
+        _g("reg", "companies", "lei", "identifier", "lei"),
+        _g("reg", "companies", "former_lei", "identifier", "lei"),
+    ]
+
+
+def test_a_hub_row_gathering_identifiers_of_one_domain_is_held_and_lists_them(con, two_leis):
+    _refresh(con, two_leis)
+    assert len(_hub(con)) == 2
+    assert _vetoes(con, "reg") == []
+    key = hub_key_of("party", "i|lei|LEI1")
+    assert _held(con, "reg") == [
+        (key, 2, 1000, None, None, None),
+        (key, 2, 1000, None, "lei", "LEI-1"),
+        (key, 2, 1000, None, "lei", "LEI-2"),
+        (key, 2, 1000, None, "lei", "LEI-3"),
+    ]
+    _refresh(con, two_leis, released=[key], at="2026-11-30 11:00:00")
+    assert [h[0] for h in _in_service(con)] == [key]
+
+
+def test_the_identifiers_one_row_holds_itself_are_not_gathered(con, two_leis):
+    # One record with a present and a former LEI, and another domain's row of the same LEI: the
+    # record's own two values say nothing against the merge.
+    con.execute("DELETE FROM companies WHERE id = 2")
+    con.execute("CREATE TABLE registry (lei VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-2')")
+    _refresh(con, [*two_leis, _g("gov", "registry", "lei", "identifier", "lei")])
+    assert len(_hub(con)) == 1
+    assert _held(con, "reg") == _held(con, "gov") == []
+
+
+def test_identifiers_of_different_domains_are_not_gathered(con, lei_rows):
+    registry, clients = lei_rows
+    con.execute("DELETE FROM registry WHERE lei = 'LEI-2'")
+    _refresh(con, [*registry, *clients])
+    assert len(_hub(con)) == 1
+    assert _held(con, "reg") == _held(con, "crm") == []
+
+
+def test_a_release_never_joins_rows_a_veto_separates(con, lei_rows):
+    registry, _clients = lei_rows
+    _refresh(con, registry, released=[hub_key_of("party", "n||acme")])
+    assert len(_hub(con)) == 2
+    assert _held(con, "reg") == []
+
+
+@pytest.fixture
+def filed(con):
+    """A closed entity's canonical row, and two rows of another domain linked to it by its name,
+    each with an LEI of its own."""
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-0', 'Acme Corp')")
+    con.execute("CREATE TABLE filings (lei VARCHAR, filer VARCHAR)")
+    con.execute("INSERT INTO filings VALUES ('LEI-1', 'Acme Corp'), ('LEI-2', 'Acme Corp')")
+    return [
+        _g("gov", "registry", "lei", "identifier", "lei"),
+        _g("gov", "registry", "legal_name", "name"),
+        _g("reg", "filings", "lei", "identifier", "lei"),
+        _g("reg", "filings", "filer", "name"),
+    ]
+
+
+def test_a_closed_entitys_held_rows_are_unmatched_and_its_canonical_row_stays(con, filed):
+    entity = Entity("party", canonical=("registry.lei",), closed=True)
+    _refresh(con, filed, entity=entity)
+    [(key, *_)] = _hub(con)
+    assert {(r[3], r[5]) for r in _links(con, "gov")} == {(key, "exact")}
+    assert {r[5] for r in _links(con, "reg")} == {"unmatched"}
+    assert [(h[0], h[1], h[4], h[5]) for h in _held(con, "reg")] == [
+        (key, 3, None, None),
+        (key, 3, "lei", "LEI-1"),
+        (key, 3, "lei", "LEI-2"),
+    ]
+    # The canonical row's domain is told of the hub row, not of the other's identifiers.
+    assert [(h[0], h[1], h[4]) for h in _held(con, "gov")] == [(key, 3, None)]
+    _refresh(con, filed, entity=entity, released=[key], at="2026-11-30 11:00:00")
+    assert {r[3] for r in _links(con, "reg")} == {key}
+
+
+def test_a_keyed_entitys_authoritative_row_keeps_its_key_while_the_rest_is_held(con):
+    con.execute("CREATE TABLE orders (order_id INTEGER, title VARCHAR)")
+    con.execute("INSERT INTO orders VALUES (7, 'Fit out')")
+    con.execute("CREATE TABLE notes (id INTEGER, title VARCHAR)")
+    con.execute("INSERT INTO notes VALUES (1, 'Fit out'), (2, 'Fit out')")
+    groundings = [
+        _g("ops", "orders", "order_id", "key"),
+        _g("ops", "orders", "title", "name"),
+        _g("crm", "notes", "title", "name"),
+    ]
+    entity = Entity("party", kind="keyed", canonical=("orders.order_id",), hub_size_limit=2)
+    _refresh(con, groundings, entity=entity)
+    [(key, *_)] = _hub(con)
+    assert con.execute('SELECT DISTINCT hub_key, rung FROM "links_ops"').fetchall() == [
+        (key, "key")
+    ]
+    assert {r[5] for r in _links(con, "crm")} == {"unmatched"}
+    assert [h[:3] for h in _held(con, "crm")] == [(key, 3, 2)]
 
 
 # -- REQ-2372: names weighted by how common they are -----------------------------------------------

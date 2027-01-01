@@ -428,10 +428,16 @@ export function fetchWidgetRows(
  *  came from whenever the page opens; for whoever may change the agent. */
 export function addAnswerToPage(
   name: string,
-  widget: "number" | "chart" | "table",
-  sql: string,
+  answer: {
+    widget: "number" | "chart" | "table";
+    sql: string;
+    /** The question it answered. */
+    question: string;
+    /** The agent's result it is; null for a query that made none. */
+    result: string | null;
+  },
 ): Promise<AgentDefinition> {
-  return call("Agent", `agent-definitions/${at(name)}/pin`, "POST", { widget, sql });
+  return call("Agent", `agent-definitions/${at(name)}/pin`, "POST", answer);
 }
 
 /** The page of the agent `name` as the caller is offered it. */

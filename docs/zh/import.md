@@ -2,15 +2,16 @@
 
 Provisa 可以将现有的 Hasura 元数据转换为 Provisa 的 `config.yaml`，保留已跟踪的表、关系、权限和远程架构。
 
-## 交互式导入（管理 → 导入 Hasura 配置） {: #interactive-import-admin-import-hasura-config }
+## 交互式迁移（管理 → 迁移） {: #interactive-migration-admin-migrations }
 
-管理界面运行相同的转换器，因此导入无需 shell 访问权限，也无需配置文件的往返操作。需要 `org_settings` 能力；导入落入会话当前操作的组织中。
+管理界面运行相同的转换器，因此迁移无需 shell 访问权限，也无需配置文件的往返操作。需要 `org_settings` 能力；迁移结果落入会话当前操作的组织中。
 
-1. **上传。** 选择一个压缩的 Hasura v2 元数据目录、一个压缩的 DDN 项目、一份合并的元数据导出文件（`.yaml`/`.json`，包括元数据 API 返回的 `{resource_version, metadata}` 信封），或单个 `.hml` 文件。除非上传内容存在歧义，否则将格式保持为*自动检测*。
-2. **映射域**（可选）。每一对将一个 v2 架构或一个 DDN 子图映射到一个 Provisa 域；未映射的内容保留其原始名称。
-3. **转换并预览。** 服务器进行转换，并返回计数、转换报告（参见[报告](#the-report)）和生成的配置。此步骤不会写入任何内容。
-4. **审查并编辑。** 配置可就地编辑：连接详情、域名称、角色名称。你所应用的正是所展示的内容。
-5. **应用。** *应用到本组织*会加载配置并重建组织的架构。导入始终是合并到组织已有的内容中。
+1. **选择迁移类型。** *Hasura v2* 或 *Hasura DDN*。选择类型后，文件按钮才可用。
+2. **上传。** 选择一个压缩的 Hasura v2 元数据目录、一个压缩的 DDN 项目、一份合并的元数据导出文件（`.yaml`/`.json`，包括元数据 API 返回的 `{resource_version, metadata}` 信封），或单个 `.hml` 文件。
+3. **映射域**（可选）。每一对将一个 v2 架构或一个 DDN 子图映射到一个 Provisa 域；未映射的内容保留其原始名称。
+4. **转换并预览。** 服务器进行转换，并返回计数、转换报告（参见[报告](#the-report)）和生成的配置。此步骤不会写入任何内容。
+5. **审查并编辑。** 配置可就地编辑：连接详情、域名称、角色名称。你所应用的正是所展示的内容。
+6. **应用。** *应用到本组织*会加载配置并重建组织的架构。迁移始终是合并到组织已有的内容中。
 
 端点：`POST /admin/import/hasura/preview` 和 `POST /admin/import/hasura/apply`。
 
@@ -51,7 +52,7 @@ curl -X POST http://localhost:8080/v1/metadata \
   > metadata.json
 ```
 
-裸对象和 `{resource_version, metadata}` 信封都可接受。管理端导入使用此形式（参见[交互式导入](#interactive-import-admin-import-hasura-config)）；命令行转换器只读取目录。
+裸对象和 `{resource_version, metadata}` 信封都可接受。管理端导入使用此形式（参见[交互式迁移](#interactive-migration-admin-migrations)）；命令行转换器只读取目录。
 
 ### 转换 {: #convert }
 
@@ -87,7 +88,7 @@ python -m provisa.hasura_v2 ./metadata -o config.yaml
 
 | Hasura 概念 | 部分 | Provisa 结果 |
 | --------------- | ---- | -------------- |
-| 数据源（`kind`、`connection_info`） | 原样带过来 | `sources[]`。导出中明文写出的连接会转换为 host、port、数据库和凭据。从环境变量读取的连接不会被猜测（参见[连接与域](#connections-and-domains-on-the-import-tab)）。 |
+| 数据源（`kind`、`connection_info`） | 原样带过来 | `sources[]`。导出中明文写出的连接会转换为 host、port、数据库和凭据。从环境变量读取的连接不会被猜测（参见[连接与域](#connections-and-domains-on-the-migrations-tab)）。 |
 | 已跟踪的表 | 原样带过来 | 一张已注册的表。其自定义名称（或其 `select` 根字段）成为表别名。 |
 | 自定义列名（`column_config`，或较旧的 `custom_column_names`） | 原样带过来 | 列的 `alias`。 |
 | `select` 之外的根字段名（`select_by_pk`、`select_aggregate`、`insert` 等） | 映射 | 按名称报告。Provisa 把一张表作为一个字段提供：按键读取是对它的过滤，聚合是它的 `_aggregate` 字段，写入是它的变更。请确认应用的查询采用这种形态。 |
@@ -127,7 +128,7 @@ relationship 的情形：
 
 合并后的文档还包含转换器没有目标的部分：`query_collections`、`allowlist`、`rest_endpoints`、`network` 和 `opentelemetry`。出现其中任何一项时，报告会把它列在需重做的内容中。目录读取器从不打开它们的文件。
 
-### 导入标签页上的连接与域 {: #connections-and-domains-on-the-import-tab }
+### “迁移”标签页上的连接与域 {: #connections-and-domains-on-the-migrations-tab }
 
 导出明文写出的连接按原样转换。当导出从环境变量读取数据库 URL（`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`）时，变量的值不在导出中，因此转换不会猜测任何值。该数据源会以空的连接字段注册，报告会要求重做：在导入的数据源设置中输入该数据源的 host、port、数据库、用户和密码，然后再次转换。只有你修改过的字段会随之传递，作为数据源覆盖。域行涵盖上传内容携带的每个 schema、subgraph 和 remote schema；每一行是对组织现有域的选择器，也接受键入的名称，不匹配任何现有域时标记为“新域”。应用会合并到组织已有的内容中。
 

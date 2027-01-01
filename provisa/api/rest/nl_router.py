@@ -250,18 +250,22 @@ async def _run_job(
             deliver=delivery,
             scope=scope,
         )
+    except asyncio.CancelledError:
+        # The worker is stopping: whoever streams the job from another is told it ended.
+        await _job_store.set_state(job_id, "failed")
+        raise
     except Exception as exc:
         log.exception("NL job %s failed: %s", job_id, exc)
         await _job_store.set_state(job_id, "failed")
 
 
 async def _sse_generator(job_id: str) -> AsyncGenerator[str, None]:
-    """Poll job store and emit SSE events for each completed branch."""
+    """Poll job store and emit SSE events for each completed branch, until the job ends, however
+    long it takes. One whose worker was killed ends as not found, when its record expires."""
     emitted: set[str] = set()
     poll_interval = 0.5
-    max_polls = 120  # 60 seconds
 
-    for _ in range(max_polls):
+    while True:
         job = await _job_store.get(job_id)
         if job is None:
             yield f"event: error\ndata: {json.dumps({'error': 'Job not found'})}\n\n"
@@ -282,8 +286,6 @@ async def _sse_generator(job_id: str) -> AsyncGenerator[str, None]:
             return
 
         await asyncio.sleep(poll_interval)
-
-    yield "event: timeout\ndata: {}\n\n"
 
 
 async def _get_llm(state):
