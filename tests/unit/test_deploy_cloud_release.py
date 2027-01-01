@@ -248,3 +248,363 @@ def test_the_nodes_apt_wait_runs_until_the_locks_are_free(tmp_path):
     )
     assert done.returncode == 0, done.stderr
     assert count.read_text().splitlines() == ["x", "x", "x", "apt-get update -qq"]
+
+
+# --- what the 524 release stopped on (2026-12-31) ---------------------------------------------------
+
+_SOURCE = _LIB.read_text() + _HOTPATCH.read_text()
+
+# ssh in this machine's own bash: gcloud's last argument is the command, its standard input the
+# command's. sudo runs its command with the node's /tmp under the test's folder; docker answers for
+# the API container and keeps what psql is given.
+_NODE_TOOLS = {
+    "gcloud": '#!/bin/bash\nexec bash -c "${@: -1}"\n',
+    "sudo": '#!/bin/bash\nexec "${@//\\/tmp\\//$NODE_TMP/}"\n',
+    "docker": """#!/bin/bash
+case "$*" in
+  *NetworkSettings*) echo compose_default ;;
+  *Config.Env*) echo PLATFORM_DATABASE_URL=postgresql+asyncpg://u:p@control-db/provisa ;;
+  *"run --rm -i"*) for a in "$@"; do case "$a" in *:/tmp/q.sql:ro) cat "${a%%:*}" > "$RAN" ;; esac; done ;;
+  "ps --format"*) echo compose-region-pg-eu-1 ;;
+  *pg_database*) echo provisa ;;
+  "exec -i compose-region-pg-eu-1 psql"*) cat > "$RAN" ;;
+esac
+""",
+}
+
+
+def _on_a_local_node(tmp_path: Path, call: str) -> tuple[subprocess.CompletedProcess, Path]:
+    """``call`` with ssh_node as written and its command run by a local bash."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (tmp_path / "node-tmp").mkdir()
+    for name, text in _NODE_TOOLS.items():
+        (bin_dir / name).write_text(text)
+        (bin_dir / name).chmod(0o755)
+    ran = tmp_path / "ran.sql"
+    done = _run(
+        f'. "{_LIB}"\n{_function(_SOURCE, "region_stores_sql")}\n{call}',
+        tmp_path,
+        {
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "REPO": str(tmp_path),
+            "STAGE": str(tmp_path),
+            "REPO_ENV": str(tmp_path / ".env"),
+            "COMMERCIAL_DIR": str(tmp_path),
+            "NODE_TMP": f"{tmp_path}/node-tmp/",
+            "RAN": str(ran),
+        },
+    )
+    return done, ran
+
+
+@pytest.mark.parametrize("call", ["run_sql big.sql big", "region_stores_sql big.sql"])
+def test_statements_longer_than_an_argument_reach_the_node(tmp_path, call):
+    # Linux takes 128 KiB in one argument, macOS 1 MiB in all of them: past both.
+    big = tmp_path / "big.sql"
+    big.write_text("SELECT 'é $HOME `x` \"q\"';\n" * 60_000, encoding="utf-8")
+    assert big.stat().st_size > 1024 * 1024
+    done, ran = _on_a_local_node(tmp_path, call)
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert ran.read_bytes() == big.read_bytes()
+
+
+def test_no_file_is_put_in_a_command():
+    """A file goes to the node on standard input (REMOTE_STDIN), never as base64 in the command."""
+    assert not re.findall(r"^.*base64 *< *\"?\$(?:[0-9]|REPO|STAGE|sql_file).*$", _SOURCE, re.M)
+
+
+@pytest.mark.parametrize(
+    ("status", "says", "never"),
+    [
+        (1, "is not v9's schema.sql (each named above)", "was not answered"),
+        (2, "is v9's schema.sql was not answered", "is not v9's"),
+    ],
+    ids=["mismatch", "unanswered"],
+)
+def test_the_schema_refusal_says_whether_the_question_was_answered(tmp_path, status, says, never):
+    done = _run(
+        f'STAGE="{tmp_path}" REPO=. RELEASE_TAG=v9\n'
+        "fetch_release_tag() { :; }\ngit() { :; }\n"
+        f"preflight_schema_types() {{ return {status}; }}\n"
+        f"{_function(_SOURCE, 'release_schema_check')}release_schema_check old-coordinator",
+        tmp_path,
+    )
+    assert done.returncode == 1
+    assert "refused before anything was created" in done.stderr
+    assert says in done.stderr and never not in done.stderr, done.stderr
+
+
+@pytest.mark.parametrize(
+    ("layout", "sql", "status"),
+    [
+        ("exit 1", "return 0", 2),
+        ("exit 0", "return 255", 2),
+        ("exit 0", "echo 'check mismatch: org_a.t'", 1),
+        ("exit 0", "return 0", 0),
+    ],
+    ids=["no-layout", "no-answer", "mismatch", "match"],
+)
+def test_an_unanswered_schema_question_has_a_status_of_its_own(tmp_path, layout, sql, status):
+    python = tmp_path / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f"#!/bin/sh\n{layout}\n")
+    python.chmod(0o755)
+    prefixes = "\n".join(re.findall(r"^SCHEMA_[A-Z]+_PREFIX=.*$", _SOURCE, re.M))
+    done = _run(
+        f'STAGE="{tmp_path}" REPO="{tmp_path}" NODE=n\n{prefixes}\nrun_sql() {{ {sql}; }}\n'
+        f"{_function(_SOURCE, 'preflight_schema_types')}"
+        "got=0; preflight_schema_types schema.sql || got=$?; echo status=$got",
+        tmp_path,
+    )
+    assert f"status={status}" in done.stdout.splitlines(), done.stdout + done.stderr
+
+
+# --- the one-time conversion of a kept control database ---
+
+
+def _convert(tmp_path: Path, answers: str, *, conversion: str = "convert.sql"):
+    """convert_control_db with run_sql answering by the cases ``answers`` on its try number."""
+    done = _run(
+        f'CONTROL_DB_CONVERSION="{conversion}"\n'
+        "echo 0 > tries\nsleep() { :; }\n"
+        "run_sql() { local n=$(( $(cat tries) + 1 )); echo $n > tries;"
+        f' echo "$NODE $1 $2" >> asked; case $n in {answers} esac; }}\n'
+        f"{_function(_SOURCE, 'convert_control_db')}convert_control_db old-coordinator",
+        tmp_path,
+    )
+    return done, int((tmp_path / "tries").read_text())
+
+
+def test_without_a_conversion_the_control_db_is_not_asked(tmp_path):
+    done, tries = _convert(tmp_path, "*) return 1 ;;", conversion="")
+    assert done.returncode == 0 and tries == 0, done.stderr
+
+
+def test_the_conversion_is_asked_again_until_the_control_db_answers(tmp_path):
+    done, tries = _convert(
+        tmp_path,
+        "1) echo 'No such object: compose-provisa-1' >&2; return 1 ;;"
+        " 2) echo 'psql: error: connection to server failed' >&2; return 2 ;;"
+        " *) printf 'BEGIN\\nUPDATE 3\\nCOMMIT\\n' ;;",
+    )
+    assert done.returncode == 0, done.stderr
+    assert tries == 3
+    assert "   UPDATE 3\n   COMMIT\n" in done.stdout
+    asked = (tmp_path / "asked").read_text().splitlines()
+    assert set(asked) == {"old-coordinator convert.sql control-db-conversion"}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "echo 'psql:/tmp/q.sql:2: ERROR:  relation \"t\" does not exist' >&2; return 3",
+        "printf 'BEGIN\\nUPDATE 3\\n'",
+    ],
+    ids=["refused-statement", "no-commit"],
+)
+def test_a_conversion_that_cannot_commit_ends_the_release_at_once(tmp_path, answer):
+    done, tries = _convert(tmp_path, f"*) {answer} ;;")
+    assert done.returncode == 1 and tries == 1
+    assert "the conversion did not run to its COMMIT" in done.stderr
+
+
+def _steps(tmp_path: Path, function: str, names: str, setup: str) -> list[str]:
+    """``function`` as written, every step of ``names`` a stand-in that logs its call."""
+    stand_ins = "\n".join(f'{n}() {{ echo "{n} $*" >> log; }}' for n in names.split())
+    done = _run(
+        f"{stand_ins}\nslot_coordinator() {{ echo c-$1; }}\nslot_sandbox() {{ echo s-$1; }}\n"
+        "slot_coordinator_address() { echo a-$1; }\nslot_address() { echo 10.0.0.9; }\n"
+        "clock_time() { echo later; }\n"
+        "OLD_SLOT=old SLOT=new TAG=v9 SITE=x NODE=c-new SANDBOX_NODE=s-new HAS_SANDBOX=1\n"
+        "CTL_COPY=ctl OBJ_COPY=obj CUTOVER_AT=0 ROLLBACK_WINDOW_SECONDS=1 SITE_CONNECT=''\n"
+        f"{setup}\n{_function(_SOURCE, function)}{function}",
+        tmp_path,
+    )
+    assert done.returncode == 0, done.stderr
+    return (tmp_path / "log").read_text().splitlines()
+
+
+_CUTOVER_STEPS = (
+    "wake_and_hold convert_control_db release_awake close_private_site front_door_close release_set"
+    " gce_zonal coordinator_disks_cutover wake_vm open_private_site verify_api front_door_switch"
+)
+
+
+def test_the_old_coordinator_is_awake_when_its_database_is_converted_before_the_close(tmp_path):
+    log = _steps(
+        tmp_path,
+        "release_cutover",
+        _CUTOVER_STEPS,
+        "CONTROL_DB_CONVERSION=c.sql\nphase_reached() { return 1; }",
+    )
+    assert log[:2] == ["wake_and_hold c-old", "convert_control_db c-old"]
+    assert log.index("front_door_close ") > 1
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        "phase_reached() { return 1; }",
+        'CONTROL_DB_CONVERSION=c.sql\nphase_reached() { [ "$1" = closed ]; }',
+    ],
+    ids=["no-conversion", "closed-already"],
+)
+def test_the_cutover_writes_nothing_to_the_old_coordinator_otherwise(tmp_path, setup):
+    log = _steps(tmp_path, "release_cutover", _CUTOVER_STEPS, setup)
+    assert not [line for line in log if line.startswith(("wake_and_hold", "convert_control_db"))]
+
+
+def test_the_new_pairs_copy_is_converted_before_its_start_is_waited_for():
+    body = _function(_SOURCE, "release_configure")
+    assert body.index('convert_control_db "$NODE"') < body.index("wait_for_startup")
+
+
+@pytest.mark.parametrize(
+    ("content", "refused"), [(None, True), ("", True), ("BEGIN; COMMIT;", False)]
+)
+def test_a_conversion_file_without_statements_is_refused_in_the_preflight(
+    tmp_path, content, refused
+):
+    if content is not None:
+        (tmp_path / "c.sql").write_text(content)
+    done = _run(
+        "RELEASE_TAG=v9 GITHUB_REPO=r DEMO_IMAGE_REPO=d CONTROL_DB_CONVERSION=c.sql\n"
+        "release_slot() { echo v9; }\ngh() { :; }\nengine_images() { :; }\n"
+        "registry_has() { :; }\nrelease_deployment_ready() { :; }\n"
+        f"{_function(_SOURCE, 'release_preflight')}release_preflight",
+        tmp_path,
+    )
+    assert (done.returncode == 1) is refused, done.stderr
+    assert ("failed: conversion" in done.stderr) is refused, done.stderr
+
+
+# --- the new sandbox VM's demo stores ---
+
+
+def test_the_demo_stores_start_before_the_demos_are_walked(tmp_path):
+    log = _steps(
+        tmp_path,
+        "release_verify",
+        "open_private_site close_private_site verify verify_api verify_engine verify_org_base"
+        " verify_commerce release_reset_demo_tier verify_sandbox_demos release_set ssh_node",
+        "phase_reached() { return 1; }\n" + _function(_SOURCE, "release_start_demo_stores"),
+    )
+    start = log.index("ssh_node sudo systemctl start provisa-demo-stores.service")
+    assert start < log.index("release_reset_demo_tier copy") < log.index("verify_sandbox_demos ")
+
+
+def test_demo_stores_that_do_not_start_end_the_release_with_their_journal(tmp_path):
+    done = _run(
+        "SANDBOX_NODE=s-new NODE=c-new\n"
+        'ssh_node() { case "$1" in *journalctl*) echo "journal of $NODE" ;; *) return 1 ;; esac; }\n'
+        f"{_function(_SOURCE, 'release_start_demo_stores')}release_start_demo_stores",
+        tmp_path,
+    )
+    assert done.returncode == 1
+    assert "journal of s-new" in done.stderr
+    assert "demo stores did not start on s-new" in done.stderr
+
+
+# --- the front door's metadata update, longer than the provider waits ---
+
+_ONE_MINUTE = (
+    "\nError: timeout while waiting for state to become 'success' (timeout: 1m0s)\n\n"
+    '  with {address},\n  on main.tf line 884, in resource "google_compute_instance" "x":\n'
+)
+_FRONT_DOOR = "google_compute_instance.front_door"
+
+
+def _apply_front_door(
+    tmp_path: Path, error: str, *, then: str = "no-op", running: int = 0
+) -> tuple[subprocess.CompletedProcess, list[str]]:
+    """tf_apply of the front door whose apply fails with ``error``. The plan after it says ``then``;
+    an operation runs on the front door for ``running`` asks."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (tmp_path / "terraform.tfstate").write_text("{}")
+    (tmp_path / "error").write_text(error)
+    for name, action in (("plan-1", "update"), ("plan-2", then)):
+        (tmp_path / name).write_text(
+            '{"resource_changes": [{"address": "%s", "change": {"actions": ["%s"]}}]}'
+            % (_FRONT_DOOR, action)
+        )
+    (bin_dir / "terraform").write_text(
+        f"""#!/bin/bash
+cd "{tmp_path}"
+echo "terraform $1" >> log
+case "$1" in
+  plan) echo x >> plans ;;
+  show) cat "plan-$(grep -c x plans)" ;;
+  apply) cat error; exit 1 ;;
+esac
+"""
+    )
+    (bin_dir / "gcloud").write_text(
+        f"""#!/bin/bash
+cd "{tmp_path}"
+echo "gcloud $*" >> log
+[ "$(grep -c '^gcloud' log)" -gt {running} ] || echo operation-1
+"""
+    )
+    for name in ("terraform", "gcloud"):
+        (bin_dir / name).chmod(0o755)
+    done = _run(
+        f'. "{_LIB}"\nsleep() {{ :; }}\n'
+        f"tf_apply '^google_compute_instance\\.front_door update$' {_FRONT_DOOR}\necho went on",
+        tmp_path,
+        {
+            "PATH": f"{bin_dir}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+            "REPO": str(tmp_path),
+            "STAGE": str(tmp_path),
+            "REPO_ENV": str(tmp_path / ".env"),
+            "COMMERCIAL_DIR": str(tmp_path),
+            "CLOUD_TF_DIR": str(tmp_path),
+        },
+    )
+    return done, (tmp_path / "log").read_text().splitlines()
+
+
+def test_a_front_door_update_longer_than_a_minute_is_read_back_and_goes_on(tmp_path):
+    done, log = _apply_front_door(tmp_path, _ONE_MINUTE.format(address=_FRONT_DOOR), running=2)
+    assert done.returncode == 0, done.stderr
+    assert "went on" in done.stdout
+    asks = [line for line in log if line.startswith("gcloud")]
+    assert len(asks) == 3
+    assert 'targetLink ~ "/instances/provisa-saas-front-door$" AND status != DONE' in asks[0]
+    # Applied once; what follows only reads.
+    steps = [line for line in log if line.startswith("terraform")]
+    assert steps == [f"terraform {s}" for s in ("plan", "show", "apply", "plan", "show")]
+
+
+@pytest.mark.parametrize(
+    ("then", "running", "says"),
+    [
+        ("update", 0, "the update did not take; still to change"),
+        ("no-op", 1000, "still runs after 600s"),
+    ],
+    ids=["not-taken", "never-ends"],
+)
+def test_a_front_door_update_that_did_not_take_fails(tmp_path, then, running, says):
+    done, _ = _apply_front_door(
+        tmp_path, _ONE_MINUTE.format(address=_FRONT_DOOR), then=then, running=running
+    )
+    assert done.returncode == 1
+    assert says in done.stderr and "terraform: apply failed:" in done.stderr
+    assert "timeout while waiting" in done.stderr
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        f"\nError: Error updating metadata: 403\n\n  with {_FRONT_DOOR},\n",
+        _ONE_MINUTE.format(address='google_compute_instance.coordinator["v9"]'),
+        _ONE_MINUTE.format(address=_FRONT_DOOR) + "\nError: another\n",
+    ],
+    ids=["other-error", "other-resource", "two-errors"],
+)
+def test_any_other_failed_apply_is_not_read_back(tmp_path, error):
+    done, log = _apply_front_door(tmp_path, error)
+    assert done.returncode == 1
+    assert "terraform: apply failed:" in done.stderr
+    assert not [line for line in log if line.startswith("gcloud")]
