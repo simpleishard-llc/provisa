@@ -387,34 +387,35 @@ async def test_a_role_with_no_right_to_the_catalog_reads_no_edge(server):
 
 
 async def _sparql_tagged(server, role: str) -> list[str]:
-    """The tagged objects the junction's class answers ``role``, by the last part of their keys."""
+    """The tables and columns SPARQL answers ``role`` as tagged approved, by name. The edge's own
+    properties have no triple, and its junction no class."""
     headers = await _headers(server, role)
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
         vocabulary = await client.get("/data/sparql/vocabulary", headers=headers)
         assert vocabulary.status_code == 200, vocabulary.text
-        tagged = f"{vocabulary.json()['base']}/vocab/meta/tagged"
-        answer = await client.post(
-            "/data/sparql",
-            content=f"SELECT ?k WHERE {{ ?t a <{tagged}> ; <{tagged}#object_key> ?k }}",
-            headers={
-                **headers,
-                "Content-Type": "application/sparql-query",
-                "Accept": "application/sparql-results+json",
-            },
-        )
-    assert answer.status_code == 200, answer.text
-    return sorted(b["k"]["value"].split(":")[-1] for b in answer.json()["results"]["bindings"])
+        root = f"{vocabulary.json()['base']}/vocab"
+        assert f"{root}/meta/tagged" not in vocabulary.text
+        names = []
+        for table, name in (("registered_tables", "tableName"), ("table_columns", "columnName")):
+            answer = await client.post(
+                "/data/sparql",
+                content=f"SELECT ?n WHERE {{ ?c <{root}/meta/{table}#{name}> ?n ; "
+                f"<{root}/rel/TAGGED> ?t . ?t <{root}/meta/tags#name> 'approved' }}",
+                headers={
+                    **headers,
+                    "Content-Type": "application/sparql-query",
+                    "Accept": "application/sparql-results+json",
+                },
+            )
+            assert answer.status_code == 200, answer.text
+            names += [b["n"]["value"] for b in answer.json()["results"]["bindings"]]
+    return sorted(names)
 
 
-async def test_sparql_reads_the_junction_by_the_same_rule(server):
-    tables = {
-        t["tableName"]: str(t["id"])
-        for t in (await _admin(server, "{ tables { id tableName } }"))["tables"]
-    }
-    sales = ["email", "home_address", "margin", tables["orders"]]
-    every = [*sales, "salary", tables["staff"]]
-    assert await _sparql_tagged(server, _ADMIN) == sorted(every)
-    assert await _sparql_tagged(server, _READER) == sorted(sales)
+async def test_sparql_reads_the_edge_by_the_same_rule(server):
+    sales = ["email", "margin", "orders"]
+    assert await _sparql_tagged(server, _ADMIN) == sorted([*sales, "salary", "staff"])
+    assert await _sparql_tagged(server, _READER) == sales
     assert await _sparql_tagged(server, _NO_CATALOG) == []
 
 

@@ -14,7 +14,7 @@ glossary term a column has it through; a role reads a row where it reads the tag
 the edge is one of the seed's own relationships, which nothing but the seed may write.
 
 The model: table 1 (sales.orders: email, total, note) and table 2 (hr.staff). The term "e-mail
-address" is bound to email and total; the term "pay grade", which is hr's, to grade."""
+address" is bound to email and total."""
 
 # Requirements: REQ-2268
 
@@ -32,7 +32,6 @@ from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.stage2 import build_governance_context, tag_row_predicate
 from provisa.core.schema_org import (
     domains,
-    glossary_term_domains,
     glossary_term_refs,
     glossary_terms,
     registered_tables,
@@ -78,7 +77,7 @@ async def tagged(control_plane):
                     id=tid, source_id="pg", domain_id=domain, schema_name="public", table_name=name
                 )
             )
-        for column in ("email", "total", "note", "grade"):
+        for column in ("email", "total", "note"):
             await conn.execute_core(
                 insert(table_columns).values(
                     table_id=1, domain_id="sales", column_name=column, data_type="varchar"
@@ -87,13 +86,9 @@ async def tagged(control_plane):
         await conn.execute_core(
             insert(glossary_terms).values(id=7, name="e-mail address", definition="Where to write.")
         )
-        await conn.execute_core(
-            insert(glossary_terms).values(id=8, name="pay grade", definition="What a job pays.")
-        )
-        await conn.execute_core(insert(glossary_term_domains).values(term_id=8, domain_id="hr"))
-        for term, column in ((7, "email"), (7, "total"), (8, "grade")):
+        for column in ("email", "total"):
             await conn.execute_core(
-                insert(glossary_term_refs).values(term_id=term, table_id=1, column_name=column)
+                insert(glossary_term_refs).values(term_id=7, table_id=1, column_name=column)
             )
         for row in (
             _assigned("approved", "table", "table:1", table_id=1, **by_ann),
@@ -108,7 +103,6 @@ async def tagged(control_plane):
                 tag_origin="model",
             ),
             _assigned("pii", "term", "term:7", term_id=7, decided_by="bo", decided_at=at),
-            _assigned("pii", "term", "term:8", term_id=8, decided_by="cy", decided_at=at),
             _assigned("reviewed", "domain", "domain:sales", domain_id="sales"),
         ):
             await conn.execute_core(insert(tag_assignments).values(**row))
@@ -135,7 +129,6 @@ async def test_one_row_per_table_or_column_and_tag_on_it(tagged):
         (r["object_type"], r["table_id"], r["column_key"], r["tag_id"]) for r in tagged
     ) == [
         ("column", 1, "1:email", "pii"),
-        ("column", 1, "1:grade", "pii"),
         ("column", 1, "1:note", "entity:customer"),
         ("column", 1, "1:total", "pii"),
         ("table", 1, None, "approved"),
@@ -254,30 +247,39 @@ async def test_a_role_reads_no_tag_of_a_table_outside_its_domains(
     assert {t for t, _c in rows} == {ORDERS}
 
 
-async def test_a_tag_through_a_term_is_read_where_the_term_is_too(control_plane, tagged):
-    """The row says who tagged the term: grade has its tag through hr's."""
-    rows = await _read_under(control_plane, _rule(SALARY))
-    assert rows == {(1, None), (1, "1:email"), (1, "1:note"), (1, "1:total")}
-    both = {**READER, "domain_access": ["sales", "hr"]}
-    assert (1, "1:grade") in await _read_under(control_plane, _rule(SALARY, both))
-
-
-async def test_a_role_reads_the_edge_exactly_where_it_reads_the_assignment(control_plane, tagged):
+@pytest.mark.parametrize("reached", ["sales", "hr"])
+async def test_a_role_reads_the_edge_exactly_where_it_reads_the_tag(control_plane, tagged, reached):
+    """The objects and tags of tag_instances, those a column has through its term among them."""
     db = control_plane.org()
+    role = {**READER, "domain_access": [reached]}
     read = {}
     async with db.acquire() as conn:
-        await conn.execute_core(text(_META_TABLE_VIEWS["tag_assignments"]))
-        for view in ("tag_assignments_meta", "tagged"):
+        for name in ("derived_tags", "tag_instances"):
+            await conn.execute_core(text(_META_TABLE_VIEWS[name]))
+        for view, rows_of in (
+            ("tagged", "TRUE"),
+            ("tag_instances", "via <> 'derived' AND object_kind IN ('table', 'column')"),
+        ):
             columns = TAG_ROW_VIEWS[(META_DOMAIN_ID, view)]
-            rule = tag_row_predicate(READER, frozenset({"sales"}), columns).sql(dialect="postgres")
-            own = "object_type IN ('table', 'column')" if view != "tagged" else "term_id IS NULL"
+            rule = tag_row_predicate(role, frozenset({reached}), columns).sql(dialect="postgres")
             rows = await conn.execute_core(
-                text(f"SELECT object_key, tag_id FROM {view} WHERE {own} AND {rule}")
+                text(f"SELECT object_key, tag_id FROM {view} WHERE {rows_of} AND {rule}")
             )
             read[view] = {tuple(r) for r in rows.fetchall()}
     await db.close()
-    assert read["tagged"] == read["tag_assignments_meta"]
-    assert ("table:1", "approved") in read["tagged"]
+    assert read["tagged"] == read["tag_instances"]
+    assert (
+        read["tagged"]
+        == {
+            "sales": {
+                ("table:1", "approved"),
+                ("column:1:email", "pii"),
+                ("column:1:note", "entity:customer"),
+                ("column:1:total", "pii"),
+            },
+            "hr": {("table:2", "approved")},
+        }[reached]
+    )
 
 
 async def test_a_role_that_only_lists_a_table_reads_no_tag_of_its_other_columns(
