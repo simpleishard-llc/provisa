@@ -26,8 +26,10 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.compiler import walk_checks
+from provisa.core.source_indexes import Reference, TableValues
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.translator import cypher_to_sql
+from provisa.transpiler.key_only_nodes import without_key_only_nodes
 from tests.unit.shortest_path_graphs import (
     COMPANIES,
     PEOPLE,
@@ -95,8 +97,9 @@ def _form(sql: str) -> str:
         name in ("__trail", "trail") for s in tree.find_all(exp.Select) for name in s.named_selects
     ):
         return "trail"
-    kept = [c for c in tree.find_all(exp.CTE) if c.this.args.get("distinct")]
-    return "each hop" if kept else "chains"
+    hops = [c.this for c in tree.find_all(exp.CTE) if c.alias.startswith("_traverse__t_")]
+    assert all(hop.args.get("distinct") for hop in hops)
+    return "each hop" if hops else "chains"
 
 
 @pytest.mark.parametrize("direction", ["right", "left"])
@@ -247,3 +250,47 @@ def test_a_kept_translation_records_its_checks_again():
     walk_checks.recall(checks)
     told_apart = [c for c in ast.find_all(exp.Or) if c.find(exp.NEQ)]
     assert len(told_apart) == 4 and all(walk_checks.compiled(c) for c in told_apart)
+
+
+_PEOPLE, _LINKS = ("public", "people"), ("public", "links")
+_COLUMNS = {"people": ("id", "name"), "links": ("from_id", "to_id", "kind")}
+#: What a source that holds each link to its two people by foreign keys says of its tables.
+_KNOWN = {
+    _PEOPLE: TableValues({}, {}),
+    _LINKS: TableValues(
+        {},
+        {},
+        references=tuple(Reference(_PEOPLE, ((end, "id"),)) for end in ("from_id", "to_id")),
+    ),
+}
+
+
+def _as_sent(sql: str) -> exp.Expr:
+    """``sql`` as its source is sent it: each table as governance reads it, and those of nodes read
+    for their key alone left out."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    for table in [t for t in tree.find_all(exp.Table) if t.db]:
+        columns = [exp.column(exp.to_identifier(c, quoted=True)) for c in _COLUMNS[table.name]]
+        for column in columns:
+            column.set("table", exp.to_identifier("_source"))
+        read = exp.select(*columns).from_(f"public.{table.name} AS _source")
+        table.replace(exp.alias_(exp.Subquery(this=read), table.alias, table=True))
+    return without_key_only_nodes(tree, _KNOWN)
+
+
+@pytest.mark.parametrize(
+    ("hops", "kept", "people"),
+    [
+        ("1..3", "WHERE a.id = 1 RETURN count(DISTINCT b.id)", 2),
+        ("1..3", "WHERE a.id = 1 AND b.id = 2 RETURN count(b.id)", 2),
+        # And the start of the first hop.
+        ("1..5", "WHERE a.id = 1 RETURN count(DISTINCT b.id)", 3),
+    ],
+)
+def test_the_nodes_a_walk_passes_are_left_unread(hops, kept, people):
+    """Each hop reads its tables where it joins them, so a node that a foreign key says is there is
+    known to be read for its key alone: of people, the walk's two ends are read."""
+    sql, _ = sql_of(f"MATCH {_walk('KNOWS', 'right', hops)} {kept}", target="postgres")
+    read = Counter(t.name for t in _as_sent(sql).find_all(exp.Table) if t.db)
+    assert read["people"] == people, sql
+    assert read["links"] == (5 if hops == "1..5" else 1 + 2 + 3)
