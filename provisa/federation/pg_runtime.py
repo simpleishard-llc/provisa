@@ -89,10 +89,15 @@ from provisa.executor.result import (
     StreamingQueryResult,
 )
 from provisa.federation.engine import build_pg_engine
-from provisa.federation.psycopg2_reads import read_as_postgresql_writes
+from provisa.federation.psycopg2_reads import read_as_held
 from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
+from provisa.transpiler.server_functions import (
+    acts_on_its_server,
+    may_be_the_databases,
+    postgres_defines,
+)
 from provisa.transpiler.bind_style import PYFORMAT, Statement, factored_select
 from provisa.transpiler.transpile import Lowered, written
 
@@ -404,6 +409,22 @@ def _stated_bound(statement: BoundStatement) -> int | None:
     return None
 
 
+def _of_one_row(statement: BoundStatement) -> bool:
+    """Whether ``statement`` aggregates the whole of what it reads: an aggregate of its own in what
+    it selects, and no GROUP BY, which PostgreSQL answers with one row at most. (A function there
+    that returns a set may make more of it, which the lent read takes a batch at a time.)"""
+    tree = statement.lowered
+    if not isinstance(tree, exp.Select) or tree.args.get("group") is not None:
+        return False
+    # Neither a window's aggregate nor a subquery's makes one row of the rows read.
+    return any(
+        isinstance(node, exp.AggFunc)
+        for selected in tree.expressions
+        for node in selected.walk(prune=lambda n: isinstance(n, (exp.Window, exp.Query)))
+        if not isinstance(node, (exp.Window, exp.Query))
+    )
+
+
 def _csv_to_stdout(tree: exp.Expr) -> exp.Expr:
     """``COPY (tree) TO STDOUT WITH (FORMAT csv, HEADER)`` (REQ-1195)."""
     return exp.Copy(
@@ -499,7 +520,7 @@ _ADBC_FORMS: dict[int, str] = {
 # REQ-913: template, a constant cast read once with its column.
 _AS_TEXT = "CAST({col} AS TEXT)"
 #: The types psycopg2 reads into a value of their own beyond psycopg2's global readers
-#: (psycopg2_reads.read_as_postgresql_writes): the ranges as text, xml[], json[], jsonb[] and
+#: (psycopg2_reads.read_as_held): the ranges as text, xml[], json[], jsonb[] and
 #: interval[] as lists.
 _RANGE_OIDS = frozenset(oid for r in RANGE_TYPES.values() for oid in (r.oid, r.multirange_oid))
 _LISTS_READ_HERE = frozenset({143, 199, 3807, 1187})
@@ -533,7 +554,10 @@ def _adbc_form(oid: int) -> str | None | _AsRows:
 #: REQ-1867: the types whose value in the cast ADBC read is not the one psycopg2 reads of it, and
 #: what each is read as: a numeric or a money ADBC's exact text of it, a timetz PostgreSQL's text.
 _DECIMAL_OIDS = frozenset({1700, 790})
+_TIME_OID = 1083
 _TIMETZ_OID = 1266
+#: ``24:00:00`` in microseconds, the last time PostgreSQL holds.
+_END_OF_DAY = 86_400_000_000
 _TIMESTAMPTZ_OID = 1184
 
 
@@ -548,16 +572,30 @@ def postgres_rows(data: Any, *, oids: list[int], zone: str) -> list[tuple]:  # n
     from provisa.core.ir_arrow import column_values
 
     columns = [
-        _read_as_psycopg2(column_values(column), oid, zone)
+        _times(column) if oid == _TIME_OID else _read_as_psycopg2(column_values(column), oid, zone)
         for column, oid in zip(data.columns, oids, strict=True)
     ]
     return list(zip(*columns, strict=True)) if columns else []
 
 
-def _psycopg2_time(text: str) -> time_of_day:
-    """A timetz's text as psycopg2 reads it: its offset a ``datetime.timezone``, and ``24:00:00``
-    midnight."""
-    return time_of_day.fromisoformat(f"00{text[2:]}" if text.startswith("24:") else text)
+def _times(column: Any) -> list[Any]:  # noqa: ANN401 — a pyarrow Array or ChunkedArray
+    """A time column's values as the rows read them: ``24:00:00``, which Arrow reads as midnight,
+    its text (``psycopg2_reads.read_as_held``)."""
+    import pyarrow as pa
+
+    from provisa.core.ir_arrow import column_values
+
+    stored = column.cast(pa.int64()).to_pylist()  # ADBC gives microseconds
+    return [
+        "24:00:00" if at == _END_OF_DAY else value
+        for value, at in zip(column_values(column), stored, strict=True)
+    ]
+
+
+def _psycopg2_time(text: str) -> time_of_day | str:
+    """A timetz's text as the rows read it (``psycopg2_reads.read_as_held``): its offset a
+    ``datetime.timezone``, and ``24:00:00``, which Python's time does not hold, its text."""
+    return text if text.startswith("24:") else time_of_day.fromisoformat(text)
 
 
 def _read_as_psycopg2(values: list[Any], oid: int, zone: str) -> list[Any]:
@@ -2186,7 +2224,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             con.autocommit = True  # sends nothing; the pool's wipe turns it off again
             _tell_zone(con, sql, local=False)
             cur = con.cursor()
-            read_as_postgresql_writes(cur)
+            read_as_held(cur)
             # In autocommit the statement commits at execute: a governed write (``ask``,
             # :func:`kept_write`) is asked again there, the attach held still (REQ-1895).
             with self._write_held(ask), request_deadline.cancel_on_deadline(con.cancel):
@@ -2245,7 +2283,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             _tell_zone(read_con, sql)
             cur = read_con.cursor(name="provisa_stream")  # named ⇒ server-side portal
             cur.itersize = batch
-            read_as_postgresql_writes(cur)
+            read_as_held(cur)
             with self._write_held(ask), request_deadline.cancel_on_deadline(read_con.cancel):
                 cur.execute(*args)
                 # psycopg2 populates a NAMED cursor's ``.description`` only after the first FETCH,
@@ -2483,19 +2521,29 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     def lends(self, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """Whether ``statement`` is read through the pool that lends its connections to the
         compiled adapter too (:meth:`lent_read`): one statement whose tree states it returns at
-        most one batch (the read :meth:`run_sync` reads whole) and that names no in-place
+        most one batch (the read :meth:`run_sync` reads whole), by its LIMIT or as an aggregate of
+        everything it reads (:func:`_of_one_row`), that names no in-place
         Databricks view, which is pointed at its table's snapshot before each statement
-        (:meth:`refresh_live_relations`). ``streamed``: its reader takes the rows as they come, a
-        batch at a time (``DirectResultStream``), so any number of them."""
+        (:meth:`refresh_live_relations`), and that calls no function that acts on the server, nor
+        one of the database's own, which may. ``streamed``: its reader takes the rows as they come,
+        a batch at a time (``DirectResultStream``), so any number of them."""
         most = _stated_bound(statement)
         if streamed:
             if not isinstance(statement.lowered, exp.Query):
                 return False
-        elif most is None or most > _STREAM_BATCH_ROWS:
+        elif (most is None or most > _STREAM_BATCH_ROWS) and not _of_one_row(statement):
+            return False
+        if acts_on_its_server(_lowered_tree(statement), postgres_defines):
             return False
         with self._dbx_lock:
             lowered = statement.text.lower()
             return not any(name.lower() in lowered for name in self._dbx_relations)
+
+    def names_its_databases(self, statement: BoundStatement) -> bool:
+        """Whether one of the calls of ``statement`` (one :meth:`lends`) may be of a function or an
+        operator the database defines under a name PostgreSQL ships. Asked of the database for each
+        statement: only it says which it has, now."""
+        return may_be_the_databases(_lowered_tree(statement), self.lent_pool().own_names())
 
     def lent_read(self, statement: BoundStatement) -> DirectResultStream:
         """``statement`` (one :meth:`lends`) read as a direct PostgreSQL source's read is
@@ -2522,7 +2570,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 for key, value in conninfo_to_dict(self._session_dsn).items()
                 if key not in ("host", "hostaddr", "port", "dbname", "user", "password")
             }
-            driver = PostgreSQLDriver()
+            driver = PostgreSQLDriver(wipe=_WIPE)
             _done(
                 driver.connect(
                     info.host,

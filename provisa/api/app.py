@@ -4589,6 +4589,10 @@ async def _rebuild_schemas_impl(
             rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
         )
         state.masking_rules = held_masks
+        # REQ-2281 (amended 2026-12-20): no key map of two domains by values its reader is masked.
+        from provisa.entities.governance import without_masked_pairs
+
+        without_masked_pairs(tables, state.masking_rules, {})
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import LINKS, served_ids

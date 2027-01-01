@@ -334,10 +334,15 @@ async def test_unresolvable_tables_list_no_system_or_derived_table(plane, monkey
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("route", "reader"), [("vetoed_pairs", "vetoes"), ("oversized_blocks", "blocks")]
+    ("route", "reader", "listed"),
+    [
+        ("vetoed_pairs", "vetoes", "vetoes"),
+        ("oversized_blocks", "blocks", "blocks"),
+        ("held_hub_rows", "held_hub_rows", "held"),
+    ],
 )
 async def test_identifier_conflicts_and_blocks_read_no_system_or_derived_domain(
-    plane, monkeypatch, route, reader
+    plane, monkeypatch, route, reader, listed
 ):
     """An entity fed only by a meta table or a derived table is read in no domain; one fed by a
     data table is read in its domain alone. The caller reads every kept value as it is: which
@@ -364,14 +369,16 @@ async def test_identifier_conflicts_and_blocks_read_no_system_or_derived_domain(
     async def read_rows(name, fed):
         asked.append((name, fed))
         # A vetoed pair carries the two rows it holds.
-        return [{"entity": name, "domain_id": d, "rows": [{"source_table": "orders"}]} for d in fed]
+        # A held hub row (REQ-2375) carries its key and the domains it gathers from.
+        held = {"entity": name, "hub_key": "k1", "rows": [{"source_table": "orders"}]}
+        return [{**held, "domain_id": d, "domains": [{"domain_id": d, "name": None}]} for d in fed]
 
     monkeypatch.setattr(entities_router.groundings, "entity_sources", entity_sources)
     monkeypatch.setattr(_entity_tables, reader, read_rows)
     monkeypatch.setattr("provisa.api._entity_admission.kept_reads", kept_reads)
     read = await getattr(entities_router, route)(_REQUEST, domains=None)
     assert asked == [("party", ["sales"])]
-    assert [(r["entity"], r["domain_id"]) for r in read[reader]] == [("party", "sales")]
+    assert [(r["entity"], r["domain_id"]) for r in read[listed]] == [("party", "sales")]
 
 
 @pytest.mark.asyncio
