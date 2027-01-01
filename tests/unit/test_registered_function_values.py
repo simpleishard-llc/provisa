@@ -113,7 +113,7 @@ async def test_a_call_is_given_the_value_beside_it(call, kind, value, expected):
     ((text, given),) = state.source_pools.calls
     assert len(given) == 1 and _same(given[0], expected)
     # The statement the source is sent is the same whatever the value: it is no part of the text.
-    assert "$1" in text and (value is None or str(value) not in text.replace("$1", ""))
+    assert "$1" in text and (not value or str(value) not in text.replace("$1", ""))
 
 
 async def test_each_statement_answered_apart_is_given_its_values_too():
@@ -133,9 +133,9 @@ async def test_values_reach_their_own_arguments():
 
 async def test_a_value_cast_to_text_is_its_text():
     state = _state("text", "text")
-    sql, params = _bind_parameters("SELECT greet(:n::text, CAST(:b AS TEXT))", {"n": 5, "b": True})
+    sql, params = _bind_parameters("SELECT greet(:n::text, CAST(:b AS TEXT))", {"n": -5, "b": True})
     await _pipeline.execute_sql_batch(sql, "reader", state, params=params)
-    assert state.source_pools.calls[0][1] == ["5", "true"]
+    assert state.source_pools.calls[0][1] == ["-5", "true"]
 
 
 async def test_an_argument_computed_from_a_value_is_refused_not_passed_as_its_sql():

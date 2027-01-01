@@ -161,9 +161,14 @@ def bound_argument(node: exp.Expression, params: list | None) -> exp.Expression:
             "a placeholder"
         )
     literal = _bound_literal(value, params)
-    if to is not None and to.this in exp.DataType.TEXT_TYPES and not isinstance(literal, exp.Null):
-        if not (isinstance(literal, exp.Literal) and literal.is_string):
-            return exp.Literal.string(literal.sql(dialect="postgres").lower())
+    if to is not None and to.this in exp.DataType.TEXT_TYPES:
+        # A number or a truth value cast to text is its text; a text, or null, is as it is.
+        if isinstance(literal, exp.Boolean):
+            return exp.Literal.string("true" if literal.this else "false")
+        if isinstance(literal, exp.Neg):
+            return exp.Literal.string("-" + literal.this.name)
+        if isinstance(literal, exp.Literal):
+            return exp.Literal.string(literal.name)
     return literal
 
 
