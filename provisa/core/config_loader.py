@@ -2554,7 +2554,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_table_arguments(config)
     _validate_read_names(config)  # REQ-1986
     _validate_row_materialize(config)
-    _validate_file_globs(config)
+    _validate_file_globs(config, await _stored_glob_sources(conn, config))
     _validate_delta(config)
     _validate_role_ttl(config)
     _validate_triggers(config)
@@ -3023,33 +3023,57 @@ def _validate_delta(config) -> None:  # REQ-874
             )
 
 
-def _validate_file_globs(config) -> None:  # REQ-788
+async def _stored_glob_sources(conn: "Connection", config) -> dict[str, dict]:  # REQ-788
+    """The stored sources, by id, of the config's tables whose source it does not declare: a
+    config may add a table to a source registered before it."""
+    declared = {s.id for s in config.sources}
+    wanted = {t.source_id for t in config.tables} - declared
+    return await source_repo.get_many(conn, sorted(wanted)) if wanted else {}
+
+
+def _validate_file_globs(config, stored_sources: dict[str, dict]) -> None:  # REQ-788
     """A files table that declares ``file_glob`` is one logical table over the files the glob
     matches under its source's path: they must share a column set, else ``schema.file_columns_differ``
     by name. A glob that matches nothing is a configuration error. The source must be a files
-    source (the only kind the glob read is defined for)."""
-    from provisa.file_source.files_glob import columns_of_file, matched_files, validate_glob_table
+    source (the only kind the glob read is defined for): one the config declares, else one of
+    ``stored_sources`` (:func:`_stored_glob_sources`). One that declares none is a file of its
+    source, reached through no link that leads out of it."""
+    from provisa.core import org_files
+    from provisa.core.secrets import resolve_secrets
+    from provisa.file_source.files_glob import (
+        columns_of_file,
+        matched_files,
+        require_table_inside,
+        validate_glob_table,
+    )
 
-    sources_by_id = {s.id: s for s in config.sources}
+    sources_by_id = {s.id: (s.type.value, s.path, s) for s in config.sources}
+    for row in stored_sources.values():
+        sources_by_id[row["id"]] = (row["type"], row["path"], row)
     for table in config.tables:
         glob = getattr(table, "file_glob", None)
         if not glob:
+            # A table that names no source is caught by the registration check.
+            src_type, path, _ = sources_by_id.get(table.source_id, (None, None, None))
+            if src_type == "files" and path:
+                at = org_files.resolve_path(resolve_secrets(path))
+                require_table_inside(at, table.table_name, None)
             continue
-        source = sources_by_id.get(table.source_id)
-        if source is None:
-            continue  # a table naming no declared source is caught by the FK/registration check
-        src_type = getattr(getattr(source, "type", None), "value", None)
+        if table.source_id not in sources_by_id:
+            raise ValueError(
+                f"table {table.table_name!r}: its source {table.source_id!r} is neither declared "
+                "in this config nor registered, so its file_glob has no files to match"
+            )
+        src_type, path, source = sources_by_id[table.source_id]
         if src_type not in ("files", "csv", "parquet"):
             raise ValueError(
                 f"table {table.table_name!r}: file_glob is defined only for a files source, "
                 f"not {src_type!r}"
             )
-        from provisa.core.secrets import resolve_secrets
-
         from provisa.file_source.cloud_drive import drive_storage_options
 
         options = drive_storage_options(source)  # REQ-2280: a onedrive:// or gdrive:// sign-in
-        files = matched_files(resolve_secrets(source.path or ""), glob, options)
+        files = matched_files(org_files.resolve_path(resolve_secrets(path or "")), glob, options)
         validate_glob_table(
             glob, files, lambda path: columns_of_file(path, storage_options=options)
         )
@@ -3235,10 +3259,12 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
         entity_column_rules,
         entity_exclusions,
         entity_groundings,
+        entity_held_decisions,
     )
 
     for entity_table in (
         entity_exclusions,
+        entity_held_decisions,
         entity_column_rules,
         entity_groundings,
         entities,  # its aliases go with it (ON DELETE CASCADE)

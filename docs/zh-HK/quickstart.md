@@ -2,6 +2,17 @@
 
 如想在不從原始碼建構的情況下試用 Provisa，請參閱[快速開始](index.md)：下載 macOS、Windows 或 Linux 安裝程式，然後執行 `provisa start`。
 
+如想改從 PyPI 試用示範，請在 Python 3.12 上執行：
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install provisa
+provisa run --demo
+```
+
+額外套件會加入功能：`provisa[vector]` 加入本機嵌入模型所依賴的程式庫（目錄搜尋、參考資料庫），`provisa[demo]` 加入示範的數據品質掃描所執行的檢查器。在 Linux 上，請在含有 `vector` 的安裝中加入 `--extra-index-url https://download.pytorch.org/whl/cpu`，以取得純 CPU 版的 torch。[CLI 參考](cli.md)更詳細地介紹了安裝。
+
 本指南介紹如何**從版本庫執行** Provisa，適用於開發、偵錯或貢獻程式碼。
 
 ---
@@ -34,7 +45,7 @@ cd provisa
 ./start-ui.sh
 ```
 
-在 Docker 服務啟動之前，指令碼會檢查 `.venv` 是否與 `uv.lock` 同步。如果不同步（例如在 `git pull` 帶來新增或變更的依賴項之後），它會立即結束，並印出修復指令：
+在 Docker 服務啟動之前，指令碼會檢查 `.venv` 是否與 `uv.lock` 同步。如果不同步（例如在 `git pull` 變更了依賴項之後），它會立即結束，並印出修復指令：
 
 ```
 .venv is out of step with uv.lock. Run:
@@ -101,7 +112,7 @@ Provisa running:
 
 ## 3. 連接數據來源 {: #3-connect-a-data-source }
 
-Provisa 會從 `config/` 讀取設定。新增一個來源檔案，例如 `config/sources/my-db.yaml`：
+Provisa 讀取一個設定檔，即 `PROVISA_CONFIG` 所指定的那個。把數據來源加到它頂層的 `sources:` 清單，把每張資料表加到頂層的 `tables:` 清單。全新安裝不啟用網域，因此每張資料表都存放在預設網域 `default` 之下；之後可在 Admin > Domains 啟用網域：
 
 ```yaml
 sources:
@@ -111,16 +122,21 @@ sources:
     port: 5432
     database: mydb
     username: myuser
-    password: ${MY_DB_PASSWORD}
-    tables:
-      - id: orders
-        publish: true
-        columns:
-          - name: id
-          - name: amount
-          - name: region
-          - name: customer_id
+    password: ${env:MY_DB_PASSWORD}
+
+tables:
+  - source_id: my-pg
+    domain_id: default
+    schema: public
+    table: orders
+    columns:
+      - {name: id, data_type: integer, visible_to: [analyst]}
+      - {name: amount, data_type: numeric, visible_to: [analyst]}
+      - {name: region, data_type: varchar, visible_to: [analyst]}
+      - {name: customer_id, data_type: integer, visible_to: [analyst]}
 ```
+
+每個欄位都寫明可以讀取它的角色（`visible_to`），並宣告自己的 `data_type`。載入器不會指派類型：檔案中沒有類型的欄位會在啟動時被拒絕。要讓類型從數據來源中偵測出來，請改從 UI 註冊資料表。
 
 設定環境變數後，後端會在下次重新載入時套用：
 

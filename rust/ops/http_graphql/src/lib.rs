@@ -17,6 +17,8 @@
 #[cfg(unix)]
 mod answer;
 #[cfg(unix)]
+pub mod bolt;
+#[cfg(unix)]
 pub mod core;
 #[cfg(unix)]
 mod front;

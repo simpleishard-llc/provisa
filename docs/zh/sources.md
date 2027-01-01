@@ -2,15 +2,16 @@
 
 ## 执行模型 {: #execution-model }
 
-每个查询最终都要经过联邦引擎，正是它让任意数据源都能与其他数据源联接。数据源怎样到达那里，取决于 Provisa 怎样访问它，据此每个数据源归入五组之一。
+每个查询最终都要经过联邦引擎，正是它让任意数据源都能与其他数据源联接。数据源怎样到达那里，取决于 Provisa 怎样访问它，据此每个数据源归入六组之一。
 
 | 类别 | 拥有直连驱动 | 拥有联邦连接器 | 示例 |
 | --- | --- | --- | --- |
 | **直连型** | 是 | 是 | PostgreSQL、MySQL、MariaDB、SingleStore、SQL Server、Oracle、DuckDB |
-| **仅联邦型** | 否 | 是 | Redshift、Druid、Exasol、Hive、Iceberg、Delta Lake、Hive（S3 支持） |
+| **仅联邦型** | 否 | 是 | Redshift、Exasol、Hive、Iceberg、Delta Lake、Hive（S3 支持） |
 | **直读型（副本）** | 是 | 是 | Snowflake、Databricks、ClickHouse — 驱动读取数据并落地一份副本；查询在活动引擎中针对该副本执行 |
 | **直连（无跨源连接器）** | 是 | 否 | Athena — 单数据源语句在 Athena 中整体执行；跨源联接会落地完整副本 |
-| **物化 → 联邦** | 否 | 否 | REST/OpenAPI、远程 GraphQL、gRPC、Neo4j Cypher、SPARQL、WebSocket、RSS、CSV、SQLite、Parquet、Ingest（推送接收器）、GovData、SharePoint、Salesforce、ServiceNow、云资源清单、Splunk、Qdrant、Azure Cosmos DB、Logs、Google Workspace、Microsoft 365、QuickBooks Online |
+| **由 Provisa 实时读取** | 否 | 由 Provisa 运行的读取器 | REST/OpenAPI、远程 GraphQL、OData、Power BI、Trino、Elasticsearch、Druid、Azure Cosmos DB、SharePoint、Salesforce、ServiceNow、Jira、云资源清单、Splunk、GovData |
+| **物化 → 联邦** | 否 | 否 | gRPC、Neo4j Cypher、SPARQL、WebSocket、RSS、CSV、SQLite、Parquet、Ingest（推送接收器）、Logs、Google Workspace、Microsoft 365、QuickBooks Online |
 
 **直连型**数据源通过自己的驱动回答只涉及它们的查询，耗时不到 100 毫秒，也不经过联邦引擎。它们保留完整的连接器，所以仍然通过引擎与其他数据源联接。
 
@@ -19,6 +20,8 @@
 **直读型（副本）**数据源有一个 DirectDriver，原生读取仓库数据（能用 Arrow 原生方式时就用），并把副本落地到活动引擎的物化存储中。之后查询针对该副本执行。参见[作为命名数据源的仓库](#warehouses-as-named-sources)。
 
 **直连（无跨源连接器）**数据源有一个 DirectDriver，在数据源内整体执行单数据源语句，所有过滤条件、列和限制都会下推。它们没有 Trino 连接器，所以当语句把其中一个与其他数据源联接时，驱动会读取数据并落地一份副本，联接在活动引擎中针对该副本执行。
+
+**由 Provisa 实时读取**的数据源，经由 Provisa 为其运行的读取器访问。读取器使用 PostgreSQL 协议，因此 DuckDB、PostgreSQL 和 ClickHouse 引擎会像附加 PostgreSQL 数据库一样附加它，事先无需复制任何数据。凡是数据源能够精确执行的筛选、列和行数限制，读取器都会发送给数据源，其余由引擎执行。在 Trino 引擎上，如果 Trino 自带该数据源的连接器，例如 Elasticsearch 或 Druid，则通过该连接器读取。无法附加读取器的引擎会落地副本。
 
 **物化**数据源同样没有联邦连接器。Provisa 在启动时或查询时获取其数据，并缓存为 S3 或 PostgreSQL 中的 Parquet。联邦引擎从那里访问它们，进行跨数据源查询。
 
@@ -129,7 +132,7 @@ Detect 是表单上的一个按钮。它对表单所描述的连接，在活动�
 | `athena` | AthenaDriver | — | athena | 部分（INSERT 始终可用；UPDATE/DELETE/MERGE 仅限 Iceberg 表） | 无服务器 S3 查询；单数据源语句完整在 Athena 中执行；跨源联接落地副本；`federation_hints` 中必填 `region` |
 | `fabric` | MssqlWarehouseDriver | — | tsql | Federated | Microsoft Fabric Warehouse；基于 TDS 的 T-SQL，Azure AD 身份验证；落地副本 |
 | `synapse` | MssqlWarehouseDriver | — | tsql | Federated | Azure Synapse SQL；基于 TDS 的 T-SQL，Azure AD 身份验证；落地副本 |
-| `trino` | SQLAlchemyDriver | — | — | Federated | 通过 SQLAlchemy trino 方言读取远程 Trino/Presto 协调器；在任意引擎上落地副本 |
+| `trino` | SQLAlchemyDriver | — | — | Federated | 实时读取的远程 Trino 或 Presto 协调器。`database` 为 `catalog` 或 `catalog/schema`。端口 443 使用 HTTPS。密码是对保管库或环境变量的引用 |
 
 #### `athena`
 
@@ -209,9 +212,9 @@ MotherDuck 数据源只由 DuckDB 和 Postgres 引擎提供服务。其他引擎
 | Source Type | Direct Driver | Connector Name | Dialect | Mutations | Notes |
 | ------------ | -------------- | ----------------- | ----------------- | ----------- | ------- |
 | `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federated | 通过 clickhouse-connect（HTTP）读取；启用 TLS 时在 `federation_hints` 中设置 `secure: "true"`；`native_port` 供 PostgreSQL 引擎以二进制方式挂接 |
-| `druid` | — | druid | druid | No | — |
+| `druid` | — | druid (Trino) | druid | No | 从 `host` 和 `port` 处的 broker 实时读取。在 Trino 引擎上由 Trino 的连接器读取 |
 | `exasol` | — | exasol | exasol | No | — |
-| `elasticsearch` | HTTP (native engines) | elasticsearch (Trino) | — | No | 在 Trino 上，连接器读取该数据源，其属性来自该类型的映射 DSL；在其他所有引擎上，Provisa 通过 HTTP 读取索引（Register Table 使用索引和映射，落地时使用滚动读取）并落地这些行 |
+| `elasticsearch` | — | elasticsearch (Trino) | — | No | 实时读取。其表为集群的索引、索引别名，以及您在 `mapping.tables` 中定义的表，列来自索引映射。在 Trino 引擎上由 Trino 的连接器读取，其属性来自该类型的映射 DSL |
 | `pinot` | — | pinot | — | No | Trino `pinot` 连接器；`pinot.controller-urls` = Pinot 控制器的 host:port |
 
 ### Data Lake / Open Table Formats {: #data-lake-open-table-formats }
@@ -229,9 +232,10 @@ MotherDuck 数据源只由 DuckDB 和 Postgres 引擎提供服务。其他引擎
 
 `mongodb`、`cassandra` 和 `redis` 都拥有 Trino 连接器（`redis` 的属性由该类型的映射 DSL 构建）。
 
-| Source Type | Connector Name | Mutations |
-| ------------ | ----------------- | ----------- |
-| `mongodb` | mongodb | No |
+| Source Type | Connector Name | Mutations | Notes |
+| ------------ | ----------------- | ----------- | --- |
+| `mongodb` | mongodb (Trino) | No | 在 DuckDB 引擎上，集合从副本读取。请在数据源或表上设置 `cache_ttl`，或使用 `change_signal: native`；两者都没有时，读取会被拒绝 |
+| `cosmosdb` | — | No | 实时读取。`host` 是账户终结点。使用账户密钥登录，或使用 Microsoft Entra 服务主体登录：将 `federation_hints.auth` 设为 `entra`，并设置 `federation_hints.tenant_id` 和 `federation_hints.client_id`。Cosmos DB 不保存架构，因此表的列就是您注册的列 |
 | `cassandra` | cassandra（Trino）；在其他所有引擎上通过 cassandra-driver 进行 CQL 读取 | No | Keyspace 即为 schema；Register Table 列出某个 keyspace 的表，并根据集群的 schema 元数据为列定型（分区键作为主键）；`cassandra` extra 安装该驱动 |
 | `redis` | redis（Trino）；在其他所有引擎上通过 redis-py 进行无 HTTP 读取 | No | 键前缀 `<table>:*` 即为一张表，一个 hash 即为一行；Register Table 列出存在的前缀，并根据前缀的 hash 为其列定型（`mapping.tables` 条目可覆盖模式、键列、值类型和列） |
 
@@ -385,6 +389,12 @@ WHERE s._nf_k = 3
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+`files` 数据源只读取其路径之下的内容：
+
+- **指向单个文件的路径**只包含该文件。要读取它旁边的文件，请给出文件夹。
+- **表的文件模式**相对于数据源的文件夹。跳出该文件夹、自行指定位置或包含 `${` 的模式会被拒绝。
+- **指向文件夹之外的链接**不会被跟随。通过这种链接到达的表会被拒绝，消息会指明该链接。数据源的其他表仍可读取。
 
 任何 `files` 数据源也可以在其 mapping 中声明 `crawl`，设置与 [Wikipedia](#wikipedia) 下列出的相同：此时数据源会先读取网页，并将每个 HTML 数据表和每个链接的 CSV、TSV、Excel、JSON、DOCX 或 PPTX 文件作为表落地到其目录中。抓取不会落地 Parquet 文件。请下载该文件，并将其注册为 `parquet` 数据源。
 
@@ -686,7 +696,7 @@ Provisa 知道这些语言版本的"See also"标题：`en`、`de`、`es`、`it`�
 
 ### Enterprise SaaS Connectors {: #enterprise-saas-connectors }
 
-Google Workspace 和 Microsoft 365 由各自的加载器读取；参见 [Google Workspace 和 Microsoft 365](#google-workspace-and-microsoft-365)。SharePoint、Salesforce、ServiceNow、Jira、云资源清单和 Splunk 通过以独立进程运行、使用 PostgreSQL 协议通信的驱动读取（`pgwire-sharepoint`、`pgwire-salesforce`、`pgwire-servicenow`、`pgwire-jira`、`pgwire-cloudops`、`pgwire-splunk`），所以它们都没有直连驱动。在 DuckDB 引擎上，驱动的端点通过 postgres 扩展实时挂载：Register Table 从已挂载的目录中列出连接器的表，查询就地读取连接器，过滤和投影会下推给它。其他所有引擎都把数据行落地到物化存储中用于联邦。驱动包按操作系统和架构从固定版本的 release 中获取（`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`；macOS arm64、Linux x86_64、Windows x86_64）。运营方也可以在 Admin → 设置 → 连接器服务器中，按连接器指定一个为本主机构建的包文件夹（`connectors.<connector>.bundle_dir`）；参见 [Admin](admin.md)。五个 Trino 连接器（Jira 没有）始终按不区分大小写的方式匹配名称，与各产品自身一致。
+Google Workspace 和 Microsoft 365 由各自的加载器读取；参见 [Google Workspace 和 Microsoft 365](#google-workspace-and-microsoft-365)。SharePoint、Salesforce、ServiceNow、Jira、云资源清单和 Splunk 通过以独立进程运行、使用 PostgreSQL 协议通信的驱动读取（`pgwire-sharepoint`、`pgwire-salesforce`、`pgwire-servicenow`、`pgwire-jira`、`pgwire-cloudops`、`pgwire-splunk`），所以它们都没有直连驱动。在 DuckDB、PostgreSQL 和 ClickHouse 引擎上，驱动的端点作为 PostgreSQL 服务器实时挂载：Register Table 从已挂载的目录中列出连接器的表，查询就地读取连接器，过滤和投影会下推给它。其他所有引擎都把数据行落地到物化存储中用于联邦。驱动包按操作系统和架构从固定版本的 release 中获取（`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`；macOS arm64、Linux x86_64、Windows x86_64）。运营方也可以在 Admin → 设置 → 连接器服务器中，按连接器指定一个为本主机构建的包文件夹（`connectors.<connector>.bundle_dir`）；参见 [Admin](admin.md)。五个 Trino 连接器（Jira 没有）始终按不区分大小写的方式匹配名称，与各产品自身一致。
 
 #### `sharepoint`
 
@@ -1065,7 +1075,7 @@ GitHub 和 GitLab 是由 `graphql_remote` 承载的品牌数据源：每个都�
 
 #### Shopify {: #shopify }
 
-Shopify 是由 `graphql_remote` 承载的品牌数据源，基于商店的 Admin GraphQL API。表单要求商店名称（其管理地址中 `.myshopify.com` 之前的部分）、API 版本（默认填入 `2026-10`，即取得随附架构时最新的稳定版本）和 Admin API 访问令牌，令牌在 `X-Shopify-Access-Token` 请求头中发送。终结点是 `https://<store>.myshopify.com/admin/api/<version>/graphql.json`。添加数据源会检查令牌，不注册任何表；它的表在命名空间 `shopify` 下提供。Shopify 为每次查询定价，并拒绝超过 1,000 点的查询，因此表按注册时所选的列定价，超出时会带着 Shopify 给出的数字被拒绝；被限流的读取会按 Shopify 说它的桶所需的时间等待。参见[远程架构：Shopify](remote-schemas.md#shopify)。尚未针对实际商店读取过。
+Shopify 是由 `graphql_remote` 承载的品牌数据源，基于商店的 Admin GraphQL API。表单要求商店名称（其管理地址中 `.myshopify.com` 之前的部分）、API 版本（默认填入 `2026-10`，即取得随附架构时最新的稳定版本）和 Admin API 访问令牌，令牌在 `X-Shopify-Access-Token` 请求头中发送。终结点是 `https://<store>.myshopify.com/admin/api/<version>/graphql.json`。添加数据源会检查令牌，不注册任何表；它的表在命名空间 `shopify` 下提供。Shopify 为每次查询定价，并拒绝超过 1,000 点的查询，因此表按注册时所选的列定价，超出时会带着 Shopify 给出的数字被拒绝；被限流的读取会按 Shopify 说它的桶所需的时间等待。参见[远程架构：Shopify](remote-schemas.md#shopify)。
 
 #### Stripe {: #stripe }
 
@@ -1875,6 +1885,8 @@ auth:
 
 `assignments_source: claims` 从 JWT claims 中读取角色分配。`assignments_source: provisa` 从 Provisa 自身的分配存储中读取。
 
+有多个组织时，请将 `default_assignments` 留空。每个人的角色来自其邀请或其管理员。
+
 使用 `firebase` 时，把 Provisa 读取的关于某人的所有内容都放进账号的自定义 claims，用 Admin SDK 的 `set_custom_user_claims` 设置：`roles`、权限列表，以及行规则所比较的属性。当 pgwire 或 Bolt 连接保持打开时，以及当订阅运行且其角色来自 claims（`assignments_source: claims`）或设置了 `auth.directory` 时，Provisa 会再次读取该账号。只存在于令牌中的 claim（例如传给 `create_custom_token` 的，或由阻塞函数添加的）不在账号上。此时连接或订阅会结束，并要求此人重新登录。当账号上的某个 claim 被更改或移除时，也是如此。
 
 ---
@@ -2197,6 +2209,7 @@ sources:
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### 跨数据源查询 {: #cross-source-query }

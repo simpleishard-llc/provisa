@@ -1,8 +1,6 @@
 # Admin GraphQL API Reference
 
-The admin GraphQL API is Provisa's configuration plane. It is the API the admin web app calls for every management operation: creating sources, registering tables, defining relationships, configuring RLS rules, and everything else that shapes the model.
-
-**Mount point:** `POST /admin/graphql`
+The admin GraphQL API is Provisa's configuration plane. The admin web app calls it for every management operation, from creating a source to setting a row rule. Send requests to `POST /admin/graphql`.
 
 This is not the same API as the data plane at `/data/graphql`. The data plane serves end-user queries over registered domains and is described by the SDL at `/data/sdl`. The admin API configures what that schema looks like and who may see what.
 
@@ -14,19 +12,19 @@ The admin web app uses Apollo Client, pointed at `${API_BASE}/admin/graphql`.
 
 Every request carries a bearer token (fetched fresh from the auth provider on each call), an `X-Org-Id` header when multi-tenant, and an `X-Env` header when serving a branch environment.
 
-The schema is assembled from two `@strawberry.type` classes, `Query` from `schema_query.py` and `Mutation` from `schema_mutation.py`, and wrapped in a `ModelCommitExtension` that records every mutation against the current environment branch.
+Every mutation is recorded as a commit on the current environment's branch.
 
 ---
 
 ## Authorization
 
-**Dev mode:** when no auth is configured and every request arrives as an anonymous principal, all capability checks are skipped. This keeps a local install functional without auth setup.
+**Dev mode.** When no auth is configured, every request arrives as an anonymous principal and capability checks are skipped, so a local install works without auth setup.
 
-**Capability gates:** production deployments enforce named capabilities. The specific right required by each field is noted inline. Calling a mutation without the required capability raises a `PermissionError`. The platform administrator role bypasses all capability checks.
+**Capabilities.** A deployment with auth enforces named capabilities. Each field below names the right it needs. Calling a mutation without the required capability raises a `PermissionError`. The platform administrator role bypasses all capability checks.
 
-**Domain gates:** several mutations also check the domain the object belongs to. A caller scoped to `sales` cannot register a table into `finance`, queue an RLS rule for it, or create a relationship whose source table lives in a domain they do not hold. Views are further constrained: every table the view SQL reads must be within the caller's domains, because free-hand SQL otherwise gives a member access to data outside their scope.
+**Domains.** Several mutations also check the domain the object belongs to. A caller scoped to `sales` cannot register a table into `finance`, queue an RLS rule for it, or create a relationship whose source table lives in a domain they do not hold. Every table a view's SQL reads must also be within the caller's domains. Otherwise free-hand SQL would give a member data outside their scope.
 
-**Role inheritance:** a parent role's capabilities are inherited by child roles. `createRole` and `deleteRole` refuse cycles and prevent deleting a role that has heirs.
+**Role inheritance.** A parent role's capabilities are inherited by child roles. `createRole` and `deleteRole` refuse cycles and prevent deleting a role that has heirs.
 
 ---
 
@@ -73,7 +71,7 @@ query {
 }
 ```
 
-`passwordRef` is a `${secret:NAME}` reference into the org vault, never the literal credential.
+`passwordRef` is a `${secret:NAME}` reference into the org vault. The credential itself is never returned.
 
 #### `source(id: String!) → SourceType`
 
@@ -124,13 +122,17 @@ Each `RegisteredTableType` exposes computed sub-fields:
 
 #### `refreshPolicyPreview(...) → RefreshPolicySummaryType`
 
-Preview the effective refresh/serving summary for *draft* (unsaved) table knobs, so the top-of-form summary updates as fields change without persisting anything. Same derivation as `refreshPolicySummary` above.
+Preview the effective refresh/serving summary for *draft* (unsaved) table settings, so the top-of-form summary updates as fields change without persisting anything. Same derivation as `refreshPolicySummary` above.
 
 Arguments: `sourceId`, `domainId`, `schemaName`, `tableName`, `cacheTtl`, `replicate`, `loadProtected`, `offPeakWindow`, `offPeakTz`, `changeSignal`.
 
 #### `columnDependents(tableId: String!, renamed: [String!], removed: [String!]) → [ColumnDependentsType!]!`
 
 Artifacts that a pending alias rename or column drop would break. It is advisory. The admin UI shows this before saving and the administrator decides. Must be called *before* saving, because the dependents were authored against the exposed name the column currently carries.
+
+#### `embeddingEstimate(sourceId: String!, schemaName: String!, tableName: String!, columns: [String!]!) → EmbeddingEstimateType!`
+
+What embedding the text of these columns would take. Each column has its number of texts and about how many tokens they make. The answer also gives the rate the model works at, its price where one is set, and the service the text is sent to. `status` says whether the rows were counted, estimated or not read. Requires `table_registration`.
 
 #### `tableAccess(tableId: Int!, role: String!) → TableAccessType!`
 
@@ -425,7 +427,7 @@ Register several tables in one action. Each input is registered by `registerTabl
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
-Update an existing table's alias, description, column metadata, MV settings, live-delivery config and the settings the input carries (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `approvalHook`, `draft`), in one transaction, so a refusal of any one saves nothing. A setting left out, of the table or of one of its columns, keeps its stored value. Null, or an empty list, clears it; null for a setting that cannot be empty (`enableAggregates`, `materialize`, `approvalHook`) is refused by name (`schema.table_setting_null`). Requires `table_registration`.
+Update an existing table's alias, description, column metadata, MV settings, live-delivery config and the settings the input carries (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `approvalHook`, `draft`), in one transaction, so a refusal of any one saves nothing. A setting left out, of the table or of one of its columns, keeps its stored value. Null, or an empty list, clears it; null for a setting that cannot be empty (`enableAggregates`, `materialize`, `approvalHook`) is refused (`schema.table_setting_null`). Requires `table_registration`.
 
 The input carries the `version` the table was read at (the `version` field of `tables`). The update is refused, and stores nothing, when it names no version (`schema.version_missing`) or when the table changed after that version (`schema.version_stale`, whose `params.changed` names what changed). A change to the table's write grants refuses only an update that carries `writeGrants`. The answer's `params.version` is the version to send with the next update.
 
@@ -475,7 +477,7 @@ Sugar for registering a star-schema fact. Lowers to an aggregate MV, creates dim
 
 #### `createRelationship(input: RelationshipInput!) → MutationResult`
 
-Create a relationship. The gate checks the source table's domain (not the target's). A cross-domain edge is stored with `needsReview: true`. A caller lacking `create_relationship` is queued as a creation request. Junction (many-to-many) edges require matching key-list lengths. Refused by name, before anything is written: an id that exists (`schema.relationship_id_taken`); a table name that resolves to no registered table or to more than one (`schema.relationship_unknown_source`, `_target`, `_junction`, `schema.relationship_ambiguous_table`); a Cypher alias or a GraphQL alias another relationship of the same source table holds (`schema.relationship_alias_taken`, `schema.relationship_graphql_alias_taken`). A table is named by its virtual name: its alias when it has one.
+Create a relationship. The gate checks the source table's domain (not the target's). A cross-domain edge is stored with `needsReview: true`. A caller lacking `create_relationship` is queued as a creation request. Junction (many-to-many) edges require matching key-list lengths. Refused before anything is written: an id that exists (`schema.relationship_id_taken`); a table name that resolves to no registered table or to more than one (`schema.relationship_unknown_source`, `_target`, `_junction`, `schema.relationship_ambiguous_table`); a Cypher alias or a GraphQL alias another relationship of the same source table holds (`schema.relationship_alias_taken`, `schema.relationship_graphql_alias_taken`). A table is named by its virtual name: its alias when it has one.
 
 #### `updateRelationship(input: RelationshipInput!) → MutationResult`
 
@@ -575,7 +577,7 @@ Assign a tag to a source, table, column, relationship, or command. Enforces the 
 mutation { assignTag(input: {tagId: "pii", objectType: "term", termId: 12}) { success code params } }
 ```
 
-On a column, `alsoTerm: true` puts the tag on the column's term instead. The result's `params.covers` says how many columns the tag reaches: for a column, how many other columns its term holds; for a term, how many it holds. Refused by name: a tag other than `pii` on a term (`tag.not_on_terms`), a term that isn't a Property (`tag.term_not_property`), a draft term (`tag.term_not_live`, "Define *term* to mark it"), and, with `alsoTerm`, a key column (`tag.key_column`) or a column with no term (`tag.column_has_no_term`). A column marked directly needs a reason.
+On a column, `alsoTerm: true` puts the tag on the column's term instead. The result's `params.covers` says how many columns the tag reaches: for a column, how many other columns its term holds; for a term, how many it holds. Refused: a tag other than `pii` on a term (`tag.not_on_terms`), a term that isn't a Property (`tag.term_not_property`), a draft term (`tag.term_not_live`, "Define *term* to mark it"), and, with `alsoTerm`, a key column (`tag.key_column`) or a column with no term (`tag.column_has_no_term`). A column marked directly needs a reason.
 
 #### `unassignTag(input: TagAssignmentInput!) → MutationResult`
 
@@ -785,6 +787,8 @@ The core table registration input. Key fields beyond the basics:
 | `mvGrain` | Snapshot grain: `daily`, `weekly`, `monthly`, `annual`, or custom `3WE` / `LFR` |
 | `viewSql` | SQL for a derived view |
 | `viewMetrics` | Declarative metric-composed view spec; mutually exclusive with `viewSql` |
+| `computedColumns` | The table's [computed columns](modeling.md#computed-columns), `[{ name, expression }]`, checked on save |
+| `freshnessGate` | Whether each read checks that the replica is fresh first; `null` inherits the source's value |
 | `dqContract` | YAML/JSON data quality contract text |
 | `queryTemplate` | Cypher for a Neo4j table |
 | `live` | Live delivery config for SSE/Kafka push |

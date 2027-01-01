@@ -438,7 +438,7 @@ La herencia de roles resuelve la cadena para las tres. Si una respuesta devuelve
 
 ## Muestreo {: #sampling }
 
-Cada rol recibe una muestra de los resultados, 100 filas de forma predeterminada, salvo que tenga la capacidad `full_results`. El tamaño se fija con `server.limits.default_row_limit` o con la variable de entorno `PROVISA_DEFAULT_ROW_LIMIT`.
+Cada rol recibe una muestra de los resultados, 100 filas de forma predeterminada, salvo que tenga la capacidad `full_results`. El tamaño se fija con `server.limits.default_row_limit` o la variable de entorno `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Registro de auditoría {: #audit-logging }
 
@@ -675,7 +675,7 @@ Cada superficie identifica a quien llama mediante el mismo proveedor, así que u
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | mediante un proxy de terminación |
 | pgwire | campo de contraseña (texto plano o SCRAM) | campo de contraseña, despliegues OIDC | campo de contraseña | sí |
 | Bolt | esquema `basic` | esquema `bearer` | esquema `bearer` | sí |
-| Arrow Flight | — | `token` en el handshake o en el payload del ticket; cabecera de llamada `authorization: Bearer` en `list_flights`, `get_flight_info` y `get_schema` | igual | sí |
+| Arrow Flight | — | `token` en el payload del ticket; cabecera de llamada `authorization: Bearer` en `list_flights`, `get_flight_info`, `get_schema` y todas las llamadas de Flight SQL; el handshake no acepta ninguna credencial | igual | sí |
 | gRPC | — | metadatos `authorization` | metadatos `authorization` | sí |
 | Airport (extensión `airport` de DuckDB, opcional) | — | `authorization: Bearer` (el `auth_token` del secreto) | igual | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | mediante un proxy de terminación |
@@ -720,9 +720,9 @@ Las sustituciones por protocolo siguen la misma nomenclatura que los ajustes TLS
 
 ### Versiones de TLS {: #tls-versions }
 
-Cada listener que Provisa termina (la API HTTP y la UI, pgwire, Bolt, MCP, gRPC y Arrow Flight) acepta TLS 1.2 y TLS 1.3, y rechaza TLS 1.0 y 1.1. Provisa no fija por sí misma ninguna versión de protocolo ni lista de cifrados. Los listeners HTTP, pgwire y Bolt usan los valores predeterminados de servidor de `ssl` de Python (mínimo TLS 1.2). gRPC y Arrow Flight usan los valores predeterminados de gRPC (mínimo TLS 1.2). Las versiones no son configurables.
+Cada listener que Provisa termina (la API HTTP y la UI, pgwire, Bolt, MCP, gRPC y Arrow Flight) acepta TLS 1.2 y TLS 1.3, y rechaza TLS 1.0 y 1.1. Provisa no fija por sí misma ninguna versión de protocolo ni lista de cifrados. Los listeners pgwire y Bolt usan los valores predeterminados de servidor de `ssl` de Python (mínimo TLS 1.2). gRPC y Arrow Flight usan los valores predeterminados de gRPC (mínimo TLS 1.2). Las versiones no son configurables.
 
-**Cambio previsto en el listener HTTP.** Provisa incluye un listener HTTP compilado, pero está desactivado, así que HTTPS se comporta como se describe arriba. Una versión posterior lo activa. Desde entonces, la API HTTP y la UI rechazan un cliente TLS 1.2 que ofrezca solo suites de cifrado DHE o CBC. Un cliente TLS 1.2 necesitará una suite ECDHE con AES-GCM o ChaCha20-Poly1305. Los clientes TLS 1.3 no se ven afectados, y tampoco los demás listeners.
+**Clientes TLS 1.2 del listener HTTP.** Un listener compilado sirve la API HTTP y la UI. Acepta un cliente TLS 1.2 que ofrezca una suite ECDHE con AES-GCM o ChaCha20-Poly1305, y rechaza uno que ofrezca solo suites de cifrado DHE o CBC. Los clientes TLS 1.3 no se ven afectados, y tampoco los demás listeners. En Windows, el listener HTTP también usa los valores predeterminados de `ssl` de Python.
 
 ### Limitación de inicios de sesión {: #login-throttling }
 

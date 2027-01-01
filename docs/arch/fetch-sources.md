@@ -22,9 +22,8 @@ the hosts a dependency reaches by its own default, which no URL in Provisa's cod
 | What | From | Pip path | Registry home |
 |---|---|---|---|
 | `provisa` wheel | PyPI | yes | PyPI |
-| `provisa-duckdb-ext` (non-core DuckDB extensions, Query.Farm crypto and airport) | PyPI | yes | PyPI |
+| `provisa-duckdb-ext` (every DuckDB extension, Query.Farm crypto and airport among them) | PyPI | yes | PyPI |
 | `provisa-notebook` (Pyodide), `provisa-client` | PyPI | yes | PyPI |
-| `duckdb-extension-*` (postgres_scanner, httpfs, sqlite_scanner, iceberg, azure, delta, avro) | PyPI, third-party wheels | yes | PyPI already; later Provisa's own per-extension projects |
 | `torch` (vector extra) | PyPI; Linux docs add `download.pytorch.org/whl/cpu` | yes | PyPI; the CPU index is a PyPI-protocol remote an Artifactory can proxy |
 | every other declared dependency | PyPI | yes | PyPI already |
 | `provisa-pg-ext` (FDW bundle, optional) | PyPI | optional | PyPI |

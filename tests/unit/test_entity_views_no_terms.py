@@ -52,6 +52,8 @@ async def _conn(control_plane):
 
 
 def _view(kind: str) -> served.ServedTable:
+    if kind == served.PAIRS:  # named by its two domains, a table of the first
+        return served.pair_table(SOURCE_DOMAIN, "sales")
     key = SOURCE_DOMAIN if kind in (served.LINKS, served.EDGES) else ENTITY
     return served.entity_view(kind, key)
 

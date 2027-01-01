@@ -89,14 +89,14 @@ fn a_value_is_held_as_its_column_declares_it() {
 }
 
 #[test]
-fn a_value_its_column_cannot_hold_is_refused_as_python_refuses_it() {
+fn a_value_its_column_cannot_hold_is_refused_by_column_and_type() {
     assert_eq!(
         read(r#"[{"whole": "1.5"}]"#).unwrap_err(),
-        "ValueError: invalid literal for int() with base 10: '1.5'"
+        "ValueError: column 'whole' was given a value that is not of type integer"
     );
     assert_eq!(
         read(r#"[{"real": "wide"}]"#).unwrap_err(),
-        "ValueError: could not convert string to float: 'wide'"
+        "ValueError: column 'real' was given a value that is not of type number"
     );
     // Read by Python's int and refused by the Arrow field: refused with its batch.
     let batches = read(r#"[{"whole": 9223372036854775808}]"#).unwrap();

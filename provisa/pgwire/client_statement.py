@@ -41,10 +41,27 @@ class ClientStatement:
     (``sql_validator.READ``, which the pipeline validates and governs) and the PostgreSQL reading
     of that one parse (``sql_validator.as_postgres``), which the protocol steps read."""
 
-    __slots__ = ("_as_written", "_error", "_read", "_tree", "text")
+    __slots__ = (
+        "_as_written",
+        "_error",
+        "_names_written",
+        "_read",
+        "_tree",
+        "_written_from",
+        "text",
+    )
 
-    def __init__(self, text: str, tree: exp.Expr | None = None) -> None:
+    def __init__(
+        self,
+        text: str,
+        tree: exp.Expr | None = None,
+        *,
+        written_from: ClientStatement | None = None,
+    ) -> None:
+        """``written_from``: the statement a step of Provisa's wrote this one from."""
         self.text = text
+        self._written_from = written_from
+        self._names_written: frozenset[str] | None = None
         self._tree = tree
         # Only a statement read from its own text has a reading as written: one a step wrote from
         # another (``tree`` given) reaches the pipeline as its text.
@@ -117,7 +134,26 @@ class ClientStatement:
         its PostgreSQL text; this statement itself where ``tree`` is unchanged."""
         if tree == self._tree:
             return self
-        return ClientStatement(tree.sql(dialect="postgres"), tree)
+        return ClientStatement(tree.sql(dialect="postgres"), tree, written_from=self)
+
+    def names_written(self) -> frozenset[str]:
+        """The names, in lower case, of the functions the steps that wrote this statement from the
+        client's wrote calls of and the statement they wrote it from called none of: each call of
+        one here is Provisa's own (REQ-870). A name the client's statement calls is never one, so
+        what its caller calls is judged as its caller's; nor is any where either text could not be
+        read, which tells nothing of who wrote what. Empty for a statement as it arrived."""
+        if self._written_from is None:
+            return frozenset()
+        if self._names_written is None:
+            from provisa.compiler.called_functions import names_called
+
+            tree, source = self.tree(), self._written_from.tree()
+            if tree is None or source is None:
+                added = frozenset()
+            else:
+                added = names_called(tree) - names_called(source)
+            self._names_written = added | self._written_from.names_written()
+        return self._names_written
 
 
 _T = TypeVar("_T")

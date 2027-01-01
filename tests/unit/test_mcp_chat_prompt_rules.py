@@ -57,6 +57,19 @@ class TestTheAdminApi:  # REQ-2114
         assert "Make every change with admin_mutation" in s
         assert "exactly as on the admin page" in s
 
+    def test_a_refused_change_is_put_right_and_never_proposed_as_it_was(self):
+        """REQ-2114 (amended 2026-12-31), issue 468."""
+        s = _flat(chat_mod._SYSTEM)
+        assert "Select success, message and code in every mutation" in s
+        assert "propose the corrected change with admin_mutation, without asking whether to" in s
+        assert "Never propose the same change again as it was refused" in s
+        assert "say once what was refused and why, and stop" in s
+        assert "report its answer as it came" not in s
+
+    def test_a_relationships_tables_are_given_by_name_or_id(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "sourceTableId, targetTableId and viaTable (each a registered table's name or" in s
+
     def test_rest_actions_and_relationship_discovery_are_reached(self):
         s = _flat(chat_mod._SYSTEM)
         assert "found with admin_rest_routes and reached with admin_request" in s
@@ -210,7 +223,7 @@ class TestClaimsAndFailures:
 
     def test_a_provisa_error_is_said_quoted_and_worked_around(self):
         s = _flat(chat_mod._SYSTEM)
-        assert "'Binder Error', an internal column such as _nf_query) -- is a Provisa error" in s
+        assert "'Binder Error') -- is a Provisa error" in s
         assert "say so, quote it, and offer a working way to the same answer" in s
         assert "never a step for the user to fix it" in s
 

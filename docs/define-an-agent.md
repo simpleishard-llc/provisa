@@ -1,8 +1,14 @@
 # Define an agent
 
-An agent answers questions about one subject, using the domains and commands you give it. You define one on the **Commands** page: choose **Command** to add one and pick **Agent** as the type. The form needs a name, a domain and at least one role. The other tabs can wait, and nothing exists until you save.
+An agent answers questions about one subject, using the domains and commands you give it. You define one on the **Commands** page: choose **Command** to add one and pick **Agent** as the type. **Agent** on the Agents page opens the same form. The form needs a name, a domain and at least one role. The other tabs can wait, and nothing exists until you save.
 
 To start from an agent you already have, open it and choose **Duplicate**.
+
+## Start from the one Provisa ships
+
+**Ask your data** is on the Agents page of every installation. It answers a question with a short summary and a chart or table. Below them you can see the query in each language and how the agent got there.
+
+You can't change it, but **Copy** starts a new agent from it. That is often quicker than starting empty, because the copy already has a working page and instructions.
 
 ## Name, domain and roles
 
@@ -67,6 +73,8 @@ The arrows move a step up or down. Renaming a step also renames it in the later 
 
 Saving is refused, with the reason, when the steps cannot run. For example, a step may take a value only from a step before it, and every result needs a step that gives it. For now, a step done by the model must be the only step.
 
+You can also get the steps from a conversation that went well. Send it to `POST /admin/agent-definitions/<name>/plan`, and the reply holds its steps. Read them, change what you need, and save them as the agent's.
+
 ## Instructions and skills
 
 Instructions tell the agent how to work, such as which definitions to use and how to word an answer. They come after Provisa's own rules and cannot remove them. An MCP client that connects to the agent's address receives the same instructions and decides for itself how to use them.
@@ -101,6 +109,8 @@ An image comes from one of two places. Provisa can draw a bar chart from a resul
 
 On the **Instructions** tab, **When to update the results** says which requests should change them. The agent goes by meaning, so other words that ask for the same thing count too. A question about the results leaves them as they are.
 
+You can also make a result from a conversation. Under an answer that ran a query, choose to add it to the page as a table or a chart. The answer becomes a result of the agent, named after the table it reads. It opens with the rows of that query, and later messages change it along with the other results. Anything that calls the agent gets it too. This needs the right to change the agent.
+
 ## Values asked with the question
 
 An agent can ask for typed values beside the question, such as a region or a date. People fill them in on the page. Programs pass them as arguments when they call the agent.
@@ -122,13 +132,17 @@ The **Page** tab lays out the agent's page beside a live view with sample result
 
 **Views** chooses what the page offers and what it opens in. Results shows what the agent keeps up to date. Chat shows the whole conversation. With **Automatic**, the page offers both when the agent has results or its layout shows data, and Chat alone otherwise. A person who comes back finds the view they used last.
 
+In Results, open an earlier update to make its results current again. A side question leaves the results alone.
+
+Once a conversation has started, Results has one place to type: the box under the conversation. The question box stays only to hold the values and choices set beside a question, if there are any.
+
 An agent with no layout gets a plain page. Choose **Lay the page out** to start from that page and change it.
 
 ## Blocks
 
 A page is made of blocks. Each has a type and a width, and appears in the order you put it in.
 
-A block that shows data, such as a table or a chart, can draw a result of the agent's answer, which changes with the conversation. It can also draw a metric or a view, or run a query you write. That data is read when the page opens, with the rights of the person reading it.
+A block that shows data, such as a table or a chart, can draw a result of the agent's answer, which changes with the conversation. It can also draw a metric or a view, or run a query you write. That data is read when the page opens, with the rights of the person reading it, and the conversation doesn't change it.
 
 A **Filter** block sets a named page value. Other blocks use that value:
 
@@ -139,3 +153,27 @@ A **Filter** block sets a named page value. Other blocks use that value:
 The agent is told the current page values with each question.
 
 A **Button** block sends a question, runs a command or opens a page in Provisa. Its last field holds what that needs. To open a page, for example, write the page's address.
+
+If you may edit the agent, you can add an answer from the conversation to its page as a chart or a table. The page then reads the query behind that answer each time it opens.
+
+## Call one from a query or program
+
+An agent is also a [command](commands.md), so SQL, Cypher, SPARQL, GraphQL, REST, gRPC and MCP can call it with no further setup. The question comes first, then the values it asks for:
+
+```sql
+SELECT * FROM sales_desk('Which regions missed their target last month?');
+```
+
+```cypher
+CALL sales_desk('Which regions missed their target last month?', 'summary')
+YIELD text
+RETURN text
+```
+
+A call returns one result as rows. The last argument, `result`, says which. Leave it out and you get the first declared result.
+
+The caller must be entitled to the agent, as on its page. A call has nobody present to confirm a change, so it only reads. Work that no person started, such as a scheduled refresh, can't call an agent.
+
+An agent that calls another runs it as the person who started the first, inside the same time limit and budget. An agent that would end up calling itself is refused, and the message shows the circle.
+
+To give an AI client the agent's own address, see [Connect an MCP Client to an Agent](agents-mcp.md).

@@ -19,7 +19,10 @@
       "system_command_read_only": "'{{name}}' ist ein Systembefehl: Seine Definition kann nicht bearbeitet werden",
       "system_command_not_found": "'{{name}}' ist kein Systembefehl",
       "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'",
-      "template_column_not_returned": "Befehl {{name}}: Seine Vorlage {{template}} benötigt die Spalte {{column}}, die der Befehl nicht zurückgibt"
+      "template_column_not_returned": "Befehl {{name}}: Seine Vorlage {{template}} benötigt die Spalte {{column}}, die der Befehl nicht zurückgibt",
+      "definition_refused": "Befehl '{{name}}' kann nicht gespeichert werden: {{reason}}",
+      "procedure_ambiguous": "Befehl '{{name}}': Die Quelle hat mehr als eine Routine namens '{{function}}'. Geben Sie die Argumentnamen derjenigen an, die er aufruft.",
+      "procedure_not_listed": "Befehl '{{name}}': Die Quelle '{{source}}' führt keine gespeicherte Prozedur '{{function}}' auf, die ein Befehl aufrufen darf."
     },
     "ai_models": {
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",
@@ -270,7 +273,8 @@
       "no_plain_list": "Keine Operation der Quelle '{{source_id}}' ohne Pflichtparameter liefert die Zeilen von '{{operation}}', daher bleibt ihre Tabelle eingeschaltet",
       "plain_list_unregistered": "'{{operation}}' der Quelle '{{source_id}}' liefert die Zeilen ihrer Liste {{lists}}; registrieren Sie diese Liste zuerst als Tabelle",
       "table_has_dependents": "Auf die Tabelle '{{table}}' der Funktion '{{name}}' verweisen noch andere Objekte; entfernen Sie zuerst diese Verweise",
-      "statement_failed": "Befehl '{{name}}' fehlgeschlagen: {{error}}"
+      "statement_failed": "Befehl '{{name}}' fehlgeschlagen: {{error}}",
+      "procedure_not_committed": "Befehl '{{name}}' wurde nicht festgeschrieben: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspektion fehlgeschlagen: {{error}}",
@@ -775,7 +779,8 @@
       "relationship_unread": "Eine Beziehung konnte nicht gelesen werden, daher werden ihre Kanten nicht angezeigt: {{statement}}: {{reason}}",
       "_modelPartKept": "Die Modelldaten, die diese Anweisung vor dem Fehler geschrieben hat, bleiben erhalten; was sie in die Graph-Sitzung geschrieben hat, wurde rückgängig gemacht.",
       "nested_too_deep": "Die Abfrage ist zu tief verschachtelt, als dass diese Engine sie planen könnte. Jeder Hop eines Pfads fügt eine Ebene hinzu: Geben Sie dem Pfad ein Hop-Limit oder ein niedrigeres.",
-      "too_many_stages": "Die Abfrage hat mehr Stufen, als diese Engine in einer Abfrage ausführt. Jeder Hop eines Pfads fügt Stufen hinzu: Geben Sie dem Pfad ein niedrigeres Hop-Limit oder nennen Sie weniger Beziehungstypen."
+      "too_many_stages": "Die Abfrage hat mehr Stufen, als diese Engine in einer Abfrage ausführt. Jeder Hop eines Pfads fügt Stufen hinzu: Geben Sie dem Pfad ein niedrigeres Hop-Limit oder nennen Sie weniger Beziehungstypen.",
+      "relationship_kept_in_session": "Die Beziehung {{type}} wurde nur in der Sitzung behalten: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Ihr Recht, Beziehungen zu genehmigen, reicht in keine Domäne, die dieser Antrag berührt ({{domains}})",
@@ -1173,7 +1178,10 @@
       "mdm_mapping_withdrawn": "{{table}} ist als MDM-Zuordnung markiert und zurückgezogen. Stellen Sie die Tabelle wieder her oder entfernen Sie die Markierung.",
       "unknown_text_type": "{{type}} ist kein Typ von im Text gefundenen Namen.",
       "text_type_keyed": "Die Entität {{entity}} hat einen Schlüssel: Nur ihre maßgebliche Quelle fügt ihr Zeilen hinzu.",
-      "text_type_taken": "Im Text gefundene Namen des Typs {{type}} sind bereits Datensätze der Entität {{entity}}."
+      "text_type_taken": "Im Text gefundene Namen des Typs {{type}} sind bereits Datensätze der Entität {{entity}}.",
+      "bad_hub_size_limit": "Eine Grenze für Zusammenführungen ist eine ganze Zahl von mindestens 2 Zeilen, nicht {{limit}}.",
+      "bad_held_decision": "Eine zurückgehaltene Zusammenführung wird freigegeben oder getrennt gehalten, nicht {{decision}}.",
+      "held_not_found": "{{entity}} hat keine zurückgehaltene Zusammenführung {{key}}, über die Sie entscheiden dürfen."
     },
     "channel": {
       "already_invited": "{{invitee}} hat bereits eine Einladung zu #{{channel}}",
@@ -1216,12 +1224,12 @@
     "agents": {
       "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
       "not_found": "Kein Agent namens {{name}}",
+      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
+      "name_taken": "Nicht gespeichert: {{reason}}",
       "invalid": "Der Agent ist ungültig: {{reason}}",
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
-      "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
-      "name_taken": "Nicht gespeichert: {{reason}}",
       "no_widget": "Die Seite von {{name}} hat keinen Block {{at}}",
       "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
       "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",

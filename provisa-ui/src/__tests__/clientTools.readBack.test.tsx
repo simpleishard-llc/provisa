@@ -11,6 +11,7 @@
 // Polly's navigate reads the screen back before it answers: a page handed state has taken it only
 // when the screen shows it, and a page that dropped it is a failure, never "Navigated".
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { readBack } from "../mcp/readBack";
@@ -227,6 +228,8 @@ describe("navigate", () => {
       presentChoice: vi.fn(),
       runAdminMutation: vi.fn(),
       chooseFile: vi.fn(),
+      refusals: new RefusedChanges(),
+      refusedBefore: String,
       changed: vi.fn(),
     };
     const out = await executeClientTool(
@@ -276,13 +279,19 @@ describe("read-back of a page that keeps its state in its URL", () => {
   it("names domains that did not collapse", async () => {
     open("/tables", { view: "erd", collapsed: ["shop"] });
     const out = await readBack("/tables?view=erd&collapsed=all", {}, WAIT);
-    expect(out).toMatchObject({ shown: false, difference: "the page shows collapsed shop, not all" });
+    expect(out).toMatchObject({
+      shown: false,
+      difference: "the page shows collapsed shop, not all",
+    });
   });
 
   it("reads a data product the list does not hold as not opened", async () => {
     open("/data-products", { product: null });
     const out = await readBack("/data-products?product=nope", {}, WAIT);
-    expect(out).toMatchObject({ shown: false, difference: "the page shows product none, not nope" });
+    expect(out).toMatchObject({
+      shown: false,
+      difference: "the page shows product none, not nope",
+    });
   });
 
   it("reads the ontology graph's controls back", async () => {

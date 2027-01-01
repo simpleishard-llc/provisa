@@ -138,10 +138,6 @@ def _source(**source: Any) -> dict[str, Any]:
     [
         (_with({"widget": "table"}), r"\(table\) needs its 'result' or its 'source'"),
         (_with(_source(kind="view")), r"source that is none"),
-        (
-            _with({"widget": "table", "parameters": {"result": "sales", "source": _VIEW}}),
-            r"\(table\) takes its 'result' or its 'source', not both",
-        ),
         (_with(_source(kind="view", name="v", sql="SELECT 1")), "holds no SQL"),
         (_with(_source(kind="query", name="v")), "is its SQL and names nothing"),
         (_with(_source(kind="view", name="v", by=["region"])), "only a metric"),
@@ -222,6 +218,14 @@ def _source(**source: Any) -> dict[str, Any]:
 def test_a_layout_whose_data_cannot_be_drawn_is_refused_saying_why(layout, reason):
     with pytest.raises(ValidationError, match=reason):
         _agent(layout, contract={"results": [{"name": "sales", "type": "rows"}]})
+
+
+def test_a_result_may_open_on_a_source():
+    """REQ-2465: the source is drawn until an update of the results gives the result."""
+    block = {"widget": "table", "parameters": {"result": "sales", "source": _VIEW}}
+    agent = _agent(_with(block), contract={"results": [{"name": "sales", "type": "rows"}]})
+    assert widgets.opening_source(agent.layout, "sales") == widgets.source_of(agent.layout[-1])
+    assert widgets.opening_source(agent.layout, "other") is None
 
 
 def test_the_page_it_was_read_from_can_be_saved_again():
@@ -615,38 +619,110 @@ def test_update_results_takes_new_page_values_and_keeps_them_in_the_version():
         )
 
 
-# --- pinning an answer ----------------------------------------------------------------------------
+# --- adding an answer to the page -----------------------------------------------------------------
+
+BY_REGION = "SELECT region, total FROM sales.orders"
+OPENING = {"kind": "query", "sql": BY_REGION, "values": [], "name": "", "by": []}
 
 
-async def test_an_answer_is_pinned_to_the_page_by_whoever_may_change_the_agent(org):  # noqa: F811
+def _pin(widget: str = "table", **changed: Any) -> agents_admin.PinBody:
+    given = {"sql": BY_REGION, "question": "How do the regions compare?", **changed}
+    return agents_admin.PinBody(widget=widget, **given)
+
+
+async def _added(store: Any, pin: agents_admin.PinBody) -> dict[str, Any]:
+    await agents_admin.pin_answer(_request("sales_steward"), "sales_desk", pin)
+    held = await _held(store)
+    assert held is not None
+    return held
+
+
+async def test_an_answer_is_added_to_the_page_by_whoever_may_change_the_agent(org):  # noqa: F811
     await _save("sales_steward")
-    pin = agents_admin.PinBody(widget="chart", sql="SELECT region, total FROM sales.orders")
     with pytest.raises(ApiError):
-        await agents_admin.pin_answer(_request("seller"), "sales_desk", pin)
+        await agents_admin.pin_answer(_request("seller"), "sales_desk", _pin())
     # One of another domain is answered as one that does not exist.
     with pytest.raises(ApiError) as absent:
-        await agents_admin.pin_answer(_request("finance_steward"), "sales_desk", pin)
+        await agents_admin.pin_answer(_request("finance_steward"), "sales_desk", _pin())
     assert (absent.value.code, absent.value.params) == ("agents.not_found", {"name": "sales_desk"})
-    await agents_admin.pin_answer(_request("sales_steward"), "sales_desk", pin)
-    held = await _held(org)
-    assert held is not None
-    # An agent with no layout of its own keeps its plain page, with the answer under it.
+    with pytest.raises(ApiError) as refused:
+        await agents_admin.pin_answer(_request("sales_steward"), "ask_your_data", _pin())
+    assert refused.value.code == "agents.not_found"
+
+
+async def test_an_added_answer_is_a_result_that_opens_on_its_query(org):  # noqa: F811
+    await _save("sales_steward")
+    held = await _added(org, _pin("chart"))
+    # It answered in text and still does: what its callers are given only gains a result.
+    assert [(r["name"], r["type"]) for r in held["contract"]["results"]] == [
+        ("answer", "text"),
+        ("orders", "rows"),
+    ]
+    assert "How do the regions compare?" in held["contract"]["results"][1]["description"]
+    # An agent with no layout of its own keeps its plain page, the answer with its other results.
     assert [b["widget"] for b in held["layout"]] == [
         "question_box",
         "text",
-        "conversation",
         "chart",
+        "conversation",
     ]
-    assert held["layout"][-1]["parameters"]["source"] == {
-        "kind": "query",
-        "sql": "SELECT region, total FROM sales.orders",
-        "values": [],
-        "name": "",
-        "by": [],
-    }
-    with pytest.raises(ApiError) as refused:
-        await agents_admin.pin_answer(_request("sales_steward"), "ask_your_data", pin)
-    assert refused.value.code == "agents.not_found"
+    assert held["layout"][2]["parameters"] == {"result": "orders", "source": OPENING}
+
+
+async def test_a_query_added_twice_is_one_result_drawn_twice(org):  # noqa: F811
+    await _save("sales_steward")
+    await _added(org, _pin("table"))
+    held = await _added(org, _pin("chart"))
+    assert [r["name"] for r in held["contract"]["results"]] == ["answer", "orders"]
+    drawn = [b for b in held["layout"] if b["parameters"].get("result") == "orders"]
+    assert [b["widget"] for b in drawn] == ["table", "chart"]
+    # Another query of the same table is another result.
+    held = await _added(org, _pin(sql="SELECT count(*) AS n FROM sales.orders"))
+    assert [r["name"] for r in held["contract"]["results"]] == ["answer", "orders", "orders_2"]
+
+
+async def test_an_answer_that_is_a_result_already_is_drawn_and_declares_nothing(org):  # noqa: F811
+    results = [{"name": "margins", "type": "rows"}]
+    layout = [{"widget": "question_box"}, {"widget": "table", "parameters": {"result": "margins"}}]
+    await _save("sales_steward", contract={"results": results}, layout=layout)
+    held = await _added(org, _pin("chart", result="margins"))
+    assert [r["name"] for r in held["contract"]["results"]] == ["margins"]
+    assert held["layout"][-1]["widget"] == "chart"
+    assert held["layout"][-1]["parameters"] == {"result": "margins"}
+
+
+async def test_an_answer_that_cannot_be_added_says_why(org):  # noqa: F811
+    await _save("sales_steward")
+    for pin in (_pin(sql="DELETE FROM sales.orders"), _pin(result="no_such")):
+        with pytest.raises(ApiError) as refused:
+            await agents_admin.pin_answer(_request("sales_steward"), "sales_desk", pin)
+        assert refused.value.code == "agents.invalid"
+    held = await _held(org)
+    assert held is not None and held["layout"] == []
+
+
+async def test_an_added_answer_is_changed_by_a_message_with_the_others(org):  # noqa: F811
+    await _save("sales_steward")
+    held = await _added(org, _pin())
+    turn = AgentTurn(ServedAgent(agent=held, domains=("sales",), commands=(), settings={}))
+    tool = next(t for t in turn.tools() if t["name"] == "update_results")
+    assert tool["input_schema"]["properties"]["results"]["required"] == ["answer", "orders"]
+    told = turn.instructions("RULES")
+    assert "- orders (rows)" in told
+    assert BY_REGION in told
+
+
+@pytest.mark.parametrize(
+    ("sql", "taken", "name"),
+    [
+        ('SELECT * FROM "Sales"."Order Lines"', set(), "order_lines"),
+        ("SELECT * FROM sales.orders", {"orders", "orders_2"}, "orders_3"),
+        ("SELECT 1 AS one", set(), "rows"),
+        ('SELECT * FROM "2026"', {"rows"}, "rows_2"),
+    ],
+)
+def test_a_result_is_called_by_the_table_its_query_reads(sql, taken, name):
+    assert widgets.result_name(sql, taken) == name
 
 
 def test_the_data_widgets_are_on_the_one_list():

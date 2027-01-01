@@ -74,7 +74,7 @@ Point an engine at a store with `PROVISA_MATERIALIZE_URL` or `materialize_store_
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"
 ```
 
-This is a general recommendation, not a rule. Whether it pays depends on the engine, the sources, the store and the table sizes. Weigh these:
+This is a general recommendation. Whether it pays depends on your engine, your sources and the size of your tables, so weigh these first:
 
 - **Per-query reach.** A store the engine reaches over the network adds a round trip and a transfer to every read. The embedded DuckDB file is local and columnar, and scans fast.
 - **Landing cost.** Writing a replica into a relational database, then building its indexes, costs more than writing a local file.
@@ -83,9 +83,9 @@ This is a general recommendation, not a rule. Whether it pays depends on the eng
 
 ## Choosing where replicas live
 
-The store is one lever among several, and they overlap. Settle the others first; the store decides only what they leave.
+The store is one of several choices, and they overlap. Settle the others first, since the store matters only for what they leave.
 
-| Lever | What it does | Where it helps |
+| Choice | What it does | Where it helps |
 | --- | --- | --- |
 | Hot tables | A small lookup table is held in Redis and put into each query that reads it as an inline `VALUES` CTE (common table expression). | Joins to small lookups, on any store, because the rows travel inside the query. The target of a many-to-one relationship, or a table at or under `hot_tables.auto_threshold` rows (1,000 by default), is made hot when first read. `hot: true` forces a table in and `hot: false` keeps it out. |
 | Row-level replication | A table with `row_materialize: true` stores only the rows queries ask for, each until its TTL passes. Every query the engine runs on it needs a filter. | Very large tables on a source the engine cannot attach, read a few rows at a time. See [Row-level replication](configuration.md#row-level-replication). |
@@ -115,7 +115,7 @@ Enterprise sources rarely support real time. Data arrives by batch load or night
 | Per-role TTL | `role_ttl` on a table | A listed role accepts a replica up to its own TTL; the table's `cache_ttl` stays the floor | Fewer rebuilds, because a tolerant role's read never asks for one |
 | Load protection | `load_protected: true`, with `cache_ttl`, a probe or an `off_peak_window` | Queries never read the source; the runner alone refreshes the replica, and with an off-peak window only while it is open | Only the scheduled refreshes |
 | Freshness gate | `freshness_gate: true` on a source, or on one table: a table's own `true` or `false` overrides its source's | Each read is checked against the source's `change_signal` and `cache_ttl` first; a stale verdict refreshes before the read | A refresh in the read path when stale |
-| Never expires | `cache_ttl: -1` on a source or a table | Landed once; every read is answered from the replica, and a read of a table that has not landed is refused by name | Only the one landing. A source whose tables have all landed is never attached, probed or read again, and needs no credential |
+| Never expires | `cache_ttl: -1` on a source or a table | Landed once; every read is answered from the replica, and a read of a table that has not landed is refused | Only the one landing. A source whose tables have all landed is never attached, probed or read again, and needs no credential |
 
 A probe that has nothing to compare (no watermark, sentinel or probe query) degrades to the TTL.
 
@@ -138,9 +138,9 @@ The feed being there is not enough. Provisa follows it only for a table that is 
 
 - **A WebSocket source.** Its stream is applied the same way.
 - **A table with `change_signal: debezium`** (on the table or its source) on a source whose `cdc` block names the Kafka transport and the connector's topic prefix. The first read builds the replica; after that, each change event on the topic `{topic_prefix}.{schema}.{table}` is applied by primary key, deletes included, and the offset is committed only once the change has landed.
-- **A table of such a source with `change_signal: kafka`**. Its changes are read from the delta topic its `live.kafka.topic` names, on the same transport, and applied the same way; a table on this signal that names no topic is refused by name when it or its source is saved and when the config loads.
+- **A table of such a source with `change_signal: kafka`**. Its changes are read from the delta topic its `live.kafka.topic` names, on the same transport, and applied the same way; a table on this signal that names no topic is refused when it or its source is saved and when the config loads.
 - **A MongoDB or Cosmos DB table with `change_signal: native`** (on the table or its source). Each burst of changes on the change stream asks for a rebuild of the replica.
-- **A PostgreSQL table with `change_signal: native`** (on the table or its source). Provisa reads the database's logical replication from a slot of its own, `provisa_<source id>`, over a publication of the same name that lists the source's native tables. No Kafka is involved. Each burst of changes to a table asks for a rebuild of its replica. The database needs what Debezium needs: `wal_level` set to `logical`, a role with the replication right that may create the publication, and a primary rather than a read replica; a source that lacks one is refused by name when it is saved and when the config loads. The slot and the publication are made when the first table follows them and dropped when the last one stops or the source is deleted. When a server starts, it checks every registered PostgreSQL source and drops a Provisa slot that no native table follows, so a slot left by a configuration changed while no server ran does not keep holding the source's WAL.
+- **A PostgreSQL table with `change_signal: native`** (on the table or its source). Provisa reads the database's logical replication from a slot of its own, `provisa_<source id>`, over a publication of the same name that lists the source's native tables. No Kafka is involved. Each burst of changes to a table asks for a rebuild of its replica. The database needs what Debezium needs: `wal_level` set to `logical`, a role with the replication right that may create the publication, and a primary rather than a read replica; a source that lacks one is refused when it is saved and when the config loads. The slot and the publication are made when the first table follows them and dropped when the last one stops or the source is deleted. When a server starts, it checks every registered PostgreSQL source and drops a Provisa slot that no native table follows, so a slot left by a configuration changed while no server ran does not keep holding the source's WAL.
 
 A pushed table needs a declared primary key; one without is skipped and logged.
 
