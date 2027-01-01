@@ -1,0 +1,298 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: f7565423-9db7-4c1b-a64c-4ce78ed6f15c
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2149: what one server holds levels off, whatever its callers send.
+
+One server answers the same query over and over, the same query with other values, queries it has
+not seen, and callers of one role after another, over HTTP (SQL and GraphQL) and over Bolt (Cypher),
+of a PostgreSQL table and of one the DuckDB engine reads from its copy. At the start, the middle and
+the end of each, and between, its memory is read and so is the size of everything it keeps between
+requests (tests/served_memory_main.py)."""
+
+# Requirements: REQ-2149, REQ-2404
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, NamedTuple
+
+import psutil
+import psycopg
+import pytest
+
+from tests import source_login
+from tests.integration.worker_boot_harness import WorkerBoot, _config, kept_reads_settled
+from tests.unit.test_bolt_answer import Client
+
+pytestmark = [pytest.mark.integration, pytest.mark.local_platform, pytest.mark.leak]
+
+_ROWS = 50
+_ROLES = [f"reader_{n}" for n in range(12)]
+#: The table of each engine, and the name Cypher has for it.
+_TABLES = {"postgresql": ("parts", "Parts"), "duckdb": ("copies", "Copies")}
+#: How many requests each case sends of each front.
+_STEPS = {"same": 1000, "values": 1000, "roles": 1000, "texts": 600}
+#: At how many points of a case the server is read, its start and its end among them.
+_READINGS = 5
+
+
+def _table(name: str, **more: Any) -> dict[str, Any]:
+    return {
+        "source_id": "stock-pg",
+        "domain_id": "sales",
+        "schema": "public",
+        "table": name,
+        "columns": [
+            {
+                "name": column,
+                "data_type": kind,
+                "visible_to": ["org_admin", *_ROLES],
+                "is_primary_key": column == "id",
+            }
+            for column, kind in {"id": "integer", "label": "varchar", "weight": "integer"}.items()
+        ],
+        **more,
+    }
+
+
+@pytest.fixture(scope="module")
+def server():
+    host, port = os.environ.get("PG_HOST", "localhost"), int(os.environ.get("PG_PORT", "5432"))
+    database = "provisa_served_memory"
+    sales = _config(host, port, database)["sources"][0]
+    boot = WorkerBoot(
+        1,
+        pg_host=host,
+        pg_port=port,
+        app="tests.served_memory_main:app",
+        database=database,
+        extra_config={
+            "federation_engine": "duckdb",
+            "sources": [
+                sales,
+                {**sales, "id": "stock-pg", "gql_naming_convention": "hasura-default"},
+            ],
+            "tables": [_table("parts"), _table("copies", replicate=0, cache_ttl=36000)],
+            "roles": [
+                {
+                    "id": role,
+                    "description": "Test role.",
+                    "capabilities": ["query_development"],
+                    "domain_access": ["*"],
+                }
+                for role in _ROLES
+            ],
+            "rls_rules": [
+                {
+                    "description": "Test rule.",
+                    "table_id": table,
+                    "role_id": role,
+                    "filter": f"weight <> {number}",
+                }
+                for table, _ in _TABLES.values()
+                for number, role in enumerate(_ROLES)
+            ],
+        },
+        env={
+            "PROVISA_REDIRECT_ENABLED": "false",
+            "PROVISA_SOURCE_INDEXES_MINUTES": "1440",
+            "PROVISA_LEAK_PROBE": "1",
+            "PYTHONTRACEMALLOC": "1",
+        },
+    )
+    boot.create_database()
+    try:
+        with psycopg.connect(
+            boot.url.replace("postgresql+psycopg", "postgresql"), autocommit=True
+        ) as conn:
+            for table, _ in _TABLES.values():
+                conn.execute(
+                    f"CREATE TABLE public.{table} (id integer PRIMARY KEY, label text, "
+                    "weight integer)".encode()
+                )
+                conn.execute(
+                    f"INSERT INTO public.{table} SELECT n, 'part ' || n, n "
+                    f"FROM generate_series(1, {_ROWS}) n".encode()
+                )
+            for statement in source_login.grant_statements("public"):
+                conn.execute(statement)
+        boot.start()
+        boot.wait_all_ready(timeout=900)
+        kept_reads_settled(boot, timeout=600)
+        yield boot
+    finally:
+        boot.cleanup()
+        boot.drop_database()
+
+
+class _Http:
+    """SQL and GraphQL in turn, on one connection."""
+
+    def __init__(self, boot: WorkerBoot, table: str) -> None:
+        self._conn = http.client.HTTPConnection("127.0.0.1", boot.ports["http"], timeout=120)
+        self._table = table
+
+    def _ask(self, path: str, body: dict[str, Any], role: str) -> None:
+        sent = {"Content-Type": "application/json", "X-Provisa-Role": role}
+        self._conn.request("POST", path, json.dumps(body), sent)
+        answer = self._conn.getresponse()
+        said = answer.read()
+        assert answer.status == 200 and b'"errors"' not in said, (body, answer.status, said[:2000])
+
+    def ask(self, name: str, value: int, role: str) -> None:
+        sql = f"SELECT id AS {name}, label FROM sales.{self._table} WHERE id <> {value}"
+        self._ask("/data/sql", {"sql": sql}, role)
+        graphql = f"{{ {self._table}(where: {{id: {{_neq: {value}}}}}) {{ {name}: id label }} }}"
+        self._ask("/data/graphql", {"query": graphql}, role)
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+class _Bolt:
+    """Cypher, a session of each role's own."""
+
+    def __init__(self, boot: WorkerBoot, label: str) -> None:
+        self._boot = boot
+        self._label = label
+        self._held: tuple[str, Client] | None = None
+
+    def ask(self, name: str, value: int, role: str) -> None:
+        if self._held is None or self._held[0] != role:
+            self.close()
+            self._held = (role, Client(self._boot, role, (5, 4)))
+        query = f"MATCH (p:{self._label}) WHERE p.id <> $v RETURN p.id AS {name}, p.label AS label"
+        told, records = self._held[1].asked(query, v=value)
+        assert isinstance(told, dict) and records, told
+
+    def close(self) -> None:
+        if self._held is not None:
+            self._held[1].__exit__()
+            self._held = None
+
+
+#: What the request numbered ``n`` of each case asks: a name its text holds, a value, a role.
+_CASES: dict[str, Callable[[int], tuple[str, int, str]]] = {
+    "same": lambda n: ("named", 1, "org_admin"),
+    "values": lambda n: ("named", n, "org_admin"),
+    "roles": lambda n: ("named", 1, _ROLES[n % len(_ROLES)]),
+    "texts": lambda n: (f"named_{n}", 1, "org_admin"),
+}
+
+
+class _Reading(NamedTuple):
+    at: int
+    resident: int
+    python: int
+    native: int
+    served: int
+    stores: dict[str, list[int | None]]
+    caches: dict[str, list[int | None]]
+    grown: list[dict[str, Any]]
+
+
+def _get(boot: WorkerBoot, path: str) -> Any:
+    conn = http.client.HTTPConnection("127.0.0.1", boot.ports["http"], timeout=600)
+    try:
+        conn.request("GET", path)
+        answer = conn.getresponse()
+        said = answer.read()
+        assert answer.status == 200, (path, answer.status, said[:4000])
+        return json.loads(said)
+    finally:
+        conn.close()
+
+
+def _read(boot: WorkerBoot, at: int, *, grown: bool = False) -> _Reading:
+    time.sleep(1.5)  # what the adapter owes Python is taken each second
+    told = _get(boot, f"/test/memory?grown={str(grown).lower()}")
+    (pid,) = boot.worker_pids()
+    return _Reading(
+        at,
+        psutil.Process(pid).memory_info().rss,
+        told["traced"],
+        told["native"],
+        _get(boot, "/test/state")["served"],
+        told["stores"],
+        told["caches"],
+        told["grown"],
+    )
+
+
+def _mib(size: int) -> str:
+    return f"{size / 2**20:.1f}"
+
+
+def _said(name: str, readings: list[_Reading], took: float, why: str) -> str:
+    """One case's lines: its memory at each reading, and every store whose size changed."""
+    first, last = readings[0], readings[-1]
+    lines = [
+        f"## {name}: {last.at} steps, {took:.0f} s, {last.served - first.served} answered by the "
+        f"adapter; last not kept: {why}"
+    ]
+    for what in ("resident", "python", "native"):
+        lines.append(f"  {what:<9}" + " ".join(f"{_mib(getattr(r, what)):>8}" for r in readings))
+    for kind in ("stores", "caches"):
+        for store, (size, limit) in getattr(last, kind).items():
+            sizes = [getattr(r, kind).get(store, [0])[0] for r in readings]
+            if len(set(sizes)) > 1:
+                lines.append(f"  {kind[:-1]} {store}: {sizes} of {limit}")
+    lines += [f"  grew {g}" for g in last.grown]
+    return "\n".join(lines)
+
+
+def _run(boot: WorkerBoot, front: str, engine: str, case: str) -> tuple[list[_Reading], str]:
+    table, label = _TABLES[engine]
+    asks = _CASES[case]
+    client = _Http(boot, table) if front == "http" else _Bolt(boot, label)
+    steps = _STEPS[case]
+    # Names of this cell's own: a text one cell sent is not new to the next.
+    begun = time.monotonic()
+    try:
+        for n in range(20):
+            client.ask(*asks(n if case != "texts" else steps + n))
+        readings = [_read(boot, 0, grown=True)]
+        for part in range(1, _READINGS):
+            for n in range(steps * (part - 1) // (_READINGS - 1), steps * part // (_READINGS - 1)):
+                client.ask(*asks(n))
+            at = steps * part // (_READINGS - 1)
+            readings.append(_read(boot, at, grown=part == _READINGS - 1))
+    finally:
+        client.close()
+    why = _get(boot, "/test/state")["why"]
+    return readings, _said(f"{front} {engine} {case}", readings, time.monotonic() - begun, why)
+
+
+def _tell(capsys: pytest.CaptureFixture[str], said: str) -> None:
+    """In the log of a run that passes too, and beside the server's own where a lane keeps it."""
+    with capsys.disabled():
+        print("\n" + said, flush=True)
+    if kept := os.environ.get("PROVISA_TEST_SERVER_LOG_DIR"):
+        Path(kept).mkdir(parents=True, exist_ok=True)
+        with (Path(kept) / "served-query-memory.txt").open("a") as out:
+            out.write(said + "\n")
+
+
+@pytest.mark.parametrize("case", list(_CASES))
+def test_what_the_server_holds_levels_off(server, capsys, case):
+    wrong = []
+    for engine in _TABLES:
+        for front in ("http", "bolt"):
+            readings, said = _run(server, front, engine, case)
+            _tell(capsys, said)
+            for store, (size, limit) in {**readings[-1].stores, **readings[-1].caches}.items():
+                if limit is not None and size > limit:
+                    wrong.append(f"{front} {engine}: {store} holds {size} of {limit}")
+    assert not wrong, "\n".join(wrong)
