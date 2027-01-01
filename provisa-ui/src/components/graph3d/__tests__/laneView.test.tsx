@@ -14,7 +14,7 @@
 // jsdom draws no canvas: cytoscape is replaced by a recorder, three.js by a stub.
 
 import { act } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import { nodeHref } from "../nodeHref";
 import { DATA, FACTS } from "./fixture";
@@ -450,6 +450,11 @@ describe("what each lane node says (EVERY LANE NODE INFORMS AND LINKS)", () => {
   });
 
   it("gives a Property's card its Classes, reached by keyboard and left by Escape", async () => {
+    // A term's node is keyed by its id, a number: the card's lists are read by it.
+    LANES_DATA.data = JSON.parse(JSON.stringify(DATA_READ).replaceAll("term:amount", "term:7"));
+    onTestFinished(() => {
+      LANES_DATA.data = DATA_READ;
+    });
     const canvas = within(await explorer()).getByRole("application");
     act(() => canvas.focus());
     fireEvent.keyDown(canvas, { key: "ArrowRight" });
