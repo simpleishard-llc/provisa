@@ -54,7 +54,9 @@ def server(monkeypatch, bind_org) -> Iterator[SimpleNamespace]:
     engine = build_engine("clickhouse-server")
     monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: connection)
     monkeypatch.setattr(engine.backend, "_store_runtime", lambda: connection)
-    state = SimpleNamespace(view_sql_map={}, active_org_id="clickhouse_server_writes")
+    state = SimpleNamespace(
+        view_sql_map={}, active_org_id="clickhouse_server_writes", source_types={}
+    )
     runtime = EngineRuntime(engine, state)
     state.federation_engine = runtime
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)

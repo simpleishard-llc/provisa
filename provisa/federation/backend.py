@@ -435,6 +435,12 @@ class EngineBackend:
 
         await asyncio.to_thread(commit_in_store, self.engine.materialize_store(), placed)
 
+    def store_commit(self, state: Any) -> Callable[[Sequence[exp.Expr]], None] | None:
+        """What runs statements that read and write this engine's store alone in one transaction
+        (blocking), or None for an engine that commits each statement alone."""
+        del state
+        return None
+
     async def write_store(
         self,
         state: Any,

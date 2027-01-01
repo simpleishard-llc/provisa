@@ -651,8 +651,10 @@ def _kept_reads_are_refused(srv, folders: tuple[Path, Path, Path], ids: dict, on
 
 
 def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, request):
-    """However a statement reaches the engine: sent once, kept, prepared, through a view, through a
-    stored view that went stale, from a replica, or as the view's own refresh."""
+    """However a statement reaches the engine: sent once, kept, prepared, through a view, from a
+    replica, or as a stored view's own refresh. A stored view answers what it held before, however
+    old (REQ-1922), or, while it waits for rules of its own, is refused as what it reads is; no
+    refresh of it is kept."""
     import psycopg
 
     srv, beside = served
@@ -745,5 +747,9 @@ def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, 
         got, text = _subscribe(srv, registered)
         assert got is None and _REASONS[name] in text, (name, text)
     assert refreshed == {f"hand_{name}" for name in ids}
-    unrefused = {a for a in asks if not a.split()[-1].startswith("hand_")} - refused
+    unrefused = {a for a in asks if not a.split()[-1].startswith(_STORED)} - refused
     assert not unrefused, unrefused
+    views_now = _gql(srv, "{ mvList { id lastError } }", {})["data"]["mvList"]
+    errors = {view["id"].split(".")[-1]: view["lastError"] for view in views_now}
+    for name in ids:
+        assert _REASONS[name] in (errors[f"sched_{name}"] or ""), errors

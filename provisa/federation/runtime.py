@@ -992,6 +992,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         delegated to the backend (``EngineBackend.write_store``)."""
         await self._backend.write_store(self._state, self, statements, placed, reason=reason)
 
+    def store_commit(self) -> "Callable[[Sequence[exp.Expr]], None] | None":
+        """What commits statements over the bound engine's store together, or None -- delegated to
+        the backend (``EngineBackend.store_commit``)."""
+        return self._backend.store_commit(self._state)
+
     async def lays_out_placed_rows(self, *, schema: str, table: str) -> bool:
         """Whether the standing table ``schema.table`` takes rows put in place in one step --
         delegated to the backend (``EngineBackend.lays_out_placed_rows``)."""
