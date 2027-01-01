@@ -903,6 +903,8 @@ A saved flag takes effect at once, as an applied configuration does, and is reco
 
 A covered table triggers the hook on every protocol, for reads and writes, and when it is read through a view. Rows pushed to `POST /data/ingest/{source}/{table}` are asked for before any is written. A statement that reads no registered table, such as `SELECT 1`, is not asked for.
 
+`CREATE TABLE … AS SELECT` is asked for once, as a `mutation`, before its query runs. `tables` lists the tables the query reads by id, and the new table as `source.schema.table`, for it has no id yet. The new table is covered by its source's flag or by `scope: all`, so the statement is asked for even if its query reads no table. A filter that must hold on the new table refuses the statement; a filter that names a table the query reads holds on that table.
+
 While a hook is set, nothing Provisa keeps is answered without asking, unless you turn on [remembered approvals](#remembered-approvals). A repeat of a prepared statement is asked for again, and so is a request whose answer is in the response cache. In an environment whose mutations are Reversible, a mutation is asked for once, as a `mutation`. The read of the rows it would change is part of it, holds the same added filter, and is not asked for again.
 
 Building a materialized view over a covered table is asked for as a `build`. Your policy must allow `build`. If it denies operations it does not know, those views stop being refreshed and are read through their definitions.

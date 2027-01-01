@@ -36,6 +36,7 @@ from provisa.executor.result import QueryResult
 from provisa.pgwire import table_from_query as making
 from provisa.transpiler.bind_style import QMARK
 from provisa.transpiler.transpile import lowered_statement
+from tests.unit.test_governed_plan_stages import _no_rebuild, pipeline  # noqa: F401
 
 # --- the statement ------------------------------------------------------------------------------
 
@@ -307,6 +308,7 @@ def _state(tables, *, role=_MAKER, sources=None):
     return SimpleNamespace(
         tables=tables,
         roles={role["id"]: role},
+        schema_build_cache={"domains": [{"id": d} for d in ("sales", "hr-data", "empty")]},
         contexts={role["id"]: object()},
         source_types={
             "pg": "postgresql",
@@ -389,6 +391,25 @@ def test_the_right_is_asked_in_the_tables_domain(asked_as):
     with pytest.raises(PermissionError):
         _admit(state, _SQL)
     assert denied
+
+
+def test_a_domain_there_is_none_of_is_answered_as_one_not_reached(asked_as):
+    """Or a person who registers tables in one domain could tell which others there are."""
+    tables = [_table("orders", "pg"), _table("pay", "pg", domain="hr-data")]
+    state = _state(tables, role={**_MAKER, "domain_access": ["sales"]})
+    denied = asked_as(state)
+    said = {}
+    for domain in ("hr_data", "empty", "nowhere"):
+        with pytest.raises(PermissionError) as refused:
+            _admit(state, f"CREATE TABLE {domain}.made AS SELECT 1 AS n")
+        said[domain] = str(refused.value).replace(domain, "<asked>")
+    assert set(said.values()) == {"No access to domain '<asked>' for 'table_registration'"}
+    assert len(denied) == 3
+    # Who reaches every domain is told what is wrong.
+    state.roles["maker"] = _MAKER
+    for domain in ("empty", "nowhere"):
+        with pytest.raises(ValueError, match="holds a table"):
+            _admit(state, f"CREATE TABLE {domain}.made AS SELECT 1 AS n")
 
 
 def test_the_one_source_that_takes_a_table_is_chosen_and_two_are_told_apart(asked_as):
@@ -572,3 +593,81 @@ def test_what_could_not_be_removed_is_named(made):
 def test_rows_a_limit_cut_make_no_table(made, said):
     outcome, ran = made(plan=_plan(**said))
     assert "row limit" in str(outcome) and ran == []
+
+
+# --- its audit record (REQ-1386) ------------------------------------------------------------------
+
+_AUDITED = "CREATE TABLE sales.made AS SELECT o.id AS n FROM sales.orders o"
+_WRITTEN = {"table": "pg.public.made", "columns": ["n"], "row_filter": False}
+
+
+@pytest.fixture
+def recorded(pipeline, monkeypatch):  # noqa: F811
+    """Runs the statement over a stand-in terminal and ``make``; what was recorded of it."""
+    rows: list = []
+
+    async def admitted(asked, _sql, _state, _role_id):
+        return making.Placed(asked, "sales", "pg", "public")
+
+    async def write_audit(pending, status, _state=None, **said):
+        rows.append((status, pending.query_text, pending.enforced.get("write"), said["row_count"]))
+
+    monkeypatch.setattr(making, "admitted", admitted)
+    monkeypatch.setattr("provisa.audit.pipeline.write_audit", write_audit)
+    monkeypatch.setattr(
+        pipeline.mod, "_audit_outcome", lambda plan, _status, **_how: (plan.audit, "direct", {})
+    )
+
+    async def run(made, terminal=None):
+        async def read(plan, state):
+            if terminal is not None:
+                raise terminal
+            plan.row_count = 2
+            await pipeline.mod.finalize_audit(plan, 200, state)
+            assert rows == []  # its rows are read, and no table is made yet
+            return QueryResult(rows=[(1,), (2,)], column_names=["n"])
+
+        async def make(*_args):
+            if isinstance(made, BaseException):
+                raise made
+            return made
+
+        monkeypatch.setattr(pipeline.mod, "_execute_plan_with_secrets", read)
+        monkeypatch.setattr(making, "make", make)
+        with audit_identity_scope("ann", "http"):
+            plan = await pipeline.mod._govern_and_route(_AUDITED, "analyst", may_create=True)
+            try:
+                await pipeline.mod._execute_plan_bound(plan, pipeline.state)
+            except BaseException as failed:  # noqa: BLE001 -- the outcome under test
+                assert failed is made or failed is terminal
+            # A surface finalizes at its own terminal too: one statement is one row.
+            await pipeline.mod.finalize_audit(plan, 200, pipeline.state)
+        return rows
+
+    return run
+
+
+@pytest.mark.asyncio
+async def test_a_made_table_is_recorded_as_the_write_it_is(recorded):
+    done = QueryResult(rows=[], column_names=[], rowcount=2)
+    assert await recorded(done) == [(200, _AUDITED, _WRITTEN, 2)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failed,status",
+    [
+        (RuntimeError("the load failed"), 500),
+        (making.TableLeftBehind("remove it by hand"), 500),
+        (PermissionError("the registration was refused"), 403),
+        (asyncio.CancelledError(), 500),
+    ],
+)
+async def test_a_table_not_made_is_recorded_with_what_stopped_it(recorded, failed, status):
+    assert await recorded(failed) == [(status, _AUDITED, _WRITTEN, None)]
+
+
+@pytest.mark.asyncio
+async def test_a_query_that_fails_before_its_terminal_records_it_is_recorded(recorded):
+    failed = RuntimeError("the engine did not wake")
+    assert await recorded(None, terminal=failed) == [(500, _AUDITED, _WRITTEN, None)]

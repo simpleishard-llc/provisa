@@ -28,8 +28,9 @@ is decided here is the table:
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -53,6 +54,12 @@ class Placed:
     def at(self) -> str:
         return f"{self.source_id}.{self.schema}.{self.asked.table}"
 
+    def written(self, columns: Iterable[str]) -> dict[str, Any]:
+        """What the audit record says was written (``enforced.write``), as it says of any write.
+        The table is named, not numbered: it has no id before it is registered, nor if it is not.
+        No row rule is on a table nobody has registered."""
+        return {"table": self.at, "columns": sorted(columns), "row_filter": False}
+
 
 class TableLeftBehind(RuntimeError):
     """A failed CREATE TABLE AS whose own removal failed too: what remains is named."""
@@ -63,6 +70,20 @@ async def _caller(state: Any, role_id: str) -> Any:
     from provisa.api.data_change_commands import caller_request
 
     return SimpleNamespace(context={"request": await caller_request(state, role_id)})
+
+
+@contextmanager
+def recorded_whole(sql: str) -> Iterator[None]:
+    """The block governs the query of the statement ``sql``: what it records is of the statement
+    the client sent, not of its query (REQ-1386)."""
+    from provisa.audit.context import current_audit_identity, reader_scope
+
+    who = current_audit_identity()
+    if who is None or who.statement is not None:  # nobody's, or the surface has said what was sent
+        yield
+        return
+    with reader_scope(replace(who, statement=sql)):
+        yield
 
 
 async def admitted(asked: TableFromQuery, sql: str, state: Any, role_id: str) -> Placed:
@@ -89,9 +110,15 @@ async def _placed(asked: TableFromQuery, state: Any, role_id: str) -> Placed:
             f"CREATE TABLE {asked.named} AS SELECT: role {role_id!r} does not hold the 'write' "
             "right"
         )
-    tables = _tables_of(asked, state)
-    domain_id = tables[0]["domain_id"]
-    require_capability(info, "table_registration", domain_id=domain_id)
+    domain_id = _domain_of(asked, state)
+    try:
+        require_capability(info, "table_registration", domain_id=domain_id)
+    except PermissionError:
+        # By the name that was asked: a domain there is none of is answered no differently.
+        raise PermissionError(
+            f"No access to domain {asked.domain!r} for 'table_registration'"
+        ) from None
+    tables = _tables_of(asked, domain_id, state)
     if any((t.get("alias") or t["table_name"]).lower() == asked.table.lower() for t in tables):
         raise ValueError(f"table {asked.named} already exists")
     source_id = _source_of(asked, tables, state)
@@ -110,17 +137,22 @@ async def _placed(asked: TableFromQuery, state: Any, role_id: str) -> Placed:
     return placed
 
 
-def _tables_of(asked: TableFromQuery, state: Any) -> list[dict]:
-    """The tables of the domain ``asked`` names that sit in a source, views left out."""
+def _domain_of(asked: TableFromQuery, state: Any) -> str:
+    """The id of the domain ``asked`` names, by its id or its SQL name; the name itself where there
+    is no such domain, which is then judged as any domain not reached."""
     from provisa.compiler.naming import domain_to_sql_name
 
     wanted = asked.domain.lower()
-    tables = [
-        t
-        for t in state.tables
-        if not t.get("view_sql")
-        and wanted in (t["domain_id"].lower(), domain_to_sql_name(t["domain_id"]).lower())
-    ]
+    for name_of in (str, domain_to_sql_name):
+        for domain in state.schema_build_cache["domains"]:
+            if name_of(domain["id"]).lower() == wanted:
+                return domain["id"]
+    return asked.domain
+
+
+def _tables_of(asked: TableFromQuery, domain_id: str, state: Any) -> list[dict]:
+    """The tables of the domain that sit in a source, views left out."""
+    tables = [t for t in state.tables if not t.get("view_sql") and t["domain_id"] == domain_id]
     if not tables:
         raise ValueError(
             f"CREATE TABLE {asked.named} AS SELECT: no domain {asked.domain!r} holds a table, so "

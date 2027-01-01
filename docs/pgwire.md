@@ -143,6 +143,7 @@ FROM sales.orders o JOIN zoo.birds b ON b.order_id = o.id;
 - **Where.** In the source the domain's tables sit in. If the domain has tables in several sources that can take it, name one: `"sales-pg".sales.sightings`. The source must be PostgreSQL, CockroachDB, YugabyteDB, Greenplum, MySQL, MariaDB, TiDB or SQL Server. Any other is refused by name.
 - **Columns.** Each takes the source's own type for the query's column. MySQL, MariaDB and TiDB have no boolean or UUID, so a boolean is kept there as 0 or 1 and a UUID as text. A column of a type the source cannot hold, such as an interval there or in SQL Server, is refused by name: `CAST` it in the query.
 - **Failure.** If a step fails, no table and no registration is left.
+- **Approval and audit.** An [approval hook](security.md#abac-approval-hook) is asked for it as a `mutation`. Its audit record holds the whole statement, names the new table as written, and says how the statement ended once the table is registered.
 - **Environments.** In an environment other than production, it needs Direct mutation handling and a source bound to a connection of the environment's own.
 
 `OR REPLACE`, `IF NOT EXISTS`, `UNLOGGED`, a column list, storage options and `WITH [NO] DATA` are refused. The command tag is `CREATE TABLE`.

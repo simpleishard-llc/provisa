@@ -17,7 +17,9 @@ Flight SQL:
 - a person with a row rule and a mask gets a table holding only what they may read, as the source's
   own connection reads it;
 - a person without the rights is refused, and a failure halfway undone: no table, no registration;
-- a source that takes no new table is refused by name.
+- a source that takes no new table is refused by name;
+- the audit log holds the whole statement as the write it is, with how it ended;
+- an approval hook that allows reads and denies mutations refuses it, whatever it reads.
 
 And, per source type that takes one, a column of every type holds what the query read.
 
@@ -28,8 +30,11 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
+import time as clock
 from collections.abc import Callable, Iterator
 from datetime import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -56,17 +61,24 @@ _MAKES = [
     "ignore_relationships",
 ]
 #: Who each role is: ``maker`` reads everything, ``east`` only the east's rows and no e-mail
-#: address; ``limited`` is answered two rows at most; the others lack one right to make a table.
+#: address; ``limited`` is answered two rows at most; ``sales_only`` reaches one domain; the others lack one right to make a
+#: table.
 _RIGHTS = {
     "maker": _MAKES,
     "east": _MAKES,
     "limited": [r for r in _MAKES if r != "full_results"],
+    "sales_only": _MAKES,
     "no_register": [r for r in _MAKES if r != "table_registration"],
     "no_write": [r for r in _MAKES if r != "write"],
 }
 _READERS = ["org_admin", *_RIGHTS]
 _ROLES = [
-    {"id": role, "description": "Test role.", "capabilities": rights, "domain_access": ["*"]}
+    {
+        "id": role,
+        "description": "Test role.",
+        "capabilities": rights,
+        "domain_access": ["sales"] if role == "sales_only" else ["*"],
+    }
     for role, rights in _RIGHTS.items()
 ]
 _HIDDEN = "hidden"
@@ -446,6 +458,214 @@ def test_a_table_already_at_the_source_is_refused_and_kept(server, surface):
     with pytest.raises(Refused, match="already exists"):
         ask(server, "maker", "CREATE TABLE sales.orders AS SELECT id FROM sales.orders")
     assert _at_source(server, "orders") == [(1, "east"), (2, "west")]
+
+
+# --- what the audit log says of it ----------------------------------------------------------------
+
+
+class _Log:
+    """The server's audit log from here on."""
+
+    def __init__(self, boot: WorkerBoot) -> None:
+        self._boot = boot
+        self._since = max((row[0] for row in self._rows(0)), default=0)
+
+    def _rows(self, since: int) -> list[tuple]:
+        engine = sa.create_engine(self._boot.url)
+        try:
+            with engine.connect() as conn:
+                read = conn.exec_driver_sql(
+                    "SELECT id, source, role_id, status_code, enforced -> 'write' "
+                    f"FROM org_default.query_audit_log WHERE id > {since} ORDER BY id"
+                )
+                return [tuple(row) for row in read]
+        finally:
+            engine.dispose()
+
+    def only(self) -> tuple[str, str, int, Any, str]:
+        """The one record made since: its surface, role, status, write and text. The writer has a
+        thread of its own: read until there is one and no more came for a second."""
+        ends = clock.monotonic() + 30
+        while not (rows := self._rows(self._since)) and clock.monotonic() < ends:
+            clock.sleep(0.1)
+        clock.sleep(1)
+        rows = self._rows(self._since)
+        assert len(rows) == 1, rows
+        [(row_id, *said)] = rows
+        text = httpx.get(
+            f"http://127.0.0.1:{self._boot.ports['http']}/admin/audit/queries/{row_id}/text",
+            headers=_headers(self._boot, "org_admin"),
+            timeout=60,
+        )
+        assert text.status_code == 200, text.text
+        return (*said, text.json()["query_text"])
+
+
+def _write_of(table: str, *columns: str) -> dict:
+    return {"table": f"sales-pg.public.{table}", "columns": list(columns), "row_filter": False}
+
+
+@pytest.mark.parametrize("reads", ["a table", "no table"])
+def test_a_made_table_is_recorded_as_a_write_of_it(server, surface, reads):
+    name, ask = surface
+    made = f"logged_{name}_{reads.replace(' ', '_')}"
+    query = "SELECT id FROM sales.orders" if reads == "a table" else "SELECT 1 AS id"
+    sql = f"CREATE TABLE sales.{made} AS {query}"
+    log = _Log(server)
+    ask(server, "maker", sql)
+    assert log.only() == (name, "maker", 200, _write_of(made, "id"), sql)
+
+
+@pytest.mark.parametrize(
+    "fails_at,table,query,columns",
+    [
+        ("create", "already", "SELECT id FROM sales.orders", ["id"]),
+        ("load", "unloaded", "SELECT order_id, name FROM zoo.birds", ["name", "order_id"]),
+        ("registration", "zoo", "SELECT id FROM sales.orders", ["id"]),
+    ],
+)
+def test_a_table_that_was_not_made_is_not_recorded_as_made(
+    server, surface, fails_at, table, query, columns
+):
+    name, ask = surface
+    sql = f"CREATE TABLE sales.{table} AS {query}"
+    log = _Log(server)
+    with pytest.raises(Refused):
+        ask(server, "maker", sql)
+    assert log.only() == (name, "maker", 500, _write_of(table, *columns), sql), fails_at
+
+
+def test_a_table_left_behind_is_recorded_as_the_failure_it_is(server, surface):
+    name, ask = surface
+    stuck = f"stuck_{name}"
+    # The source refuses to drop it: its rows are refused, and then its removal.
+    _run_on_source(
+        server,
+        "CREATE OR REPLACE FUNCTION public.keep_stuck() RETURNS event_trigger LANGUAGE plpgsql AS "
+        "$$ BEGIN IF EXISTS (SELECT FROM pg_event_trigger_dropped_objects() "
+        "WHERE object_type = 'table' AND object_name LIKE 'stuck%') "
+        "THEN RAISE EXCEPTION 'it is kept'; END IF; END $$",
+        "CREATE EVENT TRIGGER keep_stuck ON sql_drop EXECUTE FUNCTION public.keep_stuck()",
+    )
+    sql = f"CREATE TABLE sales.{stuck} AS SELECT order_id, name FROM zoo.birds"
+    log = _Log(server)
+    try:
+        with pytest.raises(Refused, match="remove it by hand"):
+            ask(server, "maker", sql)
+    finally:
+        _run_on_source(server, "DROP EVENT TRIGGER keep_stuck")
+    assert log.only() == (name, "maker", 500, _write_of(stuck, "name", "order_id"), sql)
+    assert (_at_source(server, stuck), _registered(server, stuck)) == ([], [])
+
+
+def test_a_query_refused_is_recorded_as_the_statement_that_asked_it(server, surface):
+    name, ask = surface
+    sql = "CREATE TABLE sales.unread AS SELECT id FROM sales.customers WHERE email = 'ann@x'"
+    log = _Log(server)
+    with pytest.raises(Refused):  # the filter reads what the role is masked
+        ask(server, "east", sql)
+    assert log.only() == (name, "east", 403, None, sql)
+
+
+def test_a_domain_there_is_none_of_is_answered_as_one_not_reached(server, surface):
+    _name, ask = surface
+    said = {}
+    for domain in ("zoo", "nowhere"):
+        with pytest.raises(Refused, match="No access to domain") as refused:
+            ask(server, "sales_only", f"CREATE TABLE {domain}.made AS SELECT 1 AS id")
+        said[domain] = str(refused.value).replace(domain, "<asked>")
+    assert said["zoo"] == said["nowhere"]
+
+
+# --- the approval hook ----------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def watched() -> Iterator[tuple[WorkerBoot, list[dict]]]:
+    """A server whose approval service allows every read and denies every mutation, asked for the
+    PostgreSQL source alone, and what it was asked."""
+    asked: list[dict] = []
+
+    class _Policy(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_POST(self) -> None:
+            question = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            asked.append(question)
+            allowed = question["operation"] != "mutation"
+            answer = json.dumps({"approved": allowed, "reason": "no writes today"}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+    policy = ThreadingHTTPServer(("127.0.0.1", 0), _Policy)
+    threading.Thread(target=policy.serve_forever, daemon=True).start()
+    boot = WorkerBoot(
+        1, pg_host=_PG_HOST, pg_port=_PG_PORT, env={"PROVISA_REDIRECT_ENABLED": "false"}
+    )
+    birds = Path(boot.data_dir) / "birds.sqlite"
+    with sqlite3.connect(birds) as db:
+        db.execute("CREATE TABLE birds (order_id INTEGER, name TEXT)")
+        db.execute("INSERT INTO birds VALUES (1, 'owl')")
+    db.close()
+    hook = {
+        "type": "webhook",
+        "url": f"http://127.0.0.1:{policy.server_address[1]}/decide",
+        "timeout_ms": 5000,
+    }
+    boot._extra_config = {  # noqa: SLF001 -- names the launch's own database and files
+        "sources": [
+            {**_pg_source(boot), "approval_hook": True},
+            {"id": "bird-file", "type": "sqlite", "path": str(birds)},
+        ],
+        "domains": [{"id": d, "description": "Test domain."} for d in ("sales", "zoo")],
+        "tables": [
+            _table("sales-pg", "sales", "public", "orders", {"id": "integer", "region": "varchar"}),
+            _table("bird-file", "zoo", "main", "birds", {"order_id": "integer", "name": "varchar"}),
+        ],
+        "auth": {**_AUTH, "approval_hook": hook},
+        "roles": _ROLES,
+    }
+    boot.create_database()
+    try:
+        boot.start()
+        boot.wait_all_ready(timeout=300)
+        for role in ("org_admin", "maker"):
+            _sign_in(boot, role)
+        yield boot, asked
+    finally:
+        boot.cleanup()
+        policy.shutdown()
+
+
+@pytest.mark.parametrize(
+    "query,tables_read",
+    [
+        ("SELECT id FROM sales.orders", 1),
+        ("SELECT order_id AS id FROM zoo.birds", 1),  # of a source the hook does not cover
+        ("SELECT 1 AS id", 0),
+    ],
+)
+def test_a_hook_that_denies_mutations_refuses_it_whatever_it_reads(
+    watched, surface, query, tables_read
+):
+    boot, asked = watched
+    name, ask = surface
+    assert len(ask(boot, "maker", "SELECT id FROM sales.orders")) == 2  # a read it allows
+    asked.clear()
+    sql = f"CREATE TABLE sales.stopped AS {query}"
+    log = _Log(boot)
+    with pytest.raises(Refused, match="Approval denied: no writes today"):
+        ask(boot, "maker", sql)
+    [question] = asked
+    assert question["operation"] == "mutation"
+    assert "sales-pg.public.stopped" in question["tables"]
+    assert len(question["tables"]) == tables_read + 1
+    assert log.only() == (name, "maker", 403, None, sql)
+    _nothing_left(boot, "stopped")
 
 
 # --- every type, in every type of source that takes a new table -----------------------------------
