@@ -68,6 +68,7 @@ _DATA_PLANE_CAPS = {
     "table_registration",
     "create_relationship",
     "create_view",
+    "materialize_view",
     "approve_view",
     "approve_relationship",
     "access_config",
@@ -522,21 +523,29 @@ class TestPlatformAdminHasZeroDataPlane:
 
     async def test_grant_platform_admin_only(self, client):
         org1, ids = _ctx["org1"], _ctx["user_ids"]
+        # opsbot belongs to no org: the org's administrator does not add them by id (REQ-1305).
         member = await client.post(
             f"/admin/orgs/{org1}/members",
             json={"user_id": ids["opsbot"]},
-            # REQ-1327: members are the org admin's, never the platform's; founder acts as org_admin.
             headers=_in_org("founder", org1),
         )
-        assert member.status_code == 200, member.text
-        assign = await client.post(
-            f"/admin/users/{ids['opsbot']}/assignments",
-            json={"role_id": "platform_admin", "domain_id": "*"},
+        assert member.status_code == 403, member.text
+        assert member.json()["code"] == "orgs.member_by_invitation"
+        # REQ-1298: an invitation into the deployment's own org confers platform_admin.
+        invited = await client.post(
+            "/admin/invites/",
+            json={"org_id": org1, "role_id": "platform_admin"},
             # Conferring a platform right is the platform administrator's act, and a held
-            # control-plane role acts only when the request names it (REQ-2060).
-            headers={**_in_org("founder", org1), "X-Provisa-Role": "platform_admin"},
+            # control-plane role acts only when the request names it (REQ-2060); inviting is the
+            # org administrator's.
+            headers={**_in_org("founder", org1), "X-Provisa-Role": "platform_admin,org_admin"},
         )
-        assert assign.status_code == 200, assign.text
+        assert invited.status_code == 200, invited.text
+        joined = await client.post(
+            "/auth/redeem-invite", json={"token": invited.json()["token"]}, headers=_basic("opsbot")
+        )
+        assert joined.status_code == 200, joined.text
+        assert joined.json()["role_id"] == "platform_admin"
 
     async def test_role_carries_no_data_capability(self, client):
         resp = await client.get("/admin/roles/", headers=_in_org("founder", _ctx["org1"]))
@@ -764,12 +773,12 @@ class TestSchemaIsolatedTenantPlane:
     async def test_recovery_runs_through_audited_grant(self, client):
         # REQ-1327: the audited grant_org_admin operation is the named recovery path.
         org2, ids = _ORG2, _ctx["user_ids"]
-        added = await client.post(
-            f"/admin/orgs/{org2}/members",
-            json={"user_id": ids["dave"]},
-            headers=_in_org("carol", org2),
+        # dave belongs to no org, so the org's own administrator cannot; the platform's can.
+        own = await client.post(
+            f"/admin/orgs/{org2}/admins/{ids['dave']}", headers=_in_org("carol", org2)
         )
-        assert added.status_code == 200, added.text
+        assert own.status_code == 403, own.text
+        assert own.json()["code"] == "orgs.member_by_invitation"
 
         granted = await client.post(
             f"/admin/orgs/{org2}/admins/{ids['dave']}", headers=_basic("opsbot")

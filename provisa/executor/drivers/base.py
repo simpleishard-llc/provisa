@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
     from provisa.executor.pool import SourceVersions
+    from provisa.transpiler.procedure_call import ProcedureCall
 
 # Requirements: REQ-027, REQ-052, REQ-586
 
@@ -40,6 +41,7 @@ _RUNS_STATEMENT = (
     "execute_reporting_generated",
     "execute_in_one_transaction",
     "execute_ddl",
+    "call_procedure",
     "load",
     "open_stream",
 )
@@ -326,6 +328,12 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
         """Execute a DDL statement (CREATE/DROP/ALTER) written for this driver. No return value."""
         # Default: run it as execute() does and discard the result
         await self.execute(statement)
+
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        """Call a stored procedure: the first result set it returns, else its OUT parameters as
+        one row, else an empty result. Only for a driver of a source whose dialect is one of
+        ``procedure_call.DIALECTS``."""
+        raise NotImplementedError(f"{type(self).__name__} calls no stored procedure")
 
     @property
     @abstractmethod

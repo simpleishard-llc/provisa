@@ -135,7 +135,7 @@ _STAGES: dict[tuple[str, str], str] = {
     ("provisa/api/flight/server.py", "_license_stream_gen"): "send:flight.stream",
     ("provisa/grpc/server.py", "_encoded"): "encode:grpc.message",
     ("provisa/grpc/server.py", "_meter_msg"): "send:grpc.message",
-    ("provisa/bolt/session.py", "send_record"): "send:bolt.record",
+    ("provisa/bolt/session.py", "send_records"): "send:bolt.record",
     ("provisa/bolt/session.py", "handle_pull"): "send:bolt.pull",
     ("provisa/core/request_thread.py", "thread_send"): "send:http.asgi-send",
 }

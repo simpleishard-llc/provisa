@@ -31,7 +31,12 @@ export function CommandHintFields({
   const { t } = useTranslation();
   const none = "none";
   return HINTS.filter((hint) => !(agent && hint === "deterministic")).map((hint) => (
-    <FormField key={hint} size="short" help={t(`commandHints.${hint}Help`)} docs="commands/">
+    <FormField
+      key={hint}
+      size="short"
+      help={t(`commandHints.${hint}Help`)}
+      docs="define-an-agent/#hints"
+    >
       <Select
         label={t(`commandHints.${hint}`)}
         data={[

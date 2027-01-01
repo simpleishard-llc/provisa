@@ -180,13 +180,13 @@ NON_SQL: tuple[NonSql, ...] = (
     ),
     NonSql(
         "provisa/sparql/pushdown.py",
-        "_filter",
+        "pushed_filter",
         "SPARQL",
         "writes one SPARQL FILTER expression (STR(?var), ?var IN (...)) sent to a SPARQL endpoint",
     ),
     NonSql(
         "provisa/sparql/pushdown.py",
-        "narrowed_query",
+        "wrapped",
         "SPARQL",
         "reads the endpoint's SPARQL query template's prologue and writes the narrowed SPARQL query "
         "(SELECT * WHERE { ... } FILTER(...) LIMIT n); a parse of SQL text in its scope "

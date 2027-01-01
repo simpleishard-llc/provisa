@@ -24,6 +24,7 @@ import datetime
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from provisa.api.admin._platform_guard import is_unsecured
 from provisa.api.errors import ApiError
 from provisa.auth.pat import TokenNameTaken
 
@@ -50,7 +51,7 @@ class IssueTokenBody(BaseModel):
 def _caller(request: Request) -> tuple[str, str]:
     """The authenticated user id and active org, or 401/409."""
     identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if identity is None or is_unsecured(identity):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     org_id = getattr(request.state, "active_org_id", None)
     if not org_id:

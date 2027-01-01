@@ -47,7 +47,7 @@ export function usePersonRequests(
       if (opts.detail !== undefined) {
         push({
           role: "assistant",
-          text: `${opts.message}\n\n\`\`\`\n${opts.detail}\n\`\`\``,
+          text: `${opts.refused === undefined ? "" : `${opts.refused}\n\n`}${opts.message}\n\n\`\`\`\n${opts.detail}\n\`\`\``,
         });
       }
       setConfirmState(opts);

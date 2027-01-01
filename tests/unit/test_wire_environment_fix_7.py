@@ -38,12 +38,19 @@ _ROLES = {
 
 @pytest.fixture(autouse=True)
 def _owner(monkeypatch) -> None:
-    """``_USER`` owns every environment; the org's prod roles are ``_ROLES``."""
+    """``_USER`` owns every environment and holds analyst in each; the org's prod roles are
+    ``_ROLES``."""
     monkeypatch.setattr(
         "provisa.core.env_authority.capabilities_within", AsyncMock(return_value=_OWNED)
     )
     monkeypatch.setattr("provisa.auth.middleware._org_roles", AsyncMock(return_value=_ROLES))
     monkeypatch.setattr("provisa.auth.derived_roles.declared_derived_roles", lambda _state: [])
+
+    async def _read_held(_pool, _identity, _source, _defaults):
+        return [RoleAssignment("analyst", "*")]
+
+    monkeypatch.setattr("provisa.auth.held_assignments.read_held", _read_held)
+    monkeypatch.setattr("provisa.auth.held_assignments.org_roles", AsyncMock(return_value=_ROLES))
 
 
 def _token(scopes: list[str], roles: list[str]) -> AuthIdentity:
@@ -107,6 +114,8 @@ def _rights_at_a_command(identity: AuthIdentity, surface: str) -> set[str]:
         multitenancy=True,
         admin_db=object(),
         roles={"analyst": {"id": "analyst", "capabilities": [], "domain_access": ["*"]}},
+        auth_config={"assignments_source": "provisa"},
+        surfaces={"analyst": object()},
         contexts={"analyst": object()},
         user_attributes={},
         meta_qualifiers={},

@@ -49,8 +49,30 @@ _SQL = (
 _GRAPHQL = "{ s__parcels { id owner { name } } }"
 
 
+# REQ-2427, THE COLUMNS OF AN ANSWER: a question that names no columns, answered with every column
+# the role is served, or with only some of them.
+_PEOPLE = "list the people"
+_SOME_PEOPLE = "list the people, briefly"
+_MASK = "HIDDEN"
+_SENT: list[str] = []
+
+
+def _people(said: str) -> str:
+    some = _SOME_PEOPLE in said
+    if "You are a table selector" in said:
+        return "people"
+    if "You are a SQL generator" in said:
+        return f"SELECT id, name{'' if some else ', email'} FROM sales.people LIMIT 100"
+    if "GraphQL query" in said:
+        return f"{{ s__people {{ id name{'' if some else ' email'} }} }}"
+    return "MATCH (p:Sales:People) RETURN p.id AS id"
+
+
 def _reply(body: dict) -> str:
     said = "\n".join(str(m["content"]) for m in body["messages"])
+    if _PEOPLE in said:
+        _SENT.append(said)
+        return _people(said)
     if "You are a table selector" in said:
         return "parcels, people"
     if "You are a SQL generator" in said:
@@ -114,6 +136,17 @@ def _table(name: str, columns: dict[str, str], visible_to: list[str]) -> dict[st
     }
 
 
+def _people_table() -> dict[str, Any]:
+    """People, whose email both roles read masked and whose ssn neither is served."""
+    table = _table("people", {"id": "integer", "name": "varchar", "email": "varchar"}, _BOTH)
+    table["columns"][-1]["masks"] = [
+        {"to": ["org_admin"], "mask": None},
+        {"mask": {"type": "constant", "value": _MASK}},
+    ]
+    table["columns"] += _table("people", {"ssn": "varchar"}, ["org_admin"])["columns"]
+    return table
+
+
 @pytest.fixture(scope="module")
 def server(model):
     vendor = {"vendor": "test-endpoint", "model": _MODEL}
@@ -132,7 +165,7 @@ def server(model):
             ],
             "ai_models": {"sql_generation": vendor, "table_selection": vendor},
             "tables": [
-                _table("people", {"id": "integer", "name": "varchar"}, _BOTH),
+                _people_table(),
                 _table("parcels", {"id": "integer", "person_id": "integer"}, _BOTH),
                 _table("badges", {"person_id": "integer", "active": "boolean"}, ["org_admin"]),
             ],
@@ -175,10 +208,11 @@ def server(model):
         engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
         with engine.connect() as conn:
             for statement in (
-                "CREATE TABLE public.people (id integer PRIMARY KEY, name text)",
+                "CREATE TABLE public.people (id integer PRIMARY KEY, name text, email text, ssn text)",
                 "CREATE TABLE public.parcels (id integer PRIMARY KEY, person_id integer)",
                 "CREATE TABLE public.badges (person_id integer, active boolean)",
-                "INSERT INTO public.people VALUES (1, 'ann'), (2, 'bo')",
+                "INSERT INTO public.people VALUES (1, 'ann', 'ann@x.test', '111'), "
+                "(2, 'bo', 'bo@x.test', '222')",
                 "INSERT INTO public.parcels VALUES (10, 1), (11, 1), (12, 2)",
                 "INSERT INTO public.badges VALUES (1, true), (2, false)",
             ):
@@ -191,14 +225,14 @@ def server(model):
         boot.cleanup()
 
 
-def _ask(boot, role: str, *, strict: bool) -> dict[str, dict]:
+def _ask(boot, role: str, *, strict: bool, question: str = "parcels per person") -> dict[str, dict]:
     """The branches the job's stream carries, by language, asked as the page asks: the role, or
     several, in the header alone."""
     base = f"http://127.0.0.1:{boot.ports['http']}/query/nl"
     headers = {"Content-Type": "application/json", "x-provisa-role": role}
     asked = urllib.request.Request(
         base,
-        data=json.dumps({"q": "parcels per person", "strict": strict}).encode(),
+        data=json.dumps({"q": question, "strict": strict}).encode(),
         headers=headers,
         method="POST",
     )
@@ -263,3 +297,27 @@ def test_best_effort_cypher_has_its_own_account(server):
     assert sorted(cypher["how"]["tables"]) == ["parcels", "people"]
     assert len(cypher["how"]["joins"]) == 1
     assert cypher["how"]["row_security"]["applied"] is True
+
+
+@pytest.mark.parametrize("strict", [True, False], ids=["strict", "best_effort"])
+def test_every_served_column_is_answered_masked_where_the_role_reads_it_masked(server, strict):
+    _SENT.clear()
+    sql = _ask(server, _CLERK, strict=strict, question=_PEOPLE)["sql"]
+    assert sql["error"] is None, sql
+    assert sql["result"]["columns"] == ["id", "name", "email"]
+    (row,) = sql["result"]["rows"]
+    assert (row["name"], row["email"]) == ("ann", _MASK)
+    assert sql["how"]["left_out"] == []
+    # What the role is not served is neither sent to the model nor said.
+    assert _SENT and "ssn" not in "\n".join(_SENT) and "ssn" not in json.dumps(sql)
+
+
+@pytest.mark.parametrize("strict", [True, False], ids=["strict", "best_effort"])
+def test_the_answer_lists_the_served_columns_it_leaves_out(server, strict):
+    sql = _ask(server, _CLERK, strict=strict, question=_SOME_PEOPLE)["sql"]
+    assert sql["error"] is None, sql
+    assert sql["how"]["left_out"] == [{"table": "people", "columns": ["email"]}]
+
+
+def test_a_grouping_lists_none(server):
+    assert _ask(server, _CLERK, strict=False)["sql"]["how"]["left_out"] == []

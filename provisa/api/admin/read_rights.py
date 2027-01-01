@@ -93,7 +93,10 @@ def reader_for(info: Any) -> DependentsReader:
     def _command(name: str) -> bool:
         if scope.whole:
             return True
-        command = (getattr(state, "tracked_functions", None) or {}).get(name)
+        # A name is one command, whichever registry holds it (REQ-1385).
+        command = (getattr(state, "tracked_functions", None) or {}).get(name) or (
+            getattr(state, "tracked_webhooks", None) or {}
+        ).get(name)
         if command is None or scope.role is None:
             return False
         return any(

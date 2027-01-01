@@ -449,23 +449,33 @@ def test_a_view_over_a_search_reads_it_under_its_arguments(server):
 
 
 @pytest.mark.parametrize("view", ["dogs_alone", "dogs_joined"])
-def test_a_materialized_view_over_a_search_is_read_before_and_after_its_build(server, view):
-    """Before its build is fresh it is read through its definition; its build is that definition
-    through the one pipeline; after it, its stored rows answer."""
-    before = _rows(_sql(server, f"SELECT id, title FROM view_{view} ORDER BY score DESC"))
-    assert before[0] == {"id": 1, "title": "Dogs at the beach"}
+def test_a_materialized_view_over_a_search_is_read_from_its_build_alone(server, view):
+    """REQ-1922: never built, it is refused, saying so, and its search is not run for the reader;
+    built through the one pipeline, its stored rows answer, as its definition reads them."""
+    read = f"SELECT id, title FROM view_{view} ORDER BY score DESC"
+    before = _sql(server, read)
+    assert (before.status_code, before.json()["code"]) == (503, "data.view_not_built"), before.text
     refreshed = _admin(
         server, f'mutation {{ refreshMv(mvId: "view-views.view_{view}") {{ success message }} }}'
     )["refreshMv"]
     assert refreshed["success"], refreshed["message"]
-    [built] = [
-        mv
-        for mv in _admin(server, "{ mvList { id status rowCount lastError } }")["mvList"]
-        if mv["id"] == f"view-views.view_{view}"
-    ]
+    # The refused read asked for a build too: whichever ends last leaves it fresh.
+    deadline = time.monotonic() + 60
+    while True:
+        [built] = [
+            mv
+            for mv in _admin(server, "{ mvList { id status rowCount lastError } }")["mvList"]
+            if mv["id"] == f"view-views.view_{view}"
+        ]
+        if built["status"] == "fresh" or time.monotonic() >= deadline:
+            break
+        time.sleep(0.5)
     assert built["status"] == "fresh" and built["lastError"] is None, built
-    after = _rows(_sql(server, f"SELECT id, title FROM view_{view} ORDER BY score DESC"))
-    assert after == before
+    after = _rows(_sql(server, read))
+    assert after[0] == {"id": 1, "title": "Dogs at the beach"}
+    # dogs_inline is the same search read live; dogs_joined keeps its English rows.
+    live = _rows(_sql(server, "SELECT id, title FROM view_dogs_inline ORDER BY score DESC"))
+    assert after == (live if view == "dogs_alone" else [r for r in live if r in after])
 
 
 # --- writes, in Qdrant (REQ-2000); last, since they change the collection ---

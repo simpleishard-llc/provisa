@@ -22,7 +22,10 @@ and ``bob@x.com``. When the party hub is built:
 * a link a steward excluded is shown to nobody after the next refresh;
 * a domain's link table is governed by its inputs, read through SQL: a role under a row rule on
   an input table reads none of that input's links its rule excludes, and a role whose input
-  column is masked reads the links' raw values masked.
+  column is masked reads the links' raw values masked;
+* each domain's rows reach the other's of the same party along a generated relationship (amended
+  2026-12-20), read by whoever reads both domains; a reader of one gets its own rows, no error
+  and no name of the other's.
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
@@ -48,7 +51,16 @@ _PG_HOST = os.environ.get("PG_HOST", "localhost")
 _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _PASSWORD = "correct horse"
 _READS = ["query_development", "full_results"]
-_ROLES = ["org_admin", "crm_reader", "joiner", "ruled", "masked"]
+_ROLES = [
+    "org_admin",
+    "crm_reader",
+    "crm_alone",
+    "billing_reader",
+    "both_reader",
+    "joiner",
+    "ruled",
+    "masked",
+]
 _MASK = "*masked*"
 
 
@@ -89,6 +101,10 @@ def _model() -> dict:
                 "users": [
                     _user("steward", ["org_admin"]),
                     _user("carla", ["crm_reader"]),
+                    _user("cora", ["crm_alone"]),
+                    _user("beth", ["both_reader"]),
+                    _user("tom", ["crm_reader", "billing_reader"]),
+                    _user("bill", ["billing_reader"]),
                     _user("jo", ["joiner"]),
                     _user("rita", ["ruled"]),
                     _user("mo", ["masked"]),
@@ -106,6 +122,24 @@ def _model() -> dict:
                 "id": "crm_reader",
                 "capabilities": [*_READS, "glossary_read"],
                 "domain_access": ["crm", "entities"],
+            },
+            {
+                "description": "Reads the crm domain alone, and not the Entities domain.",
+                "id": "crm_alone",
+                "capabilities": [*_READS, "catalog_read"],
+                "domain_access": ["crm"],
+            },
+            {
+                "description": "Reads the billing domain.",
+                "id": "billing_reader",
+                "capabilities": [*_READS, "catalog_read"],
+                "domain_access": ["billing"],
+            },
+            {
+                "description": "Reads the crm and billing domains, and not the Entities domain.",
+                "id": "both_reader",
+                "capabilities": _READS,
+                "domain_access": ["crm", "billing"],
             },
             {
                 "description": "Reads every domain; relates tables only along relationships.",
@@ -323,6 +357,9 @@ def test_a_query_reaches_both_sources_through_the_hub_with_no_registered_relatio
         f"entity-golden-source:party:{golden}:crm:customers",
         f"entity-golden:party:{golden}:billing:accounts",
         f"entity-golden-source:party:{golden}:billing:accounts",
+        # Amended 2026-12-20: each domain's table to the other's, both ways.
+        "entity-cross:party:crm.customers:billing.accounts",
+        "entity-cross:party:billing.accounts:crm.customers",
     }, listed
     registered = [r for r in listed if not r["generated"]]
     assert registered == [], registered
@@ -348,6 +385,232 @@ def test_a_reader_of_one_domain_sees_one_reference_and_a_count_of_one_more(party
     [link] = seen["references"]["crm"]["customers"]["email"]
     assert (link["raw_value"], link["score"]) == ("Bob@X.com", 1.0)
     assert seen["hidden_count"] == 1
+
+
+def _graphql(boot, user: str, role: str, query: str) -> dict:
+    out = _call(boot, user, role, "POST", "/data/graphql", {"query": query})
+    assert not out.get("errors"), out
+    return out["data"]
+
+
+def _cypher(boot, user: str, role: str, query: str) -> dict:
+    return _call(boot, user, role, "POST", "/data/cypher", {"query": query})
+
+
+def _root(boot, user: str, role: str, table: str) -> tuple[str, dict[str, str]]:
+    """The query field serving ``table`` to ``role``, and its row type's fields with their types."""
+    kind = "name type { name ofType { name ofType { name ofType { name } } } }"
+    schema = _graphql(boot, user, role, "{ __schema { queryType { fields { %s } } } }" % kind)
+
+    def named(t: dict) -> str:
+        while t["name"] is None:
+            t = t["ofType"]
+        return t["name"]
+
+    [(field, row_type)] = [
+        (f["name"], named(f["type"]))
+        for f in schema["__schema"]["queryType"]["fields"]
+        if f["name"].lower().split("__")[-1] == table
+    ]
+    found = _graphql(
+        boot, user, role, '{ __type(name: "%s") { fields { %s } } }' % (row_type, kind)
+    )
+    return field, {f["name"]: named(f["type"]) for f in found["__type"]["fields"]}
+
+
+@pytest.mark.parametrize(
+    ("user", "role"),
+    [("beth", "both_reader"), ("jo", "joiner"), ("tom", "crm_reader,billing_reader")],
+)
+def test_a_reader_of_both_domains_follows_a_row_to_the_same_partys_in_the_other(party, user, role):
+    customers, fields = _root(party, user, role, "customers")
+    assert "partyAccounts" in fields, fields
+    accounts, _ = _root(party, user, role, "accounts")
+    assert _graphql(party, user, role, "{ %s { id partyAccounts { id email } } }" % customers) == {
+        customers: [{"id": 1, "partyAccounts": [{"id": 10, "email": "bob@x.com"}]}]
+    }
+    assert _graphql(party, user, role, "{ %s { id partyCustomers { id } } }" % accounts) == {
+        accounts: [{"id": 10, "partyCustomers": [{"id": 1}]}]
+    }
+    found = _cypher(
+        party,
+        user,
+        role,
+        "MATCH (c)-[:PARTY_HAS_ACCOUNT]->(a) RETURN c.id AS customer, a.id AS account",
+    )
+    assert found["rows"] == [{"customer": 1, "account": 10}], found
+
+
+# Each one-domain reader: its table and its row, the field and type leading to the other domain, and
+# the names it is never told. The key map is a table of billing, so its reader reaches the domain.
+_ONE_DOMAIN = pytest.mark.parametrize(
+    ("user", "role", "table", "row", "field", "hop", "hidden"),
+    [
+        (
+            "carla",
+            "crm_reader",
+            "customers",
+            1,
+            "partyAccounts",
+            "PARTY_HAS_ACCOUNT",
+            ("billing", "accounts", "entity_pairs", "entitypairs"),
+        ),
+        (
+            "bill",
+            "billing_reader",
+            "accounts",
+            10,
+            "partyCustomers",
+            "PARTY_HAS_CUSTOMER",
+            ("crm", "customers", "entity_pairs", "entitypairs"),
+        ),
+    ],
+)
+
+
+def _told(answer, hidden: tuple[str, ...]) -> list[str]:
+    said = json.dumps(answer).lower()
+    return [w for w in hidden if w in said]
+
+
+def _answer(boot, user: str, role: str, path: str, body: dict) -> tuple[int, str]:
+    """The status and the text of an answer, a refusal's included."""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}{path}",
+        data=json.dumps(body).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {_login(boot, user)}",
+            "X-Provisa-Role": role,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            return resp.status, resp.read().decode()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode()
+
+
+@_ONE_DOMAIN
+def test_a_reader_of_one_domain_is_answered_the_field_as_one_nobody_made(
+    party, user, role, table, row, field, hop, hidden
+):
+    root, fields = _root(party, user, role, table)
+    assert field not in fields
+    query = "{ %s { id %s { id } } }" % (root, field)
+    status, said = _answer(party, user, role, "/data/graphql", {"query": query})
+    guess = query.replace(field, "partyNosuch")
+    guessed_status, guessed = _answer(party, user, role, "/data/graphql", {"query": guess})
+    answer, made_up = json.loads(said.replace(field, "partyNosuch")), json.loads(guessed)
+    # How long each took is its own.
+    for out in (answer, made_up):
+        del out["extensions"]["timings"]
+    assert (status, answer) == (guessed_status, made_up)
+    assert "Cannot query field" in said, said
+    schema = _graphql(party, user, role, "{ __schema { types { name fields { name } } } }")
+    assert _told(schema, (table,)) == [table]
+    assert _told(schema, hidden) == []
+
+
+@_ONE_DOMAIN
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (here)-[:{hop}]->(there) RETURN there",
+        "OPTIONAL MATCH (here)-[:{hop}]->(there) RETURN there.id AS there",
+        "MATCH (here)-[:SAME_ENTITY_AS]-(there) RETURN there",
+    ],
+)
+def test_a_reader_of_one_domain_is_answered_the_type_as_one_nobody_made(
+    party, user, role, table, row, field, hop, hidden, statement
+):
+    def nobody_made(text: str) -> str:
+        return text.replace(hop, "PARTY_HAS_NOSUCH").replace("SAME_ENTITY_AS", "PARTY_HAS_NOSUCH")
+
+    def refusal(query: str) -> tuple[int, dict, str]:
+        """The refusal, and apart from it the types it offers: those nearest the name written."""
+        status, said = _answer(party, user, role, "/data/cypher", {"query": query})
+        out = json.loads(said)
+        offered = out["params"].pop("suggestions")
+        out["detail"] = out["detail"].replace(offered, "")
+        return status, out, offered
+
+    query = statement.format(hop=hop)
+    status, said, offered = refusal(query)
+    assert (status, said["code"]) == (400, "cypher.unknown_relationship_type"), said
+    guessed_status, guessed, _ = refusal(nobody_made(query))
+    assert (status, json.loads(nobody_made(json.dumps(said)))) == (guessed_status, guessed)
+    assert hop not in offered and "SAME_ENTITY_AS" not in offered, offered
+
+
+@_ONE_DOMAIN
+def test_no_catalog_lists_a_reader_of_one_domain_the_other(
+    party, user, role, table, row, field, hop, hidden
+):
+    _, tables = _listed(party, user, role)
+    assert table in {name for _, name in tables}
+    assert _told(sorted(tables), hidden) == []
+
+
+@pytest.mark.parametrize(
+    ("user", "role", "table", "hidden"),
+    [
+        ("cora", "crm_alone", "customers", ("billing", "accounts", "entity_pairs")),
+        ("bill", "billing_reader", "accounts", ("crm", "customers", "entity_pairs")),
+    ],
+)
+def test_the_catalog_in_sql_describes_a_reader_of_one_domain_nothing_of_the_other(
+    party, user, role, table, hidden
+):
+    """Of roles with no right in the Entities domain: a reader of a hub is described the tables
+    the hub's own relationships lead to (REQ-1132)."""
+    rows = _sql(
+        party, user, role, "SELECT table_name, alias, domain_id FROM meta.registered_tables"
+    )
+    assert table in {r["table_name"] for r in rows}
+    assert _told(rows, hidden) == []
+    names = _sql(party, user, role, "SELECT object_id, surface, name FROM meta.model_names")
+    # The hub's own relationships are told of with the hub (REQ-1132).
+    between = [n for n in names if not n["object_id"].startswith("E__")]
+    assert _told([n for n in between if "party" in json.dumps(n).lower()], hidden) == []
+    assert "SAME_ENTITY_AS" not in {n["name"] for n in names}
+    tagged = _sql(party, user, role, "SELECT table_name, domain_id FROM meta.derived_tags")
+    assert _told(tagged, hidden) == []
+
+
+def test_the_catalog_in_sql_names_a_reader_of_both_domains_the_relationships_between_them(party):
+    names = _sql(party, "tom", "crm_reader,billing_reader", "SELECT name FROM meta.model_names")
+    assert {"partyAccounts", "PARTY_HAS_ACCOUNT", "partyCustomers", "SAME_ENTITY_AS"} <= {
+        n["name"] for n in names
+    }
+
+
+def _listed(boot, user: str, role: str) -> tuple[set[str], set[tuple[str, str]]]:
+    """The domains the admin lists for ``role``, and its tables, each by its domain and alias."""
+    query = "{ domains { id } tables { domainId tableName alias } }"
+    out = _call(boot, user, role, "POST", "/admin/graphql", {"query": query})
+    assert "errors" not in out, out
+    return (
+        {d["id"] for d in out["data"]["domains"]},
+        {(t["domainId"], t["alias"] or t["tableName"]) for t in out["data"]["tables"]},
+    )
+
+
+def test_the_admin_lists_the_key_map_and_no_entities_domain_to_a_reader_of_both(party):
+    key_map = ("billing", "billing__crm__entity_pairs")
+    domains, tables = _listed(party, "beth", "both_reader")
+    assert key_map in tables
+    # Its reader holds no right in the Entities domain, and is not listed it.
+    assert "entities" not in domains
+
+
+def test_a_row_rule_holds_along_the_cross_domain_relationship(party):
+    # The one customer is withheld from this role, and with it the way from the account to it.
+    accounts, _ = _root(party, "rita", "ruled", "accounts")
+    assert _graphql(party, "rita", "ruled", "{ %s { id partyCustomers { id } } }" % accounts) == {
+        accounts: [{"id": 10, "partyCustomers": []}]
+    }
 
 
 def test_an_excluded_link_is_shown_to_nobody_after_the_next_refresh(party):
@@ -396,3 +659,25 @@ def test_a_row_rule_on_an_input_table_governs_its_links_read_through_sql(party):
 def test_a_mask_on_an_input_column_masks_its_links_read_through_sql(party):
     assert _links_as(party, "mo", "masked", "crm") == [("customers.email", _MASK)]
     assert _links_as(party, "jo", "joiner", "crm") == [("customers.email", "Bob@X.com")]
+
+
+def test_a_masked_key_relates_no_two_parties_across_the_domains(party):
+    """Masked, every customer's email reads alike: a second party must not be reached by it."""
+    own = sa.create_engine(party.url, isolation_level="AUTOCOMMIT")
+    with own.connect() as conn:
+        conn.execute(sa.text("INSERT INTO public.customers VALUES (2, 'Eve@X.com')"))
+        conn.execute(sa.text("INSERT INTO public.accounts VALUES (20, 'eve@x.com')"))
+    own.dispose()
+    _steward(party, "POST", "/admin/entities/party/refresh")
+
+    def reached(user: str, role: str) -> dict[int, list[int]]:
+        accounts, _ = _root(party, user, role, "accounts")
+        read = _graphql(party, user, role, "{ %s { id partyCustomers { id } } }" % accounts)
+        return {
+            a["id"]: sorted(c["id"] for c in a.get("partyCustomers") or []) for a in read[accounts]
+        }
+
+    # Account 10's own link is excluded by now (test_an_excluded_link_...).
+    assert reached("jo", "joiner") == {10: [], 20: [2]}
+    # The key map is by values this role is masked, so it is served none: left out, with no error.
+    assert reached("mo", "masked") == {10: [], 20: []}

@@ -208,7 +208,10 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
       its own tables). On a reference table its own Class term's groundings (its key, its name)
       are the entity's too.
 
-    A grounding of a term of another entity's closure is that entity's, never this one's."""
+    A grounding of a term of another entity's closure is that entity's, never this one's. A table
+    read from the hub of this entity, or of a kind of it, is neither kind of table, whatever its
+    class term is: golden records adopted under the entity's own name are of its Class (REQ-2141),
+    and are built from its sources (:func:`_own_hub_terms`)."""
     closure = set(await kind_of_closure(conn, term_id))
     others = await _other_entity_terms(conn, term_id) - closure
     classes = {
@@ -221,6 +224,7 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
     }
     class_terms = {c for c in classes.values() if c is not None}
     own = {t for t, c in classes.items() if c in closure}
+    own -= await _built_from(conn, own, closure)
     refs = (
         await conn.execute_core(
             select(
@@ -260,11 +264,13 @@ async def owned_groundings(conn: "Connection", term_id: int) -> list[dict]:
     # groundings (each traced for the hubs it reads, term_groundings), which a start paid for
     # every entity declared.
     if not key_spaces:
+        related -= await _built_from(conn, related, closure)
         return on_own + await _groundings_on(conn, pairs, related)
     rows = await _groundings_on(conn, pairs, reference)
     related |= {
         g["table_id"] for g in rows if g["role"] == "identifier" and g["key_space"] in key_spaces
     }
+    related -= await _built_from(conn, related, closure)
     return on_own + [g for g in rows if g["table_id"] in related]
 
 
@@ -394,6 +400,11 @@ def _as_computed(row: dict, computed: "ComputedRead | None") -> dict:
         "data_type": computed.data_type,
         "formula": computed.expression,
     }
+
+
+async def _built_from(conn: "Connection", table_ids: "set[int]", closure: "set[int]") -> set[int]:
+    """Those of ``table_ids`` that read the hub of an entity whose term is in ``closure``."""
+    return {t for t, terms in (await _own_hub_terms(conn, table_ids)).items() if terms & closure}
 
 
 async def _own_hub_terms(conn: "Connection", table_ids: "set[int]") -> dict[int, set[int]]:
@@ -1032,22 +1043,22 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
     Classes' tables (amended 2026-12-03, LOOKUP IS A KIND), of the column referencing it and with
     ``lookup`` set (:func:`provisa.entities.lookups.lookup_attributes`). A column that is one of the entity's own groundings (:func:`_confirmed`) is
     not also its attribute (amended 2026-12-07), nor is one a person set Not a source
-    (:func:`withdrawn_columns`, amended 2026-12-08)."""
+    (:func:`withdrawn_columns`, amended 2026-12-08), nor one of a table built from the entity's own
+    hub, such as its adopted golden records (:func:`_built_from`)."""
     from provisa.core.class_attributes import class_attribute_columns
 
     out: list[dict] = []
     held: set[tuple[int, str]] = {
         (g["table_id"], g["column_name"]) for g in await _confirmed(conn, term_id)
     } | await withdrawn_columns(conn, term_id)
-    found = [
-        (t, a)
-        for t in await kind_of_closure(conn, term_id)
-        for a in await class_attribute_columns(conn, t)
-    ]
+    closure = await kind_of_closure(conn, term_id)
+    found = [(t, a) for t in closure for a in await class_attribute_columns(conn, t)]
+    tables = {a.table_id for _, a in found}
     # REQ-2281 (amended 2026-12-08, 2026-12-09): no attribute comes from a parameterized table.
-    needing = await parameterized_tables(conn, sorted({a.table_id for _, a in found}))
+    left_out = set(await parameterized_tables(conn, sorted(tables)))
+    left_out |= await _built_from(conn, tables, set(closure))
     for t, a in found:
-        if a.table_id in needing or (a.table_id, a.column_name) in held:
+        if a.table_id in left_out or (a.table_id, a.column_name) in held:
             continue
         held.add((a.table_id, a.column_name))
         out.append(
@@ -1067,18 +1078,23 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
 
 async def _lookup_attributes(conn: "Connection", term_id: int) -> list[dict]:
     """The attributes lookup relationships feed the entity of ``term_id``, less those through a
-    column a person set Not a source or of a parameterized table."""
+    column a person set Not a source or of a parameterized table, and those joined to a table built
+    from the entity's own hub (:func:`_built_from`)."""
     from provisa.entities.lookups import lookup_attributes
 
+    closure = await kind_of_closure(conn, term_id)
     defined = (
         await conn.execute_core(
             select(registered_tables.c.id, registered_tables.c.class_term_id).where(
-                registered_tables.c.class_term_id.in_(await kind_of_closure(conn, term_id)),
+                registered_tables.c.class_term_id.in_(closure),
                 registered_tables.c.retired.is_(False),
             )
         )
     ).fetchall()
-    found = await lookup_attributes(conn, {r.id: r.class_term_id for r in defined})
+    built = await _built_from(conn, {r.id for r in defined}, set(closure))
+    found = await lookup_attributes(
+        conn, {r.id: r.class_term_id for r in defined if r.id not in built}
+    )
     withdrawn = await withdrawn_columns(conn, term_id)
     needing = await parameterized_tables(conn, sorted({a["table_id"] for a in found}))
     return [

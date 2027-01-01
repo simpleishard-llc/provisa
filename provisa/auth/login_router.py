@@ -38,9 +38,9 @@ class LoginRequest(BaseModel):
 async def login(body: LoginRequest):  # REQ-124, REQ-1265, REQ-1393
     from provisa.api.app import state
     from provisa.auth.throttle import LockedOut, login_attempt
-    from provisa.auth.wiring import build_auth_provider
+    from provisa.auth.wiring import build_auth_provider, sign_in_now
 
-    auth_config = state.auth_config
+    auth_config = sign_in_now(state)
     if auth_config is None:
         raise ApiError(404, "auth.no_password_sign_in", "This deployment has no sign-in")
     provider = build_auth_provider(auth_config, admin_pool=state.admin_db)

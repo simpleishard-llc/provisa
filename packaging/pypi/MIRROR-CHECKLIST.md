@@ -77,8 +77,8 @@ that airgapped hosts cannot complete):
 
 | Package | Version | Notes |
 |---|---|---|
-| duckdb | 1.5.5 | Embedded federation engine (REQ-1129) |
-| chdb | 4.2.1 | Embedded ClickHouse; **no Windows wheel** — gated off `win32` in pyproject.toml |
+| duckdb | 2.0.1 | Embedded federation engine (REQ-1129) |
+| chdb | 4.5.1 | Embedded ClickHouse; **no Windows wheel** — gated off `win32` in pyproject.toml |
 | pyarrow | 25.0.0 | Arrow-native transport |
 | numpy | 2.5.1 | pandas/pyarrow/scipy transitive |
 | scipy | 1.18.0 | Graph/analytics |

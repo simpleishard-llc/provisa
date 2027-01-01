@@ -14,7 +14,7 @@ A relationship request is decided by the domains it touches (REQ-1948); the rule
 ``relationship_approvals``, asked here on every approve, reject, execute and list.
 """
 
-# Requirements: REQ-042, REQ-060, REQ-063, REQ-366, REQ-434, REQ-1948, REQ-2216, REQ-2340, REQ-2467
+# Requirements: REQ-042, REQ-060, REQ-063, REQ-366, REQ-434, REQ-1948, REQ-2216, REQ-2340, REQ-2467, REQ-2516
 
 from __future__ import annotations
 
@@ -25,7 +25,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, func, select, update
 
-from provisa.api.admin import access_requests, improvement_requests
+from provisa.api.admin._platform_guard import is_anonymous
+from provisa.api.admin import access_requests, improvement_requests, materialize_right
 from provisa.api.admin import relationship_approvals as approvals_rule
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.request_queue import deciding_right, raise_request
@@ -51,6 +52,14 @@ _REJECTION_REASONS: dict[str, list[str]] = {
         "insufficient_detail",
     ],
     "view": [
+        "duplicate",
+        "query_invalid",
+        "governance_violation",
+        "out_of_scope",
+        "insufficient_detail",
+    ],
+    # REQ-2516: a view created materialized, made materialized, or its query changed.
+    "materialized_view": [
         "duplicate",
         "query_invalid",
         "governance_violation",
@@ -119,14 +128,12 @@ def _holds(request: Request, capability: str) -> bool:
     """Whether the caller holds ``capability``. Dev/no-auth mode skips enforcement."""
     from provisa.api.app import state
 
-    identity = _identity(request)
-    user_id = getattr(identity, "user_id", None) if identity is not None else None
     # Dev / no-auth mode — skip enforcement
-    if not user_id or user_id == "anonymous":
+    if is_anonymous(request):
         return True
     from provisa.api.admin.capabilities import _resolved_capabilities
 
-    return capability in _resolved_capabilities(identity, state)
+    return capability in _resolved_capabilities(_identity(request), state)
 
 
 async def _decides(conn: "Connection", request: Request, row: dict) -> bool:
@@ -136,10 +143,24 @@ async def _decides(conn: "Connection", request: Request, row: dict) -> bool:
         return await access_requests.may_decide(conn, _state(), _identity(request), row)
     if improvement_requests.is_improvement(row):  # REQ-2467
         return await improvement_requests.may_decide(conn, _state(), _identity(request), row)
+    if materialize_right.is_materialize(row):  # REQ-2516
+        return await _materialize_refusal(conn, request, row) is None
     return _holds(request, deciding_right(row["request_type"]))
 
 
+async def _materialize_refusal(conn: "Connection", request: Request, row: dict) -> str | None:
+    return await materialize_right.decision_refusal(conn, _state(), _identity(request), row)
+
+
 async def require_decider(conn: "Connection", request: Request, row: dict) -> None:
+    if materialize_right.is_materialize(row):  # REQ-2516: refused naming the right or the domain
+        refusal = await _materialize_refusal(conn, request, row)
+        if refusal is not None:
+            code = (
+                "auth.missing_capability" if refusal.startswith("Missing") else "auth.domain_denied"
+            )
+            raise ApiError(403, code, refusal)
+        return
     if not await _decides(conn, request, row):
         raise HTTPException(
             status_code=403,
@@ -188,6 +209,12 @@ async def _refuse(
         return
     await _audit(request, row, action, involved, refusal)
     raise ApiError(status_code, refusal.code, refusal.message, **refusal.params)
+
+
+def _barred(request: Request, row: dict) -> str | None:
+    """The requester whose own approval of ``row`` does not count; None where theirs does: a view's
+    materializing, once they hold the right to do it themselves (REQ-2516)."""
+    return materialize_right.requester_barred(_state(), _identity(request), row)
 
 
 def _deserialize(row: dict) -> dict:
@@ -314,6 +341,15 @@ async def submit_request(body: SubmitBody, request: Request):  # REQ-063, REQ-43
             detail=f"No approval policy for request_type {body.request_type!r}",
         )
     payload = body.payload
+    if body.request_type in ("view", "table", materialize_right.REQUEST_TYPE):
+        # REQ-2516: what a request keeps beside the input is this server's to say, not its author's.
+        payload = {k: v for k, v in payload.items() if k not in materialize_right.NOTES}
+        try:
+            named = materialize_right.request_type_of(body.request_type, payload)
+        except (TypeError, ValueError) as e:
+            raise HTTPException(status_code=400, detail=f"Not a table or view: {e}")
+        if named != body.request_type and body.request_type == materialize_right.REQUEST_TYPE:
+            raise HTTPException(status_code=400, detail="Not a materialized view")
     if body.request_type == approvals_rule.REQUEST_TYPE:
         # REQ-1948: the request is decided by its tables' domains, so it must name its tables.
         import dataclasses
@@ -406,14 +442,20 @@ async def list_requests(  # REQ-063, REQ-434, REQ-1948
                 # A held request is decided by no one until the role it waits on is approved.
                 decides = row["status"] != "held" and await _decides(conn, request, row)
                 repeat = approvals_rule.repeat_refusal(
-                    user_id=user_id, requested_by=row["requested_by"], approvals=row["approvals"]
+                    user_id=user_id,
+                    requested_by=_barred(request, row),
+                    approvals=row["approvals"],
                 )
                 row["approve_refusal"] = (
                     None
                     if repeat is None
                     else {"code": repeat.code, "params": repeat.params, "detail": repeat.message}
                 )
-                row["domains"] = []
+                row["domains"] = (
+                    row["payload"][materialize_right.DOMAINS]
+                    if materialize_right.is_materialize(row)
+                    else []
+                )
                 row["waiting_on"] = []
             if not (decides or mine):
                 continue
@@ -466,7 +508,7 @@ async def approve(request_id: int, request: Request, *, changes: list[dict] | No
             "approve",
             none,
             approvals_rule.repeat_refusal(
-                user_id=user_id, requested_by=row["requested_by"], approvals=row["approvals"]
+                user_id=user_id, requested_by=_barred(request, row), approvals=row["approvals"]
             ),
         )
         stored = await cr_repo.add_approval(conn, request_id, user_id, [])
@@ -476,7 +518,7 @@ async def approve(request_id: int, request: Request, *, changes: list[dict] | No
         await _audit(request, updated, "approve", none)
         if (
             approvals_rule.count_refusal(
-                updated["approvals"], updated["requested_by"], updated["required_approvals"]
+                updated["approvals"], _barred(request, updated), updated["required_approvals"]
             )
             is None
         ):
@@ -642,7 +684,7 @@ async def execute_request(request_id: int, request: Request):  # REQ-063, REQ-36
             "execute",
             none,
             approvals_rule.repeat_refusal(
-                user_id=_user_id(request), requested_by=row["requested_by"], approvals=[]
+                user_id=_user_id(request), requested_by=_barred(request, row), approvals=[]
             ),
         )
         await _refuse(
@@ -651,7 +693,7 @@ async def execute_request(request_id: int, request: Request):  # REQ-063, REQ-36
             "execute",
             none,
             approvals_rule.count_refusal(
-                row["approvals"], row["requested_by"], row["required_approvals"]
+                row["approvals"], _barred(request, row), row["required_approvals"]
             ),
             status_code=409,
         )

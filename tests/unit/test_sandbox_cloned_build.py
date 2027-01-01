@@ -28,6 +28,7 @@ import pytest
 
 from provisa.api import startup_seed
 from provisa.api.org_runtime import OrgRuntime
+from provisa.core.request_context import serving
 from provisa.executor.pool import RemoteEntries
 from provisa.security.masking import MaskingRule, MaskType
 
@@ -490,6 +491,7 @@ def _run_install_cloned(
         stored_view_reads=None,
         stored_inputs=frozenset(),
         owned_view_reads=set(),
+        own_rules_views=set(),
         class_tables=None,
         refused_classes=None,
         class_bodies=None,
@@ -579,7 +581,8 @@ def _run_install_cloned(
 
     monkeypatch.setattr(app, "_rebuild_schemas", _full_build)
     _rt.prod_rt = prod_rt
-    asyncio.run(app._install_cloned_env_schema(prod_rt))
+    with serving("sbx0aef6d8dbe7d", "synthetic"):
+        asyncio.run(app._install_cloned_env_schema(prod_rt))
     return _rt
 
 
@@ -855,6 +858,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         stored_view_reads=None,
         stored_inputs=frozenset(),
         owned_view_reads=set(),
+        own_rules_views=set(),
         class_tables=None,
         refused_classes=None,
         class_bodies=None,
@@ -935,7 +939,8 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
     monkeypatch.setattr("provisa.grpc.field_numbering.persist_field_numbers", _noop)
     monkeypatch.setattr("provisa.api.admin.lineage_router.write_lineage_edges", _noop)
 
-    asyncio.run(app._install_cloned_env_schema(prod_rt))
+    with serving("sbx0aef6d8dbe7d", "synthetic"):
+        asyncio.run(app._install_cloned_env_schema(prod_rt))
 
     assert _rt.replica_routes is not prod_routes, (
         "replica_routes was copied from PROD; a replicate=0 source would route to "
@@ -984,6 +989,7 @@ def test_cloned_env_schema_copies_source_catalogs_from_prod(monkeypatch):
         "stored_view_reads",
         "stored_inputs",
         "owned_view_reads",
+        "own_rules_views",
         "class_tables",
         "refused_classes",
         "class_bodies",
@@ -1072,7 +1078,8 @@ def test_cloned_env_schema_copies_source_catalogs_from_prod(monkeypatch):
     monkeypatch.setattr(_fn, "persist_field_numbers", _persist_fn)
     monkeypatch.setattr(_lr, "write_lineage_edges", _lineage)
 
-    asyncio.run(app._install_cloned_env_schema(prod_rt))
+    with serving("sbx0aef6d8dbe7d", "synthetic"):
+        asyncio.run(app._install_cloned_env_schema(prod_rt))
 
     assert cloned_rt.source_catalogs == {"zoo-db": "org_sbxtestorg__zoo_db"}, (
         "_install_cloned_env_schema must copy source_catalogs from prod_rt; "
@@ -1118,6 +1125,7 @@ def _prod_rt_for_clone_test():
         "stored_view_reads",
         "stored_inputs",
         "owned_view_reads",
+        "own_rules_views",
         "class_tables",
         "refused_classes",
         "class_bodies",
@@ -1202,8 +1210,8 @@ def test_cloned_env_test_fake_reloads_masking_rules(monkeypatch):
     masking_rules_calls: list[bool] = []
     measure_model_calls: list[bool] = []
 
-    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None):
-        del conn, col_types, roles, role_chains
+    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None, tables=()):
+        del conn, col_types, roles, role_chains, tables
         masking_rules_calls.append(True)
         # simulate _load_masking_rules writing fake-aware rules (non-PROD value)
         cloned_rt.masking_rules = _masked(MaskType.fake)
@@ -1242,7 +1250,8 @@ def test_cloned_env_test_fake_reloads_masking_rules(monkeypatch):
     monkeypatch.setattr(_fn, "persist_field_numbers", _persist_fn)
     monkeypatch.setattr(_lr, "write_lineage_edges", _lineage)
 
-    asyncio.run(app._install_cloned_env_schema(prod_rt))
+    with serving("sbx0aef6d8dbe7d", "synthetic"):
+        asyncio.run(app._install_cloned_env_schema(prod_rt))
 
     assert masking_rules_calls, (
         "test_fake cloned env must call _load_masking_rules to build env-specific fake rules; "
@@ -1297,8 +1306,8 @@ def test_cloned_env_non_test_fake_does_not_reload_masking_rules(monkeypatch):
 
     masking_rules_calls: list[bool] = []
 
-    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None):
-        del conn, col_types, roles, role_chains
+    async def _mock_load_masking_rules(conn, col_types, roles, role_chains=None, tables=()):
+        del conn, col_types, roles, role_chains, tables
         masking_rules_calls.append(True)
 
     monkeypatch.setattr(app, "_load_masking_rules", _mock_load_masking_rules)
@@ -1326,7 +1335,8 @@ def test_cloned_env_non_test_fake_does_not_reload_masking_rules(monkeypatch):
     monkeypatch.setattr(_fn, "persist_field_numbers", _persist_fn)
     monkeypatch.setattr(_lr, "write_lineage_edges", _lineage)
 
-    asyncio.run(app._install_cloned_env_schema(prod_rt))
+    with serving("sbx0aef6d8dbe7d", "synthetic"):
+        asyncio.run(app._install_cloned_env_schema(prod_rt))
 
     assert not masking_rules_calls, (
         "non-test_fake cloned env must NOT call _load_masking_rules; "

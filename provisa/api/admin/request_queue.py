@@ -11,8 +11,8 @@
 """Raising a request: what it is for, who it is addressed to, and who is told (REQ-2215..2217).
 
 The right that decides a request is set here by its type, never by the requester (REQ-1327(5),
-REQ-1948): a view request is decided by approve_view, a relationship request by
-approve_relationship. Every request names the environment it is for (REQ-2217). It is addressed
+REQ-1948): a view request is decided by approve_view, one to materialize a view by
+materialize_view (REQ-2516), a relationship request by approve_relationship. Every request names the environment it is for (REQ-2217). It is addressed
 to the roles that hold the right that decides it -- the roles whose members may decide it -- and
 those roles' members are
 resolved when it is raised (REQ-2215) and kept on the request, which ops.requests publishes
@@ -23,13 +23,14 @@ REQ-2216 names), ``events`` (Provisa sends no notice; a workflow tool subscribes
 or ``both``.
 """
 
-# Requirements: REQ-2215, REQ-2216, REQ-2217, REQ-1327, REQ-1948, REQ-1022, REQ-2340, REQ-2467
+# Requirements: REQ-2215, REQ-2216, REQ-2217, REQ-1327, REQ-1948, REQ-1022, REQ-2340, REQ-2467, REQ-2516
 
 from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from provisa.api.admin import materialize_right
 from provisa.api.errors import refuse_shared_visitor
 from provisa.core.role_members import (
     ProvisaAssignmentsResolver,
@@ -58,6 +59,10 @@ DEFAULT_DELIVERY: DeliveryMode = "email"
 #: cannot be raised.
 DECIDING_RIGHT: dict[str, str] = {
     "view": "approve_view",
+    # REQ-2516: a view created materialized, made materialized, or a materialized view's query
+    # changed: decided by a holder of the right in the domains the view is in and reads
+    # (provisa.api.admin.materialize_right).
+    "materialized_view": "materialize_view",
     "relationship": "approve_relationship",
     "webhook": "webhook_registration",  # REQ-209
     "source": "source_registration",  # REQ-1792
@@ -188,6 +193,10 @@ async def store_request(  # REQ-2215, REQ-2216, REQ-2217, REQ-2340
     assert state.model_db is not None, "the org's model store is bound with its runtime"
     org_id = require_current_org()
     environment = active_env()
+    # REQ-2516: whatever it was asked for as, a request to materialize a view is decided as one.
+    request_type = materialize_right.request_type_of(request_type, payload)
+    if request_type == materialize_right.REQUEST_TYPE:
+        payload = await materialize_right.noted(conn, payload)
     capability = deciding_right(request_type)
     stewarded = steward_domains(request_type, payload)
     if stewarded is not None:  # REQ-2340: people, not a role: the domains' data stewards
@@ -195,6 +204,8 @@ async def store_request(  # REQ-2215, REQ-2216, REQ-2217, REQ-2340
         members = await steward_members(conn, *stewarded, own=request_type == "improvement")
     else:
         role_ids = addressed_roles(capability, state.roles)
+        if request_type == materialize_right.REQUEST_TYPE:
+            role_ids = materialize_right.deciding_roles(role_ids, payload, state.roles)
         resolved = await resolve_addressees(
             ProvisaAssignmentsResolver(state.model_db), org_id, role_ids
         )

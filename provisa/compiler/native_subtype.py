@@ -23,12 +23,23 @@ with the governed statement and kept with it.
 
 from __future__ import annotations
 
+import functools
+import ipaddress
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.cte_utils import cte_in_scope, relation_named, relations_starred
+from provisa.compiler.cte_utils import (
+    cte_in_scope,
+    folded_identifier,
+    relation_named,
+    relations_around,
+    relations_given,
+    relations_starred,
+)
+from provisa.compiler.governed_relation import READ_NOW, RULE_CONDITION, rule_conditions
 from provisa.core.ir_types import SUBTYPES, subtype_named
 from provisa.core.pg_range import MULTIRANGE_TYPES
 from provisa.transpiler.json_member import marked_member
@@ -39,6 +50,7 @@ from provisa.transpiler.native_subtype import (
     marked,
     marked_read,
     read_marker,
+    sought_among,
     subtype_marker,
 )
 
@@ -48,6 +60,8 @@ if TYPE_CHECKING:
 # (schema, physical table) lowercased -> {column name as emitted SQL spells it, lowercased: its
 # subtype}, for every registered column whose subtype has semantics of its own.
 SubtypeColumns = dict[tuple[str, str], dict[str, str]]
+# The same key -> the stored name of every registered column of the table, lowercased.
+RegisteredColumns = Mapping[tuple[str, str], frozenset[str]]
 
 # The semantics a comparison, a membership or an ordering on a column changes.
 _ORDERED = frozenset({"address", "mac", "range", "multirange", "zoned_time"})
@@ -142,8 +156,8 @@ def _mark_sorted_projections(
     (the sort is of the column's value, which the alias's text form does not order)."""
     from provisa.compiler.sql_rewrite import _scope_tables
 
-    changed = False
-    for ordered in list(tree.find_all(exp.Ordered)):
+    found: list[tuple[exp.Expr, exp.Column, str]] = []
+    for ordered in tree.find_all(exp.Ordered):
         key = ordered.this
         scope = key.find_ancestor(exp.Select)
         if scope is None or not isinstance(key, (exp.Column, exp.Literal)):
@@ -153,11 +167,12 @@ def _mark_sorted_projections(
             continue
         tables = scopes.setdefault(id(scope), _scope_tables(scope))
         subtype = _resolve(projected, tables, subtype_columns)
-        if subtype is None or not _sorts_by_semantics(subtype):
+        if subtype is None or _is_address(subtype) or not _sorts_by_semantics(subtype):
             continue
+        found.append((key, projected, subtype))
+    for key, projected, subtype in found:
         key.replace(subtype_marker(projected.copy(), subtype))
-        changed = True
-    return changed
+    return bool(found)
 
 
 def _sorts_by_semantics(subtype: str) -> bool:
@@ -173,21 +188,40 @@ def _reads_a_range(parent: exp.Expr | None) -> bool:
     return name in _RANGE_FUNCTION_NAMES or name.startswith(("range_", "multirange_"))
 
 
+def _is_address(subtype: str) -> bool:
+    return SUBTYPES[subtype].semantics == "address"
+
+
 def mark_subtype_operations_tree(
-    tree: exp.Expr, subtype_columns: SubtypeColumns
+    tree: exp.Expr, subtype_columns: SubtypeColumns, registered: RegisteredColumns | None = None
 ) -> bool:  # REQ-913
     """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with every
     sort, filter, join or operator use of a subtyped column wrapped in the native-semantics marker.
-    Idempotent; whether it changed."""
-    if not subtype_columns or not any(
-        (t.db.lower(), t.name.lower()) in subtype_columns for t in tree.find_all(exp.Table) if t.db
+    ``registered``: every column of each table the model knows, which settles the relation an
+    unqualified name is of. Refused (``rls.RuleNameUnanswered``) where a row rule compares what
+    cannot be told to be an address. Idempotent; whether it changed."""
+    read = [
+        subtype_columns[key]
+        for t in tree.find_all(exp.Table)
+        if t.db and (key := (t.db.lower(), t.name.lower())) in subtype_columns
+    ]
+    changed = bool(read) and _mark_columns(tree, subtype_columns)
+    if any(_is_address(s) for columns in read for s in columns.values()) or (
+        any(_address_type(cast.to) for cast in tree.find_all(exp.Cast)) and rule_conditions(tree)
     ):
-        return False
+        held = _held_addresses(subtype_columns, registered or {})
+        changed = _Addresses(held).mark(tree, _in_a_rule) or changed
+    return changed
+
+
+def _mark_columns(tree: exp.Expr, subtype_columns: SubtypeColumns) -> bool:
+    """The uses of a column of any subtype but an address, which :class:`_Addresses` marks."""
     from provisa.compiler.sql_rewrite import _scope_tables
 
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     changed = _mark_sorted_projections(tree, scopes, subtype_columns)
-    for col in list(tree.find_all(exp.Column)):
+    found: list[tuple[exp.Column, str]] = []
+    for col in tree.find_all(exp.Column):
         if isinstance(col.this, exp.Star) or marked(col.parent) is not None:
             continue
         scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
@@ -195,11 +229,12 @@ def mark_subtype_operations_tree(
             continue
         tables = scopes.setdefault(id(scope), _scope_tables(scope))
         subtype = _resolve(col, tables, subtype_columns)
-        if subtype is None or not _touches(col, subtype):
+        if subtype is None or _is_address(subtype) or not _touches(col, subtype):
             continue
+        found.append((col, subtype))
+    for col, subtype in found:
         col.replace(subtype_marker(col.copy(), subtype))
-        changed = True
-    return changed
+    return changed or bool(found)
 
 
 @dataclass(frozen=True)
@@ -210,6 +245,10 @@ class _Output:
     name: exp.Identifier | None
     subtype: str | None
     given_by: tuple[exp.Expr, ...] = ()
+    #: The registered column it is as a table holds it: the table's catalog, schema and name, and the
+    #: column's. Two sources may hold a table of one schema and name; a statement written without
+    #: catalogs is one source's own (``sql_rewrite.lowered_to_physical``).
+    stored: tuple[str, str, str, str] | None = None
 
     def is_of(self, subtype: str) -> bool:
         """Whether the output is of ``subtype``, or of whatever stands beside it."""
@@ -220,10 +259,19 @@ class _Output:
 
 @dataclass(frozen=True)
 class _Outputs:
-    """The outputs known of a query or relation; ``whole`` when they are all of them, in order."""
+    """The outputs known of a query or relation; ``whole`` when they are all of them, in order.
+    ``all_named``: they are all of them, in no order that is known. ``hidden``: one that is not
+    known may be of a subtype."""
 
     each: list[_Output]
     whole: bool
+    all_named: bool = False
+    hidden: bool = False
+
+    @property
+    def closed(self) -> bool:
+        """Whether a name that is none of theirs is no name of the relation."""
+        return self.whole or self.all_named
 
     def named(self, name: str) -> _Output | None:
         return next((o for o in self.each if o.name and o.name.name.lower() == name.lower()), None)
@@ -461,7 +509,7 @@ class _ResultReads:
         if known is not None:
             return known
         # A recursive CTE reads itself: nothing is known of it but its first branch.
-        self._known[id(query)] = _Outputs([], False)
+        self._known[id(query)] = _Outputs([], False, hidden=True)
         if isinstance(query, exp.SetOperation):
             left = self._known[id(query)] = self._of_query(query.this)
             given = self._united(left, self._of_query(query.expression))
@@ -496,21 +544,28 @@ class _ResultReads:
 
     def _of_select(self, select: exp.Select) -> _Outputs:
         each: list[_Output] = []
-        whole = True
+        whole = all_named = True
+        hidden = False
         for item in select.expressions:
             if item.is_star:
                 for relation in _starred(select, item):
                     of = self._of_relation(relation)
                     each += of.each
                     whole = whole and of.whole
+                    all_named = all_named and of.closed
+                    hidden = hidden or of.hidden
                 whole = whole and _plain_star(select, item)
+                if _star_form(item):  # which it leaves out or renames is not read here
+                    all_named = False
+                    hidden = hidden or any(o.subtype for o in each)
                 continue
             name = item.args["alias"] if isinstance(item, exp.Alias) else item.this
             named = name if isinstance(name, exp.Identifier) else None
             value = _value_of(item)
             subtype = None if id(item) in self.as_text else self._subtype(value)
             each.append(_Output(named, subtype, (item,)))
-        return _Outputs(each, whole)
+            hidden = hidden or (named is None and subtype is not None)
+        return _Outputs(each, whole, all_named, hidden)
 
     def _of_relation(self, relation: exp.Expr) -> _Outputs:
         cte = cte_in_scope(relation) if isinstance(relation, exp.Table) else None
@@ -528,7 +583,7 @@ class _ResultReads:
 
     def _subtype(self, value: exp.Expr) -> str | None:
         if isinstance(value, exp.Column):
-            found = self._resolved(value)
+            found = self.resolved(value)
             return None if found is None else found[0]
         if _scalar(value):
             given = self._of_query(value).each
@@ -546,7 +601,7 @@ class _ResultReads:
         subtype = subtypes.pop()
         return subtype if all(_said_to_be(other, subtype) for other in others) else None
 
-    def _resolved(self, column: exp.Column) -> tuple[str, exp.Expr | None] | None:
+    def resolved(self, column: exp.Column) -> tuple[str, exp.Expr | None] | None:
         """The subtype of the registered column ``column`` hands on, and the one relation it is
         read of (None: the several a USING merges)."""
         if isinstance(column.this, exp.Star):
@@ -602,7 +657,7 @@ class _ResultReads:
             return True
         if not isinstance(value, exp.Column):
             return any(self._handed_on(column) for column in columns_given(value))
-        found = self._resolved(value)
+        found = self.resolved(value)
         if found is None:
             return False
         relation = found[1]
@@ -626,15 +681,15 @@ class _ResultReads:
         ]
         if isinstance(comparison, exp.Case):
             others = [branch.this for branch in comparison.args["ifs"]]
-        return not all(self._is_of(other, subtype) for other in others)
+        return not all(self.is_of(other, subtype) for other in others)
 
-    def _is_of(self, value: exp.Expr, subtype: str) -> bool:
+    def is_of(self, value: exp.Expr, subtype: str) -> bool:
         """Whether ``value``, compared with one of ``subtype``, is of it."""
         value = _in_parentheses(value)
         if isinstance(value, (exp.Any, exp.All)):
-            return self._is_of(value.this, subtype)
+            return self.is_of(value.this, subtype)
         if isinstance(value, exp.Array):
-            return all(self._is_of(element, subtype) for element in value.expressions)
+            return all(self.is_of(element, subtype) for element in value.expressions)
         if isinstance(value, exp.Subquery) or isinstance(value, exp.Query):
             given = self._of_query(value).each
             return len(given) == 1 and given[0].subtype == subtype
@@ -652,7 +707,7 @@ class _ResultReads:
             subtype = output.subtype
             if subtype is None or SUBTYPES[subtype].semantics == "spatial":
                 continue
-            if isinstance(sought, exp.Tuple) or not self._is_of(value, subtype):
+            if isinstance(sought, exp.Tuple) or not self.is_of(value, subtype):
                 self._given_as_text(output)
 
     def _results(self, query: exp.Expr) -> None:
@@ -685,14 +740,14 @@ class _ResultReads:
                     if (name := self._qualifier(column)) is not None
                 ]
             return
-        found = self._resolved(value)
+        found = self.resolved(value)
         if found is not None:
             self.reads[id(value)] = (value, found[0], self._qualifier(value))
 
     def _qualifier(self, column: exp.Column) -> exp.Identifier | None:
         """The name to qualify the bare ``column`` of a derived table or a CTE with: what it reads
         through them is judged of a qualified name (replica_address)."""
-        found = self._resolved(column)
+        found = self.resolved(column)
         if column.args.get("table") is not None or found is None or found[1] is None:
             return None
         return _named_by(found[1]) if self._handed_on(column) else None
@@ -799,11 +854,13 @@ def _renamed(given: _Outputs, relation: exp.Expr) -> _Outputs:
     if not names:
         return given
     if not given.whole:
-        return _Outputs([], False)
+        return _Outputs([], False, hidden=given.hidden or any(o.subtype for o in given.each))
     listed = [
         replace(o, name=n) for n, o in zip(names, given.each) if isinstance(n, exp.Identifier)
     ]
-    return _Outputs(listed + given.each[len(names) :], len(listed) == len(names))
+    rest = given.each[len(names) :]
+    hidden = any(o.name is None and o.subtype is not None for o in rest)
+    return _Outputs(listed + rest, len(listed) == len(names), hidden=hidden)
 
 
 def _starred(select: exp.Select, star: exp.Expr) -> list[exp.Expr]:
@@ -814,15 +871,521 @@ def _starred(select: exp.Select, star: exp.Expr) -> list[exp.Expr]:
     return relations_starred(select)
 
 
+def _star_form(star: exp.Expr) -> bool:
+    """Whether ``star`` leaves out, replaces or renames a column."""
+    form = star.this if isinstance(star, exp.Column) else star
+    return any(form.args.values())
+
+
 def _plain_star(select: exp.Select, star: exp.Expr) -> bool:
     """Whether ``star`` stands for each column of its relations, in their order: it leaves out and
     renames none, and no join merges two (where a merged column stands differs by engine)."""
-    form = star.this if isinstance(star, exp.Column) else star
-    if any(form.args.values()):
+    if _star_form(star):
         return False
     return isinstance(star, exp.Column) or not any(
         join.args.get("using") or join.args.get("method") for join in select.find_all(exp.Join)
     )
+
+
+# --- addresses: what a name is, wherever it is read ---------------------------------------------
+
+#: The type of a value an address reaches that is not known to be one.
+_UNTOLD = "untold"
+#: Each function whose value is an address, and the type it gives.
+_GIVES_ADDRESS = {
+    "network": "cidr",
+    "inet_merge": "cidr",
+    "broadcast": "inet",
+    "hostmask": "inet",
+    "netmask": "inet",
+    "set_masklen": "inet",
+}
+#: Each function of an address whose value is none.
+_READS_ADDRESS = frozenset({"abbrev", "family", "host", "inet_same_family", "masklen", "text"})
+#: What gives the first or the last of its operands in their order.
+_EXTREMES = (exp.Max, exp.Min, exp.Greatest, exp.Least)
+#: What a value no address is of gives, whatever it reads.
+_NEVER_ADDRESS = (exp.Predicate, exp.Connector, exp.Not, exp.Boolean, exp.Count, *_TEXT_READERS)
+
+#: The columns of a registered table, each with its address type or None, and whether they are all
+#: of them; None for a table the model does not know.
+HeldAddresses = Callable[[exp.Table], "tuple[Mapping[str, str | None], bool] | None"]
+
+
+def addresses_of(subtypes: Mapping[str, str | None]) -> dict[str, str | None]:
+    """``subtypes``, of each column of a table, with those that are no address's left out."""
+    return {n: s if s is not None and _is_address(s) else None for n, s in subtypes.items()}
+
+
+def _held_addresses(
+    subtype_columns: SubtypeColumns, registered: RegisteredColumns
+) -> HeldAddresses:
+    """What the model says of a table by its physical name."""
+
+    def held(table: exp.Table) -> tuple[Mapping[str, str | None], bool]:
+        key = (table.db.lower(), table.name.lower())
+        addresses = {n: s for n, s in subtype_columns.get(key, {}).items() if _is_address(s)}
+        names = registered.get(key)
+        return {**dict.fromkeys(names or ()), **addresses}, names is not None
+
+    return held
+
+
+def _in_a_rule(node: exp.Expr) -> bool:
+    """Whether ``node`` stands in a row rule governance applied (``governed_relation``)."""
+    at: exp.Expr | None = node
+    while at is not None:
+        if at.meta.get(RULE_CONDITION) or at.meta.get(READ_NOW):
+            return True
+        at = at.parent
+    return False
+
+
+def _address_type(of: exp.DataType) -> str | None:
+    """The address type ``of`` is, or is an array of; None for any other."""
+    if of.this == exp.DataType.Type.ARRAY and of.expressions:
+        of = of.expressions[0]
+    if of.this not in (exp.DataType.Type.INET, exp.DataType.Type.USERDEFINED):
+        return None  # sqlglot reads cidr as a type of the database's own
+    named = subtype_named(of.sql(dialect="postgres"))
+    return named if named is not None and _is_address(named) else None
+
+
+def _untyped(value: exp.Expr) -> bool:
+    """Whether ``value`` takes the type of the address beside it: a NULL, a parameter, a string that
+    says an address."""
+    value = _in_parentheses(value)
+    if isinstance(value, (exp.Null, exp.Placeholder, exp.Parameter)):
+        return True
+    if not isinstance(value, exp.Literal) or not value.is_string:
+        return False
+    try:
+        ipaddress.ip_interface(value.name)
+    except ValueError:
+        return False
+    return True
+
+
+@functools.cache
+def _of_known_type(kind: type[exp.Expr]) -> bool:
+    """Whether each value of the expressions of ``kind`` is of one plain type, whatever it reads."""
+    from sqlglot.dialects.postgres import Postgres
+
+    returns = Postgres.EXPRESSION_METADATA.get(kind, {}).get("returns")
+    open_types = {exp.DataType.Type.UNKNOWN, *exp.DataType.NESTED_TYPES}
+    return isinstance(returns, exp.DataType.Type) and returns not in open_types
+
+
+class _Addresses(_ResultReads):
+    """What each name and value of a statement is: an address of a type (inet, cidr), no address, or
+    not to be told (:data:`_UNTOLD`). The one place that settles it, for the rule saved and the
+    statement written alike. A row rule that compares or sorts what cannot be told is refused: as
+    text, ``'10.0.0.1'`` comes before ``'9.0.0.5'`` and is not ``'10.0.0.1/32'``. A statement of a
+    client is left as it is there."""
+
+    def __init__(self, held: HeldAddresses) -> None:
+        super().__init__({}, {})
+        self._held = held
+        #: By id: the value to mark, what is marked in its place, its subtype, and whether what it
+        #: is compared with is held alike (transpiler.native_subtype.subtype_marker).
+        self._uses: dict[int, tuple[exp.Expr, exp.Expr, str, bool]] = {}
+        self._of_extremes: dict[int, tuple[exp.Expr, exp.Expr, str, bool]] = {}
+
+    # -- what a relation's column is ---------------------------------------------------------
+
+    def _united(self, left: _Outputs, right: _Outputs) -> _Outputs:
+        if not (left.whole and right.whole and len(left.each) == len(right.each)):
+            reached = any(of.hidden or any(o.subtype for o in of.each) for of in (left, right))
+            each = [_Output(o.name, _UNTOLD if reached else None) for o in left.each]
+            return _Outputs(each, left.whole, left.all_named, reached)
+        united = [
+            _Output(
+                a.name,
+                self._joint([(o.subtype, self._untyped_output(o)) for o in (a, b)]),
+                (*a.given_by, *b.given_by),
+            )
+            for a, b in zip(left.each, right.each)
+        ]
+        return _Outputs(united, True, hidden=any(o.name is None and o.subtype for o in united))
+
+    @staticmethod
+    def _untyped_output(output: _Output) -> bool:
+        return bool(output.given_by) and all(_untyped(_value_of(i)) for i in output.given_by)
+
+    @staticmethod
+    def _joint(given: list[tuple[str | None, bool]]) -> str | None:
+        """The type of what is one of several values, each its type and whether it takes the
+        others'."""
+        types = {subtype for subtype, _ in given if subtype is not None}
+        if not types:
+            return None
+        if _UNTOLD in types or any(subtype is None and not free for subtype, free in given):
+            return _UNTOLD
+        return types.pop() if len(types) == 1 else "inet"
+
+    def _of_relation(self, relation: exp.Expr) -> _Outputs:
+        cte = cte_in_scope(relation) if isinstance(relation, exp.Table) else None
+        body = relation.this
+        while isinstance(body, exp.Subquery) and not body.args.get("alias"):
+            body = body.this
+        if cte is not None:
+            given = _renamed(self._of_query(cte.this), cte)
+        elif isinstance(relation, exp.Table) and isinstance(relation.this, exp.Identifier):
+            given = self._of_table(relation)
+        elif isinstance(relation, (exp.Subquery, exp.Lateral)) and isinstance(
+            body, (exp.Select, exp.SetOperation)
+        ):
+            given = self._of_query(body)
+        elif isinstance(relation, exp.Subquery) and isinstance(body, (exp.Table, exp.Subquery)):
+            # An aliased join group: each column of its relations, in an order engines differ in.
+            within = [self._of_relation(r) for r in relations_given(relation.this)]
+            given = _Outputs(
+                [o for of in within for o in of.each],
+                False,
+                all(of.closed for of in within),
+                any(of.hidden for of in within),
+            )
+        else:
+            # What gives the rows: a VALUES and an UNNEST give theirs themselves. Not the joins a
+            # table function at the head of a join group holds, which read its columns.
+            itself = isinstance(relation, (exp.Values, exp.Unnest))
+            given = _Outputs([], False, hidden=self._reached(relation if itself else relation.this))
+        return _renamed(given, relation)
+
+    def _of_table(self, table: exp.Table) -> _Outputs:
+        held = self._held(table)
+        if held is None:
+            return _Outputs([], False)
+        columns, every = held
+        return _Outputs(
+            [
+                _Output(
+                    exp.to_identifier(name, quoted=True),
+                    subtype,
+                    stored=(
+                        table.catalog.lower(),
+                        table.db.lower(),
+                        table.name.lower(),
+                        name.lower(),
+                    ),
+                )
+                for name, subtype in columns.items()
+            ],
+            False,
+            every,
+        )
+
+    # -- what a value is ---------------------------------------------------------------------
+
+    def _output(self, column: exp.Column) -> _Output | None:
+        """What ``column`` reads, of the nearest relation that has the name; None where that is no
+        output that is known, so no address."""
+        if isinstance(column.this, exp.Star):
+            return None
+        if column.args.get("table") is not None:
+            named = relation_named(column)
+            return None if named is None else self._called(self._of_relation(named), column.this)
+        passed_unknown = False
+        for relation in relations_around(column):
+            of = self._of_relation(relation)
+            found = self._called(of, column.this)
+            if found is not None:
+                if passed_unknown and found.subtype is not None:
+                    return replace(found, subtype=_UNTOLD)
+                return found
+            passed_unknown = passed_unknown or not of.closed
+        return None
+
+    @staticmethod
+    def _called(of: _Outputs, name: exp.Expr) -> _Output | None:
+        """The output of ``of`` that ``name`` reads: the one of that name as PostgreSQL folds it,
+        else in any letter case."""
+        alike = [o for o in of.each if o.name and o.name.name.lower() == name.name.lower()]
+        said = [o for o in alike if o.name and o.name.name == folded_identifier(name)] or alike
+        if not said:
+            return _Output(None, _UNTOLD) if of.hidden else None
+        if len({o.subtype for o in said}) > 1:
+            return replace(said[0], subtype=_UNTOLD)
+        return said[0]
+
+    def _subtype(self, value: exp.Expr) -> str | None:
+        value = _in_parentheses(value)
+        if isinstance(value, exp.Column):
+            output = self._output(value)
+            return None if output is None else output.subtype
+        held = marked(value) or marked_read(value)
+        if held is not None:
+            return held[1] if _is_address(held[1]) else None
+        if isinstance(value, exp.Query):
+            of = self._of_query(value)
+            if len(of.each) == 1 and (of.whole or not of.hidden):
+                return of.each[0].subtype
+            return _UNTOLD if of.hidden or any(o.subtype for o in of.each) else None
+        if isinstance(value, exp.Cast):
+            is_list = value.to.this == exp.DataType.Type.ARRAY
+            return None if is_list else _address_type(value.to)
+        operands = _picked(value)
+        if operands is not None:
+            return self._joint([(self._subtype(o), _untyped(o)) for o in operands])
+        name = _call_name(value) if isinstance(value, exp.Func) else ""
+        if name in _GIVES_ADDRESS:
+            return _GIVES_ADDRESS[name]
+        if name in _READS_ADDRESS or isinstance(value, _NEVER_ADDRESS) or _writes_json(value):
+            return None
+        return _UNTOLD if not _of_known_type(type(value)) and self._reached(value) else None
+
+    def _reached(self, value: exp.Expr) -> bool:
+        """Whether an address is among what ``value``, of no known type, is made of."""
+        return any(self._subtype(part) is not None for part in value.iter_expressions())
+
+    def _sought_type(self, among: exp.Expr) -> str | None:
+        """The type of the elements of an array or the rows of a query."""
+        if isinstance(among, exp.Array):
+            return self._joint([(self._subtype(e), _untyped(e)) for e in among.expressions])
+        if isinstance(among, exp.Cast):
+            return _address_type(among.to)
+        return self._subtype(among)
+
+    def _outputs_of(self, value: exp.Expr) -> list[_Output] | None:
+        """The outputs a column or a query of one gives its value from; None for any other."""
+        if isinstance(value, exp.Query):
+            return self._of_query(value).each
+        if not isinstance(value, exp.Column):
+            return None
+        output = self._output(value)
+        return [] if output is None else [output]
+
+    def _stored(self, outputs: list[_Output] | None) -> tuple[str, str, str, str] | None:
+        """The one registered column each of ``outputs`` hands on unchanged; None for any other."""
+        found: set[tuple[str, str, str, str] | None] = set()
+        seen: set[int] = set()
+        pending = [outputs]
+        while pending:
+            read = pending.pop()
+            if read is None or len(read) != 1:
+                return None
+            (output,) = read
+            if not output.given_by:
+                found.add(output.stored)
+            for item in output.given_by:
+                if id(item) not in seen:  # a recursive CTE's column is of itself
+                    seen.add(id(item))
+                    pending.append(self._outputs_of(_value_of(item)))
+        return found.pop() if len(found) == 1 else None
+
+    def _extremes(self, value: exp.Expr) -> list[exp.Expr]:
+        """Each MAX, MIN, GREATEST and LEAST ``value`` is given by: over the text of addresses it
+        gives another than the first or the last address."""
+        found: list[exp.Expr] = []
+        seen: set[int] = set()
+        pending = [value]
+        while pending:
+            item = _in_parentheses(pending.pop())
+            if id(item) in seen:
+                continue
+            seen.add(id(item))
+            if isinstance(item, _EXTREMES):
+                found.append(item)
+            pending += _picked(item) or []
+            for output in self._outputs_of(item) or []:
+                pending += [_value_of(given) for given in output.given_by]
+        return found
+
+    # -- what a statement does with one ------------------------------------------------------
+
+    def mark(self, tree: exp.Expr, ruled: Callable[[exp.Expr], bool]) -> bool:
+        """Each comparison, sort and operator of an address in ``tree`` marked, in place; whether
+        there was one. ``ruled``: whether a node stands in a row rule, where one that cannot be told
+        is refused."""
+        for node in tree.find_all(*_COMPARED, *OPERATORS, exp.Case, exp.Nullif):
+            self._comparison(node, ruled(node))
+        for ordered in tree.find_all(exp.Ordered):
+            self._sort(ordered, ruled(ordered))
+        for node in tree.find_all(exp.Join, exp.Intersect, exp.Except):
+            if ruled(node):
+                self._matched(node)
+        # What an extreme is of first: a sort by an output takes a copy of it.
+        for at, value, subtype, alike in (*self._of_extremes.values(), *self._uses.values()):
+            at.replace(subtype_marker(value.copy(), subtype, alike=alike))
+        return bool(self._uses or self._of_extremes)
+
+    def _use(self, at: exp.Expr, value: exp.Expr, subtype: str, alike: bool = False) -> None:
+        self._uses[id(at)] = (at, value, subtype, alike)
+        self._pick(value, subtype)
+
+    def _pick(self, value: exp.Expr, subtype: str) -> None:
+        for extreme in self._extremes(value):
+            for operand in _picked(extreme) or []:
+                if marked(operand) is None and self._subtype(operand) is not None:
+                    self._of_extremes[id(operand)] = (operand, operand, subtype, False)
+
+    def _comparison(self, node: exp.Expr, ruled: bool) -> None:
+        single, among = _compared_by(node)
+        if any(marked(_in_parentheses(value)) is not None for value in single):
+            return
+        of_single = [self._subtype(value) for value in single]
+        types = {*of_single, *map(self._sought_type, among)} - {None}
+        if not types:
+            return
+        # A value of no address type sought among addresses: a string takes theirs, a text does not.
+        sought = not any(of_single)
+        by_text = isinstance(node, (exp.Case, exp.Nullif)) or (
+            sought and not all(map(_untyped, single))
+        )
+        if ruled and (by_text or _UNTOLD in types):
+            raise _untold(node)
+        types.discard(_UNTOLD)
+        if by_text or not types:
+            return
+        subtype = types.pop() if len(types) == 1 else "inet"
+        assert subtype is not None
+        # Not in a rule: one column may hold two texts of one address, each as its source wrote it.
+        alike = not ruled and self._alike(node, [*single, *among])
+        for value, found in zip(single, of_single):
+            if sought or found not in (None, _UNTOLD):
+                self._use(value, value, subtype, alike)
+        for values in among:
+            self._pick(values, subtype)
+
+    def _alike(self, node: exp.Expr, values: list[exp.Expr]) -> bool:
+        """Whether ``node`` tests two columns for being equal whose texts are where they are."""
+        equal = (exp.EQ, exp.NEQ, exp.NullSafeEQ, exp.NullSafeNEQ, exp.In)
+        if not isinstance(node, equal) or len(values) != 2:
+            return False
+        one, other = map(self._outputs_of, values)
+        return one is not None and other is not None and self._one_text(one, other)
+
+    def _one_text(self, one: list[_Output], other: list[_Output]) -> bool:
+        """Whether two columns are equal where their texts are: each is one registered column, handed
+        on unchanged. Not two of one type: a landing writes a host's mask or leaves it out by its
+        source, so one address may have two texts."""
+        first = self._stored(one)
+        return first is not None and first == self._stored(other)
+
+    def _sort(self, ordered: exp.Ordered, ruled: bool) -> None:
+        key = ordered.this
+        if marked(key) is not None:
+            return
+        scope = ordered.parent.parent if isinstance(ordered.parent, exp.Order) else None
+        if isinstance(scope, exp.SetOperation):
+            # Sorted by the name of an output, which no type can be given there.
+            if ruled and any(o.subtype for o in self._sorted_outputs(scope, key)):
+                raise _untold(ordered)
+            return
+        projected = None if scope is None else _sorted_by(key, scope)
+        value = key if projected is None else projected
+        subtype = self._subtype(value)
+        if subtype == _UNTOLD and ruled:
+            raise _untold(ordered)
+        if subtype not in (None, _UNTOLD):
+            self._use(key, value, subtype)
+
+    def _sorted_outputs(self, united: exp.SetOperation, key: exp.Expr) -> list[_Output]:
+        """The outputs of ``united`` its sort by ``key`` may be of."""
+        of = self._of_query(united)
+        if isinstance(key, exp.Column):
+            named = self._called(of, key.this)
+            return [] if named is None else [named]
+        return of.each
+
+    def _matched(self, node: exp.Expr) -> None:
+        """Refuse a join by name, an INTERSECT or an EXCEPT of a rule that matches an address by its
+        text with what is not the same column."""
+        pairs: list[tuple[_Output | None, _Output | None]]
+        if isinstance(node, exp.Join):
+            pairs = self._joined_by_name(node)
+        else:
+            left, right = self._of_query(node.this), self._of_query(node.expression)
+            if left.whole and right.whole and len(left.each) == len(right.each):
+                pairs = [*zip(left.each, right.each)]
+            else:
+                pairs = [(output, None) for output in (*left.each, *right.each)]
+        for one, other in pairs:
+            if not any(o is not None and o.subtype for o in (one, other)):
+                continue
+            if one is None or other is None or not self._one_text([one], [other]):
+                raise _untold(node)
+
+    def _joined_by_name(self, join: exp.Join) -> list[tuple[_Output | None, _Output | None]]:
+        """The columns of each side that ``join`` matches by name: those its USING lists, or, of a
+        NATURAL join, each of one name. None for a side not known to have it."""
+        before = [r for r in relations_around(join.this) if _stands_in(r, join.parent)]
+        sides = [
+            [self._of_relation(relation) for relation in relations]
+            for relations in (before, relations_given(join.this))
+        ]
+
+        def read(side: list[_Outputs], name: exp.Expr) -> _Output | None:
+            return next((o for of in side if (o := self._called(of, name)) is not None), None)
+
+        names = list(join.args.get("using") or [])
+        if (join.args.get("method") or "").upper() == "NATURAL":
+            known = [all(of.closed and not of.hidden for of in side) for side in sides]
+            for side, others_known in zip(sides, reversed(known)):
+                addressed = [o.name for of in side for o in of.each if o.subtype]
+                for name in (name for name in addressed if name is not None):
+                    if not others_known or all(read(s, name) is not None for s in sides):
+                        names.append(name)
+        return [(read(sides[0], name), read(sides[1], name)) for name in names]
+
+
+def _stands_in(relation: exp.Expr, around: exp.Expr | None) -> bool:
+    at = relation.parent
+    while at is not None and at is not around:
+        at = at.parent
+    return at is not None
+
+
+def _picked(value: exp.Expr) -> list[exp.Expr] | None:
+    """The operands one of which ``value`` gives, an aggregate's and an extreme's among them; None
+    for a value made another way."""
+    if isinstance(value, (exp.Greatest, exp.Least)):
+        return [value.this, *value.expressions]
+    if isinstance(value, _EXTREMES):
+        return [value.this]
+    return _chosen(value)
+
+
+def _compared_by(node: exp.Expr) -> tuple[list[exp.Expr], list[exp.Expr]]:
+    """The values ``node`` compares, and each array or query it looks for one among."""
+    if isinstance(node, exp.In):
+        query = node.args.get("query")
+        return [node.this, *node.expressions], [] if query is None else [query]
+    if isinstance(node, exp.Between):
+        return [node.this, node.args["low"], node.args["high"]], []
+    if isinstance(node, exp.Case):
+        tested = [] if node.this is None else [node.this, *(b.this for b in node.args["ifs"])]
+        return tested, []
+    operands = [o for o in (node.this, node.args.get("expression")) if isinstance(o, exp.Expr)]
+    among = [(o, sought_among(o)) for o in operands]
+    return [o for o, a in among if a is None], [a for _, a in among if a is not None]
+
+
+def _untold(node: exp.Expr) -> Exception:
+    from provisa.compiler.rls import RuleNameUnanswered
+
+    names = dict.fromkeys(c.name for c in node.find_all(exp.Column) if c.name)
+    if isinstance(node, exp.Join):
+        names = dict.fromkeys(name.name for name in node.args.get("using") or [])
+    of = f" ({', '.join(names)})" if names else ""
+    return RuleNameUnanswered(
+        f"Row rule: an inet or a cidr{of} is matched, compared or sorted where what it stands "
+        "beside is not known to be one, or by its text, in which '10.0.0.1' comes before "
+        "'9.0.0.5'. Compare the column itself, or a value cast to its type, and join on such a "
+        "comparison (ON a.ip = b.ip)"
+    )
+
+
+def address_untold(rule: exp.Expr, held: HeldAddresses) -> str | None:
+    """Why ``rule``, a statement holding a row rule being saved, is refused where it is applied for
+    what it compares an address with (:class:`_Addresses`); None where it is not."""
+    from provisa.compiler.rls import RuleNameUnanswered
+
+    try:
+        _Addresses(held).mark(rule.copy(), lambda _node: True)
+    except RuleNameUnanswered as refused:
+        return str(refused)
+    return None
 
 
 def mark_subtype_reads_tree(tree: exp.Expr, read_columns: SubtypeColumns) -> bool:  # REQ-913
@@ -975,7 +1538,10 @@ def mark_subtype_comparisons_tree(  # REQ-2171, REQ-2398
 
 
 __all__ = [
+    "RegisteredColumns",
     "SubtypeColumns",
+    "address_untold",
+    "addresses_of",
     "columns_given",
     "mark_subtype_comparisons_tree",
     "mark_subtype_operations_tree",

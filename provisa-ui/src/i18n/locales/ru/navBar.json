@@ -48,10 +48,11 @@
     "itemAuthentication": "Аутентификация",
     "itemAiModels": "Модели ИИ",
     "itemPackageRegistries": "Реестры пакетов",
-    "itemImport": "Импорт",
+    "itemMigrations": "Миграции",
     "itemTags": "Теги",
     "itemClassificationKinds": "Классификация",
     "itemDataProducts": "Продукты",
+    "itemAgents": "Агенты",
     "itemReports": "Отчёты",
     "itemGlossary": "Глоссарий",
     "itemObservability": "Наблюдаемость",
@@ -85,8 +86,8 @@
     "itemContextHealth": "Состояние контекста",
     "itemDocuments": "Документы",
     "itemContextSync": "Синхронизация контекста",
-    "itemEntities": "Сущности",
     "itemSearch": "Поиск",
+    "itemEntities": "Сущности",
     "listNarrow": "Сузить список",
     "listWiden": "Расширить список",
     "clusterLanguages": "Языки запросов",
@@ -109,7 +110,6 @@
     "shortContainerRegistries": "Контейнеры",
     "shortObservability": "Телеметрия",
     "shortPlatformObservability": "Телеметрия платф.",
-    "shortRequests": "Запросы",
-    "itemAgents": "Агенты"
+    "shortRequests": "Запросы"
   }
 }

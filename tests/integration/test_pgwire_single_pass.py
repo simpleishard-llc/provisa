@@ -13,7 +13,7 @@ amended 2026-10-01): the Describe is answered from registered metadata, the Bind
 Describe's governed statement, and the Postgres passthrough reads on a connection borrowed from the
 source's own pool (REQ-1863). Real governance, real Postgres source, real asyncpg."""
 
-# Requirements: REQ-589, REQ-1863
+# Requirements: REQ-589, REQ-870, REQ-1863
 
 from __future__ import annotations
 
@@ -188,9 +188,8 @@ def test_aggregate_columns_are_described_without_running_and_read_back_exactly(p
     assert rows == [(4, 4, "eu-west")]
 
 
-def test_a_column_whose_type_cannot_be_derived_fails_the_describe_naming_it(pgwire_pg_backend):
-    b = pgwire_pg_backend
-    sql = f"SELECT undeclared_udf(id) AS mystery FROM {b['schema']}.{b['table']}"
+def _refused_at_describe(b, sql: str) -> tuple[str, list]:
+    """What a prepare of ``sql`` is refused with, and the statements it sent to the source."""
 
     async def _run():
         conn = await _client(b["port"])
@@ -202,9 +201,29 @@ def test_a_column_whose_type_cannot_be_derived_fails_the_describe_naming_it(pgwi
         finally:
             await conn.close()
 
-    message, sent = asyncio.run(_run())
-    assert "mystery" in message and "UNDECLARED_UDF" in message.upper()
+    return asyncio.run(_run())
+
+
+def test_a_column_whose_type_cannot_be_derived_fails_the_describe_naming_it(pgwire_pg_backend):
+    """A function PostgreSQL ships, so the call is served (REQ-870), whose type no registered
+    metadata gives."""
+    b = pgwire_pg_backend
+    message, sent = _refused_at_describe(
+        b, f"SELECT quote_literal(id) AS mystery FROM {b['schema']}.{b['table']}"
+    )
+    assert "cannot describe result column 'mystery'" in message
+    assert "QUOTE_LITERAL" in message.upper()
     assert sent == []  # no probe query stands in for the missing type
+
+
+def test_a_function_that_is_not_served_fails_the_describe_naming_it(pgwire_pg_backend):
+    """REQ-870: refused by its name before any column is typed."""
+    b = pgwire_pg_backend
+    message, sent = _refused_at_describe(
+        b, f"SELECT undeclared_udf(id) AS mystery FROM {b['schema']}.{b['table']}"
+    )
+    assert "[V009]" in message and "UNDECLARED_UDF" in message.upper()
+    assert sent == []
 
 
 def test_queries_open_no_new_connection_to_the_source(pgwire_pg_backend):

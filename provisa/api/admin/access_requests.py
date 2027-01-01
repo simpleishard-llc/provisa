@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import select
 
+from provisa.api.admin._platform_guard import is_unsecured
 from provisa.api.admin import request_queue
 from provisa.api.errors import ApiError
 from provisa.core import offer_hooks
@@ -73,9 +74,6 @@ ROLE_TOO_BROAD = "role_too_broad"
 #: was declined.
 WITHDRAWN = "withdrawn"
 ROLE_DECLINED = "role_declined"
-
-#: The caller of a deployment with no sign-in.
-ANONYMOUS = "anonymous"
 
 #: What a requested role is: it may query, wherever a column is granted to it. It has no parent, so
 #: no other role's grants reach it, and it reads nothing until a column request naming it is
@@ -397,7 +395,7 @@ def as_principal(identity: Any, org_id: str) -> Any:
     """The request a decider who is not the caller makes: an external system's decision names them,
     and the queue's gates read their rights from it. Those gates are open to the anonymous caller
     of a deployment with no sign-in, so a decision naming that caller names no one and is refused."""
-    if identity.user_id == ANONYMOUS:
+    if is_unsecured(identity):
         raise ApiError(
             422, "access_request.decider_unknown", "the decision names no one who decided it"
         )
@@ -415,9 +413,7 @@ async def may_decide(conn: "Connection", state: Any, identity: Any, row: Mapping
     if row["request_type"] != ROLE:
         return await stewards_any(conn, state, identity, [row["payload"]["domain_id"]])
     right = request_queue.deciding_right(ROLE)
-    return getattr(identity, "user_id", ANONYMOUS) == ANONYMOUS or right in _resolved_capabilities(
-        identity, state
-    )
+    return is_unsecured(identity) or right in _resolved_capabilities(identity, state)
 
 
 async def stewards_any(
@@ -428,7 +424,7 @@ async def stewards_any(
     from provisa.entitlements.access_review import domain_spellings
     from provisa.entitlements.runtime import reaches_domain
 
-    if getattr(identity, "user_id", ANONYMOUS) == ANONYMOUS:
+    if is_unsecured(identity):
         return True
     right = Capability.DOMAIN_STEWARD.value
     if right not in _resolved_capabilities(identity, state):

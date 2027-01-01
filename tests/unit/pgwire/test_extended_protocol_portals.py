@@ -47,6 +47,7 @@ def trust_state():
     state.schema_build_cache = {"column_types": {}}
     state.auth_config = None
     state.auth_middleware_active = False
+    state.admin_db = None  # no control plane: no other worker shares one
     state.multitenancy = False
     return state
 
@@ -297,7 +298,7 @@ async def test_a_passthrough_eligible_statement_is_rerun_for_its_execute(pgwire_
     engine = _Engine(["n"], ["int8"], [(i,) for i in range(5)], dialect="postgres")
     passthrough: list[tuple[str, list[int] | None]] = []
 
-    def _passthrough(sql, params, result_fmt, *, described_oids, authorization):
+    def _passthrough(sql, params, result_fmt, *, tree, described_oids, authorization):
         from provisa.pgwire.pg_passthrough import PassthroughError
 
         passthrough.append((sql, described_oids))

@@ -20,21 +20,39 @@ mod elasticsearch;
 #[cfg(unix)]
 mod graphql;
 #[cfg(unix)]
+mod grpc;
+#[cfg(unix)]
 mod host;
 #[cfg(unix)]
 mod http;
 #[cfg(unix)]
+mod iso;
+#[cfg(unix)]
+mod isoformat;
+#[cfg(unix)]
 mod key;
+#[cfg(unix)]
+mod neo4j;
 #[cfg(unix)]
 mod openapi;
 #[cfg(unix)]
+mod pinot;
+#[cfg(unix)]
+mod prometheus;
+#[cfg(unix)]
 mod python;
+#[cfg(unix)]
+mod qdrant;
+#[cfg(unix)]
+mod redis;
 #[cfg(unix)]
 mod rows;
 #[cfg(unix)]
 mod secret;
 #[cfg(unix)]
 mod served;
+#[cfg(unix)]
+mod sparql;
 #[cfg(unix)]
 mod trino;
 #[cfg(unix)]

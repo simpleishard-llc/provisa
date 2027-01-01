@@ -23,6 +23,7 @@ import { entityName } from "../../components/entityName";
 import { EntityLink } from "../../components/EntityLink";
 import { useSourceKind } from "../sources/sourceKind";
 import { ReplicaBuildLine } from "./ReplicaBuildLine";
+import { FreshnessUnknownNotice } from "./ProbeTypeFields";
 import {
   changeSignalChoices,
   isCheckerSource,
@@ -40,6 +41,7 @@ import {
   snapshotFields,
 } from "./loadReadFields";
 import { viewMetricsFields } from "./queryReadFields";
+import { generatedFromFields } from "./generatedView";
 import { QueryItLinks } from "../../components/QueryIt";
 import { useRelationshipSurfaces } from "../../components/relationships/useRelationshipSurfaces";
 import { tableAggregateLinks, tableQueryLinks } from "../../components/relationships/tableQueries";
@@ -243,12 +245,29 @@ export function LoadRead({ table, source }: { table: RegisteredTable; source?: S
       ? [
           {
             label: t("tableEditForm.probeTypeLabel"),
-            value: table.probeType ?? t("tableEditForm.probeTypeAuto"),
+            value:
+              table.probeType === "command"
+                ? t("freshnessCommand.probeTypeOption")
+                : (table.probeType ?? t("tableEditForm.probeTypeAuto")),
           },
-          {
-            label: t("tableEditForm.freshnessProbeLabel"),
-            value: table.probeQuery ? <code>{table.probeQuery}</code> : null,
-          },
+          ...(table.probeType === "command"
+            ? [
+                { label: t("freshnessCommand.command"), value: table.freshnessCommand },
+                ...(table.freshnessUnknown
+                  ? [
+                      {
+                        label: t("freshnessCommand.freshness"),
+                        value: <FreshnessUnknownNotice reason={table.freshnessUnknown} />,
+                      },
+                    ]
+                  : []),
+              ]
+            : [
+                {
+                  label: t("tableEditForm.freshnessProbeLabel"),
+                  value: table.probeQuery ? <code>{table.probeQuery}</code> : null,
+                },
+              ]),
         ]
       : []),
     ...(isView
@@ -433,6 +452,7 @@ export function QueryRead({
             },
           ]
         : []),
+    ...generatedFromFields(t, table),
     ...viewMetricsFields(t, table),
   ];
   return (

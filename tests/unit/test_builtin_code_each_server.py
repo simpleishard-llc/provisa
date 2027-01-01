@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -54,7 +55,7 @@ class _Server:
         self.plane = plane
         self.data = plane.tmp / name
         (self.data / "orgs" / _ORG).mkdir(parents=True)
-        self.code = self.data / "orgs" / _ORG / "code" / "builtin" / _SOURCE
+        self.source = self.data / "orgs" / _ORG / "code" / "builtin" / _SOURCE
         self.generator = plane.newer
         self.prepared: dict = {}
         self.dev: dict = {}
@@ -68,6 +69,17 @@ class _Server:
             model_db=None,
             bundles=self.data / "cache" / "code-bundles",
         )
+
+    @property
+    def code(self) -> Path:
+        """The directory of the code the control plane records now, there or not."""
+        return self.source / self.plane.hash
+
+    def held(self) -> set[str]:
+        """The content hashes of the source's code this server holds, each under its own name."""
+        kept = {d.name: content_hash(d) for d in self.source.iterdir()}
+        assert all(name == found for name, found in kept.items()), kept
+        return set(kept)
 
     def _running(self) -> None:
         """The process from here on is this server's."""
@@ -189,10 +201,10 @@ async def test_a_server_holding_the_older_file_serves_the_code_another_recorded(
     a.restart(plane.newer)
     b.restart(plane.newer)
     await a.apply()
-    assert plane.hash != older and content_hash(b.code) == older
+    assert plane.hash != older and b.held() == {older}
 
     assert await b.build()
-    assert content_hash(b.code) == plane.hash
+    assert b.held() == {older, plane.hash}
     assert b.connector.dev_source(_SOURCE).prepared.content_hash == plane.hash
     assert await a.build()
     assert not list((b.data / "orgs" / _ORG / "nodes").rglob("builtin-code-*"))  # nothing left
@@ -212,34 +224,41 @@ async def test_while_two_versions_run_only_the_version_that_recorded_serves_the_
     assert await a.build()
     b.restart()
     assert not await b.build()
-    assert content_hash(b.code) == older  # its file is left as it was, and not run
-    assert f"is {older}, not the {newer} its save recorded" in caplog.text
+    assert b.held() == {older}  # its code is left as it was, and not run
+    assert f"does not hold the built-in code {newer} its save recorded" in caplog.text
     # What prepares it outside a build refuses it the same way.
     with pytest.raises(BundleRefused) as refused:
         await code_source.prepare(_SOURCE, plane.source_type, b.mapping, b.ctx)
-    assert refused.value.code == "codesource.content_changed"
+    assert refused.value.code == "codesource.builtin_not_held"
 
     b.restart(plane.newer)  # b is upgraded too: its first build generates the recorded code
     assert await b.build()
-    assert content_hash(b.code) == newer
+    assert b.held() == {older, newer}
 
 
-async def test_an_older_server_applying_after_a_newer_one_is_refused_on_the_newer_until_it_applies(
+async def test_an_older_server_applying_after_a_newer_one_is_served_where_its_code_is_held(
     planes,
     remote,  # noqa: F811
 ):
+    """A server that held the recorded code before it was upgraded runs exactly that code; one of
+    the newer version that never held it is refused until it applies."""
     plane = planes("graphql_remote", remote.url)
     a, b = await _both_at_the_older_code(plane)
     older = plane.hash
     a.restart(plane.newer)
     await a.apply()
     newer = plane.hash
+    c = _Server(plane, "c")
+    assert await c.build()
     await b.apply()
     assert plane.hash == older
     assert await b.build()
     a.restart()
-    assert not await a.build()
-    assert content_hash(a.code) == newer
+    assert await a.build()
+    assert a.connector.dev_source(_SOURCE).prepared.content_hash == older
+    c.restart()
+    assert not await c.build()
+    assert c.held() == {newer}
 
     await a.apply()
     assert await a.build()

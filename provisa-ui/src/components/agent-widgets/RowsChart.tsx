@@ -39,6 +39,28 @@ export function PartOfRows({ result }: { result: AgentResultValue }) {
   );
 }
 
+/** The columns the reader is served that the rows leave out (REQ-2427), where the query's account
+ *  names any. */
+export function LeftOutColumns({ result }: { result: AgentResultValue }) {
+  const { t, i18n } = useTranslation();
+  const tables = result.made_by?.detail?.how?.left_out;
+  if (!tables || tables.length === 0) return null;
+  const list = (names: string[]) => new Intl.ListFormat(i18n.language).format(names);
+  const columns =
+    tables.length === 1
+      ? list(tables[0].columns)
+      : list(
+          tables.map((of) =>
+            t("nlPage.leftOutOf", { table: of.table, columns: of.columns.join(", ") }),
+          ),
+        );
+  return (
+    <Text size="xs" c="dimmed" mt={4} data-testid="agent-columns-left-out">
+      {t("nlPage.leftOut", { columns })}
+    </Text>
+  );
+}
+
 /** Rows as a chart. `tableSwitch`: the reader has a table of them too, which is what rows a chart
  *  does not suit open as; without it they are a chart wherever one can be drawn. */
 export function RowsChart({
@@ -123,6 +145,7 @@ export function RowsChart({
           onChoose={(table) => choose({ table })}
         />
       )}
+      <LeftOutColumns result={result} />
       <PartOfRows result={result} />
     </Stack>
   );

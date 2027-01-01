@@ -27,6 +27,7 @@ import { useMcpChat } from "../../hooks/useMcpChat";
 import { installAuthFetch } from "../../lib/authFetch";
 import { clearOrgSelectionRequired, ORG_SELECTION_REQUIRED } from "../../lib/orgSelection";
 import { setActingRoles } from "../../lib/actingRole";
+import { RefusedChanges } from "../../mcp/refusedChanges";
 import { TOUR_DECLINED_KEY } from "../../tour/tourKeys";
 import { AuthProvider } from "../AuthContext";
 import { DomainFilterProvider, useDomainFilter } from "../DomainFilterContext";
@@ -195,7 +196,9 @@ describe("a failed read of the domain mode", () => {
 
   it("refuses the chat's turn with it, sending nothing", async () => {
     function Chat() {
-      const { send, error } = useMcpChat("steward", {} as Parameters<typeof useMcpChat>[1]);
+      const { send, error } = useMcpChat("steward", {
+        refusals: new RefusedChanges(),
+      } as Parameters<typeof useMcpChat>[1]);
       return (
         <>
           <button onClick={() => void send("which orders?")}>send</button>

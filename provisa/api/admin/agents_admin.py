@@ -47,10 +47,11 @@ What their owners define, for a holder of ``agent_rw`` in the agent's domain:
 
 * ``GET    /admin/agent-definitions`` -- the definitions in the caller's domains, in full.
 * ``GET    /admin/agent-definitions/{name}``
-* ``PUT    /admin/agent-definitions/{name}`` -- create the agent, or replace its definition.
+* ``PUT    /admin/agent-definitions/{name}`` -- create the agent, or replace its definition. A
+  command it features lies in one of its domains, or the save is refused naming both.
 * ``DELETE /admin/agent-definitions/{name}``
-* ``POST   /admin/agent-definitions/{name}/pin`` -- put an answer of the conversation on its page,
-  as a data widget that reads the query the answer came from.
+* ``POST   /admin/agent-definitions/{name}/pin`` -- put an answer of the conversation on its page
+  and among its results, which the conversation changes.
 
 An agent is offered to a signed-in person, since it acts for whoever starts it. An org's public
 visitor is refused as anyone not signed in is; a deployment with no sign-in answers its one caller.
@@ -83,7 +84,6 @@ from provisa.agents.contract import (
     AgentContract,
     AgentSetting,
     LayoutBlock,
-    Source,
     View,
     contract_of,
     describe,
@@ -95,7 +95,7 @@ from provisa.agents.contract import (
     values_in_force,
 )
 from provisa.agents.embedding import elsewhere
-from provisa.agents.mcp_address import ServedAgent
+from provisa.agents.mcp_address import ServedAgent, address_of
 from provisa.agents.offer import Reach, offered
 from provisa.agents.plan import reasoning
 from provisa.api.admin._guards import require_active_org_id
@@ -199,12 +199,15 @@ class WidgetRowsBody(BaseModel):
 
 
 class PinBody(BaseModel):
-    """An answer pinned to an agent's page: the widget that draws it and the query it came from."""
+    """An answer put on an agent's page: the widget that draws it, the query it came from, the
+    question it answered, and the result of the agent it is, where it is one already."""
 
     model_config = ConfigDict(extra="forbid")
 
     widget: Literal["number", "chart", "table"]
     sql: str = Field(min_length=1)
+    question: str = Field(min_length=1)
+    result: str | None = None
 
 
 def _db() -> Any:
@@ -220,9 +223,17 @@ def _not_found(name: str) -> ApiError:
 
 
 def _answer(request: Request, agent: Mapping[str, Any]) -> dict[str, Any]:
-    """An agent under its semantic address (REQ-1385)."""
+    """An agent under its semantic address (REQ-1385), with the address an MCP client reaches it
+    at: null where the MCP server is off."""
+    from provisa.api.mcp.status import connect_url
+
     uri = agent_uri(require_active_org_id(request), agent["domain_id"], agent["name"])
-    return {**{to_camel(k): v for k, v in agent.items()}, "uri": uri}
+    server = connect_url(request)
+    return {
+        **{to_camel(k): v for k, v in agent.items()},
+        "uri": uri,
+        "mcpAddress": None if server is None else address_of(server, agent["name"]),
+    }
 
 
 def _offer_answer(request: Request, offer: Mapping[str, Any]) -> dict[str, Any]:
@@ -501,6 +512,9 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
                 # REQ-2478: its names alone are checked, which no command's hints change.
                 check_command_names([command_of(agent.model_dump(), {})])
                 await agent_repo.upsert(conn, agent)
+                # After the save's own checks, so a domain that does not exist is refused as that;
+                # a refusal here takes the save back with the transaction.
+                await agent_repo.refuse_command_outside(conn, agent)
             except agent_repo.AgentNameTaken as exc:
                 raise ApiError(409, "agents.name_taken", str(exc), name=name) from exc
             except agent_repo.AgentReferenceUnknown as exc:
@@ -510,6 +524,15 @@ async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
                     str(exc),
                     kind=exc.kind,
                     names=", ".join(exc.unknown),
+                ) from exc
+            except agent_repo.AgentCommandOutside as exc:
+                raise ApiError(
+                    422,
+                    "agents.command_outside_domains",
+                    str(exc),
+                    name=name,
+                    command=exc.command,
+                    domain=exc.domain_id,
                 ) from exc
             except agent_repo.AgentCircle as exc:
                 raise ApiError(
@@ -825,9 +848,10 @@ async def widget_rows(request: Request, name: str, at: int, body: WidgetRowsBody
 
 @router.post("/agent-definitions/{name}/pin")
 async def pin_answer(request: Request, name: str, body: PinBody) -> dict:
-    """Put an answer of the conversation on the agent's page, for whoever may change the agent: a
-    data widget that reads the query the answer came from whenever the page opens (REQ-2465). An
-    agent with no layout of its own keeps its plain page, with the answer under it."""
+    """Put an answer of the conversation on the agent's page, for whoever may change the agent, as
+    one of its results: it opens on the rows of the query the answer came from, and a message
+    changes it with the others (REQ-2465). An agent with no layout of its own keeps its plain page,
+    and one that declared no result keeps its answer in text."""
     from provisa.core.models import Agent
     from provisa.core.repositories import agent as agent_repo
 
@@ -836,14 +860,21 @@ async def pin_answer(request: Request, name: str, body: PinBody) -> dict:
         async with conn.transaction():
             held = _defined_by_caller(request, name, await agent_repo.get(conn, name))
             laid_out = [LayoutBlock.model_validate(b) for b in held["layout"]]
-            layout = laid_out if laid_out else plain_layout(contract_of(held), settings_of(held))
-            pinned = LayoutBlock(
-                widget=body.widget,
-                parameters={"source": Source(kind="query", sql=body.sql).model_dump()},
-            )
+            contract = contract_of(held)
+            layout = laid_out if laid_out else plain_layout(contract, settings_of(held))
+            try:
+                contract, layout = widgets.with_answer(
+                    contract, layout, body.widget, body.sql, body.question, body.result
+                )
+            except ValueError as exc:
+                raise ApiError(422, "agents.invalid", str(exc), reason=str(exc)) from exc
             try:
                 agent = Agent.model_validate(
-                    {**held, "layout": [b.model_dump() for b in [*layout, pinned]]}
+                    {
+                        **held,
+                        "contract": contract.model_dump(),
+                        "layout": [b.model_dump() for b in layout],
+                    }
                 )
             except ValidationError as exc:
                 reason = "; ".join(str(e["msg"]) for e in exc.errors())

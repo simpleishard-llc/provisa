@@ -501,7 +501,8 @@ services:
     command: ["QuickStart", "-type", "batch"]
     ports:
       - "${PINOT_CONTROLLER_PORT:-9010}:9000"
-      - "${PINOT_BROKER_PORT:-8099}:8099"
+      # QuickStart's broker listens on 8000 (QuickstartRunner's first broker port), not 8099.
+      - "${PINOT_BROKER_PORT:-8099}:8000"
     environment:
       JAVA_OPTS: "-Xms256M -Xmx1G"
     healthcheck:

@@ -19,10 +19,11 @@ from provisa.gql.assembler import (
     Edge,
     Node,
     Path,
+    RowAssembly,
     assemble_rows,
     to_serializable,
 )
-from provisa.gql.translator_types import GraphVarKind
+from provisa.gql.translator_types import GraphVarKind, PathDepthExceeded
 
 
 # ---------------------------------------------------------------------------
@@ -276,3 +277,76 @@ def test_varlen_edge_column_null_returns_none():
     rows = [{"c": None}]
     result = assemble_rows(rows, {"c": GraphVarKind.EDGE})
     assert result[0]["c"] is None
+
+
+# ---------------------------------------------------------------------------
+# A result read batch by batch (REQ-1204)
+# ---------------------------------------------------------------------------
+
+
+def _hop(path_id, depth, nodes, edges=()):
+    return {
+        "_path_id": path_id,
+        "_depth": depth,
+        "p": json.dumps(
+            {
+                "nodes": [{"id": n, "label": "P"} for n in nodes],
+                "edges": [
+                    {
+                        "id": a + b,
+                        "type": "T",
+                        "startNode": {"id": a, "label": "P"},
+                        "endNode": {"id": b, "label": "P"},
+                    }
+                    for a, b in edges
+                ],
+            }
+        ),
+        "n": depth,
+    }
+
+
+_HOPS = [
+    _hop("p1", 1, ["1"]),
+    _hop("p2", 1, ["5"]),
+    _hop("p2", 2, ["6"], [("5", "6")]),
+    _hop("p2", 3, ["7"], [("6", "7")]),
+    _hop("p3", 1, ["9"]),
+]
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 4, 5])
+def test_a_path_split_over_batches_is_assembled_whole(size):
+    """Wherever the batches part, the rows are the ones the whole result assembles to."""
+    kinds = {"p": GraphVarKind.PATH}
+    assembly = RowAssembly(kinds)
+    out = []
+    for at in range(0, len(_HOPS), size):
+        out += assembly.feed(_HOPS[at : at + size])
+    out += assembly.end()
+    assert out == assemble_rows(_HOPS, kinds)
+    assert [len(row["p"].nodes) for row in out] == [1, 3, 1]
+
+
+def test_only_the_path_a_batch_ends_in_is_held():
+    assembly = RowAssembly({"p": GraphVarKind.PATH})
+    assert len(assembly.feed(_HOPS[:2])) == 1  # p1; p2 may go on
+    assert assembly.feed(_HOPS[2:4]) == []
+    assert len(assembly.feed(_HOPS[4:])) == 1  # p2; p3 may go on
+    assert len(assembly.end()) == 1
+    assert assembly.end() == []
+
+
+def test_rows_that_are_no_paths_are_answered_as_they_come():
+    assembly = RowAssembly({"n": GraphVarKind.NODE})
+    rows = [{"n": json.dumps({"id": str(i), "label": "P"}), "i": i} for i in range(4)]
+    assert [r["i"] for r in assembly.feed(rows[:3])] == [0, 1, 2]
+    assert [r["i"] for r in assembly.feed(rows[3:])] == [3]
+    assert assembly.end() == []
+
+
+def test_a_walk_cut_in_a_later_batch_is_refused_there():
+    assembly = RowAssembly({"__cut": GraphVarKind.CUT})
+    assert assembly.feed([{"i": 1, "__cut": 0}]) == [{"i": 1}]
+    with pytest.raises(PathDepthExceeded):
+        assembly.feed([{"i": 2, "__cut": 1}])

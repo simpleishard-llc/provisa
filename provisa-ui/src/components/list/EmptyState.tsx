@@ -11,7 +11,8 @@
 // REQ-2277 rule 16: an empty list or panel says what to do next with the one button that does it.
 // To a viewer who cannot act it names, in one line, who can, in place of the button. A list a
 // filter emptied offers to undo the filter (`undoNarrowingAction`, emptyStateAction.ts). Every
-// empty list and panel is drawn here (emptyStateGuard.test.ts).
+// empty list and panel is drawn here (emptyStateGuard.test.ts). One names several places to act
+// instead of a button: the empty Favorites (amended 2026-12-30).
 
 import type { ReactNode } from "react";
 import { Button, Stack, Text } from "@mantine/core";
@@ -33,6 +34,12 @@ export type EmptyStateProps = {
       readOnlyReason: ReactNode;
       action?: never;
     }
+  | {
+      /** The message names the several places where it is done, and no one button does it. */
+      actedOnElsewhere: true;
+      action?: never;
+      readOnlyReason?: never;
+    }
 );
 
 export function EmptyState({ message, action, readOnlyReason, testId }: EmptyStateProps) {
@@ -50,7 +57,7 @@ export function EmptyState({ message, action, readOnlyReason, testId }: EmptySta
         >
           {action.label}
         </Button>
-      ) : (
+      ) : readOnlyReason === undefined ? null : (
         <Text
           size="xs"
           c="dimmed"

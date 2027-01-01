@@ -30,6 +30,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
+from provisa.federation.connector_base import Capability
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
@@ -67,6 +68,14 @@ _TABLES = [
 ]
 
 
+#: The engine the state is bound to, as governance asks of it: whose functions a statement may call,
+#: and what its connectors push down.
+_ENGINE = SimpleNamespace(
+    dialect="duckdb",
+    connector_pushdown=lambda _source: Capability(predicate_pushdown=True, join_pushdown=True),
+)
+
+
 def _state(domain_access: list[str]) -> SimpleNamespace:
     ctx = CompilationContext()
     # Each state holds its own copy of the registry: a test that adds a column to its state's
@@ -87,7 +96,7 @@ def _state(domain_access: list[str]) -> SimpleNamespace:
         source_catalogs={},
         relationships=[],
         metrics={},
-        federation_engine=None,
+        federation_engine=_ENGINE,
         view_sql_map={},  # as the real state: a model with no view
         security_high=False,
         schema_boot_id="test-boot",
@@ -105,12 +114,16 @@ class _Routed(Exception):
 
 
 async def _govern(monkeypatch, sql: str, domain_access: list[str]) -> None:
+    await _govern_state(monkeypatch, sql, _state(domain_access))
+
+
+async def _govern_state(monkeypatch, sql: str, state: SimpleNamespace) -> None:
     """Run the statement through the pipeline top. Raises ``_Routed`` when it cleared
     governance (routing is where the engine would take it), else what governance raised."""
     import provisa.api.app as app_mod
     from provisa.pgwire import _pipeline
 
-    monkeypatch.setattr(app_mod, "state", _state(domain_access), raising=False)
+    monkeypatch.setattr(app_mod, "state", state, raising=False)
 
     async def _routing(*_args, **_kwargs):
         raise _Routed
@@ -125,6 +138,10 @@ _ENGINE_INTERNALS = [
     "SELECT path FROM duckdb_databases()",
     "SELECT * FROM read_csv('/etc/passwd')",
     'SELECT * FROM "/etc/hosts.csv"',
+    # An API source's kept copy, by its schema and by the engine's own database: on an engine whose
+    # SQL has no catalog the pipeline names one it put in itself the first way (REQ-2491).
+    'SELECT * FROM org_acme_api_cache."r_80425e5b9017ff36"',
+    'SELECT * FROM provisa.org_acme_api_cache."r_80425e5b9017ff36"',
     "SELECT o.id, (SELECT count(*) FROM duckdb_secrets()) AS n FROM sales.orders o",
     "SELECT o.id FROM sales.orders o JOIN duckdb_databases() d ON d.path = 'x'",
 ]

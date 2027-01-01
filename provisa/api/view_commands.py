@@ -39,6 +39,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from provisa.api import table_commands
+from provisa.api.admin.materialize_right import REQUEST_QUEUED
 from provisa.api.engine_error_names import client_text
 from provisa.api.errors import ApiError
 from provisa.core.models import DERIVED_SOURCE_ID
@@ -47,7 +48,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 VIEWS_SCHEMA = "views"
 
 #: The answer a view the caller may not create directly gets (REQ-434/1531): a request.
-_QUEUED = "schema.creation_request_queued"
+_QUEUED = REQUEST_QUEUED
 
 
 def _address(name: Any) -> dict[str, str]:

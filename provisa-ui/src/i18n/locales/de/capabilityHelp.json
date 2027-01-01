@@ -47,6 +47,7 @@
     "data_residency": "Für die aufgeführten Regionen festlegen, wo die Daten einer Tabelle, einer Quelle oder einer materialisierten View liegen.",
     "notHeldByParent": "Kein übergeordnetes Element dieser Rolle hat dieses Recht.",
     "domainNotHeldByParent": "Kein übergeordnetes Element dieser Rolle erreicht diese Domäne.",
-    "metric_owner": "Metriken besitzen: sie bearbeiten oder stilllegen, sofern zugleich das Bearbeitungsrecht in jeder Domäne vorliegt, die sie lesen, und den Besitz übergeben."
+    "metric_owner": "Metriken besitzen: sie bearbeiten oder stilllegen, sofern zugleich das Bearbeitungsrecht in jeder Domäne vorliegt, die sie lesen, und den Besitz übergeben.",
+    "materialize_view": "Sichten materialisieren: eine materialisierte Sicht erstellen, eine Sicht materialisieren oder die Abfrage einer materialisierten Sicht ändern. Eine materialisierte Sicht behält nur ihre eigenen Regeln; der Inhaber kann also Daten von den Regeln der Tabellen lösen, die sie liest."
   }
 }

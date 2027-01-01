@@ -185,6 +185,38 @@ async def _refuse_sensitive_changes(request: Request, uploaded: dict) -> None:
         raise ApiError(403, "config.sensitive_data_required", refusal(changes))
 
 
+async def _refuse_materialized_views(request: Request, uploaded: dict) -> None:
+    """REQ-2516: a configuration that creates a materialized view, makes a view materialized or
+    changes a materialized view's query asks the right to, whoever may apply a configuration. What
+    start-up reads from the file is the operator's own and asks nothing."""
+    from provisa.api.admin.materialize_right import config_refusal
+    from provisa.api.app import state
+    from provisa.core.config_loader import parse_config_dict
+
+    standing = read_config().get("materialized_views") or []
+    stated = uploaded.get("materialized_views") or []
+    # A list declares views; a mapping is the deployment's settings for them (default_ttl).
+    declared = (
+        [v for v in stated if v not in standing]
+        if isinstance(stated, list) and isinstance(standing, list)
+        else (stated if isinstance(stated, list) else [])
+    )
+    config = parse_config_dict(uploaded)
+    assert state.model_db is not None, "a configuration is applied to the acting org's store"
+    async with state.model_db.acquire() as conn:
+        refusal = await config_refusal(
+            conn, getattr(request.state, "identity", None), state, config, declared
+        )
+    if refusal is not None:
+        raise ApiError(
+            403,
+            "config.materialize_view_required",
+            refusal.message,
+            views=refusal.views,
+            domains=refusal.domains,
+        )
+
+
 async def _refuse_agent_changes(request: Request, uploaded: dict) -> None:
     """REQ-2465: a configuration that creates or changes an agent, or a tag on one, asks the right
     to define one, whoever may apply a configuration."""
@@ -198,6 +230,31 @@ async def _refuse_agent_changes(request: Request, uploaded: dict) -> None:
     assert state.model_db is not None, "a configuration is applied to the acting org's store"
     async with state.model_db.acquire() as conn:
         await require_agents_importable(conn, request, config)
+
+
+def _refuse_freshness_contracts(request: Request, uploaded: dict) -> None:
+    """REQ-858: each freshness contract the uploaded config brings, or whose command it changes, is
+    one the caller may have called as its role, asked before the file is written: start-up reads
+    the file as the operator's own. One the file held as it is asks nothing here."""
+    from provisa.api.admin.contract_right import request_contract_right
+    from provisa.core.config_loader import parse_config_dict
+
+    def _entries(config: dict) -> dict[tuple[str, str], dict]:
+        return {
+            (section, entry.get("name")): entry
+            for section in ("functions", "webhooks")
+            for entry in config.get(section) or []
+        }
+
+    standing, stated = _entries(read_config()), _entries(uploaded)
+    parsed = parse_config_dict(copy.deepcopy(uploaded))
+    ask = request_contract_right(request)
+    for section, commands in (("functions", parsed.functions), ("webhooks", parsed.webhooks)):
+        for command in commands:
+            contract, key = command.freshness_contract, (section, command.name)
+            if contract is None or (key in standing and standing[key] == stated.get(key)):
+                continue
+            ask(command.name, contract.role)
 
 
 @router.put("/admin/config")
@@ -239,6 +296,8 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
     await _refuse_sensitive_changes(request, copy.deepcopy(uploaded))  # REQ-1943
     try:
         await _refuse_agent_changes(request, copy.deepcopy(uploaded))  # REQ-2465
+        await _refuse_materialized_views(request, copy.deepcopy(uploaded))  # REQ-2516
+        _refuse_freshness_contracts(request, uploaded)  # REQ-858
     except (ValueError, KeyError) as e:  # it does not parse, or names an unset reference
         return {"success": False, "message": client_text(str(e))}
     await accept_config(state, uploaded, updated_by=applied_by)  # REQ-2410
@@ -248,6 +307,7 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
             backup.write_text(path.read_text())
         path.write_bytes(body)
     try:
+        from provisa.api.admin.contract_right import request_contract_right
         from provisa.api.admin.import_router import text_proposals_of
         from provisa.api.app_loaders import apply_configuration
         from provisa.core.config_loader import (
@@ -281,7 +341,9 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
             reset_current_org(org_token)
         # The apply names its tables as they are registered: the answer reads the object applied.
         config = parse_config_dict(read_config_with_includes(path))
-        await apply_configuration(config, applied_by=applied_by)
+        await apply_configuration(
+            config, applied_by=applied_by, contract_right=request_contract_right(request)
+        )
         proposals = await text_proposals_of(first_registered(config, held))
         return {
             "success": True,

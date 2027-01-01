@@ -391,11 +391,13 @@ async def test_an_update_that_leaves_a_views_definition_out_keeps_it(editor, mon
     # The table form sends the SQL the metrics were compiled to, as it read it.
     await _saved(editor, viewSql=SQL)
     assert (await _row(editor))["view_metrics"] == SPEC
-    # SQL of its own replaces the metrics: a view is defined by one or the other (REQ-1318).
+    # SQL of its own is refused: the metrics write the view's (REQ-2281, A GENERATED VIEW'S SQL IS
+    # NOT EDITED; tests/unit/test_generated_view_sql.py).
     other = "SELECT id, email, amount FROM sales.invoices WHERE amount > 1"
-    await _saved(editor, viewSql=other)
+    refused = await _save(editor, viewSql=other)
+    assert (refused["success"], refused["code"]) == (False, "schema.view_sql_from_metrics")
     row = await _row(editor)
-    assert (row["view_sql"], row["view_metrics"]) == (other, None)
+    assert (row["view_sql"], row["view_metrics"]) == (SQL, SPEC)
 
 
 async def test_metrics_given_to_a_view_replace_its_sql_with_what_they_compile_to(

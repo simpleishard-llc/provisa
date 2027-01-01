@@ -279,6 +279,7 @@ async def test_an_accounts_roles_are_rewritten_as_every_environment_defines_them
         await conn.execute_core(
             insert(local_users).values(id="zoe", username="zoe", password_hash="x", roles=held)
         )
+        await conn.execute_core(insert(user_org_memberships).values(user_id="zoe", org_id=ORG))
     answer = await _ask(
         "pat",
         "PUT",

@@ -415,6 +415,17 @@ export function useGraphLayout({
     ],
   );
 
+  // A dragged node pulls what it is related to, which the nudge settles without moving the camera.
+  // With no relationships, or in hierarchy mode, the nudge is a whole layout, which fits the graph
+  // again: there the other nodes stay where they stand.
+  const settleAfterDrag = useCallback(() => {
+    const cy = cyRef.current;
+    if (!cy || cy.edges().length === 0 || layoutModeRef.current === "hierarchy") return;
+    pendingNudgesRef.current = 2;
+    pendingNudgeFreeNodesRef.current = undefined;
+    nudgeLayoutRef.current();
+  }, [cyRef]);
+
   // Keep ref in sync so the cytoscape "free" event always calls the latest nudgeLayout
   useEffect(() => {
     nudgeLayoutRef.current = nudgeLayout;
@@ -437,10 +448,10 @@ export function useGraphLayout({
     nudgeTimerRef,
     nudgeHeldRef,
     pendingNudgesRef,
-    pendingNudgeFreeNodesRef,
     nudgeLayoutRef,
     runLayout,
     nudgeLayout,
+    settleAfterDrag,
     toggleLayout,
   };
 }

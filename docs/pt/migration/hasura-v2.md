@@ -25,8 +25,8 @@
      -d '{"type":"export_metadata","args":{}}' > metadata.json
    ```
 
-   Tanto o objeto simples quanto o envelope `{resource_version, metadata}` funcionam. A importação
-   de administração (Admin, Import Hasura Config) aceita esta forma; o conversor de linha de
+   Tanto o objeto simples quanto o envelope `{resource_version, metadata}` funcionam. A migração
+   de administração (Admin → Migrações) aceita esta forma; o conversor de linha de
    comando abaixo lê diretórios.
 3. Python 3.11+ com o pacote `provisa` instalado.
 
@@ -82,7 +82,7 @@ A conversão termina com um relatório em três partes:
 2. **Mapeado para um recurso melhor do Provisa.** Cada item diz por que o recurso do Provisa faz o trabalho melhor.
 3. **Refazer à mão.** Cada item diz o que fazer. Estes são os avisos.
 
-O conversor de linha de comando imprime o relatório em stderr como `Carried as`, `Mapped to` e `Redo by hand`, cada uma com uma contagem, quando algo fica para refazer. A importação de administração retorna as três listas com a pré-visualização.
+O conversor de linha de comando imprime o relatório em stderr como `Carried as`, `Mapped to` e `Redo by hand`, cada uma com uma contagem, quando algo fica para refazer. A migração de administração retorna as três listas com a pré-visualização.
 
 ## Matriz de paridade de recursos {: #feature-parity-matrix }
 

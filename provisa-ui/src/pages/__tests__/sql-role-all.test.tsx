@@ -43,6 +43,7 @@ vi.mock("@uiw/react-codemirror", () => ({
   ),
 }));
 vi.mock("@codemirror/lang-sql", () => ({ sql: () => [], PostgreSQL: {} }));
+vi.mock("../../components/semanticSql", () => ({ semanticSql: () => [], SemanticSQL: {} }));
 vi.mock("@codemirror/theme-one-dark", () => ({ oneDark: [] }));
 vi.mock("@codemirror/view", () => ({
   EditorView: { lineWrapping: [], decorations: { of: () => [] }, domEventHandlers: () => [] },

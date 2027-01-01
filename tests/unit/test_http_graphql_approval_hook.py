@@ -16,7 +16,7 @@ request. A change of a flag, of the hook's scope or of the hook itself, made whi
 holds for every request that begins after it. The server and the way a request is sent both ways
 are ``test_http_graphql_adapter``'s; the hook is a webhook this test serves."""
 
-# Requirements: REQ-203, REQ-204, REQ-2404
+# Requirements: REQ-203, REQ-204, REQ-1574, REQ-2404
 
 from __future__ import annotations
 
@@ -313,6 +313,12 @@ def test_what_a_save_leaves_to_run_after_its_answer_ends_no_kept_read(server, po
         assert time.monotonic() < deadline, now
         time.sleep(0.05)
     assert "_rebuild_schemas" in _last_move(server)
+
+
+def test_the_deployment_orgs_encryption_is_resolved_before_the_model_is_ever_reloaded(server):
+    """REQ-1574, REQ-2404: resolving an org's encryption ends the kept reads. Left to the first
+    reload of the model, it ended those kept since a save, at whatever time the reload ran."""
+    assert _state(server)["ring_at_start"]
 
 
 def _closed_port() -> int:

@@ -12,5 +12,11 @@
     "pm2": "7.1.4",
     "postgraphile": "5.2.2",
     "postgraphile-plugin-connection-filter": "4.0.1"
+  },
+  "overrides": {
+    "pm2": {
+      "js-yaml": "4.3.3",
+      "ws": "8.23.4"
+    }
   }
 }

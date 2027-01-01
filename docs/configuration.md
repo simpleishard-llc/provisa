@@ -318,7 +318,7 @@ sources:
 
 #### Hive / Hive S3
 
-`host` and `port` point to the Hive Thrift metastore (default port 9083). For `hive`, set `mapping["storage"]` to choose the object store backend. A missing required key fails loudly, with no fallback.
+`host` and `port` point to the Hive Thrift metastore (default port 9083). For `hive`, set `mapping["storage"]` to choose the object store backend. S3 storage needs an endpoint, both access keys and a region. Azure storage needs the storage account and either an access key or a SAS token. If one is missing, Trino can't attach the source, and the error names what the storage needs.
 
 `hive_s3` is a distinct type that always declares S3 storage; no `mapping.storage` needed.
 
@@ -651,7 +651,7 @@ This prevents name collisions when different domains have tables with the same n
 
 ### Inflection
 
-Singular and plural forms throughout the naming authority—relationship fields, aliases, glossary terms—come from an English dictionary lookup. A word the dictionary knows takes its dictionary form (`person` to `people`, `loss` to `losses`). A word not in the dictionary takes a rule-based form.
+Singular and plural forms in names (relationship fields, aliases, glossary terms) come from an English dictionary lookup. A word the dictionary knows takes its dictionary form (`person` to `people`, `loss` to `losses`). A word not in the dictionary takes a rule-based form.
 
 Where a noun has more than one accepted plural, the regularly formed one wins (`schema` to `schemas`, `index` to `indexes`, `maximum` to `maximums`). Word frequency breaks ties only between irregular forms when no regular form is accepted. Where the zero plural and a regular plural are both accepted, the zero plural wins (`fish` stays `fish`, `salmon` stays `salmon`).
 
@@ -663,7 +663,7 @@ Regex rules applied to table names when generating GraphQL field names. Applied 
 
 ### Names table
 
-After every model build, Provisa materialises a `model_names` meta table: every model object's client-facing name on every surface — SQL, GraphQL, Cypher, proto and PostgreSQL constraint names — alongside any naming problems the convention produced (collisions, reserved words, truncations). Query it like any other meta table:
+After every model build, Provisa materialises a `model_names` meta table. It holds every model object's name in SQL, GraphQL, Cypher, proto and PostgreSQL constraints, alongside any naming problems the convention produced (collisions, reserved words, truncations). Query it like any other meta table:
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem
@@ -725,7 +725,7 @@ tables:
 
 A column's `visible_to` is an allow-list: the roles named in it read the column, and so does every role built on one of them. An empty list admits no role. A column registered without a list starts with the role that registers it and your organization's default read roles.
 
-The default read roles are an organization setting. Viewer is the default, so every role built on Viewer reads a new column until you take Viewer out of its list. To change the setting, open **Admin → Domains → Settings → Default read roles** and pick roles of your organization; a role that does not exist is refused by name. The setting applies to columns registered after you save it. Columns already registered keep their lists.
+The default read roles are an organization setting. Viewer is the default, so every role built on Viewer reads a new column until you take Viewer out of its list. To change the setting, open **Admin → Domains → Settings → Default read roles** and pick roles of your organization; a role that does not exist is refused. The setting applies to columns registered after you save it. Columns already registered keep their lists.
 
 Write lists start empty. A table holds no write restriction by default, so no role can write it. A grant gives one role one operation (`insert`, `update` or `delete`) on the table. A table holds at most one grant per role and operation.
 
@@ -736,7 +736,7 @@ Write lists start empty. A table holds no write restriction by default, so no ro
 | `check` | What every row an `INSERT` writes, or an `UPDATE` leaves behind, must satisfy: a SQL predicate. A `delete` grant has none. |
 | `presets` | Columns the grant sets itself. The statement may not supply them, so a preset column is not also in `columns`. |
 
-Leave `rows` or `check` out and the grant takes the role's read row filter on the table, so a role writes the rows it reads unless the grant says otherwise. `"TRUE"` means every row. The older column `writable_by` and table `column_presets` keys are refused by name; the configuration fails to load until they are replaced by `write_grants`.
+Leave `rows` or `check` out and the grant takes the role's read row filter on the table, so a role writes the rows it reads unless the grant says otherwise. `"TRUE"` means every row. The older column `writable_by` and table `column_presets` keys are refused; the configuration fails to load until they are replaced by `write_grants`.
 
 Every write on every surface is admitted in this order: the role holds the `write` right; the role holds a grant for the operation on the table; every column the statement writes is in the grant; the grant's presets are added to the statement; the grant's `rows` predicate is ANDed into the `WHERE` of an `UPDATE` or `DELETE`; and the `check` is evaluated on the new rows before anything is sent to the source. A statement the check cannot decide is refused. The grant's columns also decide which mutation fields GraphQL offers a role: one field per operation it holds a grant for, taking exactly those columns.
 
@@ -859,6 +859,7 @@ A role with no capabilities can do nothing, reads included, and runs no command.
 | `command_execution` | Run the commands the role is assigned, in the domains it lists. Alone, it reads no data. The read-only catalog commands of the meta domain need `catalog_read` instead. |
 | `no_aggregations` | Take aggregate queries away from the role. |
 | `create_view` | Create views. |
+| `materialize_view` | Create a materialized view, make a view materialized, or change a materialized view's query, in every domain the view is in or reads. A materialized view keeps only its own rules, so a holder may release data from the rules of the tables it reads. Without this right the save becomes a request, decided by someone who holds it. |
 | `approve_view` | Approve views. |
 | `create_relationship` | Define relationships between tables. |
 | `approve_relationship` | Approve relationships. |
@@ -1023,7 +1024,7 @@ A point answers the version of each key in force then. A range answers every ver
 SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-09-30T12:00:00', as_recorded => '2026-10-01T00:00:00') AS e
 ```
 
-Every version recorded after that time is left out, and the as-of then picks the version in force at its own time. With `as_recorded` alone, the read answers the version of each key in force as recorded then. It takes one time, not a range.
+Every version recorded after that time is left out, and the as-of then picks the version in force at its own time. With `as_recorded` alone, the read answers the version of each key in force as recorded then. It takes a single time.
 
 **Where the arguments go.** Each reference carries its own time, so one statement can read a view at two times through two references, and a reference with no arguments reads the current state. A time may also be a bound value, `(as_recorded => $1)`, with the value sent in the request's `params`. Only a relation that keeps its versions takes the arguments: a table or view with history, and an Iceberg or Delta table, which travels by its snapshots and so takes `as_recorded` alone (the snapshot current at that time). Any other relation, a malformed time, a range given to `as_recorded`, or `as_of` on an Iceberg or Delta table is refused with HTTP 400, naming the relation.
 
@@ -1107,7 +1108,7 @@ A view names its calendar with these keys. An entry under `tables:` takes them a
 | `allowed_lateness` | Seconds past a window's close the build waits for input committed late (default 0) |
 | `expected_events` | The inputs that must be fresh through the window's close. Omitted, every input the view reads; `[]`, none. |
 
-A view naming a calendar that no config or `createCalendar` declared is refused by name when the event loop starts: `unknown calendar 'ledger'; registered: [...]`.
+A view naming a calendar that no config or `createCalendar` declared is refused when the event loop starts: `unknown calendar 'ledger'; registered: [...]`.
 
 **Building one business day.** The `refreshMv` mutation's `window` argument, a date, builds the view sealed at that business day's close:
 
@@ -1239,7 +1240,7 @@ Three parties have a say in how fresh a result is and how much load a query puts
 - **The operator.** Protects the platform, Provisa itself, from backpressure. When an upstream cannot protect itself, the operator protects it too. The settings for this live on sources and tables: `load_protected`, `replicate`, source `federation_hints`, the large-result redirect threshold, the Kafka cluster sinks write to, and each table's registered watermark.
 - **The end user.** Trades speed against recency, one request at a time.
 
-The operator's settings are the floor. A request can move above it, toward older data or less load; opting into the response cache is the usual example. It can never go below it. A request hint that would is refused with an error that names the operator setting, never applied quietly and never dropped quietly.
+The operator's settings are the floor. A request can move above it, toward older data or less load; opting into the response cache is the usual example. It can never go below it. A request hint that would is refused with an error that names the operator setting.
 
 | Request input | What it may do | Refused when |
 | --- | --- | --- |
@@ -1270,6 +1271,95 @@ Only Always is a guarantee. Never and the Hot values are best effort. `load_prot
 The floor is judged by the tables a statement reads. A statement that reads no replica-served table keeps its direct route even when its source has other replicated tables.
 
 A replica is indexed on its declared primary key and on the columns its declared relationships join on, built after it lands. Where those indexes speed up joins, where to keep replicas and how to choose their freshness are in [Replicas](replicas.md).
+
+### Row-level replication
+
+A very large table is a poor fit for a replica of the whole table: the copy is slow to build, large to store, and most of it may never be read. Set `row_materialize: true` on such a table and Provisa copies only the rows that queries ask for.
+
+```yaml
+tables:
+  - source_id: orders-db
+    domain_id: sales
+    schema: shop
+    table: orders
+    row_materialize: true
+    cache_ttl: 300
+    columns:
+      - name: order_id
+        data_type: bigint
+        is_primary_key: true
+        visible_to: [analyst]
+      - name: region
+        data_type: varchar
+        visible_to: [analyst]
+      - name: amount
+        data_type: decimal(12,2)
+        visible_to: [analyst]
+```
+
+In the admin UI this is **Replicate row by row** on the table's edit form. The form offers it when the source's type can fetch rows by key.
+
+The first query for order 42 reads that row from the source and stores it. Later queries for order 42 read the stored row until its TTL passes. Nothing is copied ahead of time.
+
+#### What the table must declare
+
+- **A primary key.** Mark the column with `is_primary_key: true`. Provisa trusts the key you declare and does not check the source for duplicates.
+- **A `cache_ttl`**, on the table or on its source. The global default does not count.
+- **A source that can fetch rows by key.** See the table under [Which filters each source accepts](#which-filters-each-source-accepts).
+
+`row_materialize` cannot be combined with `materialize: true`. A table that breaks one of these rules is refused when the configuration loads and when the table is saved.
+
+#### When it applies
+
+Row-level replication is for a source the engine cannot attach. [What an engine changes](engines.md#what-an-engine-changes) lists what each engine attaches. Where the engine can attach the source, it reads the table live and ignores `row_materialize`.
+
+A query on a single source that Provisa sends straight to that source's own driver also reads live. The stored rows serve queries the engine runs, such as a join to a table in another source.
+
+#### Every query needs a filter
+
+When the engine runs a query that reads the table, the query has to narrow it in one of three ways:
+
+- **By key.** `order_id = 42`, `order_id IN (42, 43)`, or several such equalities joined by `OR`. A key of several columns needs one value for each column.
+- **By a join.** `FROM customers c JOIN orders o ON o.customer_id = c.id`. Provisa works out which `customer_id` values the join needs and fetches those orders. The row-level table is the one named after `JOIN`, it is joined once, its `ON` condition is one equality between two columns, and its primary key is a single column. A row-level table named after `FROM` needs a filter of its own. A `LIMIT` on such a join does not reduce what is fetched. A `RIGHT` or `FULL JOIN` that needs every row of the table is refused until you add a filter on it.
+- **By another column.** `region = 'east' AND amount > 100`. The comparison is with a literal or a bound parameter, using `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `BETWEEN`, `LIKE` or `IS NULL`, combined with `AND`, `OR` and `NOT`.
+
+The filter belongs in the `SELECT` that names the table. A filter in an outer or nested query does not count.
+
+A query with no filter is refused before it runs, over every protocol. HTTP returns status 400 with the code `data.row_level_filter_required`:
+
+```text
+Table 'orders' is replicated row by row because it is large, so it is not read whole: add a filter on its columns, or join it on its key to a relation that is filtered.
+```
+
+A filter can still match most of the table. Provisa then fetches all of those rows, in batches, within the request's time limit.
+
+A materialized view cannot read a row-level table, because the table holds only the rows that queries have asked for.
+
+#### Which filters each source accepts
+
+| Source | By key or join | By another column |
+| --- | --- | --- |
+| SQL databases and warehouses read through their own driver, such as MySQL, Oracle, SQL Server, Snowflake and BigQuery | Yes | Yes |
+| PostgreSQL through PgBouncer | Yes | No |
+| Cassandra, Cosmos DB, Druid, Elasticsearch, Kafka, MongoDB, Neo4j, Pinot | Yes | No |
+| Redis | Yes, though each fetch scans all of the table's keys | No |
+| Delta Lake, Hive, Iceberg | Yes | No |
+| Files, SharePoint, Splunk, Salesforce, ServiceNow, Jira, CloudOps | Yes | No |
+| Remote GraphQL, remote gRPC, OpenAPI | By its key, when the key is a single column and the API has an operation that returns rows for a list of keys | No |
+
+A filter the source cannot apply is refused with the code `data.row_level_filter_not_pushable`. Filter on the key instead.
+
+#### Freshness
+
+A row fetched by its key, or by a join on the key, has its own age. A query reuses a stored row while it is younger than the reader's TTL, which is the table's `cache_ttl` or the role's `role_ttl`, whichever is longer. An older row is fetched again, and only that row. A key the source no longer has is removed from the store.
+
+A join on any other column goes by value. With `JOIN orders o ON o.customer_id = c.id`, the first query that needs customer 5 fetches all of customer 5's orders, and their age is the age of that fetch. An order of customer 5 that is already stored, because a query asked for it by its key, does not stand in for the rest. Once the fetch is older than the TTL, all of customer 5's orders are fetched again and replaced together. An order the source has since moved to customer 6 stays in the store under its new value, so it is not missing from customer 6's orders.
+
+Rows fetched by another filter share the age of that fetch. The same filter with the same values is answered from the store until the TTL passes; a different filter goes to the source, even when it selects some of the same rows. Fetching a filter again replaces all the rows it selects in one step, so a reader sees either the old set or the new one.
+
+On a Kafka source, or a table with `change_signal: debezium` or `change_signal: kafka`, a change to a stored row has Provisa fetch that row again in the background. Reads by key, and joins on the key, therefore keep using a stored row after its TTL has passed. A change to a row nobody has asked for is ignored. Because of that, joins and filters on other columns still go by the TTL.
+
+With any other change signal, every read goes by the TTL. That includes `change_signal: native` on MongoDB, Cosmos DB and PostgreSQL: Provisa takes from those feeds that the table changed, not which row.
 
 ### Hot replication
 
@@ -1907,7 +1997,7 @@ For Google Cloud sources, set `GOOGLE_APPLICATION_CREDENTIALS` to the path of yo
 | `PROVISA_DATA_DIR` | `~/.provisa` | Data directory for the embedded DuckDB store |
 | `TRINO_HOST` | `localhost` | Trino coordinator host |
 | `TRINO_PORT` | `8080` | Trino coordinator HTTP port |
-| `PROVISA_ENGINE_FILES_GID` | `1000` | Group Trino reads its secret files as (a Kafka source's SASL settings, a code host's client key) when Provisa runs as neither root nor Trino's user, as a native app beside Trino's container does. Provisa's user must be a member of it, or the file is refused by name. |
+| `PROVISA_ENGINE_FILES_GID` | `1000` | Group Trino reads its secret files as (a Kafka source's SASL settings, a code host's client key) when Provisa runs as neither root nor Trino's user, as a native app beside Trino's container does. Provisa's user must be a member of it, or the file is refused. |
 | `PROVISA_PG_ENGINE_FILES_GID` | `999` | The same, for a Postgres engine's server reading a code host's client key |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | Path to GCP service-account key JSON (BigQuery engine/source) |
 | `GOOGLE_CLOUD_PROJECT` | — | Default GCP project (BigQuery; overridden by URL) |

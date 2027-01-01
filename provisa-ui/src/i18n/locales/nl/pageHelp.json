@@ -24,6 +24,8 @@
       "odata": "Zie waar een OData-client verbinding maakt en lees de entiteitsets die deze installatie aan de rol levert.",
       "openapi": "Lees de OpenAPI-beschrijving van de REST-API voor de rol en probeer de bewerkingen uit.",
       "explore": "Stel vragen aan een AI-assistent die ze beantwoordt uit beheerde data via de MCP-tools van Provisa.",
+      "agents": "Open een agent die u mag gebruiken, of kopieer het adres voor een MCP-client.",
+      "agent": "Vraag het een agent die zijn eigen domeinen, commando's en instructies kent.",
       "python": "Voer Python uit in de browser op de data die de rol kan lezen.",
       "notebook": "Werk in een Jupyter-notebook dat de data leest die de rol kan lezen.",
       "contextHealth": "Zie in één oogopslag de gezondheid van de contextlaag en keur de termen goed die op beoordeling wachten.",
@@ -61,12 +63,10 @@
       "security": "Stel de versleuteling van de installatie in en de providers waarmee mensen zich aanmelden.",
       "orgSecrets": "Bewaar de secrets van de organisatie op naam. Een waarde gaat erin en komt er nooit meer uit.",
       "mySecrets": "Bewaar eigen secrets op naam, voor de bronnen en sleutels die je koppelt.",
-      "import": "Importeer een Hasura v2- of Hasura DDN-configuratie in het model.",
+      "migrations": "Zet een project van een ander product eenmalig om in het model. Hasura v2 en Hasura DDN kunnen nu worden gemigreerd.",
       "tags": "Definieer de tags die aangeven wat een object is, wat erop van toepassing is en waar het staat in zijn workflow en levenscyclus.",
       "contextEntities": "Bekijk de entiteiten die uit getagde kolommen zijn gebouwd en maak er een van een glossariumterm.",
-      "contextSearch": "Stel één vraag aan alle teksten die u mag lezen, in tabellen en documenten tegelijk.",
-      "agents": "Open een agent die u mag gebruiken, of kopieer het adres voor een MCP-client.",
-      "agent": "Vraag het een agent die zijn eigen domeinen, commando's en instructies kent."
+      "contextSearch": "Stel één vraag aan alle teksten die u mag lezen, in tabellen en documenten tegelijk."
     }
   }
 }

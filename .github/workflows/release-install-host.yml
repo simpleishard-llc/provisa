@@ -161,8 +161,7 @@ jobs:
       # their third-party dependencies are built or fetched as wheels. A throwaway environment
       # installed offline from those wheels proves the set complete and names, through the
       # installed provisa's own wheel_requirements, the DuckDB extension wheels the install's
-      # stage command fetches: provisa-duckdb-ext's parts from the run's own
-      # wheels, the core extensions' third-party projects from PyPI.
+      # stage command fetches: provisa-duckdb-ext's parts, from the run's own wheels.
       - name: Fetch the third-party wheels the run's wheels need
         run: |
           set -euo pipefail
@@ -176,11 +175,8 @@ jobs:
           "$py" -I -c 'from provisa.federation.duckdb_extensions import wheel_requirements; print(*wheel_requirements(), sep="\n")' \
             > "$RUNNER_TEMP/ext-requirements.txt"
           while read -r req; do
-            case "$req" in
-              provisa*) "$py" -m pip download --no-deps --only-binary=:all: --no-index \
-                          --find-links first-party --dest closure "$req" ;;
-              *) "$py" -m pip download --no-deps --only-binary=:all: --dest closure "$req" ;;
-            esac
+            "$py" -m pip download --no-deps --only-binary=:all: --no-index \
+              --find-links first-party --dest closure "$req"
           done < "$RUNNER_TEMP/ext-requirements.txt"
 
       # A provisa distribution in the closure that is not byte for byte one of the run's own wheels

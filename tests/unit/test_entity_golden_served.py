@@ -29,7 +29,7 @@ from sqlalchemy import insert, select, update
 
 from provisa.api import _entity_tables
 from provisa.api.admin.db_queries import fetch_tables
-from provisa.api.app_rebuild import _stored_alone
+from provisa.mv.source_rules import stored_alone
 from provisa.core.models import DERIVED_SOURCE_ID, Column, GoldenRecord, Table
 from provisa.core.repositories import table as table_repo
 from provisa.core.models import Mask, MaskEntry
@@ -77,12 +77,12 @@ async def test_every_entity_serves_its_golden_record_as_a_plain_view(control_pla
         assert not await views.sync(conn)
     assert (row["domain_id"], row["schema_name"]) == ("entities", served.VIEW_SCHEMA)
     names = [c["column_name"] for c in row["columns"]]
-    assert names[:3] == ["hub_key", "display_name", "aliases"]
+    assert names[:4] == ["hub_key", "display_name", "aliases", "sources"]
     assert {"email", "phone"} <= set(names)
     assert [c["column_name"] for c in row["columns"] if c["is_primary_key"]] == ["hub_key"]
     # Nothing is stored: it is read as any person's plain view is, never from a build's table.
     assert not materialized
-    assert not _stored_alone(row, set(), set())
+    assert not stored_alone(row, set(), set())
     view = served.view_of(row)
     assert view is not None and (view.kind, view.key) == (GOLDEN, "customer")
     assert sqlglot.parse_one(row["view_sql"], read="postgres").named_selects == names
@@ -191,12 +191,19 @@ _ORIGINAL = withheld._tables
         (
             "whole",
             [
-                ("h1", "Acme", "acme; acme inc", "L1", "Oslo"),
-                ("h2", "Zenith", "zenith", "L2", "Rome"),
+                ("h1", "Acme", "acme; acme inc", "accounts, customers", "L1", "Oslo"),
+                ("h2", "Zenith", "zenith", "accounts, customers", "L2", "Rome"),
             ],
         ),
-        ("crm", [("h1", "Acme", "acme", "L1", None), ("h2", None, None, None, "Rome")]),
-        ("none", [("h1", None, None, None, None), ("h2", None, None, None, None)]),
+        # A table is named only to a role that reads the column its row was linked by.
+        (
+            "crm",
+            [
+                ("h1", "Acme", "acme", "customers", "L1", None),
+                ("h2", None, None, "customers", None, "Rome"),
+            ],
+        ),
+        ("none", [("h1", *[None] * 5), ("h2", *[None] * 5)]),
     ],
 )
 def test_a_role_reads_through_it_what_it_reads_of_the_hub_and_values(monkeypatch, role, rows):
@@ -227,7 +234,11 @@ def test_a_role_reads_through_it_what_it_reads_of_the_hub_and_values(monkeypatch
         "('h1', 'attribute', 'city', 'Oslo', 'accounts.name'), "
         "('h2', 'name', NULL, 'zenith', 'accounts.name'), "
         "('h2', 'identifier', 'lei', 'L2', 'accounts.name'), "
-        "('h2', 'attribute', 'city', 'Rome', 'customers.name')"
+        "('h2', 'attribute', 'city', 'Rome', 'customers.name'), "
+        "('h1', 'source', NULL, 'customers', 'customers.name'), "
+        "('h1', 'source', NULL, 'accounts', 'accounts.name'), "
+        "('h2', 'source', NULL, 'customers', 'customers.name'), "
+        "('h2', 'source', NULL, 'accounts', 'accounts.name')"
     )
     read = db.execute(sqlglot.transpile(governed, read="postgres", write="duckdb")[0]).fetchall()
     assert sorted(read) == rows

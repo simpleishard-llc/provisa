@@ -33,6 +33,7 @@ from fastapi import FastAPI
 from provisa.api import demo_sandbox, demo_sandbox_router, demo_visits
 from provisa.api.errors import ApiError
 from provisa.core import schema_admin
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 
 VISITOR_ORG = "sbx0123456789ab"
 NAMED_ORG = "sbxba9876543210"
@@ -40,8 +41,12 @@ NAMED_ORG = "sbxba9876543210"
 
 @pytest.fixture
 def plane(control_plane, monkeypatch):
+    """The control plane, and the heap frozen as the product freezes it before it serves. A count
+    has one second (demo_visits.AT_MOST_S) and takes milliseconds; a full collection that came due
+    in it walked the 3.4 million objects a shard's worker holds, 1.8 to 2.3 s (run 52895909922)."""
     monkeypatch.setattr("provisa.api.admin.orgs_router._admin_pool", lambda: control_plane.platform)
-    return control_plane
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        yield control_plane
 
 
 def _visits(plane) -> list[dict]:

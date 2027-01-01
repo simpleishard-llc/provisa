@@ -32,8 +32,9 @@ const PANELS: Readonly<Record<string, Panel>> = {
   Relationships: {
     read: ["components/relationships/RelationshipRead.tsx"],
     form: [
-      "components/relationships/RelationshipDetail.tsx",
+      "components/relationships/RelationshipEdit.tsx",
       "components/relationships/JunctionPanel.tsx",
+      "components/relationships/LabelSourceField.tsx",
     ],
   },
   "Security › Roles": {

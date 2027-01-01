@@ -2,15 +2,16 @@
 
 Provisa 可以將現有的 Hasura 中繼資料轉換為 Provisa 的 `config.yaml`，並保留已追蹤的資料表、關聯、權限和遠端結構描述 (schema)。
 
-## 互動式匯入（管理介面 → Import Hasura Config） {: #interactive-import-admin-import-hasura-config }
+## 互動式遷移（管理介面 → 遷移） {: #interactive-migration-admin-migrations }
 
-管理介面運行相同的轉換器，因此匯入不需要 shell 存取權限，也不需要往返設定檔。此操作需要 `org_settings` 權限，而匯入結果會套用至目前工作階段所處理的組織。
+管理介面運行相同的轉換器，因此遷移不需要 shell 存取權限，也不需要往返設定檔。此操作需要 `org_settings` 權限，而遷移結果會套用至目前工作階段所處理的組織。
 
-1. **上載。** 選擇一個 zip 壓縮的 Hasura v2 中繼資料目錄、一個 zip 壓縮的 DDN 專案、一份整合的中繼資料匯出檔（`.yaml`/`.json`，包括中繼資料 API 傳回的 `{resource_version, metadata}` 封裝格式），或單一 `.hml` 檔案。除非上載內容含糊不清，否則請保留 *Detect automatically*（自動偵測）設定。
-2. **對應網域**（可選）。每一組對應會將一個 v2 結構描述或一個 DDN 子圖 (subgraph) 對應到一個 Provisa 網域；未對應的項目會保留其原有名稱。
-3. **轉換並預覽。** 伺服器進行轉換，並返回計數、轉換報告（參見[報告](#the-report)）和產生的設定。此步驟不會寫入任何內容。
-4. **檢閱及編輯。** 設定內容可以就地編輯，包括連線詳細資料、網域名稱、角色名稱。你套用的內容即為畫面上顯示的內容。
-5. **套用。** *套用至本組織*會載入該設定並重建組織的結構描述。匯入一律是與組織現有的設定合併。
+1. **選擇遷移類型。** *Hasura v2* 或 *Hasura DDN*。選擇類型後，檔案按鈕才可使用。
+2. **上載。** 選擇一個 zip 壓縮的 Hasura v2 中繼資料目錄、一個 zip 壓縮的 DDN 專案、一份整合的中繼資料匯出檔（`.yaml`/`.json`，包括中繼資料 API 傳回的 `{resource_version, metadata}` 封裝格式），或單一 `.hml` 檔案。
+3. **對應網域**（可選）。每一組對應會將一個 v2 結構描述或一個 DDN 子圖 (subgraph) 對應到一個 Provisa 網域；未對應的項目會保留其原有名稱。
+4. **轉換並預覽。** 伺服器進行轉換，並返回計數、轉換報告（參見[報告](#the-report)）和產生的設定。此步驟不會寫入任何內容。
+5. **檢閱及編輯。** 設定內容可以就地編輯，包括連線詳細資料、網域名稱、角色名稱。你套用的內容即為畫面上顯示的內容。
+6. **套用。** *套用至本組織*會載入該設定並重建組織的結構描述。遷移一律是與組織現有的設定合併。
 
 端點：`POST /admin/import/hasura/preview` 及 `POST /admin/import/hasura/apply`。
 
@@ -51,7 +52,7 @@ curl -X POST http://localhost:8080/v1/metadata \
   > metadata.json
 ```
 
-裸物件和 `{resource_version, metadata}` 信封都可接受。管理端匯入使用此形式（參見[互動式匯入](#interactive-import-admin-import-hasura-config)）；命令列轉換器只讀取目錄。
+裸物件和 `{resource_version, metadata}` 信封都可接受。管理端匯入使用此形式（參見[互動式遷移](#interactive-migration-admin-migrations)）；命令列轉換器只讀取目錄。
 
 ### 轉換 {: #convert }
 
@@ -87,7 +88,7 @@ python -m provisa.hasura_v2 ./metadata -o config.yaml
 
 | Hasura 概念 | 部分 | Provisa 結果 |
 | --------------- | ---- | -------------- |
-| 數據來源（`kind`、`connection_info`） | 原樣帶過來 | `sources[]`。匯出中明文寫出的連線會轉換為 host、port、資料庫和憑證。從環境變數讀取的連線不會被猜測（參見[連線與網域](#connections-and-domains-on-the-import-tab)）。 |
+| 數據來源（`kind`、`connection_info`） | 原樣帶過來 | `sources[]`。匯出中明文寫出的連線會轉換為 host、port、資料庫和憑證。從環境變數讀取的連線不會被猜測（參見[連線與網域](#connections-and-domains-on-the-migrations-tab)）。 |
 | 已追蹤的資料表 | 原樣帶過來 | 一張已註冊的資料表。其自訂名稱（或其 `select` 根欄位）成為資料表別名。 |
 | 自訂欄位名（`column_config`，或較舊的 `custom_column_names`） | 原樣帶過來 | 欄位的 `alias`。 |
 | `select` 之外的根欄位名（`select_by_pk`、`select_aggregate`、`insert` 等） | 對應 | 按名稱報告。Provisa 把一張資料表作為一個欄位提供：按鍵讀取是對它的篩選，聚合是它的 `_aggregate` 欄位，寫入是它的變更。請確認應用程式的查詢採用這種形態。 |
@@ -127,7 +128,7 @@ relationship 的情形：
 
 合併後的文件還包含轉換器沒有目標的部分：`query_collections`、`allowlist`、`rest_endpoints`、`network` 和 `opentelemetry`。出現其中任何一項時，報告會把它列在需重做的內容中。目錄讀取器從不開啟它們的檔案。
 
-### 匯入分頁上的連線與網域 {: #connections-and-domains-on-the-import-tab }
+### 「遷移」分頁上的連線與網域 {: #connections-and-domains-on-the-migrations-tab }
 
 匯出明文寫出的連線按原樣轉換。當匯出從環境變數讀取資料庫 URL（`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`）時，變數的值不在匯出中，因此轉換不會猜測任何值。該數據來源會以空的連線欄位註冊，報告會要求重做。在匯入的數據來源設定中輸入該數據來源的 host、port、資料庫、使用者和密碼，然後再次轉換。只有你修改過的欄位會隨之傳遞，作為數據來源覆寫。網域行涵蓋上傳內容攜帶的每個 schema、subgraph 和 remote schema；每一行是對組織現有網域的選擇器，也接受鍵入的名稱，不匹配任何現有網域時標記為「新網域」。套用會合併到組織已有的內容中。
 

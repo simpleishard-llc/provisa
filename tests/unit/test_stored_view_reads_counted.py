@@ -17,6 +17,8 @@ given the values of others, are held by no kept column."""
 
 from __future__ import annotations
 
+import re
+
 import duckdb
 import pytest
 import sqlglot
@@ -193,8 +195,23 @@ class _OverTitles(_View):
         return st
 
 
-async def _over_titles(engine, monkeypatch, body):  # noqa: F811
-    """The view of ``body``, the engine it is built in and its stored columns."""
+#: REQ-039: the column forms only DuckDB has that a definition here may hold.
+_PICKED = re.compile(r"COLUMNS\(|\* (NOT )?(LIKE|GLOB)")
+
+
+async def _refused_by_its_form(view, run, said, **rules) -> None:
+    """``view``, which holds one, is refused by the form's name when it is built, and when a store
+    built before is read, under rules or none."""
+    named = r"^\[V006\] (COLUMNS|\* with ).*not PostgreSQL"
+    with pytest.raises(PermissionError, match=named):
+        await view.build(run)
+    for given in ({}, rules):
+        with pytest.raises(PermissionError, match=named):
+            await view.read(run, ["id", "a"], said, **given)
+
+
+def _titles_view(engine, monkeypatch, body):  # noqa: F811
+    """The view of ``body`` and the engine it is built in, which has ``titles``."""
     view = _OverTitles(monkeypatch, "no alias", body)
     run = engine(view.columns)
     run.execute(
@@ -208,6 +225,12 @@ async def _over_titles(engine, monkeypatch, body):  # noqa: F811
         ]
 
     monkeypatch.setattr(action_exec, "invoke_tracked_function", rows)
+    return view, run
+
+
+async def _over_titles(engine, monkeypatch, body):  # noqa: F811
+    """The view of ``body``, the engine it is built in and its stored columns."""
+    view, run = _titles_view(engine, monkeypatch, body)
     return view, run, await view.build(run, _RULE)
 
 
@@ -223,12 +246,15 @@ async def test_a_call_beside_an_item_of_several_columns_is_refused_under_a_row_r
     item,
 ):
     """The store gives the name ``id`` to the item's column, and another to the call's."""
-    view, run, stored = await _over_titles(
-        engine,
-        monkeypatch,
+    body = (
         f"SELECT {item}, r.did AS id, r.score AS a "
-        "FROM s.dept s JOIN titles('s.dept') r ON r.did <> s.id",
+        "FROM s.dept s JOIN titles('s.dept') r ON r.did <> s.id"
     )
+    if _PICKED.search(item):
+        view, run = _titles_view(engine, monkeypatch, body)
+        await _refused_by_its_form(view, run, _ID_AND_A, rule=_RULE)
+        return
+    view, run, stored = await _over_titles(engine, monkeypatch, body)
     assert "id_1" in stored
     assert sorted(await view.read(run, stored, _ID_AND_A)) == [(1, "two-title"), (2, "raw-title")]
     with pytest.raises(PermissionError, match=_UNHELD):
@@ -270,8 +296,12 @@ _SEVERAL_OF_REGION = {
 _KEPT = "SELECT v.id, v.region, v.a FROM s.said v"
 
 
+def _history_view(monkeypatch, body):
+    return _View(monkeypatch, "no alias", body, history=True, outputs=("id", "region", "a"))
+
+
 async def _history(engine, monkeypatch, body):  # noqa: F811
-    view = _View(monkeypatch, "no alias", body, history=True, outputs=("id", "region", "a"))
+    view = _history_view(monkeypatch, body)
     run = engine(view.columns)
     return view, run, await view.build(run, _RULE)
 
@@ -285,6 +315,10 @@ async def test_a_history_holding_an_item_of_several_columns_is_refused_under_a_r
     kind,
 ):
     """The store gives the name ``region`` to the item's column, and another to the table's."""
+    if _PICKED.search(_SEVERAL_OF_REGION[kind]):
+        view = _history_view(monkeypatch, _SEVERAL_OF_REGION[kind])
+        await _refused_by_its_form(view, engine(view.columns), _KEPT, rule=_RULE)
+        return
     view, run, stored = await _history(engine, monkeypatch, _SEVERAL_OF_REGION[kind])
     assert "region_1" in stored
     assert len(await view.read(run, stored, _KEPT)) == 2

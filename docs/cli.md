@@ -254,7 +254,7 @@ provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SEC
 | `--token` | Bearer token; default `$PROVISA_API_TOKEN` |
 | `--timeout` | Default 30 s |
 
-Stdout is the response body, byte for byte — on success and on a refusal — so a refusal's error code is there to read. HTTP status is not echoed unless it is an error, which prints `HTTP <status>` to stderr.
+Stdout is the response body, byte for byte, on a refusal as on a success, so a refusal's error code is there to read. HTTP status is not echoed unless it is an error, which prints `HTTP <status>` to stderr.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -315,7 +315,7 @@ Stdout is one JSON document, keys sorted. Stderr carries the status line (`refus
 | 3 | `--expect-refused` was not met: the statement was answered, or refused under another code |
 | 4 | Failed: the instance could not be reached, or answered 5xx |
 
-Pass `--expect-refused` with the full error code, never bare. A statement with a typo is also refused, and a bare assertion would pass on it.
+Pass `--expect-refused` with the full error code. A statement with a typo is also refused, and a bare assertion would pass on it.
 
 ```bash
 # Run a SQL query as the analyst role

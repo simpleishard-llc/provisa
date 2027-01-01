@@ -74,6 +74,7 @@ def _state() -> SimpleNamespace:
         source_catalogs={},  # the default org: its views lowered under __derived__
         bitemporal_view_reads={"views.bt_view": (LOG_TABLE, SPEC)},
         view_context=CompilationContext(),  # its definition is read by the names it is written in
+        federation_engine=SimpleNamespace(dialect="duckdb"),
         role_build_inputs={
             "withdrawn_tables": [],
         },  # no table is out of service

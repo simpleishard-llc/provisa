@@ -31,6 +31,7 @@ from sqlalchemy import select
 if TYPE_CHECKING:
     from provisa.core.config_loader import DryRun
     from provisa.core.database import Connection
+    from provisa.core.freshness_contract import ContractRight
     from provisa.core.models import ProvisaConfig
 
 #: What an apply does that a dry run does not, because it cannot be rolled back. The report names
@@ -146,7 +147,10 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     source_types = {sid: row["type"] for sid, row in sources.items() if row.get("type")}
     source_catalogs = {
         **state.source_catalogs,
-        **{sid: catalog_name_for_source(state, kind, sid) for sid, kind in source_types.items()},
+        **{
+            sid: catalog_name_for_source(state, kind, sid, sources[sid]["federation_hints"])
+            for sid, kind in source_types.items()
+        },
     }
     hints = {**state.source_federation_hints}
     hints.update({s.id: dict(s.federation_hints) for s in laid_over if s.federation_hints})
@@ -241,7 +245,9 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     checker_contract_targets(trial, tables)
 
 
-async def dry_run_configuration(config: "ProvisaConfig") -> "DryRun":
+async def dry_run_configuration(
+    config: "ProvisaConfig", *, contract_right: "ContractRight | None" = None
+) -> "DryRun":
     """``app_loaders.apply_configuration``, as far as it can be taken back."""
     from provisa.api.app import state
     from provisa.core.config_loader import dry_run_config
@@ -254,5 +260,9 @@ async def dry_run_configuration(config: "ProvisaConfig") -> "DryRun":
 
     async with model_db.acquire() as conn:
         return await dry_run_config(
-            config, cast("Connection", conn), state.federation_engine, check_build
+            config,
+            cast("Connection", conn),
+            state.federation_engine,
+            check_build,
+            contract_right=contract_right,
         )

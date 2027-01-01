@@ -23,6 +23,8 @@ import {
   useTables,
   useCreateRelationships,
 } from "../../../hooks/useAdminQueries";
+import { MaterializeRequestNotice } from "../../../components/requests/MaterializeRequestNotice";
+import { REQUEST_QUEUED } from "../../../hooks/useMaterializeBecomesRequest";
 import { serverMessage } from "../../../i18n/serverMessage";
 import type { ListedTable } from "../../../types/admin";
 import { FieldGroup, FormEntry, FormField, FormFooter } from "../../../components/form/FormLayout";
@@ -125,6 +127,13 @@ function PrimitiveSummary({ table, names }: { table: PlannedTable; names: Names 
   );
 }
 
+const STATUS_COLOR: Record<CreatedTable["status"], string> = {
+  created: "green",
+  requested: "yellow",
+  failed: "red",
+  notReached: "gray",
+};
+
 /** The tables a plan made; the relationships made between them are listed, not counted. */
 const tablesMade = (rows: CreatedTable[]) =>
   rows.filter((r) => r.status === "created" && r.primitive !== "relationship");
@@ -153,10 +162,7 @@ function CreatedView({ rows, onDone }: { rows: CreatedTable[]; onDone: () => voi
       )}
       {page.rows.map((r) => (
         <Group key={r.id} gap="xs" wrap="nowrap" data-testid={`wizard-created-${r.id}`}>
-          <Badge
-            variant="light"
-            color={r.status === "created" ? "green" : r.status === "failed" ? "red" : "gray"}
-          >
+          <Badge variant="light" color={STATUS_COLOR[r.status]}>
             {t(`modelingWizard.result.status.${r.status}`)}
           </Badge>
           <Text size="sm" fw={600}>
@@ -235,7 +241,11 @@ export function ModelReview({
     setBusy(true);
     const localized = (call: typeof registerEntity) => async (input: Record<string, unknown>) => {
       const res = await call(input);
-      return { success: res.success, message: serverMessage(res, res.message) };
+      return {
+        success: res.success,
+        message: serverMessage(res, res.message),
+        requested: res.code === REQUEST_QUEUED,
+      };
     };
     try {
       const made = await createPlan(plan, final, {
@@ -258,7 +268,10 @@ export function ModelReview({
       });
       setRows(made);
       if (!made.some((r) => r.status === "failed")) {
-        notifySuccess(t("modelingWizard.result.created", { count: tablesMade(made).length }));
+        const requested = made.filter((row) => row.status === "requested").length;
+        if (requested > 0)
+          notifySuccess(t("modelingWizard.result.requested", { count: requested }));
+        else notifySuccess(t("modelingWizard.result.created", { count: tablesMade(made).length }));
       }
       onCreated();
     } finally {
@@ -327,6 +340,10 @@ export function ModelReview({
           </Alert>
         </FormField>
       )}
+      {/* REQ-2516: each entity and fact is a materialized view of the table it is read from. */}
+      <MaterializeRequestNotice
+        view={{ domainId: plan.domainId, reads: plan.tables.map((tbl) => tbl.source) }}
+      />
       <FormField size="full">
         <Text size="sm" c="dimmed">
           {t("modelingWizard.review.draftNote")}

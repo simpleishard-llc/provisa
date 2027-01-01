@@ -258,7 +258,7 @@ def test_what_returning_computes_of_the_row_before_is_named_by_its_column():
 @pytest.mark.parametrize("shop", ["duckdb"], indirect=True)
 @pytest.mark.parametrize("listed", ["COLUMNS(*)", "columns('.*')", "upper(COLUMNS(i.*))"])
 async def test_returning_beside_another_relation_names_its_columns(shop, listed):  # noqa: F811
-    with pytest.raises(PermissionError, match="V003"):
+    with pytest.raises(PermissionError, match=r"^\[V006\] COLUMNS\(\.\.\) is not PostgreSQL"):
         await shop.run(f"{_UPDATE}{listed}, t.code")
     assert shop.items() == _ITEMS
 

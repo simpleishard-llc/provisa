@@ -36,6 +36,7 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
+import { domainNames } from "../entityName";
 import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { Trash2 } from "lucide-react";
@@ -568,9 +569,7 @@ export function TermEditForm({
                   value: (
                     <Stack gap={0}>
                       <span>
-                        {term.domains.length
-                          ? term.domains.join(", ")
-                          : t("glossaryTab.enterpriseDomainLabel")}
+                        {domainNames(term.domains) ?? t("glossaryTab.enterpriseDomainLabel")}
                       </span>
                       <Text size="xs" c="dimmed">
                         {t("glossaryTab.domainsDerived")}

@@ -51,6 +51,8 @@ fn encoders(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_encoder(m, "grpc", grpc.downcast_into::<PyModule>()?)?;
     // REQ-2404: the compiled operations (rust/ops), one submodule each.
     let operation = |name: &str| m.name().map(|parent| format!("{parent}.{name}"));
+    // REQ-2194: every row Bolt answers.
+    add_encoder(m, "packstream", packstream_encoder::python::module(py, &operation("packstream")?)?)?;
     add_encoder(m, "token", ops_token::python::module(py, &operation("token")?)?)?;
     add_encoder(m, "plans", ops_plans::python::module(py, &operation("plans")?)?)?;
     add_encoder(m, "bind", ops_bind::python::module(py, &operation("bind")?)?)?;
@@ -64,6 +66,8 @@ fn encoders(m: &Bound<'_, PyModule>) -> PyResult<()> {
     add_encoder(m, "sqliteexec", ops_sqliteexec::python::module(py, &operation("sqliteexec")?)?)?;
     // REQ-2404: the replica facts a read is judged on.
     add_encoder(m, "freshness", ops_freshness::python::module(py, &operation("freshness")?)?)?;
+    // REQ-2448: projected graphs as arrays.
+    add_encoder(m, "graph", ops_graph::python::module(py, &operation("graph")?)?)?;
     // REQ-2445: the module's one shared pool and one background thread for recorded work.
     add_encoder(m, "runtime", ops_runtime::python::module(py, &operation("runtime")?)?)?;
     // REQ-2442: the span recorder, whose spans the background thread gathers.

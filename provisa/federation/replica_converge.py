@@ -57,6 +57,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from provisa.core.org_ids import runs_jobs_of
 from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 from provisa.federation import replica_state
 from provisa.federation.replica_state import ReplicaKey
@@ -528,6 +529,10 @@ async def converge_logged(state: Any) -> None:
     org_id = _org()
     if getattr(state, "federation_engine", None) is None or state.tenant_db is None:
         return  # no engine or no tenant plane yet: there are no replicas to converge
+    if not runs_jobs_of(org_id):
+        # Judged by this tier's engine, which reads a file in place, the copies the deployment's
+        # engine reads would be retired as undeclared, then dropped.
+        return
     try:
         done = await converge_replicas(state)
     except RuntimeNotBuilt as gone:

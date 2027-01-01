@@ -173,6 +173,18 @@ ALLOWED: dict[tuple[str, str], str] = {
         "https://github.com/",
     ): "the form of a repository address, named in the refusal of a malformed one (REQ-2389); "
     "never fetched. No move.",
+    # A JavaScript code source's lockfile, written by the user, may take a package from a Git
+    # repository: the check that such an entry is at a whole commit knows it by its host.
+    (
+        "provisa/node/install.py",
+        "github.com",
+    ): "host by which a code source's npm lockfile entry is recognised as a Git one, to refuse it "
+    "unless it is at a whole commit; compared, never fetched. No move.",
+    (
+        "provisa/node/install.py",
+        "gist.github.com",
+    ): "host by which a code source's npm lockfile entry is recognised as a Git one, to refuse it "
+    "unless it is at a whole commit; compared, never fetched. No move.",
     # --- UI: links shown to the user and vendored-file provenance; the browser fetches none. ---
     (
         "provisa-ui/src/plugins/graphiql-explorer-fork.cjs",

@@ -40,6 +40,7 @@ from provisa.codesource.languages import (
     BUILTIN_TYPES,
     CONTENT_HASH,
     LANGUAGES,
+    TABLES_RECORDED_TYPES,
 )
 
 if TYPE_CHECKING:
@@ -94,6 +95,7 @@ NOT_EDITED: tuple[str, ...] = (
     "created_at",
     "class_term_id",
     "class_term_derived",
+    "class_name",
     "source_tags_applied",
     "source_tags",
     "generated_kind",
@@ -158,8 +160,9 @@ def _code_recorded() -> str:
     field ``content_hash``, not ``mapping`` (REQ-2098, REQ-1914). What a read of it reaches is what
     it was: a configuration declares no hash, and the code it declared is pinned once its model is
     built (a language's reference is an exact one: a package's version, a commit, an upload's hash,
-    the text entered); and a built-in source's code is first written when its service first
-    answers."""
+    the text entered); a built-in source's code is first written when its service first
+    answers; and a Redis source's is written again as tables are registered on it, reached where
+    it was (REQ-2489)."""
 
     def mapping(row: str) -> str:
         held = f"{row}->'mapping'"
@@ -173,7 +176,9 @@ def _code_recorded() -> str:
         f"AND ({was}->{pinned} IS NULL) <> ({now}->{pinned} IS NULL) "
         f"AND {was} - {pinned} = {now} - {pinned}) "
         f"OR (v_new->>'type' = ANY ({_literals(tuple(BUILTIN_TYPES))}) "
-        f"AND {was} = {now} - {recorded})) THEN "
+        f"AND {was} = {now} - {recorded}) "
+        f"OR (v_new->>'type' = ANY ({_literals(TABLES_RECORDED_TYPES)}) "
+        f"AND {was} - {recorded} = {now} - {recorded})) THEN "
         f"v_changed := array_replace(v_changed, 'mapping', {pinned}); "
         "END IF; "
     )

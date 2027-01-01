@@ -38,6 +38,8 @@ import dataclasses
 from dataclasses import dataclass
 from typing import Any
 
+from provisa.api.admin._platform_guard import is_unsecured
+
 VIEW_GOVERNANCE = "view_governance"
 
 
@@ -137,7 +139,6 @@ class CatalogScope:
 def catalog_scope(info: Any) -> CatalogScope:
     """The scope of the caller behind a GraphQL ``info``."""
     from provisa.api.admin.capabilities import (
-        _ANONYMOUS,
         _identity_from_info,
         _resolved_capabilities,
         allowed_domains_request,
@@ -171,7 +172,7 @@ def catalog_scope(info: Any) -> CatalogScope:
             role=None,
         )
     role = getattr(request.state, "role", None)
-    if getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_unsecured(identity):
         # No auth provider: no right is enforced, but the catalog is the one the roles the request
         # names (X-Provisa-Role, the role picker's selection) carry and reach.
         caps = capabilities_for_claims(acting_claims(identity), getattr(state, "roles", {}))

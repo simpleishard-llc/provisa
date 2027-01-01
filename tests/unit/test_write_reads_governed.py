@@ -871,6 +871,14 @@ def test_returning_beside_another_relation_in_two_steps_answers_as_in_one(engine
         assert all("b2" not in row for row in two)
 
 
+@pytest.mark.parametrize("rules, written", [(None, 3), ({1: "id <> 2"}, 2)])
+def test_duckdb_counts_an_updated_row_once_however_many_rows_match_it(rules, written):
+    """As PostgreSQL's command tag does; DuckDB 2.0.1 counts a row once for each match."""
+    sql = f"{_BESIDE}hr.badge AS b WHERE b.id >= t.id"
+    done = _Duck().written(apply_governance(sql, _gov(dialect="duckdb", rules=rules)), _TABLES)
+    assert done.returned == [(written,)]
+
+
 _DUCK_STEPS = {
     "asof join, star": (
         f"{_BESIDE}hr.badge AS a ASOF JOIN hr.badge AS c ON a.id >= c.id "

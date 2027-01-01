@@ -447,8 +447,9 @@ _DEFINITION = domain_tables.view_sql(domain_tables.SECTIONS, "a")
 
 def _state(owned: bool) -> Any:
     mv = types.SimpleNamespace(
-        view=_VIEW, semantic_sql=_DEFINITION, region=None, enabled=True, target_table="mv_x"
-    )
+        view=_VIEW, semantic_sql=_DEFINITION, region=None, enabled=True, target_table="mv_x",
+        bitemporal=None, read_sources=frozenset({"pg"}),
+    )  # fmt: skip
     return types.SimpleNamespace(
         mv_registry={"view-views.library_sections__a": mv},
         tables=[],
@@ -457,6 +458,7 @@ def _state(owned: bool) -> Any:
         view_context=CompilationContext(),
         owned_view_reads={_VIEW} if owned else set(),
         bitemporal_view_reads={},
+        federation_engine=types.SimpleNamespace(dialect="duckdb"),
     )
 
 

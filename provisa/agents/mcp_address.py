@@ -59,6 +59,11 @@ def named_in(path: str, mcp_path: str) -> str | None:
     return path[len(prefix) :] if path.startswith(prefix) else None
 
 
+def address_of(mcp_url: str, name: str) -> str:
+    """The address of the agent ``name`` on the MCP server clients reach at ``mcp_url``."""
+    return f"{mcp_url}{SEGMENT}{name}"
+
+
 @dataclass(frozen=True)
 class ServedAgent:
     """An agent as one request at its address is served it."""

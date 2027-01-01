@@ -65,6 +65,8 @@ const INVITES: OrgInvite[] = Array.from({ length: COUNT }, (_, i) => ({
   env_name: null,
 }));
 
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ multitenancy: true }) }));
+
 vi.mock("../../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/admin")>()),
   fetchOrgRoles: vi.fn(async () => ORG_ROLES),

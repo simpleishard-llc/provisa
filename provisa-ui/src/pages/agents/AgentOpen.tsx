@@ -62,6 +62,7 @@ import { askedInPlainEnglish } from "../../context/pollyHints";
 import { useChatSession } from "../../hooks/useChatSession";
 import type { ChatAgent, ChatMsg, ResultsVersion } from "../../hooks/useMcpChat";
 import { AgentApproval } from "./AgentApproval";
+import { AgentAddress } from "./AgentAddress";
 import { BackToAgents } from "./BackToAgents";
 import {
   AgentBlocks,
@@ -81,6 +82,8 @@ import {
   openingTyped,
   openingVersion,
   openingView,
+  questionBefore,
+  questionWith,
   rememberView,
   titled,
   versionsOf,
@@ -93,7 +96,6 @@ export function AgentOpen({
   begun,
   onPage,
   model,
-  mcpAddress,
   editTo,
 }: {
   opened: AgentOpened;
@@ -102,8 +104,6 @@ export function AgentOpen({
   onPage: (page: AgentPageLayout) => void;
   /** Whether the organization has an AI model for a chat, and why not. */
   model: McpChatStatus;
-  /** Its address for MCP clients; null where the MCP server is off. */
-  mcpAddress: string | null;
   /** Its form, for a person who may define it. */
   editTo: { to: string; state: unknown } | null;
 }) {
@@ -198,6 +198,11 @@ export function AgentOpen({
   // Asked beside the results, so what they last changed has been seen.
   const askHere = (question: string) => {
     setChanged(NONE);
+    // The conversation's box is now the one place to type: what was being written moves there.
+    if (typed.question.trim() !== "" && !question.startsWith(typed.question.trim())) {
+      session.setDraft(typed.question);
+      setTyped({ ...typed, question: "" });
+    }
     // REQ-2432: on Ask, a similar question asked again this session offers a Polly hint.
     if (offer.shipped) askedInPlainEnglish(question);
     session.say(question);
@@ -223,7 +228,7 @@ export function AgentOpen({
   const headed = has("answer_heading");
   const laidOut =
     headed && version === null
-      ? page.layout.filter((b) => !resultBlocks(page.layout).includes(b))
+      ? page.layout.filter((b) => !resultBlocks(page.layout, null).includes(b))
       : page.layout;
   const conversation = (place: "page" | "follow_up"): ReactNode => {
     // Until something is said there is nothing to follow, unless it is the one way to ask.
@@ -231,7 +236,11 @@ export function AgentOpen({
     return (
       <div className="agent-conversation" data-place={place} data-testid="agent-conversation">
         <ChatConversation
-          session={{ ...session, say: askHere }}
+          session={{
+            ...session,
+            // Asked with the values set beside it, as the first question was.
+            say: (question) => askHere(questionWith(question, ask, typed.values)),
+          }}
           messages={place === "page" ? messages : lastExchange(messages)}
           answeredBy={byAgent}
           placeholder={placeholder}
@@ -261,6 +270,7 @@ export function AgentOpen({
     made,
     changed,
     onSeen,
+    started: messages.length > 0,
     held: busy || !model.configured,
     onAsk: askHere,
     typed,
@@ -291,6 +301,7 @@ export function AgentOpen({
       editTo !== null && !offer.shipped ? (
         <AddToPage
           agent={offer.name}
+          question={questionBefore(messages, message)}
           offered={answerQueries(message)}
           onAdded={() => void fetchAgentPage(offer.name).then(onPage)}
         />
@@ -319,7 +330,7 @@ export function AgentOpen({
           )}
         </Group>
         <AgentBlocks
-          blocks={resultBlocks(page.layout)}
+          blocks={resultBlocks(page.layout, made)}
           of={{ ...blocksOf, version: made, made: null, changed: NONE, held: true, charts: null }}
         />
         {add}
@@ -359,6 +370,7 @@ export function AgentOpen({
               </Text>
               <RoutePageHelp placement="own" />
             </Group>
+            {offer.mcpAddress !== null && <AgentAddress address={offer.mcpAddress} />}
           </Stack>
         }
         status={
@@ -440,9 +452,9 @@ export function AgentOpen({
               ? t("agents.noModelUnsaid")
               : t("agents.noModel", { reason: model.reason })}
           </Text>
-          {mcpAddress !== null && (
+          {offer.mcpAddress !== null && (
             <Text size="sm" mt={4}>
-              {t("agents.noModelMcp")} <Code>{mcpAddress}</Code>
+              {t("agents.noModelMcp")} <Code>{offer.mcpAddress}</Code>
             </Text>
           )}
         </Alert>

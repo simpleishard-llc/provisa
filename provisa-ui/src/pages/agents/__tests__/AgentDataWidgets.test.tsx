@@ -56,6 +56,7 @@ const OFFER = {
   suggestedQuestions: ["Why did the west fall?"],
   chatPage: true,
   uri: "provisa://acme/finance/agents/profitability",
+  mcpAddress: "https://acme/mcp/agents/profitability",
   shipped: false,
 };
 const block = (widget: string, parameters: Record<string, unknown>): AgentBlock => ({
@@ -99,6 +100,7 @@ const LAYOUT = [
   block("question_box", { placeholder: "" }),
 ];
 const ADDED = block("table", {
+  result: "profit",
   source: source("query", { sql: "SELECT region, profit FROM finance.profit" }),
   filters: {},
   label: "",
@@ -142,7 +144,6 @@ function rows(at: number, values: Record<string, unknown>) {
 
 function answered(url: string, init: RequestInit | undefined): Response | Promise<Response> {
   if (url.includes("/admin/mcp/chat/status?agent=")) return json({ configured: true, reason: "" });
-  if (url.endsWith("/admin/mcp-server")) return json({ enabled: true, url: "https://acme/mcp" });
   if (url.endsWith("/admin/agent-definitions/profitability/pin")) {
     pinned.push(JSON.parse(init!.body as string));
     layout = [...layout, ADDED];
@@ -331,7 +332,12 @@ describe("a profitability agent with data widgets", () => {
     fireEvent.click(await screen.findByTestId("agent-add-query-1-table"));
     await waitFor(() =>
       expect(pinned).toEqual([
-        { widget: "table", sql: "SELECT region, profit FROM finance.profit" },
+        {
+          widget: "table",
+          sql: "SELECT region, profit FROM finance.profit",
+          question: "Profit everywhere?",
+          result: null,
+        },
       ]),
     );
     const added = await screen.findByTestId(`agent-widget-${LAYOUT.length}`);

@@ -28,8 +28,10 @@ cached under ``~/.cache/provisa-test-pg``; the venv's own pgserver package is ne
 
 A server does not outlive the process that started it. A session ended by a signal (a stopped job,
 a runner's timeout) runs no teardown, and its server kept running, holding the machine's shared
-memory until no further one could start. Each server's directory records its starter's pid
-(``owner.pid``), and every start first stops the servers whose starter is gone; a running
+memory until no further one could start. A watcher beside each server (``end_with_this_process``)
+stops it once its starter is gone, and releases what it held. Behind that, for a starter killed
+before its server was up or a watcher killed too, each server's directory records its starter's
+pid (``owner.pid``), and every start first stops the servers whose starter is gone; a running
 session's is left alone.
 
 Every server's directory is under one root of the machine's (``RUN_ROOT``), whatever the session's
@@ -47,6 +49,7 @@ import fcntl
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -378,19 +381,82 @@ def _reap() -> None:
             # A live starter's own stop removed it between the glob and this look: not an
             # orphan, and already gone.
             continue
-        postmaster = _postmaster(root / "data")
-        # A postmaster that is gone (killed with its PID file left behind) is already stopped;
-        # pg_ctl refuses to stop it, and there is nothing to stop.
-        if postmaster is not None and _running(*postmaster):
-            subprocess.run(
-                [_bin("pg_ctl"), "-D", str(root / "data"), "-w", "stop", "-m", "immediate"],
-                check=True,
-                capture_output=True,
-            )
-        # A killed one left its System V segment, recorded only in the directory removed next:
-        # released first, or it is held until the machine restarts (pg_shared_memory).
-        release_segment(root / "data")
+        _stop_server(root / "data")
         shutil.rmtree(root)
+
+
+def _stop_server(data: Path) -> None:
+    """Stop ``data``'s server at once, and release the shared memory and semaphores it held."""
+    postmaster = _postmaster(data)
+    # A postmaster that is gone (killed with its PID file left behind) is already stopped;
+    # pg_ctl refuses to stop it, and there is nothing to stop.
+    if postmaster is not None and _running(*postmaster):
+        subprocess.run(
+            [_bin("pg_ctl"), "-D", str(data), "-w", "stop", "-m", "immediate"],
+            check=True,
+            capture_output=True,
+        )
+    # A killed one left its System V segment, recorded only in its directory: released before
+    # that goes, or it is held until the machine restarts (pg_shared_memory).
+    release_segment(data)
+
+
+#: How long a server whose starter is gone has for its fast stop, before it is stopped at once.
+_FAST_STOP_SECONDS = 10
+
+# Kept so that a watcher still running is not reported as an abandoned process.
+_watchers: list[subprocess.Popen] = []
+
+#: The watcher while its launcher lives: an interpreter with nothing imported, one per server. It
+#: ends when the server's directory goes, as its launcher's own stop leaves it. A postmaster that
+#: is gone does not end it: a restart stops one and starts another. Adopted by another process, its
+#: launcher is gone: compared with the pid given, so one that ended before this ran is seen too.
+_WATCH = """
+import os, sys, time
+launcher, data = int(sys.argv[1]), sys.argv[2]
+while os.getppid() == launcher:
+    if not os.path.exists(data):
+        sys.exit()
+    time.sleep(0.5)
+os.execv(sys.executable, [sys.executable, "-m", "tests.embedded_pg", *sys.argv[2:]])
+"""
+
+
+def end_with_this_process(data: Path, *remove: Path) -> None:
+    """Have the server running on ``data`` stopped, and what it held of the machine's released,
+    once this process is gone, however it ends; ``remove`` names directories to remove with it.
+    What the watcher prints, should it fail, is in ``<data>.watcher.log``."""
+    _watchers[:] = [one for one in _watchers if one.poll() is None]
+    with open(f"{data}.watcher.log", "w") as log:
+        _watchers.append(
+            subprocess.Popen(
+                [sys.executable, "-I", "-S", "-c", _WATCH, str(os.getpid()), str(data)]
+                + [str(one) for one in remove],
+                cwd=_REPO,
+                # Of its own: a signal to the launcher's group, or a reader of its output waiting
+                # for every writer to end, does not concern it.
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+            )
+        )
+
+
+def _end_abandoned(data: Path, *remove: Path) -> None:
+    """What the watcher does once its launcher is gone. The machine's one reaper meanwhile: a start
+    elsewhere may be reaping the same directory."""
+    with reaping():
+        if not data.exists():
+            return  # that start reaped it first
+        postmaster = _postmaster(data)
+        if postmaster is not None and _running(*postmaster):
+            stop = [_bin("pg_ctl"), "-D", str(data), "-w", "stop", "-m", "fast"]
+            # Its result decides nothing: a server still up after it is stopped at once, next.
+            subprocess.run([*stop, "-t", str(_FAST_STOP_SECONDS)], check=False)
+        _stop_server(data)
+        for one in remove:
+            shutil.rmtree(one)
 
 
 def start_local_postgres(
@@ -432,6 +498,7 @@ def start_local_postgres(
         capture_output=True,
     )
     pg._start(preload)
+    end_with_this_process(pg.data, root)
     psql = [_bin("psql", pg.pginstall), "-h", "127.0.0.1", "-p", str(pg.port), "-U", "postgres"]
     for sql in (
         f"CREATE ROLE {ROLE} LOGIN SUPERUSER PASSWORD '{PASSWORD}'",
@@ -439,3 +506,7 @@ def start_local_postgres(
     ):
         subprocess.run([*psql, "-v", "ON_ERROR_STOP=1", "-c", sql], check=True, capture_output=True)
     return pg
+
+
+if __name__ == "__main__":
+    _end_abandoned(*map(Path, sys.argv[1:]))

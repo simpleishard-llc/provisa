@@ -31,6 +31,8 @@ from provisa.api.errors import ApiError
 from provisa.auth.middleware import AuthMiddleware
 from provisa.auth.models import AuthIdentity, AuthProvider
 
+pytestmark = pytest.mark.usefixtures("no_other_workers")
+
 
 class _Result:
     def __init__(self, scalar=None, row=None):
@@ -350,6 +352,30 @@ async def test_an_environment_configured_setup_whose_build_failed_is_run_again(
     assert (await mod._setup_state())["needs_setup"] is False
     assert real_store.state.auth_config["provider"] == "basic"
     assert len(real_store.seated) == 1
+
+
+async def test_a_setup_the_other_workers_were_not_told_of_is_undone(
+    real_store, monkeypatch, no_other_workers
+):
+    """REQ-1900: setup that could not tell the other workers leaves this one as open as they are."""
+    from provisa.auth import sign_in_turned_on
+
+    async def _unreachable(_state) -> None:
+        raise ConnectionError("the control plane is gone")
+
+    before = real_store.path.read_bytes()
+    with pytest.raises(RuntimeError, match="deadlock detected"):
+        await mod.run_setup(mod.SetupRequest(**_BASIC))
+    with monkeypatch.context() as cut_off:
+        cut_off.setattr(sign_in_turned_on, "announce", _unreachable)
+        with pytest.raises(ConnectionError):
+            await mod.run_setup(mod.SetupRequest(**_BASIC))
+    assert real_store.path.read_bytes() == before
+    assert real_store.state.auth_middleware_active is False
+    assert no_other_workers == []
+
+    assert (await mod.run_setup(mod.SetupRequest(**_BASIC)))["success"] is True
+    assert no_other_workers == [real_store.state]
 
 
 async def test_a_setup_run_again_takes_over_nobodys_account(real_store):

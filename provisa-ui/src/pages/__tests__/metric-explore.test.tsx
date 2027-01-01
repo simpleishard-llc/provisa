@@ -37,7 +37,6 @@ const EMPTY_CANVAS: SqlCanvasModel = {
   joinTypes: [],
   columns: [],
   expressions: [],
-  star: [],
   metric: null,
   also: [],
   editable: true,
@@ -143,6 +142,8 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [],
     implicitMeasures: [],
     implicitDimensions: [],
@@ -402,7 +403,10 @@ describe("JoinCanvas join removal", () => {
       { alias: "customers", tableId: 2, group: withJoin ? 0 : 1, unjoined: !withJoin },
     ],
     expressions: [],
-    star: ["orders", "customers"],
+    columns: [
+      { alias: "orders", column: "customer_id" },
+      { alias: "customers", column: "id" },
+    ],
     joins: withJoin
       ? [
           {

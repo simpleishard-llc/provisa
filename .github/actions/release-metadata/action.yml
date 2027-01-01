@@ -15,12 +15,8 @@ outputs:
     value: ${{ steps.meta.outputs.channel }}
   dmg_name:
     value: ${{ steps.meta.outputs.dmg_name }}
-  dmg_obs_name:
-    value: ${{ steps.meta.outputs.dmg_obs_name }}
-  dmg_container_name:
-    value: ${{ steps.meta.outputs.dmg_container_name }}
-  dmg_demo_name:
-    value: ${{ steps.meta.outputs.dmg_demo_name }}
+  compose_name:
+    value: ${{ steps.meta.outputs.compose_name }}
   linux_name:
     value: ${{ steps.meta.outputs.linux_name }}
   windows_name:
@@ -79,9 +75,8 @@ runs:
         echo "is_prerelease=$IS_PRERELEASE"                              >> "$GITHUB_OUTPUT"
         echo "channel=$CHANNEL"                                          >> "$GITHUB_OUTPUT"
         echo "dmg_name=Provisa-${TAG}-macOS.dmg"                        >> "$GITHUB_OUTPUT"
-        echo "dmg_obs_name=Provisa-Obs-${TAG}-macOS.dmg"                >> "$GITHUB_OUTPUT"
-        echo "dmg_container_name=Provisa-Container-${TAG}-macOS.dmg"    >> "$GITHUB_OUTPUT"
-        echo "dmg_demo_name=Provisa-Demo-${TAG}-macOS.dmg"              >> "$GITHUB_OUTPUT"
+        # REQ-227: the Docker tier's compose tree, which the macOS first launch downloads.
+        echo "compose_name=provisa-compose-${TAG}.tar.gz"               >> "$GITHUB_OUTPUT"
         echo "linux_name=Provisa-${TAG}-linux-x86_64.AppImage"          >> "$GITHUB_OUTPUT"
         echo "windows_name=Provisa-${TAG}-windows-x64.exe"              >> "$GITHUB_OUTPUT"
         echo "windows_container_name=Provisa-Container-${TAG}-windows-x64.exe" >> "$GITHUB_OUTPUT"

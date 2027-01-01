@@ -250,16 +250,17 @@ def _refresh(store: Any) -> None:
 #: What one refresh's observation path sends: the schema; each domain's link table built before
 #: its columns were added, dropped (REQ-2281: replaced), after an engine store probes its columns
 #: (a broker store reads them from its broker); each feeding domain's observations (create, the two
-#: alias list columns added where absent -- REQ-2281 amended 2026-12-08 --, delete, insert); the
-#: withdrawn domain's observations (create, the two columns, delete) and its rows of the veto,
-#: weights, blocks and aliases tables; its links go with the step that places the new ones; and, a
+#: alias list columns and the table's served name added where absent -- REQ-2281 amended 2026-12-08
+#: and 2026-12-28 --, delete, insert); the withdrawn domain's observations (create, the three
+#: columns, delete) and its rows of the veto,
+#: weights, blocks, held (REQ-2375) and aliases tables; its links go with the step that places the new ones; and, a
 #: process's first refresh, each feeding domain's mentions under a key of an earlier release (its
 #: mentions, its edges and its links: REQ-2394). The resolution's statements follow.
 DOMAINS = 3
 
 
 def _refresh_statements(*, probed: bool) -> int:
-    return 1 + DOMAINS * (2 if probed else 1) + 2 * 5 + 4 + 4 + 2 * 3
+    return 1 + DOMAINS * (2 if probed else 1) + 2 * 6 + 5 + 5 + 2 * 3
 
 
 def _observation_path(sent: list[str], *, probed: bool) -> list[str]:

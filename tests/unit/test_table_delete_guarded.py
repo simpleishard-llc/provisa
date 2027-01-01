@@ -204,6 +204,27 @@ async def test_a_view_that_reads_itself_is_a_loop(plane):
     assert await _loop(plane, "v_self", "SELECT id FROM v_self") == ["v_self", "v_self"]
 
 
+async def test_a_view_that_reads_its_namesake_of_another_domain_is_no_loop(plane):
+    """REQ-2281: a domain's golden records may be named as the entity whose hub they read."""
+    assert await _loop(plane, "party", "SELECT party.id FROM entities.party") == []
+    for own in ("party", "sales.party", "public.party"):
+        assert await _loop(plane, "party", f"SELECT id FROM {own}") == ["party", "party"]
+
+
+async def test_a_table_is_deleted_though_a_view_reads_its_namesake_of_another_domain(plane):
+    party = await _table(plane, "party")
+    reader = await _table(plane, "party_golden", "SELECT party.id FROM entities.party")
+    async with plane.acquire() as conn:
+        assert await integrity.guard(conn, integrity.ObjectRef("table", party)) == []
+        await conn.execute_core(
+            registered_tables.update()
+            .where(registered_tables.c.id == reader)
+            .values(view_sql="SELECT id FROM sales.party")
+        )
+        (blocks,) = await integrity.guard(conn, integrity.ObjectRef("table", party))
+    assert blocks.ref == integrity.ObjectRef("table", reader)
+
+
 async def test_view_sql_that_does_not_parse_is_refused_naming_the_view(plane):
     with pytest.raises(ValueError, match="view 'v_x'"):
         await _loop(plane, "v_x", "SELECT FROM WHERE (")

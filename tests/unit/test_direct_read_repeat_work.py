@@ -31,7 +31,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.audit.context import audit_identity_scope
@@ -177,17 +176,18 @@ def test_a_new_model_lists_a_roles_commands_again(monkeypatch):
 
 
 def test_a_repeated_text_is_split_once(monkeypatch):
+    from provisa.compiler import sql_rewrite
     from provisa.compiler.sql_rewrite import split_sql_statements
 
     text = "SELECT o_orderkey FROM tpch.orders WHERE o_orderkey = 1; SELECT 'a;b' -- x\n;"
     tokenized: list[str] = []
-    real = sqlglot.tokenize
+    real = sql_rewrite.pg_tokens
 
-    def tokenize(sql, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def tokenize(sql: str):  # type: ignore[no-untyped-def]
         tokenized.append(sql)
-        return real(sql, *args, **kwargs)
+        return real(sql)
 
-    monkeypatch.setattr(sqlglot, "tokenize", tokenize)
+    monkeypatch.setattr(sql_rewrite, "pg_tokens", tokenize)
     first = split_sql_statements(text)
     for _ in range(5):
         assert split_sql_statements(text) == first

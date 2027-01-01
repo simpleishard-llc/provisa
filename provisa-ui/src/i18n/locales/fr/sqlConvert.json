@@ -3,6 +3,15 @@
     "title": "Convertir en API",
     "converting": "Conversion de l’instruction…",
     "open": "Ouvrir dans {{surface}}",
-    "noEquivalent": "Aucun équivalent en {{surface}}. Cette partie de l’instruction n’en a pas :"
+    "noEquivalent": "Aucun équivalent en {{surface}}. Cette partie de l’instruction n’en a pas :",
+    "none": "Aucun équivalent en {{surface}}.",
+    "firstPage": "Cette requête lit les {{rows}} premières lignes. Pour les autres, suivez links.next dans chaque réponse.",
+    "firstPageOfLimit": "Cette requête lit les {{rows}} premières lignes. Pour les autres, suivez links.next dans chaque réponse et arrêtez-vous à {{limit}} lignes, le LIMIT de l’instruction.",
+    "firstGroups": "Cette requête lit les {{rows}} premières lignes. Augmentez page[number] de un pour chaque page suivante.",
+    "firstGroupsOfLimit": "Cette requête lit les {{rows}} premières lignes. Augmentez page[number] de un pour chaque page suivante et arrêtez-vous à {{limit}} lignes, le LIMIT de l’instruction.",
+    "createRelationship_one": "Créer la relation",
+    "createRelationship_many": "Créer {{count}} relations",
+    "createRelationship_other": "Créer {{count}} relations",
+    "createStep": "Relation {{step}} sur {{total}}"
   }
 }

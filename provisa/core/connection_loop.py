@@ -331,8 +331,13 @@ def connection_loop() -> Generator[ConnectionLoop]:
                 LOOP_POOL.checkin(cl)
 
 
+def bound_loop() -> ConnectionLoop | None:
+    """The connection loop bound to this thread, or None."""
+    return getattr(_bound, "cl", None)
+
+
 def current_connection_loop() -> ConnectionLoop:
-    cl = getattr(_bound, "cl", None)
+    cl = bound_loop()
     if cl is None:
         raise RuntimeError("no connection loop is bound to this thread")
     return cl

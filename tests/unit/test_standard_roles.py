@@ -202,6 +202,7 @@ class TestWhatEachHolds:
             "judgment_basis_owner",
             "lineage_report",
             "masking_config",
+            "materialize_view",  # REQ-2516
             "metric_owner",
             "observability",
             "org_glossary_rw",

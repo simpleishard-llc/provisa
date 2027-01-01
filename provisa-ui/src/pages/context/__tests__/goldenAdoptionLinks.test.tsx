@@ -109,6 +109,7 @@ const golden = () => ({
     : [],
   hidden_count: 0,
   domains: ["crm"],
+  request_domains: [],
   built: true,
 });
 
@@ -117,7 +118,7 @@ function answer(url: string, init?: RequestInit): Response {
   if (url.endsWith("/admin/entities/pet/golden")) {
     if (init?.method !== "POST") return json(golden());
     adopted = JSON.parse(String(init.body)) as Record<string, unknown>;
-    return json({ entity: "pet", domain_id: "crm", table_name: "golden_pet" });
+    return json({ entity: "pet", domain_id: "crm", table_name: "golden_pet", request: null });
   }
   if (url === "/data/graphql") return json({ data: introspection() });
   if (url === "/data/graph-schema") return json(graphSchema());

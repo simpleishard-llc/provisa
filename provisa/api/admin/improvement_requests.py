@@ -42,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.api.admin import request_queue
 from provisa.api.admin.improvement_objects import Asked, Catalog, Statement, Viewer
 from provisa.api.errors import ApiError
@@ -370,7 +371,7 @@ def made_since(org_id: str, row: Mapping[str, Any], by: str | None) -> list[dict
     whether it ``names`` what the request is about: the object, or what the answer used."""
     from provisa.core import env_repo
 
-    actor = None if by == ANONYMOUS else by
+    actor = None if is_unsecured_user(by) else by
     asked = row["payload"]
     about = [asked["object"]] if asked["object"] is not None else asked["context"]["objects"]
     uris = [o["uri"] for o in about]

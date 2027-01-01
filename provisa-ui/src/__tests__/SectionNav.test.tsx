@@ -157,7 +157,7 @@ describe("the section's list", () => {
           "/admin/package-registries",
           "/admin/container-registries",
         ],
-        ["/admin/import", "/admin/tags", "/admin/classification-kinds"],
+        ["/admin/migrations", "/admin/tags", "/admin/classification-kinds"],
         [
           "/admin/reports",
           "/admin/observability",

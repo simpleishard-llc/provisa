@@ -57,10 +57,11 @@ fi
 
 ulimit -n "$(ulimit -Hn)"
 # Several workers on Linux: each opens its own SO_REUSEPORT socket on the public port so the
-# kernel spreads connections over them (REQ-1900); uvicorn's supervisor gets a unix socket.
+# kernel spreads connections over them (REQ-1900); uvicorn's supervisor gets a unix socket. It
+# waits 120 s on a busy worker, as the shipped launch does (docker-compose.app.yml says why).
 export PROVISA_HTTP_LISTEN="0.0.0.0:$API_PORT"
 ( cd "$REPO_ROOT" && exec "$REPO_ROOT/.venv/bin/uvicorn" main:app --workers "$WORKERS" \
-    --uds "$STATE_DIR/provisa-supervisor.sock" ) > "$STATE_DIR/provisa.log" 2>&1 &
+    --timeout-worker-healthcheck 120 --uds "$STATE_DIR/provisa-supervisor.sock" ) > "$STATE_DIR/provisa.log" 2>&1 &
 PROVISA_PID=$!
 AGENT_PID=""
 stop() {

@@ -71,6 +71,7 @@ async def desk(org, monkeypatch):  # noqa: F811
         role["capabilities"] = [*role["capabilities"], "command_execution", "query_development"]
         role["own_domain_access"] = role["domain_access"]
     state.contexts = dict.fromkeys(state.roles, object())
+    state.surfaces = state.contexts  # each role has a data surface
     state.tracked_functions = {
         "refund": _command("refund", "sales", ["viewer"]),
         "write_off": _command("write_off", "finance", ["nobody"]),
@@ -78,6 +79,7 @@ async def desk(org, monkeypatch):  # noqa: F811
     }
     state.admin_db = None
     state.multitenancy = False
+    state.auth_middleware_active = False
     state.org_registry = OrgRegistry()
     state.user_attributes = {}
     state.settings_overrides = {"derived_roles": []}

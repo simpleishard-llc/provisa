@@ -329,5 +329,10 @@ def test_platform_settings_allows_a_single_tenant_org_admin(monkeypatch):
 
 
 def test_platform_settings_allows_dev_anonymous(monkeypatch):
-    _guard(None, monkeypatch=monkeypatch)
-    _guard(_Identity("anonymous", []), monkeypatch=monkeypatch)
+    import provisa.api.app as app_mod
+    from provisa.api.admin._platform_guard import require_platform_settings
+
+    unsecured = type("S", (), {"auth_middleware_active": False})()  # no sign-in configured
+    monkeypatch.setattr(app_mod, "state", unsecured)
+    require_platform_settings(_Request(None))  # pyright: ignore[reportArgumentType]
+    require_platform_settings(_Request(_Identity("anonymous", [])))  # pyright: ignore[reportArgumentType]

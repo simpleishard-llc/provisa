@@ -7,108 +7,24 @@
 //! What this does not write in Python's words, byte for byte, it does not write: the whole answer is
 //! Python's then (`Unwritten::Python`), a refusal and its wording with it. None of it has been sent.
 
-use std::borrow::Cow;
-use std::collections::HashMap;
-use std::sync::{PoisonError, RwLock};
-
 use crate::convert::{convert, number};
 use crate::fmt;
-use crate::json::{self, Floats};
-use crate::kept::Unwritten;
 use crate::pyval::{Dt, Tz, P};
 use crate::pywrite;
 use crate::rows::Kind;
 use crate::text;
 
-/// What marks an identity the statement returns as one to answer as its node's number, and as that
-/// number's text (graph_analytics/node_numbers.py).
-const MARK: &[u8] = b"provisa:node-number:";
-const TEXT_MARK: &[u8] = b"provisa:node-number-text:";
+use encoder_cells::shapes::{
+    holds_list_of, numbered, opened, plain, Dict, Edge, Held, Node, Numbered, Path, Properties, Shape, Unwritten, MAX_DEPTH,
+};
+pub use encoder_cells::shapes::{Holds, Numbers};
+
 /// The column that says a walk with no upper bound was cut (gql/translator_types.py).
 const CUT_COLUMN: &str = "__cut";
-/// Deeper than this a value is Python's, which refuses one past its own limit.
-const MAX_DEPTH: usize = 200;
-
-/// The types whose values are written here, by oid: bool, bytea, int8, int2, int4, text, float4,
-/// float8, money, bpchar, varchar, date, time, timestamp, timestamptz, interval, numeric, uuid.
-const WRITTEN: [i64; 18] = [16, 17, 20, 21, 23, 25, 700, 701, 790, 1042, 1043, 1082, 1083, 1114, 1184, 1186, 1700, 2950];
-/// Those a node, a relationship or a path comes in: JSON, or its text.
-const JSON: [i64; 3] = [25, 114, 3802];
-/// Those whose NaN and infinities come as their text: money, numeric.
+/// The types whose NaN and infinities come as their text, by oid: money, numeric.
 const DECIMAL: [i64; 2] = [790, 1700];
 
-type Dict<'a> = [(Cow<'a, [u8]>, P<'a>)];
 type Done = Result<(), Unwritten>;
-
-/// The numbers nodes and relationships are registered by, each by its identity in the statement's
-/// words. An identity has one number for good (REQ-394), so what is held is never out of date; one
-/// not held is Python's to register.
-#[derive(Default)]
-pub struct Numbers(RwLock<Held>);
-
-#[derive(Default)]
-struct Held {
-    nodes: HashMap<Box<str>, i64>,
-    edges: HashMap<Box<str>, i64>,
-}
-
-/// The most of each held. Past it they are learned again.
-const MOST: usize = 100_000;
-
-impl Numbers {
-    pub fn learn(&self, nodes: HashMap<String, i64>, edges: HashMap<String, i64>) {
-        let mut held = self.0.write().unwrap_or_else(PoisonError::into_inner);
-        for (all, new) in [(0, nodes), (1, edges)] {
-            let held = if all == 0 { &mut held.nodes } else { &mut held.edges };
-            if new.len() > MOST {
-                continue;
-            }
-            if held.len() + new.len() > MOST {
-                held.clear();
-            }
-            held.extend(new.into_iter().map(|(identity, number)| (identity.into(), number)));
-        }
-    }
-}
-
-/// What a column of the rows holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Holds {
-    /// A value; money is the number of its digits whatever form a decimal has.
-    Value { money: bool },
-    /// Nodes' numbers, each as the identity it is of.
-    Numbers,
-    Node,
-    Edge,
-    Path,
-    /// A node or a relationship, as its JSON says.
-    Either,
-    /// A value read from its JSON: a list's or a map's.
-    Json,
-    /// The properties that hold a value, of a node or a relationship.
-    Properties,
-}
-
-impl Holds {
-    pub fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "value" => Self::Value { money: false },
-            "money" => Self::Value { money: true },
-            "numbers" => Self::Numbers,
-            "node" => Self::Node,
-            "edge" => Self::Edge,
-            "path" => Self::Path,
-            "either" => Self::Either,
-            "json" => Self::Json,
-            "properties" => Self::Properties,
-            _ => return None,
-        })
-    }
-
-    pub fn is_json(self) -> bool {
-        !matches!(self, Self::Value { .. } | Self::Numbers)
-    }
-}
 
 struct Column {
     /// `"name":`; None for the one that says a walk was cut.
@@ -133,23 +49,23 @@ impl Rows {
             return None;
         }
         let column = |((name, holds), (_, kind)): ((String, Holds), &(u32, Kind))| {
-            let Kind::Type(kind) = kind else { return None };
-            let of = if holds.is_json() { &JSON[..] } else { &WRITTEN[..] };
-            if !of.contains(&kind.abs()) {
+            // What comes as its parts has a form only in Bolt.
+            if holds.is_parts() || !holds.is_read_of(kind) {
                 return None;
             }
+            let decimal = matches!(kind, Kind::Type(kind) if DECIMAL.contains(&kind.abs()));
             let mut open = Vec::new();
             fmt::write_str(&mut open, name.as_bytes());
             open.push(b':');
             let open = (!name.eq_ignore_ascii_case(CUT_COLUMN)).then(|| open.into());
-            Some(Column { open, holds, decimal: DECIMAL.contains(&kind.abs()) })
+            Some(Column { open, holds, decimal })
         };
         Some(Self { columns: columns.into_iter().zip(read).map(column).collect::<Option<_>>()?, exact, list_limit })
     }
 
     /// Writes the `count` rows of `cells`, each column's, after a comma each when `more`.
     pub(crate) fn write(&self, out: &mut Vec<u8>, cells: &[Vec<P>], count: usize, mut more: bool, numbers: &Numbers) -> Done {
-        let held = numbers.0.read().unwrap_or_else(PoisonError::into_inner);
+        let held = numbers.held();
         for row in 0..count {
             if more {
                 out.push(b',');
@@ -190,32 +106,8 @@ impl Rows {
             Holds::Value { money } => self.value(out, cell, column.decimal, money, 0),
             Holds::Numbers => numbers(out, cell, held),
             holds => {
-                let read;
-                let data = match cell {
-                    P::Str(text) => {
-                        read = parsed(text)?;
-                        &read
-                    }
-                    list @ P::List(_) if matches!(holds, Holds::Node | Holds::Edge) => list,
-                    _ => return Err(Unwritten::Python),
-                };
-                let drawn = match (holds, data) {
-                    (Holds::Json, value) => return json_value(out, value, 0),
-                    (Holds::Properties, P::Dict(held)) => return properties(out, held),
-                    (Holds::Node | Holds::Edge, P::List(items)) => return elements(out, items, holds, held, 0),
-                    (Holds::Node, P::Dict(data)) => node(out, data, held)?,
-                    (Holds::Edge, P::Dict(data)) => edge(out, data, held)?,
-                    (Holds::Path, P::Dict(data)) => path(out, data, held)?,
-                    (Holds::Either, P::Dict(data)) => {
-                        let is_edge = has(data, "type") && ["identity", "startNode", "start_node"].iter().any(|k| has(data, k));
-                        if is_edge { edge(out, data, held)? } else { node(out, data, held)? }
-                    }
-                    _ => return Err(Unwritten::Python),
-                };
-                if !drawn {
-                    out.extend_from_slice(b"null");
-                }
-                Ok(())
+                let data = opened(cell, holds)?;
+                shape(out, &Shape::of(holds, &data)?, held)
             }
         }
     }
@@ -263,15 +155,6 @@ impl Rows {
     }
 }
 
-/// Whether `cell` holds a list of exactly `n` entries, at any depth (`list_cap.at_ceiling`).
-pub(crate) fn holds_list_of(cell: &P, n: usize) -> bool {
-    match cell {
-        P::Str(s) => matches!(s.first(), Some(b'[' | b'{')) && s.len() > 2 * n && json::holds_list_of(s, n),
-        P::List(items) => items.len() == n || items.iter().any(|item| holds_list_of(item, n)),
-        _ => false,
-    }
-}
-
 /// `p` in the response's JSON; what that refuses, Python refuses.
 fn written(out: &mut Vec<u8>, p: &P) -> Done {
     pywrite::write(out, p, 0).map_err(|_| Unwritten::Python)
@@ -313,35 +196,38 @@ fn date_time(out: &mut Vec<u8>, at: &Dt) -> Done {
     clock(out, us);
     match (at.offset, at.tz) {
         (None, _) => {}
-        (Some(0), Tz::Py(0)) => out.push(b'Z'),
+        (Some(0), Tz::Py(0) | Tz::ZoneUtc) => out.push(b'Z'),
         _ => return Err(Unwritten::Python),
     }
     out.push(b'"');
     Ok(())
 }
 
+/// Writes `items`, each by `write`, after a comma each but the first.
+fn listed<T>(out: &mut Vec<u8>, items: impl IntoIterator<Item = T>, mut write: impl FnMut(&mut Vec<u8>, T) -> Done) -> Done {
+    for (at, item) in items.into_iter().enumerate() {
+        if at > 0 {
+            out.push(b',');
+        }
+        write(out, item)?;
+    }
+    Ok(())
+}
+
 /// The ids a column holds, each its node's number (`node_numbers.numbered`).
 fn numbers(out: &mut Vec<u8>, p: &P, held: &Held) -> Done {
-    let number = |identity: &[u8]| {
-        let identity = std::str::from_utf8(identity).map_err(|_| Unwritten::Python)?;
-        held.nodes.get(identity).copied().ok_or(Unwritten::Python)
-    };
+    let number = |identity| held.node(identity).ok_or(Unwritten::Python);
     match p {
         P::None => out.extend_from_slice(b"null"),
         P::Int(i) => fmt::write_int(out, *i),
-        P::Str(s) => match (s.strip_prefix(MARK), s.strip_prefix(TEXT_MARK)) {
-            (Some(identity), _) => fmt::write_int(out, number(identity)?.into()),
-            (_, Some(identity)) => out.extend_from_slice(format!("\"{}\"", number(identity)?).as_bytes()),
-            _ => string(out, s)?,
+        P::Str(s) => match numbered(s)? {
+            Numbered::Of(identity) => fmt::write_int(out, number(identity)?.into()),
+            Numbered::TextOf(identity) => out.extend_from_slice(format!("\"{}\"", number(identity)?).as_bytes()),
+            Numbered::Text(text) => string(out, text)?,
         },
         P::List(items) => {
             out.push(b'[');
-            for (at, item) in items.iter().enumerate() {
-                if at > 0 {
-                    out.push(b',');
-                }
-                numbers(out, item, held)?;
-            }
+            listed(out, items, |out, item| numbers(out, item, held))?;
             out.push(b']');
         }
         _ => return Err(Unwritten::Python),
@@ -349,231 +235,89 @@ fn numbers(out: &mut Vec<u8>, p: &P, held: &Held) -> Done {
     Ok(())
 }
 
-fn parsed(text: &[u8]) -> Result<P<'_>, Unwritten> {
-    json::parse(text, Floats::JsonNumber).map_err(|_| Unwritten::Python)
-}
-
-fn get<'p, 'a>(data: &'p Dict<'a>, name: &str) -> Option<&'p P<'a>> {
-    data.iter().find(|(held, _)| **held == *name.as_bytes()).map(|(_, value)| value)
-}
-
-fn has(data: &Dict, name: &str) -> bool {
-    get(data, name).is_some()
-}
-
-/// An identity as Python's `str()` of it.
-fn identity<'p>(p: &'p P) -> Result<Cow<'p, str>, Unwritten> {
-    match p {
-        P::Str(s) => Ok(Cow::Borrowed(std::str::from_utf8(s).map_err(|_| Unwritten::Python)?)),
-        P::Int(i) => Ok(Cow::Owned(i.to_string())),
-        _ => Err(Unwritten::Python),
-    }
-}
-
-/// A text of a node or a relationship; one it does not have is empty.
-fn said<'p>(data: &'p Dict, name: &str) -> Result<&'p [u8], Unwritten> {
-    match get(data, name) {
-        None => Ok(b""),
-        Some(P::Str(s)) => Ok(s),
-        Some(_) => Err(Unwritten::Python),
-    }
-}
-
-/// What a node and a relationship are of beside their properties.
-const OF_NODE: [&[u8]; 4] = [b"id", b"label", b"tableLabel", b"properties"];
-const OF_EDGE: [&[u8]; 9] =
-    [b"id", b"identity", b"type", b"start", b"end", b"startNode", b"endNode", b"properties", b"junctionTable"];
-
-/// The properties of a node or a relationship; one that says none has those it holds beside `own`,
-/// and of any such Python writes them.
-fn properties_of<'p, 'a>(data: &'p Dict<'a>, own: &[&[u8]]) -> Result<&'p Dict<'a>, Unwritten> {
-    match get(data, "properties") {
-        Some(P::Dict(held)) => Ok(held),
-        None | Some(P::None) if data.iter().all(|(name, _)| own.contains(&&**name)) => Ok(&[]),
-        _ => Err(Unwritten::Python),
-    }
-}
-
-struct Node<'p, 'a> {
-    identity: Cow<'p, str>,
-    data: &'p Dict<'a>,
-}
-
-impl<'p, 'a> Node<'p, 'a> {
-    /// None for one whose key is null: an OPTIONAL MATCH that matched nothing.
-    fn of(data: &'p Dict<'a>) -> Result<Option<Self>, Unwritten> {
-        match get(data, "id") {
-            None | Some(P::None) => Ok(None),
-            Some(id) => Ok(Some(Self { identity: identity(id)?, data })),
+fn shape(out: &mut Vec<u8>, shape: &Shape, held: &Held) -> Done {
+    match shape {
+        Shape::Null => out.extend_from_slice(b"null"),
+        Shape::Node(of) => node(out, of, held)?,
+        Shape::Edge(of) => edge(out, of, held)?,
+        Shape::Path(of) => path(out, of, held)?,
+        Shape::List(items) => {
+            out.push(b'[');
+            listed(out, items, |out, item| self::shape(out, item, held))?;
+            out.push(b']');
         }
+        Shape::Properties(of) => properties(out, *of)?,
+        Shape::Json(of) => json_value(out, of, 0)?,
     }
-
-    /// Its number, or its identity where that names no registered node.
-    fn id(&self, out: &mut Vec<u8>, held: &Held) -> Done {
-        if !self.identity.contains('|') {
-            return string(out, self.identity.as_bytes());
-        }
-        fmt::write_int(out, held.nodes.get(&*self.identity).copied().ok_or(Unwritten::Python)?.into());
-        Ok(())
-    }
-
-    fn write(&self, out: &mut Vec<u8>, held: &Held) -> Done {
-        out.extend_from_slice(b"{\"id\":");
-        self.id(out, held)?;
-        out.extend_from_slice(b",\"label\":");
-        string(out, said(self.data, "label")?)?;
-        out.extend_from_slice(b",\"tableLabel\":");
-        string(out, said(self.data, "tableLabel")?)?;
-        out.extend_from_slice(b",\"properties\":");
-        properties(out, properties_of(self.data, &OF_NODE)?)?;
-        out.push(b'}');
-        Ok(())
-    }
+    Ok(())
 }
 
-/// Writes a node, or nothing for a null one: whether it wrote one.
-fn node(out: &mut Vec<u8>, data: &Dict, held: &Held) -> Result<bool, Unwritten> {
-    let Some(node) = Node::of(data)? else { return Ok(false) };
-    node.write(out, held)?;
-    Ok(true)
+/// A node's number, or its identity where that names no registered node.
+fn id(out: &mut Vec<u8>, node: &Node, held: &Held) -> Done {
+    if !node.is_registered() {
+        return string(out, node.identity.as_bytes());
+    }
+    fmt::write_int(out, held.node(&node.identity).ok_or(Unwritten::Python)?.into());
+    Ok(())
 }
 
-/// One end of a relationship: its node, None for a null one.
-fn end<'p, 'a>(data: &'p Dict<'a>, name: &str, id: &str) -> Result<Option<Node<'p, 'a>>, Unwritten> {
-    match (get(data, name), get(data, id)) {
-        (Some(P::Dict(node)), _) if !node.is_empty() => Node::of(node),
-        (None | Some(P::None), None | Some(P::None)) => Ok(None),
-        _ => Err(Unwritten::Python),
-    }
-}
-
-/// Writes a relationship, or nothing for one with a null end: whether it wrote one.
-fn edge(out: &mut Vec<u8>, data: &Dict, held: &Held) -> Result<bool, Unwritten> {
-    // An end named the other way is Python's to read.
-    if has(data, "start_node") || has(data, "end_node") {
-        return Err(Unwritten::Python);
-    }
-    let (start, end) = (end(data, "startNode", "start")?, end(data, "endNode", "end")?);
-    let (Some(start), Some(end)) = (start, end) else { return Ok(false) };
-    // One of an untyped hop is identified by its `id` (gql/translator_union.py).
-    let own = identity(get(data, "identity").or_else(|| get(data, "id")).ok_or(Unwritten::Python)?)?;
-    out.extend_from_slice(b"{\"identity\":");
-    fmt::write_int(out, held.edges.get(&*own).copied().ok_or(Unwritten::Python)?.into());
-    out.extend_from_slice(b",\"start\":");
-    start.id(out, held)?;
-    out.extend_from_slice(b",\"end\":");
-    end.id(out, held)?;
-    out.extend_from_slice(b",\"type\":");
-    string(out, said(data, "type")?)?;
+fn node(out: &mut Vec<u8>, node: &Node, held: &Held) -> Done {
+    out.extend_from_slice(b"{\"id\":");
+    id(out, node, held)?;
+    out.extend_from_slice(b",\"label\":");
+    string(out, node.label()?)?;
+    out.extend_from_slice(b",\"tableLabel\":");
+    string(out, node.table_label()?)?;
     out.extend_from_slice(b",\"properties\":");
-    properties(out, properties_of(data, &OF_EDGE)?)?;
+    properties(out, node.properties()?)?;
+    out.push(b'}');
+    Ok(())
+}
+
+fn edge(out: &mut Vec<u8>, edge: &Edge, held: &Held) -> Done {
+    out.extend_from_slice(b"{\"identity\":");
+    fmt::write_int(out, held.edge(&edge.identity).ok_or(Unwritten::Python)?.into());
+    out.extend_from_slice(b",\"start\":");
+    id(out, &edge.start, held)?;
+    out.extend_from_slice(b",\"end\":");
+    id(out, &edge.end, held)?;
+    out.extend_from_slice(b",\"type\":");
+    string(out, edge.kind()?)?;
+    out.extend_from_slice(b",\"properties\":");
+    properties(out, edge.properties()?)?;
     out.extend_from_slice(b",\"startNode\":");
-    start.write(out, held)?;
+    node(out, &edge.start, held)?;
     out.extend_from_slice(b",\"endNode\":");
-    end.write(out, held)?;
-    if !matches!(get(data, "junctionTable"), None | Some(P::None)) {
+    node(out, &edge.end, held)?;
+    if let Some(table) = edge.junction_table()? {
         out.extend_from_slice(b",\"junctionTable\":");
-        string(out, said(data, "junctionTable")?)?;
+        string(out, table)?;
     }
     out.push(b'}');
-    Ok(true)
+    Ok(())
 }
 
-/// Writes a path, or nothing for one through a null node or relationship: whether it wrote one.
-fn path(out: &mut Vec<u8>, data: &Dict, held: &Held) -> Result<bool, Unwritten> {
-    let from = out.len();
-    let (Some(P::List(nodes)), Some(P::List(edges))) = (get(data, "nodes"), get(data, "edges")) else {
-        return Err(Unwritten::Python);
-    };
-    let mut drawn = true;
+fn path(out: &mut Vec<u8>, path: &Path, held: &Held) -> Done {
     out.extend_from_slice(b"{\"nodes\":[");
-    for (at, item) in nodes.iter().enumerate() {
-        if at > 0 {
-            out.push(b',');
-        }
-        let P::Dict(item) = item else { return Err(Unwritten::Python) };
-        drawn &= node(out, item, held)?;
-    }
+    listed(out, &path.nodes, |out, of| node(out, of, held))?;
     out.extend_from_slice(b"],\"edges\":[");
-    for (at, item) in edges.iter().enumerate() {
-        if at > 0 {
-            out.push(b',');
-        }
-        let P::Dict(item) = item else { return Err(Unwritten::Python) };
-        drawn &= edge(out, item, held)?;
-    }
+    listed(out, &path.edges, |out, of| edge(out, of, held))?;
     out.extend_from_slice(b"]}");
-    if !drawn {
-        out.truncate(from);
-    }
-    Ok(drawn)
-}
-
-/// A list of nodes or of relationships, each its JSON, read or its text: a null one left out, and a
-/// list in it a list of them in turn (`assembler._elements`).
-fn elements(out: &mut Vec<u8>, items: &[P], holds: Holds, held: &Held, depth: usize) -> Done {
-    if depth > MAX_DEPTH {
-        return Err(Unwritten::Python);
-    }
-    out.push(b'[');
-    let mut first = true;
-    for item in items {
-        let read;
-        let item = match item {
-            P::Str(text) => {
-                read = parsed(text)?;
-                &read
-            }
-            item => item,
-        };
-        let from = out.len();
-        if !first {
-            out.push(b',');
-        }
-        let drawn = match item {
-            P::List(items) => {
-                elements(out, items, holds, held, depth + 1)?;
-                true
-            }
-            P::Dict(data) if holds == Holds::Node => node(out, data, held)?,
-            P::Dict(data) => edge(out, data, held)?,
-            _ => false,
-        };
-        if drawn {
-            first = false;
-        } else {
-            out.truncate(from);
-        }
-    }
-    out.push(b']');
     Ok(())
 }
 
-/// The properties that hold a value.
-fn properties(out: &mut Vec<u8>, held: &Dict) -> Done {
-    registered(held)?;
+fn properties(out: &mut Vec<u8>, of: Properties) -> Done {
     out.push(b'{');
-    let mut first = true;
-    for (name, value) in held.iter().filter(|(_, value)| !value.is_none()) {
-        if !first {
-            out.push(b',');
-        }
-        first = false;
-        string(out, name)?;
-        out.push(b':');
-        json_value(out, value, 0)?;
-    }
+    listed(out, of.held(), |out, (name, value)| entry(out, name, value, 0))?;
     out.push(b'}');
     Ok(())
 }
 
-/// Refuses a map Python would take for a node or a relationship of the answer, and register.
-fn registered(held: &Dict) -> Done {
-    let all = |names: &[&str]| names.iter().all(|name| has(held, name));
-    if all(&["id", "label", "properties"]) || all(&["identity", "type"]) {
-        return Err(Unwritten::Python);
-    }
-    Ok(())
+/// An entry of a map read from JSON.
+fn entry(out: &mut Vec<u8>, name: &[u8], value: &P, depth: usize) -> Done {
+    string(out, name)?;
+    out.push(b':');
+    json_value(out, value, depth)
 }
 
 /// A value read from JSON (`json.loads`), written again.
@@ -592,25 +336,14 @@ fn json_value(out: &mut Vec<u8>, p: &P, depth: usize) -> Done {
         P::Str(s) => string(out, s)?,
         P::List(items) => {
             out.push(b'[');
-            for (at, item) in items.iter().enumerate() {
-                if at > 0 {
-                    out.push(b',');
-                }
-                json_value(out, item, depth + 1)?;
-            }
+            listed(out, items, |out, item| json_value(out, item, depth + 1))?;
             out.push(b']');
         }
         P::Dict(held) => {
-            registered(held)?;
+            let held: &Dict = held;
+            plain(held)?;
             out.push(b'{');
-            for (at, (name, value)) in held.iter().enumerate() {
-                if at > 0 {
-                    out.push(b',');
-                }
-                string(out, name)?;
-                out.push(b':');
-                json_value(out, value, depth + 1)?;
-            }
+            listed(out, held, |out, (name, value)| entry(out, name, value, depth + 1))?;
             out.push(b'}');
         }
         _ => return Err(Unwritten::Python),
@@ -679,6 +412,8 @@ mod tests {
         let nodes = format!(r#"{A_WRITTEN},{}"#, b.replace("\"B|2\"", "8"));
         assert_eq!(drawn(Holds::Path, &path(&r(b))).unwrap(), format!(r#"{{"x":{{"nodes":[{nodes}],"edges":[{written}]}}}}"#));
         assert_eq!(drawn(Holds::Path, &path(&r(nothing))).unwrap(), r#"{"x":null}"#);
+        assert_eq!(drawn(Holds::Either, &path(&r(b))), drawn(Holds::Path, &path(&r(b))));
+        assert_eq!(drawn(Holds::Either, r#"{"start":"A|1","end":"B|2","length":1}"#), Err(Unwritten::Python));
     }
 
     #[test]

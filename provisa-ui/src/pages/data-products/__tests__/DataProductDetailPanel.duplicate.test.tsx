@@ -18,6 +18,9 @@ import { DataProductDetailPanel } from "../DataProductDetailPanel";
 import type { DataProduct } from "../../../types/admin";
 import { lifecycleProps } from "./lifecycleProps";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 vi.mock("../../../components/OwnerResolution", () => ({ OwnerResolutionInline: () => null }));
 vi.mock("../../../components/graph3d/OntologyGraph", () => ({
   OntologySnippet: () => <div data-testid="graph-panel" />,

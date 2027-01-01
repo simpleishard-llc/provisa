@@ -25,7 +25,7 @@ import pytest
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import CypherParseError
 from provisa.cypher.write_translator import CypherWriteParseError
-from provisa.ephemeral import seam, store, write
+from provisa.ephemeral import store, write
 from provisa.gql.label_map import RelationshipMapping
 from tests.unit.ephemeral_harness import Session
 from tests.unit.test_ephemeral_classify import _model
@@ -42,6 +42,11 @@ def written(monkeypatch):
 
     monkeypatch.setattr(store, "write", capture)
     return held
+
+
+def test_a_variable_with_capitals_is_read_by_a_name_with_none():
+    named = [write.bound_as(v) for v in ("p", "myPet", "mypet", "mYpet", "MyPet", "_c4_mypet")]
+    assert named == ["_v_p", "_c4_mypet", "_v_mypet", "_c2_mypet", "_c5_mypet", "_v__c4_mypet"]
 
 
 def _run(statement: str, answer: list[dict[str, Any]], session=None, governed=None, **params):
@@ -67,10 +72,10 @@ def _run(statement: str, answer: list[dict[str, Any]], session=None, governed=No
 def test_the_values_are_read_by_the_statements_own_clauses(written):
     made, asked = _run(
         "UNWIND $xs AS x CREATE (:Temp {n: x, d: x * 2})",
-        [{"_n0_n": 1, "_n0_d": 2}, {"_n0_n": 3, "_n0_d": 6}],
+        [{"_n0_0": 1, "_n0_1": 2}, {"_n0_0": 3, "_n0_1": 6}],
         xs=[1, 3],
     )
-    assert asked == ["UNWIND $xs AS x RETURN x AS _n0_n, x * 2 AS _n0_d"]
+    assert asked == ["UNWIND $xs AS x RETURN x AS _n0_0, x * 2 AS _n0_1"]
     assert made == write.Created(nodes=2, relationships=0, labels=2)
     [w] = written
     assert [(n.node_id, n.anchor, n.labels, n.properties) for n in w.nodes] == [
@@ -80,8 +85,8 @@ def test_the_values_are_read_by_the_statements_own_clauses(written):
 
 
 def test_a_create_with_no_leading_clause_reads_one_row(written):
-    _, asked = _run("CREATE (), (:A:B {k: 1})", [{"_n1_k": 1}])
-    assert asked == ["RETURN 1 AS _n1_k"]
+    _, asked = _run("CREATE (), (:A:B {k: 1})", [{"_n1_0": 1}])
+    assert asked == ["RETURN 1 AS _n1_0"]
     assert [(n.anchor, n.labels) for n in written[0].nodes] == [
         ("cypher__anchor", ()),
         (store.anchor_table("A"), ("A", "B")),
@@ -92,9 +97,9 @@ def test_relationships_join_new_nodes_and_matched_model_nodes(written):
     person = {"id": 4, "label": "Person", "properties": {"_id": 7, "id": 7}}
     _, asked = _run(
         "MATCH (p:Person) CREATE (p)-[:OWNS {since: 1}]->(r:Robot), (r)-[:NEXT]->(r)",
-        [{"_r0_since": 1, "_v_p": person}],
+        [{"_r0_0": 1, "_v_p": person}],
     )
-    assert asked == ["MATCH (p:Person) RETURN 1 AS _r0_since, p AS _v_p"]
+    assert asked == ["MATCH (p:Person) RETURN 1 AS _r0_0, p AS _v_p"]
     [w] = written
     assert [(r.rel_type, r.from_id, r.to_id, r.properties) for r in w.rels] == [
         ("OWNS", "Person|7", "e:1", {"since": 1}),
@@ -103,15 +108,15 @@ def test_relationships_join_new_nodes_and_matched_model_nodes(written):
 
 
 def test_a_model_node_is_tagged_by_its_labels_on_an_ephemeral_node(written):
-    _run("CREATE (:Person:Temp {name: 'x'})", [{"_n0_name": "x"}])
+    _run("CREATE (:Person:Temp {name: 'x'})", [{"_n0_0": "x"}])
     [node] = written[0].nodes
     assert (node.anchor, node.labels) == (store.anchor_table("Temp"), ("Person", "Temp"))
 
 
 def test_the_anchor_a_free_label_creates_anchors_its_later_nodes(written):
     session = TempSession()
-    _run("CREATE (:Scratch {k: 1})", [{"_n0_k": 1}], session)
-    _run("CREATE (:Temp:Scratch {k: 2})", [{"_n0_k": 2}], session)
+    _run("CREATE (:Scratch {k: 1})", [{"_n0_0": 1}], session)
+    _run("CREATE (:Temp:Scratch {k: 2})", [{"_n0_0": 2}], session)
     assert [n.anchor for w in written for n in w.nodes] == [
         store.anchor_table("Scratch"),
         store.anchor_table("Scratch"),
@@ -140,7 +145,7 @@ def test_a_mixed_create_writes_its_governed_row_and_its_session_parts(written):
     governed: list[tuple[str, dict[str, Any]]] = []
     made, _ = _run(
         "CREATE (c:Person {id: 42}), (n:Note {text: 'x'}), (c)-[:ABOUT]->(n)",
-        [{"_n0_id": 42, "_n1_text": "x"}],
+        [{"_n0_0": 42, "_n1_0": "x"}],
         governed=governed,
     )
     assert governed == [("CREATE (n:Person {id: $id})", {"id": 42})]
@@ -159,7 +164,7 @@ def test_a_governed_row_a_session_relationship_ends_on_names_its_key(written):
     with pytest.raises(CypherParseError, match="names its id"):
         _run(
             "CREATE (c:Person {name: 'x'}), (c)-[:ABOUT]->(:Note)",
-            [{"_n0_name": "x"}],
+            [{"_n0_0": "x"}],
             governed=[],
         )
 
@@ -188,7 +193,9 @@ def test_a_model_type_from_a_matched_node_of_the_sessions_is_read_beside_the_mod
             "(1, 'ann', NULL), (2, 'bo', 1)",
         )
     }
-    boss = RelationshipMapping("IS_BOSS", "Person", "Person", "boss_id", "id", "boss")
+    boss = RelationshipMapping(
+        "IS_BOSS", "Person", "Person", "boss_id", "id", "boss", registered=True
+    )
     s = Session(monkeypatch, people, relationships=[boss])
     s.run("CREATE (:Chum {name: 'x'})")
     for _ in range(2 if verb == "MERGE" else 1):
@@ -203,12 +210,10 @@ def test_a_model_type_from_a_matched_node_of_the_sessions_is_read_beside_the_mod
     assert own == [{"a": "x", "b": "bo", "n": 4}]
     models = s.run("MATCH (a:Person)-[r:IS_BOSS]->(b:Person) RETURN a.name AS a, b.name AS b")
     assert models == [{"a": "bo", "b": "ann"}]
-    # Between two model rows it is still the governed path's, which refuses a foreign key's.
-    between = f"MATCH (a:Person {{id: 1}}), (b:Person {{id: 2}}) {verb} (a)-[:IS_BOSS]->(b)"
-    done = seam.write(between, {}, s.model, s.session, s.state, s.read, s.write)
-    assert asyncio.run(done) is None
-    with pytest.raises(CypherWriteParseError, match="derived from a foreign key"):
-        asyncio.run(s.write(between, {}))
+    # Between two model rows it is the key column of the row that holds it.
+    s.run(f"MATCH (a:Person {{id: 1}}), (b:Person {{id: 2}}) {verb} (a)-[:IS_BOSS]->(b)")
+    assert len(s.sent) == 1 and s.sent[0].startswith("UPDATE")
+    assert s.duck.execute("SELECT boss_id FROM s.person ORDER BY id").fetchall() == [(2,), (1,)]
 
 
 def test_an_ephemeral_create_ends_its_statement(written):

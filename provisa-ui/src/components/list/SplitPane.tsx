@@ -52,6 +52,7 @@ import {
   DeletingKeysContext,
   PanelActionsContext,
   PanelDeletingContext,
+  PanelExpandedContext,
   PanelLockedContext,
   PanelNoticeContext,
   usePanelDeleting,
@@ -460,7 +461,9 @@ export function SplitPane({
           <PanelLockedContext.Provider value={locked}>
             <PanelNoticeContext.Provider value={noticeSlot}>
               <PanelDeletingContext.Provider value={deletingApi}>
-                {provided(children)}
+                <PanelExpandedContext.Provider value={expanded && !narrow}>
+                  {provided(children)}
+                </PanelExpandedContext.Provider>
               </PanelDeletingContext.Provider>
             </PanelNoticeContext.Provider>
           </PanelLockedContext.Provider>

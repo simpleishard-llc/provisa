@@ -629,6 +629,7 @@ def _observation(
         aliased(null_of("TIMESTAMP"), "seen_at"),
         aliased(canonical, "canonical"),
         aliased(null_of("DOUBLE PRECISION"), "score"),
+        aliased(null_of("TEXT"), "served_name"),
     ]
 
 

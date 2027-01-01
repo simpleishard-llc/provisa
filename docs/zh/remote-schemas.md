@@ -331,7 +331,7 @@ Mutation 方法是可提供的命令，计入 `available_mutations`；添加来�
 
 **OBJECT 类型字段。** 当字段映射至未受治理的内嵌 GQL OBJECT 或 OpenAPI 对象类型时，其 Provisa 类型为 `jsonb`。该字段会存储完整的嵌套 JSON blob。当声明了子字段（`gql_object_fields` 或 `object_fields`）时，`gql_object_columns` 映射表会于模式构建时填充。当查询选取这些子字段时，SQL 生成器会使用此映射表发出 `->>` 提取表达式。
 
-**作为原生过滤器参数的必填参数。** 带有非空值、无默认值参数的根查询字段，会为已注册数据表注入额外字段。这些字段带有 `native_filter_type: query_param`。Cypher 转译器会将 `WHERE n.id = $val` 重写为 `WHERE n._nf_id = $val`，而 GraphQL 执行器则会将其识别为要传递至远程端点的变量。
+**作为原生过滤器参数的必填参数。** 带有非空值、无默认值参数的根查询字段，会为已注册数据表注入额外字段。这些字段带有 `native_filter_type: query_param`。在 Cypher 中，`WHERE n.id = $val` 为该参数赋值，GraphQL 执行器将其作为变量传递至远程端点。
 
 ---
 

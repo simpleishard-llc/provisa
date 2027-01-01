@@ -470,3 +470,76 @@ def test_the_other_shapes_run_on_postgres_as_it_spells_them(query: str) -> None:
     assert re.search(r"\bjson_object\s*\(", sql, re.I) is None, sql
     for distinct in _distinct_selects(sql, "postgres"):
         assert _JSON_BUILDERS.search(distinct.sql(dialect="postgres")) is None
+
+
+# A start given by a parameter, as a Bolt client sends it, narrows the walk as a literal does.
+
+
+def _bound(query: str, params: dict) -> tuple[str, list]:
+    """The DuckDB SQL of ``query`` and its parameters' values, in their placeholders' order."""
+    ast, order, _ = cypher_to_sql(parse_cypher(query), _label_map(), params)
+    return ast.sql(dialect="duckdb"), [params[name] for name in order]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "MATCH (a:Terms {id: $id})-[:KIND_OF*1..3]->(b:Terms) RETURN count(DISTINCT b.id) AS n",
+        "MATCH (a:Terms)-[:KIND_OF*1..3]->(b:Terms) WHERE a.id = $id RETURN b.id AS n",
+    ],
+)
+def test_a_parameter_start_narrows_the_walk(query: str) -> None:
+    sql, _ = _bound(query, {"id": 6})
+    starts = [s for s in _walk(sql).split(" UNION ALL ") if "_seed" in s]
+    assert starts, sql
+    assert all(re.search(r'WHERE _seed\."id" = \$1\b', s) for s in starts), sql
+
+
+def test_a_parameter_at_each_end_narrows_the_search_from_that_end() -> None:
+    """A bounded shortest path steps out from both ends (REQ-603), each from its own row."""
+    sql, values = _bound(
+        "MATCH p = shortestPath((a:Terms {id: $id})-[:KIND_OF*..4]->(b:Terms {id: $other})) "
+        "RETURN length(p) AS n",
+        {"id": 6, "other": 1},
+    )
+    starts = re.findall(r'(_\w+) AS \(SELECT _seed\.[^()]* WHERE (_seed\."id" = \$\d)\)', sql)
+    assert starts == [("_near_t_0", '_seed."id" = $1'), ("_far_t_0", '_seed."id" = $2')], sql
+    assert sql.count(" AS _seed") == len(starts), sql
+    assert values == [6, 1]
+
+
+def test_a_parameter_on_the_far_end_is_not_pushed_into_the_walk() -> None:
+    sql, _ = _bound(
+        "MATCH (a:Terms)-[:KIND_OF*1..3]->(b:Terms) WHERE b.id = $id RETURN a.id AS a", {"id": 1}
+    )
+    assert "$1" not in _walk(sql), sql
+
+
+@pytest.mark.parametrize("start", [1, 2, 4, 6, 7, 99, None])
+def test_a_parameter_start_answers_as_every_start_filtered_after(start: int | None) -> None:
+    # The far end's parameter comes first in the statement, so the start's is not $1.
+    con = duckdb.connect()
+    _world(con)
+    typed = "|".join(_LINKS)
+    walk = f"(a:Terms)-[:{typed}*1..4]->(b:Terms)"
+    sql, values = _bound(
+        f"MATCH {walk} WHERE b.id < $below AND a.id = $id RETURN a.id AS a, b.id AS b",
+        {"below": 5, "id": start},
+    )
+    got = sorted(con.execute(sql, values).fetchall())
+    every, _ = _bound(f"MATCH {walk} RETURN a.id AS a, b.id AS b", {})
+    kept = sorted(r for r in con.execute(every).fetchall() if r[0] == start and r[1] < 5)
+    assert got == kept
+    assert bool(kept) == (start in {2, 4, 6})
+
+
+def test_a_list_parameter_start_answers_its_rows_alone() -> None:
+    con = duckdb.connect()
+    _world(con)
+    sql, values = _bound(
+        "MATCH (a:Terms)-[:KIND_OF*1..4]->(b:Terms) WHERE a.id IN $ids "
+        "RETURN DISTINCT a.id AS a, b.id AS b",
+        {"ids": [2, 5]},
+    )
+    assert set(con.execute(sql, values).fetchall()) == {(2, 1), (5, 4)}
+    assert "_seed" in _walk(sql).split(" WHERE ", 1)[1], sql

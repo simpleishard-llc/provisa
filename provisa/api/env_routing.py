@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from provisa.api.admin._platform_guard import is_unsecured, is_unsecured_user
 from provisa.core.env_reaper import utcnow
 from provisa.core.environments import PROD, is_env_name
 
@@ -200,7 +201,7 @@ async def _membership_pin(admin_db: "Database | None", org_id: str, identity) ->
     if identity is None or admin_db is None:
         return None
     user_id = getattr(identity, "user_id", None)
-    if not user_id or user_id == "anonymous":
+    if not user_id or is_unsecured_user(user_id):
         return None
     from provisa.core.schema_admin import user_org_memberships
 
@@ -384,7 +385,7 @@ async def _bind_owner(
 ) -> None:
     """:func:`bind_owner_capabilities`, a token's owner rights narrowed to its scopes among
     ``held_now()``, the roles its principal holds now (read only for a token that owns ``env``)."""
-    if env == PROD or admin_db is None or identity.user_id == "anonymous":
+    if env == PROD or admin_db is None or is_unsecured(identity):
         identity.env_capabilities = frozenset()
         return
     from provisa.core import env_authority

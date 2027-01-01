@@ -109,26 +109,28 @@ def _poke(srv) -> None:
 
 
 def _store_ids(store: Path):
-    """The id -> amount map the replica holds in the store, or None until the replica table exists."""
-    import duckdb
+    """The id -> amount map the replica holds in the store, or None until the replica table exists.
 
-    try:
-        con = duckdb.connect(str(store), read_only=True)
-    except duckdb.IOException:
+    Read as a worker reads it, under the store's lock (REQ-1901): opened beside the lock, the file
+    is held against the server's own write, and the build that carries the change fails."""
+    from provisa.federation.materialize_broker import get_broker
+
+    if not store.exists():
         return None
-    try:
+
+    def _rows(con) -> dict[int, int] | None:
         hit = con.execute(
             "SELECT schema_name, table_name FROM duckdb_tables() "
-            "WHERE schema_name LIKE '%\\_replicas' ESCAPE '\\' "
+            "WHERE database_name = 'mat_store' AND schema_name LIKE '%\\_replicas' ESCAPE '\\' "
             "AND table_name LIKE '%inc\\_orders' ESCAPE '\\'"
         ).fetchall()
         if not hit:
             return None
         schema, table = hit[0]
-        rows = con.execute(f'SELECT "id", "amount" FROM "{schema}"."{table}"').fetchall()
+        rows = con.execute(f'SELECT "id", "amount" FROM mat_store."{schema}"."{table}"').fetchall()
         return {int(r[0]): int(r[1]) for r in rows}
-    finally:
-        con.close()
+
+    return get_broker(str(store))._run(_rows, read_only=True)
 
 
 def _builds_since(srv, after_id: int) -> list[dict]:
@@ -163,14 +165,9 @@ def _wait(srv, store, want: dict[int, int], after_id: int, *, seconds: float = 1
     table's LATEST build is usually an empty delta that ran after the one that carried the change
     (and the store is written before that build's record is): only the log shows which build
     carried it."""
-    import duckdb
-
     deadline = time.monotonic() + seconds
     while True:
-        try:
-            got = _store_ids(store)
-        except duckdb.IOException:
-            got = None
+        got = _store_ids(store)
         if got == want:
             break
         builds = _builds_since(srv, after_id)

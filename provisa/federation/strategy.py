@@ -94,7 +94,7 @@ def row_level_tables(state: Any, tables: list[dict]) -> list[dict]:
     from types import SimpleNamespace
 
     from provisa.codesource.attach import mapping_of
-    from provisa.codesource.languages import ATTACHED_CODE_TYPES
+    from provisa.codesource.languages import ATTACHED_CODE_TYPES, served_by_code
 
     def _source(sid: str) -> Any:
         source_type = state.source_types[sid]
@@ -103,9 +103,10 @@ def row_level_tables(state: Any, tables: list[dict]) -> list[dict]:
             type=SimpleNamespace(value=source_type),
             federation_hints=hints.get(sid, {}),
         )
-        if source_type in ATTACHED_CODE_TYPES:
+        if source_type in ATTACHED_CODE_TYPES and served_by_code(source_type, hints.get(sid)):
             # A code source's attach is judged by its mode (CodeHost.attaches), which its mapping
-            # names; no other source's reach reads its mapping.
+            # names; no other source's reach reads its mapping, a Neo4j source read as a copy
+            # (REQ-2491 (4)) included.
             view.mapping = mapping_of(state, sid)
         return view
 

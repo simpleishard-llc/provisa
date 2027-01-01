@@ -75,6 +75,7 @@ const kept = vi.hoisted(() => ({ create: vi.fn(), fetch: vi.fn() }));
 vi.mock("../../api/favorites", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/favorites")>()),
   createFavorite: kept.create,
+  fetchFavorites: async () => ({ favorites: [] }),
   fetchFavorite: kept.fetch,
 }));
 const TABLES = {
@@ -176,7 +177,9 @@ afterEach(() => {
 describe("Explore's schema ERD and diagram favorites (REQ-2425)", () => {
   it("keeps the diagram as Schema's, and opens it on the ERD whatever tab was left open", async () => {
     openErd();
-    fireEvent.click(await screen.findByTestId("erd-favorite"));
+    const star = await screen.findByTestId("erd-favorite");
+    await waitFor(() => expect(star).toBeEnabled());
+    fireEvent.click(star);
     await waitFor(() => expect(kept.create).toHaveBeenCalledTimes(1));
     const [label, target] = kept.create.mock.calls[0];
     expect([label, target.objectId, target.state.tables[0].x]).toEqual(["Schema", "schema", 10]);

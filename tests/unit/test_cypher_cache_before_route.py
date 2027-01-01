@@ -123,11 +123,11 @@ async def test_a_flight_cypher_cache_hit_does_no_route_work(graph):
         return asyncio.run_coroutine_threadsafe(coro, loop).result()
 
     srv._run_on_loop = _run_on_loop  # type: ignore[method-assign]
-    ticket = {"query": _CYPHER, "role": "analyst", "params": {"v": 7}}
+    ticket = {"query": _CYPHER, "role": "analyst", "variables": {"v": 7}}
 
     async def _get() -> list[dict]:
         stream = await asyncio.to_thread(srv._do_get_cypher, ticket)
-        assert isinstance(stream, pa.flight.RecordBatchStream)
+        assert isinstance(stream, pa.flight.GeneratorStream)
         return SimpleNamespace(stream=stream)  # type: ignore[return-value]
 
     await _get()

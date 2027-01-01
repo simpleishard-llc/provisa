@@ -17,6 +17,7 @@ renaming a steward tag to it is refused by name."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -30,6 +31,10 @@ from provisa.core.schema_org import tags
 from provisa.federation import snowflake_store
 
 pytestmark = pytest.mark.asyncio
+
+
+# A call with no request behind it: the process itself.
+_INFO: Any = SimpleNamespace(context={})
 
 
 @pytest.fixture
@@ -92,6 +97,6 @@ async def test_a_tag_update_named_term_is_refused_by_name(plane):
 async def test_another_tag_name_is_created(plane):
     mutation: Any = schema_mutation.Mutation()
     result = await mutation.create_tag(
-        None, TagInput(id="terminal", description="x", applies_to=["table"])
+        _INFO, TagInput(id="terminal", description="x", applies_to=["table"])
     )
     assert (result.success, result.code) == (True, "schema.tag_saved")

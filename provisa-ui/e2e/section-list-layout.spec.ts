@@ -34,10 +34,10 @@ for (const width of [768, 1280, 1900]) {
   test(`every section lists its pages at the left at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     for (const [route, section, listWidth, picker] of [
-      ["/tables", "data", 200, true],
-      ["/security/roles", "security", 200, true],
-      ["/context/health", "context", 200, true],
-      ["/admin/overview", "admin", 200, false],
+      ["/tables", "data", 192, true],
+      ["/security/roles", "security", 192, true],
+      ["/context/health", "context", 192, true],
+      ["/admin/overview", "admin", 192, false],
       ["/graph", "explore", 64, true],
       ["/sql", "explore", 64, true],
     ] as const) {
@@ -55,6 +55,16 @@ for (const width of [768, 1280, 1900]) {
       expect(Math.round(at.x), route).toBe(0);
       expect(Math.round(at.y), `${route}: under the top bar`).toBe(Math.round(bar.y + bar.height));
       expect(Math.round(main.x), `${route}: the page beside the list`).toBe(listWidth);
+      if (route === "/tables") {
+        // The bar's last action ends where the page under it does (REQ-2277).
+        await expect(page.locator(".page").first()).toBeVisible({ timeout: 90_000 });
+        const ends = await page.evaluate(() =>
+          [".navbar", ".page"].map(
+            (selector) => getComputedStyle(document.querySelector(selector)!).paddingInlineEnd,
+          ),
+        );
+        expect(ends, `${route}: the bar and the page end together`).toEqual(["8px", "8px"]);
+      }
       // Each name stays inside the list.
       const outside = await list.evaluate((nav) => {
         const edge = nav.getBoundingClientRect().right;

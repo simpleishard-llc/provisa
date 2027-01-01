@@ -25,6 +25,7 @@ import logging
 
 from fastapi import APIRouter, Query, Request
 
+from provisa.api.admin._platform_guard import is_unsecured
 from provisa.api.demo_visits import CAME_FROM
 from provisa.api.errors import ApiError
 
@@ -186,7 +187,7 @@ async def open_named(name: str, request: Request) -> dict:
 
     _require_tier()
     identity = getattr(request.state, "identity", None)
-    if identity is None or identity.user_id == "anonymous":
+    if identity is None or is_unsecured(identity):
         raise ApiError(401, "sandbox.sign_in_required", "Sign in to open your own sandbox")
     existing = await named_sandbox_of(identity.user_id, name)
     if existing is not None:

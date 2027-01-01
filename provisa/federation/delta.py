@@ -28,11 +28,15 @@ decision, cursor advance); the per-source-type authoring and native execution ar
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+
+    import sqlglot.expressions as exp
 
     from provisa.federation.strategy import Strategy
 
@@ -159,6 +163,79 @@ def delta_build_reason(
     return None
 
 
+@dataclass(frozen=True)
+class _StoreSide:
+    """The replica in its store, as a delta reads and writes it: ``apply`` its change events in
+    one transaction, ``read`` a tree over ``relation`` with its values, ``remove`` rows by key."""
+
+    relation: exp.Expr
+    apply: Callable[[list[Any]], Awaitable[Any]]
+    read: Callable[[exp.Expr, list[Any]], Awaitable[Sequence[Sequence[Any]]]]
+    remove: Callable[[list[Any]], Awaitable[None]]
+
+
+@asynccontextmanager
+async def _store_side(
+    store_dsn: str, address: Any, columns: list[tuple[str, str]], pk_columns: list[str]
+) -> AsyncGenerator[_StoreSide]:
+    """The replica at ``address`` in the store ``store_dsn``: over one connection to a server
+    store, and through its broker in an embedded DuckDB file (REQ-1901), where each call is an
+    operation of its own under the store's lock, recorded as a change of the replica, and the lock
+    is not held while the source is read."""
+    import sqlglot.expressions as exp
+
+    from provisa.federation.store_scope import embedded_duckdb_file
+
+    path = embedded_duckdb_file(store_dsn)
+    if path is not None:
+        yield _duckdb_file_side(path, address, columns, pk_columns)
+        return
+    from provisa.federation.materialize_exec import apply_cdc, build_table
+    from provisa.federation.store_writer import remove_keys, store_connection, store_rows
+
+    tbl = build_table(address.schema, address.table, columns, tuple(pk_columns))
+    async with store_connection(store_dsn) as conn:
+        yield _StoreSide(
+            relation=exp.table_(address.table, db=address.schema, quoted=True),
+            apply=lambda events: apply_cdc(conn, tbl, pk_columns, events),
+            read=lambda tree, values: store_rows(conn, tree, values),
+            remove=lambda keys: remove_keys(conn, tbl, pk_columns, keys),
+        )
+
+
+def _duckdb_file_side(
+    path: str, address: Any, columns: list[tuple[str, str]], pk_columns: list[str]
+) -> _StoreSide:
+    import asyncio
+
+    import sqlglot.expressions as exp
+
+    from provisa.federation.change_group import Change, TableChanges
+    from provisa.federation.materialize_broker import get_broker
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
+    broker = get_broker(path)
+
+    async def apply(events: list[Any]) -> None:
+        changes = TableChanges(address.schema, address.table, columns, pk_columns, events)
+        await asyncio.to_thread(broker.apply_change_group, [changes])
+
+    async def read(tree: exp.Expr, values: list[Any]) -> Sequence[Sequence[Any]]:
+        text = Lowered(tree, "duckdb").bound(DIALECT, values).text
+        return await asyncio.to_thread(broker.execute, text, values)
+
+    async def remove(keys: list[Any]) -> None:
+        await apply([Change("delete", dict(zip(pk_columns, key, strict=True))) for key in keys])
+
+    return _StoreSide(
+        relation=exp.table_(address.table, db=address.schema, catalog="mat_store", quoted=True),
+        apply=apply,
+        read=read,
+        remove=remove,
+    )
+
+
 async def apply_sql_delta(
     state: Any,
     engine: Any,
@@ -178,7 +255,7 @@ async def apply_sql_delta(
     ORDER BY <wm>`` from the table's ``watermark_column`` (the cursor field), binds the stored
     cursor as ``$1`` -- a parameter, never spliced -- and reads it on the source's native pool
     through the DIRECT terminal (``EngineRuntime.execute_native``). The returned rows are applied to
-    the replica's store table in ONE transaction (``materialize_exec.apply_cdc``): a tombstoned row
+    the replica's store table in ONE transaction (:func:`_store_side`): a tombstoned row
     (``deletes == 'tombstone'`` and its ``tombstone_column`` truthy) deletes its key, every other
     row upserts on the registered primary key. REQ-926: where no tombstone reports deletes, the
     replica's keys are then compared with the source's (``key_compare.remove_gone``) and the rows
@@ -197,8 +274,6 @@ async def apply_sql_delta(
     from provisa.core import landing_filter
     from provisa.events.source_loader import _quoted
     from provisa.federation.key_compare import SourceAnsweredNoRows, SqlKeys, remove_gone
-    from provisa.federation.materialize_exec import apply_cdc, build_table
-    from provisa.federation.store_writer import remove_keys, store_connection, store_rows
 
     delta = table.delta
     wm = table.watermark_column
@@ -238,7 +313,6 @@ async def apply_sql_delta(
         )
         for row in rows
     ]
-    tbl = build_table(address.schema, address.table, args.columns, tuple(pk_columns))
     types = dict(args.columns)
     key_columns = [(name, types[name]) for name in pk_columns]
 
@@ -250,32 +324,24 @@ async def apply_sql_delta(
     emptied = False
     if still_wanted is not None:
         await still_wanted()
-    async with store_connection(store_dsn) as conn:
+    async with _store_side(store_dsn, address, args.columns, pk_columns) as store:
         if not delta_is_fresh(rows):
-            await apply_cdc(conn, tbl, pk_columns, events)
+            await store.apply(events)
         if tombstone is None:
             own_keys: exp.Expr = relation
             if kept is not None:
                 names = [exp.column(name, quoted=True) for name in pk_columns]
                 own_keys = exp.select(*names).from_(relation).where(kept).subquery("kept")
             source_keys = SqlKeys(at_source, own_keys, key_columns)
-            copy_keys = SqlKeys(
-                lambda tree, values: store_rows(conn, tree, values),
-                exp.table_(address.table, db=address.schema, quoted=True),
-                key_columns,
-            )
-
-            async def remove(keys: list[Any]) -> None:
-                await remove_keys(conn, tbl, pk_columns, keys)
-
+            copy_keys = SqlKeys(store.read, store.relation, key_columns)
             what = f"{table.schema_name}.{table.table_name}"
             try:
-                gone = await remove_gone(source_keys, copy_keys, remove, what=what)
+                gone = await remove_gone(source_keys, copy_keys, store.remove, what=what)
             except SourceAnsweredNoRows:
                 if not believe_no_rows:
                     raise
                 gone = await remove_gone(
-                    source_keys, copy_keys, remove, what=what, believe_no_rows=True
+                    source_keys, copy_keys, store.remove, what=what, believe_no_rows=True
                 )
                 emptied = True
     marked = [event.row for event in events if event.operation == "delete"]

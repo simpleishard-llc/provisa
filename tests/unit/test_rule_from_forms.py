@@ -24,7 +24,12 @@ import sqlglot.expressions as exp
 from chdb import ChdbError
 from chdb.session import Session
 
-from provisa.compiler.rls import RuleReadsRowsFunction, qualified_filter, read_rule
+from provisa.compiler.rls import (
+    RuleNameUnanswered,
+    RuleReadsRowsFunction,
+    qualified_filter,
+    read_rule,
+)
 from tests.unit.test_governed_relation_source_name import _physical, _written
 
 _TABLES = [
@@ -84,14 +89,11 @@ _FORMS = [
     ("((s.zones z JOIN s.zones w ON true) AS g JOIN s.trips ON true)", "trips.fare", EVERY),
     ("(s.trips) AS t", "t.fare", EVERY),
     ("(s.trips) AS t", "trips.fare", ROW),
-    # A JOIN's condition reads the items before it and its own, inside a named group too.
+    # A JOIN's condition reads the relations its own join joins, inside a named group too: as
+    # PostgreSQL reads it, none outside its parentheses or its nested join.
     ("(s.zones z JOIN s.trips ON trips.fare > 15) AS g", "16", EVERY),
-    ("(s.zones z JOIN s.zones y ON trips.fare > 15) AS g", "16", ROW),
-    ("(s.zones z JOIN s.zones y ON trips.fare > 15)", "16", ROW),
-    ("(s.zones z JOIN s.zones y ON trips.fare > 15) JOIN s.trips ON true", "16", ROW),
-    ("s.trips JOIN (s.zones z JOIN s.zones y ON trips.fare > 15) ON true", "16", EVERY),
     ("s.zones z JOIN s.zones y ON trips.fare > 15 JOIN s.trips ON true", "16", ROW),
-    ("s.trips JOIN s.zones z JOIN s.zones y ON trips.fare > 15 ON true", "16", EVERY),
+    ("s.trips JOIN s.zones z JOIN s.zones y ON trips.fare > 15 ON true", "16", ROW),
     # Derived tables and LATERAL.
     ("(SELECT * FROM s.trips) trips", "trips.fare", EVERY),
     ("((SELECT * FROM s.trips)) trips", "trips.fare", EVERY),
@@ -115,6 +117,13 @@ _FUNCTION_FORMS = [
     "generate_series(1, 16) AS trips(fare)",
     "(s.zones z CROSS JOIN generate_series(1, 16) AS trips(fare))",
     "(s.trips CROSS JOIN unnest(ARRAY[trips.fare]) AS u(x))",
+]
+#: A group's condition on a column of none of its relations: refused by name (REQ-039).
+_OPEN_FORMS = [
+    "(s.zones z JOIN s.zones y ON trips.fare > 15) AS g",
+    "(s.zones z JOIN s.zones y ON trips.fare > 15)",
+    "(s.zones z JOIN s.zones y ON trips.fare > 15) JOIN s.trips ON true",
+    "s.trips JOIN (s.zones z JOIN s.zones y ON trips.fare > 15) ON true",
 ]
 _RULES = [
     (f"EXISTS (SELECT 1 FROM {item} WHERE {value} > 15)", kept) for item, value, kept in _FORMS
@@ -192,10 +201,10 @@ _RULES += [
 
 #: The columns of each table, as the model registers them: a bare name inside a rule's subquery
 #: is read of a relation the model says has it, or of the row (REQ-1676).
-_COLUMNS = {"trips": {"id", "fare"}, "zones": {"id", "name"}}
+_COLUMNS = {"trips": ["id", "fare"], "zones": ["id", "name"]}
 
 
-def _columns_of(table: exp.Table) -> set[str] | None:
+def _columns_of(table: exp.Table) -> list[str] | None:
     return _COLUMNS.get(table.name) if table.db == "s" else None
 
 
@@ -208,6 +217,7 @@ def _ruled(rule: str) -> exp.Select:
         names=frozenset({"trips", "s.trips"}),
         columns_of=_columns_of,
         row={name: name for name in _COLUMNS["trips"]},
+        in_order=_columns_of,
     )
     return exp.select("id").from_(f"s.trips AS {row}").where(where).order_by("id")
 
@@ -228,6 +238,12 @@ def test_a_rules_qualified_column_is_read_of_the_relation_it_names(rule, kept):
 def test_rows_a_function_gives_are_refused_by_name(item):
     with pytest.raises(RuleReadsRowsFunction, match="a function that returns rows"):
         _ruled(f"EXISTS (SELECT 1 FROM {item} WHERE 1 = 1)")
+
+
+@pytest.mark.parametrize("item", _OPEN_FORMS)
+def test_a_groups_condition_on_a_column_it_does_not_give_is_refused_by_name(item):
+    with pytest.raises(RuleNameUnanswered, match="'trips.fare', in an ON of a parenthesised join"):
+        _ruled(f"EXISTS (SELECT 1 FROM {item} WHERE 16 > 15)")
 
 
 def _of_a_group(rule: str) -> bool:
@@ -291,8 +307,8 @@ async def test_a_governed_statement_keeps_the_rows_a_rule_over_a_group_keeps(mon
 
 
 @pytest.mark.asyncio
-async def test_clickhouse_serves_nothing_under_a_rule_over_a_group(monkeypatch, clickhouse):
+async def test_clickhouse_keeps_the_rows_a_rule_over_a_group_keeps(monkeypatch, clickhouse):
     for sql in _STATEMENTS:
-        for rule in _OVER_A_GROUP:
+        for rule, kept in _OVER_A_GROUP.items():
             text = _written(await _physical(monkeypatch, sql, rule), "clickhouse")
-            assert _on_clickhouse(clickhouse, text) is None, (sql, rule)
+            assert _on_clickhouse(clickhouse, text) == kept, (sql, rule)

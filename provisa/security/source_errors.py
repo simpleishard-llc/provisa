@@ -353,6 +353,10 @@ _ABSENT = re.compile(
 _ADDED = re.compile(r"\s*\n(?:DETAIL|HINT|CONTEXT|QUERY|WHERE|LINE \d+):.*", re.DOTALL)
 
 
+#: The line of its statement libpq repeats under an error's message.
+_LINE = re.compile(r"\nLINE \d+: ")
+
+
 class _Failed(NamedTuple):
     """What failed, in the names the database gives it."""
 
@@ -1634,7 +1638,10 @@ def _marked_on_the_wire(
 
 def _told_postgres(exc: Exception, fields: Mapping[str, str | None], names: _Names) -> Exception:
     said = _postgres_said(fields, names)
-    if said == fields["message_primary"] and (_of_the_statement(fields) or str(exc) == said):
+    # A driver's text of an error placed in the statement can repeat the line it is in.
+    quoted = _LINE.search(str(exc)) is not None and _may_hold_rows(names)
+    whole = _of_the_statement(fields) and not quoted
+    if said == fields["message_primary"] and (whole or str(exc) == said):
         return exc
     return _made(exc, said, fields["sqlstate"])
 
@@ -1648,6 +1655,23 @@ def _of_the_statement(fields: Mapping[str, str | None]) -> bool:
     return bool(fields["statement_position"]) or fields["source_file"] in _PLANNED_IN
 
 
+def _of_a_value_written_in(sqlstate: str, names: _Names) -> bool:
+    """Whether an error placed in a statement may be of a row's value: one of a value (class 22),
+    of a statement a table's rows are written in, or of a role's that is not known here."""
+    if sqlstate[:2] != "22" or (names.statement is None and not names.of_a_role):
+        return False
+    return _may_hold_rows(names)
+
+
+def _may_hold_rows(names: _Names) -> bool:
+    """Whether the text of the statement an error is of may have a row's values in it: a table's
+    rows are written there, or the statement is not known here. A driver that writes the values it
+    is given into the text it sends (psycopg2) has each of them there, as a constant is."""
+    from provisa.cache.values_cte import holds_rows
+
+    return names.statement is None or holds_rows(names.statement.text)
+
+
 def _postgres_said(fields: Mapping[str, str | None], names: _Names) -> str:
     """What is said of an error with PostgreSQL's ``fields``."""
     sqlstate, message = fields["sqlstate"] or "", fields["message_primary"] or ""
@@ -1658,7 +1682,7 @@ def _postgres_said(fields: Mapping[str, str | None], names: _Names) -> str:
     if fields["source_function"] == "exec_stmt_raise":
         # A trigger's or a function's own RAISE: its author's text, which may quote the row.
         return f"a routine of the source refused the statement (SQLSTATE {sqlstate})"
-    if _of_the_statement(fields):
+    if _of_the_statement(fields) and not _of_a_value_written_in(sqlstate, names):
         return message
     connection = _sentence(message)
     if connection is not None:

@@ -179,7 +179,8 @@ def test_an_aggregate_over_a_hop_between_two_nodes_held(con, columns):  # noqa: 
 @pytest.mark.parametrize("columns", PAIRS)
 def test_a_paths_length_is_aggregated(con, columns):  # noqa: F811
     edges = _edges(columns)
-    pairs = sum(a[0] == b[0] for a in edges for b in edges)
+    # Two edges of a paper, never one twice: a MATCH takes a relationship once (issue #443).
+    pairs = sum(a[0] == b[0] and i != j for i, a in enumerate(edges) for j, b in enumerate(edges))
     got = _answer(
         con,
         columns,

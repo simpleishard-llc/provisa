@@ -6,19 +6,20 @@
 use std::ffi::c_int;
 use std::sync::Arc;
 
+use encoder_cells::shapes::holds_list_of;
+pub use encoder_cells::shapes::Unwritten;
 use ops_pgexec::libpq::libpq;
 use ops_pgexec::RawResult;
 use pyo3::prelude::*;
 
-use crate::convert::Mode;
+use crate::convert::{JsonPaths, Mode};
 use crate::field::{self, FieldWriter};
 use crate::graph;
 use crate::nest::{Batch, Col};
 use crate::pgraw::PgRead;
-use crate::pyval::Error;
 pub use crate::pyval::P as Plain;
 pub use crate::rows::Kind;
-use crate::{sparql, spec_of, surfaces, ColumnTuple, Document, Source, Writes};
+use crate::{prepare, sparql, spec_of, surfaces, ColumnTuple, Document, Source, Writes};
 
 /// The rows taken from the source at a time. A row with a list PostgreSQL wrote as JSON has no
 /// bound of its own, so few of those are.
@@ -63,24 +64,6 @@ pub struct KeptField {
     list_limit: Option<usize>,
 }
 
-/// Why rows were not written.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Unwritten {
-    /// The result is not as the plan's own was: nothing of these rows is written.
-    Python,
-    /// Python refuses them too, in these words.
-    Refused(String),
-}
-
-impl From<Error> for Unwritten {
-    fn from(e: Error) -> Self {
-        Self::Refused(match e {
-            Error::Value(said) | Error::ResponseRefused(said) | Error::ValueRefused(_, said) => said,
-            Error::ODataRefused(_, _, said) => said,
-        })
-    }
-}
-
 /// What a field's rows said.
 #[derive(Debug, Default)]
 pub struct KeptRows {
@@ -92,19 +75,26 @@ pub struct KeptRows {
     pub joined: Vec<(String, u64)>,
 }
 
+/// The columns of a data route's statement, as `KeptField::of_statement` is given them.
+pub fn statement_columns(columns: Vec<(String, bool, bool)>, exact: bool) -> Vec<Col> {
+    let paths = Arc::new(JsonPaths { exact, ..JsonPaths::default() });
+    let column = |(field, integer, json)| Col {
+        field,
+        nested_in: None,
+        one_to_many: false,
+        is_agg: false,
+        mode: if json { Mode::Json(paths.clone()) } else { Mode::Response { integer, exact } },
+        row_id: None,
+    };
+    columns.into_iter().map(column).collect()
+}
+
 impl KeptField {
     /// The rows of a data route's statement (`/data/sql`), each column by its name, whether its values
-    /// are written as integers, and the form of its decimals: as `json_response.dumps` writes them.
-    pub fn of_statement(columns: Vec<(String, bool)>, exact: bool, read: Vec<(u32, Kind)>) -> Self {
-        let column = |(field, integer)| Col {
-            field,
-            nested_in: None,
-            one_to_many: false,
-            is_agg: false,
-            mode: Mode::Response { integer, exact },
-            row_id: None,
-        };
-        Self { spec: columns.into_iter().map(column).collect(), shape: Shape::Rows(None, field::DEPTH), columns: read, json: Vec::new(), list_limit: None }
+    /// are written as integers, whether as the JSON their text holds (REQ-1965), and the form of its
+    /// decimals: as `json_response.dumps` writes them.
+    pub fn of_statement(columns: Vec<(String, bool, bool)>, exact: bool, read: Vec<(u32, Kind)>) -> Self {
+        Self::over(statement_columns(columns, exact), Shape::Rows(None, field::DEPTH), read)
     }
 
     /// The rows of a Cypher read, each column by its name and what it holds; None when one is of a
@@ -288,7 +278,7 @@ impl KeptWriter {
     /// Writes the next rows to `out`, given as each column's values (REQ-2444: a source with no
     /// libpq result). A field is given all its rows one way or the other.
     pub fn push_values(&mut self, columns: Vec<Vec<Plain<'static>>>, out: &mut Vec<u8>) -> Result<(), Unwritten> {
-        let batches = |columns| Source::Rows(vec![columns]).prepare(&self.field.spec);
+        let batches = |columns| prepare(Source::Rows(vec![columns]), &self.field.spec);
         match &mut self.state {
             State::Rows(writer) => out.append(&mut writer.push(&batches(columns)?)?),
             State::One(writer, held) => held.append(&mut writer.push(&batches(columns)?)?),
@@ -320,7 +310,7 @@ impl KeptWriter {
                 // Freed where they are written.
                 let held = std::mem::take(held);
                 let batches = if held.is_empty() {
-                    Source::Rows(std::mem::take(&mut self.values)).prepare(&self.field.spec)?
+                    prepare(Source::Rows(std::mem::take(&mut self.values)), &self.field.spec)?
                 } else {
                     self.field.read(&held, self.zone.as_deref())?
                 };
@@ -387,12 +377,12 @@ impl KeptField {
         let Some(limit) = self.list_limit else { return Ok(false) };
         let read = self.raw(std::slice::from_ref(rows), zone)?;
         let columns = read.columns().map_err(|_| Unwritten::Python)?;
-        Ok(columns.iter().flat_map(|(cells, _borrowed)| cells).flatten().any(|cell| graph::holds_list_of(cell, limit)))
+        Ok(columns.iter().flat_map(|(cells, _borrowed)| cells).flatten().any(|cell| holds_list_of(cell, limit)))
     }
 
     /// The cells of `rows`, which hold them for as long as the batches are used.
     fn read(&self, rows: &[Arc<RawResult>], zone: Option<&str>) -> Result<Vec<Batch>, Unwritten> {
-        Ok(Source::Pg(self.raw(rows, zone)?).prepare(&self.spec)?)
+        Ok(prepare(Source::Pg(self.raw(rows, zone)?), &self.spec)?)
     }
 
     fn raw(&self, rows: &[Arc<RawResult>], zone: Option<&str>) -> Result<PgRead, Unwritten> {

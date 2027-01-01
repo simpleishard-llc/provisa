@@ -381,3 +381,15 @@ def test_in_a_code_images_layout_duckdb_reads_the_host_through_binary_copy(image
     assert db.execute(
         'SELECT id, "customerName" FROM shop.public.orders WHERE _nf_n = 3 ORDER BY id'
     ).fetchall() == [(0, "zeta"), (1, "acme"), (2, "zeta")]
+
+
+@pytest.mark.parametrize("prepare", [True, False])
+def test_parameters_beside_each_other_are_read_as_postgresql_reads_them(host, prepare):
+    """REQ-913: psycopg writes ``IN (%s,%s,%s)`` as ``IN ($1,$2,$3)``."""
+    with psycopg.connect(_dsn(*host), autocommit=True) as conn:
+        read = conn.execute(
+            "SELECT id FROM public.orders WHERE _nf_n = 5 AND id IN (%s,%s,%s) ORDER BY id",
+            (1, 2, 9),
+            prepare=prepare,
+        )
+        assert read.fetchall() == [(1,), (2,)]

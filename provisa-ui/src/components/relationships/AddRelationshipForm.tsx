@@ -20,6 +20,7 @@ import {
   unpairedKeys,
   type RelForm,
 } from "./relationship-types";
+import { MaterializeRequestNotice } from "../requests/MaterializeRequestNotice";
 import { KeyColumnsSelect } from "./KeyColumnsSelect";
 import { KeyColumnSizes } from "./KeyColumnSizes";
 import { FormChecks, FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
@@ -35,6 +36,10 @@ interface AddRelationshipFormProps {
   problem: string;
   /** REQ-2249: a code resolver set being changed: its id and resolver kind stay as they are. */
   changingResolver?: boolean;
+  /** REQ-2516: saving the set makes its matches, a materialized view, or changes their query. */
+  rewritesMatches?: boolean;
+  /** The relationship is between two tables: no other kind of target is offered. */
+  tablesOnly?: boolean;
   onSave: () => void;
   onCancel: () => void;
 }
@@ -54,9 +59,12 @@ export function AddRelationshipForm({
   onSave,
   onCancel,
   changingResolver = false,
+  rewritesMatches = false,
+  tablesOnly = false,
 }: AddRelationshipFormProps) {
   const { t } = useTranslation();
 
+  const resolverSource = tables.find((tbl) => tableRef(tbl) === form.sourceTableId);
   const tableOptions = tables.map((tbl) => ({ value: tableRef(tbl), label: tableRef(tbl) }));
   const sourceColumnOptions = (
     tables.find((tbl) => tableRef(tbl) === form.sourceTableId)?.columns ?? []
@@ -125,35 +133,37 @@ export function AddRelationshipForm({
           sizes={form.keySizes}
           onChange={(keySizes) => setForm({ ...form, keySizes })}
         />
-        <FormField size="medium">
-          <Select
-            label={t("addRelationshipForm.targetTypeLabel")}
-            data={[
-              { value: "table", label: t("addRelationshipForm.targetTypeTable") },
-              { value: "function", label: t("addRelationshipForm.targetTypeFunction") },
-              { value: "resolver", label: t("addRelationshipForm.targetTypeResolver") },
-            ]}
-            value={form.targetType}
-            allowDeselect={false}
-            disabled={changingResolver}
-            onChange={(v) =>
-              setForm({
-                ...form,
-                targetType: (v ?? "table") as RelForm["targetType"],
-                // A function and a code resolver read one source column.
-                sourceColumn: oneColumn(form.sourceColumn),
-                targetTableId: "",
-                targetColumn: "",
-                targetFunctionName: "",
-                functionArg: "",
-                resolver: "",
-                sourceMatch: "",
-                targetMatch: "",
-              })
-            }
-            data-testid="rel-form-target-type"
-          />
-        </FormField>
+        {!tablesOnly && (
+          <FormField size="medium">
+            <Select
+              label={t("addRelationshipForm.targetTypeLabel")}
+              data={[
+                { value: "table", label: t("addRelationshipForm.targetTypeTable") },
+                { value: "function", label: t("addRelationshipForm.targetTypeFunction") },
+                { value: "resolver", label: t("addRelationshipForm.targetTypeResolver") },
+              ]}
+              value={form.targetType}
+              allowDeselect={false}
+              disabled={changingResolver}
+              onChange={(v) =>
+                setForm({
+                  ...form,
+                  targetType: (v ?? "table") as RelForm["targetType"],
+                  // A function and a code resolver read one source column.
+                  sourceColumn: oneColumn(form.sourceColumn),
+                  targetTableId: "",
+                  targetColumn: "",
+                  targetFunctionName: "",
+                  functionArg: "",
+                  resolver: "",
+                  sourceMatch: "",
+                  targetMatch: "",
+                })
+              }
+              data-testid="rel-form-target-type"
+            />
+          </FormField>
+        )}
         {form.targetType === "resolver" ? (
           <>
             <FormField size="medium">
@@ -285,7 +295,8 @@ export function AddRelationshipForm({
                   { value: "one-to-many", label: t("addRelationshipForm.cardinalityOneToMany") },
                   { value: "one-to-one", label: t("addRelationshipForm.cardinalityOneToOne") },
                 ]}
-                value={form.cardinality}
+                placeholder={t("addRelationshipForm.selectPlaceholder")}
+                value={form.cardinality || null}
                 allowDeselect={false}
                 onChange={(v) => setForm({ ...form, cardinality: v ?? "many-to-one" })}
                 data-testid="rel-form-cardinality"
@@ -316,13 +327,26 @@ export function AddRelationshipForm({
             </FormChecks>
           </>
         )}
+        <MaterializeRequestNotice
+          view={
+            rewritesMatches && resolverSource && form.targetTableId
+              ? {
+                  domainId: resolverSource.domainId,
+                  reads: [form.sourceTableId, form.targetTableId],
+                }
+              : null
+          }
+        />
         <FormFooter
           panel
           problem={problem || undefined}
           onSave={onSave}
           saving={saving === "new"}
           onCancel={onCancel}
-          saveProps={{ "data-testid": "rel-form-save", disabled: unpaired !== null }}
+          saveProps={{
+            "data-testid": "rel-form-save",
+            disabled: unpaired !== null || !form.cardinality,
+          }}
         />
       </FormLayout>
     </div>

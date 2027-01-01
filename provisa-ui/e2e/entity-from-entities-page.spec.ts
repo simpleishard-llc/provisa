@@ -107,6 +107,7 @@ const VESSEL = {
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-12-24T10:00:00Z",
   domains: ["pet-store"],
@@ -175,7 +176,10 @@ async function serve(page: Page) {
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/vessel/golden",
-    (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: [], built: true } }),
+    (route) =>
+      route.fulfill({
+        json: { views: [], hidden_count: 0, domains: [], request_domains: [], built: true },
+      }),
   );
   await serveRecordsTab(page, "vessel");
   return posted;

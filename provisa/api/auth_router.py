@@ -20,7 +20,11 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import delete, func, insert, select, update
 
-from provisa.api.admin._platform_guard import refuse_token_for_another_env
+from provisa.api.admin._platform_guard import (
+    is_unsecured,
+    is_unsecured_user,
+    refuse_token_for_another_env,
+)
 from provisa.api.errors import ApiError
 from provisa.auth.models import verified_email
 from provisa.auth.scram_store import write_verifier
@@ -41,6 +45,7 @@ from provisa.core.org_invite import (
 )
 from provisa.core.org_membership import (
     JOINED_VIA_INVITE,
+    clear_auto_join_suppression,
     membership_values,
 )
 from provisa.core.secrets import resolve_secrets
@@ -186,8 +191,9 @@ async def me(request: Request):
             for r in org_rows
         ],
         "assignments": assignments,
-        # REQ-1528: what the caller holds by OWNING the environment this request is bound to --
-        # the same set the capability check reads, so the UI offers what the server will accept.
+        # REQ-1528: what OWNING the environment this request is bound to confers, whatever roles the
+        # request acts as: the UI reads this once and adds it while every role held is acted as, by
+        # the capability check's own rule (AuthIdentity.owner_rights).
         "env_capabilities": sorted(identity.env_capabilities),
         # REQ-2057: the derived roles the caller holds, which a request names like any role.
         "derived_roles": [
@@ -349,17 +355,10 @@ async def superuser_password(body: SuperuserPasswordRequest):
 @router.get("/provider-type")  # REQ-120
 async def provider_type():
     from provisa.api.app import state
+    from provisa.auth.wiring import auth_setting, sign_in_now
 
-    cfg = getattr(state, "config", None)
-    auth_cfg = getattr(cfg, "auth", None) if cfg else None
-    if auth_cfg is None:
-        return {"provider": None}
-    provider = (
-        auth_cfg.get("provider")
-        if isinstance(auth_cfg, dict)
-        else getattr(auth_cfg, "provider", None)
-    )
-    return {"provider": provider}
+    auth_cfg = sign_in_now(state)
+    return {"provider": None if auth_cfg is None else auth_setting(auth_cfg, "provider")}
 
 
 @router.get("/license-status")  # REQ-1137
@@ -595,7 +594,7 @@ async def _auto_join_offers(request: Request) -> list[dict]:
     if not state.multitenancy:
         return []
     identity = getattr(request.state, "identity", None)
-    if identity is None or identity.user_id == "anonymous":
+    if identity is None or is_unsecured(identity):
         return []
     email = verified_email(identity)
     if not email:
@@ -703,17 +702,12 @@ class RegisterRequest(BaseModel):
 @router.post("/register")  # REQ-124
 async def register(body: RegisterRequest, request: Request):
     from provisa.api.app import state
+    from provisa.auth.wiring import auth_setting
 
-    cfg = getattr(state, "config", None)
-    auth_cfg = getattr(cfg, "auth", None) if cfg else None
-    if auth_cfg is None:
-        return {"detail": "Auth not configured"}, 400
-    provider = (
-        auth_cfg.get("provider")
-        if isinstance(auth_cfg, dict)
-        else getattr(auth_cfg, "provider", None)
-    )
-    if provider != "basic":
+    # The auth in force, as the middleware that let this request through reads it: another worker's
+    # setup may have turned sign-in on since this one loaded its config (REQ-120).
+    auth_cfg = state.auth_config
+    if auth_cfg is None or auth_setting(auth_cfg, "provider") != "basic":
         raise ApiError(
             400,
             "auth.registration_basic_only",
@@ -721,12 +715,7 @@ async def register(body: RegisterRequest, request: Request):
         )
     # REQ-1265: a deployment whose only sign-in is the break-glass account (the chart's
     # auth.provider: local) creates no other accounts.
-    allow_registration = (
-        auth_cfg.get("allow_registration", True)
-        if isinstance(auth_cfg, dict)
-        else getattr(auth_cfg, "allow_registration", True)
-    )
-    if not allow_registration:
+    if not auth_setting(auth_cfg, "allow_registration"):
         raise ApiError(403, "auth.registration_disabled", "Account registration is turned off")
 
     import bcrypt
@@ -741,9 +730,7 @@ async def register(body: RegisterRequest, request: Request):
     # deployment's users: it needs user_management, as creating one at /admin/users does. Being
     # signed in alone creates nothing.
     identity = getattr(request.state, "identity", None)
-    authenticated = (
-        identity is not None and getattr(identity, "user_id", "anonymous") != "anonymous"
-    )
+    authenticated = identity is not None and not is_unsecured(identity)
     if authenticated:
         from provisa.api.admin.capabilities import require_capability_request
         from provisa.core.request_context import current_org
@@ -894,7 +881,7 @@ async def redeem_invite(body: RedeemInviteRequest, request: Request):
     from provisa.api.app import state
 
     identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if identity is None or is_unsecured(identity):
         raise ApiError(
             401, "auth.redeem_auth_required", "Authentication required to redeem an invite"
         )
@@ -979,6 +966,8 @@ async def redeem_invite(body: RedeemInviteRequest, request: Request):
         )
         assert role_rt.model_db is not None
         await seat_redeemed_roles(role_rt.model_db, user_id, role_id)
+        # REQ-1306: an invitation outranks an earlier departure from the org.
+        await clear_auto_join_suppression(admin_db, user_id, invite["org_id"])
         await _record_redeemed(invite["org_id"], pinned_env, user_id)
         # REQ-1599: an invitation is the other way platform_admin is conferred, and a new administrator
         # is owed the sandbox org the same as the claimant is.
@@ -1012,7 +1001,7 @@ async def delete_sandbox_account(request: Request):
 
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None) if identity is not None else None
-    if user_id in (None, "anonymous"):
+    if user_id is None or is_unsecured_user(user_id):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     refuse_token_for_another_env(request)
 
@@ -1068,7 +1057,7 @@ async def update_profile(body: ProfileUpdate, request: Request):
     from provisa.api.app import state
 
     identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if identity is None or is_unsecured(identity):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     # REQ-1503: the profile is the account's, which a token issued for another environment than
     # prod does not reach.
@@ -1125,7 +1114,7 @@ async def delete_account(request: Request, confirm: str | None = None):
 
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None) if identity is not None else None
-    if user_id in (None, "anonymous"):
+    if user_id is None or is_unsecured_user(user_id):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     # REQ-1503: the account leaves every org with it, which a token issued for another
     # environment than prod does not reach, as setting one's own password and leaving one org.

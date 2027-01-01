@@ -38,6 +38,7 @@ const PARTY = {
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-12-03T10:00:00Z",
   // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org
@@ -81,7 +82,10 @@ for (const width of [1280, 1900]) {
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/party/golden",
-      (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: [], built: true } }),
+      (route) =>
+        route.fulfill({
+          json: { views: [], hidden_count: 0, domains: [], request_domains: [], built: true },
+        }),
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/party",

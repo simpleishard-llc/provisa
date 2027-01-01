@@ -14,12 +14,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import secrets
 from typing import TYPE_CHECKING
 
 import bcrypt
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import func, insert, select
 
@@ -191,7 +192,9 @@ def _idp_config_update(provider: str) -> tuple[dict, bool] | None:
         # basic and every other IdP: the configured principal is org_admin (REQ-1297: 'admin' is a
         # retired role id). Single-tenant apply_tenancy_role_grants also grants org_admin
         # platform_settings, so this one role reaches the deployment settings as well as the org's data.
-        auth_section["default_assignments"] = [{"role_id": "org_admin", "domain_id": "*"}]
+        auth_section["default_assignments"] = _default_assignments(
+            _multitenant() or bool(cfg.get("multitenancy"))
+        )
 
     # REQ-124: same signing key the wizard writes — PROVISA_IDP=basic skips the wizard entirely,
     # and without a secret the browser's /auth/login answers 503. REQ-1472: written for every
@@ -204,6 +207,13 @@ def _idp_config_update(provider: str) -> tuple[dict, bool] | None:
     if _multitenant():
         cfg["multitenancy"] = True
     return cfg, True
+
+
+def _default_assignments(several_organizations: bool) -> list[dict[str, str]]:
+    """What a person granted no role holds on the deployment setup makes. With one organization,
+    everyone who signs in is its administrator. With several, nothing: a person holds in each what
+    that organization grants them."""
+    return [] if several_organizations else [{"role_id": "org_admin", "domain_id": "*"}]
 
 
 def _multitenant() -> bool:
@@ -450,25 +460,58 @@ async def _store_domain_choice(
 async def _build_configured(cfg_path: "Path", cfg: dict) -> None:  # REQ-120, REQ-539
     """Write ``cfg``, whose auth section is what says the deployment is set up, and build on it.
     A build that fails leaves the deployment still to be set up: the config file and the auth in
-    force are put back as they were and the failure is raised, so setup can be run again."""
+    force are put back as they were and the failure is raised, so setup can be run again.
+    The same holds when the other workers could not be told. Once they were, or may have been, the
+    file stays whatever becomes of the request: they sign people in by it.
+
+    Returns once every other worker has the sign-in ``cfg`` configures, or refuses its callers
+    (``provisa/auth/sign_in_turned_on.py``)."""
     from provisa.api.admin._config_io import write_config
     from provisa.api.app import _load_and_build, state
+    from provisa.auth import sign_in_turned_on
     from provisa.auth.wiring import bind_auth_config
     from provisa.core.config_location import note_config_changed
+    from provisa.core.request_deadline import to_its_end
 
+    turns_on = _auth_enabled(cfg["auth"])
     before = cfg_path.read_bytes() if cfg_path.exists() else None
     auth_before = state.auth_config
-    write_config(cfg_path, cfg)
-    try:
-        await _load_and_build(str(cfg_path))
-    except BaseException:
+
+    def _undo() -> None:
         if before is None:
             cfg_path.unlink()
         else:
             cfg_path.write_bytes(before)
         note_config_changed()
         bind_auth_config(state, auth_before)
+
+    announcing = False
+
+    async def _announce_or_undo() -> None:
+        nonlocal announcing
+        announcing = True  # from here on this says whether the file goes back, not the request
+        try:
+            await sign_in_turned_on.announce(state)
+        except sign_in_turned_on.NotAnswered:
+            raise
+        except BaseException:
+            _undo()
+            raise
+
+    write_config(cfg_path, cfg)
+    try:
+        await _load_and_build(str(cfg_path))
+        if turns_on:
+            await to_its_end(_announce_or_undo())
+    except sign_in_turned_on.NotAnswered as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except BaseException:
+        if not announcing:
+            _undo()
         raise
+    if turns_on:
+        # Past the undo: the others have been told.
+        await asyncio.sleep(sign_in_turned_on.KNOWN_WITHIN_S)
 
 
 @router.post("/")
@@ -526,10 +569,13 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
         await _build_configured(cfg_path, cfg)
         return {"success": True, "provider": "none"}
 
+    cfg = read_config_for_setup()
+    if body.mode == "multi":
+        cfg["multitenancy"] = True
     auth_section: dict = {
         "provider": body.provider,
         "assignments_source": "provisa",
-        "default_assignments": [{"role_id": "org_admin", "domain_id": "*"}],
+        "default_assignments": _default_assignments(bool(cfg.get("multitenancy"))),
     }
 
     if body.provider == "basic":
@@ -575,6 +621,10 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
             # REQ-1105: only a single-tenant admin holds data. A multi-mode setup seats a platform
             # admin, which is control-plane only, so nothing is named there.
             _name_local_mcp_principal(admin_db, admin_id)
+        else:
+            # The platform administrator is the one who claims the slot at first sign-in
+            # (REQ-1290); the account made above is the only one there is to do it.
+            auth_section["bootstrap_superadmin"] = True
         # REQ-124: the browser exchanges its password for a signed session token at
         # /auth/login, so the basic provider needs a signing key from the moment setup
         # writes the config — otherwise the first sign-in from the UI answers 503.
@@ -593,7 +643,6 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
         auth_section["firebase"] = _firebase_section(project_id)
 
     cfg_path = config_path()
-    cfg = read_config_for_setup()
     cfg["auth"] = auth_section
     _apply_naming(cfg)
     await _store_chosen_mode()

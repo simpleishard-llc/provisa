@@ -290,6 +290,7 @@ def plane(monkeypatch):
         return None
 
     state = SimpleNamespace(
+        auth_middleware_active=False,  # no sign-in configured (AppState.auth_middleware_active)
         model_db=SimpleNamespace(acquire=acquire),
         graphql_remote_sources=held_remote({}),
         multitenancy=False,

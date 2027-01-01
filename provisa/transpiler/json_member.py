@@ -22,6 +22,10 @@ infinities as text. Beside it, as a column of the answer itself is written: a si
 string of its exact digits, money a number, an interval its ISO 8601 duration, and a timetz's
 offset has its minutes. A sized decimal the answer writes as a number is marked ``DIGITS``.
 
+A PostGIS value is its WKT without its SRID, as a column of the answer is (``ir_types.POSTGIS``):
+PostgreSQL's own JSON of a geometry is a GeoJSON object, and of a geography its hex EWKB. A replica
+holds the WKT already, so its column goes in as it is (``native_json.strip_native_json``).
+
 ``FORMS`` names a kind only where the engine's own JSON of it is not already that form (on
 ClickHouse a timetz, which it holds as text). A form casts what it reads where a masked column may
 stand: a mask reads as an untyped NULL."""
@@ -32,7 +36,7 @@ from __future__ import annotations
 
 import sqlglot.expressions as exp
 
-from provisa.core.ir_types import to_ir
+from provisa.core.ir_types import POSTGIS, to_ir
 from provisa.transpiler.form_templates import fill
 
 MARKER = "provisa_json_member"
@@ -52,6 +56,7 @@ KINDS = frozenset(
         "timetz",
         "interval",
         "bytea",
+        *POSTGIS,
     }
 )
 
@@ -60,6 +65,11 @@ KINDS = frozenset(
 #: a string inside the JSON of the term, never its parsed members (whose digits a reader loses). An
 #: engine with no form here holds the column as text already or hands over the JSON itself.
 JSON_TEXT = "json_text"
+
+
+#: REQ-1929: a field read out of a JSON column (``col -> 'key'``), the JSON it holds. An engine with
+#: no form here puts JSON in a JSON object as what it is.
+JSON_VALUE = "json_value"
 
 
 #: REQ-2171 (JSON FORM SETTINGS): a decimal answered as the JSON number of its exact digits. Only
@@ -322,6 +332,7 @@ FORMS: dict[str, dict[str, str]] = {
         "numeric": "CAST(__v AS TEXT)",
         "money": "CAST(__v AS NUMERIC)",
         JSON_TEXT: "CAST(__v AS TEXT)",
+        **dict.fromkeys(POSTGIS, "ST_AsText(__v)"),
         "timetz": r"regexp_replace(CAST(__v AS TEXT), '([+-]\d\d)$', '\1:00')",
         "interval": _interval(
             "CAST(__v AS INTERVAL)",
@@ -359,6 +370,7 @@ FORMS: dict[str, dict[str, str]] = {
     },
     "trino": {
         "numeric": "CAST(__v AS VARCHAR)",
+        JSON_VALUE: JsonText("json_format(__v)"),
         # format() writes a NULL argument as its name.
         "date": f"IF(__v IS NULL, NULL, {_TRINO_DAY} || {_TRINO_ERA})".replace(
             "__v", "CAST(__v AS DATE)"
@@ -374,6 +386,8 @@ FORMS: dict[str, dict[str, str]] = {
         "bytea": r"'\x' || lower(to_hex(__v))",
     },
     "clickhouse": {
+        # Its raw text of a key the object has not is empty.
+        JSON_VALUE: JsonText("nullIf(__v, '')"),
         "numeric": JsonText(
             "if(match(toTypeName(__v), 'Decimal'), concat('\"', toJSONString(__v), '\"'), "
             "toJSONString(__v))"

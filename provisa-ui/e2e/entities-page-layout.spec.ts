@@ -141,7 +141,10 @@ for (const width of [1280, 1900]) {
       ["classification", cls],
       ["entities", ent],
     ] as const) {
-      expect(width - l.add.right, `${name}: add button off the right edge`).toBeGreaterThan(8);
+      // The page's own side margin is 8px (REQ-2277); Entities has the diagram's button after it.
+      expect(width - l.add.right, `${name}: add button off the right edge`).toBeGreaterThanOrEqual(
+        8,
+      );
       expect(
         Math.abs(l.add.middle - l.filter.middle),
         `${name}: add on the filter's line`,

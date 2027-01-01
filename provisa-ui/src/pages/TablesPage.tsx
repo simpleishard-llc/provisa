@@ -112,6 +112,8 @@ import { previewSql, requiredParamColumns } from "../components/nativeParams";
 import { TagControl } from "../components/TagControl";
 import { TableEditForm } from "./tables/TableEditForm";
 import { draftFromRegistration, duplicateOfTable, type Registration } from "./tables/draftTable";
+import { notifySuccess } from "../lib/notifySuccess";
+import { REQUEST_QUEUED } from "../hooks/useMaterializeBecomesRequest";
 import { useCreateTable } from "./tables/useCreateTable";
 import { registeredOf, type Registered } from "./tables/useManyTables";
 import { YourDataStep } from "./tables/YourDataStep";
@@ -777,6 +779,8 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
         setRefusedColumn(refusedColumnOf(outcome.refused));
         return;
       }
+      if (outcome.requested)
+        notifySuccess(serverMessage(outcome.requested, outcome.requested.message));
       // A table registered into a domain the filter has not seen (one with no tables until now)
       // would otherwise stay hidden from the list until a reload.
       ensureDomainChecked(editingTable.domainId);
@@ -964,6 +968,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
           [editingTable.id]: { ...prev[editingTable.id], dirty: false, saving: false },
         }));
       }
+      if (result.code === REQUEST_QUEUED) notifySuccess(serverMessage(result, result.message));
       // Await the reload before clearing the form. The refetches are otherwise fire-and-forget, so
       // the read view (and any editor re-opened from it) would render off the pre-save cache entry
       // and show the values as they were before this save until the refetch happens to land.

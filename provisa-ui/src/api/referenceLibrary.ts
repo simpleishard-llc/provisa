@@ -525,9 +525,10 @@ export interface LibraryCollection {
   uri: string | null;
   /** How many links deep a crawl follows; 0 reads the matched files only. */
   depth: number;
-  /** The schemes and hosts a crawl's links are followed on; empty is the start's own. */
+  /** The schemes a crawl's links are followed on; empty is the start's own. */
   follow_schemes: string[];
-  follow_hosts: string[];
+  /** The regular expression a link's whole host must match; null is the start's own host. */
+  follow_host_pattern: string | null;
   /** A crawl's sign-in to a drive, its credentials secret references. */
   sign_in: CrawlSignIn | null;
   ref: string | null;
@@ -565,7 +566,7 @@ export interface CrawlSignIn {
 interface CrawlFollow {
   depth?: number;
   follow_schemes?: string[];
-  follow_hosts?: string[];
+  follow_host_pattern?: string;
 }
 
 /** A folder or repository to add; an empty glob or excluded list takes the server's default. */

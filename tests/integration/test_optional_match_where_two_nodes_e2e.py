@@ -14,7 +14,8 @@ engine: a real server over real rows in the test stack's PostgreSQL.
 
 People: Ann 40, Bo 30, Cy 50, Di 20; companies: Acme 35, Beta 60. LIKES (Ann->Bo, Ann->Cy, Bo->Cy,
 Cy->Di, and Cy's of a person no longer there) and OWNS (Bo->Acme, Cy->Acme, Cy->Beta, Di->Beta) are
-junction tables, KNOWS (Ann->Bo, Bo->Cy) a column of the person. A condition over two tables that is
+junction tables, KNOWS (Ann->Bo, Bo->Cy) a column of the person. Notes are ABOUT a person by a
+column, and one of Ann's two has no key. A condition over two tables that is
 no equality of a relationship's columns takes the right to relate tables freely, which the role
 reading them holds (REQ-264); a condition over one node takes none, whatever the hops (REQ-603)."""
 
@@ -47,6 +48,8 @@ _DDL = [
     f"CREATE TABLE {_SCHEMA}.firms (id int PRIMARY KEY, name text, age int)",
     f"CREATE TABLE {_SCHEMA}.likes (id int PRIMARY KEY, from_id int, to_id int)",
     f"CREATE TABLE {_SCHEMA}.owns (id int PRIMARY KEY, from_id int, to_id int)",
+    f"CREATE TABLE {_SCHEMA}.notes (id int, name text, about_id int)",
+    f"INSERT INTO {_SCHEMA}.notes VALUES (1, 'kept', 1), (NULL, 'loose', 1), (3, 'lone', 2)",
     f"INSERT INTO {_SCHEMA}.people VALUES (1, 'Ann', 40, 2), (2, 'Bo', 30, 3), "
     "(3, 'Cy', 50, NULL), (4, 'Di', 20, NULL)",
     f"INSERT INTO {_SCHEMA}.firms VALUES (1, 'Acme', 35), (2, 'Beta', 60)",
@@ -135,6 +138,7 @@ def _config() -> dict:
             _table("firms", ["id", "name", "age"]),
             _table("likes", ["id", "from_id", "to_id"]),
             _table("owns", ["id", "from_id", "to_id"]),
+            _table("notes", ["id", "name", "about_id"]),
         ],
         "relationships": [
             _through("LIKES", "likes", "people"),
@@ -147,6 +151,15 @@ def _config() -> dict:
                 "target_column": "id",
                 "cardinality": "many-to-one",
                 "alias": "KNOWS",
+            },
+            {
+                "id": "about",
+                "source_table_id": "notes",
+                "target_table_id": "people",
+                "source_column": "about_id",
+                "target_column": "id",
+                "cardinality": "many-to-one",
+                "alias": "ABOUT",
             },
         ],
         "roles": [
@@ -237,6 +250,13 @@ _STATEMENTS = {
         ("pairs", "known"),
         [(16, 1)],
     ),
+    # A foreign key of a table to itself, read either way: Bo's two, never one there and back.
+    "two relationships of one foreign key": (
+        "MATCH (a:People)-[:KNOWS]-(b:People)-[:KNOWS]-(c:People) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [("Ann", "Bo", "Cy"), ("Cy", "Bo", "Ann")],
+    ),
 }
 
 
@@ -273,6 +293,50 @@ _BOUND_STATEMENTS = {
         "RETURN a.name AS a, b.name AS b, c.name AS c",
         ("a", "b", "c"),
         [("Ann", None, None), ("Bo", "Cy", "Acme"), ("Cy", None, None), ("Di", None, None)],
+    ),
+    # A MATCH takes a relationship once (issue #443): Ann likes two people, the others one each.
+    "two relationships of one junction": (
+        "MATCH (b:People)<-[:LIKES]-(a:People)-[:LIKES]->(c:People) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [("Ann", "Bo", "Cy"), ("Ann", "Cy", "Bo")],
+    ),
+    "three relationships of one junction": (
+        "MATCH (a:People)-[:LIKES]->(b:People)<-[:LIKES]-(c:People)-[:LIKES]->(d:People) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c, d.name AS d",
+        ("a", "b", "c", "d"),
+        [("Bo", "Cy", "Ann", "Bo")],
+    ),
+    # A row with no key is told apart from every row, itself included, as nothing equals a null.
+    "two relationships of one foreign key, a key missing": (
+        "MATCH (n:Notes)-[:ABOUT]->(a:People)<-[:ABOUT]-(m:Notes) "
+        "RETURN n.name AS n, a.name AS a, m.name AS m",
+        ("n", "a", "m"),
+        [("kept", "Ann", "loose"), ("loose", "Ann", "kept"), ("loose", "Ann", "loose")],
+    ),
+    "two relationships of one junction, or none": (
+        "MATCH (a:People) OPTIONAL MATCH (a)-[:LIKES]->(b:People)<-[:LIKES]-(c:People) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [("Ann", "Cy", "Bo"), ("Bo", "Cy", "Ann"), ("Cy", None, None), ("Di", None, None)],
+    ),
+    "two relationships of one foreign key, or none": (
+        "MATCH (a:People) OPTIONAL MATCH (a)-[:KNOWS]->(b:People)<-[:KNOWS]-(c:People) "
+        "RETURN a.name AS a, b.name AS b, c.name AS c",
+        ("a", "b", "c"),
+        [(n, None, None) for n in ("Ann", "Bo", "Cy", "Di")],
+    ),
+    "two relationships of one junction, counted": (
+        "MATCH (a:People) RETURN a.name AS a, "
+        "COUNT { (a)-[:LIKES]->(b:People)<-[:LIKES]-(c:People) } AS n",
+        ("a", "n"),
+        [("Ann", 1), ("Bo", 1), ("Cy", 0), ("Di", 0)],
+    ),
+    "two relationships of one junction exist": (
+        "MATCH (a:People) WHERE EXISTS { (a)-[:LIKES]->(b:People)<-[:LIKES]-(c:People) } "
+        "RETURN a.name AS a",
+        ("a",),
+        [("Ann",), ("Bo",)],
     ),
 }
 

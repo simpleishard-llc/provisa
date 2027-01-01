@@ -15,6 +15,7 @@ the type it serves (test_openapi_code_source.py and its neighbours)."""
 # Requirements: REQ-2267
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import time
@@ -28,10 +29,12 @@ from provisa.codesource.connectors import PROGRAM
 from provisa.openapi.code_source import OpenAPICode, write_code
 from tests.openapi_worker import (
     HOLD,
+    Linked,
     Refusal,
     Remote,
     Served,
     remote,  # noqa: F401 -- fixture
+    remote_api,
     serve,  # noqa: F401 -- fixture
 )
 
@@ -159,3 +162,63 @@ def test_the_operations_are_the_items_the_manifest_declares(tmp_path):
     operations = json.loads(json.dumps(code.operations()))
     names = {e.name for e in code.manifest().exports if e.kind != "discover"}
     assert names == {*operations["tables"], *operations["queries"], *operations["commands"]}
+
+
+@pytest.mark.parametrize("auth", ["api_key", "bearer"])
+def test_a_next_page_carries_the_credential_at_the_sources_own_address(
+    tmp_path,
+    remote: Remote,  # noqa: F811
+    serve,  # noqa: F811
+    auth,
+):
+    """The next page the Link header names is read; at another address, without the credential."""
+    given = {
+        "api_key": {
+            "type": "api_key",
+            "api_key": "${secret:K}",
+            "header_name": "X-Api-Key",
+            "location": "header",
+        },
+        "bearer": {"type": "bearer", "token": "${secret:K}"},
+    }[auth]
+    spec = copy.deepcopy(_SPEC)
+    spec["paths"]["/orders"]["get"]["responses"]["200"]["headers"] = {
+        "Link": {"schema": {"type": "string"}}
+    }
+    write_code(tmp_path / "code", source_id="shop", spec=spec, base_url=remote.url, auth=given)
+    served = serve(tmp_path / "code", credential="value-1")
+    with remote_api() as other:
+        remote.answer("GET", "/orders", Linked([{"id": 1}], f"{remote.url}/orders/2"))
+        remote.answer("GET", "/orders/2", Linked([{"id": 2}], f"{other.url}/orders/3"))
+        other.answer("GET", "/orders/3", Linked([{"id": 3}], f"{remote.url}/orders/4"))
+        remote.answer("GET", "/orders/4", [{"id": 4}])
+        assert [r["id"] for r in served.table("list_orders")] == [1, 2, 3, 4]
+    assert ["value-1" in str(c.headers) for c in remote.calls] == [True, True, True]
+    assert ["value-1" in str(c.headers) for c in other.calls] == [False]
+    assert other.calls[0].headers["user-agent"] == remote.calls[0].headers["user-agent"]
+
+
+@pytest.mark.parametrize("auth", [{"type": "bearer", "token": "${secret:K}"}, None])
+def test_a_next_page_elsewhere_that_asks_for_the_credential_says_it_was_withheld(
+    tmp_path,
+    remote: Remote,  # noqa: F811
+    serve,  # noqa: F811
+    auth,
+):
+    """A source with no credential has none to withhold, and its refusal says nothing of one."""
+    spec = copy.deepcopy(_SPEC)
+    spec["paths"]["/orders"]["get"]["responses"]["200"]["headers"] = {
+        "Link": {"schema": {"type": "string"}}
+    }
+    write_code(tmp_path / "code", source_id="shop", spec=spec, base_url=remote.url, auth=auth)
+    served = serve(tmp_path / "code", credential="value-1")
+    with remote_api() as other:
+        remote.answer("GET", "/orders", Linked([{"id": 1}], f"{other.url}/orders/2"))
+        other.answer("GET", "/orders/2", Refusal(401, ""))
+        with pytest.raises(Exception, match="401") as refused:
+            list(served.table("list_orders"))
+    said = str(refused.value)
+    assert ("was withheld" in said) is (auth is not None), said
+    if auth is not None:
+        assert f"{other.url} is not" in said and remote.url in said and "Authorization" in said
+        assert "set the configured address" in said and "value-1" not in said

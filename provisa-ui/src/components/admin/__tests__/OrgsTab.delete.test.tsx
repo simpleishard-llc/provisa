@@ -24,6 +24,8 @@ const org = (id: string, name: string) => ({
   tier: null,
 });
 
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ multitenancy: true }) }));
+
 vi.mock("../../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/admin")>()),
   fetchOrgs: vi.fn(),

@@ -46,11 +46,11 @@ export function GraphFavoriteStar({
   return (
     <FavoriteButton
       label={focused || t(OWN_NAMES[graph.kind])}
-      target={() => ({
+      target={{
         kind: "diagram",
         objectId: graphDiagramId(graph),
-        state: { ...state, tickedDomains: [...checkedDomains] },
-      })}
+        read: () => ({ ...state, tickedDomains: [...checkedDomains] }),
+      }}
       disabled={empty}
       data-testid={`${testId}-favorite`}
     />

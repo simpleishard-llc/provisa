@@ -106,6 +106,29 @@ def test_a_cte_and_a_subquery_carry_types_through():
     ]
 
 
+def test_a_column_named_around_its_statement_keeps_the_type_the_statement_gives_it():
+    """REQ-2131: a stored view's build names its columns around the definition as written."""
+    from sqlglot import exp, parse_one
+
+    from provisa.mv.item_names import built_by_name, stored_names
+
+    body = (
+        "SELECT (order_id)::text, amount, amount::numeric(9,1) AS cut, amount + 1 AS more, placed"
+        " FROM sales.orders WHERE order_id = 7"
+    )
+    columns = ["order_id", "amount", "region", "placed", "blob"]
+    built = built_by_name(
+        parse_one(body, read="postgres"),
+        stored_names(parse_one(body, read="postgres"), {}, lambda _table: columns),
+        {},
+    )
+    assert built is not None and built.find(exp.CTE)
+    named = body.replace("::text,", "::text AS order_id,")
+    around, plain = _shape(built.sql(dialect="postgres")), _shape(named)
+    assert around == plain
+    assert [type(t) for _, t in around] == [type(t) for _, t in plain]
+
+
 def test_a_union_takes_its_shape_from_its_first_branch():
     assert _shape("SELECT order_id FROM orders UNION ALL SELECT id FROM customers") == [
         ("order_id", "INT")

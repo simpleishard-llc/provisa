@@ -60,9 +60,7 @@ export PROVISA_API_URL=https://acme.provisa.org
 export PROVISA_API_TOKEN=<token>
 ```
 
-Sottocomandi che accettano questi flag: `api`, `query`, `explain`, `metadata export`, ogni
-sottocomando `env` (`list`, `show`, `create`, `delete`, `diff`, `merge`, `deploy`, `revert`, `redo`,
-`fetch`, `push`, `pull`), `maintenance on`, `maintenance off`, `maintenance status`.
+Sottocomandi che accettano questi flag: `api`, `query`, `explain`, `metadata export`, ogni sottocomando `env` (`list`, `show`, `create`, `delete`, `bind`, `diff`, `merge`, `deploy`, `revert`, `redo`, `fetch`, `push`, `pull`), `maintenance on`, `maintenance off`, `maintenance status`.
 
 ---
 
@@ -248,7 +246,7 @@ provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SEC
 | `--token` | Token bearer; predefinito `$PROVISA_API_TOKEN` |
 | `--timeout` | Predefinito 30 s |
 
-Lo stdout è il corpo della risposta, byte per byte, sia in caso di successo sia di rifiuto, così il codice di errore di un rifiuto è lì da leggere. Lo stato HTTP non viene riportato a meno che sia un errore, nel qual caso `HTTP <status>` viene stampato su stderr.
+Lo stdout è il corpo della risposta, byte per byte, sia in caso di rifiuto sia di successo, così il codice di errore di un rifiuto è lì da leggere. Lo stato HTTP non viene riportato a meno che sia un errore, nel qual caso `HTTP <status>` viene stampato su stderr.
 
 | Codice di uscita | Significato |
 | --- | --- |
@@ -309,7 +307,7 @@ Lo stdout è un unico documento JSON, con le chiavi ordinate. Lo stderr porta la
 | 3 | `--expect-refused` non soddisfatto: l'istruzione ha ricevuto risposta, o è stata rifiutata con un altro codice |
 | 4 | Fallita: l'istanza non è stata raggiunta, o ha risposto 5xx |
 
-Passare `--expect-refused` con il codice di errore completo, mai da solo. Anche un'istruzione con un refuso viene rifiutata, e un'asserzione generica passerebbe su di essa.
+Passare `--expect-refused` con il codice di errore completo. Anche un'istruzione con un refuso viene rifiutata, e un'asserzione generica passerebbe su di essa.
 
 ```bash
 # Run a SQL query as the analyst role
@@ -389,7 +387,7 @@ merge e di rimozione, il binding, la protezione e i diritti del chiamante appart
 comunque venga invocata l'operazione.
 
 ```
-provisa env {list,show,create,delete,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
+provisa env {list,show,create,delete,bind,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
 ```
 
 ### Opzioni accettate da ogni sottocomando {: #flags-every-subcommand-takes }
@@ -418,7 +416,7 @@ sbaglierebbe.
 
 ### provisa env list
 
-Elenca gli ambienti dell'organizzazione e la build in cui si trova ciascuno. Nessuna opzione oltre a quelle comuni.
+Elenca gli ambienti dell'org, con lo stato di ciascuno e la build a cui si trova. Lo stato è `absent`, `present, inert` (il modello c'è e nessuna delle sue origini è associata) o `ready`, con il numero di origini associate. Nessun flag oltre a quelli condivisi.
 
 ```
 provisa env list --org ORG [--json]
@@ -426,8 +424,7 @@ provisa env list --org ORG [--json]
 
 ### provisa env show
 
-Mostra un ambiente e la sua build attuale. Esce con 1 e `environments.unknown` quando
-l'ambiente non esiste.
+Mostra un ambiente, il suo stato e la sua build attuale. Esce con 1 e `environments.unknown` quando l'ambiente non esiste.
 
 ```
 provisa env show --org ORG --env ENV [--json]
@@ -467,6 +464,50 @@ provisa env delete --org ORG --env ENV [--delete-branch] [--delete-remote-branch
 | --- | --- |
 | `--delete-branch` | Elimina anche il suo branch |
 | `--delete-remote-branch` | Elimina anche il suo branch sul remote |
+
+### provisa env bind
+
+Imposta dove si connette una delle origini di un ambiente. L'associazione si applica subito, e l'identità richiede la capability `environment_data`.
+
+```
+provisa env bind --org ORG --env ENV --source SOURCE --binding {own,copied,unbound}
+                 [--host HOST] [--port PORT] [--database DATABASE] [--username USERNAME]
+                 [--path PATH] [--password-env VAR]
+```
+
+| Flag | Obbligatorio | Note |
+| --- | --- | --- |
+| `--env` | sì | Ambiente la cui origine viene associata. `prod` viene rifiutato con `environments.prod_immutable` |
+| `--source` | sì | Id dell'origine da associare |
+| `--binding` | sì | `own` dà all'ambiente una connessione propria, `copied` copia di nuovo la connessione del padre, e `unbound` lascia l'origine senza connessione |
+| `--host` | no | Host della connessione propria dell'ambiente |
+| `--port` | no | Porta della connessione propria dell'ambiente, un intero |
+| `--database` | no | Database della connessione propria dell'ambiente |
+| `--username` | no | Utente della connessione propria dell'ambiente |
+| `--path` | no | Percorso del file della connessione propria dell'ambiente, per un'origine di file |
+| `--password-env VAR` | no | Nome della variabile d'ambiente che contiene la password |
+
+I flag di connessione e `--password-env` vanno con `--binding own`. Fornite la connessione intera: nulla viene ripreso da quella che l'origine aveva, quindi un flag omesso viene salvato vuoto. Una connessione a cui manca qualcosa che il tipo dell'origine richiede viene rifiutata con `environments.data_refused`, indicando che cosa manca, e l'origine conserva l'associazione che aveva. Un'origine PostgreSQL richiede `--host`, `--port` e `--database`, per esempio. Alcuni tipi richiedono impostazioni che qui non hanno un flag, come il percorso HTTP di un warehouse Databricks o la registrazione di un'API REST. Modificate quelle origini nella pagina Sources dell'ambiente.
+
+Inviare un flag di connessione o `--password-env` con `copied` o `unbound` viene rifiutato con `environments.data_refused`. Poiché `copied` mostra le righe reali del padre, l'identità deve avere anche il diritto di leggerle lì.
+
+Non esiste un flag `--password`, perché ogni processo sull'host può leggere gli argomenti di un comando. Mettete la password in una variabile d'ambiente e passate il nome della variabile. Se quella variabile non è impostata o è vuota, il comando esce con 1 prima di chiamare l'API. Ogni associazione `own` sostituisce la password salvata, quindi passate `--password-env` ogni volta che la connessione ne richiede una; senza, la password salvata è vuota.
+
+| Codice di uscita | Significato |
+| --- | --- |
+| 0 | Associata |
+| 1 | Rifiutata dall'API, oppure la variabile di `--password-env` non è impostata o è vuota |
+| 2 | Errore d'uso, come un flag mancante o un `--binding` sconosciuto; non è stata fatta alcuna chiamata |
+
+```bash
+# STAGING_DB_PASSWORD is set by the CI secret store
+provisa env bind --org acme --env staging --source orders --binding own \
+  --host db.staging.internal --port 5432 --database orders --username app \
+  --password-env STAGING_DB_PASSWORD
+
+# Copy the parent's connection again
+provisa env bind --org acme --env staging --source orders --binding copied
+```
 
 ### provisa env diff
 
@@ -684,6 +725,7 @@ Maintenance notice: ON
 | `provisa env show --org ORG --env ENV` | Mostra un ambiente |
 | `provisa env create --org ORG --env ENV --data-mode MODE` | Crea un ambiente da un altro |
 | `provisa env delete --org ORG --env ENV` | Ritira un ambiente |
+| `provisa env bind --org ORG --env ENV --source SOURCE --binding BINDING` | Associare una delle origini di un ambiente |
 | `provisa env diff --org ORG --from A --into B` | Anteprima di un merge (sola lettura) |
 | `provisa env merge --org ORG --from A --into B` | Esegue il merge di un ambiente in un altro |
 | `provisa env deploy --org ORG --env ENV --ref REF` | Distribuisce una ref in un ambiente |

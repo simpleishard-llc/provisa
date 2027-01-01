@@ -49,19 +49,24 @@ impl Type {
     }
 }
 
-/// `value` as a column of type `kind` holds it.
-pub fn coerced<'v>(value: &'v Value, kind: Type) -> Result<Coerced<'v>, Raised> {
-    Ok(match (value, kind) {
+/// `value` as `column` holds it; refused naming the column and its type where it cannot.
+pub fn coerced<'v>(value: &'v Value, column: &Column) -> Result<Coerced<'v>, Raised> {
+    let refused = |kind| move |_| Raised::not_of_type(&column.name, kind);
+    Ok(match (value, column.kind) {
         (Value::Null, _) => Coerced::Null,
         (_, Type::Json) => Coerced::Json(value),
         (_, Type::Text) => Coerced::Text(python::str_of(value)),
-        (_, Type::Integer) => match python::int_of(value)? {
+        (_, Type::Integer) => match python::int_of(value).map_err(refused("integer"))? {
             Value::Int(i) => Coerced::Integer(i),
             Value::Big(digits) => Coerced::Large(digits),
             _ => unreachable!("int() gives an integer"),
         },
-        (_, Type::Number) => Coerced::Number(python::float_of(value)?),
-        (_, Type::Boolean) => Coerced::Boolean(python::bool_of(value)?),
+        (_, Type::Number) => {
+            Coerced::Number(python::float_of(value).map_err(refused("number"))?)
+        }
+        (_, Type::Boolean) => {
+            Coerced::Boolean(python::bool_of(value).map_err(refused("boolean"))?)
+        }
     })
 }
 
@@ -328,7 +333,7 @@ impl<'c> Rows<'c> {
             let value = match value {
                 None => Coerced::Null,
                 Some(value) if self.given => as_given(value),
-                Some(value) => coerced(value, column.kind)?,
+                Some(value) => coerced(value, column)?,
             };
             let Some(field) = self.fields[i] else {
                 continue;

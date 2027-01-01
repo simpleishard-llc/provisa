@@ -592,7 +592,7 @@
   ],
   "SELECT justify_days((SELECT '40 days'::interval))": [
    "b7176e3c72958e60d2a7",
-   "c16b7072af958adf8a4a",
+   "7af7d60aa6bfdaa9b1b5",
    "aa66e2c180a44263ceac"
   ],
   "SELECT justify_days(NULL::interval)": [
@@ -702,7 +702,7 @@
   ],
   "SELECT justify_hours((SELECT '50 hours'::interval))": [
    "4d393231897af57d274a",
-   "29675cbb8bd6fe8f4bcb",
+   "31892ccacf94f74a71d6",
    "da8d735a7d4ec1158bd8"
   ],
   "SELECT justify_hours(NULL::interval)": [
@@ -812,7 +812,7 @@
   ],
   "SELECT justify_interval((SELECT '1 mon -1 hour'::interval))": [
    "4199660359b7f138cdb1",
-   "5476f5f3fe229b0fffb0",
+   "d24a81b090c6819c2a8b",
    "1c504c5b701417eaab8a"
   ],
   "SELECT justify_interval(NULL::interval)": [

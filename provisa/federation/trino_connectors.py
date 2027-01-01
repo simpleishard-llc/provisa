@@ -680,6 +680,7 @@ class TrinoFilesConnector(_TrinoConnector):
 
     source_type = "files"
     trino_connector = "file"
+    reads_with_bundled_duckdb = True
     mechanism = Mechanism.SCAN  # the file catalog reads the glob in place — no copy (REQ-951)
 
     def capability(self) -> Capability:
@@ -757,6 +758,7 @@ class _TrinoSingleFileConnector(_TrinoConnector):
     .parquet file (verified live 2026-09-17)."""
 
     trino_connector = "file"
+    reads_with_bundled_duckdb = True
     mechanism = Mechanism.SCAN
 
     def capability(self) -> Capability:

@@ -24,13 +24,17 @@
     "key": "鍵",
     "keyUnavailable": "鍵對您不可用",
     "matchedBy": "配對依據",
-    "rung": {
-      "locator": "行定位符",
+    "rule": {
+      "identity_relationship": "同一性關係",
       "identifier": "識別碼",
       "key": "權威鍵",
       "name": "名稱配對",
-      "probabilistic": "概率匹配"
+      "alias": "別名配對",
+      "surrogate": "代理鍵"
     },
+    "heldIn": "「{{value}}」，所在欄",
+    "equalTo": "與「{{value}}」配對，所在欄",
+    "equalsMore": "另有 {{n}} 個",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}，分數 {{score}}",
     "stewardsAlias": "「{{alias}}」是數據管家為「{{canonical}}」設定的別名",

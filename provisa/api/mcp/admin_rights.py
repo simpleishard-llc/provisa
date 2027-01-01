@@ -55,7 +55,7 @@ class _Marker:
 # Nothing is known of the value.
 _UNKNOWN = _Marker("unknown")
 # The signed-in person's request, the resolver's info, the identity on them and its user id: each
-# is there (never None, never the anonymous user), and nothing else is known of it.
+# is there (never None, never a deployment's unsecured caller), and nothing else is known of it.
 _REQUEST = _Marker("request")
 _INFO = _Marker("info")
 _IDENTITY = _Marker("identity")
@@ -85,7 +85,7 @@ def _either_value(values: list[Any]) -> Any:
     return _OneOf(frozenset(words)) if all(isinstance(w, str) for w in words) else _UNKNOWN
 
 
-_NOBODY = (None, "anonymous")
+_NOBODY = (None,)
 
 # How far a check is followed through the functions that make it.
 _DEPTH = 8
@@ -548,7 +548,7 @@ class _Reader:
         if len(node.ops) > 1:
             return _UNKNOWN
         if left in _PRESENT:
-            # Somebody is there: never None, never the anonymous user.
+            # Somebody is there: never None.
             others = right if isinstance(op, (ast.In, ast.NotIn)) else [right]
             if isinstance(others, (tuple, list, set, frozenset)) and all(
                 o in _NOBODY for o in others
@@ -688,6 +688,7 @@ def _reach(reader: _Reader, _identity: Any, _state: Any, right: Any) -> Any:
 
 
 _CAPABILITIES = "provisa.api.admin.capabilities"
+_PLATFORM_GUARD = "provisa.api.admin._platform_guard"
 _GATES: dict[tuple[str, str], Callable[..., Any]] = {
     (_CAPABILITIES, "_identity_from_info"): lambda *_a, **_k: _IDENTITY,
     (_CAPABILITIES, "_resolved_capabilities"): _held,
@@ -700,9 +701,13 @@ _GATES: dict[tuple[str, str], Callable[..., Any]] = {
     ("provisa.api.admin.environments_router", "_assigned_in"): _held,
     (_CAPABILITIES, "right_domain_refusal"): _domain_refusal,
     (_CAPABILITIES, "right_reach"): _reach,
-    ("provisa.api.admin._platform_guard", "platform_rights"): lambda reader, *_a, **_k: (
-        reader.rights & PLATFORM_RIGHTS
-    ),
+    # A signed-in person is asked about, never the caller of a deployment with no sign-in.
+    (_PLATFORM_GUARD, "is_unsecured_user"): lambda *_a, **_k: False,
+    (_PLATFORM_GUARD, "is_unsecured"): lambda *_a, **_k: False,
+    (_PLATFORM_GUARD, "is_anonymous"): lambda *_a, **_k: False,
+    (_PLATFORM_GUARD, "request_identity"): lambda *_a, **_k: _IDENTITY,
+    (_CAPABILITIES, "no_rights_asked"): lambda *_a, **_k: False,
+    (_PLATFORM_GUARD, "platform_rights"): lambda reader, *_a, **_k: reader.rights & PLATFORM_RIGHTS,
 }
 
 

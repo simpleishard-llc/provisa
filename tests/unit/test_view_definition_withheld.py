@@ -22,6 +22,8 @@ import sqlglot
 
 from provisa.compiler.context import CompilationContext, TableMeta
 from provisa.compiler.stage2 import apply_governance, build_governance_context
+import pytest
+
 from provisa.compiler.view_definition import WITHHELD_REASON, DefinitionJudge
 from provisa.security.rights import META_DOMAIN_ID
 
@@ -277,6 +279,31 @@ def test_the_admin_table_read_shows_the_definition_to_a_reader_of_everything():
     answered = _trim_table(_scope(tables, "auditor"), _view_type(), DefinitionJudge(tables))
     assert answered.view_sql == _VIEW_SQL
     assert answered.view_sql_withheld is None
+
+
+@pytest.mark.parametrize(
+    "reader, named", [("analyst", None), ("auditor", ["public.orders.amount"])]
+)
+def test_what_a_columns_rules_came_from_is_named_where_the_definition_is(reader, named):
+    """REQ-1922: the source columns a view's rules were copied from are named to a reader of the
+    definition alone."""
+    from provisa.api.admin.schema_query import _trim_table
+
+    tables, view = _tables(secret_to=("auditor",)), _view_type()
+    from_orders = ["public.orders.amount"]
+    view.columns = [
+        SimpleNamespace(
+            column_name="amount",
+            visible_to=["analyst", "auditor"],
+            scope="domain",
+            native_filter_type=None,
+            masks=[],
+            masks_copied_from=from_orders,
+            readers_copied_from=from_orders,
+        )
+    ]
+    [column] = _trim_table(_scope(tables, reader), view, DefinitionJudge(tables)).columns
+    assert column.masks_copied_from == column.readers_copied_from == named
 
 
 # --- pgwire and Flight SQL catalogs: no view's definition, to anyone ---------------------------

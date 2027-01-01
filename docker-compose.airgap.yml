@@ -1,6 +1,6 @@
 # Airgapped overlay — replaces build: directives with pre-built local images.
 # Usage: docker compose -f docker-compose.core.yml -f docker-compose.app.yml -f docker-compose.airgap.yml up
-# Used by the provisa CLI when runtime: docker and image_source: tarball (macOS Container DMG install).
+# Used by the provisa CLI when runtime: docker and image_source: tarball (a macOS install that runs on Docker).
 #
 # OTel (Trino): first-launch.sh downloads the OTel Java agent jar and sets
 # TRINO_JAVA_TOOL_OPTIONS in the compose .env when the jar is available.

@@ -25,6 +25,7 @@ import time
 from contextlib import AbstractAsyncContextManager
 from typing import Any
 
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.core import model_change
 
 log = logging.getLogger(__name__)
@@ -37,7 +38,7 @@ def _actor(scope: dict) -> str | None:
     author stands in, :data:`provisa.core.env_repo.SYSTEM_AUTHOR`)."""
     identity = (scope.get("state") or {}).get("identity")
     user_id = getattr(identity, "user_id", None)
-    return None if user_id in (None, "anonymous") else user_id
+    return None if is_unsecured_user(user_id) else user_id
 
 
 def request_change(scope: Any) -> AbstractAsyncContextManager[Any]:

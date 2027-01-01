@@ -59,6 +59,7 @@
     "sparqlDropEdgeParameterized": "{{name}} mène à une table dont la lecture demande des arguments, et un chemin ne peut pas y passer. Rien n'a été ajouté.",
     "sparqlDropNoProperty": "Aucune classe de ce résultat n’a {{name}}. Rien n’a été ajouté.",
     "sparqlDropLeftOut": "{{shown}} chemins sur {{total}} de même longueur ajoutés ; les autres ont été omis.",
+    "cypherDropLeftOut": "Ces chemins ont été omis : {{routes}}.",
     "sparqlDropCut": "Le résultat a atteint son LIMIT de {{limit}} : les lignes au-delà sont omises.",
     "cypherPathNoKey": "Les chemins entre {{from}} et {{to}} nécessitent la clé de chaque nœud, et l’un d’eux n’en a pas.",
     "cypherDropNoLabel": "Les nœuds de ce résultat n’ont pas de label, et sa requête n’a aucune relation pour leur en donner un : donnez un label à un nœud, puis déposez à nouveau. Rien n’a été ajouté.",

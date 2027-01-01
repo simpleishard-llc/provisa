@@ -14,7 +14,9 @@ pivot of its values table: served in the Entities domain as ``<entity>__golden``
 (amended 2026-12-03, GOLDEN RECORDS ARE A CHOSEN MATERIALIZED VIEW).
 
 One row per hub row in service (neither retired nor excluded): its key, display name, aliases (the
-normalized names its source records carry), its identifier of each kind and the surviving value of
+normalized names its source records carry), its sources (amended 2026-12-28, THE GOLDEN RECORD NAMES
+ITS SOURCES: the tables with a row matched to it, as far as the reader reads them; an adopted view
+stores them all), its identifier of each kind and the surviving value of
 each attribute. It reads the entity's hub and values table in the Entities domain, as any reader's
 query names them, so either is an ordinary view, governed by what the reader reads of them. Every value is text, as the values table holds it.
 """
@@ -30,13 +32,21 @@ from typing import Any
 
 from sqlglot import exp
 
-from provisa.entities.model import ATTRIBUTE_ROLE, ENTITIES_DOMAIN_ID, KEY_ROLE, EntityRefused
+from provisa.entities.model import (
+    ATTRIBUTE_ROLE,
+    ENTITIES_DOMAIN_ID,
+    KEY_ROLE,
+    SOURCE_ROLE,
+    EntityRefused,
+)
 
 #: What joins a record's aliases in their one column.
 ALIAS_SEPARATOR = "; "
+#: What joins the names of its source tables in theirs.
+SOURCE_SEPARATOR = ", "
 
 _KEY = "hub_key"
-_FIXED: tuple[str, ...] = (_KEY, "display_name", "aliases")
+_FIXED: tuple[str, ...] = (_KEY, "display_name", "aliases", "sources")
 
 
 @dataclass(frozen=True)
@@ -114,16 +124,20 @@ def record_sql(entity: str, columns: Iterable[RecordColumn]) -> str:
     from provisa.entities.served import VALUES_SUFFIX
 
     listed = list(columns)
-    aliases = exp.GroupConcat(
-        this=exp.Order(
-            this=_held("name", None), expressions=[exp.Ordered(this=exp.column("value"))]
-        ),
-        separator=exp.Literal.string(ALIAS_SEPARATOR),
-    )
+
+    def joined(role: str, separator: str) -> exp.GroupConcat:
+        return exp.GroupConcat(
+            this=exp.Order(
+                this=_held(role, None), expressions=[exp.Ordered(this=exp.column("value"))]
+            ),
+            separator=exp.Literal.string(separator),
+        )
+
     folded = (
         exp.select(
             exp.column(_KEY),
-            exp.alias_(aliases, "aliases"),
+            exp.alias_(joined("name", ALIAS_SEPARATOR), "aliases"),
+            exp.alias_(joined(SOURCE_ROLE, SOURCE_SEPARATOR), "sources"),
             *(
                 exp.alias_(exp.Max(this=_held(c.role, c.key_space)), c.name, quoted=True)
                 for c in listed
@@ -144,6 +158,7 @@ def record_sql(entity: str, columns: Iterable[RecordColumn]) -> str:
             exp.column(_KEY, table="h"),
             exp.column("display_name", table="h"),
             exp.column("aliases", table="v"),
+            exp.column("sources", table="v"),
             *(exp.column(c.name, table="v", quoted=True) for c in listed),
         )
         .from_(exp.alias_(_table(entity), "h", table=True))

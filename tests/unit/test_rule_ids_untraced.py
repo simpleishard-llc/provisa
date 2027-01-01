@@ -138,23 +138,6 @@ _CARRIED = {
         f"{_F} GROUP BY t.name HAVING status = 2) AS d",
         "term_domains IN (SELECT u.status FROM ontology._terms AS u)",
     ),
-    "columns by a pattern": (
-        f"SELECT {_n()}, {_R}, t.id AS k {_F} WHERE COLUMNS('^id$') = 2",
-        _IS_R,
-    ),
-    "columns by a pattern as an output": (
-        _held("d.k", f"FROM (SELECT t.name, t.id, COLUMNS('^id$') AS k {_F}) AS d", "d"),
-        _IS_2,
-    ),
-    "columns by a pattern ordered by": (
-        f"SELECT d.id, d.term_domains FROM (SELECT {_n()}, {_R}, t.id AS k {_F} "
-        "ORDER BY COLUMNS('^id$') DESC LIMIT 1) AS d",
-        _IS_R,
-    ),
-    "columns by a pattern of a star": (
-        f"SELECT {_n('d')}, {_R} FROM (SELECT * {_F}) AS d WHERE COLUMNS('^id$') = 2",
-        _IS_R,
-    ),
     "a field of a name read further out": (
         f"SELECT CASE WHEN d.name = 'alpha' THEN 100 ELSE 200 END AS id, {_R} "
         "FROM (SELECT t2 AS t, t2.name FROM ontology._terms AS t2) AS d "
@@ -196,6 +179,76 @@ _CARRIED = {
         ),
         _IS_2,
     ),
+    "a nearer query's output": (
+        f"SELECT {_n('p')}, {_R} FROM ontology._terms AS p WHERE EXISTS (SELECT "
+        "CAST(r.term_id AS VARCHAR) AS status FROM ontology._term_refs AS r "
+        "WHERE r.term_id = p.id AND status = '2')",
+        _IS_R,
+    ),
+    "a nearer query's output, a rule on the glossary": (
+        f"SELECT {_n('p')}, 'draft' AS term_domains FROM ontology._terms AS p WHERE EXISTS (SELECT "
+        "CAST(r.term_id AS VARCHAR) AS status FROM ontology._term_refs AS r "
+        "WHERE r.term_id = p.id AND status = '2')",
+        "term_domains IN (SELECT u.status FROM ontology._terms AS u)",
+    ),
+    "a nearer query's output read further in": (
+        f"SELECT {_n('p')}, {_R} FROM ontology._terms AS p WHERE EXISTS (SELECT "
+        "CAST(r.term_id AS VARCHAR) AS status FROM ontology._term_refs AS r "
+        "WHERE r.term_id = p.id AND EXISTS (SELECT 1 FROM sales.book AS b WHERE status = '2'))",
+        _IS_R,
+    ),
+    "a nearer relation's row": (
+        f"SELECT {_n('p')}, {_R} FROM ontology._terms AS p WHERE EXISTS (SELECT 1 "
+        "FROM ontology._term_refs AS status WHERE status.term_id = p.id "
+        "AND CAST(status AS VARCHAR) LIKE '%2%')",
+        _IS_R,
+    ),
+    "a named join group": (
+        _held(
+            "g.k",
+            f"FROM ((SELECT 1 AS z) AS x CROSS JOIN (SELECT t.id AS k, t.name {_F}) AS y) AS g",
+            "g",
+        ),
+        _IS_2,
+    ),
+    "a named join group, a rule on the glossary": (
+        _held(
+            "g.k",
+            f"FROM ((SELECT 1 AS z) AS x CROSS JOIN (SELECT t.id AS k, t.name {_F}) AS y) AS g",
+            "g",
+        ),
+        _LIVE,
+    ),
+    "a nearer CTE in another letter case": (
+        "WITH c AS (SELECT 1 AS k, 'x' AS name) "
+        + _held(
+            "d.k",
+            f'FROM (WITH "C" AS (SELECT t.id AS k, t.name {_F}) SELECT c.k, c.name FROM c) AS d',
+            "d",
+        ),
+        _IS_2,
+    ),
+    "an output by the engine's name for outputs": (
+        f"SELECT {_n()}, {_R}, t.id AS k {_F}, (SELECT 1 AS z) AS alias WHERE alias.k = 2",
+        _IS_R,
+    ),
+    "a value's field before a column of its name": (
+        _held(
+            "d.id",
+            "FROM (SELECT (q.w).id, t.id AS id, t.name FROM ontology._terms AS t, "
+            "(SELECT b AS w FROM sales.book AS b) AS q) AS d",
+            "d",
+        ),
+        _IS_2,
+    ),
+    "an expression before a column of its text": (
+        _held(
+            'd."max(t.id)"',
+            f"FROM (SELECT t.name, MAX(t.id), 'x' AS \"max(t.id)\" {_F} GROUP BY t.name) AS d",
+            "d",
+        ),
+        _IS_2,
+    ),
 }
 
 
@@ -231,9 +284,6 @@ _NOT_TOLD_APART = {
         "UNION ALL SELECT c.k, c.name, c.n + 1 FROM c WHERE c.n < 1) "
         "SELECT CASE WHEN d.name = 'alpha' THEN 100 ELSE 200 END AS id, d.name AS term_domains "
         "FROM (SELECT t.name FROM ontology._terms AS t) AS d WHERE 1 = (SELECT MAX(c.n) FROM c)"
-    ),
-    "names by a pattern": (
-        f"SELECT {_n()}, t.name AS term_domains, t.id AS k {_F} WHERE COLUMNS('^name$') <> 'none'"
     ),
 }
 
@@ -392,6 +442,11 @@ async def test_a_rule_on_a_whole_row_is_answered_at_no_time(stand, commit, rule)
         ),
         (_held("j.value", f"{_F}, json_each(to_json(t)) AS j WHERE j.key = 'id'"), "V006"),
         (
+            f"SELECT {_n()}, {_R} {_F} "
+            "WHERE EXISTS (SELECT 1 FROM (SELECT 1 AS z) AS t WHERE t.id = 2)",
+            "V006",
+        ),
+        (
             _held(
                 "d.v", f"FROM (SELECT t.id, t.name {_F}) AS q UNPIVOT (v FOR k IN (id)) AS d", "d"
             ),
@@ -409,6 +464,42 @@ async def test_a_view_on_no_governed_relation_is_answered_at_no_time(
     _define(stood, body)
     for as_of in (None, _default("as_of")):
         with pytest.raises(GovernanceRefused, match=refused):
+            await stood.rows("compiled", _VIEW, as_of)
+
+
+#: REQ-039: a view that picks its columns by a pattern is refused by the form's name.
+_BY_A_PATTERN = {
+    "a comparison": f"SELECT {_n()}, {_R}, t.id AS k {_F} WHERE COLUMNS('^id$') = 2",
+    "an output": _held("d.k", f"FROM (SELECT t.name, t.id, COLUMNS('^id$') AS k {_F}) AS d", "d"),
+    "an order": (
+        f"SELECT d.id, d.term_domains FROM (SELECT {_n()}, {_R}, t.id AS k {_F} "
+        "ORDER BY COLUMNS('^id$') DESC LIMIT 1) AS d"
+    ),
+    "a star's": f"SELECT {_n('d')}, {_R} FROM (SELECT * {_F}) AS d WHERE COLUMNS('^id$') = 2",
+    "names": (
+        f"SELECT {_n()}, t.name AS term_domains, t.id AS k {_F} WHERE COLUMNS('^name$') <> 'none'"
+    ),
+    "a comparison, no id named": f"SELECT {_n()}, {_R} {_F} WHERE COLUMNS('^id$') = 2",
+    "an output, no id named": _held(
+        "d.k", f"FROM (SELECT t.name, COLUMNS('^id$') AS k {_F}) AS d", "d"
+    ),
+    "a star with columns left out": (
+        f"SELECT {_n()}, {_R} {_F} WHERE COLUMNS(* EXCLUDE (name, status, term_domains)) = 2"
+    ),
+    "an order, no id named": (f"SELECT {_n()}, {_R} {_F} ORDER BY COLUMNS('^id$') DESC LIMIT 1"),
+}
+
+
+@pytest.mark.parametrize("shape", list(_BY_A_PATTERN))
+async def test_a_view_that_picks_columns_by_a_pattern_is_answered_at_no_time(
+    stand,  # noqa: F811
+    commit,  # noqa: F811
+    shape,
+):
+    stood = _with_book(stand("versioned", on=APPROVED, rule=_IS_R, glossary="read", book=True))
+    _define(stood, _BY_A_PATTERN[shape])
+    for as_of in (None, _default("as_of")):
+        with pytest.raises(GovernanceRefused, match=r"^\[V006\] COLUMNS\(\.\.\) is not PostgreSQL"):
             await stood.rows("compiled", _VIEW, as_of)
 
 
@@ -433,20 +524,6 @@ _OTHER_CASE = (
 @pytest.mark.parametrize(
     ("body", "error"),
     [
-        # Governance gives the view the columns it names: a pattern matches no id among them.
-        (f"SELECT {_n()}, {_R} {_F} WHERE COLUMNS('^id$') = 2", "No matching columns"),
-        (
-            _held("d.k", f"FROM (SELECT t.name, COLUMNS('^id$') AS k {_F}) AS d", "d"),
-            "No matching columns",
-        ),
-        (
-            f"SELECT {_n()}, {_R} {_F} WHERE COLUMNS(* EXCLUDE (name, status, term_domains)) = 2",
-            "empty set of columns",
-        ),
-        (
-            f"SELECT {_n()}, {_R} {_F} ORDER BY COLUMNS('^id$') DESC LIMIT 1",
-            "No matching columns",
-        ),
         # Lowering names "T" apart from t, which is the book: its id is 2 for both terms.
         (f"SELECT ({_OTHER_CASE}) AS id, {_R} FROM sales.book AS t LIMIT 1", "More than one row"),
         (
@@ -497,3 +574,74 @@ def test_a_rule_on_columns_by_a_pattern_is_saved(rule):
     from tests.unit.test_rls_validate import ORDERS, PLAIN_NAMING, REGISTRY
 
     assert validate_rls_predicate(rule, [ORDERS], REGISTRY, naming=PLAIN_NAMING) is None
+
+
+@pytest.mark.parametrize("rule", ["column_name <> 'q'", "term_domains IS NULL", "TRUE"])
+@pytest.mark.parametrize(
+    ("sql", "now", "then"),
+    [
+        ("SELECT * FROM ontology._term_refs AS r WHERE r.id = 2", "alpha", "zeta"),
+        ("SELECT r.column_name FROM ontology._term_refs AS r WHERE r.term_id = 2", "alpha", "zeta"),
+        ("SELECT r.column_name AS id FROM ontology._term_refs AS r WHERE id = 2", "alpha", "zeta"),
+        (
+            "SELECT t.name FROM ontology._terms AS t "
+            "JOIN ontology._term_refs AS r ON r.term_id = t.id WHERE t.id = 2",
+            "alpha",
+            "zeta",
+        ),
+        (
+            "SELECT t.name FROM ontology._terms AS t WHERE t.name <> 'zeta' AND EXISTS (SELECT 1 "
+            "FROM ontology._term_refs AS r WHERE r.term_id = t.id)",
+            "alpha",
+            "alpha",
+        ),
+        (
+            "SELECT DISTINCT r.column_name FROM ontology._term_refs AS r WHERE r.id > 1",
+            "alpha",
+            "zeta",
+        ),
+        (
+            "SELECT r.column_name, COUNT(*) AS n FROM ontology._term_refs AS r "
+            "GROUP BY r.column_name, r.term_id HAVING MAX(r.term_id) = 2",
+            "alpha",
+            "zeta",
+        ),
+        (
+            "SELECT r.column_name FROM ontology._term_refs AS r ORDER BY r.term_id DESC LIMIT 1",
+            "alpha",
+            "zeta",
+        ),
+        (
+            "WITH RECURSIVE c AS (SELECT r.id, r.column_name, 0 AS n FROM ontology._term_refs AS r "
+            "UNION ALL SELECT c.id, c.column_name, c.n + 1 FROM c WHERE c.n < 2) "
+            "SELECT c.column_name FROM c WHERE c.n = 2 AND c.id = 2",
+            "alpha",
+            "zeta",
+        ),
+    ],
+)
+async def test_a_statements_own_use_of_ids_is_answered(
+    stand,  # noqa: F811
+    commit,  # noqa: F811
+    rule,
+    sql,
+    now,
+    then,
+):
+    """A rule that names no id leaves the statement free to."""
+    stood = stand("versioned", on=REFS, rule=rule, glossary="read", book=True)
+    for as_of, name in ((None, now), (_default("as_of"), then)):
+        [row] = await stood.rows("compiled", sql, as_of)
+        assert name in row
+
+
+async def test_a_relations_own_column_is_read_over_a_nearer_output(stand, commit):  # noqa: F811
+    """A relation called as DuckDB calls a query's outputs keeps its column: 1, for both terms."""
+    stood = stand("versioned", on=APPROVED, rule=_IS_R, glossary="read", book=True)
+    _define(
+        stood,
+        f"SELECT {_n()}, {_R} {_F}, (SELECT 1 AS k) AS alias WHERE EXISTS (SELECT r.term_id AS k "
+        "FROM ontology._term_refs AS r WHERE r.term_id = t.id AND alias.k = 2)",
+    )
+    assert await stood.rows("compiled", _VIEW) == []
+    assert await stood.rows("compiled", _VIEW, _default("as_of")) == []

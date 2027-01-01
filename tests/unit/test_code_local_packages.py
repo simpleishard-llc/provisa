@@ -8,14 +8,15 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A Python or Node source installs nothing from outside its hashed copy that no hash pins
-(REQ-1993, REQ-1984).
+"""A Python or Node source's lockfile names nothing outside its hashed copy (REQ-1993, REQ-1984):
+what is read from its text, before the install.
 
 A lockfile may name a local package: a path, a directory, an editable project, another
 requirements file, a ``file:`` tarball or a linked directory. Inside the code it is hashed with
 the code; outside it, and with no hash or integrity of its own, what is installed could change
 while the code's hash stays the same, so the lockfile is refused by name before anything is
-installed. Bun's binary lockfile cannot be read for them, so it is refused for its text one."""
+installed. A file outside the code that a hash pins is not refused here but by the install, whose
+sandbox reads nothing outside the code (test_code_install_sandbox.py). Bun's binary lockfile cannot be read for them, so it is refused for its text one."""
 
 # Requirements: REQ-1993, REQ-1984
 from __future__ import annotations
@@ -94,7 +95,7 @@ def test_a_pylock_directory_or_unhashed_wheel_outside_the_code_is_refused(tmp_pa
         python.lockfile(code)
 
 
-def test_a_pylock_wheel_its_hash_pins_may_be_outside_the_code(tmp_path):
+def test_a_pylock_wheel_outside_the_code_with_a_hash_is_left_to_the_sandbox_to_refuse(tmp_path):
     code = _code(
         tmp_path,
         {
@@ -201,14 +202,17 @@ def test_an_npm_lockfile_version_1_file_dependency_outside_the_code_is_refused(t
         node.needs_install(code, "node")
 
 
-def test_npm_packages_inside_the_code_or_pinned_by_integrity_are_installed(tmp_path):
+def test_npm_packages_inside_the_code_pass_and_an_outside_one_with_integrity_is_the_sandboxs(
+    tmp_path,
+):
+    """``tar`` is outside the code: its text passes here, and the install cannot read it."""
     packages = {
         "node_modules/lib": {"resolved": "packages/lib", "link": True},
         "packages/lib": {"version": "1.0.0"},
         "node_modules/tar": {"resolved": "file:../tar.tgz", "integrity": "sha512-ab"},
         "node_modules/left-pad": {
             "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
-            "integrity": "sha512-cd",
+            "integrity": "sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQGinBN9yTQT3bFlCBy/aVx2HrNcqQGsdot8ghrjyrvMCoEA==",
         },
     }
     code = _code(tmp_path, {"package.json": PACKAGE, "package-lock.json": _package_lock(packages)})
@@ -241,11 +245,12 @@ def test_a_bun_package_from_outside_the_code_that_no_integrity_pins_is_refused(t
         node.needs_install(code, "bun")
 
 
-def test_a_bun_package_inside_the_code_or_a_tarball_its_integrity_pins_is_installed(tmp_path):
+def test_a_bun_package_inside_the_code_passes_and_an_outside_tarball_is_the_sandboxs(tmp_path):
+    """``../lib.tgz`` is outside the code: its text passes here, and the install cannot read it."""
     lock = _bun_lock(
         '"lib@file:vendor/lib", {}',
         '"lib@../lib.tgz", {}, "sha512-+vpfOKrYNDQtYLvONIViyMIe25lhTV4"',
-        '"left-pad@1.3.0", "", {}, "sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQEhc"',
+        '"left-pad@1.3.0", "", {}, "sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQGinBN9yTQT3bFlCBy/aVx2HrNcqQGsdot8ghrjyrvMCoEA=="',
     )
     code = _code(tmp_path, {"package.json": PACKAGE, "bun.lock": lock})
     assert node.needs_install(code, "bun") is True

@@ -1,0 +1,10 @@
+{
+  "materializeRequest": {
+    "notice": "具體化檢視需要在其所屬或所讀取的每個網域中都擁有 create_view 和 materialize_view 權限，而您並未全部擁有。儲存將發送要求，在獲得批准之前不會有任何更改。",
+    "asks": "要求內容",
+    "create": "建立具體化檢視",
+    "materialize": "將現有檢視具體化",
+    "query": "更改具體化檢視的查詢",
+    "domains": "需要該權限的網域"
+  }
+}

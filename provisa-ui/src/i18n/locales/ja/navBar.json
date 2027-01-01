@@ -48,10 +48,11 @@
     "itemAuthentication": "認証",
     "itemAiModels": "AIモデル",
     "itemPackageRegistries": "パッケージレジストリ",
-    "itemImport": "インポート",
+    "itemMigrations": "移行",
     "itemTags": "タグ",
     "itemClassificationKinds": "分類",
     "itemDataProducts": "プロダクト",
+    "itemAgents": "エージェント",
     "itemReports": "レポート",
     "itemGlossary": "用語集",
     "itemObservability": "オブザーバビリティ",
@@ -85,8 +86,8 @@
     "itemContextHealth": "コンテキストの健全性",
     "itemDocuments": "ドキュメント",
     "itemContextSync": "コンテキスト同期",
-    "itemEntities": "エンティティ",
     "itemSearch": "検索",
+    "itemEntities": "エンティティ",
     "listNarrow": "リストを狭くする",
     "listWiden": "リストを広くする",
     "clusterLanguages": "クエリ言語",
@@ -109,7 +110,6 @@
     "shortContainerRegistries": "コンテナ",
     "shortObservability": "テレメトリ",
     "shortPlatformObservability": "基盤テレメトリ",
-    "shortRequests": "依頼",
-    "itemAgents": "エージェント"
+    "shortRequests": "依頼"
   }
 }

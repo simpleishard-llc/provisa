@@ -212,6 +212,7 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
     from provisa.events.land_lock import land_lock
     from provisa.events.source_loader import SourceRowLoader
     from provisa.federation import replica_builds
+    from provisa.federation.bundled_duckdb import refuse_brotli_read_by
     from provisa.federation.data_replicator import data_replicator
     from provisa.federation.pgwire_replica import serve_for_build
     from provisa.federation.replica_converge import definition_hash, whole_copy
@@ -259,6 +260,7 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
     )
     async with org_vault(state, sources):
         await asyncio.to_thread(serve_for_build, source)
+        await asyncio.to_thread(refuse_brotli_read_by, state.federation_engine.engine, source)
         await replica_builds.refuse_moved_source(read, source.id)  # it may have waited long
         reader = GovernedRows(loader.replica_source(state, source, table, args.columns), rules)
         engine_party = backend.replica_engine(state, source, table, address=address, args=landed)

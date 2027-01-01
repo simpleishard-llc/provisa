@@ -58,6 +58,7 @@ from typing import Any
 import httpx
 import pytest
 
+from tests.embedded_pg import end_with_this_process
 from tests.integration.mcp_pin import principal_env, seat_principal
 from tests.launched_server import launch_server
 from provisa.core.port_lease import lease_ports
@@ -156,6 +157,8 @@ def _python(args: list[str], env: dict[str, str] | None = None) -> str:
 
 def _embedded_pg(datadir: Path) -> dict[str, str]:
     out = _python(["-m", "provisa.core.control_plane_pg", "start", str(datadir)])
+    # The server outlives the command that started it, and is this process's to end.
+    end_with_this_process(datadir)
     fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
     return {k: fields[k] for k in ("PG_HOST", "PG_PORT", "PG_PASSWORD")}
 

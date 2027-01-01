@@ -157,6 +157,8 @@ describe("inline Polly shares her conversation (REQ-2436)", () => {
     const resumed = JSON.stringify(pending[1].body.messages.at(-1));
     expect(resumed).toContain('\\"success\\":false');
     expect(resumed).toContain("navigate is not available");
+    // She gives the page's link instead, for the reader to choose.
+    expect(resumed).toContain("(/relationships)");
     await act(async () => pending[1].answer(text("done")));
   });
 

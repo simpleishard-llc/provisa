@@ -123,6 +123,7 @@ export function useMcpChat(
         yes: t("chatPanel.yes"),
         no: t("chatPanel.no"),
       },
+      onAsked: () => toolCtx.refusals.asked(),
       onToolResult: onServerToolResult,
       onResults: agent?.onResults,
     },

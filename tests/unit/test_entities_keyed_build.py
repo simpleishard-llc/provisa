@@ -24,7 +24,7 @@ import pytest
 from sqlglot import exp
 
 from provisa.entities.build import Grounding
-from provisa.entities.model import KEY_ROLE, Entity
+from provisa.entities.model import KEY_ROLE, SOURCE_ROLE, Entity
 from tests.helpers import hub_key_of
 from tests.unit.test_entities_build import _links, _refresh
 
@@ -93,10 +93,13 @@ def test_the_key_is_the_hub_rows_reference_value(con):
     _refresh(con, [KEY], entity=INQUIRY)
     values = con.execute(
         'SELECT hub_key, role, key_space, value, reference, reason FROM "values_inquiry" '
-        "ORDER BY value"
+        "ORDER BY value, hub_key"
     ).fetchall()
+    keys = [_key(con, v) for v in ("1", "2", "3")]
     assert values == [
-        (_key(con, v), KEY_ROLE, "inquiries", v, True, "authoritative") for v in ("1", "2", "3")
+        *((k, KEY_ROLE, "inquiries", v, True, "authoritative") for k, v in zip(keys, "123")),
+        # The table each hub row's records came from (amended 2026-12-28).
+        *((k, SOURCE_ROLE, None, "inquiries", False, None) for k in sorted(keys)),
     ]
 
 

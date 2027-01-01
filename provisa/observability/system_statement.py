@@ -16,9 +16,10 @@ never served; a user's own query is recorded as the redaction setting says."""
 
 from __future__ import annotations
 
-from sqlglot.dialects.dialect import Dialect
 from sqlglot.errors import TokenError
 from sqlglot.tokens import TokenType
+
+from provisa.transpiler.dialects import tokens as dialect_tokens
 
 #: What a value is written as: a string of any spelling, or a number.
 _VALUES = frozenset(
@@ -40,7 +41,7 @@ def without_values(text: str, dialect: str) -> str:
     """``text``, a statement written in ``dialect``, with ``?`` for each value and without its
     comments. Read by that dialect's own tokenizer, which knows how it quotes and escapes."""
     try:
-        tokens = Dialect.get_or_raise(dialect).tokenize(text)
+        tokens = dialect_tokens(text, dialect)
     except TokenError:
         # What the dialect's tokenizer cannot read is recorded by its verb alone (REQ-2394: no
         # value is recorded); the engine is given the statement either way.

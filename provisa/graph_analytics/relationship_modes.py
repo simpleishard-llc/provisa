@@ -31,6 +31,7 @@ from typing import Any
 
 from provisa.api.errors import ApiError
 from provisa.graph_analytics import algorithms, catalog, path_values, paths, similarity
+from provisa.graph_analytics.arrays import MISSING
 from provisa.graph_analytics.modes import WEIGHTED, Call, Clock, Mode, opened
 from provisa.graph_analytics.path_values import Walk
 
@@ -98,7 +99,7 @@ class Relating:
 
     async def stats(self, args: dict, state: Any, _role: str) -> list[dict]:
         _held, call, found, clock = await self._run(args, state, "stats", {})
-        row = self._summed(call, found, clock)
+        row = await asyncio.to_thread(self._summed, call, found, clock)
         return [{**row, **clock.millis}]
 
     async def mutate(self, args: dict, state: Any, _role: str) -> list[dict]:
@@ -106,7 +107,7 @@ class Relating:
         if self.names_property:
             extra["mutateProperty"] = None
         held, call, found, clock = await self._run(args, state, "mutate", extra)
-        row = self._summed(call, found, clock)
+        row = await asyncio.to_thread(self._summed, call, found, clock)
         with clock.phase("mutateMillis"):
             row["relationshipsWritten"] = await catalog.mutate_relationships(
                 state,
@@ -395,9 +396,9 @@ def _compared_properties(call: Call) -> list[tuple[str, str]]:
 
 
 def _property_rows(call: Call, prop: str, metric: str) -> similarity.Row:
-    values: list[Any] = []
-    for node, properties in call.graph.nodes(data="properties"):
-        if properties.get(prop) is None:
+    values = call.graph.property(prop)
+    for node, value in zip(call.graph, values):
+        if value is None or value is MISSING:
             raise ApiError(
                 400,
                 "gds.node_property_missing",
@@ -408,7 +409,6 @@ def _property_rows(call: Call, prop: str, metric: str) -> similarity.Row:
                 property=prop,
                 id=node,
             )
-        values.append(properties[prop])
     try:
         return similarity.row_of(values, metric)
     except similarity.NoMetric as exc:

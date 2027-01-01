@@ -37,6 +37,12 @@ on:
         type: string
         required: false
         default: ""
+      apache_blocked:
+        description: >-
+          Proof run: builds and smoke-tests the extras only, from no cache, with Apache's download
+          sites unreachable, so a source of theirs can come only from the held set. Publishes nothing.
+        type: boolean
+        default: false
 
 # A run on a tag or a release branch restores main's caches and saves none: no other ref can read
 # its entry, and one release's (four builds of 1.4 GB, two vcpkg trees of 0.6 GB) took 7 GB of the
@@ -52,6 +58,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The draft release scripts/ci/vcpkg_fetch.sh reads vcpkg's non-GitHub sources from and adds a
+  # missing one to: outside the Actions cache, where only a run on main could save for every ref and
+  # no run of this workflow is on main (run 52559601953 found no saved downloads). It stays a draft:
+  # it holds build inputs, not something Provisa publishes.
+  sources:
+    name: The held vcpkg sources
+    if: inputs.publish_from_run == ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ensure-release
+        with:
+          tag: vcpkg-sources
+          title: vcpkg sources (build input, never published)
+          notes: Source archives the PG extension builds read, each named by its SHA-512 (scripts/ci/vcpkg_fetch.sh). Keep this a draft.
+          draft: 'true'
+          prerelease: 'true'
+
   # ---- Extras: one extension, one platform, one major per job ----------------------------------
   # Each extra is built alone (PG_EXT_ONLY) and smoke-tested alone, so one extra's build error never
   # hides another's. Its tree is merged into its bundle by the unix job below; an extra whose job
@@ -65,6 +89,7 @@ jobs:
   #   macOS         vcpkg curl: "Could NOT find OpenSSL ... (missing: OPENSSL_INCLUDE_DIR)"
   extras:
     name: extra ${{ matrix.ext }} ${{ matrix.target.bundle }}
+    needs: sources
     if: inputs.extras != '[]' && inputs.publish_from_run == ''
     runs-on: ${{ matrix.target.runner }}
     strategy:
@@ -115,41 +140,39 @@ jobs:
 
       - name: The vcpkg tree
         id: vcpkg
+        if: ${{ !inputs.apache_blocked }}
         uses: actions/cache/restore@v4
         with:
           path: ~/vcpkg
-          key: vcpkg-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-v1
+          key: vcpkg-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-${{ hashFiles('scripts/ci/vcpkg.commit') }}
       - name: Ensure vcpkg
         run: |
           if [ ! -x "$HOME/vcpkg/vcpkg" ]; then
             git clone https://github.com/microsoft/vcpkg "$HOME/vcpkg"
+            # The pinned ports: Brotli 1.2.1 (CVE-2026-111497) and the Arrow the FDWs are edited for.
+            git -C "$HOME/vcpkg" checkout -q "$(cat scripts/ci/vcpkg.commit)"
             "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           fi
-          # vcpkg's source tarballs live outside ~/vcpkg, in a cache of their own (next steps).
-          mkdir -p "$HOME/vcpkg-downloads"
-          echo "VCPKG_DOWNLOADS=$HOME/vcpkg-downloads" >> "$GITHUB_ENV"
-
-      # vcpkg's source downloads are kept across runs: archive.apache.org throttles CI, and thrift's
-      # tarball timed out three times there (dry run 47841488112, parquet_fdw linux-arm64-pg17).
-      # The newest saved set is restored; vcpkg still checks each file's SHA512 before using it.
-      - name: Restore vcpkg source downloads
-        id: vcpkg-downloads
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/vcpkg-downloads
-            !~/vcpkg-downloads/temp
-          key: vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-
-          restore-keys: |
-            vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-
 
       # v2: the arrow FDWs relink -Bsymbolic, a link flag make does not see in a cached tree.
+      # v3: pg_analytics builds a patched DuckDB, and the Arrow FDWs relink against the pinned vcpkg's.
       - name: The PG source build
         id: pg-build
+        if: ${{ !inputs.apache_blocked }}
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/provisa-fdw
-          key: pgext-extra-${{ matrix.ext }}-${{ matrix.target.os }}-${{ matrix.target.arch }}-pg${{ matrix.target.pg }}-v2
+          key: pgext-extra-${{ matrix.ext }}-${{ matrix.target.os }}-${{ matrix.target.arch }}-pg${{ matrix.target.pg }}-v3
+
+      - name: Block Apache's download sites (proof run)
+        if: inputs.apache_blocked
+        run: |
+          for host in archive.apache.org downloads.apache.org dlcdn.apache.org www.apache.org; do
+            printf '127.0.0.1 %s\n::1 %s\n' "$host" "$host" | sudo tee -a /etc/hosts
+          done
+          if curl -sS --connect-timeout 10 -o /dev/null https://archive.apache.org/dist/; then
+            echo "::error::archive.apache.org still answers"; exit 1
+          fi
 
       - name: Build ${{ matrix.ext }}
         env:
@@ -159,26 +182,6 @@ jobs:
           VCPKG_TARGET_TRIPLET: ${{ matrix.target.triplet }}
         run: bash scripts/ci/build_pg_extensions.sh
 
-      # Saved even when the build failed, so what one run fetched no later run fetches again. The
-      # key names the files present (vcpkg names each tarball by its version), so an unchanged set
-      # writes no new entry; temp/ holds partial downloads and is left out.
-      - name: Name the vcpkg source downloads
-        id: vcpkg-downloads-key
-        if: always()
-        env:
-          PREFIX: vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-
-        run: |
-          files="$(cd "${VCPKG_DOWNLOADS:?}" && find . -path ./temp -prune -o -type f -print | LC_ALL=C sort | shasum -a 256 | cut -c1-16)"
-          echo "key=$PREFIX$files" >> "$GITHUB_OUTPUT"
-      - name: Save vcpkg source downloads
-        if: always() && github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && steps.vcpkg-downloads-key.outputs.key != steps.vcpkg-downloads.outputs.cache-matched-key
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/vcpkg-downloads
-            !~/vcpkg-downloads/temp
-          key: ${{ steps.vcpkg-downloads-key.outputs.key }}
-
       - name: Smoke-test ${{ matrix.ext }} alone
         run: >-
           bash scripts/ci/smoke_pg_ext_bundle.sh
@@ -186,18 +189,18 @@ jobs:
           "${{ matrix.target.pg }}" "${{ matrix.target.smoke }}" --require "${{ matrix.ext }}"
 
       - name: Save the vcpkg tree
-        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && steps.vcpkg.outputs.cache-hit != 'true'
+        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && !inputs.apache_blocked && steps.vcpkg.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/vcpkg
-          key: vcpkg-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-v1
+          key: vcpkg-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-${{ hashFiles('scripts/ci/vcpkg.commit') }}
 
       - name: Save the PG source build
-        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && steps.pg-build.outputs.cache-hit != 'true'
+        if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && !inputs.apache_blocked && steps.pg-build.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/provisa-fdw
-          key: pgext-extra-${{ matrix.ext }}-${{ matrix.target.os }}-${{ matrix.target.arch }}-pg${{ matrix.target.pg }}-v2
+          key: pgext-extra-${{ matrix.ext }}-${{ matrix.target.os }}-${{ matrix.target.arch }}-pg${{ matrix.target.pg }}-v3
 
       - name: Upload the extra's tree
         uses: actions/upload-artifact@v4
@@ -208,9 +211,9 @@ jobs:
   # ---- Unix (macOS + Linux): the bash/PGXS + vcpkg path ---------------------------------------------
   unix:
     name: pg-ext ${{ matrix.bundle }}
-    needs: extras
+    needs: [sources, extras]
     # The extras that built join their bundle; a failed extra fails its own job, not the bundle.
-    if: ${{ !cancelled() && inputs.publish_from_run == '' }}
+    if: ${{ !cancelled() && inputs.publish_from_run == '' && !inputs.apache_blocked }}
     runs-on: ${{ matrix.runner }}
     # PostgreSQL 16 is pgserver's (pixeltable-pgserver 0.5.1, 16.11): its bundles load into the
     #   embedded tier and are smoke-tested in pgserver where a pgserver wheel exists (macOS arm64 and
@@ -238,7 +241,7 @@ jobs:
       - name: Install build deps (macOS)
         if: matrix.os == 'darwin'
         run: |
-          brew install cmake ninja mariadb-connector-c lz4 zstd openssl@3
+          brew install cmake ninja mariadb-connector-c lz4 zstd openssl@3 brotli
           # mariadb-connector-c pulls in openssl@4, whose headers Homebrew links into /opt/homebrew/include,
           # where vcpkg's s2n (OpenSSL 3 API) finds them first. Its own libs reach openssl@4 by opt path.
           if brew list openssl@4 >/dev/null 2>&1; then brew unlink openssl@4; fi
@@ -262,11 +265,13 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/vcpkg
-          key: vcpkg-${{ matrix.os }}-${{ matrix.arch }}-v1
+          key: vcpkg-${{ matrix.os }}-${{ matrix.arch }}-${{ hashFiles('scripts/ci/vcpkg.commit') }}
       - name: Ensure vcpkg
         run: |
           if [ ! -x "$HOME/vcpkg/vcpkg" ]; then
             git clone https://github.com/microsoft/vcpkg "$HOME/vcpkg"
+            # The pinned ports: Brotli 1.2.1 (CVE-2026-111497) and the Arrow the FDWs are edited for.
+            git -C "$HOME/vcpkg" checkout -q "$(cat scripts/ci/vcpkg.commit)"
             "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           fi
 
@@ -275,7 +280,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/provisa-fdw
-          key: pgext-${{ matrix.os }}-${{ matrix.arch }}-pg${{ matrix.pg }}-pgduckdb-v1.1.1
+          key: pgext-${{ matrix.os }}-${{ matrix.arch }}-pg${{ matrix.pg }}-pgduckdb-v1.2.3
 
       - name: Download this bundle's extras
         if: inputs.extras != '[]'
@@ -289,7 +294,7 @@ jobs:
           # The build fetches release assets with gh release download (scripts/ci/build_pg_extensions.sh).
           GH_TOKEN: ${{ github.token }}
           PG_VERSION: ${{ matrix.pg }}
-          PG_DUCKDB_TAG: 'v1.1.1'
+          PG_DUCKDB_TAG: 'v1.2.3'
           VCPKG_TARGET_TRIPLET: ${{ matrix.triplet }}
           EXTRA_TREES: ${{ inputs.extras != '[]' && 'pg-ext-extras' || '' }}
         run: bash scripts/ci/build_pg_extensions.sh
@@ -302,14 +307,14 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/vcpkg
-          key: vcpkg-${{ matrix.os }}-${{ matrix.arch }}-v1
+          key: vcpkg-${{ matrix.os }}-${{ matrix.arch }}-${{ hashFiles('scripts/ci/vcpkg.commit') }}
 
       - name: Save the PG source build and FDW clones
         if: github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/') && steps.pg-build.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/provisa-fdw
-          key: pgext-${{ matrix.os }}-${{ matrix.arch }}-pg${{ matrix.pg }}-pgduckdb-v1.1.1
+          key: pgext-${{ matrix.os }}-${{ matrix.arch }}-pg${{ matrix.pg }}-pgduckdb-v1.2.3
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -343,7 +348,7 @@ jobs:
   # scripts/ci/build_pg_extensions_windows.ps1. Smoke-tested in pgserver's win_amd64 PostgreSQL 16.
   windows:
     name: pg-ext windows-x64
-    if: inputs.publish_from_run == ''
+    if: inputs.publish_from_run == '' && !inputs.apache_blocked
     runs-on: windows-latest
     env:
       BUNDLE: windows-x64

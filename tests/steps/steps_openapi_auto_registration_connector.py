@@ -1156,7 +1156,9 @@ def given_get_result_cached_in_trino(shared_data):
     locations = {}
     for engine_name, store in (("trino", "provisa_admin"), ("duckdb", "materialize_store")):
         engine = SimpleNamespace(name=engine_name, cache_catalog=lambda store=store: store)
-        state = SimpleNamespace(org_id="acme", source_catalogs={}, federation_engine=engine)
+        state = SimpleNamespace(
+            org_id="acme", source_catalogs={}, source_federation_hints={}, federation_engine=engine
+        )
         loc = _acme_location(state)
         # The engine's own store, the org's API cache schema — never the Iceberg results catalog.
         assert (loc.catalog, loc.schema, loc.backend) == (store, "org_acme_api_cache", "relational")

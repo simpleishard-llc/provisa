@@ -6,7 +6,7 @@ Los comandos son una de las formas de escribir lógica de negocio en Provisa. Ve
 
 Un comando es un **RPC gobernado**. Sus entradas y salidas están declaradas, tipadas, validadas, trazadas y conectadas al linaje. Un paso de ETL improvisado, una llamada curl sin gobierno o un subproceso no tienen nada de eso.
 
-Cada comando devuelve un conjunto de datos, una lista de filas tipadas. Una mutación no es distinta: sus filas devueltas describen lo que cambió. Un comando declarado sin columnas de salida devuelve un conjunto de datos vacío, no un error.
+Cada comando devuelve un conjunto de datos, una lista de filas tipadas. Las filas de una mutación describen lo que cambió. Un comando declarado sin columnas de salida devuelve un conjunto de datos vacío.
 
 ## Tipos de implementación {: #implementation-kinds }
 
@@ -66,10 +66,7 @@ un argumento `result_set` (una relación de mascotas) más argumentos escalares 
 
 ### 1. Solo argumentos primitivos {: #1-primitive-arguments-only }
 
-Pase un literal SQL donde un comando espera un escalar. Provisa lo lee como PostgreSQL lee
-un literal de tipo desconocido: con la propia función de entrada del parámetro declarado. `random_python_set('10')`
-lee `'10'` como entero, la misma conversión que realiza `SELECT '10'::integer`. El literal
-`'5.5'` pasado a un parámetro `double` se convierte en el flotante `5.5`.
+Pase un literal SQL donde un comando espera un escalar. Provisa lo lee como PostgreSQL lee un literal de tipo desconocido: con la propia función de entrada del parámetro declarado. `random_python_set('10')` lee `'10'` como entero, la conversión que realiza `SELECT '10'::integer`. El literal `'5.5'` pasado a un parámetro `double` se convierte en el flotante `5.5`.
 
 ```sql
 -- random_python_set(rows integer, seed integer)
@@ -85,16 +82,15 @@ Un literal que no se puede convertir lanza con el código de error de PostgreSQL
 | `22003` | Valor fuera de rango para el tipo | `random_python_set('99999999999')` → demasiado grande para `integer` |
 | `22008` | Valor de campo de fecha/hora fuera de rango | un comando de fecha llamado con `'2026-13-01'` |
 
-Los valores que no son literales, como una cadena de Cypher o un `TRUE` de SQL, se comprueban tal cual contra el tipo declarado, sin que la función de entrada los vuelva a leer.
+Los valores que no son literales, como una cadena de Cypher o un `TRUE` de SQL, se comprueban tal cual contra el tipo declarado.
 
 ### 2. Un argumento de conjunto de datos {: #2-one-dataset-argument }
 
 Un argumento `result_set` acepta tres formas, todas las cuales leen solo las columnas declaradas del argumento y aplican la seguridad a nivel de fila y las máscaras de columna del rol que llama.
 
-Provisa lee la relación entera, hasta el tope estricto de filas de quien llama. Para los roles con un límite `max_rows` se aplica ese tope; para los roles sin uno se aplica el límite por defecto del servidor. Una relación que supera el tope se rechaza indicando su nombre antes de que se ejecute el comando.
+Provisa lee la relación entera, hasta el tope estricto de filas de quien llama. Para los roles con un límite `max_rows` se aplica ese tope; para los roles sin uno se aplica el límite por defecto del servidor. Una relación que supera el tope se rechaza antes de que se ejecute el comando.
 
-**Nombre lógico servido.** El nombre debe ser `schema.table`, el nombre con el que SQL la lee en el
-modelo servido. Los nombres físicos de tres partes (`source.schema.table`) se rechazan.
+**Nombre lógico servido.** El nombre debe ser `schema.table`, el nombre con el que SQL la lee en el modelo servido. Los nombres físicos de tres partes (`source.schema.table`) se rechazan.
 
 ```sql
 SELECT * FROM label_pets('pet_store.pets');
@@ -119,7 +115,7 @@ SELECT * FROM label_pets(
 );
 ```
 
-Las mismas tres formas funcionan en todas las superficies (GraphQL, pgwire, REST, gRPC, Bolt, Arrow Flight y MCP) pasando el valor como cadena bajo el nombre del argumento.
+Las mismas tres formas funcionan sobre GraphQL, pgwire, REST, gRPC, Bolt, Arrow Flight y MCP. Pase el valor como cadena bajo el nombre del argumento.
 
 Un argumento `table_ref` funciona de otra manera: acepta solo un nombre `schema.table`. Provisa pasa ese nombre (más un token acuñado y los detalles de conexión) al invocable, que obtiene los datos por sí mismo. Pasar una cadena de consulta o un array JSON a un argumento `table_ref` falla con `functions.table_ref_not_a_table`.
 
@@ -267,9 +263,7 @@ declara un **contrato de columnas de salida** en `Function.output_columns`.
 
 Ambos contratos se validan de forma estricta (fail-loud) en cada invocación:
 
-- **Entrada (solo `result_set`):** tras la materialización, Provisa valida las filas contra las
-  columnas declaradas. Los campos adicionales, los campos faltantes y los tipos incorrectos
-  generan un HTTP 422.
+- **Entrada (solo result_set):** tras la materialización, Provisa valida las filas contra las columnas declaradas. Los campos adicionales, los campos faltantes y los tipos incorrectos generan un HTTP 422.
 
 - **Salida:** las filas devueltas por el comando se validan contra `output_columns` antes de
   llegar al llamador.
@@ -356,6 +350,31 @@ La variante gRPC (`enrich_grpc_set`) sigue el mismo patrón pero especifica `imp
       - {name: embedding, type: text}
       - {name: geo, type: text}
 ```
+
+### Lo que un comando dice de sí mismo {: #command-hints }
+
+Quien llama a menudo quiere saber cómo es un comando antes de llamarlo, sobre todo cuando quien llama es un modelo de IA. Puede declarar cuatro cosas, cada una `true` o `false`:
+
+| Pista | Significado cuando es verdadera |
+|---|---|
+| `deterministic` | La misma entrada da la misma respuesta |
+| `idempotent` | Llamarlo dos veces no hace más que llamarlo una vez |
+| `reversible` | Lo que cambia se puede deshacer |
+| `reaches_outside` | Llama a un servicio que Provisa no opera |
+
+```yaml
+functions:
+  - name: label_pets
+    hints:
+      deterministic: true
+      reaches_outside: false
+```
+
+Una pista omitida se lee como no declarada. Las pistas solo informan a quien llama. Ningún derecho ni aprobación depende de una. Los clientes MCP reciben `idempotent`, `reversible` y `reaches_outside` como anotaciones de herramienta. En SQL las cuatro son columnas de `meta.tracked_functions` y `meta.tracked_webhooks`.
+
+Un [agente](define-an-agent.md) llamado como comando nunca declara `deterministic`. Provisa lo deduce de los pasos del agente.
+
+Provisa añade lo que puede ver por sí misma. Sabe si el comando escribe y si se usó un modelo en él, y las llamadas anteriores dan el tiempo y el costo habituales. Las dos clases se ven juntas en la página Commands.
 
 ### UI de administración {: #admin-ui }
 
@@ -602,7 +621,7 @@ El ajuste de despliegue `commands.allow_host_code` rige ambos tipos. Está desac
 - llamar a un comando existente de cualquiera de los dos tipos se rechaza, con HTTP 403 y el código
   `functions.host_code_refused`.
 
-El ajuste pertenece al operador, nunca a una organización. Está en la página de ajustes de despliegue, en Seguridad, y también se puede establecer en el archivo de configuración o en el entorno:
+Solo el operador puede establecerlo. Está en la página de ajustes de despliegue, en Seguridad, y también se puede establecer en el archivo de configuración o en el entorno:
 
 ```yaml
 server:
@@ -712,13 +731,61 @@ Los comandos aparecen en la proyección git de cada entorno. Consulte [Entornos]
 
 Un command binding es el nombre que un comando o función usa en un lenguaje concreto. Cada comando recibe un binding por defecto generado en cada superficie que expone Provisa: SQL, Cypher, GraphQL, REST, MCP, SPARQL y las demás. Renombrar un binding en un lenguaje, o excluir el comando de un lenguaje por completo, es hacer una declaración explícita. Si omite un lenguaje de la declaración, el comando aparece allí con su nombre generado.
 
-Un binding de SPARQL se acepta y se comprueba como los demás, pero el endpoint de SPARQL aún no llama a comandos, así que allí no tiene efecto.
+SPARQL llama a un comando mediante una cláusula `SERVICE` que nombra su vinculación SPARQL:
+
+```sparql
+SELECT ?step ?label ?key ?relationship WHERE {
+  SERVICE <urn:provisa:command:provisa.shortest_path> {
+    [] provisa:start_label "Customers" ; provisa:start_key "1" ;
+       provisa:end_label "Products" ; provisa:end_key "7"
+  }
+} ORDER BY ?step
+```
+
+Cada tripleta da a un argumento un valor literal, y un argumento con valor por defecto se puede omitir. Cada columna de salida que declara el comando enlaza la variable de su nombre, y un null deja esa variable sin enlazar. Un comando que cambia datos, o que no declara columnas de salida, se rechaza, igual que cualquier otro servicio.
 
 SQL es el único lenguaje que no se puede excluir. Todas las demás superficies se compilan a SQL, así que un comando dirigido solo a Cypher sigue teniendo un binding de SQL.
 
 Una variante que devuelve una forma de resultado distinta es su propio comando. Cuando `apoc.text.join` de APOC devuelve una cadena simple pero su comando general `text_join` devuelve un conjunto de filas, son dos comandos con dos implementaciones. Producir los resultados en la forma que espera quien llama es responsabilidad de quien desarrolla el comando. Un command binding es un nombre. Los argumentos, el gobierno y las concesiones se declaran una vez en el comando, y todos los bindings los comparten.
 
 Un término que conviene mantener aparte: un term binding asocia un término de la ontología a una columna, visible en la pestaña **Bound columns** de la columna. Es un mecanismo distinto. Escriba siempre «command binding» completo.
+
+### Una plantilla para el resultado {: #a-template-for-the-result }
+
+La vinculación MCP de un comando puede nombrar una plantilla: un archivo HTML en el que se muestra el resultado del comando, con las columnas de salida que necesita. Establézcala en la pestaña Bindings del comando, o en el archivo de configuración:
+
+```yaml
+functions:
+  - name: change_map
+    # ...
+    output_columns:
+      - {name: initiative, type: text}
+      - {name: group, type: text}
+      - {name: severity, type: integer}
+    language_bindings:
+      mcp:
+        template:
+          name: change_map.html
+          columns: [initiative, group, severity]
+          html: |
+            <ul id="map"></ul>
+            <script>
+              window.addEventListener("message", (event) => {
+                if (event.data.method !== "ui/notifications/tool-result") return;
+                for (const row of event.data.params.structuredContent.rows) {
+                  const item = document.createElement("li");
+                  item.textContent = `${row.initiative}: ${row.severity}`;
+                  document.getElementById("map").append(item);
+                }
+              });
+            </script>
+```
+
+El guardado se rechaza, nombrando la columna, cuando el comando no devuelve una que la plantilla necesita. Una columna con alias se pide por su alias, el nombre que llevan las filas.
+
+Un cliente que admite MCP Apps abre la plantilla con las filas que puede leer quien llama, y lo mismo hace el chat de Provisa. Todo cliente recibe además esas filas como tabla en la respuesta de la herramienta. Un comando con plantilla aparece como herramienta tanto en la lista corta de herramientas como en la completa.
+
+La plantilla muestra lo que devolvió el comando. Sus scripts y estilos deben estar dentro del archivo: la página se sirve con una política de contenido que bloquea toda dirección externa, y una petición que haga al cliente se rechaza.
 
 ### ¿Cuánto trabajo supone? {: #how-much-work-is-it }
 
@@ -753,7 +820,7 @@ functions:
         name: apoc.text.join
 ```
 
-El transpilador reescribe `{list}` y `{sep}` al dialecto de cada motor cuando se guarda la función. Una plantilla rota falla al guardar, no en el momento de la llamada.
+El transpilador reescribe `{list}` y `{sep}` al dialecto de cada motor cuando se guarda la función. Una plantilla rota falla al guardarla.
 
 **Biblioteca de Python.** Suponga que quiere que `langdetect` sea accesible como función gobernada. Apunte un comando `python` a un invocable de su código:
 
@@ -831,7 +898,8 @@ Las herramientas de Cypher y los marcos de agentes llaman a APOC antes de escrib
 | Introspección | `apoc.meta.data`, `apoc.meta.schema`, `apoc.schema.nodes` | Un comando `builtin`, respondido a partir del mapa de etiquetas del rol que actúa |
 | Funciones | `apoc.text.join`, `capitalize`, `decapitalize`, `lpad`, `rpad`, `indexOf`; `apoc.coll.sum`, `max`, `min`, `contains`, `toSet`, `union`, `flatten`; `apoc.map.fromLists`; `apoc.date.currentTimestamp`; `apoc.convert.toString`, `toInteger`, `toFloat`, `toBoolean`, `toJson` | Una función `sql_expression`, empujada hacia abajo con la consulta |
 | Recorrido | `apoc.path.expand`, `apoc.path.subgraphNodes` | Compilado al patrón de longitud variable que recorren, el mismo SQL recursivo |
-| Caminos | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | Un comando `builtin`, que lee las relaciones paso a paso con el rol que actúa |
+| Rutas | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | Un comando `builtin`, que lee las relaciones paso a paso con el rol que actúa |
+| Nodos y relaciones virtuales | `apoc.create.vNode`, `apoc.create.vNodes`, `apoc.create.vRelationship`, `apoc.create.virtual.fromNode`, `apoc.path.elements` | Parte del lenguaje Cypher, compilada en el SQL de la sentencia |
 
 Un comando `builtin` ejecuta código que se distribuye con Provisa, nombrado en su binding:
 
@@ -882,4 +950,23 @@ YIELD node
 RETURN DISTINCT node.name
 ```
 
-Una función con espacio de nombres a la que no está vinculada ninguna función, como `apoc.util.sleep`, se rechaza por su nombre. Los procedimientos que actúan fuera del modelo, como `apoc.create.*`, `apoc.periodic.iterate` y `apoc.load.*`, se listan en la página Cypher Conformance con sus alternativas.
+Un nodo o una relación virtual existe solo en la respuesta de la sentencia que lo crea. Úselo para dibujar una ruta como una sola arista:
+
+```cypher
+MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->(e:Employees)
+RETURN p, e, apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e) AS r
+```
+
+No se escribe nada, ni en el modelo ni en la sesión de grafo, así que la sentencia no necesita ningún derecho de escritura. Las propiedades que da son los valores que lee su rol, con las máscaras aplicadas. Los extremos pueden ser nodos del modelo, nodos de su sesión de grafo u otros nodos virtuales. La página Graph dibuja un elemento virtual como cualquier otro, y su detalle dice que es virtual.
+
+| Nombre | Argumentos | Formas |
+| --- | --- | --- |
+| `apoc.create.vNode` | `labels`, `props` | Función, y procedimiento que produce `node` |
+| `apoc.create.vNodes` | `labels`, una lista de `props` | Procedimiento que produce un `node` por cada mapa |
+| `apoc.create.vRelationship` | `from`, `relType`, `props`, `to` | Función, y procedimiento que produce `rel` |
+| `apoc.create.virtual.fromNode` | `node`, `propertyNames` | Función: una copia virtual de un nodo con las propiedades que nombre |
+| `apoc.path.elements` | `path` | Función: los nodos y las relaciones de la ruta en una sola lista, en orden |
+
+Cada elemento virtual tiene un id propio, un número negativo que no tiene ningún nodo ni relación almacenados. Dos con el mismo tipo, extremos y propiedades son el mismo elemento. En Neo4j cada llamada crea uno nuevo, y `apoc.create.virtual.fromNode` conserva el id del nodo que copia.
+
+Una función con espacio de nombres a la que no está vinculada ninguna función, como `apoc.util.sleep`, se rechaza. Los procedimientos que actúan fuera del modelo figuran en la página de conformidad de Cypher con sus alternativas. Son el resto de `apoc.create.*`, que pone etiquetas y almacena nodos, `apoc.periodic.iterate` y `apoc.load.*`.

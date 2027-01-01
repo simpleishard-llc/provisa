@@ -297,6 +297,36 @@ def test_a_read_left_before_its_last_page_cancels_the_query(read):
     assert deletes and deletes[0].startswith("/v1/statement/executing/q1/")
 
 
+@pytest.mark.parametrize("last", [True, False])
+def test_a_next_page_at_another_address_is_refused_by_name(read, last):
+    """The other address is sent nothing. The query left open is ended at the coordinator's own,
+    and the refusal does not show the page's path, which lets whoever has it read the query."""
+    with coordinator() as served, coordinator() as other:
+        other.pages = [(200, _page(other, 9, [[2]], ["id"], last=True))]
+        away = {**_page(served, 1, [[1]], ["id"], last=True), "nextUri": f"{other.url}/v1/q1/1"}
+        first = (200, _page(served, 1, [], ["id"], last=False))
+        served.pages = [(200, away)] if last else [first, (200, away)]
+        with pytest.raises(w.CodeFailed) as failed:
+            list(read(served, "${secret:trino}").rows(columns=["id"]))
+        assert served.deleted.wait(10)
+        assert not other.deleted.wait(0.5)
+    assert other.url in str(failed.value) and served.url in str(failed.value)
+    assert "q1" not in str(failed.value)
+    assert other.requests == []
+    ((path, headers),) = [(p, h) for m, p, h, _ in served.requests if m == "DELETE"]
+    assert path == "/v1/q1/1" and headers["authorization"].startswith("Basic ")
+
+
+def test_a_source_without_a_password_follows_its_next_page_elsewhere(read):
+    with coordinator() as served, coordinator() as other:
+        other.pages = [(200, _page(other, 9, [[2]], ["id"], last=True))]
+        away = {**_page(served, 1, [[1]], ["id"], last=True), "nextUri": f"{other.url}/v1/q1/1"}
+        served.pages = [(200, away)]
+        rows = [r for batch in read(served).rows(columns=["id"]) for r in batch]
+    assert [r["id"] for r in rows] == [1, 2]
+    assert [(m, p) for m, p, *_ in other.requests] == [("GET", "/v1/q1/1")]
+
+
 def test_the_tables_are_discovered_from_information_schema_page_by_page():
     import asyncio
 

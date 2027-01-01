@@ -346,15 +346,16 @@ class ReplicaRunner:
             self._running -= 1
 
     async def _start_index_builds(self) -> None:
-        """REQ-2015: start building the indexes each standing replica's or view's landing asked
-        for and has not had, one job per object, under its index lock (one whose indexes another
-        process is building is left to it, and taken up by the first pass after it is done)."""
+        """REQ-2015: start building the indexes each view's landing, and that of each replica
+        standing in this engine's store, asked for and has not had, one job
+        per object, under its index lock (one whose indexes another process is building is left to
+        it, and taken up by the first pass after it is done)."""
         from provisa.federation import replica_indexes
 
         if self._build_indexes is None:
             return
         async with self._db.acquire() as conn:
-            items = await replica_indexes.due(conn)
+            items = await replica_indexes.due(conn, self._store)
         for item in items:
             claim = self._locks.claim()
             if not claim.try_indexes(self._org_id, item.key):

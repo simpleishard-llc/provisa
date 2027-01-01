@@ -31,6 +31,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 from starlette.requests import Request
 
+from provisa.api.admin._platform_guard import is_anonymous, request_identity
 from provisa._encoders.token import role_names
 from provisa.api.errors import ApiError
 from provisa.security.meta_role import META_PREFIX
@@ -83,9 +84,9 @@ def held_role(request: Request, role_id: str) -> str:  # REQ-273
     A deployment with no auth provider (the anonymous dev identity) takes the role at face value,
     as it does for the header; so does a router mounted without the auth middleware.
     """
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if is_anonymous(request):
         return role_id
+    identity = request_identity(request)
     held = {a.role_id for a in getattr(request.state, "assignments", None) or ()}
     if role_id not in held:
         # REQ-2076: a security event, recorded and answered by the app's handler for it.

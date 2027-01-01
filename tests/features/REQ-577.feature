@@ -1,8 +1,10 @@
 # Generated from docs/arch/requirements.yaml. Do not hand-edit.
 Feature: REQ-577 — Cypher Query Frontend (Phase AU)
-  # When multiple schema paths of equal hop count connect the same start and end node types, all matching paths are emitted…
+  # [SUPERSEDED by REQ-577 amendment, 2026-12-30 -- the shortest path in the data is given. Kept here for history; do not im…
 
   Scenario: REQ-577 default behaviour
-    Given multiple schema paths of equal hop count between the same node types
-    When the translator processes a shortestPath query
-    Then all matching paths are emitted as UNION ALL branches without deduplication
+    Given two routes of equal hop count that both join the same pair of nodes
+
+    When shortestPath is asked, one row is answered for the pair
+
+    And when allShortestPaths is asked, one row is answered for each of the two

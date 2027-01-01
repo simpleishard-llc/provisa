@@ -227,8 +227,11 @@
       "status": {
         "created": "Erstellt",
         "failed": "Abgelehnt",
-        "notReached": "Nicht erstellt"
-      }
+        "notReached": "Nicht erstellt",
+        "requested": "Beantragt"
+      },
+      "requested_one": "{{count}} Anfrage gesendet. Sie wartet auf Genehmigung.",
+      "requested_other": "{{count}} Anfragen gesendet. Sie warten auf Genehmigung."
     },
     "desc": {
       "none": "keine",

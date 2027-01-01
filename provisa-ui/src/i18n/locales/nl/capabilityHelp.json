@@ -47,6 +47,7 @@
     "data_residency": "Instellen waar de gegevens van een tabel, bron of gematerialiseerde view staan, voor de vermelde regio's.",
     "notHeldByParent": "Geen enkele ouder van deze rol heeft dit recht.",
     "domainNotHeldByParent": "Geen enkele ouder van deze rol bereikt dit domein.",
-    "metric_owner": "Metrics bezitten: ze bewerken of buiten gebruik stellen, zolang ook het bewerkrecht geldt in elk domein dat ze lezen, en het eigendom overdragen."
+    "metric_owner": "Metrics bezitten: ze bewerken of buiten gebruik stellen, zolang ook het bewerkrecht geldt in elk domein dat ze lezen, en het eigendom overdragen.",
+    "materialize_view": "Views materialiseren: een gematerialiseerde view maken, een view materialiseren of de query van een gematerialiseerde view wijzigen. Een gematerialiseerde view houdt alleen haar eigen regels, dus de houder kan gegevens losmaken van de regels van de tabellen die ze leest."
   }
 }

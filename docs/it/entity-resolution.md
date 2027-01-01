@@ -17,8 +17,8 @@ Prendete un'entità chiamata `company`, alimentata da una tabella `accounts` nel
 | Tabelle di origine | Il loro | I vostri record. Provisa li legge e non vi cambia nulla. |
 | Tabella dei collegamenti, una per dominio | `<domain>_entity_links`, in quel dominio | Una riga per ogni nome, identificatore o chiave su cui viene abbinato un record di origine, con lo `hub_key` del suo record |
 | Hub, uno per entità | Il nome dell'entità, nel dominio Entità | Una riga e uno `hub_key` per ogni cosa reale |
-| Tabella dei valori, una per entità | `<entity>__values`, nel dominio Entità | I nomi, gli identificatori e i valori degli attributi conservati per ogni riga dell'hub |
-| Golden record, uno per entità | `<entity>__golden`, nel dominio Entità | Una riga per record in servizio, con una colonna per ogni tipo di identificatore e ogni attributo. È una vista dell'hub e della tabella dei valori e non memorizza nulla |
+| Tabella dei valori, una per entità | `<entity>__values`, nel dominio Entità | I nomi, gli identificatori e i valori degli attributi conservati per ogni riga dell'hub, e le tabelle di origine con una riga abbinata a essa |
+| Golden record, uno per entità | `<entity>__golden`, nel dominio Entità | Una riga per record in servizio, con le sue origini e una colonna per ogni tipo di identificatore e ogni attributo. È una vista dell'hub e della tabella dei valori e non memorizza nulla |
 | Golden record adottati | Il nome che date loro, nel dominio che li adotta | Le stesse righe, memorizzate in una vista materializzata di proprietà del dominio |
 | Tabella di crosswalk MDM canonica, solo con un MDM esterno | La vostra vista o tabella, nel vostro dominio | Le decisioni dell'MDM: quali record di origine sono la stessa cosa |
 
@@ -62,6 +62,8 @@ La query SQL aperta dalla relazione di una tabella di origine con l'hub o con il
 - `first_seen`, `last_seen` e `retired` dall'hub.
 
 Le colonne del golden record sono vuote per una riga il cui record è ritirato o escluso. Le colonne dell'hub mostrano comunque le sue date e se è ritirato.
+
+La colonna `sources` del golden record elenca le tabelle che hanno una riga abbinata al record, come `accounts, vendors`. Una tabella è elencata anche quando nessuno dei suoi valori è stato scelto. Un documento che si limita a menzionare l'entità non è elencato. In `<entity>__golden` ogni lettore vede solo le tabelle di cui può leggere una colonna collegata. Una vista adottata memorizza l'elenco completo, quindi è il suo proprietario a decidere chi può leggere quella colonna.
 
 Un ruolo vede una relazione solo quando può leggere entrambi gli estremi e la tabella dei collegamenti, e attraverso il golden record legge solo i nomi e i valori che può leggere nell'hub e nella tabella dei valori.
 

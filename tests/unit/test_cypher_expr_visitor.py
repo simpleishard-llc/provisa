@@ -29,6 +29,9 @@ class _FakeCtx:
         table = obj.this if isinstance(obj, exp.Column) else obj
         return exp.column(name, table=getattr(table, "name", None), quoted=True)
 
+    def key_is_text(self, obj):
+        return False
+
     def property_is_table_column(self, obj, name):
         return True  # every property here is a plain column of the variable's table
 
@@ -73,6 +76,9 @@ class _FakeCtx:
 
     def is_null(self, expr):
         return getattr(expr, "kind", None) == "null"
+
+    def walk_hops(self, name):
+        return None  # no walk in scope here
 
     def is_bound(self, name):
         return True  # every variable an expression here reads is bound

@@ -2045,3 +2045,32 @@ def rebuild_recorder():
 
     with rebuild_trace.capture() as recorded:
         yield recorded
+
+
+@pytest.fixture
+def _an_inner_run_drops_only_its_own_modules(monkeypatch: pytest.MonkeyPatch):
+    """pytester puts ``sys.modules`` back after a pytest run inside a test, and again when the test
+    ends. That dropped every module the run was the first to import, while the module's package
+    still named it: a later test in the worker that patched it by its dotted name patched the
+    dropped copy, and the code under test imported a second one. What goes is what pytester means
+    to drop, the modules of the files the test wrote for the run; any other stays the one copy."""
+    from _pytest.pytester import Pytester, SysModulesSnapshot
+
+    def _snapshot(self: Pytester) -> SysModulesSnapshot:
+        written = os.path.join(os.path.realpath(self.path), "")
+
+        def _stays(name: str) -> bool:
+            file = getattr(sys.modules[name], "__file__", None)
+            return not (isinstance(file, str) and os.path.realpath(file).startswith(written))
+
+        return SysModulesSnapshot(preserve=_stays)
+
+    # Both snapshots, the run's and the test's, are taken by this one method.
+    taker = "_Pytester__take_sys_modules_snapshot"
+    monkeypatch.setattr(Pytester, taker, _snapshot)
+
+
+@pytest.fixture
+def pytester(_an_inner_run_drops_only_its_own_modules, pytester: pytest.Pytester):
+    """pytest's own ``pytester``, with that."""
+    return pytester

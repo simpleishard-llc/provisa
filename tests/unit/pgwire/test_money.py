@@ -166,6 +166,7 @@ def money_table(request: Any, pgwire: int):
     state.schema_build_cache = {"column_types": {_TABLE_ID: _COLUMN_TYPES}}
     state.auth_config = None
     state.auth_middleware_active = False
+    state.admin_db = None  # no control plane: no other worker shares one
     state.multitenancy = False
     state.federation_engine = engine
     state.engine_conn = None

@@ -136,7 +136,8 @@ DECLARED: list[Setting] = [
         effect="live",  # read when a graph query is compiled
         # REQ-2135: the most branches a variable predicate's union over the mapped predicates may
         # have; a query needing more is refused, naming the limit. A query with a LIMIT and no
-        # ORDER BY, DISTINCT or aggregate is allowed ten times it.
+        # ORDER BY, DISTINCT or aggregate is allowed ten times it. REQ-2515: and the most joins a
+        # GRAPH_TABLE's pattern may be read as, whole or as far as each of its edges.
         req="REQ-2135",
         env="PROVISA_GRAPH_UNION_LIMIT",
         config_path=("server", "limits", "graph_union_limit"),

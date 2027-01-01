@@ -151,6 +151,8 @@
     "selectTitle": "Objetos que esta mesclagem levaria",
     "selectHelp": "Marque objetos para mesclar apenas esses. Deixe todas as caixas desmarcadas para mesclar o modelo inteiro.",
     "pulledIn": "Também levados, porque a seleção os exige:",
+    "regenerated": "O SQL destas views geradas é escrito novamente a partir do que o gera no destino:",
+    "keptGenerated": "Estas views são geradas, por isso o SQL vindo do remoto não é usado. Para mantê-lo, coloque-o em uma view com outro nome:",
     "rebuild": "Reconstruir",
     "rebuilt": "O modelo de {{env}} foi confirmado novamente no repositório.",
     "rebuildFailed": "{{env}} continua divergente, porque o commit não foi concluído.",

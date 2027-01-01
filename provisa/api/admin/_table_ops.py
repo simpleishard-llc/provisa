@@ -497,29 +497,91 @@ async def column_field_refusal(pool, input, columns: list) -> "MutationResult | 
     return None
 
 
+def _view_not_saved(view: str, reason: str) -> "MutationResult":
+    from provisa.api.admin.types import MutationResult
+
+    return MutationResult(
+        success=False,
+        message=f"View {view!r} was not saved. {reason}",
+        code="schema.view_pivot_refused",
+        params={"view": view, "reason": reason},
+    )
+
+
+def write_out_graph_tables(
+    info, input, *, approved: bool = False
+) -> "MutationResult | None":  # REQ-2515
+    """A view's definition is stored with each GRAPH_TABLE in it as the joins it stands for over the
+    graph of the role saving it, which holds nothing that role may not read; the refusal when one
+    names what that graph has not. ``input`` is a registration or an edit.
+
+    Before any gate reads the definition: the tables a GRAPH_TABLE reads are named nowhere in its
+    text, so what the author is held to (REQ-1531) and what an approver is asked for are the joins. So one still in a request being carried out
+    (``approved``) is refused: it was queued without being saved, and its approver, shown none of
+    the tables it reads, would have it written out over their own graph."""
+    from sqlglot.errors import SqlglotError
+
+    from provisa.api.admin.capabilities import acting_role_of
+    from provisa.api.app import state
+    from provisa.api.rest.cypher_exec import _build_label_map
+    from provisa.api.role_surface import role_surface
+    from provisa.gql import pgq
+    from provisa.transpiler.graph_table import GraphTableRefused
+
+    if not input.view_sql or not pgq.mentions(input.view_sql):
+        return None
+    role_id = acting_role_of(info)
+    surface = role_surface(state, role_id)
+    if surface is None:
+        return _view_not_saved(input.table_name, f"The role {role_id!r} reads no graph.")
+    ctx = surface.context
+    try:
+        graph = _build_label_map(ctx, role_id, state)
+        joins = pgq.plain_definition(input.view_sql, graph, ctx, state.class_tables.values())
+    except (GraphTableRefused, SqlglotError) as refused:
+        return _view_not_saved(input.table_name, str(refused))
+    if approved and joins != input.view_sql:
+        return _view_not_saved(
+            input.table_name,
+            "GRAPH_TABLE: this request holds one, which names none of the tables it reads. Its "
+            "author saves the view, and the request that makes holds its joins.",
+        )
+    input.view_sql = joins
+    return None
+
+
 async def write_out_pivots(pool, input) -> "MutationResult | None":  # REQ-2474
     """A view's definition is stored with each PIVOT and UNPIVOT in it as the SQL it stands for, as
     one with a ``metric()`` call is (REQ-1318), so every step that reads it reads plain SQL. The
-    refusal when one names no plain SQL. ``input`` is a registration or an edit."""
+    refusal when one names no plain SQL, or when the definition holds a column form only DuckDB
+    has (REQ-039), which no statement could read it with. ``input`` is a registration or an
+    edit."""
     from sqlglot.errors import SqlglotError
 
-    from provisa.api.admin.types import MutationResult
     from provisa.compiler import pivot
+    from provisa.compiler.column_forms import column_forms
+    from provisa.compiler.view_expand import parsed_view
     from provisa.core.repositories import table as table_repo
 
-    if not input.view_sql or not pivot.mentions(input.view_sql):
+    def not_saved(reason: str) -> MutationResult:
+        return _view_not_saved(input.table_name, reason)
+
+    if not input.view_sql:
+        return None
+    try:
+        forms = column_forms(parsed_view(input.view_sql))
+    except SqlglotError:
+        forms = []  # no statement to hold one: the steps below answer a definition not read
+    if forms:
+        return not_saved("; ".join(forms))
+    if not pivot.mentions(input.view_sql):
         return None
     async with pool.acquire() as conn:
         tables = await table_repo.list_all(conn)
     try:
         input.view_sql = pivot.plain_definition(input.view_sql, tables)
     except (pivot.PivotRefused, SqlglotError) as refused:
-        return MutationResult(
-            success=False,
-            message=f"View {input.table_name!r} was not saved. {refused}",
-            code="schema.view_pivot_refused",
-            params={"view": input.table_name, "reason": str(refused)},
-        )
+        return not_saved(str(refused))
     return None
 
 
@@ -591,10 +653,8 @@ async def _build_columns_for_input(pool, input) -> "tuple[list, MutationResult |
         from provisa.core.models import Column as ColumnModel
         from provisa.mv.bitemporal import with_read_columns
 
-        given = [{"name": c.name, "visible_to": c.visible_to} for c in columns]
-        added = with_read_columns(given, list(input.business_key), input.recorded_time)[
-            len(given) :
-        ]
+        given = [c.model_dump(include={"name", "visible_to", "masks"}) for c in columns]
+        added = with_read_columns(given, input.valid_time, input.recorded_time)[len(given) :]
         columns += [ColumnModel(**c) for c in added]
     if not input.view_sql:
         from_schema = await _graphql_columns_for_input(input, columns)

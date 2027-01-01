@@ -30,6 +30,7 @@ from typing import Any
 import httpx
 
 from provisa.core import request_deadline
+from provisa.security.next_address import same_server
 
 BASE_URL = "https://graph.microsoft.com/v1.0"
 #: Ids that stay the same when an item moves to another folder.
@@ -176,10 +177,10 @@ def _path(url: str) -> str:
 
 
 def graph_address(link: str) -> str:
-    """``link`` as an address under Graph, or a refusal. A link kept from an earlier answer is
+    """``link`` as an address of Graph, or a refusal. A link an answer gave, now or earlier, is
     sent with the access token, so it is followed only where it leads back to Graph."""
-    if not link.startswith(BASE_URL + "/"):
-        raise ValueError("a kept link does not lead to Microsoft Graph; it is not followed")
+    if not same_server(BASE_URL, link):
+        raise ValueError("a link does not lead to Microsoft Graph; it is not followed")
     return link
 
 
@@ -336,7 +337,8 @@ class Graph:
             page = self._call("GET", url, query, tuple(prefer), also=headers)
             yield page["value"]
             # The next page is the address Graph gave, whole: it carries the query already.
-            url, query = page.get("@odata.nextLink"), None
+            following = page.get("@odata.nextLink")
+            url, query = None if following is None else graph_address(following), None
 
     def delta(
         self, start: str, params: Mapping[str, str] | None = None, *, prefer=()

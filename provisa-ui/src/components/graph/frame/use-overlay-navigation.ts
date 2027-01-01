@@ -10,14 +10,26 @@
 
 import { useCallback } from "react";
 import type { Dispatch, SetStateAction } from "react";
+import type { StatementWarning } from "../../../api/admin";
+import { headerWarnings, rowsCutWarning } from "../../../lib/statementWarnings";
 import type { SchemaRel } from "../graph-schema-types";
 import type { GNode, GEdge } from "../graph-model";
 import { extractElements } from "../graph-model";
 import type { PathScope } from "../dropPath";
 import { neighboursQuery } from "../cypherEndpoints";
 
-type OverlayMap = Map<string, { nodes: Map<string, GNode>; edges: Map<string, GEdge> }>;
-type MergedOverlay = { nodes: Map<string, GNode>; edges: Map<string, GEdge> };
+/** What an expansion adds to a frame's drawing. */
+export interface Overlay {
+  nodes: Map<string, GNode>;
+  edges: Map<string, GEdge>;
+  /** REQ-1949: a row limit cut this expansion: it draws some of the neighbours, not all. */
+  cut?: StatementWarning;
+}
+export type OverlayMap = Map<string, Overlay>;
+
+/** A row of ``neighboursQuery``: the node asked about, a relationship and its other end. */
+type NeighbourRow = Record<string, unknown> & { n: GNode };
+type Way = "children" | "parents";
 
 interface UseOverlayNavigationParams {
   overlayData: OverlayMap;
@@ -32,6 +44,35 @@ interface UseOverlayNavigationParams {
   pathScope: PathScope;
 }
 
+async function fetchNeighbourRows(
+  query: string,
+): Promise<{ rows: NeighbourRow[]; cut: StatementWarning | undefined } | null> {
+  const res = await fetch("/data/cypher", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query, params: {} }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    let err: unknown;
+    try {
+      err = JSON.parse(text);
+    } catch {
+      err = text;
+    }
+    console.error("show neighbors query failed (HTTP", res.status, "):", err);
+    return null;
+  }
+  const data = await res.json();
+  if (data.redirect) {
+    // REQ-1224: over the large-result threshold, the neighbours were delivered to a file
+    // rather than returned; none can be drawn, which is said, as a failed query is.
+    console.error("show neighbors query was delivered to a file, not drawn:", data.redirect);
+    return null;
+  }
+  return { rows: data.rows ?? [], cut: rowsCutWarning(headerWarnings(res)) };
+}
+
 export function useOverlayNavigation({
   overlayData,
   setOverlayData,
@@ -40,193 +81,129 @@ export function useOverlayNavigation({
   parameterized,
   pathScope,
 }: UseOverlayNavigationParams) {
-  const _resolveNodeForKey = useCallback(
+  const resolveNode = useCallback(
     (nodeKey: string): GNode | undefined => {
-      let gNode: GNode | undefined = frameNodes.get(nodeKey);
-      if (!gNode) {
-        for (const d of overlayData.values()) {
-          gNode = d.nodes.get(nodeKey);
-          if (gNode) break;
-        }
+      const inFrame = frameNodes.get(nodeKey);
+      if (inFrame) return inFrame;
+      for (const d of overlayData.values()) {
+        const gNode = d.nodes.get(nodeKey);
+        if (gNode) return gNode;
       }
-      return gNode;
+      return undefined;
     },
     [frameNodes, overlayData],
   );
 
-  const _fetchNeighbors = useCallback(
-    async (
-      cypherQuery: string,
-    ): Promise<{ nodes: Map<string, GNode>; edges: Map<string, GEdge> } | null> => {
-      const res = await fetch("/data/cypher", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: cypherQuery, params: {} }),
-      });
-      if (!res.ok) {
-        const text = await res.text().catch(() => "");
-        let err: unknown;
-        try {
-          err = JSON.parse(text);
-        } catch {
-          err = text;
+  /** The neighbours of ``keyOf``'s nodes, all of ``label``, under each node's key: one query, its
+   * other ends labelled from the schema within the selected domains, one MATCH per label pair,
+   * unioned (REQ-2135).
+   *
+   * A row limit bounds the whole answer, so one it cut has lost some node's neighbours: the nodes
+   * are asked again as two halves, down to one node, which keeps the warning (REQ-1949). */
+  const fetchOfLabel = useCallback(
+    async (label: string, keyOf: Map<number, string>, way: Way): Promise<[string, Overlay][]> => {
+      const ids = [...keyOf.keys()];
+      const query = neighboursQuery(label, ids, way, schemaRels, parameterized, pathScope);
+      if (query === null) return [];
+      const ask = async (asked: number[], q: string): Promise<[string, Overlay][]> => {
+        const answer = await fetchNeighbourRows(q);
+        if (answer === null) return [];
+        const { rows, cut } = answer;
+        if (cut && asked.length > 1) {
+          const middle = Math.ceil(asked.length / 2);
+          const halves = await Promise.all(
+            [asked.slice(0, middle), asked.slice(middle)].map((half) =>
+              // The same label and scope as the query above, so there is one.
+              ask(half, neighboursQuery(label, half, way, schemaRels, parameterized, pathScope)!),
+            ),
+          );
+          return halves.flat();
         }
-        console.error("show neighbors query failed (HTTP", res.status, "):", err);
-        return null;
-      }
-      const data = await res.json();
-      if (data.redirect) {
-        // REQ-1224: over the large-result threshold, the neighbours were delivered to a file
-        // rather than returned; none can be drawn, which is said, as a failed query is.
-        console.error("show neighbors query was delivered to a file, not drawn:", data.redirect);
-        return null;
-      }
-      const rows: Record<string, unknown>[] = data.rows ?? [];
-      return extractElements(rows);
+        const rowsOf = new Map<number, NeighbourRow[]>();
+        for (const row of rows) {
+          const held = rowsOf.get(row.n.id);
+          if (held) held.push(row);
+          else rowsOf.set(row.n.id, [row]);
+        }
+        return [...rowsOf].map(([id, own]) => {
+          const key = keyOf.get(id);
+          if (key === undefined) throw new Error(`neighbours of node ${id}, which was not asked`);
+          return [key, { ...extractElements(own), ...(cut && { cut }) }];
+        });
+      };
+      return ask(ids, query);
     },
-    [],
+    [schemaRels, parameterized, pathScope],
   );
 
-  /** A node's children (its parents): one query, its other ends labelled from the schema within
-   * the selected domains, one MATCH per label pair, unioned (REQ-2135). */
-  const _fetchNeighboursOfNode = useCallback(
-    async (nodeKey: string, way: "children" | "parents"): Promise<MergedOverlay | null> => {
-      const gNode = _resolveNodeForKey(nodeKey);
-      // REQ-2168: a virtual node is the query's own, so the model has no neighbour of it to ask for.
-      if (!gNode || gNode.id == null || gNode.virtual) return null;
-      const q = neighboursQuery(gNode.label, gNode.id, way, schemaRels, parameterized, pathScope);
-      if (q === null) return null;
-      const result = await _fetchNeighbors(q);
-      return result && (result.nodes.size > 0 || result.edges.size > 0) ? result : null;
+  /** The neighbours of each of ``nodeKeys`` that has any: one query per label. */
+  const fetchNeighbours = useCallback(
+    async (nodeKeys: string[], way: Way): Promise<[string, Overlay][]> => {
+      const byLabel = new Map<string, Map<number, string>>();
+      for (const nodeKey of nodeKeys) {
+        const gNode = resolveNode(nodeKey);
+        // REQ-2168: a virtual node is the query's own, so the model has no neighbour of it to ask for.
+        if (!gNode || gNode.id == null || gNode.virtual) continue;
+        const held = byLabel.get(gNode.label);
+        if (held) held.set(gNode.id, nodeKey);
+        else byLabel.set(gNode.label, new Map([[gNode.id, nodeKey]]));
+      }
+      const found = await Promise.all(
+        [...byLabel].map(([label, keyOf]) => fetchOfLabel(label, keyOf, way)),
+      );
+      return found.flat();
     },
-    [schemaRels, parameterized, pathScope, _resolveNodeForKey, _fetchNeighbors],
+    [resolveNode, fetchOfLabel],
   );
-  const _fetchChildrenForNode = useCallback(
-    (nodeKey: string) => _fetchNeighboursOfNode(nodeKey, "children"),
-    [_fetchNeighboursOfNode],
-  );
-  const _fetchParentsForNode = useCallback(
-    (nodeKey: string) => _fetchNeighboursOfNode(nodeKey, "parents"),
-    [_fetchNeighboursOfNode],
+
+  /** Shows the neighbours of those of ``nodeKeys`` not showing them, all drawn at once; hides them
+   * where every one is. */
+  const toggle = useCallback(
+    async (nodeKeys: string[], way: Way, circular: boolean) => {
+      const suffix = circular ? `:${way}:circular` : `:${way}`;
+      const toAdd = nodeKeys.filter((key) => !overlayData.has(`${key}${suffix}`));
+      if (toAdd.length === 0) {
+        setOverlayData((prev) => {
+          const next = new Map(prev);
+          nodeKeys.forEach((key) => next.delete(`${key}${suffix}`));
+          return next;
+        });
+        return;
+      }
+      const found = await fetchNeighbours(toAdd, way);
+      if (found.length === 0) return;
+      setOverlayData((prev) => {
+        const next = new Map(prev);
+        for (const [key, overlay] of found) next.set(`${key}${suffix}`, overlay);
+        return next;
+      });
+    },
+    [overlayData, setOverlayData, fetchNeighbours],
   );
 
   const handleToggleChildren = useCallback(
-    async (nodeKey: string) => {
-      const overlayKey = `${nodeKey}:children`;
-      if (overlayData.has(overlayKey)) {
-        setOverlayData((prev) => {
-          const next = new Map(prev);
-          next.delete(overlayKey);
-          return next;
-        });
-        return;
-      }
-      const merged = await _fetchChildrenForNode(nodeKey);
-      if (merged) setOverlayData((prev) => new Map(prev).set(overlayKey, merged));
-    },
-    [overlayData, setOverlayData, _fetchChildrenForNode],
+    (nodeKey: string) => toggle([nodeKey], "children", false),
+    [toggle],
   );
-
   const handleToggleChildrenCircular = useCallback(
-    async (nodeKey: string) => {
-      const overlayKey = `${nodeKey}:children:circular`;
-      if (overlayData.has(overlayKey)) {
-        setOverlayData((prev) => {
-          const next = new Map(prev);
-          next.delete(overlayKey);
-          return next;
-        });
-        return;
-      }
-      const merged = await _fetchChildrenForNode(nodeKey);
-      if (merged) setOverlayData((prev) => new Map(prev).set(overlayKey, merged));
-    },
-    [overlayData, setOverlayData, _fetchChildrenForNode],
+    (nodeKey: string) => toggle([nodeKey], "children", true),
+    [toggle],
   );
-
   const handleToggleChildrenBatch = useCallback(
-    async (nodeKeys: string[], circular = false) => {
-      const suffix = circular ? ":children:circular" : ":children";
-      const toRemove = nodeKeys.filter((id) => overlayData.has(`${id}${suffix}`));
-      const toAdd = nodeKeys.filter((id) => !overlayData.has(`${id}${suffix}`));
-      if (toAdd.length === 0) {
-        setOverlayData((prev) => {
-          const next = new Map(prev);
-          toRemove.forEach((id) => next.delete(`${id}${suffix}`));
-          return next;
-        });
-        return;
-      }
-      // All nodes fetched in parallel off-screen; single setOverlayData call renders them all at once.
-      const results = await Promise.all(toAdd.map((id) => _fetchChildrenForNode(id)));
-      setOverlayData((prev) => {
-        const next = new Map(prev);
-        toAdd.forEach((id, i) => {
-          if (results[i]) next.set(`${id}${suffix}`, results[i]!);
-        });
-        return next;
-      });
-    },
-    [overlayData, setOverlayData, _fetchChildrenForNode],
+    (nodeKeys: string[], circular = false) => toggle(nodeKeys, "children", circular),
+    [toggle],
   );
-
   const handleToggleParents = useCallback(
-    async (nodeKey: string) => {
-      const overlayKey = `${nodeKey}:parents`;
-      if (overlayData.has(overlayKey)) {
-        setOverlayData((prev) => {
-          const next = new Map(prev);
-          next.delete(overlayKey);
-          return next;
-        });
-        return;
-      }
-      const merged = await _fetchParentsForNode(nodeKey);
-      if (merged) setOverlayData((prev) => new Map(prev).set(overlayKey, merged));
-    },
-    [overlayData, setOverlayData, _fetchParentsForNode],
+    (nodeKey: string) => toggle([nodeKey], "parents", false),
+    [toggle],
   );
-
   const handleToggleParentsCircular = useCallback(
-    async (nodeKey: string) => {
-      const overlayKey = `${nodeKey}:parents:circular`;
-      if (overlayData.has(overlayKey)) {
-        setOverlayData((prev) => {
-          const next = new Map(prev);
-          next.delete(overlayKey);
-          return next;
-        });
-        return;
-      }
-      const merged = await _fetchParentsForNode(nodeKey);
-      if (merged) setOverlayData((prev) => new Map(prev).set(overlayKey, merged));
-    },
-    [overlayData, setOverlayData, _fetchParentsForNode],
+    (nodeKey: string) => toggle([nodeKey], "parents", true),
+    [toggle],
   );
-
   const handleToggleParentsBatch = useCallback(
-    async (nodeKeys: string[], circular = false) => {
-      const suffix = circular ? ":parents:circular" : ":parents";
-      const toRemove = nodeKeys.filter((id) => overlayData.has(`${id}${suffix}`));
-      const toAdd = nodeKeys.filter((id) => !overlayData.has(`${id}${suffix}`));
-      if (toAdd.length === 0) {
-        setOverlayData((prev) => {
-          const next = new Map(prev);
-          toRemove.forEach((id) => next.delete(`${id}${suffix}`));
-          return next;
-        });
-        return;
-      }
-      const results = await Promise.all(toAdd.map((id) => _fetchParentsForNode(id)));
-      setOverlayData((prev) => {
-        const next = new Map(prev);
-        toAdd.forEach((id, i) => {
-          if (results[i]) next.set(`${id}${suffix}`, results[i]!);
-        });
-        return next;
-      });
-    },
-    [overlayData, setOverlayData, _fetchParentsForNode],
+    (nodeKeys: string[], circular = false) => toggle(nodeKeys, "parents", circular),
+    [toggle],
   );
 
   return {

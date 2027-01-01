@@ -457,16 +457,48 @@ async def require_current_domain(info: "StrawberryInfo", conn: "Connection", mod
     """Gate a save to an address that already holds an object in another domain (REQ-1531).
 
     Saving there moves the object out of its domain, which is an act in that domain as much as in
-    the one it is saved into: the caller's ``table_registration`` right is checked in the stored
-    domain too. A new address, or one whose object is already in the domain sent, has nothing
-    more to check here.
+    the one it is saved into: the right the save itself asks (:func:`require_editor`) is checked in
+    the stored domain too. A new address, or one whose object is already in the domain sent, has
+    nothing more to check here.
     """
     from provisa.api.admin._hiding_guard import stored_table
-    from provisa.api.admin.capabilities import require_capability
 
     stored = await stored_table(conn, model)
     if stored is not None and stored["domain_id"] != model.domain_id:
-        require_capability(info, "table_registration", domain_id=stored["domain_id"])
+        await require_editor(info, conn, model, stored["domain_id"])
+
+
+async def stored_view(conn: "Connection", model: Any) -> bool:
+    """Whether the object registered at the address ``model`` saves is a view, by its own row."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import registered_tables as rt
+
+    row = (
+        await conn.execute_core(
+            select(rt.c.view_sql).where(
+                rt.c.source_id == model.source_id,
+                rt.c.schema_name == model.schema_name,
+                rt.c.table_name == model.table_name,
+            )
+        )
+    ).fetchone()
+    return row is not None and bool(row.view_sql)
+
+
+async def require_editor(
+    info: "StrawberryInfo", conn: "Connection", model: Any, domain_id: str
+) -> None:
+    """The right that edits the object registered where ``model`` saves, in ``domain_id``: its
+    table's (``table_registration``) or, for a view, either that or the right to author views,
+    which never asks for table registration (REQ-1327, amended 2026-11-14 item 1). What is stored
+    decides which it is: a save that calls a table a view is a save of a table."""
+    from provisa.api.admin.capabilities import has_capability, require_capability
+
+    if not has_capability(info, "table_registration") and await stored_view(conn, model):
+        require_capability(info, "create_view", domain_id=domain_id)
+        return
+    require_capability(info, "table_registration", domain_id=domain_id)
 
 
 async def require_move_rules(  # REQ-1531

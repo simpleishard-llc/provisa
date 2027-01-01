@@ -48,12 +48,14 @@ import posixpath
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import quote, urlsplit
 
 from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.reference_library import extract, library
+from provisa.security.bounded_pattern import BoundedPattern, compile_bounded
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -470,20 +472,28 @@ def resolve_link(base: str, link: str) -> str | None:
     return transport_url(address)
 
 
+@lru_cache(maxsize=256)
+def host_rule(pattern: str) -> BoundedPattern:
+    """``pattern``, a regular expression a curator wrote, matching a whole host in any case and in
+    bounded time (REQ-2087); PatternRefused says why it may not be used."""
+    return compile_bounded(pattern, any_case=True, whole=True)
+
+
 @dataclass(frozen=True)
 class Follow:
     """Which links a crawl follows: to ``depth`` links from a matched file (0: none), only on
-    ``schemes`` and, on a scheme with a host, only to ``hosts``."""
+    ``schemes`` and, on a scheme with a host, only to a host ``hosts`` matches whole
+    (:func:`host_rule`)."""
 
     depth: int
     schemes: frozenset[str]
-    hosts: frozenset[str]
+    hosts: str
 
     def allows(self, address: str) -> bool:
         scheme = scheme_of(address)
         if scheme not in self.schemes:
             return False
-        return scheme == FILE or host_of(address) in self.hosts
+        return scheme == FILE or host_rule(self.hosts).search(host_of(address))
 
 
 def _followable(address: str) -> bool:

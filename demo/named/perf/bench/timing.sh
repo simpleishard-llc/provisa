@@ -19,6 +19,8 @@
 # "nested-no-index" the same with those indexes dropped (nested_index.py). --rounds '2 3' plays
 # only those rounds. "nested-index-wide" is the many parents, their plans, the pool sizes and three
 # rounds of the table by CPUs, and "nested-no-index-wide" the many parents without the indexes.
+# "nested-few-rows" is zone_trips and two_lists at LIMIT 10 and 50 for zones drawn by their trips
+# and for zones with fewer trips than the limit, in alternating rounds on one VM (README.md).
 # Each is a VM of its own: a VM lives four hours at most. "nested-index-more" is the rounds of the
 # run of 2026-12-14 that did not fit its VM (two more of the table by CPUs, more without the index),
 # with the windows of its rounds 2 and 3, on its bench: --ref 366348cffa --product hasura.
@@ -48,7 +50,8 @@
 #                                   [--stages 'lean observed' | features | roles | pgjson | scaling | nested |
 #                                             nested-detail | nested-scaling | nested-index |
 #                                             nested-index-wide | nested-no-index |
-#                                             nested-no-index-wide | nested-index-more |
+#                                             nested-no-index-wide | nested-few-rows |
+#                                             nested-index-more |
 #                                             nested-index-cpus | raw |
 #                                             lean-rounds | no-index-rounds |
 #                                             raw-sources | cores | nested-smoke |
@@ -128,7 +131,7 @@ while [ $# -gt 0 ]; do case $1 in
   --months) MONTHS=$2; shift 2;; --product) PRODUCTS="$PRODUCTS --product $2"; shift 2;;
   *) echo "bad arg $1"; exit 2;; esac; done
 [ -n "$REF" ] || { echo "--ref SHA is required (a pushed commit)"; exit 2; }
-for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|nested-index-wide|nested-no-index|nested-no-index-wide|nested-index-more|nested-index-cpus|raw|raw-sources|cores|nested-smoke|engines|mixed|lean-rounds|no-index-rounds) ;; *) echo "bad stage $stage"; exit 2;; esac; done
+for stage in $STAGES; do case $stage in lean|observed|no-index|features|roles|pgjson|scaling|nested|nested-detail|nested-scaling|nested-index|nested-index-wide|nested-no-index|nested-no-index-wide|nested-few-rows|nested-index-more|nested-index-cpus|raw|raw-sources|cores|nested-smoke|engines|mixed|lean-rounds|no-index-rounds) ;; *) echo "bad stage $stage"; exit 2;; esac; done
 [ -n "$STAGES" ] || { echo "--stages names no stage"; exit 2; }
 case " $STAGES " in *" nested"*)
   [ -n "$PRODUCTS" ] || { echo "a nested stage needs one or more of --product hasura, --product postgraphile, --product apollo"; exit 2; }

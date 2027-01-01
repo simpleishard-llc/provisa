@@ -49,7 +49,7 @@ async def loop(monkeypatch):
         embedding=False,
     )
     source = SimpleNamespace(
-        id="api", type=SimpleNamespace(value="grpc_remote"), change_signal="ttl", cache_ttl=None
+        id="api", type=SimpleNamespace(value="rss"), change_signal="ttl", cache_ttl=None
     )
     table = SimpleNamespace(
         source_id="api",

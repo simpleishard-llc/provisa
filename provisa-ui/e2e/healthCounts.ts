@@ -77,6 +77,7 @@ const ANSWERS: Record<string, unknown> = {
   "/admin/entities/unresolvable": { tables: [], hidden_count: 2 },
   "/admin/entities/blocks": { blocks: [], hidden_count: 2 },
   "/admin/entities/crosswalk-refusals": { refusals: [], hidden_count: 2 },
+  "/admin/entities/held": { held: [], hidden_count: 2 },
   "/admin/relationships/suspicious": {
     suspicious: [
       {
@@ -141,6 +142,7 @@ export const COUNTS = [
   "health-unresolvable-total",
   "health-blocks-total",
   "health-crosswalk-total",
+  "health-held-total",
   "health-relationships-total",
   "health-relationships-scheduled",
   "health-consistency-uncovered-total",

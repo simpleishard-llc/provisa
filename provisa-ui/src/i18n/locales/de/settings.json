@@ -863,8 +863,8 @@
         "help": "Die maximale Anzahl Schritte, die ein Cypher-Pfad variabler Länge oder ein SPARQL-Property-Path geht, wenn die Abfrage keine eigene Grenze setzt. Ein Cypher-Pfad nutzt keine Beziehung zweimal und schlägt mit Namen fehl, wenn er weiter gehen würde; ein SPARQL-Ergebnis, das bei dieser Tiefe abgeschnitten wird, weist darauf hin. Standardmäßig sehr groß (1000)."
       },
       "union_limit": {
-        "label": "Höchstzahl der Prädikate einer Prädikatvariable",
-        "help": "Ein SPARQL-Muster, dessen Prädikat eine Variable ist, liest jedes zugeordnete Prädikat, das passen könnte, mit je einem Zweig. Eine Abfrage, die mehr Zweige braucht, wird abgelehnt und nennt die Grenze."
+        "label": "Höchstzahl der Zweige eines Graphmusters",
+        "help": "Ein SPARQL-Muster, dessen Prädikat eine Variable ist, liest jedes zugeordnete Prädikat, das passen könnte, und ein GRAPH_TABLE-Muster liest jede Kombination von Tabellen und Beziehungen, die seine Labels zulassen, mit je einem Zweig. Eine Abfrage, die mehr Zweige braucht, wird abgelehnt und nennt die Grenze."
       }
     },
     "codesource": {

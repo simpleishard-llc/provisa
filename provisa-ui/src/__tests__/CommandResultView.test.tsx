@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "../test-utils/render";
 import { ChatPanel } from "../components/ChatPanel";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
+import { RefusedChanges } from "../mcp/refusedChanges";
 
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
@@ -104,6 +105,8 @@ describe("a confirmed command's result (REQ-2466)", () => {
   const ctx = {
     confirm: async () => true,
     changed: () => undefined,
+    refusals: new RefusedChanges(),
+    refusedBefore: String,
   } as unknown as ClientToolContext;
   const call = (answer: object) => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(answer)));

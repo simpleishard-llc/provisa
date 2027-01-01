@@ -26,6 +26,9 @@ use crate::{abandoned, After, Cancelled, Failure, Format, RawResult, ServerError
 /// The longest a blocking wait goes without a look at what else may end it (psycopg's own).
 const SLICE: Duration = Duration::from_millis(100);
 
+/// The longest a connection that leaves this crate waits for its wipe (`Exchange::settle`).
+const SETTLES: Duration = Duration::from_secs(1);
+
 /// A statement's values as they are sent, `$1` first.
 #[derive(Debug, Default)]
 pub struct Values {
@@ -77,6 +80,8 @@ enum Part {
     Rollback,
     /// Keeping the server's prepared statements to the ones the session knows.
     Upkeep,
+    /// What the connection's last borrower had sent as it gave it back (`Session::wipe`).
+    Wipe,
 }
 
 struct Want {
@@ -144,6 +149,10 @@ pub struct Run {
     lost: Option<&'static str>,
     /// A COPY holds the connection.
     stuck: bool,
+    /// The server refused to undo what the connection's last borrower left.
+    unwiped: bool,
+    /// The connection's borrower is done with it when this run ends.
+    wipes: bool,
     refused: bool,
     after: Option<After>,
     /// The caller's statement's rows come so many to a result, as they arrive; None: in one.
@@ -193,6 +202,8 @@ impl Run {
             forget: false,
             lost: None,
             stuck: false,
+            unwiped: false,
+            wipes: false,
             refused,
             after: None,
             rows: None,
@@ -242,6 +253,12 @@ impl Run {
                 return Turn::Lost(step);
             }
             if self.now.is_none() {
+                if self.session.take_wiping() {
+                    self.now = Some(InFlight::Running(Part::Wipe));
+                    self.flushing = true;
+                    self.readable(); // most often they have all arrived
+                    continue;
+                }
                 let Some(next) = self.todo.pop_front() else { return Turn::Ended };
                 // The server was asked to end what ran before: a statement sent now would run on.
                 if next.is_the_callers() && self.stop.asked().is_some() {
@@ -412,6 +429,7 @@ impl Run {
     fn finished(&mut self) {
         let now = self.now.take();
         if std::mem::take(&mut self.failed) {
+            self.unwiped |= matches!(now, Some(InFlight::Running(Part::Wipe)));
             // A prepared statement given up for another is still closed: the session has let its
             // name go, and may prepare it again.
             self.todo.retain(|next| matches!(next, Todo::Close(_)));
@@ -450,8 +468,11 @@ impl Run {
         // A cancel the statement did not end by may still reach the server, and would stop the
         // connection's next statement.
         let spent = !asked || self.cancelled;
-        let keep = clear && finished && spent && self.lost.is_none() && !self.stuck;
-        let after = if keep { After::Keep } else { After::Discard };
+        let keep = clear && finished && spent && self.lost.is_none() && !self.stuck && !self.unwiped;
+        if keep && self.wipes {
+            self.session.wipe();
+        }
+        let after = if keep && !self.session.discarded() { After::Keep } else { After::Discard };
         if after == After::Discard {
             self.session.discard();
             // The server may still run what was sent, whatever has been asked of it so far.
@@ -516,8 +537,33 @@ impl Exchange {
     /// `session` has begun this exchange (`Session::begin`).
     pub fn new(session: Arc<Session>, stop: Stop, statement: &Statement, values: Values) -> Self {
         let (text, types) = (CString::from(&*statement.text), statement.types.clone());
-        let run = Run::new(session, stop, text, types, values, statement.zone.as_deref(), statement.result);
+        let mut run = Run::new(session, stop, text, types, values, statement.zone.as_deref(), statement.result);
+        run.wipes = true;
         Self { run, result: None, rows: None, failure: None }
+    }
+
+    /// Takes the results of the wipe `session`'s last borrower had sent, if there are any, blocking
+    /// the calling thread: for a connection that goes to another than a run of this crate's.
+    pub fn settle(session: &Arc<Session>) {
+        if !session.begin() {
+            return;
+        }
+        if !session.wiping() {
+            return session.end();
+        }
+        let mut run = Run::new(
+            session.clone(),
+            Stop::new(),
+            CString::default(),
+            Arc::new([]),
+            Values::default(),
+            None,
+            Format::Text,
+        );
+        run.todo.clear();
+        let settling = Self { run, result: None, rows: None, failure: None };
+        // One that could not be wiped is discarded, which its session says.
+        let _ = settling.block(Some(Instant::now() + SETTLES));
     }
 
     /// `Run::in_chunks`: each result of rows is a `Step::Rows`.
@@ -683,7 +729,7 @@ mod tests {
             ..unloaded()
         }));
         let facts = Facts { pool: "p".into(), raw_readable: true, zone: None, prepares: false };
-        let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts), 1));
+        let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts), 1, None));
         assert!(session.begin());
         let stop = Stop::new();
         let (text, types) = (c"SELECT 1".to_owned(), Arc::new([]));
@@ -777,7 +823,7 @@ mod tests {
         ];
         for (prepares, n, format, asked, code) in cases {
             let facts = Facts { pool: "p".into(), raw_readable: true, zone: None, prepares };
-            let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts), 1));
+            let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts), 1, None));
             assert!(session.begin());
             let mut values = Values::with_capacity(n);
             let types: Arc<[u32]> = if n == 1 {
@@ -802,5 +848,109 @@ mod tests {
             assert_eq!(run.advance(), Turn::Ended);
             assert_eq!(run.end(), After::Keep);
         }
+    }
+
+    /// What the wipe's libpq was sent, in order, and the status of the next result it gives.
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    static REFUSES: AtomicUsize = AtomicUsize::new(0);
+    static LEFT: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn logged(_conn: Opaque, text: *const c_char) -> c_int {
+        LOG.lock().unwrap().push(CStr::from_ptr(text).to_str().unwrap().into());
+        LEFT.store(1, Ordering::SeqCst); // one result, then the statement's end
+        1
+    }
+    unsafe extern "C" fn arrived(_conn: Opaque) -> c_int {
+        1
+    }
+    unsafe extern "C" fn one_result(_conn: Opaque) -> Opaque {
+        match LEFT.swap(0, Ordering::SeqCst) {
+            0 => ptr::null_mut(),
+            _ => NonNull::<u8>::dangling().as_ptr().cast(),
+        }
+    }
+    unsafe extern "C" fn answers(_result: *const c_void) -> c_int {
+        const REFUSED: c_int = 7; // PGRES_FATAL_ERROR
+        if REFUSES.load(Ordering::SeqCst) == 1 { REFUSED } else { status::TUPLES_OK }
+    }
+    unsafe extern "C" fn no_field(_result: *const c_void, _code: c_int) -> *const c_char {
+        ptr::null()
+    }
+    unsafe extern "C" fn no_message(_result: *const c_void) -> *const c_char {
+        c"refused".as_ptr()
+    }
+    unsafe extern "C" fn cleared(_result: Opaque) {}
+    unsafe extern "C" fn no_socket(_conn: *const c_void) -> c_int {
+        -1
+    }
+
+    /// REQ-2404: what a statement leaves on a lent connection is undone as it is given back, and
+    /// nothing is sent there before that is known to be done.
+    #[test]
+    fn a_connection_is_wiped_between_two_borrowers() {
+        let pq: &'static Libpq = Box::leak(Box::new(Libpq {
+            send_query: logged,
+            flush: nothing_left,
+            is_busy: nothing_left,
+            consume_input: arrived,
+            get_result: one_result,
+            result_status: answers,
+            result_error_field: no_field,
+            result_error_message: no_message,
+            clear: cleared,
+            socket: no_socket,
+            get_cancel: no_key,
+            free_cancel,
+            ..unloaded()
+        }));
+        let facts = Facts { pool: "p".into(), raw_readable: true, zone: None, prepares: false };
+        let wipe = Some(c"RESET ALL".to_owned());
+        let session = Arc::new(Session::new(pq, Conn(NonNull::dangling()), Arc::new(facts), 1, wipe));
+        let statement = Statement { text: c"SELECT 1".into(), types: Arc::new([]), zone: None, result: Format::Text };
+        let asked = |stop: Stop| {
+            assert!(session.begin());
+            Exchange::new(session.clone(), stop, &statement, Values::default())
+        };
+        let log = || std::mem::take(&mut *LOG.lock().unwrap());
+
+        let (answer, after) = asked(Stop::new()).block(None);
+        assert!(answer.is_ok() && after == After::Keep);
+        assert_eq!(log(), ["SELECT 1", "RESET ALL"]);
+
+        // A run told to end before it sent anything leaves the wipe to the next one, once.
+        let stop = Stop::new();
+        stop.cancel(Cancelled::Deadline);
+        let (answer, after) = asked(stop).block(None);
+        assert!(answer.is_err() && after == After::Keep && session.wiping());
+        assert!(log().is_empty());
+
+        // One of several runs of a borrower's (the Python driver's) wipes nothing.
+        assert!(session.begin());
+        let (text, types) = (c"BEGIN".to_owned(), Arc::new([]));
+        let mut run = Run::new(session.clone(), Stop::new(), text, types, Values::default(), None, Format::Text);
+        while run.advance() == Turn::Answer {
+            // SAFETY: a result of this test's libpq, or none.
+            unsafe {
+                let result = one_result(ptr::null_mut());
+                run.took((!result.is_null()).then_some(result.cast_const()));
+            }
+        }
+        assert_eq!((run.end(), session.wiping()), (After::Keep, false));
+        assert_eq!(log(), ["BEGIN"]);
+        session.wipe();
+        assert_eq!(log(), ["RESET ALL"]);
+
+        // Its results are taken where the connection leaves the lender.
+        Exchange::settle(&session);
+        assert!(!session.wiping() && !session.discarded() && session.begin());
+        session.end();
+
+        // Refused: the statement is never sent, and the connection is closed.
+        session.wipe();
+        log();
+        REFUSES.store(1, Ordering::SeqCst);
+        let (answer, after) = asked(Stop::new()).block(None);
+        assert!(matches!(answer, Err(Failure::Server(_))), "{answer:?}");
+        assert!(after == After::Discard && session.discarded() && log().is_empty());
     }
 }

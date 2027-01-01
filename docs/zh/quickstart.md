@@ -2,6 +2,17 @@
 
 如果想在不从源码构建的情况下试用 Provisa，请参阅[快速开始](index.md)：下载 macOS、Windows 或 Linux 安装程序，然后运行 `provisa start`。
 
+如果想改从 PyPI 试用演示，请在 Python 3.12 上运行：
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install provisa
+provisa run --demo
+```
+
+附加组件会增加功能：`provisa[vector]` 加入本地嵌入模型运行所需的库（目录搜索、参考资料库），`provisa[demo]` 加入演示的数据质量扫描所运行的检查器。在 Linux 上，在带有 `vector` 的安装中加上 `--extra-index-url https://download.pytorch.org/whl/cpu`，以获得仅 CPU 的 torch。[CLI 参考](cli.md)更详细地介绍了安装。
+
 本指南介绍如何**从代码仓库**运行 Provisa，适用于开发、调试或贡献代码。
 
 ---
@@ -34,7 +45,7 @@ cd provisa
 ./start-ui.sh
 ```
 
-在 Docker 服务启动之前，脚本会检查 `.venv` 是否与 `uv.lock` 保持一致。如果不一致（例如在 `git pull` 引入或更改了依赖之后），脚本会立即退出，并打印修复命令：
+在 Docker 服务启动之前，脚本会检查 `.venv` 是否与 `uv.lock` 保持一致。如果不一致（例如在 `git pull` 更改了依赖之后），脚本会立即退出，并打印修复命令：
 
 ```
 .venv is out of step with uv.lock. Run:
@@ -101,7 +112,7 @@ UI 端到端测试套件用来搭建这些数据源的正是同一个 `provision
 
 ## 3. 连接一个数据源 {: #3-connect-a-data-source }
 
-Provisa 从 `config/` 读取配置。添加一个数据源文件，例如 `config/sources/my-db.yaml`：
+Provisa 读取一个配置文件，即 `PROVISA_CONFIG` 所指定的那个。把数据源加到它顶层的 `sources:` 列表，把每张表加到顶层的 `tables:` 列表。全新安装不启用域，因此每张表都存放在默认域 `default` 之下；之后可在 Admin > Domains 启用域：
 
 ```yaml
 sources:
@@ -111,16 +122,21 @@ sources:
     port: 5432
     database: mydb
     username: myuser
-    password: ${MY_DB_PASSWORD}
-    tables:
-      - id: orders
-        publish: true
-        columns:
-          - name: id
-          - name: amount
-          - name: region
-          - name: customer_id
+    password: ${env:MY_DB_PASSWORD}
+
+tables:
+  - source_id: my-pg
+    domain_id: default
+    schema: public
+    table: orders
+    columns:
+      - {name: id, data_type: integer, visible_to: [analyst]}
+      - {name: amount, data_type: numeric, visible_to: [analyst]}
+      - {name: region, data_type: varchar, visible_to: [analyst]}
+      - {name: customer_id, data_type: integer, visible_to: [analyst]}
 ```
+
+每一列都写明可以读取它的角色（`visible_to`），并声明自己的 `data_type`。加载器不会指定类型：文件中没有类型的列会在启动时被拒绝。要让类型从数据源中检测出来，请改从 UI 注册表。
 
 设置环境变量后，后端会在下一次重新加载时读取到它：
 

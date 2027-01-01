@@ -39,7 +39,12 @@ from dataclasses import dataclass
 import sqlglot.expressions as exp
 
 from provisa.transpiler.form_templates import fill
-from provisa.transpiler.json_member import _trino_stamp, reads_its_array, resolve_members
+from provisa.transpiler.json_member import (
+    _trino_stamp,
+    marked_member,
+    reads_its_array,
+    resolve_members,
+)
 
 from provisa.core.json_refusal import NON_FINITE, JsonRefused
 from provisa.core.native_types import json_array_depth, natively_nested
@@ -411,11 +416,27 @@ def _read_natively(nested: NestedColumn, dialect: str) -> bool:
 
 
 #: The subtypes held as their text whose array psycopg has no reader of (it ships no number for the
-#: type, and PostGIS's have none of their own), so the array comes back as PostgreSQL's one text of
-#: it, ``{"10:20:10,14,15",NULL}``. Its source casts it to the text[] the model holds it as, each
-#: element the text its type writes. No other array is cast: an inet's cast to text writes the /32
-#: its own text leaves out, and a char(n)'s drops its padding.
-_ARRAY_CAST_TO_TEXT = frozenset({"pg_snapshot", "geometry", "geography"})
+#: type), so the array comes back as PostgreSQL's one text of it, ``{"10:20:10,14,15",NULL}``. Its
+#: source casts it to the text[] the model holds it as, each element the text its type writes. No
+#: other array is cast: an inet's cast to text writes the /32 its own text leaves out, and a
+#: char(n)'s drops its padding. A PostGIS array is read element by element (``_spatial_elements``).
+_ARRAY_CAST_TO_TEXT = frozenset({"pg_snapshot"})
+
+
+def _spatial_elements(col: str, nested: NestedColumn, dialect: str) -> str | None:
+    """``col``, an array of a PostGIS type on a PostgreSQL source, as the text[] of its elements'
+    WKT, each as the scalar column of its type is read and lands (REQ-1867, ``ir_types.POSTGIS``):
+    the server's own text of an element is hex EWKB and its JSON of a geometry a GeoJSON object.
+    None for any other column."""
+    from provisa.core.ir_types import POSTGIS, element_subtype, landing_form
+
+    if dialect not in ("postgres", "postgresql") or nested.array_depth == 0:
+        return None
+    subtype = element_subtype(nested.native_type, nested.platform or None)
+    if subtype not in POSTGIS:
+        return None
+    element = landing_form(subtype, "postgres").format(col="{x}")
+    return _postgres_each(col, nested.array_depth, element)
 
 
 def _array_read(column: exp.Expr, nested: NestedColumn, dialect: str) -> exp.Expr:
@@ -424,6 +445,10 @@ def _array_read(column: exp.Expr, nested: NestedColumn, dialect: str) -> exp.Exp
 
     if dialect not in ("postgres", "postgresql"):
         return column
+    spatial = _spatial_elements("__col", nested, dialect)
+    if spatial is not None:
+        # The elements' WKT, the column a hole the column's node takes.
+        return fill(spatial, col=column, dialect="postgres")
     if element_subtype(nested.native_type, nested.platform or None) not in _ARRAY_CAST_TO_TEXT:
         return column
     return exp.Cast(this=column, to=exp.DataType.build("TEXT[]", dialect="postgres"))
@@ -446,7 +471,9 @@ def resolve_native_json(tree: exp.Expr, dialect: str, product: str | None = None
             node.replace(column)
             continue
         # The backend's form, its column a hole the column's node takes.
-        written = to_json_sql("__col", nested, dialect, column.name)
+        written = _spatial_array_json("__col", nested, dialect)
+        if written is None:
+            written = to_json_sql("__col", nested, dialect, column.name)
         node.replace(fill(written, col=column, dialect=dialect))
     # A scalar column in a JSON object, from the table of its own (REQ-1867).
     resolve_members(tree, dialect, product)
@@ -456,8 +483,16 @@ def resolve_native_json(tree: exp.Expr, dialect: str, product: str | None = None
 def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]) -> None:
     """Replace, in place, each marker whose column ``served_as_json`` accepts with the bare
     column: the address it is read from already holds JSON (a replica), so no cast applies. One
-    read for an operation of the array is cast from that JSON (``HELD_AS_JSON``)."""
+    read for an operation of the array is cast from that JSON (``HELD_AS_JSON``). A PostGIS
+    column's JSON member is its bare column there too: the replica holds its WKT (REQ-1867)."""
+    from provisa.core.ir_types import POSTGIS
+
     for node in list(tree.find_all(exp.Anonymous)):
+        member = marked_member(node)
+        if member is not None:
+            if member[1] in POSTGIS and served_as_json(member[0]):
+                node.replace(member[0])
+            continue
         marked = marker_of(node, MARKER, ARRAY_MARKER)
         if marked is None or not served_as_json(marked[1]):
             continue
@@ -468,20 +503,14 @@ def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]
             node.set("this", HELD_AS_JSON)
 
 
-def _spatial_array_landing(col: str, nested: NestedColumn, dialect: str) -> str | None:
-    """How a PostgreSQL source hands over ``col``, an array of a PostGIS type, for landing: each
-    element in the form a scalar column of its type lands in (WKT), where the server's own JSON of a
-    geometry is a GeoJSON object. None for any other column."""
-    from provisa.core.ir_types import element_subtype, landing_form
-
-    if dialect != "postgres" or nested.array_depth == 0:
+def _spatial_array_json(col: str, nested: NestedColumn, dialect: str) -> str | None:
+    """How a PostgreSQL source hands over ``col``, an array of a PostGIS type, as JSON -- landed,
+    or inside a JSON object: the list of its elements' WKT (``_spatial_elements``). None for any
+    other column."""
+    elements = _spatial_elements(col, nested, dialect)
+    if elements is None:
         return None
-    subtype = element_subtype(nested.native_type, nested.platform or None)
-    if subtype not in ("geometry", "geography"):
-        return None
-    backend = _BACKENDS[dialect]
-    element = landing_form(subtype, dialect).format(col="{x}")
-    return backend.to_json.format(col=backend.each(col, nested.array_depth, element))
+    return _BACKENDS["postgres"].to_json.format(col=elements)
 
 
 def source_projection(columns: list, dialect: str) -> list[exp.Expr]:
@@ -514,7 +543,7 @@ def source_projection(columns: list, dialect: str) -> list[exp.Expr]:
             continue
         nested = NestedColumn(native, getattr(c, "array_depth", 0) or 0, c.element_type)
         # The backend's to-JSON form, its column a hole the column's node takes.
-        written = _spatial_array_landing("__col", nested, dialect)
+        written = _spatial_array_json("__col", nested, dialect)
         if written is None:
             written = to_json_sql("__col", nested, dialect, c.name)
         parts.append(_named(fill(written, col=column, dialect=dialect), c.name))

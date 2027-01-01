@@ -11,7 +11,7 @@
 """An engine's copy of a store table is kept until that table is written (REQ-1901): not a write to
 another table, a read of the store, or a statement that changes nothing."""
 
-# Requirements: REQ-1901
+# Requirements: REQ-1901, REQ-1865
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import asyncio
 import os
 import subprocess
 import sys
+from datetime import datetime
 
 import pyarrow as pa
 import pytest
@@ -129,9 +130,6 @@ CHANGES_A = {
     "a write that does not say its table": _by_session("INSERT INTO mat_store.s.a VALUES (9, 99)"),
     "a tree that writes it": _by_tree(exp.insert(ROW, _node("a"))),
     "one of several trees": _by_tree(exp.delete(_node("b")), exp.insert(ROW, _node("a"))),
-    "a change event": lambda b: b.upsert_arrow(
-        "s", "a", COLUMNS, ["id"], pa.table({"id": [9], "amount": [99]})
-    ),
 }
 
 
@@ -140,6 +138,32 @@ def test_the_copy_is_made_again_after(store, what):
     runtime, broker, fetched = store
     assert _amounts(runtime) == [(10,)]
     CHANGES_A[what](broker)
+    assert _amounts(runtime) == [(10,), (99,)]
+    assert fetched == ["a", "a"]
+
+
+def test_the_copy_is_made_again_after_rows_landed_by_a_join(store):
+    """The row-level replica such rows land in keeps when each was fetched (REQ-1865)."""
+    runtime, broker, fetched = store
+    columns = [*COLUMNS, ("_row_cached_at", "TIMESTAMP"), ("_row_expires_at", "TIMESTAMP")]
+    at = datetime(2026, 1, 1)
+    stamp = {"_row_cached_at": at, "_row_expires_at": at}
+    broker.ensure_row_cache_table("s", "a", columns)
+    broker.persist("s", "a", columns, [{"id": 1, "amount": 10, **stamp}], "replace", None)
+    assert _amounts(runtime) == [(10,)]
+    left = broker.replace_joined_rows(
+        "s",
+        "a",
+        columns,
+        ["id"],
+        by="id",
+        values=[9],
+        parts=[pa.table({"id": [9], "amount": [99]} | {name: [at] for name in stamp})],
+        asked=[],
+        recorded=[],
+        fetched_at=at,
+    )
+    assert left == []
     assert _amounts(runtime) == [(10,), (99,)]
     assert fetched == ["a", "a"]
 

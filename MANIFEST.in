@@ -2,6 +2,10 @@
 # from it builds the module (cargo on PATH). rust/encoders' Cargo.lock is the build's lock.
 include rust/encoders/Cargo.toml rust/encoders/Cargo.lock
 recursive-include rust/encoders/src *.rs
+include rust/encoders/cells/Cargo.toml
+recursive-include rust/encoders/cells/src *.rs
+include rust/encoders/packstream/Cargo.toml
+recursive-include rust/encoders/packstream/src *.rs
 include rust/encoders/json/Cargo.toml
 recursive-include rust/encoders/json/src *.rs
 include rust/encoders/grpc/Cargo.toml

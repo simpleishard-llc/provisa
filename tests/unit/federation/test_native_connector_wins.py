@@ -14,7 +14,7 @@ source type keeps it; the built-in code source is the reach only on an engine wi
 The code host types are patched to hold a type each engine reads natively (Elasticsearch on
 Trino, PostgreSQL on DuckDB and the PostgreSQL engine), as a built-in type of it would add it."""
 
-# Requirements: REQ-2486
+# Requirements: REQ-2486, REQ-2491
 
 from __future__ import annotations
 
@@ -112,6 +112,145 @@ def test_trino_source_is_attached_through_the_code_host(build):
     assert isinstance(engine.connector_for_source(_source("trino")), CodeHost)
 
 
+def _neo4j(reach: str | None) -> SimpleNamespace:
+    source = _source("neo4j")
+    source.federation_hints = {} if reach is None else {"reach": reach}
+    return source
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_a_neo4j_source_asking_to_be_read_live_is_attached_through_its_code(build):
+    """REQ-2491 (4): no engine reads Neo4j in place with a connector of its own, so a source that
+    asks to be read live (``reach: scan``) is attached through its built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "neo4j" in engine.code_host_types
+    assert isinstance(engine.connector_for_source(_neo4j("scan")), CodeHost)
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_a_neo4j_source_left_as_it_is_is_a_refreshed_copy(build):
+    """REQ-2491 (4): a refreshed copy stays the default, read by the API caller and landed."""
+    engine = getattr(engine_module, build)()
+    assert not isinstance(engine.connector_for_source(_neo4j(None)), CodeHost)
+    assert not engine.asks_in_place(_neo4j(None))
+    assert engine.asks_in_place(_neo4j("scan"))
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_neo4j_is_no_type_the_engine_reads_live_by_default(build):
+    """REQ-2491 (4): its code host is one source's opt-in reach, not the type's: the type is
+    landed (its copy), never listed among the types every source of which is read live."""
+    from provisa.federation.engine import _code_host_reach
+
+    live, dev_only, _ = _code_host_reach(getattr(engine_module, build)())
+    assert "neo4j" not in live and "neo4j" not in dev_only
+
+
+def test_a_native_neo4j_connector_would_win_over_the_code_host(monkeypatch):
+    """REQ-2486 (amended 2026-12-26): were an engine to read Neo4j in place with a connector of
+    its own, the code host the code host types add for it would be dropped and the native one
+    would be the type's reach."""
+    native = trino_connectors.TrinoElasticsearchConnector()
+    native.source_type = "neo4j"  # type: ignore[misc]
+    original = trino_connectors.build_trino_connectors
+
+    def with_native():
+        built = [c for c in original() if c.source_type != "neo4j"]
+        built.append(trino_connectors.TrinoCodeHostConnector("neo4j"))
+        built.append(native)
+        from provisa.federation.codehost_connectors import natives_win
+
+        return natives_win(built)
+
+    monkeypatch.setattr(trino_connectors, "build_trino_connectors", with_native)
+    engine = engine_module.build_trino_engine()
+    assert "neo4j" not in engine.code_host_types
+    assert engine.connector_for("neo4j") is native
+    assert engine.connector_for_source(_neo4j(None)) is native
+
+
+def test_trino_reads_prometheus_with_its_own_connector():
+    """REQ-2491: Prometheus is a built-in code source, and Trino keeps its prometheus connector
+    (REQ-2486 amendment 2026-12-26): its code host is dropped there, with nothing patched."""
+    connectors = trino_connectors.build_trino_connectors()
+    reaches = [c for c in connectors if c.source_type == "prometheus"]
+    assert [type(c) for c in reaches] == [trino_connectors.TrinoPrometheusConnector]
+    engine = engine_module.build_trino_engine()
+    assert "prometheus" not in engine.code_host_types
+    assert engine.reads_natively("prometheus")
+    chosen = engine.connector_for_source(_source("prometheus"))
+    assert isinstance(chosen, trino_connectors.TrinoPrometheusConnector)
+
+
+@pytest.mark.parametrize("build", ["build_pg_engine", "build_duckdb_engine"])
+def test_an_engine_with_no_prometheus_connector_attaches_its_code_host(build):
+    """REQ-2491: DuckDB and the PostgreSQL engine have no Prometheus connector of their own, so
+    a Prometheus source is attached through its built-in code source there."""
+    engine = getattr(engine_module, build)()
+    assert "prometheus" in engine.code_host_types
+    assert not engine.reads_natively("prometheus")
+    assert isinstance(engine.connector_for_source(_source("prometheus")), CodeHost)
+
+
+def test_trino_reads_pinot_with_its_own_connector():
+    """REQ-2491 (2): Pinot is a built-in code type, and Trino keeps its Pinot connector for it."""
+    assert "pinot" in ATTACHED_CODE_TYPES
+    assert not any(
+        isinstance(c, CodeHost)
+        for c in trino_connectors.build_trino_connectors()
+        if c.source_type == "pinot"
+    )
+    engine = engine_module.build_trino_engine()
+    assert "pinot" not in engine.code_host_types
+    chosen = engine.connector_for_source(_source("pinot"))
+    assert isinstance(chosen, trino_connectors.TrinoPinotConnector)
+
+
+@pytest.mark.parametrize("build", ["build_pg_engine", "build_duckdb_engine"])
+def test_pinot_is_attached_through_the_code_host_off_trino(build):
+    """No other engine has a Pinot connector of its own: each reads a Pinot source through its
+    built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "pinot" in engine.code_host_types
+    assert isinstance(engine.connector_for_source(_source("pinot")), CodeHost)
+
+
+@pytest.mark.parametrize(
+    ("build", "native"),
+    [("build_trino_engine", True), ("build_pg_engine", False), ("build_duckdb_engine", False)],
+)
+def test_pinot_is_read_natively_only_on_trino(build, native):
+    from provisa.codesource.attach import reads_natively
+
+    state = SimpleNamespace(
+        federation_engine=SimpleNamespace(engine=getattr(engine_module, build)())
+    )
+    assert reads_natively(state, "pinot") is native
+    assert reads_natively(state, "openapi") is False  # Trino lands an OpenAPI source
+
+
+def test_a_pinot_save_on_trino_writes_no_code(monkeypatch):
+    """A Pinot source saved on the Trino engine is read by Trino's connector: its save writes no
+    built-in code and reaches nothing of the source's (its controller here is unreachable)."""
+    from provisa.api import app as app_module
+    from provisa.api.admin import _code_source_registration as registration
+    from provisa.codesource import builtin
+
+    trino = SimpleNamespace(engine=engine_module.build_trino_engine())
+    monkeypatch.setattr(app_module, "state", SimpleNamespace(federation_engine=trino))
+
+    async def _never(*args, **kwargs):
+        raise AssertionError("no built-in code is written for a source Trino reads natively")
+
+    monkeypatch.setattr(builtin, "write", _never)
+    mapping: dict = {}
+    refused = asyncio.run(
+        registration.record_code("pinot-src", "pinot", mapping, None, base_url=None)
+    )
+    assert refused is None
+    assert mapping == {}
+
+
 @pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
 def test_cosmosdb_source_is_attached_through_the_code_host(build):
     """REQ-2491: no engine reads Azure Cosmos DB in place with a connector of its own, so each
@@ -156,3 +295,66 @@ def test_druid_is_attached_through_the_code_host_elsewhere(build):
     assert "druid" in engine.code_host_types
     assert not engine.reads_natively("druid")
     assert isinstance(engine.connector_for_source(_source("druid")), CodeHost)
+
+
+def _sparql(reach: str | None) -> SimpleNamespace:
+    source = _source("sparql")
+    source.federation_hints = {} if reach is None else {"reach": reach}
+    return source
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_a_sparql_source_asking_to_be_read_live_is_attached_through_its_code(build):
+    """REQ-2491 (4): no engine reads SPARQL in place with a connector of its own, so a source that
+    asks to be read live (``reach: scan``) is attached through its built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "sparql" in engine.code_host_types
+    assert isinstance(engine.connector_for_source(_sparql("scan")), CodeHost)
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_a_sparql_source_left_as_it_is_is_a_refreshed_copy(build):
+    """REQ-2491 (4): a refreshed copy stays the default, read by the API caller and landed."""
+    engine = getattr(engine_module, build)()
+    assert not isinstance(engine.connector_for_source(_sparql(None)), CodeHost)
+    assert not engine.asks_in_place(_sparql(None))
+    assert engine.asks_in_place(_sparql("scan"))
+
+
+def test_a_native_sparql_connector_would_win_over_the_code_host():
+    """REQ-2486 (amended 2026-12-26): were an engine to read SPARQL in place with a connector of
+    its own, the code host the code host types add for it is dropped."""
+    from provisa.federation.codehost_connectors import natives_win
+
+    native = trino_connectors.TrinoElasticsearchConnector()
+    native.source_type = "sparql"  # type: ignore[misc]
+    host = trino_connectors.TrinoCodeHostConnector("sparql")
+    assert natives_win([host, native]) == [native]
+
+
+# -- REQ-2491: Qdrant is attached through the code host, a native connector winning where one is --
+
+
+@pytest.mark.parametrize("build", ["build_trino_engine", "build_pg_engine", "build_duckdb_engine"])
+def test_qdrant_is_attached_through_the_code_host(build):
+    """No engine reads Qdrant in place with a connector of its own, so each attaches a Qdrant
+    source's collection tables through its built-in code source."""
+    engine = getattr(engine_module, build)()
+    assert "qdrant" in ATTACHED_CODE_TYPES
+    assert "qdrant" in engine.code_host_types
+    chosen = engine.connector_for_source(_source("qdrant"))
+    assert isinstance(chosen, CodeHost)
+    assert chosen.reads_in_place
+
+
+def test_a_native_qdrant_connector_would_win_over_the_code_host():
+    """An engine given a native in-place Qdrant connector keeps it: the code host is dropped."""
+    from provisa.federation.codehost_connectors import natives_win
+
+    class _NativeQdrant(trino_connectors.TrinoElasticsearchConnector):
+        source_type = "qdrant"
+
+    native = _NativeQdrant()
+    host = trino_connectors.TrinoCodeHostConnector("qdrant")
+    assert native.reads_in_place
+    assert natives_win([host, native]) == [native]

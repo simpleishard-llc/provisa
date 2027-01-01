@@ -122,7 +122,13 @@ async def plane(monkeypatch):
     monkeypatch.setattr(
         appmod.state,
         "role_build_inputs",
-        {"withdrawn_tables": [], "naming_rules": [], "domain_prefix": False, "domains": []},
+        {
+            "withdrawn_tables": [],
+            "naming_rules": [],
+            "domain_prefix": False,
+            "domains": [],
+            "columns_outside_relation": set(),
+        },
         raising=False,
     )
     # Nor is any table compiled: every table is judged by its stored grants, whatever an earlier

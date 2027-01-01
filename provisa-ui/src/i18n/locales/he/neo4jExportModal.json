@@ -21,6 +21,7 @@
     "statementsImported_other": "יובאו {{count}} הצהרות.",
     "errorsSuffix_one": " ({{count}} שגיאה: {{first}})",
     "errorsSuffix_two": " ({{count}} שגיאות: {{first}})",
-    "errorsSuffix_other": " ({{count}} שגיאות: {{first}})"
+    "errorsSuffix_other": " ({{count}} שגיאות: {{first}})",
+    "keptAsText": "נשמרו כטקסט, כי ל-Neo4j אין טיפוס עבורן: {{names}}"
   }
 }

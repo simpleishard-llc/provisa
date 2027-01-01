@@ -130,6 +130,11 @@ export function lastExchange(messages: ChatMsg[]): ChatMsg[] {
   return messages.length === 0 ? [] : messages.slice(exchangeStart(messages, messages.length - 1));
 }
 
+/** What the person said that `message` answers. */
+export function questionBefore(messages: ChatMsg[], message: ChatMsg): string {
+  return messages[exchangeStart(messages, messages.indexOf(message))].text;
+}
+
 /** The question a version answered, and the plan followed for it. */
 export function madeFor(
   messages: ChatMsg[],
@@ -169,14 +174,6 @@ export function questionWith(
       return `${v.name}: ${Array.isArray(value) ? value.join(", ") : String(value)}`;
     });
   return [question.trim(), ...lines].join("\n");
-}
-
-/** The address MCP clients reach the agent at; null where the MCP server is off. */
-export function mcpAddressOf(
-  server: { enabled: boolean; url?: string | null },
-  agent: string,
-): string | null {
-  return server.enabled && server.url ? `${server.url}/agents/${agent}` : null;
 }
 
 /** The way to an agent's form: on the Commands page, open to be edited (REQ-2478). */

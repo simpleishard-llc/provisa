@@ -57,6 +57,7 @@
     "sparqlDropEdgeParameterized": "{{name}} は読み取りに引数が必要なテーブルにつながっており、パスはそこを通れません。何も追加されませんでした。",
     "sparqlDropNoProperty": "この結果のクラスに {{name}} を持つものはありません。何も追加されていません。",
     "sparqlDropLeftOut": "同じ長さのパス {{total}} 件のうち {{shown}} 件を追加し、残りは省略しました。",
+    "cypherDropLeftOut": "次の経路は省略されました: {{routes}}。",
     "sparqlDropCut": "結果が LIMIT {{limit}} に達しました。それ以降の行は省略されています。",
     "cypherPathNoKey": "{{from}} と {{to}} の間のパスには各ノードのキーが必要ですが、一方にはありません。",
     "cypherDropNoLabel": "この結果のノードにはラベルがなく、クエリにもラベルを与えるリレーションシップがありません。ノードにラベルを指定してからもう一度ドロップしてください。何も追加されていません。",

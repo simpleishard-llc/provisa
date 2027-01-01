@@ -18,7 +18,8 @@ from dataclasses import replace
 
 import pytest
 
-from provisa.graph_analytics import nodes
+from provisa.gql.translator_types import NODE_NUMBER
+from provisa.graph_analytics import node_numbers, nodes
 from tests.unit.test_gds_procedures import (  # noqa: F401 -- fixtures
     _known,
     _node,
@@ -714,3 +715,35 @@ async def test_independent_call_blocks_answer_a_node_by_its_number(ask, cypher, 
     assert answer.status_code == 200, answer.body
     (row,) = json.loads(bytes(answer.body))["rows"]
     assert (row["n"]["id"], row["i"]) == (rex, rex)
+
+
+class TestReadInBatches:
+    """REQ-1204: a result sent as it is read is numbered batch by batch."""
+
+    async def test_each_batch_has_the_numbers_the_whole_result_has(self, state):  # noqa: F811
+        rows = [
+            {"i": f"{node_numbers.MARK}Batch|{n % 5}", "l": [f"{node_numbers.MARK}Batch|{n % 3}"]}
+            for n in range(12)
+        ]
+        columns = frozenset({"i", "l"})
+        split = []
+        for at in range(0, len(rows), 5):
+            split += await node_numbers.numbered(rows[at : at + 5], columns, state)
+        assert split == await node_numbers.numbered(rows, columns, state)
+        assert len({r["i"] for r in split}) == 5
+
+    async def test_the_columns_that_are_one_nodes_number_are_told_from_the_rest(self):
+        import sqlglot.expressions as exp
+
+        def number() -> exp.Expr:
+            return exp.Anonymous(this=NODE_NUMBER, expressions=[exp.column("k")])
+
+        items = {
+            "i": number(),
+            "e": exp.cast(number(), "VARCHAR"),
+            "l": exp.ArrayAgg(this=number()),
+        }
+        tree = exp.select(*(node_numbers._mark(v).as_(n) for n, v in items.items())).from_("t")
+        columns = frozenset(items)
+        assert node_numbers.whole_numbers(tree, columns) == {"i"}
+        assert node_numbers.whole_numbers(tree, frozenset({"e", "l"})) == frozenset()

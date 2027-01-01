@@ -35,7 +35,9 @@ scp_node() { remote_retry "scp to $NODE" gcloud compute scp --scp-flag="-o Conne
 # exchange, IAP 4003/4033). A session that dropped part way (client_loop, "closed by remote host",
 # "server not responding") may have run its command, and is not run again. Each failed attempt is
 # printed with its count, the last one too; nothing is retried silently. REMOTE_STDIN, when set,
-# names the file each attempt reads its standard input from (set_node_env's value).
+# names the file each attempt reads its standard input from: set_node_env's value, and every file a
+# node is sent to run (run_sql). One put in the command is a single argument of the node's shell,
+# which takes 128 KiB.
 REMOTE_ATTEMPTS="${REMOTE_ATTEMPTS:-4}"
 REMOTE_RETRY_WAIT="${REMOTE_RETRY_WAIT:-10}"
 
@@ -455,10 +457,10 @@ check_plugin_mount() {
 # stripped because libpq rejects it.
 run_sql() {
   local sql_file="$1" label="$2"
-  local b64
-  b64="$(base64 < "$sql_file" | tr -d '\n')"
-  ssh_node "set -e
-    echo $b64 | base64 -d | sudo tee /tmp/provisa-$label.sql >/dev/null
+  # The statements go on standard input: in the command they were one argument of the node's shell,
+  # which takes 128 KiB, and 524's schema check is longer (its cloud release, 2026-12-31).
+  REMOTE_STDIN="$sql_file" ssh_node "set -e
+    sudo tee /tmp/provisa-$label.sql >/dev/null
     NET=\$(sudo docker inspect -f '{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}}{{end}}' $API_CONTAINER)
     [ -n \"\$NET\" ] || { echo 'cannot resolve the network of $API_CONTAINER' >&2; exit 1; }
     # Read from the container's configuration, not a shell in it: the sandbox reset runs it with
@@ -740,6 +742,37 @@ coordinator_test_copies() {
 # Empty, tf_apply runs the deployment's own directory, CLOUD_TF_DIR: move-control-db.sh's.
 TF_MODULE_DIR=""
 
+# Whether the failed apply whose output is file $1 took effect after all, for the front door. The google
+# provider waits one minute for a metadata update and has no setting for it (5.45: its metadata
+# retry takes transport.Retry's default, not the resource's update timeout); Google took 69 s on
+# 2026-12-31 and the 524 release stopped. Only that failure is asked about: once no operation runs on
+# the front door, a new plan (run in directory $2, written to $3, of the same targets $4...) must have
+# nothing left to change. Returns 1 otherwise.
+front_door_update_took() {
+  local log="$1" dir="$2" plan="$3" i running left
+  shift 3
+  grep -qF "timeout while waiting for state to become 'success' (timeout: 1m0s)" "$log" || return 1
+  [ "$(grep -c '^Error: ' "$log")" = 1 ] || return 1
+  grep -qF 'with google_compute_instance.front_door,' "$log" || return 1
+  echo "== terraform: stopped waiting for the update of $FRONT_DOOR after its one minute; reading the operation back"
+  for i in $(seq 1 60); do
+    running="$(remote_retry "list operations on $FRONT_DOOR" gcloud compute operations list --project "$PROJECT" --zones "$ZONE" \
+      --filter="targetLink ~ \"/instances/$FRONT_DOOR\$\" AND status != DONE" --format='value(name)')" \
+      || { echo "terraform: cannot read the operations on $FRONT_DOOR" >&2; return 1; }
+    [ -n "$running" ] || break
+    [ "$i" != 60 ] || { echo "terraform: $running on $FRONT_DOOR still runs after 600s" >&2; return 1; }
+    sleep 10
+  done
+  (cd "$dir" && terraform plan -input=false -no-color -out="$plan" "$@") > "$STAGE/tf-plan.log" 2>&1 \
+    || { echo "terraform: the plan that reads $FRONT_DOOR back failed:" >&2; grep -A12 '^Error' "$STAGE/tf-plan.log" >&2; return 1; }
+  (cd "$dir" && terraform show -json "$plan") > "$STAGE/tf-plan.json" \
+    || { echo "terraform: cannot read the plan that reads $FRONT_DOOR back" >&2; return 1; }
+  left="$(jq -r '.resource_changes[] | "\(.address) \(.change.actions | join(","))"
+    | select((endswith(" no-op") or endswith(" read")) | not)' "$STAGE/tf-plan.json")" || return 1
+  [ -z "$left" ] || { echo "terraform: the update did not take; still to change: $left" >&2; return 1; }
+  echo "   $FRONT_DOOR: the update took; nothing is left to change"
+}
+
 # A terraform apply (in TF_MODULE_DIR or CLOUD_TF_DIR, above) of the targets $2..., refused before anything changes when the
 # plan would change anything but what $1 allows: a jq regex over "<address> <actions>" lines. A
 # refused update names each attribute it would change, live value first: the 519 move's plan
@@ -770,6 +803,7 @@ tf_apply() {
   jq -r '.resource_changes[] | "\(.address) \(.change.actions | join(","))"
     | select((endswith(" no-op") or endswith(" read")) | not) | "   \(.)"' "$STAGE/tf-plan.json"
   (cd "$dir" && terraform apply -input=false -no-color "$plan") > "$STAGE/tf-apply.log" 2>&1 \
+    || front_door_update_took "$STAGE/tf-apply.log" "$dir" "$plan" "${args[@]}" \
     || { echo "terraform: apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-apply.log" >&2; exit 1; }
 }
 
@@ -1227,9 +1261,9 @@ verify_api() {
 }
 
 # How many 2 s tries await_health gives the API's /health. A release's first start against a copy
-# of the live control DB took 300 s (521, 2026-12-24); a restarted API spends ~115 s in engine-wake
-# alone.
-API_HEALTH_TRIES=300
+# of the live control DB took 300 s (521, 2026-12-24) and more than 600 s (524, 2026-12-31); a
+# restarted API spends ~115 s in engine-wake alone.
+API_HEALTH_TRIES=600
 
 # The one wait for the API's /health to answer 200, through the private address while a release's
 # tunnel is open (site_curl): verify_api's and deploy-cloud.sh's ensure_coordinator's. Returns 1,
@@ -1362,13 +1396,12 @@ verify_site_env() {
 # id that the pinned engine answered (see the probe's docstring). One check serves every arm.
 verify_engine() {
   echo "== verifying the engine path (cold start may take ~90s)"
-  # The probe runs in the API container as python's stdin, sent base64 so its text needs no
-  # quoting through the two shells. It prints the engine, shard, coordinator and query id that
+  # The probe runs in the API container as python's stdin, sent on standard input so its text
+  # needs no quoting through the two shells. It prints the engine, shard, coordinator and query id that
   # answered.
-  local probe answer errfile
-  probe="$(base64 <"$REPO/scripts/cloud_engine_probe.py" | tr -d '\n')"
+  local answer errfile
   errfile="$(mktemp)"
-  answer="$(ssh_node "echo $probe | base64 -d | sudo docker exec -i $API_CONTAINER python - $ENGINE_PIN" 2>"$errfile" | tr -d '\r')" || {
+  answer="$(REMOTE_STDIN="$REPO/scripts/cloud_engine_probe.py" ssh_node "sudo docker exec -i $API_CONTAINER python - $ENGINE_PIN" 2>"$errfile" | tr -d '\r')" || {
     echo "the engine probe in $API_CONTAINER failed${answer:+: $answer}" >&2
     echo "probe stderr:" >&2
     cat "$errfile" >&2

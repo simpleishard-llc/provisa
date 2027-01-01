@@ -399,6 +399,8 @@ class Keys:
     last_trip: int
     first_day: datetime
     days: int
+    # the ordered forms (``ORDERED``) are drawn for parents with few rows (``alone``)
+    sparse: bool = False
 
     def weighted(self, eligible: Callable[[ZoneKey], bool]) -> _Weighted:
         return _Weighted(tuple(z for z in self.zones if eligible(z)))
@@ -714,6 +716,24 @@ def cells(kinds: Iterable[str] = KINDS, largest: int | None = None) -> list[Cell
     return [Cell(k, n) for k in kinds for n in FORMS[k].sizes if largest is None or n <= largest]
 
 
+# The forms that read a parent's first rows in order, with the rows the parent has of each list.
+ORDERED: dict[str, Callable[[ZoneKey], tuple[int, ...]]] = {
+    "zone_trips": lambda z: (z.pickups,),
+    "two_lists": lambda z: (z.pickups, z.dropoffs),
+}
+
+
+def lists_of(kind: str) -> int:
+    """How many lists an ordered form reads under its parent: its size is the rows of them all."""
+    return len(ORDERED[kind](ZoneKey(0, 0, 0)))
+
+
+def cells_at(kinds: Iterable[str], limits: Iterable[int]) -> list[Cell]:
+    """Each ordered form of ``kinds`` with each of ``limits`` as the limit of every list."""
+    held = list(limits)
+    return [Cell(k, n * lists_of(k)) for k in kinds for n in held]
+
+
 @dataclass(frozen=True)
 class Asked:
     """One request of a sequence: its cell and its values."""
@@ -748,28 +768,34 @@ SIZE_EXPONENT = 2.0
 
 
 def alone(cell: Cell, keys: Keys, stream: str, length: int, seed: int = SEED) -> list[Asked]:
-    """``length`` requests of one cell: the size stands still, every other value is drawn."""
+    """``length`` requests of one cell: the size stands still, every other value is drawn. With
+    ``keys.sparse`` an ordered form's zones are those with few rows (``sparse_zones``), every one
+    as likely as another: drawn by their trips, the least sparse would come first. No other form
+    has such a draw, and nested_bench.py refuses to compare one: what still comes here is the
+    warm-up that proves the cores, which is the same in both draws."""
     rng = random.Random(f"{seed}/{cell.key}/{stream}")
+    if keys.sparse and cell.kind in ORDERED:
+        zones, n = sparse_zones(cell, keys), limit_in(cell)
+        return [Asked(cell, {"zone": rng.choice(zones).id, "n": n}) for _ in range(length)]
     kind = FORMS[cell.kind]
     return [Asked(cell, kind.draw(rng, keys, cell.size, False)) for _ in range(length)]
 
 
-def sparse_zone(cell: Cell, keys: Keys, seed: int = SEED) -> Asked:
-    """``two_lists`` for a zone with fewer trips than the limit in both lists, every such zone as
-    likely as another (drawn by their trips, the least sparse would come first): at a limit of 1
-    a zone with no trips, above it one with a trip in each."""
-    if cell.kind != "two_lists":
-        raise ValueError(f"a sparse zone is of two_lists, not {cell.kind}")
-    n = max(1, cell.size // 2)
-    zones = [
-        z.id
-        for z in keys.zones
-        if max(z.pickups, z.dropoffs) < n and (n == 1 or min(z.pickups, z.dropoffs) > 0)
-    ]
+def limit_in(cell: Cell) -> int:
+    """The limit of each list of an ordered form's cell."""
+    return max(1, cell.size // lists_of(cell.kind))
+
+
+def sparse_zones(cell: Cell, keys: Keys) -> list[ZoneKey]:
+    """The zones with few rows for an ordered form's cell: fewer trips than the limit in every
+    list it reads, and at least one in each, but at a limit of 1, where fewer is none."""
+    if cell.kind not in ORDERED:
+        raise ValueError(f"a sparse zone is of {', '.join(ORDERED)}, not {cell.kind}")
+    n, rows = limit_in(cell), ORDERED[cell.kind]
+    zones = [z for z in keys.zones if max(rows(z)) < n and (n == 1 or min(rows(z)) > 0)]
     if not zones:
-        raise ValueError(f"no zone has fewer than {n} trips in both lists")
-    rng = random.Random(f"{seed}/{cell.key}/sparse")
-    return Asked(cell, {"zone": rng.choice(zones), "n": n})
+        raise ValueError(f"no zone has fewer than {n} trips in every list of {cell.kind}")
+    return zones
 
 
 def size_weights(sizes: Sequence[int]) -> list[float]:

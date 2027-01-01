@@ -287,8 +287,8 @@ def test_the_drill_down_reads_under_the_ledgers_rules(answers, nodes):
 
 
 def test_operations_reads_the_totals_of_the_postings_it_may_read(nodes):
-    """REQ-2131 (amended 2026-12-24): the ledger's row rule filters the totals, whose group keys
-    hold the product it reads."""
+    """REQ-1922 (amended 2026-12-27): the totals are governed by their own row rule, which keeps
+    from operations what the ledger's keeps."""
     # One business day: the postings of every day run past the server's default row limit.
     day = "business_date = DATE '2026-10-05'"
     totals = (

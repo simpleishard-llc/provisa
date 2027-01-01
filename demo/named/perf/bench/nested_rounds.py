@@ -11,6 +11,7 @@
 an index on the relationships' child key columns, and without (nested_index.py).
 
     python nested_rounds.py --indexed DIR ... --no-index DIR ... [--before FILE --after FILE]
+    python nested_rounds.py --busy DIR ... --few DIR ...
 
 Each DIR is one round: the output of one run of nested_bench.py, and every ``nested-PART.json`` in
 it is read. The products are those the rounds played: Provisa and the ones it was compared with
@@ -24,6 +25,11 @@ answer within limit" for that case, never dropped from it (REQ-2396, amended 202
 Beside each p50 and req/s figure is Provisa's difference from each other product with its 95%
 interval and verdict (margin.py): ahead, behind, tie or undecided. A case is level or ahead of a
 product when both its verdicts are ahead or tie, and behind when either is behind.
+
+``--busy`` and ``--few`` are the rounds of the two draws of a zone (the stage nested-few-rows):
+zones by their trips, and zones with fewer trips than the limit (``nf.sparse_zones``). Their tables
+are the same, with the zones each case was drawn from, the statements a request sent again still
+sent to PostgreSQL, and the first requests after a restart.
 """
 
 # Requirements: REQ-2396, REQ-2404
@@ -60,6 +66,7 @@ NAMED = {
     "apollo": "Apollo Server + Prisma",
 }
 DATABASES = ("indexed", "no index")
+DRAWS = ("busy", "few rows")
 LEVEL, BEHIND = "level or ahead", "behind"
 NO_ANSWER = "no answer within limit"
 
@@ -255,9 +262,9 @@ def beside(
     """Each case: every figure of ``names`` on both databases, Provisa's then each other
     product's, and for p50 and req/s Provisa's difference from each with its interval."""
     out: Rows = []
-    for case in played[DATABASES[0]]:
+    for case in next(iter(played.values())):
         row: list[Any] = [case_name(case), case[2]]
-        for database in DATABASES:
+        for database in played:
             held = played[database].get(case)
             for name in names:
                 row += figure_cells(held, name, limit_s, products)
@@ -275,7 +282,13 @@ def figure_cells(
     return cells
 
 
-UNITS = {"p50": "p50 ms", "rps": "req/s", "server": "server CPU ms", "postgresql": "PG CPU ms"}
+UNITS = {
+    "p50": "p50 ms",
+    "p95": "p95 ms",
+    "rps": "req/s",
+    "server": "server CPU ms",
+    "postgresql": "PG CPU ms",
+}
 
 
 def figure_head(name: str, products: Sequence[str]) -> list[str]:
@@ -285,19 +298,20 @@ def figure_head(name: str, products: Sequence[str]) -> list[str]:
     return head
 
 
-def beside_head(names: Sequence[str], products: Sequence[str]) -> list[str]:
+def beside_head(
+    names: Sequence[str], products: Sequence[str], sides: Sequence[str] = DATABASES
+) -> list[str]:
     return [
         "Form",
         "Clients",
-        *(f"{d}: {h}" for d in DATABASES for n in names for h in figure_head(n, products)),
+        *(f"{d}: {h}" for d in sides for n in names for h in figure_head(n, products)),
     ]
 
 
 def count_rows(played: Mapping[str, Mapping[Case, Played]], products: Sequence[str]) -> Rows:
     out: Rows = []
     for competitor in products[1:]:
-        for database in DATABASES:
-            held = played[database]
+        for database, held in played.items():
             for clients in sorted({c[2] for c in held}):
                 mine = [p.standing(competitor) for c, p in held.items() if c[2] == clients]
                 counts = [mine.count(s) for s in (LEVEL, mg.UNDECIDED, BEHIND)]
@@ -614,14 +628,114 @@ def report(
     return "\n".join(out) + "\n"
 
 
+def zones_rows(rounds: Sequence[Mapping[str, Any]]) -> Rows:
+    """The zones with few rows each case was drawn from: how many, and the fewest, the median and
+    the most trips one has. Every round loads the same trips, so every round has the same zones."""
+    first, *others = [p["sparse_zones"] for p in rounds]
+    if any(o != first for o in others):
+        raise ValueError("the rounds drew from different zones")
+    out: Rows = []
+    for form, zones in first.items():
+        for name in ("pickups", "dropoffs"):
+            trips = [z[name] for z in zones]
+            out.append([form, len(zones), name, min(trips), median(trips), max(trips)])
+    return out
+
+
+def repeated_rows(parts: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
+    """The statements that read a table for a request sent once before with the same values, over
+    the rounds: none would be an answer from a cache."""
+    by: dict[tuple[str, str, str], list[list[tuple[str, Any, str]]]] = defaultdict(list)
+    for draw, held in parts.items():
+        for part in held:
+            for r in part["rows"]:
+                by[r["form"], draw, r["product"]].append(read_plans(r))
+    out: Rows = []
+    for (form, draw, product), rounds in by.items():
+        counts = sorted({len(read) for read in rounds})
+        said = "no" if counts[0] else "YES"
+        took = Figure(tuple(sum(plan_ms(p) for _, _, p in read) for read in rounds))
+        sent = ", ".join(map(str, counts))
+        out.append([form, draw, NAMED[product], sent, said, took.said(0)])
+    return out
+
+
+def first_rows(parts: Mapping[str, Sequence[Mapping[str, Any]]]) -> Rows:
+    """The first request of each case after its product was restarted, over the restarts."""
+    by: dict[tuple[str, str, str], list[Mapping[str, Any]]] = defaultdict(list)
+    for draw, held in parts.items():
+        for part in held:
+            for r in part["rows"]:
+                by[r["form"], draw, r["product"]].append(r)
+    out: Rows = []
+    for (form, draw, product), rows in by.items():
+        figures = [[r["ms"][0] for r in rows]]
+        figures += [[r["cpu_ms"][0][k] for r in rows] for k in ("product", "postgresql")]
+        cells = [Figure(tuple(f)).said(0) for f in figures]
+        out.append([form, draw, NAMED[product], len(rows), *cells])
+    return out
+
+
+def report_draws(directories: Mapping[str, Sequence[Path]]) -> str:
+    """The tables of the two draws of a zone, ``DRAWS``."""
+    lean = {d: read(directories[d], "lean") for d in DRAWS}
+    every = [p for parts in lean.values() for p in parts]
+    limit_s, products = limit_of(every), products_of(every)
+    played = {d: cases(parts) for d, parts in lean.items()}
+    rounds = ", ".join(f"{d} {len(parts)}" for d, parts in lean.items())
+    others = " and ".join(NAMED[p] for p in products[1:])
+    out = [f"Rounds: {rounds}. A request has {limit_s:g} s. Provisa against {others}.", ""]
+    out += ["## The zones with few rows", ""]
+    head = ["Form", "Zones", "Trips", "Fewest", "Median", "Most"]
+    out += table(head, zones_rows(lean[DRAWS[1]]))
+    out += ["## Cases in which Provisa is level with or ahead on both figures", ""]
+    head = ["Against", "Draw", "Clients", "Level or ahead", "Undecided", "Behind", "Cases"]
+    out += table(head, count_rows(played, products))
+    for title, names in (
+        ("Latency and throughput", ("p50", "rps")),
+        ("p95", ("p95",)),
+        ("CPU a request", ("server", "postgresql")),
+    ):
+        out += [f"## {title}", ""]
+        rows = beside(played, names, limit_s, products)
+        out += table(beside_head(names, products, DRAWS), rows)
+    out += ["## Steps in which a request timed out or failed", ""]
+    head = ["Draw", "Run", "Form", "Clients", "Product", "Answered", "Timed out", "Failed"]
+    out += table([*head, "What it said"], unanswered_rows(lean))
+    out += ["## Forms whose rows were not compared", ""]
+    out += table(["Draw", "Run", "Form", "No answer from"], uncompared_rows(lean))
+    plans = {d: read(directories[d], "plans") for d in DRAWS}
+    out += ["## A request sent again with the same values", ""]
+    head = ["Form", "Draw", "Product", "Statements sent to PostgreSQL", "Answered from a cache"]
+    out += table([*head, "Their time alone ms"], repeated_rows(plans))
+    first = {d: read(directories[d], "compile") for d in DRAWS}
+    out += ["## The first request after a restart", ""]
+    head = ["Form", "Draw", "Product", "Restarts", "ms", "server CPU ms", "PG CPU ms"]
+    out += table(head, first_rows(first))
+    proven = cores.lines(cores.of_part(p) for p in every)
+    return "\n".join(cores.under_tables(out, proven)) + "\n"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="The nested comparison's rounds, as tables.")
-    parser.add_argument("--indexed", nargs="+", type=Path, required=True)
-    parser.add_argument("--no-index", nargs="+", type=Path, required=True)
+    parser.add_argument("--indexed", nargs="+", type=Path)
+    parser.add_argument("--no-index", nargs="+", type=Path)
+    parser.add_argument("--busy", nargs="+", type=Path)
+    parser.add_argument("--few", nargs="+", type=Path)
     parser.add_argument("--before", type=Path)
     parser.add_argument("--after", type=Path)
     parser.add_argument("--plans-to", type=Path, help="a directory for the plans as text")
     args = parser.parse_args(argv)
+    given = [
+        k
+        for k in ("indexed", "no_index", "busy", "few", "before", "after", "plans_to")
+        if getattr(args, k)
+    ]
+    if given == ["busy", "few"]:
+        print(report_draws(dict(zip(DRAWS, (args.busy, args.few), strict=True))))
+        return 0
+    if given[:2] != ["indexed", "no_index"] or {"busy", "few"} & set(given):
+        parser.error("give --indexed and --no-index, or --busy and --few alone")
     directories = dict(zip(DATABASES, (args.indexed, args.no_index), strict=True))
     for database, held in directories.items():
         for part in read(held, "plans") if args.plans_to else ():

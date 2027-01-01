@@ -120,7 +120,11 @@
 .agent-card__purpose {
   overflow-wrap: anywhere;
 }
-.agent-card__address {
+/* The address of an agent: cut where there is no room, its label and copy button whole. */
+.agent-address__label {
+  flex-shrink: 0;
+}
+.agent-address__value {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -1304,8 +1304,9 @@ async def test_a_stored_view_an_item_would_choose_the_rows_of_is_not_built(
 ):
     definition = _reads_an_item(item, read, nearer, clause)
     view = _View(monkeypatch, "no alias", definition, history=True)
-    with pytest.raises(duckdb.BinderException):
+    with pytest.raises((duckdb.BinderException, sql_validator.GovernanceRefused)) as refused:
         await view.build(engine(view.columns))
+    assert isinstance(refused.value, duckdb.BinderException) or "V003" in str(refused.value)
 
 
 @pytest.mark.asyncio
@@ -1352,6 +1353,9 @@ async def test_a_view_gives_no_column_its_reader_is_not_served(engine, monkeypat
     try:
         rows = await view.read(run, (), said, hidden=("title",))
     except duckdb.BinderException:
+        return
+    except sql_validator.GovernanceRefused as refused:
+        assert "V003" in str(refused)
         return
     assert "title" not in str(rows)
 
@@ -1562,9 +1566,6 @@ _BY_TITLE = {
         "(SELECT 1 FROM (SELECT x.title COLLATE \"C\" FROM s.dept x) p WHERE p.title LIKE '%title%')",
         "SELECT p.id, 'x' AS a FROM (SELECT id, title AS title FROM s.dept) p WHERE EXISTS "
         "(SELECT 1 FROM (SELECT ((x.title)) FROM s.dept x) p WHERE p.title LIKE '%title%')",
-        "SELECT p.id, q.k AS a FROM (SELECT id, title AS row_number FROM s.dept) p, LATERAL "
-        "(SELECT 'x' AS k FROM (SELECT row_number() OVER () FROM s.other x) p "
-        "WHERE p.row_number::text LIKE '%title%') q",
         "SELECT o.key AS id, 'x' AS a FROM s.other o WHERE o.note IN "
         "(SELECT p.t FROM (SELECT title AS t FROM s.dept) p)",
         "SELECT p.id, count(*) AS a FROM (SELECT id, title AS t FROM s.dept) p "
@@ -1577,10 +1578,6 @@ _BY_TITLE = {
         "(SELECT DISTINCT d.title FROM s.dept d OFFSET 1)",
     ],
     "duckdb": [
-        "SELECT alias.id, q.k AS a FROM (SELECT key AS id, note AS x_title FROM s.other) alias, "
-        "LATERAL (SELECT COLUMNS(d.*) AS 'x_\\0', 'x' AS k "
-        f"FROM {_COLUMNS_UNNESTED} alias, (SELECT title FROM s.dept) d "
-        "WHERE alias.x_title LIKE 'raw%') q",
         "SELECT d.title AS note, d.id, 'x' AS a FROM s.dept d WHERE note LIKE '%title%'",
     ],
 }
@@ -1606,6 +1603,43 @@ async def test_a_view_whose_rows_a_masked_column_chooses_is_refused(
     await view.read(run, stored, masked=("region",))
     with pytest.raises(PermissionError, match="V005"):
         await view.read(run, stored, masked=("title",))
+
+
+@pytest.mark.asyncio
+async def test_a_view_whose_rows_an_item_named_as_a_masked_column_chooses_is_served(
+    engine, monkeypatch
+):
+    """The inner ``p`` has the column: its item is stored under the name (REQ-2131), so no engine
+    reads the masked one of the outer ``p`` for it."""
+    definition = (
+        "SELECT p.id, q.k AS a FROM (SELECT id, title AS row_number FROM s.dept) p, LATERAL "
+        "(SELECT 'x' AS k FROM (SELECT row_number() OVER () FROM s.other x) p "
+        "WHERE p.row_number::text = '1') q"
+    )
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    stored = await view.build(run)
+    assert await view.read(run, stored) == [("x",), ("x",)]
+    assert await view.read(run, stored, masked=("title",)) == [("x",), ("x",)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb"], indirect=True)
+async def test_a_view_that_picks_columns_by_a_pattern_is_refused_masked_or_not(engine, monkeypatch):
+    definition = (
+        "SELECT alias.id, q.k AS a FROM (SELECT key AS id, note AS x_title FROM s.other) alias, "
+        "LATERAL (SELECT COLUMNS(d.*) AS 'x_\\0', 'x' AS k "
+        f"FROM {_COLUMNS_UNNESTED} alias, (SELECT title FROM s.dept) d "
+        "WHERE alias.x_title LIKE 'raw%') q"
+    )
+    view = _View(monkeypatch, "no alias", definition, history=True)
+    run = engine(view.columns)
+    named = r"^\[V006\] COLUMNS\(\.\.\) is not PostgreSQL"
+    with pytest.raises(PermissionError, match=named):
+        await view.build(run)
+    for masked in ((), ("region",), ("title",)):
+        with pytest.raises(PermissionError, match=named):
+            await view.read(run, ["id", "a"], masked=masked)
 
 
 @pytest.mark.parametrize(

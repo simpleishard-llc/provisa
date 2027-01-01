@@ -42,6 +42,7 @@ from typing import Any
 from sqlglot import expressions as exp
 
 from provisa.compiler.cte_utils import relation_named
+from provisa.compiler.join_groups import put_in_place
 from provisa.core.numeric_type import numeric_size, size_not_held
 from provisa.core.pg_error import END, MARK
 from provisa.core.repositories.table import qualified_name
@@ -226,5 +227,5 @@ def exact_numeric_reads(
             this=read_remote,
             alias=exp.TableAlias(this=exp.to_identifier(table.alias_or_name, quoted=True)),
         )
-        table.replace(replacement)
+        put_in_place(table, replacement)
     return physical

@@ -23,9 +23,13 @@ import psycopg
 import pytest
 
 from provisa._encoders import pgexec
+from provisa._encoders.packstream import Read  # pyright: ignore[reportMissingModuleSource]
+from provisa.bolt import messages as msg
 from provisa.compiler.sql_types import ColumnRef
 from provisa.executor import json_encoders as je
 from provisa.executor.drivers import postgresql as pgd
+from provisa.gql.assembler import to_serializable
+from tests.unit.packstream import oracle
 
 _COLUMNS = (
     "b bool, i2 int2, i4 int4, i8 int8, o oid, f4 float4, f8 float8, n numeric, t text, "
@@ -110,6 +114,45 @@ def test_the_libpq_read_writes_a_date_as_postgresqls_json(conn, zone):
     assert raw is not None
     body = je.graphql_field(je.result_batches(_Result([raw])), _columns(cur)).body
     assert json.loads(body) == expected
+
+
+@pytest.mark.parametrize("zone", ["UTC", "America/New_York", "+05:30"])
+@pytest.mark.parametrize("at", range(5))
+def test_a_bolt_record_of_a_libpq_read_is_the_row_s(conn, zone, at):
+    """A RECORD written from libpq's buffer is the one of the row psycopg reads there, a timestamptz
+    in the session's zone by its name, one of a year Python's calendar has not as its text."""
+    con, table = conn
+    con.execute(f"SET TimeZone = '{zone}'")
+    cur = con.cursor()
+    names = "b, i2, i4, i8, f4, f8, n, t, v, ch, u, d, ts, tz"
+    cur.execute(f"SELECT {names} FROM {table} ORDER BY ctid LIMIT 1 OFFSET {at}")
+    raw = pgd._raw_rows(con, cur.pgresult)
+    assert raw is not None
+    read = Read(je.result_batches(_Result([raw])), [(n, "value") for n in names.split(", ")])
+    records = read.records({}, {}, (5, 4))
+    assert records is not None
+    message = oracle.pack_message(msg.RECORD, to_serializable(list(raw[0]), keep_values=True))
+    assert records[0] == len(message).to_bytes(2, "big") + message + b"\x00\x00"
+
+
+def test_a_time_with_a_zone_is_a_bolt_time_and_text_in_json(conn):
+    con, _table = conn
+    cur = con.cursor()
+    cur.execute(
+        "SELECT '01:00:00.50+02'::timetz t, ARRAY['23:59:59-05:30:15'::timetz, NULL] l, "
+        "'24:00:00+02'::timetz e"
+    )
+    raw = pgd._raw_rows(con, cur.pgresult)
+    assert raw is not None
+    read = Read(je.result_batches(_Result([raw])), [(n, "value") for n in "tle"])
+    records = read.records({}, {}, (5, 4))
+    assert records is not None
+    message = oracle.pack_message(msg.RECORD, list(raw[0]))
+    assert records[0] == len(message).to_bytes(2, "big") + message + b"\x00\x00"
+    body = je.graphql_field(je.result_batches(_Result([raw])), _columns(cur)).body
+    assert json.loads(body) == [
+        {"t": "01:00:00.5+02:00", "l": ["23:59:59-05:30:15", None], "e": "24:00:00+02"}
+    ]
 
 
 def test_the_encoder_makes_no_python_row(conn):

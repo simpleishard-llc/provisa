@@ -53,7 +53,7 @@ import { Inspector } from "./Inspector";
 import { TableView, JsonCopyButton } from "./TableView";
 import { HOVER_BAR_HOST } from "../HoverBar";
 import { settingKey, useLocalStorage, type GraphLanguage } from "./graph-persistence";
-import { useOverlayNavigation } from "./frame/use-overlay-navigation";
+import { useOverlayNavigation, type OverlayMap } from "./frame/use-overlay-navigation";
 import { useFrameDerivedData } from "./frame/use-frame-derived-data";
 import { frameCode, frameMetaText } from "./frame/frame-meta";
 import { useAutoImpute } from "./frame/use-auto-impute";
@@ -262,9 +262,7 @@ export function GraphFrame({
     setEditQuery(frame.query);
   }, [frame.query]);
   /* eslint-enable react-hooks/set-state-in-effect */
-  const [overlayData, setOverlayData] = useState<
-    Map<string, { nodes: Map<string, GNode>; edges: Map<string, GEdge> }>
-  >(new Map());
+  const [overlayData, setOverlayData] = useState<OverlayMap>(new Map());
   useEffect(() => {
     if (typeof window !== "undefined")
       (window as unknown as Record<string, unknown>).__overlayData = overlayData;
@@ -881,7 +879,12 @@ export function GraphFrame({
               clusterLevel={clusterLevel}
               requestedView={canvasView}
               exportName={`${language}-graph`}
-              note={frame.truncated && <GraphCutNote count={frame.nodes.size} />}
+              note={
+                <GraphCutNote
+                  count={frame.truncated ? frame.nodes.size : null}
+                  cut={[...overlayData.values()].find((o) => o.cut)?.cut}
+                />
+              }
             />
             {!inspectorVisible && (
               <Tip text={t("graphFrame.showPropertiesPanel")} named>

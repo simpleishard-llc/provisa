@@ -2,6 +2,17 @@
 
 Pour évaluer Provisa sans compiler depuis les sources, voir le [Démarrage rapide](index.md) : téléchargez l'installateur macOS, Windows ou Linux et lancez `provisa start`.
 
+Pour essayer plutôt la démo depuis PyPI, sous Python 3.12 :
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install provisa
+provisa run --demo
+```
+
+Les extras ajoutent des capacités : `provisa[vector]` ajoute la bibliothèque sur laquelle tournent les modèles d'embeddings locaux (la recherche dans le catalogue, la bibliothèque de référence), et `provisa[demo]` le vérificateur que lance l'analyse de qualité des données de la démo. Sous Linux, ajoutez `--extra-index-url https://download.pytorch.org/whl/cpu` à une installation avec `vector` pour obtenir torch en version CPU seule. La [référence de la CLI](cli.md) décrit l'installation plus en détail.
+
 Ce guide explique comment exécuter Provisa **depuis le dépôt**, quand vous développez, déboguez ou contribuez.
 
 ---
@@ -34,7 +45,7 @@ cd provisa
 ./start-ui.sh
 ```
 
-Avant le démarrage des services Docker, le script vérifie que `.venv` est en phase avec `uv.lock`. Si ce n'est pas le cas (par exemple après un `git pull` qui a ajouté ou modifié une dépendance), il s'arrête aussitôt et affiche la commande de correction :
+Avant le démarrage des services Docker, le script vérifie que `.venv` est en phase avec `uv.lock`. Si ce n'est pas le cas (par exemple après un `git pull` qui a modifié une dépendance), il s'arrête aussitôt et affiche la commande de correction :
 
 ```
 .venv is out of step with uv.lock. Run:
@@ -101,7 +112,7 @@ Sources fournies :
 
 ## 3. Connecter une source de données {: #3-connect-a-data-source }
 
-Provisa lit sa configuration depuis `config/`. Ajoutez un fichier source, par exemple `config/sources/my-db.yaml` :
+Provisa lit un seul fichier de configuration, celui que nomme `PROVISA_CONFIG`. Ajoutez la source sous sa liste `sources:` de premier niveau et chaque table sous la liste `tables:` de premier niveau. Une installation neuve fonctionne sans domaines : chaque table est donc stockée sous le domaine par défaut, `default` ; Admin > Domains active les domaines plus tard :
 
 ```yaml
 sources:
@@ -111,16 +122,21 @@ sources:
     port: 5432
     database: mydb
     username: myuser
-    password: ${MY_DB_PASSWORD}
-    tables:
-      - id: orders
-        publish: true
-        columns:
-          - name: id
-          - name: amount
-          - name: region
-          - name: customer_id
+    password: ${env:MY_DB_PASSWORD}
+
+tables:
+  - source_id: my-pg
+    domain_id: default
+    schema: public
+    table: orders
+    columns:
+      - {name: id, data_type: integer, visible_to: [analyst]}
+      - {name: amount, data_type: numeric, visible_to: [analyst]}
+      - {name: region, data_type: varchar, visible_to: [analyst]}
+      - {name: customer_id, data_type: integer, visible_to: [analyst]}
 ```
+
+Chaque colonne nomme les rôles qui peuvent la lire (`visible_to`) et déclare son `data_type`. Le chargeur n'attribue aucun type : une colonne que le fichier laisse sans type est refusée au démarrage. Pour que les types soient découverts depuis la source, enregistrez plutôt la table depuis l'UI.
 
 Définissez la variable d'environnement et le backend la détectera au prochain rechargement :
 

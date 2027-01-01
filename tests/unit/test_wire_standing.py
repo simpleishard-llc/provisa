@@ -37,6 +37,7 @@ from provisa.api import model_reload
 from provisa.auth import access_watch, held_assignments, standing
 from provisa.auth.models import AuthIdentity, AuthProvider
 from provisa.auth.pat import PersonalAccessTokenStore
+from provisa.bolt import messages as msg
 from provisa.core import config_stamp, request_deadline
 from provisa.core.connection_loop import connection_loop
 from provisa.core.request_context import require_current_org
@@ -623,8 +624,15 @@ def _bolt_reading_two_of_five(
     monkeypatch.setattr("provisa.bolt.session._execute_cypher", _five)
     monkeypatch.setattr(
         "provisa.bolt.session.pack_message",
-        lambda tag, *fields: records.append([tag, *fields]) or b"",
+        lambda tag, *fields, version=None: records.append([tag, *fields]) or b"",  # noqa: ARG005
     )
+
+    def _sent(rows: list[list], start: int, count: int) -> tuple[int, int]:
+        sent = rows[start : start + count]
+        records.extend([msg.RECORD, row] for row in sent)
+        return len(sent), 0
+
+    session.send_records = _sent
     if begins:
         session.handle_begin([{}])
     asyncio.run(session.handle_run(["MATCH (n) RETURN n", {}, {}]))
@@ -654,8 +662,6 @@ def test_a_bolt_result_being_read_when_the_roles_change_ends_by_name(plane, monk
 
 def test_a_bolt_result_being_read_when_a_role_is_added_goes_on(plane, monkeypatch):
     """A role granted while a result is half read takes none of the roles it was read as."""
-    from provisa.bolt import messages as msg
-
     connection, records = _bolt_reading_two_of_five(plane, monkeypatch, "analyst")
     session = connection.session
     plane.grant("steward")
@@ -761,7 +767,6 @@ def test_a_pgwire_connection_lets_go_of_what_it_read_under_other_lists(plane, li
 
 
 def _pulls(connection: Bolt, **meta: int) -> None:
-    from provisa.bolt import messages as msg
     from provisa.bolt.server import _dispatch
 
     message = msg.BoltMessage(tag=msg.PULL, fields=[meta])

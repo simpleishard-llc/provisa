@@ -85,7 +85,7 @@ def _one_organisation(monkeypatch):
 def registry(monkeypatch):
     sources = [
         SimpleNamespace(
-            id="docs", type=SimpleNamespace(value="mongodb"), cache_ttl=None, change_signal="ttl"
+            id="docs", type=SimpleNamespace(value="sqlserver"), cache_ttl=None, change_signal="ttl"
         ),  # DuckDB attaches
         SimpleNamespace(
             id="graph", type=SimpleNamespace(value="neo4j"), cache_ttl=None, change_signal="ttl"
@@ -110,11 +110,11 @@ def registry(monkeypatch):
     return SimpleNamespace(ensured=ensured)
 
 
-def test_the_duckdb_engine_declares_mongodb_attachable_and_neo4j_not():
+def test_the_duckdb_engine_declares_sqlserver_attachable_and_neo4j_not():
     from provisa.federation.strategy import engine_attaches
 
     engine = build_duckdb_engine()
-    assert engine_attaches(engine, "mongodb")
+    assert engine_attaches(engine, "sqlserver")
     assert not engine_attaches(engine, "neo4j")
 
 
@@ -223,7 +223,7 @@ def test_a_failed_keyed_fetch_raises(registry, monkeypatch):
     monkeypatch.setattr(SourceRowLoader, "load_keys", _fetch_fails)
     sources = [
         SimpleNamespace(
-            id="docs", type=SimpleNamespace(value="mongodb"), cache_ttl=300, change_signal="ttl"
+            id="docs", type=SimpleNamespace(value="sqlserver"), cache_ttl=300, change_signal="ttl"
         ),
         SimpleNamespace(
             id="graph", type=SimpleNamespace(value="neo4j"), cache_ttl=300, change_signal="ttl"

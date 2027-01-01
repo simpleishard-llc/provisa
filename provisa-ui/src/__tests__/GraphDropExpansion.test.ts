@@ -221,12 +221,43 @@ describe("REQ-2135 a dropped label a relationship does not touch", () => {
     expect(out.targetVars).toEqual(["mC"]);
   });
 
-  it("adds one of several as-short paths", () => {
+  it("adds five of several as-short paths, each rows of its own, and names what it left out", () => {
+    // Amended 2026-12-30: it took the first, which depended on the end dropped.
     const ties = [1, 2, 3, 4, 5, 6].flatMap((n) => [rt(`X${n}`, "A", "B")]);
-    const out = expand("MATCH (a:A) RETURN a", "C", [...ties, rt("B_C", "B", "C")]);
-    expect(out.query.match(/OPTIONAL MATCH/g)).toHaveLength(1);
-    expect(out.query).toContain("OPTIONAL MATCH (a)-[rB:X1]-(mB:B)-[rC:B_C]-(mC:C)");
-    expect(out.notices).toEqual([]);
+    const out = expand("MATCH (a:A) RETURN a LIMIT 25", "C", [...ties, rt("B_C", "B", "C")]);
+    const parts = out.query.split("\nUNION ALL\n");
+    expect(parts).toHaveLength(5);
+    expect(parts[0]).toBe(
+      "MATCH (a:A)\nOPTIONAL MATCH (a)-[rB:X1]-(mB:B)-[rC:B_C]-(mC:C)\nRETURN a, rB, mB, rC, mC\nLIMIT 25",
+    );
+    expect(out.notices).toEqual([
+      { key: "graphFrame.cypherDropLeftOut", values: { routes: "(A)-[:X6]-(B)-[:B_C]-(C)" } },
+    ]);
+  });
+
+  it("adds five in all to a query of several parts: each part has one, none is multiplied", () => {
+    const ways = [1, 2, 3].flatMap((n) => [rt(`B${n}`, "A", `M${n}`), rt(`C${n}`, `M${n}`, "C")]);
+    const first = expand("MATCH (a:A) RETURN a LIMIT 25", "C", ways);
+    expect(first.query.match(/OPTIONAL MATCH/g)).toHaveLength(3);
+    const on = [1, 2, 3].flatMap((n) => [rt(`D${n}`, "C", `N${n}`), rt(`E${n}`, `N${n}`, "D")]);
+    const out = expand(first.query, "D", [...ways, ...on]);
+    const parts = out.query.split("\nUNION ALL\n");
+    expect(parts).toHaveLength(5);
+    for (const part of parts) expect(part).toContain(":D)");
+    expect(out.notices.map((n) => n.key)).toEqual(["graphFrame.cypherDropLeftOut"]);
+  });
+
+  it("gives each table on the way a column of its own, the dropped label one", () => {
+    const out = expand("MATCH (a:A) RETURN a", "C", [
+      ...rels,
+      rt("A_D", "A", "D"),
+      rt("D_C", "D", "C"),
+    ]);
+    const [one, two] = out.query.split("\nUNION ALL\n");
+    expect(one).toContain("RETURN a, rB, mB, rC, mC, null AS rD, null AS mD");
+    expect(two).toContain("OPTIONAL MATCH (a)-[rD:A_D]-(mD:D)-[rC:D_C]-(mC:C)");
+    expect(two).toContain("RETURN a, null AS rB, null AS mB, rC, mC, rD, mD");
+    expect(out.targetVars).toEqual(["mC"]);
   });
 
   it("keeps a hop's ties whole: a junction's types are not cut", () => {
@@ -365,7 +396,7 @@ describe("REQ-2135 a label joined to several labels of the result", () => {
     expect(out.query).not.toContain("UNION");
   });
 
-  it("still takes one path where the nearest is further than one hop", () => {
+  it("takes each way round where the nearest is further than one hop", () => {
     const rels = [
       RELS[0],
       rt("X", GOLDEN, "PetStore:Mid"),
@@ -373,8 +404,9 @@ describe("REQ-2135 a label joined to several labels of the result", () => {
       rt("Z", "PetStore:Mid", "PetStore:End"),
     ];
     const out = expand(QUERY, "PetStore:End", rels);
-    expect(out.query).not.toContain("UNION");
-    expect(out.query.match(/OPTIONAL MATCH/g)).toHaveLength(1);
+    expect(out.query.match(/OPTIONAL MATCH/g)).toHaveLength(2);
+    expect(out.query).toContain("OPTIONAL MATCH (a)-[rMid:X]");
+    expect(out.query).toContain("OPTIONAL MATCH (b)-[rMid:Y]");
   });
 });
 

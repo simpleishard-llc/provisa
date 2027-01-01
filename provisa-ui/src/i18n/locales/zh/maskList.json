@@ -13,6 +13,8 @@
     "replace": "替换内容",
     "value": "常量值",
     "valuePlaceholder": "值（留空表示 NULL）",
+    "copied_masks": "脱敏规则复制自 {{columns}}。它们现在归视图自身所有：视图所有者可以更改。",
+    "copied_readers": "限制复制自 {{columns}}。它现在归视图自身所有：视图所有者可以更改。",
     "readsNull": "读取为 NULL：此列不是文本，因此常量脱敏规则只能为 NULL。",
     "notTextConstant": "此列不是文本：常量脱敏规则读取为 NULL，因此只能保存 NULL（留空）。",
     "precision": "精度",

@@ -108,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
     steps:
       - uses: actions/checkout@v4
 
@@ -130,6 +130,9 @@ jobs:
       # test_request_deadline_raise.py lands in a thread at any instant (the plugin's docstring).
       - name: Run unit tests with coverage per test
         env:
+          # A release asset a test downloads is asked of GitHub's API with the job's read-only token: without
+          # one the runner address's 60 requests an hour answer 403 (tests/unit/test_workflow_release_asset_token.py).
+          GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: scripts/ci
           PROVISA_UNIT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           PROVISA_UNIT_SECONDS: ${{ github.workspace }}/unit-seconds.json

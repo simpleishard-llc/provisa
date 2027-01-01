@@ -12,7 +12,7 @@
 
 Every surface answers a named zone from one IANA release: the ``tzdata`` package pinned in
 pyproject.toml, which is also the release the Rust encoders' tables are built from
-(rust/pgwire/third_party/chrono-tz/tz) and pytz's (pyarrow's zoned timestamps). zoneinfo would
+(rust/pgwire/third_party/chrono-tz/tz) and pytz's (DuckDB's own rows). zoneinfo would
 otherwise read the host's /usr/share/zoneinfo first, whatever release the host carries. An empty
 search path sends it to the package; PYTHONTZPATH carries the same to every Python process
 Provisa starts."""

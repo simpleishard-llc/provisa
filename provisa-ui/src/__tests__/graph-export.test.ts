@@ -8,8 +8,8 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { describe, it, expect } from "vitest";
-import { buildCypherScript } from "../components/graph/graph-export";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { exportToNeo4j, fetchCypherScript } from "../components/graph/graph-export";
 import type { GNode, GEdge } from "../components/graph/graph-model";
 
 const nodeA: GNode = {
@@ -25,57 +25,76 @@ const edge: GEdge = {
   start: 1,
   end: 2,
   type: "KNOWS",
-  properties: {},
+  properties: { since: "2020-01-01" },
   startNode: nodeA,
   endNode: nodeB,
 };
 
-describe("buildCypherScript", () => {
-  it("includes MERGE statements for nodes", () => {
-    const script = buildCypherScript([nodeA, nodeB], []);
-    expect(script).toContain("MERGE (n:`persons` {_provisa_id: 1})");
-    expect(script).toContain("MERGE (n:`persons` {_provisa_id: 2})");
-  });
+const conn = { url: "http://neo4j:7474", username: "neo4j", password: "pw", database: "neo4j" };
 
-  it("includes MATCH/MERGE statements for edges", () => {
-    const script = buildCypherScript([nodeA, nodeB], [edge]);
-    expect(script).toContain("MERGE (a)-[:`KNOWS`]->(b)");
-    expect(script).toContain("_provisa_id: 1");
-    expect(script).toContain("_provisa_id: 2");
-  });
+// The Cypher itself is written by the server, for both exports (tests/unit/test_neo4j_statements.py).
+describe("the Neo4j exports", () => {
+  let sent: { url: string; body: Record<string, unknown> }[];
+  let answer: Response;
 
-  it("exports zero relationships when edge list is empty", () => {
-    const script = buildCypherScript([nodeA], []);
-    const lines = script.split("\n").filter((l) => l.includes("MERGE (a)-["));
-    expect(lines).toHaveLength(0);
+  beforeEach(() => {
+    sent = [];
+    answer = new Response(JSON.stringify({ script: "// s", kept_as_text: [] }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        sent.push({ url, body: JSON.parse(init.body as string) });
+        return answer;
+      }),
+    );
   });
+  afterEach(() => vi.unstubAllGlobals());
 
-  it("exports all relationships when multiple edges provided", () => {
-    const edgeBack: GEdge = {
-      identity: "e2",
-      start: 2,
-      end: 1,
+  it("send one graph: each relationship with its identity, its properties and its ends", async () => {
+    const back: GEdge = { ...edge, identity: "e2", properties: { since: "2021-01-01" } };
+    await fetchCypherScript([nodeA, nodeB], [edge, back]);
+    const { nodes, edges } = sent[0].body;
+    const ends = {
+      start: 1,
+      end: 2,
       type: "KNOWS",
-      properties: {},
-      startNode: nodeB,
-      endNode: nodeA,
+      startNodeLabel: "persons",
+      endNodeLabel: "persons",
+      startLabel: "Person",
+      endLabel: "Person",
     };
-    const script = buildCypherScript([nodeA, nodeB], [edge, edgeBack]);
-    const relLines = script.split("\n").filter((l) => l.includes("MERGE (a)-["));
-    expect(relLines).toHaveLength(2);
+    expect(edges).toEqual([
+      { id: "e1", properties: { since: "2020-01-01" }, ...ends },
+      { id: "e2", properties: { since: "2021-01-01" }, ...ends },
+    ]);
+    expect(nodes).toEqual([nodeA, nodeB]);
+
+    answer = new Response(JSON.stringify({ imported: 4, errors: [], kept_as_text: [] }));
+    await exportToNeo4j([nodeA, nodeB], [edge, back], conn);
+    expect(sent.map((s) => s.url)).toEqual(["/data/neo4j-export/script", "/data/neo4j-export"]);
+    expect(sent[1].body).toEqual({ ...conn, nodes, edges });
   });
 
-  it("filters internal provisa node properties from export", () => {
+  it("send no relationship when there is none", async () => {
+    await fetchCypherScript([nodeA], []);
+    expect(sent[0].body.edges).toEqual([]);
+  });
+
+  it("filter internal provisa node properties", async () => {
     const nodeWithInternals: GNode = {
       id: 3,
       label: "Person",
       tableLabel: "persons",
       properties: { name: "Carol", degIn: 5, degOut: 3, degTotal: 8, scl1: 0.5, l1Cluster: "A" },
     };
-    const script = buildCypherScript([nodeWithInternals], []);
-    expect(script).toContain("name:");
-    expect(script).not.toContain("degIn");
-    expect(script).not.toContain("degOut");
-    expect(script).not.toContain("l1Cluster");
+    await fetchCypherScript([nodeWithInternals], []);
+    expect(sent[0].body.nodes).toEqual([{ ...nodeWithInternals, properties: { name: "Carol" } }]);
+  });
+
+  it("say the server's reason when it refuses", async () => {
+    answer = new Response(JSON.stringify({ detail: "Neo4j authentication failed" }), {
+      status: 401,
+    });
+    await expect(exportToNeo4j([nodeA], [], conn)).rejects.toThrow("Neo4j authentication failed");
   });
 });

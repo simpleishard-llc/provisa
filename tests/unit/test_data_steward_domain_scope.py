@@ -179,7 +179,12 @@ async def plane(request, monkeypatch, control_plane):
     monkeypatch.setattr(
         appmod.state,
         "role_build_inputs",
-        {"naming_rules": [], "domain_prefix": False, "domains": []},
+        {
+            "naming_rules": [],
+            "domain_prefix": False,
+            "domains": [],
+            "columns_outside_relation": set(),
+        },
         raising=False,
     )
     from provisa.core.models import ProvisaConfig

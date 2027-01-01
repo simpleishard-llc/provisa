@@ -32,6 +32,7 @@ from provisa.core.database import Database
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from provisa.api.admin.env_rights import EnvRights
     from provisa.api.org_runtime import OrgRuntime
 from provisa.core import settings_registry as _settings
 from provisa.core.org_ids import is_org_id
@@ -50,6 +51,7 @@ from provisa.api.admin._platform_guard import (
     is_anonymous,
     platform_rights,
     refuse_token_for_another_env,
+    request_identity,
 )
 from provisa.security.rights import can_act_cross_org
 
@@ -62,16 +64,6 @@ router = APIRouter(prefix="/admin/orgs", tags=["admin"])
 _provisioning_tasks: set[concurrent.futures.Future[None]] = set()
 
 
-def _is_dev_mode(request: Request) -> bool:  # REQ-1265
-    """Whether the caller is the one caller of a deployment with no sign-in configured. Under a
-    configured sign-in a user id is only a name, whatever word a directory gives as one."""
-    if not is_anonymous(request):
-        return False
-    from provisa.api.app import state
-
-    return not state.auth_middleware_active
-
-
 def _acts_cross_org(request: Request) -> bool:  # REQ-1297, REQ-1337
     """Whether the caller acts with ``cross_org``, read by :func:`platform_rights` from the roles
     the request ACTS as (REQ-1602), never every role held."""
@@ -82,14 +74,15 @@ def _acts_cross_org(request: Request) -> bool:  # REQ-1297, REQ-1337
 def _require_platform_admin(request: Request) -> None:  # REQ-042, REQ-125, REQ-1297
     """Raise 403 unless the caller acts with ``cross_org`` — the right over org lifecycle
     (REQ-1337). Dev mode (no sign-in configured) is allowed."""
-    if not _is_dev_mode(request) and not _acts_cross_org(request):
+    if not is_anonymous(request) and not _acts_cross_org(request):
         raise ApiError(403, "orgs.platform_admin_required", "platform_admin required")
 
 
 def _caller_user_id(request: Request) -> str | None:
     """The authenticated user id, or None in dev mode (no sign-in configured)."""
-    identity = getattr(request.state, "identity", None)
-    return None if identity is None or _is_dev_mode(request) else identity.user_id
+    if is_anonymous(request):
+        return None
+    return request_identity(request).user_id
 
 
 async def _org_record_db(org_id: str) -> Database:  # REQ-1305, REQ-1922
@@ -606,12 +599,10 @@ async def _provision_org_task(
 @router.post("/")
 async def create_org(body: CreateOrgBody, request: Request):  # REQ-042, REQ-059, REQ-701, REQ-1266
     # Self-service: any authenticated (non-anonymous) user may create an org and becomes its
-    # org_admin. Dev/no-auth (anonymous) is allowed, matching _require_platform_admin's dev bypass — but
-    # then there is no real identity to own the org (created_by stays None).
+    # org_admin. A deployment with no sign-in has nobody to own one, so its caller is refused; an
+    # unsecured call that carries no identity at all registers an org no one created.
     identity = getattr(request.state, "identity", None)
-    created_by = getattr(identity, "user_id", None) if identity is not None else None
-    if created_by == "anonymous":
-        created_by = None
+    created_by = _caller_user_id(request)
     if identity is not None and created_by is None:
         raise ApiError(401, "orgs.auth_required_create", "Authentication required to create an org")
     refuse_token_for_another_env(request)  # REQ-1503: the account's act, not an environment's
@@ -766,7 +757,7 @@ async def org_status(org_id: str, request: Request):  # REQ-1266
         row = result.fetchone()
     caller = _caller_user_id(request)
     is_creator = row is not None and caller is not None and row._mapping["created_by"] == caller
-    if not (is_creator or _is_dev_mode(request) or _acts_cross_org(request)):
+    if not (is_creator or is_anonymous(request) or _acts_cross_org(request)):
         raise ApiError(403, "orgs.view_not_permitted", "Not permitted to view this org")
     if row is None:
         raise ApiError(404, "orgs.not_found", "Org not found")
@@ -1336,11 +1327,12 @@ async def retry_provisioning(org_id: str, request: Request):  # REQ-1315
             ).where(orgs.c.id == org_id)
         )
         row = result.fetchone()
+        # Asked before the org is said to exist: everyone else gets one answer, whichever it names.
+        if row is None or row[0] != caller:
+            _require_platform_admin(request)
         if row is None:
             raise ApiError(404, "orgs.not_found", "Org not found")
         created_by, prov_state, seeded_demo, iso_engine = row[0], row[1], row[2], row[3]
-        if caller is not None and created_by != caller:
-            _require_platform_admin(request)
         if prov_state != "failed":
             raise ApiError(
                 409,
@@ -1388,6 +1380,31 @@ async def list_members(org_id: str, request: Request):  # REQ-042, REQ-059, REQ-
     return [{**r, "is_org_admin": r["user_id"] in admin_ids} for r in rows]
 
 
+async def _require_own_member(held: "EnvRights | None", org_id: str, user_id: str) -> None:
+    """403 unless ``user_id`` is a member of ``org_id``, on a deployment of several organizations:
+    being in an org's reach is what lets its administrators read and change an account, so a person
+    comes into one by invitation, their own act (REQ-1305). Memberships alone are read, so an id
+    that names an account and one that names none are answered alike. ``held`` is what the gate
+    returned (``_require_org_admin``): None is the platform administrator's audited grant
+    (REQ-1303) or a deployment with no sign-in, which reach anyone."""
+    from provisa.api.app import state
+
+    if held is None or not state.multitenancy:
+        return
+    members = user_org_memberships.c
+    async with _admin_pool().acquire() as conn:
+        member = await conn.execute_core(
+            select(members.user_id).where(members.user_id == user_id, members.org_id == org_id)
+        )
+        if member.fetchone() is None:
+            raise ApiError(
+                403,
+                "orgs.member_by_invitation",
+                "Only a member of your organization can be chosen here. Invite the person to join "
+                "it first.",
+            )
+
+
 @router.post("/{org_id}/members")
 async def add_member(org_id: str, body: AddMemberBody, request: Request):  # REQ-042, REQ-059
     from provisa.api.admin.invites_router import _require_org_admin
@@ -1395,12 +1412,14 @@ async def add_member(org_id: str, body: AddMemberBody, request: Request):  # REQ
 
     # Onboarding a member is the same authority as offboarding one (remove_member): the org's own
     # org_admin (REQ-1305). The platform admin never edits an org's members (REQ-1327).
-    await _require_org_admin(request, org_id)
+    held = await _require_org_admin(request, org_id)
     pool = _admin_pool()
     async with pool.acquire() as conn:
         exists_result = await conn.execute_core(select(orgs.c.id).where(orgs.c.id == org_id))
         if exists_result.fetchone() is None:
             raise ApiError(404, "orgs.not_found", "Org not found")
+    await _require_own_member(held, org_id, body.user_id)
+    async with pool.acquire() as conn:
         await conn.upsert(
             user_org_memberships,
             membership_values(body.user_id, org_id, JOINED_VIA_ADMIN),
@@ -1584,7 +1603,8 @@ async def lift_suspension(org_id: str, request: Request):  # REQ-2076
 
 @router.post("/{org_id}/admins/{user_id}")
 async def grant_org_admin_role(org_id: str, user_id: str, request: Request):  # REQ-1303, REQ-1308
-    """Grant org_admin in ``org_id``. Org_admin of that org, or platform_admin for any org.
+    """Grant org_admin in ``org_id``: an org_admin of that org to its members, or platform_admin
+    to anyone in any org.
 
     REQ-1303: this is the recovery path when an org's administrators are unreachable — whatever
     verification satisfies the platform_admin that the request is legitimate is a business process
@@ -1596,7 +1616,7 @@ async def grant_org_admin_role(org_id: str, user_id: str, request: Request):  # 
     from provisa.api.admin.invites_router import _require_org_admin_rights
     from provisa.core.org_membership import grant_org_admin, record_admin_action
 
-    await _require_org_admin_rights(request, org_id)  # REQ-1327
+    held = await _require_org_admin_rights(request, org_id)  # REQ-1327
     actor = _caller_user_id(request)
     if actor is not None and actor == user_id:
         raise ApiError(
@@ -1608,6 +1628,7 @@ async def grant_org_admin_role(org_id: str, user_id: str, request: Request):  # 
         exists = await conn.execute_core(select(orgs.c.id).where(orgs.c.id == org_id))
         if exists.fetchone() is None:
             raise ApiError(404, "orgs.not_found", "Org not found")
+    await _require_own_member(held, org_id, user_id)
     model_db = await _org_model_db(org_id)
     await grant_org_admin(_admin_pool(), model_db, user_id, org_id, joined_via=JOINED_VIA_ADMIN)
     from provisa.api.effective_rows import record_people

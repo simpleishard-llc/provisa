@@ -54,6 +54,8 @@ _TABLES = (
     "glossary_term_domains",
     "glossary_term_edges",
     "glossary_term_experts",
+    # REQ-2178: the glossary graph reads the links of terms to commands.
+    "glossary_term_commands",
     "profiler_classifications",
     "rls_rules",
     "roles",

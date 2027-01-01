@@ -15,6 +15,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "../../../test-utils/render";
 import { expectFilterFindsEveryCell } from "../../../test-utils/listFilter";
 
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ multitenancy: true }) }));
+
 vi.mock("../../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/admin")>()),
   fetchOrgs: vi.fn().mockResolvedValue([

@@ -1,0 +1,16 @@
+{
+  "relationshipSections": {
+    "label": "關係的各部分",
+    "overview": "概覽",
+    "join": "聯結",
+    "names": "名稱",
+    "meaning": "含義",
+    "direct": "直接聯結，沒有聯結資料表",
+    "refresh": "具體化",
+    "chooseTable": "請選擇資料表。",
+    "chooseColumn": "請選擇欄位。",
+    "chooseFunction": "請選擇函數。",
+    "junctionSourceUnpaired": "所選欄位數目須與來源鍵的欄位數目相同：{{columns}}。",
+    "junctionTargetUnpaired": "所選欄位數目須與目標鍵的欄位數目相同：{{columns}}。"
+  }
+}

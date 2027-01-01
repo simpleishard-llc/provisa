@@ -32,6 +32,7 @@ from pydantic import (
 )
 
 from provisa.core.command_hints import CommandHints
+from provisa.core.freshness_contract import FreshnessContract
 from provisa.agents.contract import (
     AgentContract,
     AgentSetting,
@@ -1177,6 +1178,8 @@ class EntityBlockConfig(
     blocking_keys: list[str] | None = None
     # REQ-2374: unset takes the entity's design default (entities.model.DEFAULT_BLOCK_SIZE_LIMIT).
     block_size_limit: int | None = None
+    # REQ-2375: unset takes the entity's design default (entities.model.DEFAULT_HUB_SIZE_LIMIT).
+    hub_size_limit: int | None = None
     closed: bool = False
     # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the survivorship rule chosen per
     # attribute (attribute name: rule); an attribute left out is chosen most_complete.
@@ -2663,6 +2666,9 @@ class Table(
     # source's capability class (probe_capabilities) and implies the landing shape (watermark → append,
     # else replace). None → resolved per class at wiring time (ttl forces none). Validated at parse.
     probe_type: str | None = None
+    # REQ-858: the registered command that answers for the table's freshness, under probe_type
+    # "command"; it declares the freshness contract (core.freshness_contract).
+    freshness_command: str | None = None
     # REQ-1668: the query a query-API source (neo4j) runs to produce this table's rows — the
     # Cypher text, verbatim as authored. Required on a table registered under a neo4j source and
     # forbidden anywhere else; validated at config parse. Persisted on the table's api_endpoints
@@ -3609,7 +3615,9 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
     # Per-kind transport+location. Never a fallback: dispatch fails loud when a hosted kind
     # is registered without the binding keys its transport requires (REQ-885).
     #   script: {"argv": [...]}   http: {"url", "method"?}   grpc: {"target", "method"}
-    #   python: {"callable": "module:attr"}   source_procedure: {} (uses source_id/function_name)
+    #   python: {"callable": "module:attr"}   source_procedure: {} (uses source_id/function_name),
+    #   or for a stored procedure, not a function, {"procedure": [{"name", "mode", "type"}]}: its
+    #   parameters (REQ-205, core/procedure)
     binding: dict = Field(default_factory=dict)
     # REQ-885 identity model: True ⇒ admin/DEFINER, output-governed; False ⇒ user/INVOKER,
     # input-governed. Selects the identity context stamped into the invocation trace (REQ-886).
@@ -3646,6 +3654,8 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
     exposed_as_table: bool | None = None
     # REQ-2478: what its author declares of it, for its callers to read.
     hints: CommandHints = Field(default_factory=CommandHints)
+    # REQ-858: declared by a command that answers whether a table is fresh; None for any other.
+    freshness_contract: FreshnessContract | None = None
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -3678,6 +3688,14 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
             from provisa.core.builtin_commands import check
 
             check(self.name, self.binding)
+        return self
+
+    @model_validator(mode="after")
+    def _procedure_is_a_mutation(self) -> "Function":  # REQ-205
+        if self.impl_kind == "source_procedure":
+            from provisa.core.procedure import check
+
+            check(self.name, self.binding, self.kind, [a.name for a in self.arguments])
         return self
 
     @model_validator(mode="after")
@@ -3741,6 +3759,13 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
         self.writes_table = found.writes
         return self
 
+    @model_validator(mode="after")
+    def _keeps_its_freshness_contract(self) -> "Function":  # REQ-858
+        from provisa.core.freshness_contract import check
+
+        check(self)
+        return self
+
     @model_validator(mode="before")
     @classmethod
     def _one_role_list(cls, data: Any) -> Any:
@@ -3774,6 +3799,15 @@ class Webhook(BaseModel):  # REQ-209, REQ-210, REQ-211
     requires_approval: bool = False
     # REQ-2478: what its author declares of it, for its callers to read.
     hints: CommandHints = Field(default_factory=CommandHints)
+    # REQ-858: declared by a command that answers whether a table is fresh; None for any other.
+    freshness_contract: FreshnessContract | None = None
+
+    @model_validator(mode="after")
+    def _keeps_its_freshness_contract(self) -> "Webhook":  # REQ-858
+        from provisa.core.freshness_contract import check
+
+        check(self)
+        return self
 
     @model_validator(mode="before")
     @classmethod

@@ -52,12 +52,14 @@ class FlightTransportTest {
     @Test
     void anUnreachablePortIsNoTransportNotAnError() throws java.sql.SQLException {
         // Nothing listens here: the one case in which queries go over HTTP.
-        assertNull(FlightTransport.connect("127.0.0.1", 19999));
+        assertNull(FlightTransport.connect("127.0.0.1", 19999, false));
+        assertNull(FlightTransport.connect("127.0.0.1", 19999, true));
     }
 
     @Test
     void aHostThatDoesNotResolveIsUnreachableToo() throws java.sql.SQLException {
-        assertNull(FlightTransport.connect("nonexistent.invalid", 8815));
+        assertNull(FlightTransport.connect("nonexistent.invalid", 8815, false));
+        assertNull(FlightTransport.connect("nonexistent.invalid", 8815, true));
     }
 
     @Test

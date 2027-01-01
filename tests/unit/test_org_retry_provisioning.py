@@ -136,7 +136,8 @@ async def test_only_a_failed_org_may_be_retried(plane, state):
     assert plane.spawned == []
 
 
-async def test_an_unknown_org_is_not_found(plane):
+async def test_an_unknown_org_is_not_found_by_the_platform_administrator(plane, monkeypatch):
+    monkeypatch.setattr(orgs_router, "_acts_cross_org", lambda _request: True)
     plane.row = None
     with pytest.raises(ApiError) as err:
         await orgs_router.retry_provisioning("ghost", _request())

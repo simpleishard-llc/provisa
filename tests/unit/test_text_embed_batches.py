@@ -224,7 +224,7 @@ class TestRefresh:
         assert [len(r) for r in service.requests].count(32) == 15 and len(service.requests) == 16
         assert service.most_at_once == 4
         assert await vectors(store, NOTES, "m") == {
-            r.row_key: pytest.approx(vector_of(r.text)) for r in rows
+            r.row_key: [pytest.approx(vector_of(r.text))] for r in rows
         }
 
     async def test_one_request_at_a_time_where_the_model_says_so(self, serve):

@@ -274,12 +274,21 @@ def table_like_ddl(parts: Parts, like: Parts) -> str:
 
 def replace_partition_ddl(parts: Parts, value: str, source: Parts) -> str:
     """``ALTER TABLE "database"."table" REPLACE PARTITION 'value' FROM "database"."source"``: the
-    partition's rows become ``source``'s in one step, none when it holds none."""
+    partition's rows become ``source``'s in one step. ClickHouse from 26.11 refuses it when
+    ``source`` holds none: that is :func:`drop_partition_ddl`."""
     replaced = exp.ReplacePartition(
         expression=exp.Partition(expressions=[exp.Literal.string(value)]),
         source=table_node(*source),
     )
     return _ch(exp.Alter(this=table_node(*parts), kind="TABLE", actions=[replaced]))
+
+
+def drop_partition_ddl(parts: Parts, value: str) -> str:
+    """``ALTER TABLE "database"."table" DROP PARTITION 'value'``: its rows removed in one step."""
+    dropped = exp.DropPartition(
+        expressions=[exp.Partition(expressions=[exp.Literal.string(value)])]
+    )
+    return _ch(exp.Alter(this=table_node(*parts), kind="TABLE", actions=[dropped]))
 
 
 def exchange_tables_ddl(parts: Parts, other: Parts) -> str:

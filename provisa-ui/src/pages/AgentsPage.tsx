@@ -15,16 +15,14 @@
 // the way to its form here, and no one else is shown it.
 
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Badge, Button, Code, Group, Paper, SimpleGrid, Text } from "@mantine/core";
+import { Alert, Badge, Button, Group, Paper, SimpleGrid, Text } from "@mantine/core";
 import { Bot, Copy, MessageCircle, Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
-import { fetchMcpServer } from "../api/admin";
 import { fetchAgentDefinitions, fetchAgents, type AgentOffer } from "../api/agents";
 import { EntityLink } from "../components/EntityLink";
 import { FilterInput } from "../components/admin/FilterInput";
 import { CapabilityGate } from "../components/CapabilityGate";
-import { CopyButton } from "../components/CopyButton";
 import { CreateButton } from "../components/CreateButton";
 import { EmptyState } from "../components/list/EmptyState";
 import { PageActions } from "../components/PageActions";
@@ -35,11 +33,11 @@ import { useAuth } from "../context/AuthContext";
 import { useCapability } from "../hooks/useCapability";
 import { matchesQuery } from "../lib/searchItems";
 import "./agents/agents.css";
-import { NEW_AGENT, copyAgent, editAgent, mcpAddressOf, titled } from "./agents/agentPage";
+import { AgentAddress } from "./agents/AgentAddress";
+import { NEW_AGENT, copyAgent, editAgent, titled } from "./agents/agentPage";
 
 interface Held {
   agents: AgentOffer[];
-  server: { enabled: boolean; url?: string | null };
   /** The agents the person may define. */
   defined: ReadonlySet<string>;
 }
@@ -92,14 +90,7 @@ function AgentCard({
           {purpose}
         </Text>
       )}
-      {mcpAddress !== null && (
-        <Group gap={4} wrap="nowrap">
-          <Code className="agent-card__address" title={mcpAddress}>
-            {mcpAddress}
-          </Code>
-          <CopyButton text={mcpAddress} size={14} hint={t("agents.copyAddress")} />
-        </Group>
-      )}
+      {mcpAddress !== null && <AgentAddress address={mcpAddress} />}
       <Group gap="xs" mt="auto">
         {to !== null && (
           <Button
@@ -157,11 +148,11 @@ export function AgentsPage() {
   const [search, setSearch] = useState("");
   useEffect(() => {
     let live = true;
-    Promise.all([fetchAgents(), fetchMcpServer(), mayDefine ? fetchAgentDefinitions() : []]).then(
-      ([agents, server, definitions]) => {
+    Promise.all([fetchAgents(), mayDefine ? fetchAgentDefinitions() : []]).then(
+      ([agents, definitions]) => {
         if (!live) return;
         setError(null);
-        setHeld({ agents, server, defined: new Set(definitions.map((d) => d.name)) });
+        setHeld({ agents, defined: new Set(definitions.map((d) => d.name)) });
       },
       (e) => live && setError(e instanceof Error ? e.message : String(e)),
     );
@@ -211,7 +202,7 @@ export function AgentsPage() {
                 {...titled(t, a)}
                 domain={a.shipped ? null : a.domainId}
                 to={mayChat && a.chatPage ? `/agents/${encodeURIComponent(a.name)}` : null}
-                mcpAddress={mcpAddressOf(held.server, a.name)}
+                mcpAddress={a.mcpAddress}
                 edit={!a.shipped && held.defined.has(a.name) ? editAgent(a.name) : null}
                 copy={a.shipped && mayDefine ? copyAgent(a.name) : null}
                 testId={`agent-${a.name}`}

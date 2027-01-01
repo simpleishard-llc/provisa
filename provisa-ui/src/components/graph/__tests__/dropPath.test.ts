@@ -11,7 +11,7 @@
 // REQ-2135: the one path finder the Cypher and SPARQL views share for a drop onto a result.
 
 import { describe, expect, it } from "vitest";
-import { dropPath, noDropPath, type PathScope } from "../dropPath";
+import { dropPath, dropRoutes, noDropPath, type PathScope } from "../dropPath";
 import type { SchemaEdge } from "../schemaPath";
 
 const e = (
@@ -134,6 +134,86 @@ describe("dropPath: every link one hop away, else one path", () => {
     expect(walks(dropPath(rels, [USERS], [EMPLOYEES], new Set([ASSIGNMENTS]), SELECTED))).toEqual({
       hops: null,
     });
+  });
+});
+
+describe("dropRoutes: the shortest through each table next to either end", () => {
+  // The maintainer's drags of 2026-12-30: Party onto Pets, and Employees onto Pets and back.
+  const VETS = "PetStore:Vets";
+  const PARTY = "PetStore:Party";
+  const BREEDS = "Shelter:AnimalBreeds";
+  const DEMO = [
+    e(PETS, VETS),
+    e(USERS, PETS),
+    e(PETS, BREEDS),
+    e(ASSIGNMENTS, BREEDS),
+    e(ASSIGNMENTS, EMPLOYEES),
+    e(VETS, PARTY),
+    e(USERS, PARTY),
+    e(EMPLOYEES, PARTY),
+  ];
+  const DEMO_SCOPE = scope([...ALL, VETS, PARTY, BREEDS], ["PetStore", "Shelter"]);
+  const routes = (from: string, to: string, rels = DEMO) =>
+    walks(dropRoutes(rels, [from], [to], new Set(), DEMO_SCOPE)) as string[][];
+
+  it("reaches a party through a pet's vet, its adopter and its breed's employees", () => {
+    expect(routes(PETS, PARTY)).toEqual([
+      [PETS, USERS, PARTY],
+      [PETS, VETS, PARTY],
+      [PETS, BREEDS, ASSIGNMENTS, EMPLOYEES, PARTY],
+    ]);
+  });
+
+  it("joins two labels the same way whichever is dropped, however the schema lists them", () => {
+    for (const [a, b] of [
+      [PETS, EMPLOYEES],
+      [PETS, PARTY],
+    ]) {
+      const there = routes(a, b);
+      expect(there).toHaveLength(3);
+      const back = routes(b, a).map((r) => [...r].reverse());
+      expect(back.sort()).toEqual([...there].sort());
+      expect(routes(a, b, [...DEMO].reverse())).toEqual(there);
+    }
+  });
+
+  it("never passes a label twice, nor one the query holds", () => {
+    const found = dropRoutes(DEMO, [PETS, USERS], [EMPLOYEES], new Set(), DEMO_SCOPE);
+    for (const route of walks(found) as string[][]) {
+      expect(new Set(route).size).toBe(route.length);
+      expect(route.slice(1)).not.toContain(PETS);
+      expect(route.slice(1)).not.toContain(USERS);
+    }
+  });
+
+  it("comes back to a label the query holds: the pets of one owner, vet or breed", () => {
+    expect(routes(PETS, PETS).sort()).toEqual([
+      [PETS, USERS, PETS],
+      [PETS, VETS, PETS],
+      [PETS, BREEDS, PETS],
+    ]);
+  });
+
+  it("goes round a parameterized table", () => {
+    const found = dropRoutes(DEMO, [PETS], [PARTY], new Set([VETS]), DEMO_SCOPE);
+    expect((walks(found) as string[][]).flat()).not.toContain(VETS);
+  });
+
+  it("puts a longer one of tables of its own before a tie of tables taken", () => {
+    const ties = [1, 2, 3, 4, 5, 6].map((n) => e(PETS, VETS, `T${n}`));
+    const found = dropRoutes([...DEMO, ...ties], [PETS], [PARTY], new Set(), DEMO_SCOPE);
+    expect(walks(found)).toHaveLength(9);
+    expect((walks(found) as string[][]).slice(0, 3)).toContainEqual([
+      PETS,
+      BREEDS,
+      ASSIGNMENTS,
+      EMPLOYEES,
+      PARTY,
+    ]);
+  });
+
+  it("adds only the links one hop away where there is one", () => {
+    expect(routes(PETS, VETS)).toEqual([[PETS, VETS]]);
   });
 });
 

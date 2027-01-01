@@ -175,7 +175,7 @@ async def test_whoever_defines_agents_reads_it_to_copy_it(shipped):
     }
     shipped.state.role_chains["definer"] = ["definer"]
     read = await agents_admin.get_definition(_request(_identity("bo", "definer")), NAME)
-    body = {k: v for k, v in read.items() if k not in ("name", "uri")}
+    body = {k: v for k, v in read.items() if k not in ("name", "uri", "mcpAddress")}
     copy = agents_admin._checked(  # noqa: SLF001
         "my_questions",
         agents_admin.AgentBody.model_validate(

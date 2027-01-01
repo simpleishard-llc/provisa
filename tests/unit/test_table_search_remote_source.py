@@ -62,6 +62,7 @@ def shop_state(monkeypatch):
         source_types={"shop": "graphql_remote"},
         graphql_remote_sources=held_remote({"shop": _shopify_reg()}),
         source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
+        auth_middleware_active=False,
         tenant_db=None,
         model_db=_Pool(),
         config=SimpleNamespace(graphql_remote=SimpleNamespace(max_rows=10_000)),

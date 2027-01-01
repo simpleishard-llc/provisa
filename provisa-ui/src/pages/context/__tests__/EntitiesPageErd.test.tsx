@@ -107,6 +107,7 @@ const PARTY: EntitySummary = {
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   domains: ["crm"],

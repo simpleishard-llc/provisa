@@ -23,7 +23,7 @@ from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import pattern
 from provisa.ephemeral.classify import classify_create, resolve
 from provisa.ephemeral.store import Graph
-from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
+from provisa.gql.label_map import CypherLabelMap, JunctionMapping, NodeMapping, RelationshipMapping
 
 pytestmark = pytest.mark.unit
 
@@ -51,7 +51,9 @@ def _model() -> CypherLabelMap:
         "Sales_Customers": _node("Sales_Customers", "Customers", "Sales"),
         "Person": _node("Person", "Person", None),
     }
-    knows = RelationshipMapping("KNOWS", "Person", "Person", "id", "id", "knows")
+    pair = (("integer", "integer"),)
+    via = JunctionMapping("c", "s", "knows", "knows", ("from_id",), ("to_id",), pair, pair)
+    knows = RelationshipMapping("KNOWS", "Person", "Person", "id", "id", "knows", via=via)
     return CypherLabelMap(
         nodes=nodes,
         relationships={"KNOWS": knows},
@@ -202,11 +204,26 @@ def test_a_model_type_with_a_matched_node_of_the_sessions_at_an_end_is_the_sessi
         "MATCH (x:Other), (p:Person)",
         "MATCH (x:Temp|Person), (p:Person)",
         "MATCH (x), (p:Person)",
-        "MATCH (x:Temp) WITH 1 AS one MATCH (x:Person), (p:Person)",
     ],
 )
-def test_a_matched_node_that_may_be_a_model_row_leaves_a_model_type_governed(lead):
+def test_a_matched_node_that_may_be_a_model_row_leaves_a_model_type_to_the_row(lead):
+    # REQ-665 (amended 2026-12-29): the two tables decide it, so the statement does not where it
+    # leaves an end's table open.
+    kind = _classify(f"{lead} CREATE (x)-[:KNOWS]->(p)", _TEMP)
+    assert (kind.governed, kind.rels_governed) == (False, (None,))
+
+
+def test_a_name_bound_anew_is_the_table_it_is_bound_to():
+    lead = "MATCH (x:Temp) WITH 1 AS one MATCH (x:Person), (p:Person)"
     assert _classify(f"{lead} CREATE (x)-[:KNOWS]->(p)", _TEMP).governed
+
+
+@pytest.mark.parametrize("made", ["(p)-[:KNOWS]->(o)", "(o)-[:KNOWS]->(p)", "(o)-[:KNOWS]->(x)"])
+@pytest.mark.parametrize("order", ["Orders", "Sales:Orders", "Sales"])
+def test_a_model_type_between_other_tables_is_the_sessions(made, order):
+    # KNOWS is the model's from Person to Person alone: an order at either end is enough.
+    kind = _classify(f"MATCH (p:Person), (o:{order}), (x) CREATE {made}")
+    assert (kind.governed, kind.rels_governed) == (False, (False,))
 
 
 def test_a_create_of_governed_rows_and_model_relationships_alone_is_the_governed_write():

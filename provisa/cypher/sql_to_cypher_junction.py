@@ -223,7 +223,7 @@ def junction_hop(
     keys: dict[str, str] = {}
     props: dict[str, dict[str, str]] = {}
     for role, nm, junction_cols, node_keys in sides:
-        by_column = {col: prop for prop, col in nm.properties.items()}
+        by_column = nm.properties_by_column()
         # A node's key column is readable as its property even where it is not listed as one.
         props[role] = {**{k: k for k in key_list(nm.id_column)}, **by_column}
         for junction_col, key in zip(junction_cols, node_keys, strict=True):
@@ -516,7 +516,7 @@ def _joined_ends(
                 continue
             left = [c for c in left if not any(c is t for t in tied)]
             free.remove(end)
-            by_column = {col: prop for prop, col in nm.properties.items()}
+            by_column = nm.properties_by_column()
             bound[alias] = (variable, {**{k: k for k in key_list(nm.id_column)}, **by_column})
             break
         else:
@@ -609,7 +609,7 @@ def _junction_root_cypher(
         ]
         columns: dict[str, tuple[str, str]] = {}
         for end, nm, junction_cols, keys in ends:
-            by_column = {col: prop for prop, col in nm.properties.items()}
+            by_column = nm.properties_by_column()
             for junction_col, key in zip(junction_cols, keys, strict=True):
                 columns[junction_col] = (end, by_column.get(key, key))
         for prop, col in via.attributes.items():

@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2465: an agent read from the server is sent back as the server takes it: the body names
-// neither the agent, its address nor what is known of its calls, and holds all else.
+// neither the agent, its addresses nor what is known of its calls, and holds all else.
 
 import { afterEach, expect, it, vi } from "vitest";
 import { previewAgentPage, saveAgentDefinition, type AgentDefinition } from "../api/agents";
@@ -17,6 +17,7 @@ import { previewAgentPage, saveAgentDefinition, type AgentDefinition } from "../
 const READ: AgentDefinition = {
   name: "sales_desk",
   uri: "provisa://acme/sales/agents/sales_desk",
+  mcpAddress: "https://acme/mcp/agents/sales_desk",
   domainId: "sales",
   roles: ["analyst"],
   purpose: null,
@@ -44,13 +45,13 @@ it.each([
   ["saved", saveAgentDefinition],
   ["previewed", previewAgentPage],
 ])(
-  "a definition %s is sent without its name, its address and what is known of it",
+  "a definition %s is sent without its name, its addresses and what is known of it",
   async (_what, send) => {
     const fetched = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
     vi.stubGlobal("fetch", fetched);
     await send(READ);
     const body = JSON.parse(fetched.mock.calls[0][1].body as string);
-    const { name: _name, uri: _uri, known: _known, ...rest } = READ;
+    const { name: _name, uri: _uri, mcpAddress: _mcp, known: _known, ...rest } = READ;
     expect(body).toEqual(rest);
   },
 );

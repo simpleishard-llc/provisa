@@ -53,6 +53,7 @@ const tag = (id: string, extra: Partial<Tag> = {}): Tag => ({
   reasonPolicy: "optional",
   expiresPolicy: "optional",
   paramPolicy: "none",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],

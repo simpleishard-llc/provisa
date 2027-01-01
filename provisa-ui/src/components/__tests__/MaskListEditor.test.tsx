@@ -391,6 +391,20 @@ describe("a constant mask on a non-text column", () => {
     expect(await screen.findByTestId("mask-list-reads-null-0")).toBeInTheDocument();
   });
 
+  it("gives a NULL constant to be saved, a NOT NULL column's as any other's", async () => {
+    // REQ-742: the list is saved as picked; the server is told of no nullability and refuses none.
+    const seen = vi.fn();
+    render(
+      <Editor initial={[{ to: ["analyst"], mask: null }]} seen={seen} dataType="integer" />,
+    );
+    fireEvent.click(screen.getByRole("textbox", { name: "Mask of entry 1" }));
+    fireEvent.click(await screen.findByRole("option", { name: en.maskList.constant }));
+    const nulled = [{ to: ["analyst"], mask: { type: "constant", value: null } }];
+    expect(seen).toHaveBeenLastCalledWith(nulled);
+    await waitFor(() => expect(checkMasks).toHaveBeenLastCalledWith(nulled, undefined));
+    expect(screen.queryByTestId("mask-list-refusal")).toBeNull();
+  });
+
   it("keeps a text column's constant value as typed", async () => {
     render(
       <Editor initial={[{ to: null, mask: { type: "constant", value: "***" } }]} dataType="text" />,

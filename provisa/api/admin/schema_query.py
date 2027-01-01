@@ -144,6 +144,7 @@ from provisa.api.admin.types import (
     TagType,
     OwnerFieldType,
     UserSummaryType,
+    ViewMetricsInput,
 )
 
 from provisa.api.admin.schema_helpers import (
@@ -222,7 +223,8 @@ def _engine_reaches_live(state: Any, source_type: str) -> bool:
 # (hive_s3: its S3 endpoint). That address is the ENGINE-visible one, so under an engine that reads
 # the type live (Trino's hive connector) the app is not the reader and the listing goes through the
 # engine's catalog, as the column metadata already does (resolve_available_columns_metadata).
-_ENGINE_ADDRESSED_LISTERS = frozenset({"hive_s3"})
+# mongodb likewise: the app lists its collections only where no engine attach does.
+_ENGINE_ADDRESSED_LISTERS = frozenset({"hive_s3", "mongodb"})
 
 
 async def _engine_lists(state: Any, source_id: str, source_type: str) -> bool:
@@ -380,12 +382,16 @@ def _trim_table(
     if scope.governance and not scope.whole and table.view_sql is not None:
         shown = judge.shown(table.view_sql, lambda table_id: scope.served.get(table_id, set()))
         table.view_sql, table.view_sql_withheld = shown.sql, shown.withheld
+        if shown.withheld is not None:  # REQ-1922: nor named as what its columns' rules came from
+            for column in table.columns:
+                column.masks_copied_from = column.readers_copied_from = None
     if not scope.governance:
         table.view_sql = None
         table.write_grants = None  # REQ-2074: who may write is governance, as who may read is
         for column in table.columns:
             column.visible_to = None
             column.masks = None
+            column.masks_copied_from = column.readers_copied_from = None
     return table
 
 
@@ -975,7 +981,7 @@ class Query:  # REQ-021, REQ-042
 
         from provisa.core.repositories import creation_request as cr_repo
 
-        from provisa.api.admin import access_requests, improvement_requests
+        from provisa.api.admin import access_requests, improvement_requests, materialize_right
         from provisa.api.admin import relationship_approvals as rule
         from provisa.api.admin.capabilities import _identity_from_info, right_reach
         from provisa.api.admin.request_queue import deciding_right
@@ -998,6 +1004,14 @@ class Query:  # REQ-021, REQ-042
                 elif improvement_requests.is_improvement(r):  # REQ-2467
                     if await improvement_requests.may_decide(
                         cast("Connection", conn), state, identity, r
+                    ):
+                        decidable.add(r["id"])
+                elif materialize_right.is_materialize(r):  # REQ-2516
+                    if (
+                        await materialize_right.decision_refusal(
+                            cast("Connection", conn), state, identity, r
+                        )
+                        is None
                     ):
                         decidable.add(r["id"])
                 elif r["request_type"] != rule.REQUEST_TYPE:
@@ -1027,11 +1041,43 @@ class Query:  # REQ-021, REQ-042
         ]
 
     @strawberry.field
+    async def materialize_view_becomes_request(  # REQ-2516
+        self,
+        info: StrawberryInfo,
+        domain_id: str,
+        view_sql: str | None = None,
+        view_metrics: ViewMetricsInput | None = None,
+        reads: list[str] | None = None,
+        table_id: int | None = None,
+    ) -> bool:
+        """Whether the caller's save of this materialized view would wait as a request, which the
+        view, entity, fact and code resolver forms say before it is made. ``reads``: the tables a
+        form that writes the view's SQL itself reads. ``table_id``: the view being changed."""
+        from provisa.api.admin.capabilities import _identity_from_info, require_right_in_domains
+        from provisa.api.admin.materialize_right import MAY_OPEN_A_VIEW_FORM, becomes_request
+        from provisa.api.app import state
+
+        # Those who open one of the forms: a code resolver's is create_relationship's.
+        require_right_in_domains(info, MAY_OPEN_A_VIEW_FORM, ())
+        async with (await _get_pool()).acquire() as conn:
+            return await becomes_request(
+                cast("Connection", conn),
+                _identity_from_info(info),
+                state,
+                domain_id=domain_id,
+                view_sql=view_sql,
+                view_metrics=view_metrics,
+                reads=reads or [],
+                table_id=table_id,
+            )
+
+    @strawberry.field
     def hold_on_failing_checks_source(self, info: StrawberryInfo) -> str:  # REQ-2133
         """The built-in preflight a materialized view's Hold on failing checks option applies, as a
         steward may copy it into the view's own preflight. Read on the view's edit form, gated as
-        that form's other reads are."""
-        require_capability(info, "table_registration")
+        that form's other reads are: by table registration, or by authoring views (REQ-1327)."""
+        if not has_capability(info, "create_view"):
+            require_capability(info, "table_registration")
         from provisa.mv.hold_checks import SOURCE
 
         return SOURCE
@@ -1535,11 +1581,15 @@ class Query:  # REQ-021, REQ-042
         through its source) is left out; ``include_withdrawn`` lists it, marked withdrawn, to a
         caller who may preview it (table registration reaching its domain)."""
         with _stage(_tracer, "admin.schema_introspect"):
-            from provisa.api.admin.capabilities import _identity_from_info, _resolved_capabilities
+            from provisa.api.admin.capabilities import (
+                _identity_from_info,
+                _resolved_capabilities,
+                no_rights_asked,
+            )
             from provisa.api.app import state as _state
 
             identity = _identity_from_info(info)
-            if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+            if no_rights_asked(info):
                 user_can_deploy = True  # dev mode — no auth, allow all
             else:
                 caps = _resolved_capabilities(identity, _state)
@@ -3449,6 +3499,20 @@ async def _cosmosdb_columns(source_id: str, container: str) -> list[AvailableCol
     ]
 
 
+async def _mongodb_columns(
+    source_id: str, database: str, collection: str
+) -> list[AvailableColumnType]:
+    """REQ-1730: a collection's columns as its documents suggest them."""
+    from provisa.api.app import state
+    from provisa.mongodb import introspect as _mongo
+
+    suggested = await _mongo.columns(state, source_id, database, collection)
+    return [
+        AvailableColumnType(name=c.name, data_type=c.data_type, comment=None, path=c.path)
+        for c in suggested or []
+    ]
+
+
 async def _code_columns(source_id: str, function: str) -> list[AvailableColumnType]:
     """REQ-1984, REQ-1993: a code table's columns as its function declares them (or, for a loosely
     typed row, as a preview suggests them), its parameters as query_arg parameters."""
@@ -3784,6 +3848,8 @@ async def _introspect_available_columns(
             return await _elasticsearch_columns(source_id, table_name)
         if source_type == "cosmosdb":
             return await _cosmosdb_columns(source_id, table_name)
+        if source_type == "mongodb":
+            return await _mongodb_columns(source_id, schema_name, table_name)
         if source_type == "qdrant":
             return await _qdrant_columns(source_id, table_name)
         if source_type in CODE_SOURCE_TYPES:
@@ -4083,9 +4149,23 @@ async def _introspect_available_columns(
 
 
 async def offered_tables(source_id: str, schema_name: str) -> list[AvailableTableType]:
-    """The tables a source offers under ``schema_name``: native introspection first, else the
-    bound engine's listing. What the Register Table form offers, and what a files source's
-    registration is checked against (REQ-788)."""
+    """The tables a source offers under ``schema_name``. What the Register Table form offers, and
+    what a files source's registration is checked against (REQ-788)."""
+    from provisa.api.app import state
+
+    listed = await _tables_as_listed(source_id, schema_name)
+    if state.source_types.get(source_id) != "files":
+        return listed
+    from provisa.api.admin._file_glob import tables_inside
+
+    pool = await _get_pool()
+    async with pool.acquire() as config_conn, _bound_to_request_org():
+        return await tables_inside(config_conn, source_id, listed)
+
+
+async def _tables_as_listed(source_id: str, schema_name: str) -> list[AvailableTableType]:
+    """The tables listed under ``schema_name``: native introspection first, else the bound
+    engine's listing."""
     from provisa.api.app import state
     from provisa.api.admin.introspect import native_tables
 

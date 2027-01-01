@@ -616,7 +616,7 @@ def _gate_env(monkeypatch):
     # As are their sizes (test_key_column_declares_size.py).
     monkeypatch.setattr(ops, "require_relationship_keys_sized", lambda conn, ends: _async(None))
 
-    async def _queue(info, rtype, inp):
+    async def _queue(info, rtype, inp, _notes=None):
         rec["queued"].append((rtype, getattr(inp, "id", getattr(inp, "table_name", "?"))))
         from provisa.api.admin.types import MutationResult
 

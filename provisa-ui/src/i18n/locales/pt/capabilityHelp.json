@@ -47,6 +47,7 @@
     "data_residency": "Definir onde ficam os dados de uma tabela, fonte ou view materializada, para as regiões listadas.",
     "notHeldByParent": "Nenhum pai deste papel detém esta capacidade.",
     "domainNotHeldByParent": "Nenhum pai deste papel alcança este domínio.",
-    "metric_owner": "Possuir métricas: editá-las ou retirá-las, desde que também tenha o direito de edição em cada domínio que elas leem, e transferir a propriedade."
+    "metric_owner": "Possuir métricas: editá-las ou retirá-las, desde que também tenha o direito de edição em cada domínio que elas leem, e transferir a propriedade.",
+    "materialize_view": "Materializar views: criar uma view materializada, materializar uma view ou alterar a consulta de uma view materializada. Uma view materializada mantém apenas as próprias regras; por isso, quem tem este direito pode liberar dados das regras das tabelas que ela lê."
   }
 }

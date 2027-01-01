@@ -24,6 +24,7 @@ from sqlalchemy import (
     String,
     bindparam,
     case,
+    cast as _sa_cast,
     delete as _delete,
     func as _sa_func,
     insert as _insert,
@@ -748,6 +749,23 @@ def _declared_key_columns(table: Table, declared: "DeclaredKeys | None") -> set[
     return keys
 
 
+def _kept_primary_key(
+    table: Table, declared: "DeclaredKeys | None", stored: "Collection[str]"
+) -> frozenset[str]:
+    """The ``stored`` primary key of ``table`` this registration leaves standing (REQ-2141): a key
+    a relationship derived, or one a person set, is kept while the registration says nothing of
+    the table's key. Stating a key replaces it; stating a column of it is no key removes it. Kept
+    whole or not at all: part of a composite key identifies no row."""
+    if (
+        table.mv_primary_key
+        or (declared is not None and declared.primary_key)
+        or any(c.is_primary_key for c in table.columns)
+    ):
+        return frozenset()
+    silent = {c.name for c in table.columns if "is_primary_key" not in c.model_fields_set}
+    return frozenset(stored) if silent.issuperset(stored) else frozenset()
+
+
 async def _holds_columns(  # REQ-1914, REQ-2248
     conn: "Connection", table_id: int, rows: list[dict[str, Any]]
 ) -> bool:
@@ -819,6 +837,7 @@ async def _upsert(
             select(
                 table_columns.c.column_name,
                 table_columns.c.data_type,
+                table_columns.c.is_primary_key,
                 table_columns.c.is_foreign_key,
                 table_columns.c.is_alternate_key,
                 table_columns.c.not_null,
@@ -934,6 +953,7 @@ async def _upsert(
         "change_signal": getattr(table, "change_signal", None),
         "probe_query": getattr(table, "probe_query", None),
         "probe_type": getattr(table, "probe_type", None),
+        "freshness_command": table.freshness_command,  # REQ-858
         "load_protected": getattr(table, "load_protected", None),  # REQ-1141
         "replicate": getattr(table, "replicate", None),  # REQ-826
         "region": getattr(table, "region", None),  # REQ-1921
@@ -1014,6 +1034,7 @@ async def _upsert(
         "change_signal",
         "probe_query",
         "probe_type",
+        "freshness_command",  # REQ-858
         "load_protected",  # REQ-1141
         "replicate",  # REQ-826
         "region",  # REQ-1921
@@ -1051,7 +1072,14 @@ async def _upsert(
     # table row is written. Only that registration applies the model's tags; a sync never does.
     _registered_before = (
         await conn.execute_core(
-            select(registered_tables.c.id, registered_tables.c.computed_columns).where(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.computed_columns,
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.view_sql,
+                registered_tables.c.class_name,
+            ).where(
                 registered_tables.c.source_id == table.source_id,
                 registered_tables.c.schema_name == table.schema_name,
                 registered_tables.c.table_name == table.table_name,
@@ -1059,6 +1087,19 @@ async def _upsert(
         )
     ).first()
     _first_registration = _registered_before is None
+    # REQ-2141 (A SQL ALIAS IS NO CLASS): the first edit of its alias keeps the name the table had,
+    # which its Class is proposed from.
+    if (
+        _registered_before is not None
+        and _registered_before.class_name is None
+        and (_registered_before.alias or None) != (table.alias or None)
+    ):
+        values["class_name"] = table_business_name(
+            _registered_before.alias,
+            _registered_before.table_name,
+            view=_registered_before.view_sql is not None,
+        )
+        _update_columns.append("class_name")
     table_id = await conn.upsert_returning(
         registered_tables,
         values,
@@ -1107,6 +1148,18 @@ async def _upsert(
     _derived_keys = {
         r.column_name: (bool(r.is_foreign_key), bool(r.is_alternate_key)) for r in _existing_rows
     }
+    # REQ-2141: so is a primary key, unless this registration says otherwise. A retired column's
+    # mark counts where this registration lists the column, which restores it.
+    _stated = {col.name for col in table.columns}
+    _kept_pk = _kept_primary_key(
+        table,
+        declared,
+        [
+            r.column_name
+            for r in _existing_rows
+            if r.is_primary_key and (not r.retired or r.column_name in _stated)
+        ],
+    )
     # REQ-2190: NOT NULL is recorded from the source at registration and persists with the column:
     # a re-registration that does not read the source keeps it.
     _not_null = {r.column_name for r in _existing_rows if r.not_null}
@@ -1124,6 +1177,7 @@ async def _upsert(
                 table_columns.c.synthetic_rule,
                 table_columns.c.fake_why,
                 table_columns.c.masks,
+                table_columns.c.rules_from,
             ).where(table_columns.c.table_id == table_id)
         )
     ).fetchall()
@@ -1263,8 +1317,10 @@ async def _upsert(
             f.model_dump() if hasattr(f, "model_dump") else f for f in object_fields_raw
         ]
         _data_type, _subtype = _stored[col.name]
-        _is_pk = getattr(col, "is_primary_key", False) or (
-            declared is not None and col.name in declared.primary_key  # REQ-2170
+        _is_pk = (
+            getattr(col, "is_primary_key", False)
+            or col.name in _kept_pk
+            or (declared is not None and col.name in declared.primary_key)  # REQ-2170
         )
         _is_fk = (
             getattr(col, "is_foreign_key", False) or _derived_keys.get(col.name, (False, False))[0]
@@ -1294,6 +1350,8 @@ async def _upsert(
                 column_name=col.name,
                 visible_to=_ungrant_control_plane(col.visible_to, _control_plane),
                 masks=_stored_masks[col.name],
+                # REQ-1922: kept through a save: what the column was given is not copied again.
+                rules_from=_was.rules_from if (_was := _decided.get(col.name)) else None,
                 alias=getattr(col, "alias", None),
                 description=getattr(col, "description", None),
                 data_type=_data_type,
@@ -1480,8 +1538,13 @@ async def keep_unedited(conn: "Connection", table: Table) -> Table:
 
         kept["log"] = TableLog.model_validate(kept["log"])
     # REQ-2281: who adopted an entity's records, and when, is no field of the form; a view no
-    # longer materialized is no golden record.
-    if stored["golden_record"] is not None and table.view_sql and table.materialize:
+    # longer materialized is no golden record, nor is one registered where one was removed.
+    if (
+        stored["golden_record"] is not None
+        and not stored["retired"]
+        and table.view_sql
+        and table.materialize
+    ):
         from provisa.core.models import GoldenRecord
 
         kept["golden_record"] = GoldenRecord.model_validate(stored["golden_record"])
@@ -1737,6 +1800,23 @@ def _virtually_named(table_name: str) -> "ColumnElement[bool]":
     )
 
 
+async def find_named_or_numbered(conn: "Connection", given: str) -> dict | None:  # REQ-2114
+    """The registered table a change through the admin API names: by the name
+    :func:`find_by_table_name` reads, or by its id. A name is read first, so a table named with
+    another table's id is the one meant. For a change made now, never for a declaration: an id is
+    one installation's own."""
+    named = await find_by_table_name(conn, given)
+    if named is not None:
+        return named
+    # REQ-2114: compared as text, so only the id as it is written is an id.
+    found = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(_sa_cast(registered_tables.c.id, String) == given)
+        )
+    ).fetchone()
+    return None if found is None else await get(conn, found.id)
+
+
 async def find_member(conn: "Connection", name: str, domain_id: str) -> dict | None:  # REQ-1634
     """The registered table a data product of ``domain_id`` names ``name``: the one of that virtual
     name in its own domain, or the one of that ``source.schema.table``. Where its domain has none,
@@ -1809,6 +1889,8 @@ async def restore(conn: "Connection", table_id: int) -> bool:  # REQ-2248
             .where(registered_tables.c.id == table_id)
             .values(**retirement.cleared())
         )
+        if row["golden_record"] is not None:  # REQ-2281: it is of its entity's Class again
+            await glossary_repo.resync_table_refs(conn, table_id)
     return True
 
 
@@ -2168,6 +2250,9 @@ async def delete(  # REQ-014, REQ-1918, REQ-2248
             .where(registered_tables.c.id == table_id)
             .values(**retirement.values(reason))
         )
+        if row["golden_record"] is not None:
+            # REQ-2281 (amended 2026-12-29): a removed adopted view leaves its entity's Class.
+            await glossary_repo.resync_table_refs(conn, table_id)
         if generated:
             await entity_views.sync(conn)
     return True

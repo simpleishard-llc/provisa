@@ -438,7 +438,8 @@ async def _glossary_terms(conn: "Connection", name_of: dict[int, str]) -> list[d
 async def _class_terms(conn: "Connection") -> dict[int, str]:
     """Each table's class term, by name, as a configuration states it (REQ-2141): every grounding
     a configuration declared or a person made. A draft sync derived, on a term no one has
-    curated, is derived and not stated."""
+    curated, is derived and not stated; nor is the Class an adopted view has from its entity
+    (REQ-2281), which the load gives it again: stated, it would be a person's and outlast it."""
     from provisa.core.repositories.glossary import draft_class_terms
 
     derived = await draft_class_terms(conn)
@@ -448,11 +449,16 @@ async def _class_terms(conn: "Connection") -> dict[int, str]:
                 registered_tables.c.id,
                 registered_tables.c.class_term_id,
                 registered_tables.c.class_term_derived,
+                registered_tables.c.golden_record,
                 glossary_terms.c.name,
             ).join(glossary_terms, glossary_terms.c.id == registered_tables.c.class_term_id)
         )
     ).fetchall()
-    return {r.id: r.name for r in rows if not (r.class_term_derived and r.class_term_id in derived)}
+    return {
+        r.id: r.name
+        for r in rows
+        if not (r.class_term_derived and (r.golden_record or r.class_term_id in derived))
+    }
 
 
 async def _naming_rules(conn: "Connection") -> list[dict[str, str]]:

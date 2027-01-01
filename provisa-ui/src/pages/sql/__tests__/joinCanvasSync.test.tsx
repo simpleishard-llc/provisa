@@ -75,7 +75,6 @@ function drawn(
     joinTypes: [type as SqlJoinType],
     columns,
     expressions: [],
-    star: [],
     metric: null,
     also: [{ kind: "where", sql: "WHERE p.price > 1000" }],
     editable: true,

@@ -1,16 +1,16 @@
 # REQ-2194: provisa._encoders, the one extension module provisa's wheel carries. Each encoder crate is a
-# submodule of it: pgwire (rust/pgwire), grpc (rust/encoders/grpc) and json (rust/encoders/json:
-# GraphQL, REST, JSON:API and OData). REQ-2404: each compiled operation of the warm request path is
+# submodule of it: pgwire (rust/pgwire), grpc (rust/encoders/grpc), json (rust/encoders/json:
+# GraphQL, REST, JSON:API and OData) and packstream (rust/encoders/packstream: Bolt). REQ-2404: each compiled operation of the warm request path is
 # one too (rust/ops: token, plans, bind, pgexec, audit, redis, http_graphql, listener, mysqlexec, sqliteexec;
 # docs/arch/compiled-operations.md).
 # setuptools-rust builds it (pyproject.toml [tool.setuptools-rust]); this crate is the build root,
 # so its profile and its Cargo.lock are the ones every wheel is built with.
 [workspace]
 # REQ-2445: one Cargo workspace of separate crates, all linked into this one module: the encoders
-# (pgwire, grpc, json), the compiled operations (rust/ops) and the module's threads (rust/ops/runtime).
+# (pgwire, grpc, json, packstream), the cells they read (cells), the compiled operations (rust/ops) and the module's threads (rust/ops/runtime).
 # One lock, this one, for every crate's build and tests (rust/test.sh); each crate still builds
 # and tests on its own (`cargo test -p <crate>`).
-members = ["../pgwire", "grpc", "json", "../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener", "../ops/mysqlexec", "../ops/sqliteexec", "../ops/freshness", "../ops/runtime", "../ops/trace", "../connectors"]
+members = ["../pgwire", "cells", "grpc", "json", "packstream", "../ops/token", "../ops/plans", "../ops/bind", "../ops/pgexec", "../ops/audit", "../ops/redis", "../ops/http_graphql", "../ops/listener", "../ops/mysqlexec", "../ops/sqliteexec", "../ops/freshness", "../ops/graph", "../ops/runtime", "../ops/trace", "../connectors"]
 # pgwire's vendored crates (rust/pgwire/third_party: chrono-tz, chrono-tz-build, ryu-pg) are
 # members through it, on this lock too.
 
@@ -30,6 +30,8 @@ pgwire_encoder = { path = "../pgwire", features = ["python"] }
 grpc_encoder = { path = "grpc" }
 # REQ-2194: the JSON encoders, provisa._encoders.json (graphql, rest, jsonapi, odata).
 json_encoder = { path = "json" }
+# REQ-2194: the PackStream encoder, provisa._encoders.packstream: every row Bolt answers.
+packstream_encoder = { path = "packstream", features = ["python"] }
 # REQ-2404: the compiled operations, provisa._encoders.token, .plans, .bind, .pgexec, .audit,
 # .redis, .http_graphql and .listener.
 ops_token = { path = "../ops/token", features = ["python"] }
@@ -46,6 +48,8 @@ ops_mysqlexec = { path = "../ops/mysqlexec", features = ["python"] }
 ops_sqliteexec = { path = "../ops/sqliteexec", features = ["python"] }
 # REQ-2404: the replica facts and the verdict on a read, provisa._encoders.freshness.
 ops_freshness = { path = "../ops/freshness", features = ["python"] }
+# REQ-2448: projected graphs as arrays, and each worker's copies of them, provisa._encoders.graph.
+ops_graph = { path = "../ops/graph", features = ["python"] }
 # REQ-2445: the module's shared pool and background thread, provisa._encoders.runtime.
 ops_runtime = { path = "../ops/runtime", features = ["python"] }
 # REQ-2442: the span recorder, provisa._encoders.trace, on the module's background thread.

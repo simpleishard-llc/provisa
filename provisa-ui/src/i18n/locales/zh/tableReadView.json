@@ -53,6 +53,10 @@
     "deleteConsequence": "该表的注册将被删除。",
     "withdrawConsequence": "任何角色都无法通过任何接口读取它，任何引擎都不会挂载它，其副本将被移除。其定义、授权和关系保留不变，“恢复”会将其恢复原样。",
     "withdrawnNote": "已撤回：在恢复之前，任何角色都无法读取此表。其预览仍可读取。",
-    "sourceWithdrawnNote": "其数据源 {{source}} 已撤回：在数据源恢复之前，任何角色都无法读取此表。"
+    "sourceWithdrawnNote": "其数据源 {{source}} 已撤回：在数据源恢复之前，任何角色都无法读取此表。",
+    "generatedFrom": "SQL 生成自",
+    "generatedFromEntities": "组织的实体",
+    "generatedFromLibrary": "参考资料库",
+    "generatedFromMetrics": "其指标和维度"
   }
 }

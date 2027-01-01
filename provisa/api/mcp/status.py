@@ -130,6 +130,13 @@ def _resolve_mcp_url(request: Request | None, port: int) -> str | None:
     return f"{active or req_proto}://{hostname}:{port}/mcp"
 
 
+def connect_url(request: Request | None) -> str | None:
+    """The address clients reach the MCP server at (:func:`_resolve_mcp_url`); None when it is off."""
+    from provisa.core import settings_registry
+
+    return _resolve_mcp_url(request, settings_registry.value("mcp.port"))
+
+
 def mcp_status(request: Request | None = None) -> dict:
     """The MCP server's effective config, read from the same env the start hook uses."""
     from provisa.api.mcp import local_principal
@@ -142,7 +149,7 @@ def mcp_status(request: Request | None = None) -> dict:
 
     max_rows = settings_registry.value("mcp.max_rows")  # REQ-1913
 
-    url = _resolve_mcp_url(request, port)
+    url = connect_url(request)
     # TLS (REQ-1106): when the MCP server serves https, the UI's primary path is Claude Desktop's
     # "Add custom connector" (https-only, no bridge). The mcp-proxy bridge fallback then needs
     # --no-verify-ssl because the cert is a per-machine self-signed one.
@@ -358,7 +365,9 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
             **asked_of(contract_of(served.agent), name, given, served.domains),
         }
     )
-    turn = AgentTurn(served, showing, values, context=context, asked=asked, standing=standing)
+    turn = AgentTurn(
+        served, showing, values, context=context, asked=asked, standing=standing, reader=person
+    )
     try:
         turn.page_values()  # REQ-2465: the page values it is told are its filters', each of its type
     except ValueError as exc:

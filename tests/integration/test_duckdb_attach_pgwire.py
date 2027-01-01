@@ -37,6 +37,8 @@ from __future__ import annotations
 import socket
 import threading
 import time
+from datetime import date, datetime
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -77,7 +79,22 @@ _TABLES = [
             {"column_name": "amount", "visible_to": ["admin"]},
             {"column_name": "region", "visible_to": ["admin"]},
         ],
-    }
+    },
+    {
+        "id": 2,
+        "source_id": "sales-pg",
+        "domain_id": "sales",
+        "schema_name": "public",
+        "table_name": "payments",
+        "write_ops": registry_write_ops("postgresql"),
+        "write_returns_rows": registry_write_returns_rows("postgresql"),
+        "write_refused_forms": [],
+        "columns": [
+            {"column_name": "price", "visible_to": ["admin"]},
+            {"column_name": "day", "visible_to": ["admin"]},
+            {"column_name": "made_at", "visible_to": ["admin"]},
+        ],
+    },
 ]
 
 _COL_TYPES: dict[int, list[ColumnMetadata]] = {
@@ -85,13 +102,26 @@ _COL_TYPES: dict[int, list[ColumnMetadata]] = {
         ColumnMetadata(column_name="id", data_type="integer", is_nullable=False),
         ColumnMetadata(column_name="amount", data_type="double", is_nullable=True),
         ColumnMetadata(column_name="region", data_type="varchar", is_nullable=True),
-    ]
+    ],
+    2: [
+        ColumnMetadata(column_name="price", data_type="decimal(10,2)", is_nullable=True),
+        ColumnMetadata(column_name="day", data_type="date", is_nullable=True),
+        ColumnMetadata(column_name="made_at", data_type="timestamp", is_nullable=True),
+    ],
 }
 
 # The rows the stubbed scan returns — DuckDB must decode these from binary COPY.
 _ROWS = [(1, 10.5, "west"), (2, 20.0, "east"), (3, 30.25, None)]
 _COL_NAMES = ["id", "amount", "region"]
 _COL_WIRE_TYPES = ["INTEGER", "DOUBLE", "VARCHAR"]
+
+# The rows of the types that have a binary form of their own, never their text (REQ-2498).
+_PAYMENTS = [
+    (Decimal("1234.50"), date(2024, 3, 1), datetime(2024, 3, 1, 12, 0, 0, 7)),
+    (Decimal("-0.01"), date(1969, 12, 31), datetime(1999, 12, 31, 23, 59, 59)),
+    (None, None, None),
+]
+_PAYMENT_TYPES = ["DECIMAL(10,2)", "DATE", "TIMESTAMP"]
 
 
 def _free_port() -> int:
@@ -193,6 +223,12 @@ def pgwire_port(recorder_left_on):
     async def _fake_execute_plan(plan, _state=None):
         if "orders" in plan.sql:
             return QueryResult(rows=_ROWS, column_names=_COL_NAMES, column_types=_COL_WIRE_TYPES)
+        if "payments" in plan.sql:
+            return QueryResult(
+                rows=_PAYMENTS,
+                column_names=["price", "day", "made_at"],
+                column_types=_PAYMENT_TYPES,
+            )
         # Any other statement the extension sends that the catalog does not answer (its enum
         # probe, a constant SELECT ... LIMIT 0) is answered as an engine would answer it: with
         # the statement's own columns, so every statement of a batch returns its result set.
@@ -297,6 +333,16 @@ def test_scan_types_survive_binary_copy(pgwire_port):
     assert [r[0] for r in rows] == [1, 2, 3]  # int4 survived
     assert sum(r[1] for r in rows) == pytest.approx(60.75)  # float8 survived
     assert rows[2][2] is None  # the region NULL survived as NULL, not ""
+
+
+def test_scan_reads_numeric_dates_and_timestamps(pgwire_port):
+    """Each arrives in PostgreSQL's binary form of the type the catalog declares, which is what
+    DuckDB decodes it by (REQ-2498)."""
+    port, _ = pgwire_port
+    con = _attach(port)
+    rows = con.execute("SELECT price, day, made_at FROM prov.sales.payments").fetchall()
+    con.close()
+    assert rows == _PAYMENTS
 
 
 # --- capability (4): transaction control accepted as no-ops ---------------------

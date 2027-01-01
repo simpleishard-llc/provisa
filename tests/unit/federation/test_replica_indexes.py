@@ -216,14 +216,14 @@ async def test_each_index_is_recorded_built_by_name(control_plane):
     await _landed(db, ORDERS, landed)
     async with db.acquire() as conn:
         await ri.record_plan(conn, ORDERS, landed, _specs())
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     indexer = _Indexer()
     await ri.build_due(db, item, indexer)
     state = await _index_state(db, ORDERS)
     assert state["built"] == [s.name for s in _specs()] == indexer.built
     assert state["failed"] == {}
     async with db.acquire() as conn:
-        assert await ri.due(conn) == []
+        assert await ri.due(conn, lambda: "store-a") == []
 
 
 async def test_a_failed_index_is_kept_with_its_cause_and_the_rest_are_built(control_plane):
@@ -233,7 +233,7 @@ async def test_a_failed_index_is_kept_with_its_cause_and_the_rest_are_built(cont
     pk, join = _specs()
     async with db.acquire() as conn:
         await ri.record_plan(conn, ORDERS, landed, [pk, join])
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     indexer = _Indexer({pk.name: ri.DuplicateKey(["id"], "key (id)=(7) is duplicated")})
     await ri.build_due(db, item, indexer)
     state = await _index_state(db, ORDERS)
@@ -244,7 +244,7 @@ async def test_a_failed_index_is_kept_with_its_cause_and_the_rest_are_built(cont
     assert "key (id)=(7) is duplicated" in failed["error"]
     # Not retried by every pass: the next landing asks again.
     async with db.acquire() as conn:
-        assert await ri.due(conn) == []
+        assert await ri.due(conn, lambda: "store-a") == []
         record = await build_state.read(conn, ORDERS)
     assert record is not None and record.exists  # the landing stands
     # The record an operator's view is built from carries it (REQ-2015).
@@ -260,7 +260,7 @@ async def test_any_other_failure_is_kept_under_its_own_code(control_plane):
     pk, join = _specs()
     async with db.acquire() as conn:
         await ri.record_plan(conn, ORDERS, landed, [pk, join])
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     await ri.build_due(db, item, _Indexer({join.name: RuntimeError("store is away")}))
     failed = (await _index_state(db, ORDERS))["failed"][join.name]
     assert failed == {"error": "store is away", "code": ri.INDEX_FAILED, "columns": ["customer_id"]}
@@ -273,7 +273,7 @@ async def test_a_landing_mid_build_leaves_the_earlier_indexes_to_the_new_one(con
     pk, join = _specs()
     async with db.acquire() as conn:
         await ri.record_plan(conn, ORDERS, first, [pk, join])
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     second = first + timedelta(seconds=5)
     indexer = _Indexer()
 
@@ -290,7 +290,7 @@ async def test_a_landing_mid_build_leaves_the_earlier_indexes_to_the_new_one(con
     state = await _index_state(db, ORDERS)
     assert state["for"] == second.isoformat() and state["built"] == [] and state["failed"] == {}
     async with db.acquire() as conn:
-        (again,) = await ri.due(conn)
+        (again,) = await ri.due(conn, lambda: "store-a")
     assert [s.name for s in again.specs] == [pk.name, join.name]
 
 
@@ -301,7 +301,7 @@ async def test_an_abandoned_build_records_nothing(control_plane):
     pk, join = _specs()
     async with db.acquire() as conn:
         await ri.record_plan(conn, ORDERS, landed, [pk, join])
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     await ri.build_due(db, item, _Indexer({pk.name: ri.IndexBuildAbandoned(pk.name)}))
     state = await _index_state(db, ORDERS)
     assert state["built"] == [] and state["failed"] == {}
@@ -310,7 +310,7 @@ async def test_an_abandoned_build_records_nothing(control_plane):
 # -- the runner: read at once, indexed after -------------------------------------------------------
 
 
-def _runner(control_plane, tmp_path, *, build, plan_indexes, build_indexes, tasks):
+def _runner(control_plane, tmp_path, *, build, plan_indexes, build_indexes, tasks, store="store-a"):
     locks = BuildLocks(control_plane.url)
     locks._slots = tmp_path / "slots"
 
@@ -330,7 +330,7 @@ def _runner(control_plane, tmp_path, *, build, plan_indexes, build_indexes, task
         permits=None,
         next_refresh_at=none,
         kept_for_good=never_kept,
-        store=lambda: "store-a",
+        store=lambda: store,
         retry=lambda: RetryPolicy(60.0, 3600),
         builds_per_node=lambda: 1,
         engine_jobs=lambda: 1,
@@ -388,6 +388,49 @@ async def test_a_replica_is_read_at_its_landing_and_indexed_after_it(control_pla
     release.set()
     await _drain(tasks)
     assert (await _index_state(db, ORDERS))["built"] == [s.name for s in _specs()]
+
+
+async def test_indexes_are_built_only_where_the_replica_landed(control_plane, tmp_path):
+    """A server whose engine keeps its replicas in another store (a second embedded file, or the
+    store of the engine the deployment ran before) has no such table: its pass leaves the indexes
+    due, and records no failure that would keep the landing's own store from building them."""
+    db = control_plane.org()
+    landed = datetime.now(UTC)
+    await _landed(db, ORDERS, landed)  # in store-a
+    async with db.acquire() as conn:
+        await ri.record_plan(conn, ORDERS, landed, _specs())
+
+    async def build(key, progress):
+        raise AssertionError("no build is requested")
+
+    async def pass_of(store: str, indexer: _Indexer) -> None:
+        tasks: list = []
+
+        async def build_indexes(item):
+            await ri.build_due(db, item, indexer)
+
+        runner = _runner(
+            control_plane,
+            tmp_path,
+            build=build,
+            plan_indexes=None,
+            build_indexes=build_indexes,
+            tasks=tasks,
+            store=store,
+        )
+        await runner.run_pass()
+        await _drain(tasks)
+
+    absent = RuntimeError("the table does not exist")
+    await pass_of("store-b", _Indexer({s.name: absent for s in _specs()}))
+    state = await _index_state(db, ORDERS)
+    assert (state["built"], state["failed"]) == ([], {})
+
+    here = _Indexer()
+    await pass_of("store-a", here)
+    state = await _index_state(db, ORDERS)
+    assert state["built"] == [s.name for s in _specs()] == here.built
+    assert state["failed"] == {}
 
 
 async def test_a_failed_plan_is_noted_and_the_landing_stands(control_plane, tmp_path):
@@ -485,7 +528,7 @@ async def test_a_landing_is_planned_from_the_model_store_into_the_state_store(
     )
     await replica_builds.plan_indexes(state, ORDERS, landed)
     async with state_db.acquire() as conn:
-        (due,) = await ri.due(conn)
+        (due,) = await ri.due(conn, lambda: "store-a")
     assert due.key == ORDERS
     assert [s.columns for s in due.specs] == [("id",), ("customer_id",)]
 

@@ -60,6 +60,17 @@ never link to a canonical hub row holding a row they conflict with, and a fuzzy 
 proposed between conflicting rows. Each vetoed pair, with both rows and both identifiers, is
 written to its domain's veto table, read by Context Health.
 
+MERGE GUARDS (REQ-2375). Exact merges chain (A with B and B with C joins A with C), so once the
+rows have resolved, a hub row that gathers more than the entity's hub size limit of rows, or values
+of one identifier kind that no one row of their domain holds together, is held (stage tables
+``hld`` and ``gat``): none of its rows merges, each being a hub row of its own, unresolved. Of a
+closed or keyed entity, a canonical row alone in the held hub row keeps its hub row, and the rows
+linked to it are listed as unmatched. The veto above parts two rows that share no value of a kind;
+this holds what it lets through, rows each sharing a value with the next. Each held hub row is
+listed in the held table of each domain holding a row of it, under the key it has when released,
+which Context Health reads. A steward's release (``released``, a hub key) lets it merge, at every
+refresh; a hub row kept apart is held as one no steward has decided is.
+
 NAME WEIGHTS (REQ-2372). A name agreement is weighted by how common the name is, as probabilistic
 record linkage weights it (:mod:`provisa.entities.weights`): u is the name's frequency among the
 entity's name rows, m is estimated from the rows sharing an identifier value, and a pair scores
@@ -155,12 +166,12 @@ after the canonical sources, and the broader entities' hub rows a narrower entit
 to. A row locator is never one of them, nor written to a link table.
 """
 
-# Requirements: REQ-2281, REQ-2372, REQ-2373, REQ-2374
+# Requirements: REQ-2281, REQ-2372, REQ-2373, REQ-2374, REQ-2375
 
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from typing import ParamSpec, TypeVar
 
@@ -181,6 +192,7 @@ from provisa.entities.model import (
     KEY_ROLE,
     LISTED_ROLE,
     LOCATOR_ROLE,
+    SOURCE_ROLE,
     SUGGESTED_ROLE,
     Entity,
     EntityRefused,
@@ -302,6 +314,14 @@ class Grounding:
     #: REQ-2378: a computed column's expression over its table's stored columns, which the source
     #: holds no column of; None for a stored column.
     formula: exp.Expr | None = None
+    #: The alias SQL serves the table by, where it has one: what a golden record's sources call it
+    #: (a view is registered under a stored name no reader knows).
+    table_alias: str | None = None
+
+    @property
+    def served_name(self) -> str:
+        """The name SQL serves its table by, a key within its domain."""
+        return self.table_alias or self.table_name
 
     @property
     def source_ref(self) -> str:
@@ -350,7 +370,7 @@ class Exclusion:
 
 @dataclass(frozen=True)
 class BuildTargets:
-    """Where the hub, the values table, the observation, link, veto, weights, blocks and alias
+    """Where the hub, the values table, the observation, link, veto, weights, blocks, held and alias
     tables and the stage tables live: as the table nodes the statements name them by (REQ-913)."""
 
     obs_ref: Callable[[str], exp.Table]
@@ -362,6 +382,7 @@ class BuildTargets:
     values_table: Callable[[str], exp.Table]
     weights_table: Callable[[str], exp.Table]
     blocks_table: Callable[[str], exp.Table]
+    held_table: Callable[[str], exp.Table]
     hub_keys_table: Callable[[str], exp.Table]
     row_keys_table: Callable[[str], exp.Table]
 
@@ -412,6 +433,10 @@ OBS_COLUMNS: tuple[tuple[str, str], ...] = (
     # relationship's confidence as its score. NULL on every other row.
     ("canonical", "TEXT"),
     ("score", "DOUBLE PRECISION"),
+    # The name SQL serves the row's table by: what a golden record's sources call it. Tables of one
+    # registered name in one domain are told apart by it. NULL on a row of no source table (an
+    # alias list's, a crosswalk's, a name found in text).
+    ("served_name", "TEXT"),
 )
 #: REQ-2281 (amended 2026-12-08): the columns an observation table gained after it was first built,
 #: each added where a standing table lacks it (V1: no migrations; an idempotent ADD COLUMN IF NOT
@@ -419,6 +444,7 @@ OBS_COLUMNS: tuple[tuple[str, str], ...] = (
 OBS_ADDED_COLUMNS: tuple[tuple[str, str], ...] = (
     ("canonical", "TEXT"),
     ("score", "DOUBLE PRECISION"),
+    ("served_name", "TEXT"),
 )
 LINK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("entity", "TEXT"),
@@ -460,7 +486,8 @@ HUB_COLUMNS: tuple[tuple[str, str], ...] = (
 VALUE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("hub_key", "TEXT"),
     # name, identifier, attribute, key (a keyed entity's authoritative key, key_space its table),
-    # or broader (a broader entity's hub row, key_space its name).
+    # broader (a broader entity's hub row, key_space its name), or source (a table with a row
+    # matched to the hub row, the value its name).
     ("role", "TEXT"),
     ("key_space", "TEXT"),
     ("value", "TEXT"),
@@ -509,6 +536,22 @@ BLOCK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("block_value", "TEXT"),
     ("size", "BIGINT"),
     ("size_limit", "BIGINT"),
+)
+
+#: REQ-2375: a hub row held for a steward, in each domain holding a row of it: the key it has when
+#: released, how many rows of every domain it gathers, the entity's limit, and the least name the
+#: domain's rows of it hold (NULL where none does). One row per domain with no ``key_space``, then
+#: one per identifier value it gathers from the domain where those are why it is held.
+HELD_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("entity", "TEXT"),
+    ("hub_key", "TEXT"),
+    ("size", "BIGINT"),
+    ("size_limit", "BIGINT"),
+    ("name", "TEXT"),
+    ("key_space", "TEXT"),
+    ("source_table", "TEXT"),
+    ("source_column", "TEXT"),
+    ("raw_value", "TEXT"),
 )
 
 #: REQ-2281 (amended 2026-12-03): an alias a domain's alias column holds, with the name of a row
@@ -805,6 +848,7 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
                     else cast(num(score), "DOUBLE PRECISION"),
                     "score",
                 ),
+                aliased(lit(first.served_name), "served_name"),
             ],
             derived(normalized, "r1"),
             where=kept,
@@ -927,6 +971,7 @@ def _list_observations(entity: Entity, listed: AliasList) -> exp.Select:
             aliased(null_of("TIMESTAMP"), "seen_at"),
             col("canonical"),
             col("score"),
+            aliased(null_of("TEXT"), "served_name"),
         ],
         derived(rows, "l"),
         where=and_all(kept),
@@ -1092,6 +1137,22 @@ def alias_side(source_ref: str) -> str | None:
     return source_ref.partition(_MATCHED)[2] or None
 
 
+#: What a :func:`referring_ref` says after the column's own reference.
+_REFERRING = " as a reference"
+
+
+def referring_ref(own: str) -> str:
+    """REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): the ``source_ref`` of a
+    source row told by ``own``, a column an attribute is only looked up by. It gives no value of
+    its own, and a reference names no domain: ``own`` alone may be another table's grounded column."""
+    return f"{own}{_REFERRING}"
+
+
+def is_referring(source_ref: str) -> bool:
+    """Whether ``source_ref`` is a :func:`referring_ref`."""
+    return source_ref.endswith(_REFERRING)
+
+
 def vocabulary_aliases(entity: Entity, column: Iterable[dict]) -> dict[str, str]:
     """REQ-2281 (amended 2026-12-03): the aliases the text scanner's vocabulary holds for
     ``entity`` (REQ-2282): its column aliases (``column``: the rows of its domains' column alias
@@ -1179,6 +1240,7 @@ def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list
                     aliased(null_of("TIMESTAMP"), "seen_at"),
                     aliased(null_of("TEXT"), "canonical"),
                     aliased(null_of("DOUBLE PRECISION"), "score"),
+                    aliased(null_of("TEXT"), "served_name"),
                     aliased(null_of("TEXT"), "domain_id"),
                 ]
             )
@@ -1274,6 +1336,9 @@ class Resolution:
         "nl",
         "pair",
         "idn",
+        "gat",
+        "hld",
+        "spl",
         "row",
         "link",
         "hub",
@@ -1302,7 +1367,9 @@ class Resolution:
         now: str,
         found: Iterable[tuple[str, str]] = (),
         crosswalks: Iterable[Crosswalk] = (),
+        released: Collection[str] = (),
     ) -> None:
+        """``released``: the hub keys of the held hub rows a steward lets merge (REQ-2375)."""
         self.entity = entity
         self.groundings = groundings
         self.exclusions = exclusions
@@ -1313,6 +1380,7 @@ class Resolution:
         self._attributes = attribute_rules(groundings, entity.name)
         self._suggests = any(g.suggested for g in groundings)
         self.crosswalks = list(crosswalks)
+        self.released = sorted(set(released))
         # REQ-2373: the first pass finds the components, the second resolves them with the
         # vetoed rows pinned (:meth:`next_stage`). Each pass climbs the ladder, one stage a rung.
         self._pass = 1
@@ -2413,7 +2481,9 @@ class Resolution:
         row; each source row with a value that may link it, or (``linked``) of the links written
         aside."""
         if kind is HUB_KEYS:
-            needing, column = self._t("idn", "i"), "i.identity"
+            # REQ-2375: a held hub row's own key, and its rows', each apart from the others.
+            identities = [query([c("identity")], self._t(part)) for part in ("idn", "spl")]
+            needing, column = derived(union_all(identities), "i"), "i.identity"
         else:
             needing = self._t("placed", "i") if linked else derived(self._linkable(), "i")
             column = "i.row_key"
@@ -2486,7 +2556,7 @@ class Resolution:
         if kind is ROW_KEYS:
             return query([count()], derived(self._unkeyed(kind, linked=True), "u"))
         staged = query([num(1)], self._t("row", "r"), where=_by(("r.row_key", "i.row_key")))
-        return query([count()], self._t("idn", "i"), where=not_(exists(staged)))
+        return query([count()], derived(self._settled(), "i"), where=not_(exists(staged)))
 
     def replaced_hub_keys(self) -> exp.Select:
         """The hub keys the store held for identities the org has others for (:meth:`given`)."""
@@ -2504,13 +2574,15 @@ class Resolution:
     @_all_named
     def served(self) -> list[exp.Expr]:
         """The statements replacing what a reader is served beside the links: the hub, its values,
-        the vetoed pairs, the name weights, the blocks past the limit and the column aliases."""
+        the vetoed pairs, the name weights, the blocks past the limit, the held hub rows and the
+        column aliases."""
         return [
             *self._hub(),
             *self._values(),
             *self._vetoes(),
             *self._weights(),
             *self._blocking(),
+            *self._held_listing(),
             *self._alias_listing(),
         ]
 
@@ -2523,7 +2595,222 @@ class Resolution:
             *self._settle(),
             *self._final_labels(),
             create_as(self._t("idn"), self._rows()),
+            *self._guarded(),
         ]
+
+    def _guarded(self) -> list[exp.Expr]:
+        """REQ-2375: the hub rows the guards hold, from the resolved rows (``idn``): the identifier
+        kinds each gathers values of in one domain that no row of that domain holds together
+        (``gat``), every held hub row with its rows counted (``hld``), and the identity each of its
+        rows has while it is held (``spl``). A row holding two values of a kind itself says both
+        are one thing's: only values rows brought together are gathered. A canonical row alone in
+        its hub row keeps it; a row that mints none (a closed entity's other rows) has none."""
+        kind = _cs("domain_id", "key_space")
+        per_row = query(
+            [c("row_key"), *kind, _as(count(), "held")],
+            self._t("ids"),
+            group=[c("row_key"), *(k.copy() for k in kind)],
+        )
+        most = query(
+            [*_cs("i.identity", "r.domain_id", "r.key_space"), _as(func("max", c("r.held")), "n")],
+            self._t("idn", "i"),
+            joins=[join(derived(per_row, "r"), _by(("r.row_key", "i.row_key")))],
+            group=_cs("i.identity", "r.domain_id", "r.key_space"),
+        )
+        every = query(
+            [
+                *_cs("i.identity", "x.domain_id", "x.key_space"),
+                _as(count(c("x.norm_value"), distinct=True), "n"),
+            ],
+            self._t("idn", "i"),
+            joins=[join(self._t("ids", "x"), _by(("x.row_key", "i.row_key")))],
+            group=_cs("i.identity", "x.domain_id", "x.key_space"),
+        )
+        gathered = query(
+            _cs("e.identity", "e.domain_id", "e.key_space"),
+            derived(every, "e"),
+            joins=[
+                join(
+                    derived(most, "m"),
+                    _by(
+                        ("m.identity", "e.identity"),
+                        ("m.domain_id", "e.domain_id"),
+                        ("m.key_space", "e.key_space"),
+                    ),
+                )
+            ],
+            where=gt(c("e.n"), c("m.n")),
+        )
+        sizes = query([c("identity"), _as(count(), "size")], self._t("idn"), group=[c("identity")])
+        held = query(
+            _cs("z.identity", "z.size"),
+            derived(sizes, "z"),
+            where=or_all(
+                [
+                    gt(c("z.size"), num(int(self.entity.hub_size_limit))),
+                    in_query(c("z.identity"), query([c("identity")], self._t("gat"))),
+                ]
+            ),
+        )
+        minted = query(
+            [
+                *_cs("i.row_key", "i.identity"),
+                _as(over(count(), [c("i.identity")]), "minted"),
+            ],
+            self._t("idn", "i"),
+            joins=[
+                join(self._t("hld", "h"), _by(("h.identity", "i.identity"))),
+                join(
+                    self._t("lab", "l"),
+                    and_all(
+                        [
+                            eq(c("l.row_key"), c("i.row_key")),
+                            like(c("l.label"), "1r|%", negate=True),
+                        ]
+                    ),
+                ),
+            ],
+        )
+        # A row's own node, as a name too common to merge is (:meth:`setup`): rows of one name
+        # stay apart.
+        own = func("md5", concat([lit(f"{self.entity.name}|h|"), c("m.row_key")]))
+        apart = query(
+            [
+                c("m.row_key"),
+                _as(c("m.identity"), "merged"),
+                _as(case([(eq(c("m.minted"), num(1)), c("m.identity"))], own), "identity"),
+            ],
+            derived(minted, "m"),
+        )
+        return [
+            create_as(self._t("gat"), gathered),
+            create_as(self._t("hld"), held),
+            create_as(self._t("spl"), apart),
+        ]
+
+    def _settled(self) -> exp.Query:
+        """REQ-2375: each resolved row (``idn``) as the guards leave it: a row of a held hub row no
+        steward released has its own identity and is resolved by no rung, except an authoritative
+        row, resolved by its key alone; one that mints no hub row is left out, so it is unmatched.
+        Read once the hub keys are given, as a release names a hub row by its key, and one whose
+        key is not known is held."""
+
+        def waiting(column: str) -> exp.Expr:
+            held = query([c("identity")], self._t("hld"))
+            if self.released:
+                merging = query(
+                    [c("identity")],
+                    self._held(HUB_KEYS),
+                    where=in_list(c("hub_key"), self.released),
+                )
+                held.set("where", exp.Where(this=not_(in_query(c("identity"), merging))))
+            return in_query(c(column), held)
+
+        columns = ("score", "match", "resolved", "rung", "rung_key_space")
+        merged = query(
+            _cs("i.row_key", "i.identity", *(f"i.{name}" for name in columns)),
+            self._t("idn", "i"),
+            where=not_(waiting("i.identity")),
+        )
+        alone: list[exp.Expr] = (
+            _cs(*(f"i.{name}" for name in columns))
+            if self.entity.keyed
+            else [
+                _as(cast(num(1.0), "DOUBLE PRECISION"), "score"),
+                _as(lit("exact"), "match"),
+                _as(boolean(False), "resolved"),
+                _as(lit(RUNG_UNRESOLVED), "rung"),
+                _as(null_of("TEXT"), "rung_key_space"),
+            ]
+        )
+        apart = query(
+            [*_cs("s.row_key", "s.identity"), *alone],
+            self._t("spl", "s"),
+            joins=[join(self._t("idn", "i"), _by(("i.row_key", "s.row_key")))],
+            where=waiting("s.merged"),
+        )
+        return union_all([merged, apart])
+
+    def _held_listing(self) -> list[exp.Expr]:
+        """REQ-2375: each domain's held hub rows of ``entity``, a steward's decided ones included,
+        replacing the entity's last ones (:data:`HELD_COLUMNS`)."""
+        name = case([(_is("o.role", "name"), c("o.raw_value"))])
+        named = query(
+            [
+                *_cs("i.identity", "o.domain_id"),
+                _as(func("min", name), "name"),
+            ],
+            self._t("idn", "i"),
+            joins=[
+                join(self._t("hld", "h"), _by(("h.identity", "i.identity"))),
+                join(self._t("obs", "o"), _by(("o.row_key", "i.row_key"))),
+            ],
+            where=is_not_null(c("o.domain_id")),
+            group=_cs("i.identity", "o.domain_id"),
+        )
+        gathered = query(
+            [
+                *_cs("i.identity", "o.domain_id", "o.key_space", "o.source_table"),
+                c("o.source_column"),
+                _as(func("min", c("o.raw_value")), "raw_value"),
+            ],
+            self._t("idn", "i"),
+            joins=[
+                join(self._t("obs", "o"), _by(("o.row_key", "i.row_key"))),
+                join(
+                    self._t("gat", "g"),
+                    _by(
+                        ("g.identity", "i.identity"),
+                        ("g.domain_id", "o.domain_id"),
+                        ("g.key_space", "o.key_space"),
+                    ),
+                ),
+            ],
+            where=_is("o.role", "identifier"),
+            group=_cs(
+                "i.identity",
+                "o.domain_id",
+                "o.key_space",
+                "o.source_table",
+                "o.source_column",
+                "o.norm_value",
+            ),
+        )
+        of_values = ("key_space", "source_table", "source_column", "raw_value")
+        listed = [
+            query(
+                [
+                    _as(lit(self.entity.name), "entity"),
+                    *_cs("k.hub_key", "h.size"),
+                    _as(num(int(self.entity.hub_size_limit)), "size_limit"),
+                    c("n.name"),
+                    *values,
+                    c("n.domain_id"),
+                ],
+                derived(named.copy(), "n"),
+                joins=[
+                    join(self._t("hld", "h"), _by(("h.identity", "n.identity"))),
+                    join(
+                        derived(self._one_key_each(HUB_KEYS), "k"),
+                        _by(("k.identity", "n.identity")),
+                    ),
+                    *more,
+                ],
+            )
+            for values, more in (
+                ([_as(null_of("TEXT"), name) for name in of_values], []),
+                (
+                    _cs(*(f"g.{name}" for name in of_values)),
+                    [
+                        join(
+                            derived(gathered, "g"),
+                            _by(("g.identity", "n.identity"), ("g.domain_id", "n.domain_id")),
+                        )
+                    ],
+                ),
+            )
+        ]
+        return self._into_domains(self.targets.held_table, HELD_COLUMNS, union_all(listed))
 
     @_all_named
     def aside(self) -> list[exp.Expr]:
@@ -2536,16 +2823,26 @@ class Resolution:
         keyed = query(
             _cs("i.row_key", "k.hub_key", "i.score", "i.match")
             + _cs("i.resolved", "i.rung", "i.rung_key_space"),
-            self._t("idn", "i"),
+            derived(self._settled(), "i"),
             joins=[
                 join(derived(self._one_key_each(HUB_KEYS), "k"), _by(("k.identity", "i.identity")))
             ],
         )
         out: list[exp.Expr] = [create_as(self._t("row"), keyed)]
         # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a locator source's row is
-        # linked by its foreign identifier, the one value it observes (billing's customer_id).
+        # linked by its foreign identifier, the one value it observes (billing's customer_id). It is
+        # that table's rows alone: another of its registered name, in its domain or another, may
+        # be joined by a column of the same name, which is no source of the entity.
         located = [
-            lit(f"{g.table_name}.{g.column_name}") for g in self.groundings if g.role == LOCATOR
+            and_all(
+                [
+                    eq(c("o.domain_id"), lit(g.domain_id)),
+                    eq(c("o.served_name"), lit(g.served_name)),
+                    eq(c("o.source_column"), lit(g.column_name)),
+                ]
+            )
+            for g in self.groundings
+            if g.role == LOCATOR
         ]
         # REQ-2281 (amended 2026-12-08, AN ALIAS LIST MAY CARRY A SCORE): a name matched through a
         # listed alias carries the alias's score, so its link scores the lower of the two.
@@ -2577,16 +2874,12 @@ class Resolution:
                     "o.domain_id",
                     "o.canon_rank",
                     "r.resolved",
+                    "o.served_name",
                 ),
             ],
             self._t("obs", "o"),
             joins=[join(self._t("row", "r"), _by(("r.row_key", "o.row_key")))],
-            where=or_all(
-                [
-                    neq(c("o.role"), lit(LOCATOR)),
-                    *([in_values(c("o.source_ref"), located)] if located else []),
-                ]
-            ),
+            where=or_all([neq(c("o.role"), lit(LOCATOR)), *located]),
         )
         withheld = _not_withheld(self.exclusions)
         if withheld:
@@ -3297,7 +3590,34 @@ class Resolution:
             where=_is("l.role", "name"),
             distinct=True,
         )
-        parts: list[exp.Query] = [identifiers, named, matched]
+        # REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): each table with a
+        # row matched to the hub row, whether or not a value of it is kept: by its row's own name
+        # for it, once per column of its own linked, so a reader is told of the table only by a
+        # column of it they read whole. A looked-up attribute's link names the lookup's column, so
+        # its row's own column, which only refers to it, is told as that (:func:`referring_ref`).
+        # A name found in text and a crosswalk's row are of no source.
+        own = [c("source_table"), lit("."), c("source_column")]
+        sources = query(
+            [
+                c("hub_key"),
+                _as(lit(SOURCE_ROLE), "role"),
+                _as(null_of("TEXT"), "key_space"),
+                _as(c("served_name"), "value"),
+                _as(
+                    case(
+                        [(eq(c("source_ref"), concat(own)), c("source_ref"))],
+                        concat([*(part.copy() for part in own), lit(_REFERRING)]),
+                    ),
+                    "source_ref",
+                ),
+                _as(boolean(False), "reference"),
+                _as(null_of("TEXT"), "reason"),
+            ],
+            self._t("link"),
+            where=is_not_null(c("served_name")),
+            distinct=True,
+        )
+        parts: list[exp.Query] = [identifiers, named, matched, sources]
         if e.aliases:
             # One a steward's alias had a part in: matched as a name no alias column says it is.
             told = exists(

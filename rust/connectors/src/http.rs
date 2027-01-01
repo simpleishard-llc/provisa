@@ -55,9 +55,47 @@ impl Headers {
         }
     }
 
-    fn has(&self, name: &str) -> bool {
+    /// What of these a request to another server than the source's carries: those that say no
+    /// secret.
+    pub fn without_secrets(&self) -> Self {
+        let kept = |name: &str| {
+            ["accept", "accept-encoding", "content-type", "user-agent"]
+                .contains(&name.to_ascii_lowercase().as_str())
+        };
+        Self(self.0.iter().filter(|(n, _)| kept(n)).cloned().collect())
+    }
+
+    pub fn has(&self, name: &str) -> bool {
         self.0.iter().any(|(n, _)| n.eq_ignore_ascii_case(name))
     }
+}
+
+/// What the refusal `status` of a request to `address` adds when `without_secrets` kept `headers`'s
+/// credential from it: that it was withheld, why, and what to set (provisa/security/next_address.py's
+/// `withheld`). None when none was, or the status does not ask for one.
+pub fn withheld(source: &Url, address: &Url, headers: &Headers, status: u16) -> Option<String> {
+    if !matches!(status, 401 | 403) || source.same_server(address) {
+        return None;
+    }
+    let sent = headers.without_secrets();
+    let kept: Vec<&str> = headers
+        .0
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !sent.has(name))
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
+    let own = source.server();
+    Some(format!(
+        "the credential ({}) was withheld from this request: {} is not {own}, the configured \
+         address. If both are the same service, set the configured address to the one its answers \
+         name, or have the service (behind a proxy, its forwarded host and scheme settings) name \
+         {own}",
+        kept.join(", "),
+        address.server()
+    ))
 }
 
 /// A request's body and the type it is sent as.

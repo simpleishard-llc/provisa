@@ -568,15 +568,15 @@ def test_type_alternation_parses_both_spellings(spelling: str) -> None:
 
 
 def test_a_single_hop_alternation_naming_an_undeclared_type_is_refused() -> None:
-    """REQ-1586: a single-hop alternation is one junction's rows of each type it names, so a type
+    """REQ-1586: a single-hop alternation answers the relationships of each type it names, so a type
     the graph does not declare (RELATED_TO here) is refused, never dropped.
 
     Silently taking the declared types would draw KIND_OF edges and report them as though they were
-    the whole set. Say so instead; the caller writes one pattern per type.
+    the whole set. Say so instead, naming the type.
     """
     lm = _label_map()
     ast = parse_cypher("MATCH (t:GlossaryTerm)-[r:KIND_OF|RELATED_TO]->(b:GlossaryTerm) RETURN r")
-    with pytest.raises(CypherTranslateError, match="one pattern per type"):
+    with pytest.raises(CypherTranslateError, match="names RELATED_TO, which no relationship"):
         cypher_to_sql(ast, lm, {})
 
 

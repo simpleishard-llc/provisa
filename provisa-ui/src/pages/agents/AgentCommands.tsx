@@ -9,22 +9,11 @@
 // permission from the copyright holder.
 
 // REQ-2478: an agent is the third type of command beside a function and a webhook. These are its
-// parts of the Commands page: its list, the short step that creates one, and its panel, read or
-// edited.
+// parts of the Commands page: its list, the form that creates one, and its panel, read or edited.
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import {
-  ActionIcon,
-  Badge,
-  Button,
-  Card,
-  Code,
-  Group,
-  Stack,
-  Table,
-  Tabs,
-  Text,
-} from "@mantine/core";
+import { flushSync } from "react-dom";
+import { ActionIcon, Badge, Button, Group, Table, Tabs, Text } from "@mantine/core";
 import { MessageCircle, Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -36,10 +25,10 @@ import {
   saveAgentDefinition,
   type AgentDefinition,
 } from "../../api/agents";
-import { CopyButton } from "../../components/CopyButton";
 import { DetailTabList } from "../../components/detail/DetailTabList";
 import { entityName } from "../../components/entityName";
 import { FormFooter, FormLayout, FormRead, FormSections } from "../../components/form/FormLayout";
+import { useRequiredFields } from "../../components/form/useRequiredFields";
 import {
   ListHead,
   ListItems,
@@ -56,8 +45,17 @@ import { useListSortGroup, type ListColumn } from "../../components/list/useList
 import { RestrictedToCell } from "../../components/RestrictedToCell";
 import { notifySuccess } from "../../lib/notifySuccess";
 import type { Role } from "../../types/auth";
-import { AGENT_SECTIONS, asSaved, draftOf, type AgentSection } from "./agentDraft";
-import { AgentEssentials, AgentFields, type AgentFieldChoices } from "./AgentFields";
+import {
+  AGENT_SECTIONS,
+  asSaved,
+  draftOf,
+  lacksEssentials,
+  type AgentEssential,
+  type AgentSection,
+} from "./agentDraft";
+import { AgentAddress } from "./AgentAddress";
+import { AgentFields } from "./AgentFields";
+import type { AgentFieldChoices } from "./fieldParts";
 
 /** The agents, each opened in the panel by a click on its row. */
 export function AgentCommandList({
@@ -158,8 +156,8 @@ export function AgentCommandList({
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The short step that creates an agent: only what it needs in order to exist. The rest is set in
- *  the edit form it opens in. */
+/** The form of an agent that is not saved yet: every part of it, as its edit form has them, saved
+ *  once (REQ-2465: one form defines it, and only its name, domain and roles are required). */
 export function AgentCreate({
   start,
   taken,
@@ -177,51 +175,18 @@ export function AgentCreate({
   onCreated: (name: string) => Promise<void>;
   onCancel: () => void;
 }) {
-  const { t } = useTranslation();
-  const [agent, setAgent] = useState(start);
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    // A save under the name of one that exists would change that one.
-    if (taken.has(agent.name)) {
-      setProblem(t("agents.nameTaken", { name: agent.name }));
-      return;
-    }
-    setSaving(true);
-    setProblem(null);
-    try {
-      await saveAgentDefinition(asSaved(agent));
-      notifySuccess(t("agents.saved", { name: agent.name }));
-      await onCreated(agent.name);
-    } catch (err) {
-      setProblem(why(err));
-    } finally {
-      setSaving(false);
-    }
-  };
+  const [section, setSection] = useState<AgentSection>("command");
   return (
-    <Card component="form" id="agent-create-form" withBorder onSubmit={save}>
-      <Stack gap="sm">
-        <FormLayout>
-          {type}
-          <AgentEssentials
-            agent={agent}
-            onChange={(change) => setAgent((was) => ({ ...was, ...change }))}
-            choices={choices}
-          />
-        </FormLayout>
-        <FormFooter
-          panel
-          submit
-          form="agent-create-form"
-          saving={saving}
-          problem={problem}
-          onCancel={onCancel}
-          saveProps={{ "data-testid": "agent-save" }}
-        />
-      </Stack>
-    </Card>
+    <AgentForm
+      start={start}
+      taken={taken}
+      type={type}
+      section={section}
+      onSection={setSection}
+      choices={choices}
+      onSaved={onCreated}
+      onCancel={onCancel}
+    />
   );
 }
 
@@ -258,7 +223,6 @@ export function AgentPanel({
   section,
   onSection,
   choices,
-  mcpAddress,
   mayChat,
   onSaved,
   onDuplicate,
@@ -270,28 +234,31 @@ export function AgentPanel({
   section: AgentSection;
   onSection: (section: AgentSection) => void;
   choices: AgentFieldChoices;
-  mcpAddress: string | null;
   mayChat: boolean;
   onSaved: () => Promise<void>;
   onDuplicate: () => void;
   onDeleted: () => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const tabs = <SectionTabs value={section} onChange={onSection} />;
+  const address = agent.mcpAddress ? <AgentAddress address={agent.mcpAddress} /> : null;
   if (editing)
     return (
-      <AgentEdit
-        agent={agent}
-        tabs={tabs}
+      <AgentForm
+        start={draftOf(agent)}
+        address={address}
         section={section}
+        onSection={onSection}
         choices={choices}
-        onDone={() => onEditing(false)}
-        onSaved={onSaved}
+        onSaved={async () => {
+          await onSaved();
+          onEditing(false);
+        }}
+        onCancel={() => onEditing(false)}
       />
     );
   return (
     <PanelBody data-testid="agent-read">
-      {tabs}
+      <SectionTabs value={section} onChange={onSection} />
       {agent.shipped && (
         <Text size="sm" c="dimmed" data-testid="agent-shipped">
           {t("agents.shippedNote")}
@@ -311,19 +278,12 @@ export function AgentPanel({
               {t("agents.open")}
             </Button>
           )}
-          {mcpAddress !== null && (
-            <Group gap={4} wrap="nowrap" miw={0}>
-              <Code className="agent-card__address" title={mcpAddress}>
-                {mcpAddress}
-              </Code>
-              <CopyButton text={mcpAddress} size={14} hint={t("agents.copyAddress")} />
-            </Group>
-          )}
+          {address}
         </Group>
       )}
       <FormRead>
         <FormSections active={section} fallback="command" onSections={noSections}>
-          <AgentFields agent={agent} onChange={noSections} choices={choices} />
+          <AgentFields agent={agent} onChange={noSections} choices={choices} named />
         </FormSections>
       </FormRead>
       {section === "command" && agent.known !== undefined && (
@@ -364,34 +324,61 @@ export function AgentPanel({
   );
 }
 
-function AgentEdit({
-  agent,
-  tabs,
+/** The one form of an agent, new or saved before. */
+function AgentForm({
+  start,
+  taken,
+  type,
+  address,
   section,
+  onSection,
   choices,
-  onDone,
   onSaved,
+  onCancel,
 }: {
-  agent: AgentDefinition;
-  tabs: ReactNode;
+  start: AgentDefinition;
+  /** Of a new agent: the names it cannot have. Without them the agent exists and keeps its name. */
+  taken?: ReadonlySet<string>;
+  type?: ReactNode;
+  /** Its MCP address, to copy; null where the MCP server is off. A new agent has none yet. */
+  address?: ReactNode;
   section: AgentSection;
+  onSection: (section: AgentSection) => void;
   choices: AgentFieldChoices;
-  onDone: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (name: string) => Promise<void>;
+  onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState(() => draftOf(agent));
+  const [draft, setDraft] = useState(start);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const named = taken === undefined;
+  const essentials = useRequiredFields<AgentEssential>({
+    ...(named ? {} : { name: draft.name }),
+    domain: draft.domainId,
+    roles: draft.roles,
+  });
   const save = async (e: FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setProblem(null);
+    // The required fields are on the first tab, and a tab out of view is not drawn: a save from
+    // another one shows them before it marks what is missing.
+    if (lacksEssentials(draft)) {
+      flushSync(() => onSection("command"));
+      essentials.validate();
+      return;
+    }
+    // A save under the name of one that exists would change that one.
+    if (taken?.has(draft.name)) {
+      onSection("command");
+      setProblem(t("agents.nameTaken", { name: draft.name }));
+      return;
+    }
+    setSaving(true);
     try {
       await saveAgentDefinition(asSaved(draft));
       notifySuccess(t("agents.saved", { name: draft.name }));
-      await onSaved();
-      onDone();
+      await onSaved(draft.name);
     } catch (err) {
       setProblem(why(err));
     } finally {
@@ -401,13 +388,17 @@ function AgentEdit({
   return (
     <form id="agent-form" onSubmit={save} data-testid="agent-form">
       <PanelBody>
-        {tabs}
+        <SectionTabs value={section} onChange={onSection} />
+        {section === "command" && address}
         <FormLayout>
           <FormSections active={section} fallback="command" onSections={noSections}>
+            {type}
             <AgentFields
               agent={draft}
               onChange={(change) => setDraft((was) => ({ ...was, ...change }))}
               choices={choices}
+              named={named}
+              essentials={essentials}
             />
           </FormSections>
         </FormLayout>
@@ -417,7 +408,7 @@ function AgentEdit({
           form="agent-form"
           saving={saving}
           problem={problem}
-          onCancel={onDone}
+          onCancel={onCancel}
           saveProps={{ "data-testid": "agent-save" }}
         />
       </PanelBody>

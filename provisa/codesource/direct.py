@@ -139,8 +139,10 @@ class CodeDriver(RegistryDriver):  # REQ-2100
 
 
 def code_rows(data: Any) -> list[tuple]:  # a pyarrow Table or RecordBatch
-    """The rows of a code source's answer, each value as pyarrow reads it."""
-    return list(zip(*(c.to_pylist() for c in data.columns)))
+    """The rows of a code source's answer, each value as the IR holds it (``column_values``)."""
+    from provisa.core.ir_arrow import column_values
+
+    return list(zip(*(column_values(c) for c in data.columns)))
 
 
 def with_values(tree: Any, values: list[object]) -> Any:  # object-ok: the bound values

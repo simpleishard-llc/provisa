@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from provisa.api.mcp.prompt_guide import CUT, about
+from provisa.api.mcp.prompt_guide import CUT, TABLE_EDITOR, about
 
 FIELDS = "visible fields"
 
@@ -88,9 +88,7 @@ PAGES: dict[str, PollyPage] = {
         "in /tables?table=<id>&profile=latest&profileView=terrain; review=constraints or "
         "review=classifications (with table: the review of its latest run's proposed constraints "
         "or suggested classifications); suggestions=<table id> (the product suggestions naming "
-        "that table)"
-        + about("registerTable", "registerEntity")
-        + ". + Model (tables-model-toggle) "
+        "that table)" + about(TABLE_EDITOR) + ". + Model (tables-model-toggle) "
         "opens the entity/fact form; "
         "its drop down (tables-model-menu) offers tables-model-entity-fact, tables-model-star "
         "and tables-model-vault, the Star Schema and Data Vault wizards, stepped with wizard-next "
@@ -204,7 +202,7 @@ PAGES: dict[str, PollyPage] = {
     "/commands": PollyPage(
         "commands. A system command (provisa.<name>, marked System) has a definition no one "
         "edits"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + "; a holder of table_registration changes the roles it is granted to with its "
         "panel's pencil 'Edit the roles <name> is granted to' (the Visible To picker, then Save), "
         "and Use default roles returns it to the roles it ships granted to"
@@ -216,7 +214,7 @@ PAGES: dict[str, PollyPage] = {
         "value: their secrets argument is a JSON object giving each secret field of the type as "
         "a secret reference, ${secret:NAME} (an organization secret) or ${env:NAME} "
         '({"password": "${secret:NAME}"}), and a secret field given in settings is '
-        "refused" + about("registerTable") + ". So are table edits: "
+        "refused" + about(TABLE_EDITOR) + ". So are table edits: "
         "provisa.register_table, provisa.update_table and provisa.remove_table register, change "
         "and remove a table as the caller (who needs table_registration), with the Register "
         "Table form's checks: columns is a JSON list of its columns (name, visibleTo, "
@@ -253,7 +251,7 @@ PAGES: dict[str, PollyPage] = {
         + CUT
         + ". A term "
         "that is an entity has term-open-entity, which opens its panel on /context/entities"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + "; "
         "otherwise a holder of table registration in the Entities domain has term-make-entity, "
         "which opens term-entity-form: each grounding of the term (and of every narrower term) "
@@ -306,7 +304,10 @@ PAGES: dict[str, PollyPage] = {
         "holder of the Context Sync right, and for an entity steward identifier conflicts "
         "health-vetoes, oversized blocks health-blocks: each entity's blocks past its block "
         "size limit, never compared by fuzzy matching, with key, value and size "
-        "health-blocks-block-<n>, and entity tables without a key health-unresolvable: tables "
+        "health-blocks-block-<n>, merges held for review health-held: merges past the entity's merge "
+        "size limit or gathering different identifiers of one kind from one domain, each "
+        "health-held-row-<n>, released with health-held-release-<n> or kept separate with "
+        "health-held-apart-<n>, and entity tables without a key health-unresolvable: tables "
         "feeding an entity whose rows cannot be located, each health-unresolvable-table-<i>); in "
         "health-relationships a glossary curator accepts the suggested term edges of the uncovered "
         "table relationships together (health-bulk-accept-open previews each, "
@@ -419,13 +420,14 @@ PAGES: dict[str, PollyPage] = {
         "entity-edges, the entity's edges, read only: entity-edge-<id> each with "
         "entity-edge-relationship-<id> linking to the relationship that states it (none: "
         "entity-edges-empty)"
-        + about("registerTable")
+        + about(TABLE_EDITOR)
         + ". A steward of the entity has entity-refresh-<name> and "
         "entity-edit-<name>, which opens entity-edit-form: the name rules and each identifier "
         "kind's rules, entity-disclosure, entity-survivorship, entity-fuzzy-threshold (blank: "
         "exact matching only), entity-name-frequency-threshold (a share of the name rows above "
         "which an equal name is a scored candidate, never a merge; blank: every equal name "
         "merges), entity-block-size-limit (a block of more rows is never compared and is listed "
+        "on /context/health), entity-hub-size-limit (a merge into more rows is held for a steward "
         "on /context/health), the blocking keys (phonetic key, first or last word, a name's or "
         "an identifier kind's first characters; none picked: a name's phonetic key and first "
         "word), the canonical sources in order of precedence as picked, "
@@ -525,7 +527,7 @@ PAGES: dict[str, PollyPage] = {
         "expanded=<entity names or all> (the boxes expanded to their tables)",
         "inputs: tab, view, entity, entities, erdView, collapsed, expanded, layout, layoutUnsaved",
     ),
-    "/admin/import": PollyPage("import"),
+    "/admin/migrations": PollyPage("migrations"),
     "/admin/tags": PollyPage(
         "the tag editor"
         + about("createTag")

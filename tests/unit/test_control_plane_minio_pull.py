@@ -31,7 +31,7 @@ import yaml
 
 _REPO = Path(__file__).resolve().parents[2]
 _FIRST_LAUNCH = _REPO / "packaging" / "linux" / "first-launch.sh"
-_OBS_DMG = _REPO / "packaging" / "macos" / "build-dmg-obs.sh"
+_MAC_FIRST_LAUNCH = _REPO / "packaging" / "macos" / "first-launch.sh"
 _RELEASE = _REPO / ".github" / "workflows" / "release-prebuilt.yml"
 _ZAYCHIK_ACTION = "./.github/actions/zaychik-image"
 
@@ -116,7 +116,7 @@ def test_minio_serves_the_existing_object_store_disk(tmp_path):
     assert minio["healthcheck"]["test"] == ["CMD", "mc", "ready", "local"]
 
 
-@pytest.mark.parametrize("path", [_FIRST_LAUNCH, _OBS_DMG])
+@pytest.mark.parametrize("path", [_FIRST_LAUNCH, _MAC_FIRST_LAUNCH])
 def test_no_packaging_script_names_a_denied_minio_image(path):
     named = re.findall(
         r'(?:image:\s*|^\s*")((?:quay\.io/)?minio/(?:minio|mc)[^"\s]*)', path.read_text(), re.M

@@ -82,7 +82,7 @@ const WITHDRAWN_TABLES = [table(7, "staging", true), table(10, "archive", true)]
 const LIVE_RELS = [rel(11, 1, 2)];
 const WITHDRAWN_RELS = [rel(12, 1, 7, true), rel(13, 2, 10, true)];
 
-const reads = vi.hoisted(() => ({ withdrawn: [] as boolean[], stale: false }));
+const reads = vi.hoisted(() => ({ withdrawn: [] as boolean[], stale: false, loading: false }));
 // The two reads are cached apart: one may still list as live (put back) what the other has not read.
 const STALE_TABLES = [...LIVE_TABLES, table(7, "staging")];
 vi.mock("../../../hooks/useAdminQueries", () => ({
@@ -94,7 +94,7 @@ vi.mock("../../../hooks/useAdminQueries", () => ({
           ? STALE_TABLES
           : [...LIVE_TABLES, ...WITHDRAWN_TABLES]
         : LIVE_TABLES,
-      loading: false,
+      loading: reads.loading,
     };
   },
   useAllRelationships: ({ includeWithdrawn }: { includeWithdrawn: boolean }) => {
@@ -142,6 +142,7 @@ beforeEach(() => {
   drawn.cy = null;
   reads.withdrawn = [];
   reads.stale = false;
+  reads.loading = false;
   localStorage.clear();
   as(REGISTRAR);
 });
@@ -201,6 +202,15 @@ describe("an ERD opened on a withdrawn item", () => {
     await holds("t:1");
     expect(reads.withdrawn).not.toContain(true);
     expect(has("t:7")).toBe(false);
+  });
+});
+
+describe("an ERD whose reads are still out", () => {
+  it("shows the page's own loading state, not a bare spinner at the top left", async () => {
+    reads.loading = true;
+    render(<ErdView page="tables" />);
+    expect(await screen.findByTestId("page-loading")).toBeInTheDocument();
+    expect(screen.queryByTestId("erd-view")).toBeNull();
   });
 });
 

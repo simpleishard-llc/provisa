@@ -42,6 +42,7 @@ vi.mock("../components/graph3d/OntologyGraph", () => ({
 }));
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
+    capabilities: [],
     role: { id: "admin", capabilities: [] },
     // A role as the session holds it: its effective capabilities and domains (who owns a product).
     selectedRoles: [

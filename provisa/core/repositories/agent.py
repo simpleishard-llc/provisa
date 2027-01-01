@@ -76,6 +76,20 @@ class AgentReferenceUnknown(ValueError):
         )
 
 
+class AgentCommandOutside(ValueError):
+    """An agent that features a command of a domain it does not work within, where the command
+    would be neither named nor run."""
+
+    def __init__(self, agent: str, command: str, domain_id: str) -> None:
+        self.command = command
+        self.domain_id = domain_id
+        super().__init__(
+            f"agent {agent!r} features the command {command!r} of the domain {domain_id!r}, which "
+            "is not one of the agent's domains: add the domain to the agent, or leave the command "
+            "out"
+        )
+
+
 class AgentDeleteRefused(ValueError):
     """An agent that may not be deleted because other objects refer to it; ``dependents`` lists
     them."""
@@ -202,6 +216,28 @@ async def _refuse_unknown(conn: "Connection", agent: Agent, others: Mapping[str,
         unknown = [n for n in names if n not in known]
         if unknown:
             raise AgentReferenceUnknown(agent.name, kind, unknown)
+
+
+async def refuse_command_outside(conn: "Connection", agent: Agent) -> None:
+    """Refuse a featured command that lies in none of the agent's domains, naming both
+    (:class:`AgentCommandOutside`): a call at the agent's address stays within them. The system
+    domains are in every agent's reach (``security.selected_domains``), and the commands Provisa
+    ships lie there.
+
+    Asked when a person saves the agent, not of a configuration's load: a command may move to
+    another domain after the save, and the model that then stands must load again."""
+    from provisa.security.rights import SYSTEM_DOMAINS
+
+    within = {agent.domain_id, *agent.other_domains, *SYSTEM_DOMAINS}
+    domain_of: dict[str, str] = {}
+    for held in (tracked_functions, tracked_webhooks, agents):
+        rows = await conn.execute_core(
+            select(held.c.name, held.c.domain_id).where(held.c.name.in_(agent.commands))
+        )
+        domain_of |= {r.name: r.domain_id for r in rows.fetchall()}
+    for command in agent.commands:
+        if command in domain_of and domain_of[command] not in within:
+            raise AgentCommandOutside(agent.name, command, domain_of[command])
 
 
 async def upsert(conn: "Connection", agent: Agent, *, beside: Iterable[Agent] = ()) -> None:

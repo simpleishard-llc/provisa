@@ -160,6 +160,9 @@ class GovernedModel:
     # REQ-2282: the stored views a domain owns (its library documents and sections), among the
     # stored views: read as tables of the domain, their definitions judged for no reader.
     owned_view_reads: set[str] = field(default_factory=set)
+    # REQ-1922: the views declared materialized: each judged as the table it is, by its own rules
+    # alone, whatever it is built from.
+    own_rules_views: set[str] = field(default_factory=set)
     # REQ-2163: the ontology schema's Class tables by name, each read through a body made for its
     # reader (compiler.ontology_classes), and each Class that could not be offered, with why.
     class_tables: dict[str, dict] = field(default_factory=dict)

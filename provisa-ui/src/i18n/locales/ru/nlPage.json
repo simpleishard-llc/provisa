@@ -76,6 +76,8 @@
     "howSentPassages_one": "Фрагменты справочной библиотеки: {{count}}",
     "howSentPassages_few": "Фрагменты справочной библиотеки: {{count}}",
     "howSentPassages_many": "Фрагменты справочной библиотеки: {{count}}",
-    "howSentPassages_other": "Фрагменты справочной библиотеки: {{count}}"
+    "howSentPassages_other": "Фрагменты справочной библиотеки: {{count}}",
+    "leftOut": "Не показаны столбцы: {{columns}}",
+    "leftOutOf": "{{table}} ({{columns}})"
   }
 }

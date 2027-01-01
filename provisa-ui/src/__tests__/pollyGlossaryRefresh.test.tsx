@@ -14,6 +14,7 @@
 // its panel shows, so she checks her change against that term and not another of its name
 // (REQ-1591: two domains may each hold a term named neighborhood).
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "../test-utils/render";
 import { GlossaryTab } from "../components/admin/GlossaryTab";
@@ -122,6 +123,8 @@ const LOCATION = summary(7, "location", ["*"], "approved", "A place.");
 let details: Map<number, GlossaryTermDetail>;
 
 const ctx = (changed: (path: string) => void): ClientToolContext => ({
+  refusals: new RefusedChanges(),
+  refusedBefore: String,
   navigate: vi.fn(),
   confirm: vi.fn(async () => true),
   runMutation: vi.fn(),

@@ -26,7 +26,9 @@ from sqlglot.optimizer.scope import traverse_scope
 from provisa.compiler.definitions import NotAvailableHere
 from provisa.compiler.name_binding import NameNotBound
 from provisa.compiler.naming import physical_relation_name, source_to_catalog
+from provisa.compiler.ontology_classes import IN_CLASS
 from provisa.compiler.sql_rewrite import RULE_FREE
+from provisa.core.domain_policy import trusted_mark
 from provisa.core.json_refusal import JsonColumnDrift
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.security.rights import ONTOLOGY_DOMAIN_ID
@@ -39,9 +41,22 @@ from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 VIEW_MARK = f"__view_{secrets.token_hex(8)}__"
 
 
+#: REQ-2515: on a table reference Provisa wrote: it names the table's columns as the model registers
+#: them, and as a view's SQL gives them.
+BY_REGISTERED_NAME = trusted_mark("provisa_by_registered_name")
+BY_STORED_NAME = trusted_mark("provisa_by_stored_name")
+
+
 def marked_view(alias: str) -> str | None:
     """The view a derived table aliased ``alias`` expands, when the alias is a view mark."""
     return alias[len(VIEW_MARK) :] if alias.startswith(VIEW_MARK) else None
+
+
+def expanded_view(derived: exp.Subquery) -> str:
+    """The view ``derived`` -- a derived table expanded with ``mark`` -- was put in place of."""
+    view = marked_view(derived.this.args["from_"].this.alias_or_name)
+    assert view is not None  # _Expansion._finish
+    return view
 
 
 def without_marks(text: str) -> str:
@@ -422,6 +437,9 @@ class _Read:
     joins: list | None
     depth: int
     stands: bool  # sql_rewrite.RULE_FREE: its derived table stands as the reference did
+    # REQ-2515: ontology_classes.IN_CLASS: the Class whose rows of the view it reads, if one
+    in_class: str | None
+    by_stored_name: bool  # BY_STORED_NAME
 
 
 class _Expansion:
@@ -441,8 +459,10 @@ class _Expansion:
         resolver: _Resolver,
         *,
         mark: bool,  # pyright: ignore[reportPrivateImportUsage]
+        by_stored_name: Mapping[str, str | exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
     ) -> None:
         self.bodies = bodies
+        self.by_stored_name = by_stored_name
         self.resolver = resolver
         self.mark = mark
         self.reads: dict[str, _Read] = {}
@@ -460,6 +480,8 @@ class _Expansion:
                 tbl.args.get("joins"),
                 depth,
                 bool(tbl.meta.get(RULE_FREE)),
+                tbl.meta.get(IN_CLASS),
+                bool(tbl.meta.get(BY_STORED_NAME)),
             )
             self.pending.append(name)
             placeholder = exp.table_(name)
@@ -471,7 +493,8 @@ class _Expansion:
 
     def _body(self, name: str) -> exp.Query:
         read = self.reads[name]
-        body = parsed_view(readable_view(self.bodies[read.view]))
+        bodies = self.by_stored_name if read.by_stored_name else self.bodies
+        body = parsed_view(readable_view(bodies[read.view]))
         if read.depth > 0:
             body = self._rename(body, read.depth - 1)
         if not isinstance(body, exp.Query):
@@ -500,6 +523,10 @@ class _Expansion:
             sub.set("joins", read.joins)
         if read.stands:
             sub.meta[RULE_FREE] = True
+        if read.in_class is not None:
+            sub.meta[IN_CLASS] = read.in_class
+        if read.by_stored_name:
+            sub.meta[BY_STORED_NAME] = True
 
     def expand(self, tree: exp.Expr, depth: int) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
         tree = self._rename(tree, depth)
@@ -587,7 +614,8 @@ def expand_view_tree(  # REQ-135
             resolver.unquoted,
             view_catalog,
         )
-    return _Expansion(view_sql_map, resolver, mark=mark).expand(tree, len(view_sql_map))
+    expansion = _Expansion(view_sql_map, resolver, mark=mark, by_stored_name=view_sql_map)
+    return expansion.expand(tree, len(view_sql_map))
 
 
 def expanded_statement(  # REQ-135, REQ-913
@@ -598,6 +626,7 @@ def expanded_statement(  # REQ-135, REQ-913
     views: Collection[str] | None = None,
     names: ViewNames | None = None,
     view_catalog: str = VIEW_CATALOG,
+    by_stored_name: Mapping[str, str | exp.Expr] | None = None,  # pyright: ignore[reportPrivateImportUsage]
 ) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
     """Replace view-table references in the statement ``tree`` with inline subqueries: ``tree``
     changed in place and the statement returned (a statement that is a view's reference alone is
@@ -627,11 +656,15 @@ def expanded_statement(  # REQ-135, REQ-913
 
     ``view_catalog``: the catalog the reader's org lowers its views under -- what a lowered
     statement names them by (``mv.view_read.lowered_view_catalog``); :data:`VIEW_CATALOG`, the
-    default org's, for a statement not lowered for an org."""
+    default org's, for a statement not lowered for an org.
+
+    ``by_stored_name``: the SQL of each view a reference marked :data:`BY_STORED_NAME` reads, where
+    it is not the one in ``view_sql_map``."""
     if not view_sql_map:
         return None
     every = view_sql_map if views is None else views
     resolver = _Resolver.of(view_sql_map, every, names, view_catalog)
-    expansion = _Expansion(view_sql_map, resolver, mark=mark)
+    stored = view_sql_map if by_stored_name is None else by_stored_name
+    expansion = _Expansion(view_sql_map, resolver, mark=mark, by_stored_name=stored)
     expanded = expansion.expand(tree, len(view_sql_map))
     return expanded if expansion.reads else None

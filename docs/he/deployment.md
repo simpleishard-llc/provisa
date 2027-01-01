@@ -32,7 +32,7 @@ Provisa תומכת בשבעה נתיבי פריסה. בחרו בהתבסס על 
 
 **הרחבות DuckDB וחבילות מחברים.** כל מתקין עובד באותו אופן: הוא נשאר קטן, ופקודת שלב אחת, `python -m provisa.runtime_deps.stage_assets [home]`, מציבה את הרחבות DuckDB ואת חבילות המחברים (file, SharePoint, Salesforce, ServiceNow, Jira, CloudOps, Splunk, GovData) בתיקיות מקומיות מחוץ לאפליקציה המותקנת. היא רצה פעם אחת, בהתקנה או בהפעלה הראשונה, בהתקנות macOS, Windows, Linux ו-`pip`; image הקונטיינר נבנה עם הנכסים האלה בתוכו. DuckDB והמחברים לעולם אינם מורידים דבר בזמן ריצה: הרחבה או חבילה חסרות נכשלות תוך ציון שמן ושל הפקודה הזו.
 
-הנכסים מגיעים ממאגרי חבילות ש-proxy של Artifactory ארגוני נושא בדרך כלל. הרחבות הליבה של DuckDB הן פרויקטי `duckdb-extension-*` ב-PyPI, וההרחבות של הקהילה הן חלקי הגרסה של `provisa-duckdb-ext`, שנשלפים עם `pip download` מהאינדקס ש-pip מוגדר אליו (`pip.conf`, `PIP_INDEX_URL`). חבילות המחברים הן ארטיפקטים של Maven (`io.simpleishard:pgwire-<connector>-<platform>` והקבצים `pgwire-shared-<platform>` שהם חולקים) שנשלפים מ-`PROVISA_MAVEN_REPOSITORY`, אחרת מה-mirror של `central` ב-`~/.m2/settings.xml`, אחרת מ-Maven Central.
+הנכסים מגיעים ממאגרי חבילות ש-proxy של Artifactory ארגוני נושא בדרך כלל. הרחבות DuckDB הן חלקי הגרסה של `provisa-duckdb-ext` ב-PyPI, שנשלפים עם `pip download` מהאינדקס ש-pip מוגדר אליו (`pip.conf`, `PIP_INDEX_URL`). חבילות המחברים הן ארטיפקטים של Maven (`io.simpleishard:pgwire-<connector>-<platform>` והקבצים `pgwire-shared-<platform>` שהם חולקים) שנשלפים מ-`PROVISA_MAVEN_REPOSITORY`, אחרת מה-mirror של `central` ב-`~/.m2/settings.xml`, אחרת מ-Maven Central.
 
 `python -m provisa.federation.duckdb_extensions` ו-`python -m provisa.runtime_deps.pgwire_bundles` בודקים התקנה ונוקבים בכל מה שחסר. הרחבה שמצהיר עליה [מחבר מותאם](sources.md#custom-connectors) אינה מוצבת; שימו אותה ב-`PROVISA_DUCKDB_EXT_DIR` בעצמכם. מקור MotherDuck דורש שהשירות שלו יהיה נגיש: ההרחבה שואלת את `api.motherduck.com` את הבנייה שלה כשהיא נטענת.
 
@@ -634,7 +634,8 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 ### רשימת דרישות מוקדמות {: #prerequisites-checklist_1 }
 
 - [ ] Kubernetes 1.26+, Helm 3.12+
-- [ ] מחלקת אחסון התומכת ב-PVC-ים `ReadWriteOnce` (עבור שירותים stateful בתוך-אשכוליים)
+- [ ] מחלקת אחסון התומכת ב-PVC-ים `ReadWriteOnce` (עבור שירותים stateful בתוך-אשכוליים, ועבור תיקיית הפערים של יומן הביקורת עם רפליקת API אחת)
+- [ ] עם יותר מרפליקת API אחת (`replicaCount` מעל 1, ברירת המחדל, או `hpa.enabled`): מחלקת אחסון שתומכת ב-PVC-ים `ReadWriteMany` ובנעילות קבצים בין צמתים, כמו NFSv4, עבור תיקיית הפערים של יומן הביקורת. נקבו בה ב-`provisa.auditGaps.volume.storageClass`, או הגדירו `provisa.auditGaps.volume.enabled=false` כדי לרוץ בלי התיקייה
 - [ ] image-ים זמינים לאשכול (רישום ציבורי או פנימי)
 - [ ] נקודת קצה PostgreSQL + אישורים (אם חיצוני)
 - [ ] נקודת קצה Redis + אישורים (אם חיצוני)

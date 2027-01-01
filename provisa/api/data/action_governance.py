@@ -215,7 +215,7 @@ def _governance_context(
         rule = resolve(masks[c["name"]], reader, dtype)
         if rule is None:
             continue
-        validate_masking_rule(rule, c["name"], dtype, True)
+        validate_masking_rule(rule, c["name"], dtype)
         gov.masking_rules[(tid, c["name"])] = (rule, dtype)
         enforcement.masking_applied.append(f"{c['name']} -> {rule.mask_type.value}")
 

@@ -48,9 +48,11 @@ async def write_dataset_facets(
     conn: Any, rows: Iterable[dict], *, run_id: str, event_time: datetime
 ) -> None:
     """Keep each facet row (dataset_namespace, dataset_name, facet, payload) as its dataset's
-    latest, from ``run_id`` at ``event_time``. A facet stored from a later event stays."""
+    latest, from ``run_id`` at ``event_time``. A facet stored from a later event stays. Written in
+    the order of their key: two events naming the same datasets at once lock them in one order, so
+    neither is refused as a deadlock."""
     async with conn.transaction():
-        for row in rows:
+        for row in sorted(rows, key=lambda row: tuple(row[k] for k in _KEY)):
             where = and_(*[_table.c[k] == row[k] for k in _KEY])
             stored = await conn.execute_core(select(_table.c.event_time).where(where))
             found = stored.fetchone()

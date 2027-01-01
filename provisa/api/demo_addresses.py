@@ -27,8 +27,9 @@ The values, in every environment of the template:
   it (``api_sources``);
 - a region store's URL (``stores``);
 - the broker a table's live output is sent to (``registered_tables.live``);
-- the code written for a built-in API source, which names the API's address: removed, and written
-  again by the runtime that next serves the source (codesource.attach);
+- the code written for a built-in source, which names where the source is: removed, whether the
+  model records it (written at a save) or not (written from the source's row at each schema build,
+  REQ-2491), and written again by the runtime that next serves the source (codesource.attach);
 - the definition a replica was recorded built from, which includes where its source is: moved to the
   source's new address, the replica's rows being the same data's; and the store it is recorded in,
   the template's own file, whose path is the machine's.
@@ -399,10 +400,12 @@ async def settle(
                 await _move_replicas(records, model, org_id, env, was, now)
             if store is not None:
                 changed = await _move_store(records, schema, store) or changed
+            # Its row says so whichever built-in it is: one whose code a save wrote has lost its
+            # record with its move (_moved), one whose code a schema build writes never had any.
             recoded |= {
                 source_id
-                for source_id, (was, now) in moved.items()
-                if "code" in (was["mapping"] or {}) and "code" not in (now["mapping"] or {})
+                for source_id, (_was, now) in moved.items()
+                if "code" not in (now["mapping"] or {})
             }
     # After the commit: a row naming no code is served whether or not the old code is still here.
     for source_id in recoded:

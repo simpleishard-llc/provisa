@@ -42,10 +42,13 @@ from provisa.api.admin._platform_guard import (
     is_anonymous,
     platform_rights,
     refuse_token_for_another_env,
+    request_identity,
 )
 from provisa.api.admin.capabilities import has_capability_request
+from provisa.api.admin.contract_right import request_contract_right
 from provisa.api.admin.roles_router import require_roles_definable
 from provisa.api.errors import ApiError
+from provisa.core.freshness_contract import ContractRight
 from provisa.core.models import ProvisaConfig, Table
 from provisa.security.rights import PLATFORM_RIGHTS, Capability, tag_right
 from provisa.import_shared.document import config_document
@@ -175,7 +178,9 @@ def _require_rights_of(request: Request, declared: dict[str, tuple[str, ...]]) -
     """Refuse the caller who lacks a right of ``declared``, section -> the rights it asks."""
     if any(PLATFORM_RIGHTS.intersection(rights) for rights in declared.values()):
         refuse_token_for_another_env(request)  # REQ-1503: as require_deployment_settings does
-    held_platform = platform_rights(request.state.identity) if not is_anonymous(request) else set()
+    held_platform = (
+        platform_rights(request_identity(request)) if not is_anonymous(request) else set()
+    )
     missing = sorted(
         {
             r
@@ -506,7 +511,9 @@ async def _require_residency_of_import(request: Request, conn, config: ProvisaCo
         ) from refused
 
 
-async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2222
+async def _dry_run_report(
+    config: ProvisaConfig, contract_right: ContractRight | None = None
+) -> ImportDryRunReport:  # REQ-2222
     """The dry run's report, or the model's refusal by name: a build's refusals are ValueErrors
     (a contract's is its own type), and a constraint the store holds names itself."""
     from sqlalchemy.exc import IntegrityError
@@ -518,7 +525,7 @@ async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2
     from provisa.core.repositories.key_size import KeyColumnUnsized
 
     try:
-        outcome = await dry_run_configuration(config)
+        outcome = await dry_run_configuration(config, contract_right=contract_right)
     except TableDomainRequired as refused:  # REQ-1531: refused by name, with its own code
         raise ApiError(422, refused.code, str(refused), table=refused.table) from refused
     except KeyColumnUnsized as refused:  # REQ-826: a key column declares its size
@@ -642,7 +649,23 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         if changes:
             raise ApiError(403, "import.sensitive_data_required", refusal(changes))
 
+    from provisa.api.admin.materialize_right import config_refusal
+
     async with state.model_db.acquire() as conn:
+        try:
+            unheld = await config_refusal(
+                conn, getattr(request.state, "identity", None), state, config
+            )
+        except ValueError as exc:  # its metrics do not compile, so applying it is refused too
+            raise ApiError(400, "import.invalid_config", f"config is not valid: {exc}") from exc
+        if unheld is not None:
+            raise ApiError(  # REQ-2516
+                403,
+                "import.materialize_view_required",
+                unheld.message,
+                views=unheld.views,
+                domains=unheld.domains,
+            )
         # REQ-1327/REQ-1337: an imported role passes what the role forms ask, and carries only
         # rights its importer holds.
         await require_roles_definable(conn, request, config)
@@ -650,7 +673,8 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         await require_agents_importable(conn, request, config)  # REQ-2465
     if req.dry_run:  # REQ-2222
         return ImportApplyResponse(
-            summary=_summarize(config), dry_run=await _dry_run_report(config)
+            summary=_summarize(config),
+            dry_run=await _dry_run_report(config, request_contract_right(request)),
         )
     from provisa.compiler.metric_expand import MetricNotCompiled
     from provisa.compiler.rls_validate import RowRuleRefused
@@ -662,12 +686,22 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     )
     from provisa.core.repositories.key_size import KeyColumnUnsized
     from provisa.core.repositories.relationship import ColumnNotRegistered
+    from provisa.file_source.files_glob import (
+        FileColumnsDiffer,
+        FileGlobMatchesNothing,
+        FileOutsideSourceGlob,
+        FileTypesDiffer,
+    )
 
     async with state.model_db.acquire() as conn:
         held = await registered_identities(conn, config)
     try:
         identity = getattr(request.state, "identity", None)
-        await apply_configuration(config, applied_by=getattr(identity, "user_id", "anonymous"))
+        await apply_configuration(
+            config,
+            applied_by=getattr(identity, "user_id", "anonymous"),
+            contract_right=request_contract_right(request),
+        )
     except TableDomainRequired as refused:  # REQ-1531: every imported table names its domain
         raise ApiError(422, refused.code, str(refused), table=refused.table) from refused
     except KeyColumnUnsized as refused:  # REQ-826: a key column declares its size
@@ -675,13 +709,18 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     # Refused by name, as its dry run refuses it: the file turns domains off over tables outside
     # the default domain, or states no domain mode and places a table outside the one domain of an
     # org with domains off (REQ-1919), or relates a column that is not registered (REQ-2400), or
-    # carries a row rule or write grant the model does not answer (REQ-1676).
+    # carries a row rule or write grant the model does not answer (REQ-1676), or a file pattern
+    # that is no table of its source (REQ-788).
     except (
         PlacedOutsideOneDomain,
         TablesOutsideDefaultDomain,
         ColumnNotRegistered,
         RowRuleRefused,
         MetricNotCompiled,  # REQ-2438
+        FileColumnsDiffer,
+        FileGlobMatchesNothing,
+        FileOutsideSourceGlob,
+        FileTypesDiffer,
     ) as refused:
         raise ApiError(
             400, "import.refused", str(refused), refusal=type(refused).__name__

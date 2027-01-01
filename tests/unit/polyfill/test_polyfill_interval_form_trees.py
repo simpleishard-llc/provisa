@@ -17,10 +17,12 @@ sources, a digest (sha256, its first 20 hex digits) of its answer on ClickHouse,
 as transpiled at 19c2b96ca8, before the change: an error's answer is its type and text. The answers
 that raise with an end mark since, or name an unaliased result that raises (REQ-2087), were recorded
 again with that alone changed; so was DuckDB's answer of ``now()``, whose clock is written as a call
-since, not as the keyword (REQ-039). A digest is of the answer as any process writes it: the mark a
+since, not as the keyword (REQ-039); so were DuckDB's three answers of a justify of a subquery, whose
+form is a subquery of a CASE that is named as PostgreSQL names one ending in a call's element, by the
+call (REQ-2204): a name nothing reads. A digest is of the answer as any process writes it: the mark a
 form raises with holds a secret of this one."""
 
-# Requirements: REQ-039, REQ-913, REQ-2087, REQ-2236
+# Requirements: REQ-039, REQ-913, REQ-2087, REQ-2204, REQ-2236
 
 from __future__ import annotations
 

@@ -24,6 +24,7 @@ the install proxy (:class:`InstallProxy`), as its fetch is the install."""
 # Requirements: REQ-1984, REQ-1993
 from __future__ import annotations
 
+import ipaddress
 import platform
 import socket
 import sys
@@ -37,10 +38,19 @@ from provisa.codesource.linux_sandbox import SandboxUnavailable, launcher_argv, 
 from provisa.codesource.worker import HostCommand, TableReads
 
 
+def _this_machine(address: str) -> bool:
+    """Whether ``address`` is loopback or the unspecified one, an IPv4 address in either form."""
+    found = ipaddress.ip_address(address.partition("%")[0])
+    if isinstance(found, ipaddress.IPv6Address) and found.ipv4_mapped is not None:
+        found = found.ipv4_mapped
+    return found.is_loopback or found.is_unspecified
+
+
 class InstallProxy(EgressProxy):
     """The proxy a dependency install reaches the network through (REQ-1984, REQ-1993). A lockfile
     names packages on any host (an index's files are on another host than the index), so every host
-    is admitted but loopback, where Provisa's own ports are: there, only the organisation's own
+    is admitted but this machine, where Provisa's own ports are, by whatever address it is named
+    (loopback, ``0.0.0.0``, its own on the network): there, only the organisation's own
     ``registries`` (host and port). It answers none of Provisa's services: an install is no call."""
 
     def __init__(self, registries: Iterable[tuple[str, int]]) -> None:
@@ -52,7 +62,7 @@ class InstallProxy(EgressProxy):
 
     def _open(self, client: socket.socket, host: str, port: int) -> socket.socket | None:
         if (host.lower(), port) not in self.registries:
-            return super()._open(client, host, port)
+            return self._open_elsewhere(client, host, port)
         try:
             upstream = socket.create_connection((host, port), timeout=CONNECT_TIMEOUT_S)
         except OSError as exc:
@@ -60,6 +70,26 @@ class InstallProxy(EgressProxy):
             return None
         upstream.settimeout(None)
         return upstream
+
+    def _open_elsewhere(self, client: socket.socket, host: str, port: int) -> socket.socket | None:
+        """A connection to ``host``, refused where it is this machine."""
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            self._refuse(client, 502, f"{host} does not resolve: {exc}")
+            return None
+        here = any(_this_machine(str(info[4][0])) for info in infos)
+        upstream = None if here else super()._open(client, host, port)
+        if upstream is not None:
+            peer = upstream.getpeername()[0]
+            # A connection to one of the machine's own addresses comes from that address.
+            here = _this_machine(peer) or upstream.getsockname()[0] == peer
+        if not here:
+            return upstream
+        if upstream is not None:
+            upstream.close()  # nothing was sent on it
+        self._refuse(client, 403, f"{host} is this machine, which an install never reaches")
+        return None
 
     def _services_tunnel(self, client: socket.socket, version: str, port: int, read: bytes) -> None:
         self._refuse(client, 403, "a dependency install calls none of Provisa's services")

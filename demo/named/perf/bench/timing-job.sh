@@ -19,6 +19,9 @@
 #   smoke and in the nested forms two_lists and parents_children at 16 clients
 #   nested-index: the nested rounds with the child keys' indexes; nested-no-index: the rounds
 #   without them, on a VM of their own
+#   nested-few-rows: zone_trips and two_lists at LIMIT 10 and 50 in the rounds of ROUNDS, for zones
+#   drawn by their trips and for zones with fewer trips than the limit, a step each in turn; then
+#   the first requests after a restart
 #   nested-smoke: the smoke of nested-index (every form up to 100 rows, with the child keys' indexes
 #   and without), and the restricted role's table, against every product named that plays it
 #   nested-index-more: the rounds of 2026-12-14 that did not fit its VM, on its bench
@@ -183,6 +186,35 @@ smoke_without() {
   no_index smoke-no-index --parts lean plans reader --largest 100 $INDEX_SMOKE
 }
 
+# Of the stage nested-few-rows: the forms, their limits, and as many answers compared whole before
+# the timing as reach most of the zones with few rows.
+FEW_ROWS="--forms zone_trips two_lists --limits 10 50"
+FEW_GATE="--gate-draws 48"
+
+drawn() {
+  # drawn busy|few NAME ARGS: one step of that draw
+  local draw=$1 name=$2; shift 2
+  [ "$draw" = busy ] || set -- "$@" --sparse-zone
+  # shellcheck disable=SC2086
+  indexed "$name" $FEW_ROWS "$@"
+}
+
+few_rows() {
+  # shellcheck disable=SC2086
+  for draw in busy few; do
+    drawn "$draw" "smoke-$draw" --parts lean plans compile $INDEX_SMOKE --restarts 1
+  done
+  # Each step loads PostgreSQL and starts both products anew, so no draw is played on plans the
+  # other left; which draw is first alternates.
+  for n in $ROUNDS; do
+    local order="busy few"
+    [ $((n % 2)) = 1 ] || order="few busy"
+    # shellcheck disable=SC2086
+    for draw in $order; do drawn "$draw" "$draw-$n" --parts lean plans $FEW_GATE; done
+  done
+  for draw in busy few; do drawn "$draw" "$draw-first" --parts compile --restarts 5; done
+}
+
 index_smoke() {
   smoke_with
   smoke_without
@@ -267,6 +299,8 @@ for stage in $STAGES; do
     for n in 1 2 3; do scaled "scaling-$n"; done;;
   nested-no-index)
     for n in $ROUNDS; do round no_index "$n"; done;;
+  nested-few-rows)
+    few_rows;;
   nested-no-index-wide)
     no_index no-index-wide --parts wide plans;;
   nested-index-more)

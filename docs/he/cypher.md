@@ -1,221 +1,291 @@
-# תמיכה בשאילתות Cypher {: #cypher-query-support }
+# Cypher על הנתונים הרלציוניים שלכם {: #cypher-over-your-relational-data }
 
-Provisa מתרגמת תת-קבוצה של openCypher ל-SQL דרך המודול `provisa/cypher/`. שאילתות מפוענחות על ידי parser‏ recursive-descent מותאם אישית (ללא ספריית Cypher חיצונית), נפתרות-סכמה (schema-resolved) מול המודל, ונפלטות כ-SQL, ואז מנותבות למנוע הביצוע היעד.
+**הטבלאות שלכם כבר הן גרף.** שורה היא צומת. מפתח זר או טבלת junction הם קשר. Provisa מאפשרת לכם לשאול אותן ב-Cypher במקום שבו הן נמצאות, בלי מה להעתיק ובלי מסד נתוני גרף לטעון.
 
-## תכונות ממומשות {: #implemented-features }
+```cypher
+MATCH (c:Customer)-[:PLACED]->(o:Order)
+WHERE o.total > 1000
+RETURN c.name, count(o) AS orders
+ORDER BY orders DESC
+```
+
+## איך טבלאות הופכות לגרף {: #how-tables-become-a-graph }
+
+| במודל שלכם | ב-Cypher |
+|---|---|
+| טבלה | תווית |
+| שורה | צומת |
+| עמודה | מאפיין של צומת |
+| מפתח זר מלא | קשר אחד, בלי מאפיינים |
+| שורת junction | קשר אחד |
+| שאר העמודות של ה-junction | מאפיינים על הקשר |
+| עמודת הסוג של ה-junction, אם יש לה | הסוג של אותו קשר |
+
+אתם רואים רק מה שהתפקיד שלכם רשאי לראות. כללי שורות ומיסוך חלים על שאילתת Cypher כמו על SQL, וקשר לטבלה שהתפקיד שלכם לא יכול לקרוא לא מתאים לשום דבר.
+
+בקריאה, מפתח זר עובד בדיוק כמו טבלת junction. הוא מחזיק פחות: כל שורה מצביעה על שורה אחרת אחת לכל היותר, ולקישור אין מאפיינים.
+
+## השתמשו במה שאתם מכירים {: #use-what-you-know }
+
+Provisa עוברת 3,570 מתוך 3,880 המקרים בחבילת הבדיקות הסטנדרטית של openCypher ואינה נכשלת באף אחד. 310 האחרים מדולגים בכוונה, ו[דף ההתאמה](conformance/cypher.md) נותן את הסיבה לכל אחד.
+
+Neo4j Browser והדרייברים של Neo4j מתחברים [על Bolt](#connect). הספריות האלה מצורפות:
+
+- **אלגוריתמי גרף.** 22 מספריית Graph Data Science של Neo4j רצים בשמות שלהם ב-Neo4j, ביניהם PageRank ו-Louvain. ראו [ניתוח גרפים](#graph-analytics).
+- **APOC.** יש לכם הקריאות שאנשים משתמשים בהן בדרך כלל כדי לבדוק סכמה, לעקוב אחרי נתיבים ולעבוד עם טקסט, רשימות ותאריכים. [ערכת ה-APOC ש-Provisa מספקת](commands.md#the-apoc-set-provisa-ships) נוקבת בכל אחת.
+
+כמה דברים שונים מ-Neo4j. תווית שאין במודל נדחית, כדי ששגיאת הקלדה לא תיראה כמו תשובה ריקה. זמנים נשמרים בדיוק של מיקרו-שנייה.
+
+---
+
+## התחברות {: #connect }
+
+Cypher מגיע לנתונים שלכם בשלוש דרכים, כולן תחת אותו ממשל.
+
+**HTTP.** שלחו `POST /data/cypher` עם גוף JSON: `{"query": "...", "params": {...}}`. קריאה מחזירה שורות מוקלדות, וכתיבה מחזירה `affected_rows` עם ספירות של מה שיצרה, קבעה ומחקה. צמתים, קשרים ונתיבים ב-`RETURN` חוזרים כ-JSON:
+
+| ערך | שדות |
+|---|---|
+| צומת | `id`, `label`, `tableLabel`, `properties` |
+| קשר | `identity`, `start`, `end`, `type`, `properties`, `startNode`, `endNode` |
+| נתיב | `nodes`, `edges` |
+
+**Bolt.** Neo4j Browser, Bloom ודרייברי Bolt מתחברים ל-Provisa כמו לשרת Neo4j. הגדירו ל-`PROVISA_BOLT_PORT` ערך שאינו אפס כדי להפעיל אותו; הוא כבוי כברירת מחדל. עבור TLS, הגדירו `PROVISA_BOLT_CERT` ו-`PROVISA_BOLT_KEY`.
+
+התחברו עם `bolt://` או `neo4j://`, או עם `bolt+s://` או `neo4j+s://` על TLS. דרייבר `neo4j://` שואל באילו שרתים להשתמש, ו-Provisa עונה בכתובת שהדרייבר התחבר אליה, ולכן proxy או פורט ממופה של קונטיינר עובד. לקוח שלא שולח כתובת מקבל את `PROVISA_HOSTNAME` (`server.hostname`) ואת פורט ה-Bolt. אם זה לא מוגדר, הבקשה נכשלת ונוקבת בהגדרה.
+
+אתם נכנסים ל-Bolt כמשתמש Provisa שלכם, ומסד הנתונים שאתם בוחרים הוא התפקיד שלכם. `SHOW DATABASES` מפרט את `provisa_<role>`, שמחזיק את התחומים העסקיים שלכם, ואת `provisa_ops_<role>`, שמוסיף את תחומי המערכת. עברו ביניהם עם `:use`.
+
+**Arrow Flight.** Flight שולח את התוצאה כאצוות רשומות של Arrow. השתמשו בו כדי להעביר תוצאה גדולה ל-data frame או לקובץ. ראו [ייצוא תוצאות Cypher גדולות עם Arrow Flight](cypher-over-flight.md).
+
+על HTTP ו-Bolt, פקודה רשומה היא פרוצדורה: `CALL command(args) YIELD col1, col2`. ארגומנטים לפי מיקום ממלאים לפי הסדר את הארגומנטים המוצהרים של הפקודה. ראו [פקודות](commands.md).
+
+---
+
+## קריאה {: #read }
 
 ### Clauses
 
-| Clause | סטטוס | הערות |
-| -------- | -------- | ------- |
-| `MATCH (n:Label)` | ✓ | דפוסי node עם תוויות, משתנים, מאפיינים inline |
-| `OPTIONAL MATCH` | ✓ | פולט LEFT JOIN |
-| `WHERE` | ✓ | תמיכה מלאה בביטויים; מוחל אחרי MATCH |
-| `RETURN` | ✓ | Star, גישת מאפיין, ביטויים, aliases |
-| `RETURN DISTINCT` | ✓ | פולט SELECT DISTINCT |
-| `WITH` | ✓ | פולט CTE בעל-שם (`_w0`, `_w1`, …); תומך ב-`WITH … WHERE` |
-| `ORDER BY` | ✓ | ASC / DESC |
-| `SKIP` / `LIMIT` | ✓ | ממופה ל-SQL OFFSET / LIMIT |
-| `UNION` / `UNION ALL` | ✓ | union רקורסיבי על פני תתי-AST |
-| `CALL { … }` | ✓ | פירוק תת-שאילתת call ברמה-עליונה דרך `cypher_calls_to_sql_list` |
-| `CALL { WITH x … }` | ✓ | תת-שאילתה מתואמת (correlated) → `CROSS JOIN LATERAL`; ראו §CALL מתואם |
-| `CALL db.labels()` | ✓ | מחזיר תוויות node מהמודל; ללא תרגום SQL |
-| `CALL db.relationshipTypes()` | ✓ | מחזיר סוגי קשר מהמודל |
-| `CALL db.propertyKeys()` | ✓ | מחזיר את כל שמות מפתחות המאפיינים על פני כל סוגי ה-node |
-| `UNWIND` | ✓ | הרחבת array-לשורות; הפריט הראשון הופך ל-FROM, הבאים הופכים ל-CROSS JOIN UNNEST |
-
-### דפוסי Match {: #match-patterns }
-
-| דפוס | סטטוס | הערות |
-| --------- | -------- | ------- |
-| `(n)` (node ללא תווית) | ✓ | UNION ALL על פני כל הטיפוסים הידועים |
-| `(n:Label)` | ✓ | ממופה לטבלה הרשומה עבור אותו טיפוס GraphQL |
-| `(n:Label {prop: val})` | ✓ | פילטר מאפיין inline הופך ל-WHERE |
-| `(a)-[:TYPE]->(b)` | ✓ | מכוון, hop יחיד |
-| `(a)<-[:TYPE]-(b)` | ✓ | מעבר אחורה; עמודות join הפוכות |
-| `(a)-[]->(b)` | ✓ | כל קשר מכוון a→b; UNION ALL אם מספר טיפוסים תואמים |
-| `(a)-[]-(b)` | ✓ | דו-כיווני; מתרחב ל-UNION ALL של כל הקשרים הקדימה והאחורה |
-| `(a)-[:TYPE*..N]->(b)` | ✓ | אורך-משתנה עם גבול עליון; CTE רקורסיבי עבור self-referential, JOIN שטוח אחרת |
-| `(a)-[:TYPE*]->(b)`, `[*n..]` | ✓ | אורך-משתנה בלי גבול עליון; עובר עד העומק המרבי (ראו להלן) |
-| `(a)-[]->(b)-[]->(c)` | ✓ | JOIN-ים מרובי-hop משורשרים |
-| `(n:DomainLabel)` | ✓ | תווית דומיין → תת-שאילתת UNION ALL על פני כל הטיפוסים בדומיין |
-| `(n:A\|B)` | ✓ | חלופת תווית → דומיין אד-הוק מוזרק למפת התוויות; UNION ALL על פני טיפוסים תואמים |
-| `shortestPath(…)` | ✓ | JOIN שטוח עבור endpoints הטרוגניים; CTE‏ WITH RECURSIVE עבור אותו-טיפוס/self-referential |
-| `allShortestPaths(…)` | ✓ | כמו shortestPath ללא LIMIT 1 |
-
-### ביטויים ופרדיקטים {: #expressions-and-predicates }
-
-| תכונה | סטטוס | מיפוי SQL |
-| --------- | -------- | ------------ |
-| גישת מאפיין `n.prop` | ✓ | `n."prop"` |
-| פרמטרים `$name` | ✓ | פוזיציוני `$N` |
-| פרמטרים ישנים `{name}` | ✓ | מנורמל ל-`$name` בזמן פענוח |
-| השוואה `=`, `<>`, `<`, `>`, `<=`, `>=` | ✓ | ישיר |
-| `AND`, `OR`, `NOT` | ✓ | ישיר |
-| `IS NULL` / `IS NOT NULL` | ✓ | ישיר |
-| `IN [list]` | ✓ | SQL IN; תחביר סוגריים `[...]` של Cypher נכתב מחדש ל-`(...)` |
-| `STARTS WITH` | ✓ | `starts_with(col, val)` |
-| `ENDS WITH` | ✓ | `col LIKE CONCAT('%', val)` |
-| `CONTAINS` | ✓ | `strpos(col, val) > 0` |
-| `=~` regex | ✓ | `regexp_like(col, pattern)` |
-| `exists(n.prop)` | ✓ | `(n.prop) IS NOT NULL` |
-| `EXISTS { MATCH … }` | ✓ | תת-שאילתת `EXISTS (SELECT 1 FROM …)` מתואמת |
-| `COUNT { MATCH … }` | ✓ | תת-שאילתת `(SELECT count(*) FROM …)` מתואמת |
-| `COLLECT { MATCH … RETURN x }` | ✓ | תת-שאילתת `ARRAY(SELECT x FROM …)` מתואמת |
-| `id(n)` | ✓ | המזהה השלם הקבוע של הצומת: זה ש-Bolt שולח עבורו ושפרוצדורת GDS מחזירה כ-`nodeId`. אין שני צמתים עם אותו מזהה, יהיו התוויות שלהם אשר יהיו. המפתח הוא מאפיין (`n._id`). `elementId(n)` הוא אותו מזהה כטקסט |
-| `labels(n)` | ✓ | `ARRAY['Label']` |
-| `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
-| `type(r)` | ✓ | נפתר בזמן קומפילציה למחרוזת-ליטרל `'REL_TYPE'`; ללא עמודת runtime |
-| `length(p)` | ✓ | `_t.hops` עבור נתיבי CTE רקורסיביים; `1` עבור נתיבי JOIN שטוחים |
-| `CASE WHEN … THEN … ELSE … END` | ✓ | ישיר (צורות searched ו-simple) |
-| GROUP BY משתמע | ✓ | פריטי RETURN לא-מצוברים הופכים למפתחות GROUP BY כאשר לפריט כלשהו יש אגרגט |
-
-### הקרנות מפה (Map Projections) {: #map-projections }
-
-| תחביר | מיפוי SQL |
-| -------- | ------------ |
-| `n { .prop1, .prop2 }` | `MAP(ARRAY['prop1','prop2'], ARRAY[n."prop1",n."prop2"])` |
-| `n { .* }` | `MAP(ARRAY[all props...], ARRAY[n."col",...])`, מורחב מהסכמה |
-| `n { .*, extra: expr }` | כל מאפייני הסכמה בתוספת מפתח בעל-שם; MAP משולב |
-| `n { key: expr }` | `MAP(ARRAY['key'], ARRAY[expr])` |
-
-**מאפייני אובייקט.** עמודה שמחזיקה אובייקט מוצהר (האובייקט המוטמע של טיפוס GraphQL מרוחק, או כל עמודה שנרשמה עם שדות אובייקט) היא מאפיין מסוג map: `RETURN n.address` מחזיר אותה כ-map, בכל צורה שהמנוע מחזיר אותה, והצומת `n` נושא אותה בין המאפיינים שלו. שדה GraphQL מרוחק שמצביע על טיפוס רשום, אובייקט אחד או רשימה, אינו מאפיין; מגיעים אליו דרך הקשר שלו.
-
-### פונקציות אגרגציה {: #aggregation-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `count(*)`, `count(x)` | ישיר |
-| `count(DISTINCT x)` | `count(DISTINCT x)` |
-| `collect(x)` | `array_agg(x)` |
-| `avg`, `sum`, `min`, `max` | ישיר |
-| `stDev(x)` | `stddev_samp(x)` |
-| `stDevP(x)` | `stddev_pop(x)` |
-| `percentileCont(x, p)` | `approx_percentile(x, p)` |
-| `percentileDisc(x, p)` | `approx_percentile(x, p)` |
-
-### פונקציות מחרוזת {: #string-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `toLower(x)` | `lower(x)` |
-| `toUpper(x)` | `upper(x)` |
-| `ltrim(x)`, `rtrim(x)`, `trim(x)` | ישיר |
-| `replace(x, a, b)` | ישיר |
-| `reverse(x)` | ישיר |
-| `split(x, d)` | ישיר |
-| `left(x, n)` | `left(x, n)` |
-| `right(x, n)` | `right(x, n)` |
-| `substring(x, start, len)` | `substr(x, start+1, len)` (אינדקס 0→1) |
-| `size(string)` | `char_length(string)` |
-| `size(list)` | `cardinality(list)` |
-
-### פונקציות המרת טיפוס {: #type-conversion-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `toString(x)` | `CAST(x AS VARCHAR)` |
-| `toInteger(x)` | `TRY_CAST(x AS BIGINT)` |
-| `toFloat(x)` | `TRY_CAST(x AS DOUBLE)` |
-| `toBoolean(x)` | `TRY_CAST(x AS BOOLEAN)` |
-| `toStringOrNull`, `toIntegerOrNull`, `toFloatOrNull`, `toBooleanOrNull` | וריאנטים של `TRY_CAST` |
-
-### פונקציות מתמטיות {: #math-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `log(x)` | `ln(x)` (לוג טבעי) |
-| `log2(x)` | `log2(x)` |
-| `range(start, end)` | `sequence(start, end)` |
-| `abs`, `sqrt`, `ceil`, `floor`, `round`, `sign` | מועברים כמו-שהם |
-
-### פונקציות רשימה {: #list-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `head(list)` | `element_at(list, 1)` |
-| `last(list)` | `element_at(list, -1)` |
-| `tail(list)` | `slice(list, 2, cardinality(list))` |
-| `isEmpty(list)` | `cardinality(list) = 0` |
-
-### List Comprehensions
-
-| תחביר | מיפוי SQL |
-| -------- | ------------ |
-| `[x IN list \| f(x)]` | `transform(list, x -> f(x))` |
-| `[x IN list WHERE p(x)]` | `filter(list, x -> p(x))` |
-| `[x IN list WHERE p(x) \| f(x)]` | `transform(filter(list, x -> p(x)), x -> f(x))` |
-| `any(x IN list WHERE p(x))` | `any_match(list, x -> p(x))` |
-| `all(x IN list WHERE p(x))` | `all_match(list, x -> p(x))` |
-| `none(x IN list WHERE p(x))` | `none_match(list, x -> p(x))` |
-| `single(x IN list WHERE p(x))` | `cardinality(filter(list, x -> p(x))) = 1` |
-| `reduce(acc = init, x IN list \| expr)` | `reduce(list, init, (acc, x) -> expr, acc -> acc)` |
-
-### Pattern Comprehensions
-
-| תחביר | מיפוי SQL |
-| -------- | ------------ |
-| `[(a)-[:R]->(b) \| b.prop]` | `ARRAY(SELECT b."prop" FROM ... WHERE a.fk = b.pk)` |
-| `[(a)-[]->(b:Label) \| b.prop]` | טיפוס-מוסק מהמודל; אותה צורת תת-שאילתת ARRAY |
-
-### תתי-שאילתות CALL מתואמות (Correlated) {: #correlated-call-subqueries }
-
-`CALL { WITH x MATCH (x)-[:R]->(n) RETURN n.prop AS alias }` מתורגם ל-`CROSS JOIN LATERAL (SELECT n."prop" AS alias FROM ... WHERE x."pk" = n."fk")`. כללים:
-
-- המשתנה מהיקף-חיצוני (`x`) חייב להופיע ב-`WITH`
-- משתנים מיובאים מרובים (`WITH a, b`) נתמכים
-- הקשר הראשון ב-MATCH הפנימי שמקורו הוא משתנה lateral-bound קובע את ה-`FROM` הפנימי ותנאי ה-join
-- בלוקי `CALL { ... }` ברמה-עליונה שאינם-מתואמים (ללא `WITH`) מטופלים על ידי `cypher_calls_to_sql_list`
-
----
-
-## כתיבות (Writes) {: #writes }
-
-Cypher תומכת בשלושה דפוסי כתיבה דרך נקודת הקצה `/data/cypher`, המבוצעים על ידי `provisa/cypher/write_translator.py`.
-
-| Cypher | SQL |
+| פסוקית | הערות |
 |---|---|
-| `CREATE (n:Label {props})` | `INSERT INTO catalog.schema.table (cols) VALUES (vals)` |
-| `MATCH (n:Label) WHERE … DELETE n` | `DELETE FROM catalog.schema.table WHERE …` |
-| `MATCH (n:Label) WHERE … SET n.prop = val, …` | `UPDATE catalog.schema.table SET col = val, … WHERE …` |
+| `MATCH`, `OPTIONAL MATCH` | תבניות של צמתים וקשרים עם תוויות, משתנים ומאפיינים בתוך התבנית |
+| `WHERE` | אחרי `MATCH`, `OPTIONAL MATCH` או `WITH` |
+| `RETURN`, `RETURN DISTINCT` | `*`, מאפיינים, ביטויים וכינויים |
+| `WITH` | מעבירה ערכים לחלק הבא של השאילתה, עם `WHERE`, `ORDER BY`, `SKIP` ו-`LIMIT` משלה |
+| `ORDER BY`, `SKIP`, `LIMIT` | `ASC` או `DESC` |
+| `UNION`, `UNION ALL` | |
+| `UNWIND` | הופכת רשימה לשורות |
+| `CALL { … }` | תת-שאילתה. התחילו אותה ב-`WITH x` כדי להשתמש במשתנה מהשאילתה החיצונית, והיא רצה פעם אחת לכל שורה |
+| `CALL db.labels()`, `db.relationshipTypes()`, `db.propertyKeys()` | מה שהגרף של התפקיד שלכם מחזיק |
 
-שמות מאפיינים ממופים לעמודות דרך הסרת קידומת-דומיין ופתרון alias; ערכים סקלריים של Cypher נכפים (coerced) לטיפוס העמודה היעד. גוף התגובה נושא ספירת `affected_rows`.
+### תבניות {: #patterns }
 
-המאפיין של צומת הוא השם המפורסם של העמודה שלו: הכינוי של העמודה כשיש לה כזה, אחרת השם לפי מוסכמת השמות, השם שבו GraphQL ו-SQL קוראים אותה, ב-`MATCH`, `RETURN`, `CREATE`, `SET` ו-`MERGE` באותו אופן.
+| תבנית | מתאימה ל |
+|---|---|
+| `(n)` | כל צומת שהתפקיד שלכם רשאי לראות |
+| `(n:Label)`, `(n:Domain:Label)` | השורות של טבלה אחת. הוסיפו את התחום כששני תחומים חולקים שם טבלה |
+| `(n:Domain)` | השורות של כל טבלה בתחום |
+| `(n:A\|B)` | צמתים עם אחת משתי התוויות |
+| `(n:Label {prop: value})` | צמתים עם ערך המאפיין הזה |
+| `(a)-[:TYPE]->(b)`, `(a)<-[:TYPE]-(b)` | קשר אחד, בכיוון שהחץ מצביע אליו |
+| `(a)-[r]->(b)`, `(a)-[r]-(b)` | קשר אחד מכל סוג, בכיוון אחד או בכל כיוון |
+| `(a)-[:TYPE*1..5]->(b)` | נתיב של קשר אחד עד חמישה |
+| `(a)-[:TYPE*]->(b)`, `[*2..]` | נתיב בלי גבול עליון, עד העומק המרבי (ראו [מגבלות](#limits)) |
+| `shortestPath(…)`, `allShortestPaths(…)` | לכל זוג קצוות, נתיב קצר ביותר אחד, או כל הנתיבים באורך הזה (ראו [מגבלות](#limits)). שני הקצוות צריכים תווית |
 
-שם שאינו מאפיין של התווית הוא null בכל מקום שבו הוא נקרא (`WHERE`, `RETURN`, `ORDER BY`, כל ביטוי), כפי שמאפיין חסר הוא ב-Neo4j. עמודה שהתווית אינה מפרסמת (עמודת אובייקט מנוהלת) או שהתפקיד אינו רשאי לראות נקראת באותו אופן, כ-null בלי סימן לכך שהיא קיימת. כתיבה אינה שקטה לעולם. `CREATE` או `SET` של שם כזה נדחה עם `<Label> has no property <name>`.
+אפשר לבדוק תווית בביטוי עם `n:Label` או `n IS :Label`.
 
-לכל צומת יש מאפיין מובנה אחד, `_id`, שהוא המפתח שלו. זה ערך עמודת המפתח, או במפתח מורכב זהות הצומת, `Label|v1|v2` (כל עמודת מפתח לפי סדר המפתח, ו-`|` או `\` בערך מוברחים ב-`\`). `_id` פועל ב-`WHERE`, ב-`RETURN` וב-`ORDER BY`, וכל צומת מודל שמוחזר נושא אותו בין המאפיינים שלו. לצומת שסשן גרף יצר אין מפתח שהצהרה כתבה. הוא נענה עם המאפיינים שניתנו לו (`CREATE (:X {prop: 42})` מחזיר `(:X {prop: 42})`), וה-`_id` שלו הוא הידית של הסשן עצמו עליו. במקום שבו עמודת `_id` של המקור היא המפתח, כמו באוסף MongoDB, המובנה קורא את אותו ערך.
+### ביטויים {: #expressions }
 
-כללים:
+דקדוק הביטויים הוא של openCypher. אפשר להשתמש בפרמטרים (`$name`, והישן יותר `{name}`), בחשבון, בהשוואה, ב-`IN`, `STARTS WITH`, `ENDS WITH`, `CONTAINS`, `=~` לביטויים רגולריים, `IS NULL`, `CASE`, וב-`AND`, `OR`, `XOR` ו-`NOT`. אפשר לכתוב רשימות ומפות, לגשת לפי אינדקס ולחתוך אותן.
 
-- התווית חייבת להיפתר בדיוק לטבלה רשומה אחת. תוויות דו-משמעיות או לא-ידועות הן שגיאות קשות; ללא התאמה מטושטשת (fuzzy). תוויות או טיפוסים חדשים לא ניתנים ליצירה דרך Cypher.
-- כל כתיבה נשערת (gated) על הגבלות הכתיבה של הטבלה היעד: התפקיד זקוק לזכות `write` ולהרשאה לפעולה, והעמודות הנכתבות חייבות להופיע בהרשאה. תפקיד שאין לו אותן נדחה בזמן קומפילציה.
-- מחבר המקור התומך חייב לתמוך ב-DML. מקורות read-only (פדרטיביים-Trino, Iceberg ללא מחבר Delta) דוחים כתיבות בזמן תרגום.
-- קשר המגובה במפתח זר או בעמודות על אחת מטבלאות הקצה שלו הוא לקריאה בלבד. כתיבה אליו נדחית בשמו.
-- קשר המגובה בטבלת junction רשומה ניתן לכתיבה כקשת. `CREATE (a)-[:TYPE]->(b)` מכניס את שורת ה-junction כששני הקצוות כבר הותאמו בהצהרה; `DELETE` של קשת כזו מוחק את השורה; `SET` של המאפיינים שלה מעדכן אותה. הכתיבה מנוהלת בדיוק כמו כל כתיבה אחרת על טבלת ה-junction: הגבלות כתיבה, כללי שורות, מסכות והקבלה של התפקיד חלים כולם. טיפוס קשר שהמודל אינו רושם, או כזה שרשום בין תוויות אחרות משני הצמתים שהוא מחבר, נדחה בשמו. שני צמתי הקצה חייבים להיות מותאמים באותה הצהרה; כתיבת קשר לעולם אינה יוצרת את צמתי הקצה שלה.
-- כתיבות רצות דרך צינור הכתיבה המלא: הזרקת RLS ו-hooks לאחר-מוטציה (ביטול תוקף מטמון-תגובה, סימון-מיושן של materialized-view, אירועי שינוי Kafka, טעינה מחדש של טבלה חמה).
-- `MERGE` נכתב מחדש ל-MATCH ואחריו CREATE תחת אותם כללי כתיבה שלמעלה. זו כתיבת מודל מנוהלת כשתווית התוצאה נוקבת בטבלת מודל אחת בדיוק, ואפמרלית אחרת.
-- `DETACH DELETE` של צומת מודל מנוהל כשהתווית שלו נוקבת בטבלת מודל אחת בדיוק וכל קשר שהוא מנתק הוא שורת junction רשומה. קשר מפתח זר אינו ניתן לניתוק ונדחה בשמו.
-- `REMOVE n:Label` מסיר תווית סשן מצומת. `REMOVE` של מאפייני צומת מודל נדחה.
+| צורה | דוגמה |
+|---|---|
+| תת-שאילתות | `EXISTS { MATCH … }`, `COUNT { MATCH … }`, `COLLECT { MATCH … RETURN x }` |
+| היטל מפה | `n { .name, .* , extra: expr }` |
+| הבעת רשימה | `[x IN list WHERE x > 1 \| x * 2]` |
+| הבעת תבנית | `[(a)-[:R]->(b) \| b.name]` |
+| כמתים | `any`, `all`, `none`, `single`, כמו ב-`any(x IN list WHERE x > 1)` |
+| צמצום | `reduce(total = 0, x IN list \| total + x)` |
+
+`RETURN` או `WITH` שמחזיק אגרגט מקבץ לפי הפריטים האחרים שלו.
+
+### פונקציות {: #functions }
+
+| סוג | פונקציות |
+|---|---|
+| אגרגט | `count`, `sum`, `avg`, `min`, `max`, `collect`, `stDev`, `stDevP`, `percentileCont`, `percentileDisc` |
+| גרף | `id`, `elementId`, `labels`, `type`, `keys`, `properties`, `nodes`, `relationships`, `startNode`, `endNode`, `length` |
+| רשימה | `size`, `head`, `last`, `tail`, `range`, `reverse`, `isEmpty`, `toStringList`, `toIntegerList`, `toFloatList`, `toBooleanList` |
+| מחרוזת | `toLower`, `toUpper`, `trim`, `ltrim`, `rtrim`, `btrim`, `left`, `right`, `substring`, `replace`, `reverse`, `split`, `size`, `normalize` |
+| המרה | `toString`, `toInteger`, `toFloat`, `toBoolean`, כל אחת עם צורת `OrNull`, ו-`valueType` |
+| מתמטיקה | `abs`, `ceil`, `floor`, `round`, `sign`, `sqrt`, `exp`, `log`, `log10`, `log2`, `rand`, `isNaN`, `e`, `pi` והפונקציות הטריגונומטריות |
+| תאריך ושעה | `date`, `datetime`, `localdatetime`, `time`, `localtime`, `duration`, `timestamp`, `date.truncate` ואחיותיה, `duration.between`, `duration.inMonths`, `duration.inDays`, `duration.inSeconds`, `datetime.fromEpoch`, `datetime.fromEpochMillis` |
+| אחרות | `coalesce`, `nullIf`, `exists`, `point`, `randomUUID` |
+
+`log` הוא הלוגריתם הטבעי. `substring` סופרת מ-0. פונקציה שאין ב-Cypher נדחית, גם כשלמנוע שמתחת יש פונקציה בשם הזה.
+
+### שמות ומפתחות {: #names-and-keys }
+
+המאפיין של צומת הוא השם המפורסם של העמודה שלו: הכינוי כשיש לעמודה כינוי, ואחרת השם ש-GraphQL ו-SQL קוראים אותה לפיו. אותו שם עובד בכל פסוקית.
+
+קריאה של שם שאינו מאפיין של התווית נותנת null, כמו ב-Neo4j. עמודה שהתפקיד שלכם לא יכול לראות נקראת באותו אופן, בלי סימן לכך שהיא קיימת. כתיבה אליה נדחית עם `<Label> has no property <name>`.
+
+לכל צומת יש מאפיין מובנה אחד, `_id`, שהוא המפתח שלו. במפתח מורכב זו הזהות של הצומת, `Label|v1|v2`, עם כל עמודת מפתח בסדר המפתח ועם `\` לפני כל `|` או `\` שבתוך ערך. אפשר להשתמש ב-`_id` ב-`WHERE`, `RETURN` ו-`ORDER BY`.
+
+`id(n)` הוא דבר אחר: מספר שלם קבוע שאף צומת אחר אינו חולק, לא משנה מה התווית שלו. Bolt שולח את אותו מספר, ואלגוריתם גרף מחזיר אותו כ-`nodeId`. `elementId(n)` הוא המזהה הזה כטקסט.
+
+עמודה שמחזיקה אובייקט היא מפה, ולכן `RETURN n.address` נותן לכם מפה. שדה GraphQL שמצביע על סוג רשום הוא קשר, ומגיעים אליו במעקב אחריו.
+
+### חיפוש טקסט {: #search-text }
+
+אפשר לחפש בתווית לפי טקסט כשלטבלה שלה יש עמודות עם התגית `natural_language` שהתפקיד שלכם קורא בלי מיסוך. `SHOW INDEXES` מפרט כל אינדקס בשמו. אינדקס של צמתים הוא התווית עם התחום שלה, מחוברים ב-`_`, ואחריהם `_fulltext`; לקשרים של junction יש אינדקס בשם `<TYPE>_rel_fulltext`.
+
+```cypher
+CALL db.index.fulltext.queryNodes('SalesAnalytics_Orders_fulltext', '+late delivery', {limit: 10})
+YIELD node, score
+RETURN node, score
+```
+
+מחרוזת החיפוש נכתבת כמו ש-Lucene כותב אותה: `+` דורש מילה ו-`-` פוסל מילה. השורות מדורגות לפי משמעות וגם לפי מילת מפתח, הטובות ביותר ראשונות. `db.index.fulltext.queryRelationships` עושה את אותו הדבר לקשרים ומניבה `relationship` ו-`score`. שתיהן מקבלות `skip` ו-`limit`.
 
 ---
 
-## גישת פרוטוקול {: #protocol-access }
+## כתיבה {: #write }
 
-Cypher מגיעה לאותו צינור מנוהל על פני שתי תעבורות:
+כתיבת Cypher הולכת לאחד משני מקומות. שינויים בשורות של המודל שלכם נשמרים במקור. כל השאר נשמר ב[סשן הגרף](#graph-session) שלכם, שם רק אתם רואים אותו.
 
-- **HTTP.** `POST /data/cypher` עם גוף JSON (`{"query": "...", "params": {...}}`). מחזיר שורות מוקלדות, או `affected_rows` עבור כתיבות. משתני גרף בסעיף `RETURN` מסודרים כ-JSON: nodes נושאים `id`, `label`, `tableLabel`, ו-`properties`; edges נושאים `identity`, `start`, `end`, `type`, `properties`, `startNode`, ו-`endNode`; paths נושאים `nodes`, `edges`, ו-`length`/`hops`. commands רשומים ניתנים לקריאה גם כאן דרך `CALL fn(args) YIELD col1, col2`, וארגומנטים פוזיציוניים ממופים לשמות הארגומנטים המוצהרים של ה-command לפי סדר.
-- **Bolt.** שרת פרוטוקול בינארי תואם-Neo4j (קודק PackStream, framing מפוצל-chunk) המאפשר ל-Neo4j Browser, Bloom, ולדרייברי Bolt להריץ Cypher על פני הגרף הפדרטיבי. הוא מתחיל כאשר `PROVISA_BOLT_PORT` מוגדר לערך שאינו-אפס וכבוי כברירת מחדל; הגדירו `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY` עבור TLS. אימות Bolt ממפה principal למשתמש ומסד-נתונים לתפקיד: `SHOW DATABASES` מציג רשומה אחת לכל זוג (תצוגה × תפקיד), בשם `provisa_<role>` (דומייני עסקים) או `provisa_ops_<role>` (עם דומייני system/meta/ops); `:use` בוחר את התפקיד והתצוגה הפעילים. קשרים מקבלים מזהי integer מתמידים דרך טבלת `rel_ids`, המשקפת את עיצוב `node_ids`. commands רשומים ניתנים לקריאה עם `CALL command(args)`, וארגומנטים פוזיציוניים ממופים לשמות הארגומנטים המוצהרים לפי סדר; פרוצדורות `CALL dbms.*` / `CALL db.*` מקבלות עדיפות.
+| אתם כותבים | לאן זה הולך |
+|---|---|
+| `CREATE (n:Customer {name: 'Ada'})`, תווית שנוקבת בטבלה | שורה חדשה במקור |
+| `CREATE (n:Note {text: 'call back'})`, תווית שאין במודל | הסשן שלכם |
+| `SET n.name = 'Ada'`, עמודה של הטבלה של הצומת | המקור |
+| `SET n.score = 7`, מאפיין שאין לטבלה | הסשן שלכם, נשמר לצד הצומת |
+| `SET n:Vip` | הסשן שלכם, כסימון על הצומת |
+| `CREATE (a)-[:TYPE]->(b)`, סוג ששמור בטבלת junction, בין שני צמתים של המודל | שורת junction חדשה |
+| `CREATE (a)-[:NOTED]->(b)`, סוג שאין במודל | הסשן שלכם |
 
-### אנליטיקת גרף {: #graph-analytics }
+הצהרה אחת יכולה לעשות את שני הדברים. ב-`CREATE (c:Customer {name: 'Ada'})-[:HAS_NOTE]->(:Note {text: 'new'})`, הלקוח הוא שורה במקור והשאר נשאר בסשן שלכם.
+
+### כתיבה לטבלאות שלכם {: #write-to-your-tables }
+
+```cypher
+CREATE (n:Customer {name: 'Ada', region: 'East'}) RETURN n
+
+MATCH (n:Customer) WHERE n.region = 'East' SET n.tier = 'gold'
+
+MATCH (n:Customer {name: 'Ada'}) DELETE n
+
+MATCH (c:Customer {name: 'Ada'}), (p:Product) WHERE p.sku IN ['A1', 'A2']
+CREATE (c)-[:FAVOURITE {since: 2026}]->(p)
+```
+
+אתם צריכים את הזכות `write` והרשאה לפעולה שמכסה את העמודות שאתם כותבים. כללי שורות ומיסוך חלים כמו על כל כתיבה אחרת, והמקור צריך לקבל כתיבות: מקור לקריאה בלבד דוחה אותן.
+
+לקשרים ולמחיקות יש כללים משלהם:
+
+- קשר ששמור בטבלת junction אפשר ליצור, לשנות ולמחוק. הכתיבה הולכת לשורת ה-junction ומנוהלת ככתיבה לאותה טבלה.
+- קשר שמגיע ממפתח זר אפשר רק לקרוא. כדי לשנות אותו, קבעו את עמודת המפתח על הצומת שמחזיק אותה.
+- `DETACH DELETE` מוחק את השורה ואת שורות ה-junction שמקשרות אותה לאחרות. הוא נדחה כשלצומת יש קשר שמגיע ממפתח זר, כדי ששום שורה אחרת לא תישאר מצביעה על כלום.
+- `REMOVE` של עמודה נדחה. השתמשו ב-`SET n.column = null`.
+
+כתיבה גם מנקה את התשובות במטמון שהיא הופכת למיושנות, מרעננת את הרפליקות והטבלאות החמות שתלויות בשורה, ושולחת את אירועי השינוי של הטבלה.
+
+### MERGE
+
+`MERGE` מחפש את התבנית ויוצר אותה כששום דבר לא מתאים. `ON CREATE SET` ו-`ON MATCH SET` רצים במקרה שכל אחד נוקב בו.
+
+```cypher
+MERGE (c:Customer {email: 'ada@example.com'})
+ON CREATE SET c.name = 'Ada'
+ON MATCH SET c.tier = 'gold'
+```
+
+החיפוש והיצירה הם שני צעדים. אם שני אנשים מריצים את אותו `MERGE` באותו רגע, שניהם עלולים לא למצוא דבר ושניהם עלולים ליצור שורה. שימו אילוץ ייחודיות על העמודה במקור כשזה חשוב.
+
+---
+
+## סשן גרף {: #graph-session }
+
+יש לכם סשן גרף אחד, משותף לחיבורי ה-Bolt, לבקשות ה-HTTP ולקריאות ה-MCP שלכם. צמתים, קשרים, תוויות ומאפיינים שאתם מוסיפים שם גלויים רק לכם. אתם קוראים אותם לצד נתוני המודל שלכם באותה שאילתה, והמקור לא רואה אותם לעולם.
+
+### יצירת צמתים {: #create-nodes }
+
+תנו לצומת כל תווית שאין במודל, כמה תוויות או אף אחת:
+
+```cypher
+CREATE (:Note {text: 'follow up tomorrow'})
+CREATE (:Note:Urgent {text: 'call today'})
+CREATE ({text: 'no label at all'})
+```
+
+גם צומת עם שתי תוויות של המודל הוא שלכם בלבד, כי שום שורה לא יכולה להשתייך לשתי טבלאות. אי אפשר להשתמש בשם של תחום לבדו כתווית. תחומים הם סגורים, ולכן שום דבר בסשן לא יכול להיראות כנתונים מנוהלים.
+
+### יצירת קשרים {: #create-relationships }
+
+לקשר בסשן שלכם יכול להיות כל סוג והוא יכול לחבר כל שני צמתים, שלכם או מהמודל:
+
+```cypher
+MATCH (c:Customer {id: 42})
+CREATE (c)-[:HAS_NOTE]->(:Note {text: 'call back'})
+```
+
+ואז קראו לרוחב שניהם:
+
+```cypher
+MATCH (c:Customer)-[:HAS_NOTE]->(n:Note) RETURN c.name, n.text
+```
+
+הלקוח נקרא תחת כללי השורות והמיסוך של התפקיד שלכם, כמו תמיד.
+
+### קביעת תוויות ומאפיינים {: #set-labels-and-properties }
+
+`SET n:Label` מוסיף תווית לכל צומת. על צומת של המודל זה סימון בסשן שלכם, ו-`labels(n)` מפרט אותו אחרי התוויות של המודל. `REMOVE n:Label` מסיר אותו.
+
+מאפיין שאין לטבלה נשמר בסשן שלכם לצד הצומת. כל הצהרה מאוחרת יותר קוראת אותו. על צמתים וקשרים שלכם אפשר גם להחליף את כל המאפיינים עם `SET n = {…}` או להוסיף כמה עם `SET n += {…}`.
+
+### מחיקה {: #delete }
+
+`DELETE` מסיר צמתים וקשרים שלכם. צומת שעדיין יש לו קשרים נדחה, כמו ב-Neo4j; `DETACH DELETE` מסיר אותם איתו. אפשר למחוק כמה דברים בבת אחת: `DETACH DELETE n, r`.
+
+אם הצהרה נכשלת, מה שהיא כתבה לסשן שלכם מבוטל. שורה שהיא כבר שמרה במקור נשארת שמורה, והשגיאה אומרת זאת.
+
+### אינדקס למה שאתם מוסיפים {: #index-what-you-add }
+
+סשן גדול נקרא מהר יותר עם אינדקס:
+
+```cypher
+CREATE INDEX note_day IF NOT EXISTS FOR (n:Note) ON (n.day)
+```
+
+`FOR ()-[r:HAS_NOTE]-() ON (r.day)` יוצר אינדקס למאפיין של קשר. `SHOW INDEXES` מפרט את האינדקסים של הסשן ו-`DROP INDEX note_day` מסיר אחד. האינדקסים האלה מיועדים לתוויות ולסוגים שלכם. תווית של המודל נדחית, כי האינדקסים שלה שייכים למקור.
+
+### לשמור עליו, לשמור אותו או לנקות אותו {: #keep-it-save-it-or-clear-it }
+
+הסשן שלכם נשמר `temp_tables.graph_session_retention_days` ימים אחרי השימוש האחרון בו. הוא מסתיים מוקדם יותר אם אתם מנקים אותו או אם הזכויות שלכם משתנות.
+
+אפשר לשמור אותו כסקריפט Cypher ולהריץ את הסקריפט אחר כך כדי לבנות אותו מחדש. בדף Cypher יש כפתור לכל אחת מהפעולות, ליד הרשימה של מה שהסשן מחזיק. על HTTP:
+
+| בקשה | מה היא עושה |
+|---|---|
+| `GET /data/cypher/session` | מפרטת את התוויות ואת סוגי הקשרים שיש לכם, עם הספירות שלהם |
+| `GET /data/cypher/session/script` | מחזירה את ההצהרות שבנו את הסשן, עם הפרמטרים שלהן ממולאים |
+| `DELETE /data/cypher/session` | מנקה אותו |
+
+לקוח MCP יכול לנקות אותו עם כלי. ל-Bolt אין פרוצדורה לזה.
+
+טבלאות זמניות של SQL הן דבר נפרד: כל אחת שייכת לחיבור שלה.
+
+---
+
+## ניתוח גרפים {: #graph-analytics }
 
 אלגוריתמים על גרפים רצים דרך הפרוצדורות של ספריית Graph Data Science של Neo4j, שנקראות עם `CALL` ב-HTTP או ב-Bolt בשמות שלהן ב-Neo4j. הטילו גרף בעל שם, הריצו עליו אלגוריתם, ואז התאימו את התשובה לצמתים שלכם.
 
 | פרוצדורה | מה היא עושה |
 | --- | --- |
 | [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | מטילה גרף משתי שאילתות Cypher: אחת מחזירה את ה-`id` של כל צומת, והשנייה את ה-`source` וה-`target` של כל קשר |
-| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | מטילה את כל הצמתים של התוויות שציינתם ואת הקשרים מהסוגים שציינתם ביניהם. כתבו תווית עם הדומיין שלה, כמו `'PetStore:Pets'` |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | מטילה את כל הצמתים של התוויות שציינתם ואת הקשרים מהסוגים שציינתם ביניהם. כתבו תווית של המודל עם התחום שלה, כמו `'PetStore:Pets'`. גם תוויות וסוגים מסשן הגרף שלכם עובדים, לבדם או לצד אלה של המודל, ו-`'*'` לוקח הכול |
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | מציגה את רשימת הגרפים שהטלתם |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | מסירה גרף מוטל |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | נותנת ציון לכל צומת לפי הקשרים שמובילים אליו |
@@ -243,12 +313,11 @@ Cypher מגיעה לאותו צינור מנוהל על פני שתי תעבור
 | [`apoc.path.spanningTree`](https://neo4j.com/docs/apoc/current/overview/apoc.path/apoc.path.spanningTree/) | נותנת מסלול אחד לכל צומת שצומת ההתחלה מגיע אליו, לפי סוג קשר, תווית ועומק |
 | [`apoc.algo.dijkstra`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.dijkstra/) | מוצאת את המסלול הזול ביותר בין שני צמתים, לפי מאפיין קשר שתציינו |
 | [`apoc.algo.allSimplePaths`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.allSimplePaths/) | נותנת כל מסלול בין שני צמתים שאינו מבקר באף צומת פעמיים, עד לאורך שתציינו |
-| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | מריצה את `gds.pageRank` ושומרת את הציון של כל צומת כמאפיין על הצומת, בסשן הגרף שלכם |
-| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | מריצה את `gds.wcc` ושומרת את הרכיב של כל צומת כמאפיין על הצומת, בסשן הגרף שלכם |
+| `gds.<algorithm>.write` | מריצה אחד מהאלגוריתמים מ-`gds.pageRank` עד `gds.kcore` ושומרת את התוצאה של כל צומת כמאפיין על הצומת, בסשן הגרף שלכם. `gds.pageRank.write` ו-`gds.louvain.write` הן שתיים מהן |
 | `gds.util.asNode` | מחזירה את הצומת ש-`nodeId` מייצג |
 | `gds.util.asNodes` | מחזירה את הצמתים שרשימה של ערכי `nodeId` מייצגת, לפי סדר הרשימה |
 
-לכל אלגוריתם שלושת המצבים האלה. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. ל-`gds.pageRank` ול-`gds.wcc` יש מצב רביעי: `gds.pageRank.write` ו-`gds.wcc.write` שומרות את התוצאה כמאפיין על הצמתים עצמם, בתוך [סשן הגרף](#graph-session) שלכם. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` ו-`gds.spanningTree` פועלות רק על קשרים לא מכוונים, כמו ב-Neo4j: הטילו אותם עם `gds.graph.project` ו-`{orientation: 'UNDIRECTED'}`. פרוצדורת GDS שאינה בטבלה נדחית בשמה.
+לכל אלגוריתם שלושת המצבים האלה. `gds.pageRank.stream` מחזירה שורה לכל צומת, `gds.pageRank.stats` מחזירה סיכום של הריצה, ו-`gds.pageRank.mutate` שומרת את התוצאה כמאפיין בגרף המוטל. לאלגוריתמים מ-`gds.pageRank` עד `gds.kcore`, שמחזירים ערך אחד לכל צומת, יש מצב רביעי: `write`, כמו ב-`gds.pageRank.write`, שומר את התוצאה כמאפיין על הצמתים עצמם, בתוך [סשן הגרף](#graph-session) שלכם. הוא מחזיר את העמודות של `mutate`, עם `writeMillis` במקום `mutateMillis`. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` ו-`gds.spanningTree` פועלות רק על קשרים לא מכוונים, כמו ב-Neo4j: הטילו אותם עם `gds.graph.project` ו-`{orientation: 'UNDIRECTED'}`. פרוצדורת GDS שאינה בטבלה נדחית.
 
 פרוצדורות הדמיון והמסלולים שונות מכך בארבעה דברים. ל-`gds.shortestPath.dijkstra` ול-`gds.dfs` אין מצב `stats`, ול-`gds.allShortestPaths` יש רק `stream`. ה-`mutate` שלהן מוסיף קשרים לגרף המוטל, מהסוג ש-`mutateRelationshipType` נוקב בו. `gds.knn` משווה מאפייני צומת ש-`mutate` קודם שמר, כי היטל אינו מכיל אחרים. כל קשר נחשב למרחק של 1. שלוש פרוצדורות ה-`apoc` אינן צריכות היטל: הן עוקבות אחר הקשרים שהתפקיד שלכם רשאי לראות.
 
@@ -308,106 +377,26 @@ CALL gds.graph.drop('companions') YIELD graphName
 
 ---
 
-## סשן גרף {: #graph-session }
+## מגבלות {: #limits }
 
-לכל principal יש סשן גרף אחד, שמשותף לחיבורי ה-Bolt שלו, לבקשות Cypher ב-HTTP ולקריאות MCP. בתוך הסשן הזה אפשר ליצור צמתים וקשרים שקיימים רק בסשן, גלויים ל-principal הזה בלבד, ולקרוא אותם לצד נתוני המודל המנוהלים באותה שאילתה.
+**נתיב בלי גבול נעצר בעומק המרבי.** תבנית בלי גבול עליון (`[*]`, `[*2..]` או `shortestPath` בלי גבול) הולכת עד 1,000 קשרים כברירת מחדל. שום נתיב לא משתמש בקשר פעמיים, ולכן ברוב הנתונים ההליכה מסתיימת הרבה לפני כן. הליכה שמגיעה למרב ויכלה להמשיך נכשלת עם `variable-length path exceeded the maximum depth 1000`; לעולם לא תקבלו תשובה שנחתכה בשקט. כתבו גבול עליון, כמו `[*..10]`, כשאתם יודעים כמה עמוקים הנתונים שלכם.
 
-### יצירת צמתים אפמרליים {: #creating-ephemeral-nodes }
+מפעיל קובע את המרב עם `server.limits.graph_depth_limit`, או עם משתנה הסביבה `PROVISA_GRAPH_DEPTH_LIMIT`. הוא נכנס לתוקף בשאילתה הבאה, ונתיבי המאפיינים של SPARQL חולקים אותו.
 
-`CREATE` שנוקב בתווית שהמודל אינו רושם מפיק צומת אפמרלי. התוויות עוקבות אחר אותה מוסכמת `Domain:Table` כמו צמתי המודל, עם דומיין שמור אחד, `Session`:
-
-```cypher
-CREATE (:Session:Note {text: 'follow up tomorrow'})
-CREATE (:Note {text: 'draft'})           -- resolves to Session:Note
+```yaml
+server:
+  limits:
+    graph_depth_limit: 200
 ```
 
-התווית החופשית הראשונה ב-`CREATE` הופכת לטבלת האחסון של הצומת בדומיין הסשן. כל תווית נוספת היא תג: היא נכנסת לטבלת `node_labels` של הסשן כך ש-`MATCH (n:Tag)` מוצא את הצומת ו-`labels(n)` מפרט את כל התוויות שלו. `CREATE` שנוקב בתווית דומיין נדחה בשמו; צמתי סשן לעולם אינם מצטרפים לדומיין מנוהל.
+**נתיב קצר ביותר הוא הקצר ביותר שהנתונים שלכם מחזיקים.** לכל זוג קצוות, `shortestPath` נותן נתיב אחד עם מספר הקשרים הקטן ביותר, ו-`allShortestPaths` נותן את כל הנתיבים באורך הזה. גבול תחתון (`[*2..5]`) או `WHERE` על הנתיב (`length(p) >= 2`) מתקיים קודם, והתשובה היא הנתיב הקצר ביותר שמקיים אותו. בין שתי תוויות נסרק כל מסלול במודל שלכם בתוך מגבלת הצעדים, ולכן שני זוגות יכולים להיות מחוברים דרך סוגי קשר שונים. שני קשרים בין אותם צמתים הם שני נתיבים: `allShortestPaths` מחזיר שורה לכל אחד.
 
-`CREATE` שנוקב בטבלת מודל אחת בדיוק וללא תוויות חופשיות הוא כתיבת מודל מנוהלת, כמו קודם.
+**לחיפוש של נתיב קצר ביותר יש מגבלת גודל.** משפט אחד יכול להחזיק 180 קריאות, וחיפוש בין שתי תוויות שצריך יותר מתקדם רק מספר צעדים שהן מספיקות לו. אם נתיב ארוך יותר עדיין יכול להתקיים, השאילתה נכשלת עם `variable-length path exceeded the maximum depth N`, כש-N הוא מספר הצעדים שנסרקו. שאילתה שלא יכולה לדווח על כך, כמו שאילתה עם `ORDER BY` או חיפוש בתוך `CALL { }`, נדחית לפני שהיא רצה. כתבו מגבלת צעדים (`[*..4]`) או נקבו בסוגי הקשר כדי לחפש פחות.
 
-### יצירת קשרים אפמרליים {: #creating-ephemeral-relationships }
+**נתיב קצר ביותר בין שתי תוויות צריך מפתחות לא ממוסכים.** החיפוש מחבר כל צעד לבא אחריו לפי המפתחות הראשיים של הצמתים. תפקיד שקורא אחד מהמפתחות האלה ממוסך נדחה עם `V005`, חוץ מהמקרה שבו למודל יש מסלול יחיד בין שתי התוויות והוא נותן לכל זוג לכל היותר נתיב אחד.
 
-קשר אפמרלי יכול לשאת כל שם טיפוס. כששם הטיפוס שלו תואם טיפוס junction רשום ושני צמתי הקצה הם צמתי מודל שהותאמו, זו כתיבת junction מנוהלת (ראו §כתיבות). כל קשר אחר, עם קצה אפמרלי אחד או עם טיפוס שהמודל אינו רושם, הוא בהיקף הסשן.
+**`shortestPath` נמצא ב-`MATCH`.** כתבו `MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN length(p)`. אי אפשר לקרוא לו בתוך `RETURN` או `WHERE`.
 
-```cypher
-MATCH (c:Customer {id: 42})
-CREATE (n:Note {text: 'call back'})
-CREATE (c)-[:HAS_NOTE]->(n)
-```
+**לקשר של מפתח זר אין מאפיינים.** `r.since` על קשר כזה הוא null. רשמו טבלת junction כשלקישור עצמו יש מה לומר. העמודות האחרות שלה הופכות למאפיינים של הקשר, ו-`WHERE` על אחת מהן מצמצם אחרי אילו קשרים עוקבים.
 
-שורת `Customer` מנוהלת; ה-`Note` וה-`HAS_NOTE` הם של הסשן בלבד.
-
-### קריאת נתוני סשן לצד נתונים מנוהלים {: #reading-session-data-beside-governed-data }
-
-`MATCH` על תווית עם התאמות סשן מתרחב וכולל את ההתאמות האלה לצד שורות המודל, תחת הממשל של התפקיד. תוויות בלי התאמות סשן מהודרות בדיוק כמו קודם, ושום דבר אינו משתנה לסשן שאינו מחזיק אובייקטים אפמרליים.
-
-```cypher
-MATCH (c:Customer)-[:HAS_NOTE]->(n:Note) RETURN c.name, n.text
-```
-
-אם הסשן מחזיק צמתי `Note`, זה מחזיר לקוחות מהמודל מצורפים להערות הסשן שלהם. שורות `Customer` המנוהלות נקראות תחת כללי השורות והמסכות של התפקיד כמו תמיד.
-
-`labels(n)` על צומת מודל מחזיר את `Domain:Table` שלו בתוספת כל תג סשן שהוספתם עם `SET n:Tag`. על צומת אפמרלי הוא מחזיר את התוויות ש-`CREATE` נתן לו.
-
-### הוספה והסרה של תוויות על צמתים חיים {: #adding-and-removing-labels-on-live-nodes }
-
-`SET n:Label` מוסיף תווית לכל צומת בסשן. על צומת מודל הוא רושם תג סשן; המודל עצמו אינו משתנה. `REMOVE n:Label` מסיר תג סשן מצומת מודל, או כל תווית מצומת אפמרלי. כתיבות תוויות על צמתי מודל מסתיימות עם הסשן.
-
-### היקף הסשן {: #session-scope }
-
-הסשן שייך ל-principal בכל משטח: Bolt, Cypher ב-HTTP ו-MCP. הוא נשמר לכל principal ונשמר למשך `temp_tables.graph_session_retention_days` אחרי השימוש האחרון בו. הוא מסתיים כש-principal מנקה אותו, כשהזכויות של ה-principal משתנות, או כשתקופת השמירה פוקעת.
-
-טבלה זמנית של SQL שייכת לחיבור שלה עצמו ואינה חלק מסשן הגרף; רק סשן הגרף משותף בין החיבורים של principal.
-
-### ניקוי הסשן {: #clearing-the-session }
-
-נקו את הסשן מעמוד Cypher (`DELETE /data/cypher/session`) או דרך כלי ה-MCP. ל-Bolt אין פרוצדורה לכך.
-
----
-
-## מגבלות {: #limitations }
-
-### אילוצי עיצוב {: #design-constraints }
-
-1. **פסוקיות כתיבה נתמכות:**
-   - `CREATE`
-   - `MATCH … SET`
-   - `MATCH … DELETE`
-   - `MERGE`
-   - `DETACH DELETE`
-
-   כל אחת מבוצעת ככתיבת טבלה מנוהלת. `MERGE` מריץ MATCH ואחריו CREATE תחת אותם כללי כתיבה. `DETACH DELETE` מנוהל כשלצומת יש יעד מודל מדויק וכל קשר מנותק הוא junction רשום. `REMOVE n:Label` מסיר תווית סשן; `REMOVE` של מאפייני צומת מודל נדחה. פרוצדורות APOC אינן נתמכות.
-
-2. **מאפייני קשר קיימים רק בקשתות מגובות junction.** קשת שמוצהרת על זוג עמודות של מפתח זר קיימת רק כמטא-נתוני צירוף במודל ואינה שומרת תכונות, ולכן `WHERE r.since > 2020` או `RETURN r.weight` חסרי משמעות עליה. קשת שמוצהרת על טבלת צומת כן נושאת אותן. שאר העמודות של טבלת הקישור הן מאפייני הקשר, ו-`RETURN r` מחזיר אותן. `WHERE` על אחת מהן מהודר לפרדיקט על ה-alias של הצומת, ולכן הוא מגביל את המעבר עצמו במקום לסנן שורות אחרי ההרכבה. טבלת הצומת מוסרת מצד הצמתים של סכמת הגרף, כי כאן היא קשת, ובכל מקום אחר טבלה.
-
-3. **מעבר דו-כיווני** `(a)-[]-(b)` נכתב מחדש כ-UNION ALL קדימה ואחורה של כל קשר מכוון תואם במודל. לכל קשר במודל יש כיוון, והתחביר הדו-כיווני הוא קיצור שמתרחב לשני הכיוונים. הענפים הנוספים נפלטים ברמה החיצונית ביותר של השאילתה. תבנית MATCH מאוחרת יותר באותה שאילתה אינה משוכפלת בין הענפים, וזה מגביל תבניות דו-כיווניות בשאילתה עם כמה פסוקיות MATCH.
-
-4. **נתיב לא-חסום נעצר בעומק המרבי.** דפוס אורך-משתנה בלי גבול עליון (`[*]`, `[*2..]`, או `shortestPath` לא-חסום) עובר עד העומק המרבי, 1000 hops כברירת מחדל. מעבר אינו לוקח את אותו קשר פעמיים באותו נתיב, ולכן בגרף סופי הוא מסתיים מעצמו. המגבלה היא רשת ביטחון. מעבר שמגיע אליה ועדיין יכול להמשיך נכשל עם `variable-length path exceeded the maximum depth 1000`; לעולם לא תקבלו תשובה שנחתכה בשקט. כתבו גבול עליון (`[*..10]`) כשאתם יודעים כמה עמוק הנתונים הולכים.
-
-   המרבי הוא הגדרת המפעיל `server.limits.graph_depth_limit` (משתנה הסביבה `PROVISA_GRAPH_DEPTH_LIMIT`). היא נכנסת לתוקף לשאילתה הבאה, ונתיבי מאפיין של SPARQL חולקים אותה.
-
-   ```yaml
-   server:
-     limits:
-       graph_depth_limit: 200
-   ```
-
-### הערות התנהגות {: #behaviour-notes }
-
-5. **`shortestPath` על נתיבים שאינם-self-referential משתמש ב-JOIN שטוח בלי סידור hops.** כשטיפוסי ההתחלה והסיום שונים ובסכמה אין קשר self-referential, המתרגם פולט שרשרת JOIN שטוחה לאורך נתיב הסכמה הקצר ביותר. נתיב הקוד הזה לא עוקב אחרי hops, ולכן הוא לא פולט `ORDER BY hops`. התוצאה היא נתיב הסכמה הקצר ביותר מבחינה מבנית. הוא עשוי להיות שונה מהנתיב הקצר ביותר דרך הנתונים על פני כמה שורות.
-
-6. **נתיבי סכמה מרובים מייצרים `UNION ALL`.** כאשר שני נתיבי סכמה בעלי אותה ספירת-hop מחברים את אותם טיפוסי התחלה וסיום (למשל `Person -[WORKS_AT]-> Company` ו-`Person -[MANAGES]-> Company`), שניהם נפלטים כענפי `UNION ALL`. הסרת כפילויות של שורות המופיעות בשני הענפים אינה מבוצעת.
-
-7. **`RelationshipMapping` אחד לכל צירוף מקור→יעד וצירוף rel_type.** אם שני שדות GraphQL על אותו טיפוס מקור מייצרים את אותה מחרוזת `rel_type` (לאחר uppercasing) לאותו טיפוס יעד, הרישום השני דורס את הראשון ב-`CypherLabelMap.relationships`. מפתח הקשר כולל שמות טיפוס מקור ויעד, כך שצירופי מקור/יעד שונים עם אותו שם טיפוס מקבלים כל אחד רשומה משלו ואינם מושפעים.
-
-8. **CTE-ים בסעיף `WITH` נקראים `_w0`, `_w1`, …** שמות מוקצים פוזיציונית בתוך קריאת תרגום יחידה. הרכבת מספר שאילתות מתורגמות (למשל ב-batch) יכולה לייצר שמות CTE מתנגשים אם הן משורשרות באופן נאיבי.
-
-### כיסוי ביטויים ודפוסים {: #expression-and-pattern-coverage }
-
-ביטויי Cypher מפוענחים ל-AST ומורדים node-ל-node ל-SQL (`provisa/cypher/expr_parser.py`, `provisa/gql/expr_visitor.py`). הדקדוק עוקב אחר מגדל העדיפויות `oC_Expression` של openCypher. נתמך: ליטרלים, פרמטרים, גישת מאפיין, `n.prop`, אינדקס ו-slice, אריתמטיקה (`+ - * / % ^`), השוואה, `IN`, `STARTS WITH` / `ENDS WITH` / `CONTAINS` / `=~`, `IS [NOT] NULL`, בוליאני `AND` / `OR` / `XOR` / `NOT`, `CASE`, ליטרלי רשימה ומפה, comprehensions של רשימה ודפוס (כולל קשירת נתיב `p = (…)`), הקרנת מפה, `reduce`, המכמתים (quantifiers) `all` / `any` / `none` / `single`, תתי-שאילתות אקזיסטנציאליות, וקריאות פונקציה.
-
-9. **תוויות קבועות; אינכם יכולים ליצור טיפוסי אובייקט דרך Cypher.** תווית נפתרת לדומיין מוכר, לטיפוס אובייקט מוכר או ל-`domain:object_type` מוסמך, הקבוצה הסגורה שהסכמה הרשומה מגדירה. Cypher לעולם לא מוסיף תווית או טיפוס חדשים. אפשר ליצור מופעים רק של טיפוסים שכבר מוגדרים במקור נתונים שניתן לכתוב אליו: `CREATE` כותב שורות לטבלה כזו (ראו §Writes) ואינו יכול להגדיר תווית או טיפוס חדשים. שתי צורות התווית מתקבלות ומשמעותן אותה בדיקה, הצורה הסופית `n:Label` והצורה המפורטת `n IS :Label` (עם השלילה `n IS NOT :Label`). תווית מוסמכת נכתבת `n:domain:object_type`.
-
-10. **`shortestPath` ו-`allShortestPaths` פועלים רק בתוך `MATCH`.** בתבנית (`MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person))`) הם מתורגמים ל-CTE מסוג `WITH RECURSIVE` ודורשים צומתי מקור ויעד עם תוויות. הם אינם נתמכים במיקום של ביטוי, לדוגמה `RETURN shortestPath((a)-[*]->(b))` או `WHERE length(shortestPath((a)-[*]->(b))) < 5`. הכתיבה הרקורסיבית מחדש מונעת מפסוקית ה-`MATCH`, ואין תת-שאילתה מתואמת שתישא אותה.
-
-11. **List comprehensions, `REDUCE`, ומכמתים פועלים על ערכי רשימה; pattern comprehensions חוצות (traverse).** `reduce(...)`, `all/any/none/single(...)` וה-list comprehension `[x IN list | …]` פועלים על ביטוי רשימה ומתורגמים לפונקציות הרשימה מסדר גבוה של המנוע. הם עצמם לא עוברים על הגרף. ה-**pattern** comprehension `[(a)-[:R]->(b) WHERE p | e]` כן חוצה: תבנית הגרף שלה מטופלת כתת-שאילתה מתואמת, ולכן המקור שלה הוא מעבר. כדי להזין תוצאות מעבר לצורות הרשימה, השתמשו ב-`nodes(p)` / `relationships(p)` / `collect(...)`, או ב-pattern comprehension ישירות.
+**אי אפשר לחשב תוויות וסוגים.** תבנית כמו `(n:$label)` נדחית; כתבו את התווית בשאילתה.

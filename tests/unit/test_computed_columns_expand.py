@@ -30,14 +30,17 @@ from types import SimpleNamespace
 import duckdb
 import pytest
 import sqlglot
+import sqlglot.expressions as exp
 
 from provisa.api.admin.db_queries import fetch_tables
 from provisa.api.app_loaders import _with_ruled_masks
+from provisa.compiler import schema_service
 from provisa.compiler.computed_expand import expanded, type_of
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput
+from provisa.compiler.sql_rewrite import join_operand
 from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import build_governance_context, governed_tree
 from tests.sql_text import apply_governance, statement_tree
@@ -244,6 +247,71 @@ def test_read_across_a_join():
         "WHERE p.full_name = 'Ada Lovelace' ORDER BY o.id"
     )
     assert _run(_model(), sql) == [(10, "Ada Lovelace"), (12, "Ada Lovelace")]
+
+
+def _joined_on(key: str, computed: dict, other_type: str, monkeypatch):
+    """The join of ``orders.<key>`` to a computed column ``key`` of people, compiled with an engine
+    that holds no catalog for the source: it is asked nothing (a GraphQL source on Trino)."""
+
+    class _NoCatalog:
+        def introspect_by_catalog(self, catalog, schema, table):
+            raise AssertionError(f"the engine was asked for {catalog}.{schema}.{table}")
+
+    monkeypatch.setattr(schema_service, "_state", SimpleNamespace(federation_engine=_NoCatalog()))
+    monkeypatch.setattr(schema_service, "_cache", {})
+    si = SchemaInput(
+        tables=[
+            _table(1, "people", ["id", "first_name", "last_name", "contact"], [computed]),
+            _table(2, "orders", ["id", key], []),
+        ],
+        # Both ways round: the computed column is the join's source, then its target.
+        relationships=[
+            {
+                "id": f"r{source}",
+                "source_table_id": source,
+                "target_table_id": 3 - source,
+                "source_column": key,
+                "target_column": key,
+                "cardinality": "many-to-one",
+                "alias": f"R{source}",
+                "graphql_alias": f"r{source}",
+            }
+            for source in (1, 2)
+        ],
+        column_types={
+            1: [
+                _column("id", "integer"),
+                _column("first_name", "varchar"),
+                _column("last_name", "varchar"),
+                _column("contact", "json"),
+            ],
+            2: [_column("id", "integer"), _column(key, other_type)],
+        },
+        naming_rules=[],
+        role=ROLE,
+        domains=[{"id": "shop", "description": "Shop"}],
+    )
+    by_field = {field: join for (_type, field), join in build_context(si).joins.items()}
+    return by_field["r1"].source_column_type, by_field["r2"].target_column_type
+
+
+@pytest.mark.parametrize(
+    ("key", "expression", "other_type"),
+    [
+        ("full_name", "first_name || ' ' || last_name", "varchar"),
+        ("email", "contact->>'email'", "varchar"),
+        ("letters", "length(first_name)", "integer"),
+        ("half", "id / 2.0::float8", "double"),
+    ],
+)
+def test_a_join_on_it_takes_its_type_from_the_model_not_the_engine(
+    key, expression, other_type, monkeypatch
+):
+    """No engine catalog holds a computed column: its type is its expression's, and it is compared
+    with a column of the like type without a cast."""
+    for told in _joined_on(key, {"name": key, "expression": expression}, other_type, monkeypatch):
+        side = exp.column(key)
+        assert join_operand(side, told, other_type) is side, told
 
 
 def test_a_star_reads_it_like_any_column():

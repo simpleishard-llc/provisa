@@ -534,7 +534,13 @@ def test_a_deno_lockfile_with_platform_packages_is_refused_off_its_platform(
         json.dumps(
             {
                 "version": "5",
-                "npm": {"@esbuild/linux-x64@0.25.0": {"os": ["linux"], "cpu": ["x64"]}},
+                "npm": {
+                    "@esbuild/linux-x64@0.25.0": {
+                        "integrity": "sha512-" + "A" * 86 + "==",
+                        "os": ["linux"],
+                        "cpu": ["x64"],
+                    }
+                },
             }
         )
     )

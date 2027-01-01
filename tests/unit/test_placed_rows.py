@@ -338,7 +338,7 @@ def clickhouse(chdb, monkeypatch):
     engine = build_clickhouse_engine()
     monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: chdb)
     monkeypatch.setattr(engine.backend, "_store_runtime", lambda: chdb)
-    state = SimpleNamespace(view_sql_map={}, active_org_id="acme")
+    state = SimpleNamespace(view_sql_map={}, active_org_id="acme", source_types={})
     runtime = EngineRuntime(engine, state)
     state.federation_engine = runtime
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
@@ -392,6 +392,14 @@ def test_clickhouse_replaces_the_partition_of_one_key(clickhouse):
 
 def test_clickhouse_removes_the_partition_of_a_key_with_no_new_rows(clickhouse):
     _place(clickhouse, _only_removed(_placed(DB)))
+    assert _links(clickhouse) == [("site", "kept")]
+
+
+def test_clickhouse_removes_the_partition_of_a_key_whose_new_rows_are_none(clickhouse):
+    placed = _placed(DB)
+    assert placed.rows is not None
+    none = placed.rows.copy().where(exp.false())  # type: ignore[attr-defined]
+    _place(clickhouse, PlacedRows(placed.table, placed.columns, placed.key, placed.value, none))
     assert _links(clickhouse) == [("site", "kept")]
 
 

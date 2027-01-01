@@ -162,10 +162,14 @@ describe("RelationshipsPage: a generated relationship (REQ-2281)", () => {
     expect(panel().queryByRole("button", { name: "Edit" })).toBeNull();
     expect(panel().queryByTestId("relationship-detail-delete")).toBeNull();
     // What it yields as entity edges is asked of a stored relationship only.
+    fireEvent.click(panel().getByTestId("relationship-section-meaning"));
+    expect(panel().getByTestId("relationship-read-meaning")).toBeInTheDocument();
     expect(fetchRelationshipEdges).not.toHaveBeenCalled();
 
     fireEvent.click(list().getByText("orders.customer_id"));
     expect(panel().getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(fetchRelationshipEdges).toHaveBeenCalled();
+    fireEvent.click(panel().getByTestId("relationship-section-overview"));
     expect(panel().queryByTestId("relationship-read-generated")).toBeNull();
   });
 

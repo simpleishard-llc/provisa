@@ -1565,6 +1565,19 @@ _WRITTEN = {"code": {"kind": "builtin"}, "secrets": ["KEY"], "content_hash": "1"
             )
         ),
         ("sqlite", {"code": "a"}, {"code": "a", "content_hash": "1"}, True),
+        # REQ-2489: a Redis source's code written again for the tables registered on it.
+        *(
+            ("redis", was, now, changed)
+            for was, now, changed in (
+                (None, {**_WRITTEN, "served_tables": {"a": []}}, False),
+                (
+                    {**_WRITTEN, "served_tables": {"a": []}},
+                    {**_WRITTEN, "content_hash": "2", "served_tables": {"a": [], "b": []}},
+                    False,
+                ),
+                ({"tables": [], **_WRITTEN}, {"tables": [{"name": "t"}], **_WRITTEN}, True),
+            )
+        ),
     ],
 )
 async def test_a_record_of_a_sources_code_alone_is_no_change_of_it(

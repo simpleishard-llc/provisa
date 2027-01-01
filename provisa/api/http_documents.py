@@ -74,7 +74,7 @@ class ObservedDocument(ObservedTable):
         statement, slots, constants = self.slots(plan, role, given, {})
         kept = http_graphql.Field.of_document(
             template_of(statement, slots),
-            plan.handles(state).get(plan.source_id).lender,
+            kept_reads.rows_run_of(plan, state),
             document(),
             result.libpq_columns,
             to_one=to_one_warnings(compiled.columns),

@@ -29,6 +29,7 @@ import {
   type MdmPreview,
   type MdmSuggestion,
 } from "../../api/admin";
+import { useTables } from "../../hooks/useTableQueries";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { useViewDomains } from "../../lib/viewDomains";
 import { CodeEditorField } from "../CodeEditorField";
@@ -156,6 +157,7 @@ function MdmMappingDialog({
   onAccepted: (view: Accepted) => void;
 }) {
   const { t } = useTranslation();
+  const { tables } = useTables({ inPage: true });
   const { mapping, places, checks } = suggestion;
   const entity = mapping.entity;
   const [name, setName] = useState(suggestion.name);
@@ -252,6 +254,7 @@ function MdmMappingDialog({
               value={sql}
               onChange={setSql}
               language="sql"
+              tables={tables}
               data-testid="mdm-mapping-sql"
               {...required.field("sql")}
             />

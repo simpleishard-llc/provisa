@@ -169,59 +169,59 @@ def npm_asset(package: str, version: str, integrity: str, executable: str) -> As
 RUNTIMES: dict[str, RuntimePin] = {
     "node": RuntimePin(
         "node",
-        "24.21.0",
+        "24.22.3",
         "https://nodejs.org/dist/v{version}/{filename}",
         {
             DARWIN_ARM64: Asset(
-                "node-v24.21.0-darwin-arm64.tar.gz",
-                "bed7eea5325e1108f32ce5228ddd6a5f0f08a499ee42aa7442aea583702f6057",
-                "node-v24.21.0-darwin-arm64/bin/node",
+                "node-v24.22.3-darwin-arm64.tar.gz",
+                "ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd",
+                "node-v24.22.3-darwin-arm64/bin/node",
             ),
             LINUX_X64: Asset(
-                "node-v24.21.0-linux-x64.tar.gz",
-                "6e1db87ef58b8819e5d5402eff1536491b18edd8eb7bee5ef7897876e88dc5ff",
-                "node-v24.21.0-linux-x64/bin/node",
+                "node-v24.22.3-linux-x64.tar.gz",
+                "061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2",
+                "node-v24.22.3-linux-x64/bin/node",
             ),
             LINUX_ARM64: Asset(
-                "node-v24.21.0-linux-arm64.tar.gz",
-                "724282c3b43aec998aa9527380465b45d229e021b58035f5f4f63095eabfe5d5",
-                "node-v24.21.0-linux-arm64/bin/node",
+                "node-v24.22.3-linux-arm64.tar.gz",
+                "261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8",
+                "node-v24.22.3-linux-arm64/bin/node",
             ),
             WINDOWS_X64: Asset(
-                "node-v24.21.0-win-x64.zip",
-                "158f7685b44de51f6c0df1d153526cbcd3e1bc739a8dfc607721cef75de9e541",
-                "node-v24.21.0-win-x64/node.exe",
+                "node-v24.22.3-win-x64.zip",
+                "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f",
+                "node-v24.22.3-win-x64/node.exe",
             ),
         },
     ),
     # Oven's per-platform npm packages; each tarball holds package/bin/bun.
     "bun": RuntimePin(
         "bun",
-        "1.4.2",
+        "1.4.5",
         NPM_TARBALL,
         {
             DARWIN_ARM64: npm_asset(
                 "@oven/bun-darwin-aarch64",
-                "1.4.2",
-                "sha512-MXdZkP1featqxZ+/VTXWG1BVjM4OGBehVY2Q88EeUj/7L0UMeCGItmyPYTN+wxvlGJ6F66JEtzsw+GvQWewnag==",
+                "1.4.5",
+                "sha512-4MIFXHmctH2EhAxLXm2/qxNtv17dFtLJylvaOCsrgq6KSqHTs6eW5YSrJjRbJxYUJaR901fsN8JfZOa+CsWpWQ==",
                 "package/bin/bun",
             ),
             LINUX_X64: npm_asset(
                 "@oven/bun-linux-x64",
-                "1.4.2",
-                "sha512-9/E/UXOTpSo3YsV5g+FhtTd/qTpiWoKuxS12cqtuYA1ssu9fRAoPQnipFgGyck3tWO63iUdxBiygq+kELFawng==",
+                "1.4.5",
+                "sha512-IWX9BELoGHAUtMonkeSaNaZwXzRk+oDw6Mk+HBFXd3KHYIBNBsIGRupMZPcgNoDbJpLu6gAJjIoIVPZtt1aJ1g==",
                 "package/bin/bun",
             ),
             LINUX_ARM64: npm_asset(
                 "@oven/bun-linux-aarch64",
-                "1.4.2",
-                "sha512-3BBP9ovJ2RGHFH6Ae1CAtxNtG1+YY6GD6rmYbsUosoAk9+OEl6zeDQ/k4fBkc6dYOJCtWnx8hUxzNzQATSmvYQ==",
+                "1.4.5",
+                "sha512-4BXmsSKnjOrlGWqZV4x/oWa7AVoR+B6lCXddMzOAXBIm3t50eslg9wb66gmtW1AamEQ1l1CDvmmruysEhqOWMg==",
                 "package/bin/bun",
             ),
             WINDOWS_X64: npm_asset(
                 "@oven/bun-windows-x64",
-                "1.4.2",
-                "sha512-+bN6OuVld/9diT/RLSXSW7JE6CvNE3gL9XsAEjULi1nUsXd6DNO6GuA9jNdNb3r8PdJFnYHr5aypNV1Oj3Rd9g==",
+                "1.4.5",
+                "sha512-FNvply651vcE/GHgNWz6mZvhmkwBuu8Hw54oNzA+CQog+HW+542rXQmZqNHRkFxazD9L3xi+iTtvO3engAgJfw==",
                 "package/bin/bun.exe",
             ),
         },
@@ -426,31 +426,31 @@ RUNTIMES: dict[str, RuntimePin] = {
     # Each sum is the one PyPI publishes for the file.
     "pyarrow": RuntimePin(
         "pyarrow",
-        "24.0.0",
+        "26.0.1",
         "https://files.pythonhosted.org/packages/{filename}",
         {
             DARWIN_ARM64: Asset(
-                "b4/a9/9686d9f07837f91f775e8932659192e02c74f9d8920524b480b85212cc68/"
-                "pyarrow-24.0.0-cp312-cp312-macosx_12_0_arm64.whl",
-                "6233c9ed9ab9d1db47de57d9753256d9dcffbf42db341576099f0fd9f6bf4810",
+                "61/81/dc5814d61f8c956363e81bcaba61b4712a5d227324d40c766b3858160711/"
+                "pyarrow-26.0.1-cp312-cp312-macosx_12_0_arm64.whl",
+                "217497a51fd41abb74502ba2f4900872e0944c226945c02ee8a1cb4f81df3392",
                 "pyarrow/__init__.py",
             ),
             LINUX_X64: Asset(
-                "b3/7a/829f7d9dfd37c207206081d6dad474d81dde29952401f07f2ba507814818/"
-                "pyarrow-24.0.0-cp312-cp312-manylinux_2_28_x86_64.whl",
-                "6165461f55ef6314f026de6638d661188e3455d3ec49834556a0ebbdbace18bb",
+                "d3/79/e2fc9b1317b7a21e7bcd57eb035cac3fe72f47af3efe2ec3b4dea9a08a04/"
+                "pyarrow-26.0.1-cp312-cp312-manylinux_2_28_x86_64.whl",
+                "c718bf97a92a6dea97fd1062c3b9f9e2e83cb9cc926e752289fa4ffff41738f9",
                 "pyarrow/__init__.py",
             ),
             LINUX_ARM64: Asset(
-                "7c/3b/926382efe8ce27ba729071d3566ade6dfb86bdf112f366000196b2f5780a/"
-                "pyarrow-24.0.0-cp312-cp312-manylinux_2_28_aarch64.whl",
-                "1617043b99bd33e5318ae18eb2919af09c71322ef1ca46566cdafc6e6712fb66",
+                "ab/7e/da9831bfcaaa908ae6d5d049c04c2233a5a7e216d6b961e22861056ef3fd/"
+                "pyarrow-26.0.1-cp312-cp312-manylinux_2_28_aarch64.whl",
+                "6c18167774fb599d42444b7ac558a893d49e750fb14232b538955e6f0d1d51ea",
                 "pyarrow/__init__.py",
             ),
             WINDOWS_X64: Asset(
-                "66/1c/e3e72c8014ad2743ca64a701652c733cc5cbcee15c0463a32a8c55518d9e/"
-                "pyarrow-24.0.0-cp312-cp312-win_amd64.whl",
-                "295f0a7f2e242dabd513737cf076007dc5b2d59237e3eca37b05c0c6446f3826",
+                "30/61/d94decccacb4dd40a4ebeed0ff3b2cea8f0b680f50184ea7eb0264db779b/"
+                "pyarrow-26.0.1-cp312-cp312-win_amd64.whl",
+                "9379f0d1056cad6866c4697aec83a15830202ec7e0bd52f8bd508b316260fa61",
                 "pyarrow/__init__.py",
             ),
         },

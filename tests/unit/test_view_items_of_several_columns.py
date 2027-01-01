@@ -29,11 +29,15 @@ from tests.unit.test_stored_view_reads_counted import (
     _CALL,
     _ID_AND_A,
     _KEPT,
+    _PICKED,
     _RULE,
     _UNHELD,
     _WITH_OTHER,
     _history,
+    _history_view,
     _over_titles,
+    _refused_by_its_form,
+    _titles_view,
 )
 
 pytestmark = pytest.mark.unit
@@ -84,6 +88,10 @@ async def test_a_call_beside_any_item_of_several_columns_is_refused_under_a_row_
     monkeypatch,
     kind,
 ):
+    if _PICKED.search(_CALLS[kind]):
+        view, run = _titles_view(engine, monkeypatch, _CALLS[kind])
+        await _refused_by_its_form(view, run, _ID_AND_A, rule=_RULE)
+        return
     view, run, stored = await _over_titles(engine, monkeypatch, _CALLS[kind])
     assert len(await view.read(run, stored, _ID_AND_A)) == 2
     with pytest.raises(PermissionError, match=_UNHELD):
@@ -157,9 +165,12 @@ async def test_a_history_beside_any_item_of_several_columns_is_refused_under_a_r
     monkeypatch,
     item,
 ):
-    view, run, stored = await _history(
-        engine, monkeypatch, f"SELECT d.id, {item}, d.region, d.title AS a {_WITH_OTHER}"
-    )
+    body = f"SELECT d.id, {item}, d.region, d.title AS a {_WITH_OTHER}"
+    if _PICKED.search(item):
+        view = _history_view(monkeypatch, body)
+        await _refused_by_its_form(view, engine(view.columns), _KEPT, rule=_RULE)
+        return
+    view, run, stored = await _history(engine, monkeypatch, body)
     assert "region_1" in stored
     with pytest.raises(PermissionError, match=_UNHELD):
         await view.read(run, stored, _KEPT, rule=_RULE)
@@ -253,8 +264,11 @@ async def test_an_output_named_as_a_column_of_an_item_of_several_is_masked(
     body = _SHAPES[shape].format(item)
     view = _View(monkeypatch, "no alias", body, outputs=("id", "title"))
     run = engine(view.columns)
-    stored = await view.build(run)
     said = "SELECT v.title FROM s.said v"
+    if _PICKED.search(item):
+        await _refused_by_its_form(view, run, said, masked=("title",))
+        return
+    stored = await view.build(run)
     assert await view.read(run, stored, said) == [("raw-title",), ("two-title",)]
     assert await view.read(run, stored, said, masked=("title",)) == [("MASK",), ("MASK",)]
 

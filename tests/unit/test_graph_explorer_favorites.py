@@ -219,9 +219,9 @@ class TestDeleteFavorite:
         assert await store.list() == [a, c]
 
     async def test_delete_reduces_list_length(self, store):
-        """REQ-783: of two favorites of the same query and label, a delete removes one."""
-        for _ in range(2):
-            await store.add("Same", "MATCH (a) RETURN a")
+        """REQ-783: of two favorites with the same label, a delete removes one."""
+        for node in ("a", "b"):
+            await store.add("Same", f"MATCH ({node}) RETURN {node}")
         first, second = await store.list()
         await store.delete(first.id)
         assert await store.list() == [second]

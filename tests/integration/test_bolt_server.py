@@ -194,7 +194,7 @@ class TestBoltSession:
 
         writer = self._make_writer()
         session = BoltSession(writer, (5, 4))  # type: ignore[arg-type]
-        session.send_record(["Alice", 42])
+        assert session.send_records([["Alice", 42]], 0, 1)[0] == 1
 
         raw = writer.buf.getvalue()
         assert len(raw) > 0

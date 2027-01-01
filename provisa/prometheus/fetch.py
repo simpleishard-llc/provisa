@@ -103,14 +103,20 @@ def table_metric(mapping: dict, table_name: str) -> tuple[str, str, str]:  # REQ
     )
 
 
+def range_window(spec: str, end: float) -> tuple[float, float, int]:  # REQ-1689, REQ-2491
+    """(start, end, step) of a range read of ``spec`` ending at ``end`` (epoch seconds): the
+    range back from ``end``, each step at least 15 seconds and no more points than Prometheus
+    answers."""
+    seconds = range_seconds(spec)
+    step = max(1, seconds // _MAX_POINTS + (1 if seconds % _MAX_POINTS else 0), 15)
+    return end - seconds, end, step
+
+
 def _range_params(mapping: dict, table_name: str) -> tuple[dict, str]:
     """The ``query_range`` parameters for the table's metric over its range, and its value
     column."""
     metric, value_column, spec = table_metric(mapping, table_name)
-    seconds = range_seconds(spec)
-    end = datetime.now(UTC).timestamp()
-    start = end - seconds
-    step = max(1, seconds // _MAX_POINTS + (1 if seconds % _MAX_POINTS else 0), 15)
+    start, end, step = range_window(spec, datetime.now(UTC).timestamp())
     return {"query": metric, "start": start, "end": end, "step": step}, value_column
 
 

@@ -27,7 +27,7 @@ import sqlglot
 
 import provisa.api.app as appmod
 
-from provisa.entities.build import STEWARDS_ALIAS, matched_ref
+from provisa.entities.build import STEWARDS_ALIAS, matched_ref, referring_ref
 from provisa.entities.governance import (
     NAME_FIELDS,
     HeldInput,
@@ -300,6 +300,8 @@ def test_an_alias_list_and_a_lookup_name_their_columns():
     assert sources == {
         "customers.aka": frozenset({(_CUSTOMERS, "aka"), (_CUSTOMERS, "name")}),
         "regions.label": frozenset({(40, "label"), (_ACCOUNTS, "region_id")}),
+        # What a source row names accounts by: its own column, as the reference it only is.
+        referring_ref("accounts.region_id"): frozenset({(_ACCOUNTS, "region_id")}),
     }
 
 

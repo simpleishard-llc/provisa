@@ -57,6 +57,7 @@
     "sparqlDropEdgeParameterized": "{{name}} 通往一個讀取時需要參數的資料表，路徑無法經過這樣的資料表。未有新增任何內容。",
     "sparqlDropNoProperty": "此結果中沒有類別具有 {{name}}。未有加入任何內容。",
     "sparqlDropLeftOut": "已加入 {{total}} 條等長路徑中的 {{shown}} 條；其餘已省略。",
+    "cypherDropLeftOut": "已省略以下路徑：{{routes}}。",
     "sparqlDropCut": "結果已達到 LIMIT {{limit}}：之後的列已省略。",
     "cypherPathNoKey": "{{from}} 與 {{to}} 之間的路徑需要每個節點的鍵，而其中一個沒有。",
     "cypherDropNoLabel": "此結果的節點沒有標籤，其查詢中亦沒有可為其提供標籤的關係：請先為節點指定標籤，再重新拖放。未有加入任何內容。",

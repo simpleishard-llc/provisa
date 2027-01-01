@@ -314,7 +314,9 @@ class TestMcpChatStatus:
         from provisa.api.mcp import chat as chat_mod
         from provisa.api.mcp.status import router
 
-        monkeypatch.setattr(app_mod, "state", SimpleNamespace(), raising=False)
+        monkeypatch.setattr(
+            app_mod, "state", SimpleNamespace(auth_middleware_active=False), raising=False
+        )
 
         async def fake_llm_configured(_state):
             return configured, reason

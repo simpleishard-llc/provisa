@@ -40,7 +40,15 @@ import { AskPollyButton, INLINE_POLLY_HOST } from "../../components/InlinePolly"
 import { useInlinePollyReady } from "../../components/inlinePollyReady";
 import { usePolly } from "../../context/pollyState";
 import { columnAsk } from "./inlinePollySql";
+import { NestedHead, NestedRowOf } from "../../components/nested/NestedRows";
+import { flatRows, rowKey } from "../../lib/nestedValues";
 import { GroupRow, SortGroupLabel, ariaSort } from "./SortGroupParts";
+
+/** A cell of the grid's own rows: one line, a number to the right. */
+const gridCell = (v: unknown) => ({
+  className: typeof v === "number" ? "col-num" : undefined,
+  style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const,
+});
 
 interface ResultsGridProps {
   grid: ResultsGridState;
@@ -135,6 +143,7 @@ export function ResultsGrid({
     pageSize,
     setPageSize,
     displayColumns,
+    lists,
     displayRows,
     pagedItems,
     totalPages,
@@ -145,8 +154,38 @@ export function ResultsGrid({
     serverPaged,
     hasMore,
   } = grid;
+  const span = displayColumns.length + (lists.size > 0 ? 1 : 0);
   const canGoBack = page > 0;
   const canGoForward = serverPaged ? hasMore : page < totalPages - 1;
+
+  const drawCell = (v: unknown, c: string) => {
+    // REQ-1437: an instant reaches the grid in the engine's wire form. formatCell renders it for a
+    // reader — no T, no fractional seconds, no zone suffix — and leaves every other value exactly
+    // as it arrived.
+    const text = formatCell(v);
+    if (text === null) return <span className="null-val">{t("sqlResultsPanel.nullValue")}</span>;
+    const href = cellHref?.(columnLabel(c), v) ?? null;
+    if (href !== null)
+      return (
+        <Anchor component={Link} to={href} inherit>
+          {text}
+        </Anchor>
+      );
+    const kind = telemetryIdKind(c);
+    if (kind === null || !TELEMETRY_ID_RE.test(text)) return text;
+    return (
+      <Tip text={t("traceDetails.openDetails")}>
+        <Anchor
+          component="button"
+          type="button"
+          inherit
+          onClick={() => telemetry.open(telemetryParamValue(kind, text))}
+        >
+          {text}
+        </Anchor>
+      </Tip>
+    );
+  };
 
   return (
     // minHeight 0: in a box only capped in height (a list that grows to its rows), the grid shrinks
@@ -317,6 +356,11 @@ export function ResultsGrid({
           columns={displayColumns}
           rows={displayRows}
           readAll={fetchAllRows}
+          flat={
+            lists.size > 0
+              ? () => flatRows({ columns: displayColumns, rows: displayRows, lists })
+              : undefined
+          }
           exportName={exportName}
           provenance={provenance}
           scope={
@@ -341,6 +385,7 @@ export function ResultsGrid({
             >
               <thead data-changes="false">
                 <tr>
+                  <NestedHead lists={lists} />
                   {displayColumns.map((c) => {
                     const isGroupable = groupable && baseColumns.includes(c);
                     return (
@@ -435,7 +480,7 @@ export function ResultsGrid({
                 {pagedItems.length === 0 && (
                   <tr data-testid="results-grid-empty">
                     <td
-                      colSpan={displayColumns.length}
+                      colSpan={span}
                       style={{ padding: "1.5rem", textAlign: "center", color: "var(--text-dim)" }}
                     >
                       <Text size="sm" c="dimmed">
@@ -449,68 +494,31 @@ export function ResultsGrid({
                     <GroupRow
                       key={item.key}
                       group={item}
-                      span={displayColumns.length}
+                      span={span}
                       collapsed={collapsedGroups.has(item.key)}
                       onToggle={toggleGroupCollapsed}
                     />
                   ) : (
-                    <tr
-                      key={i}
-                      className={
-                        [
-                          onRowClick ? "clickable" : "",
-                          selectedRow?.(item.row) ? "row-selected" : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" ") || undefined
-                      }
-                      aria-selected={selectedRow ? selectedRow(item.row) : undefined}
-                      onClick={onRowClick ? () => onRowClick(item.row) : undefined}
-                      style={onRowClick ? { cursor: "pointer" } : undefined}
-                    >
-                      {displayColumns.map((c) => {
-                        const v = item.row[c];
-                        const isNum = typeof v === "number";
-                        // REQ-1437: an instant reaches the grid in the engine's wire form. formatCell
-                        // renders it for a reader — no T, no fractional seconds, no zone suffix — and
-                        // leaves every other value exactly as it arrived.
-                        const text = formatCell(v);
-                        const kind = telemetryIdKind(c);
-                        const href = text === null ? null : (cellHref?.(columnLabel(c), v) ?? null);
-                        return (
-                          <td
-                            key={c}
-                            className={isNum ? "col-num" : undefined}
-                            style={{
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                          >
-                            {text === null ? (
-                              <span className="null-val">{t("sqlResultsPanel.nullValue")}</span>
-                            ) : href !== null ? (
-                              <Anchor component={Link} to={href} inherit>
-                                {text}
-                              </Anchor>
-                            ) : kind !== null && TELEMETRY_ID_RE.test(text) ? (
-                              <Tip text={t("traceDetails.openDetails")}>
-                                <Anchor
-                                  component="button"
-                                  type="button"
-                                  inherit
-                                  onClick={() => telemetry.open(telemetryParamValue(kind, text))}
-                                >
-                                  {text}
-                                </Anchor>
-                              </Tip>
-                            ) : (
-                              text
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
+                    <NestedRowOf
+                      key={lists.size > 0 ? rowKey(item.row) : i}
+                      row={item.row}
+                      columns={displayColumns}
+                      lists={lists}
+                      draw={drawCell}
+                      rowProps={{
+                        className:
+                          [
+                            onRowClick ? "clickable" : "",
+                            selectedRow?.(item.row) ? "row-selected" : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || undefined,
+                        "aria-selected": selectedRow ? selectedRow(item.row) : undefined,
+                        onClick: onRowClick ? () => onRowClick(item.row) : undefined,
+                        style: onRowClick ? { cursor: "pointer" } : undefined,
+                      }}
+                      cellProps={gridCell}
+                    />
                   ),
                 )}
               </tbody>

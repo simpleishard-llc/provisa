@@ -81,6 +81,13 @@ export function TableColumnsSection({
   const [generatingColDesc, setGeneratingColDesc] = useState<string | null>(null);
   // The columns whose mask list is open below their row.
   const [masksOpen, setMasksOpen] = useState<Set<string>>(new Set());
+  // REQ-1922: what a materialized view's column started with, copied from its source columns.
+  const copiedNote = (rules: "masks" | "readers", column: string, from?: string[] | null) =>
+    from && from.length > 0 ? (
+      <Text size="xs" c="dimmed" data-testid={`copied-${rules}-${column}`}>
+        {t(`maskList.copied_${rules}`, { columns: from.join(", ") })}
+      </Text>
+    ) : null;
   const toggleMasks = (column: string) =>
     setMasksOpen((open) => {
       const next = new Set(open);
@@ -373,6 +380,7 @@ export function TableColumnsSection({
                               onChange={(selected) => updateEditCol(i, "visibleTo", selected)}
                               ariaLabel={t("tableEditForm.visibleToHeader")}
                             />
+                            {copiedNote("readers", c.columnName, c.readersCopiedFrom)}
                           </Table.Td>
                           <Table.Td>
                             <Button
@@ -384,6 +392,7 @@ export function TableColumnsSection({
                             >
                               {masksSummary(c.masks, t)}
                             </Button>
+                            {copiedNote("masks", c.columnName, c.masksCopiedFrom)}
                           </Table.Td>
                           {hinted && (
                             <Table.Td>

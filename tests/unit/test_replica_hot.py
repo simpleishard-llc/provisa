@@ -272,7 +272,7 @@ def test_candidates_are_the_threshold_tables_of_sources_the_engine_reads_in_plac
     sources = {
         "pg": _pg(),
         "floored": _pg("floored", replicate=0),
-        "api": Source(id="api", type=SourceType.grpc_remote, base_url="grpc://x.test:443"),
+        "api": Source(id="api", type=SourceType.rss, base_url="https://x.test/feed.xml"),
     }
     registered = [
         _reg(1, "default_table"),
@@ -356,6 +356,7 @@ def test_candidates_are_read_from_rows_as_the_registry_view_builds_them():
             "live": None,
             "watermark_column": None,
             "probe_type": None,
+            "freshness_command": None,
         }
         row.update(settings)
         return row

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build pg_duckdb (v1.1.1 embeds DuckDB v1.4.3) against a cached PG source build, so the artifact
+# Build pg_duckdb (v1.2.3 embeds DuckDB v2.0.1) against a cached PG source build, so the artifact
 # drops into a PostgreSQL of the same major (pgserver's embedded 16.11 for the PG 16 bundle). Long
 # build: compiles DuckDB. Proven install route is the same as file_fdw/postgres_fdw
 # (scripts/prove_embedded_fdw.sh).
@@ -15,12 +15,18 @@ PGC="$PREFIX/bin/pg_config"
 
 # pg_duckdb calls ExecCheckOneRelPerms from v1.1.0 on (src/pgduckdb_planner.cpp), which PostgreSQL
 # declares from 16.10 on: v1.1.x needs pixeltable-pgserver's 16.11, not pgserver 0.1.4's 16.2 (REQ-901).
-TAG="${PG_DUCKDB_TAG:-v1.1.1}"
+# v1.2.1 is the first release whose DuckDB (v2.0.1) carries Brotli 1.2.1's decoder fix
+# (CVE-2026-111497): an outside Parquet file reaches that decoder, so no earlier tag is built.
+TAG="${PG_DUCKDB_TAG:-v1.2.3}"
 # The extensions compiled in follow the tag's DuckDB: httpfs at the commit that pg_duckdb release
 # pins (third_party/pg_duckdb_extensions.cmake), iceberg at the commit that DuckDB release pins
-# (.github/config/extensions/iceberg.cmake), since pg_duckdb pins none.
+# (.github/config/extensions/iceberg.cmake), since pg_duckdb pins none, and avro at the commit that
+# DuckDB release pins (avro.cmake): iceberg reads its manifests through it.
 case "$TAG" in
-  v1.1.1) HTTPFS=9c7d34977b10346d0b4cbbde5df807d1dab0b2bf; ICEBERG=1c0c4c60818f58b603fc50d5267b1f1202fe5484 ;;  # DuckDB v1.4.3
+  v1.2.3)  # DuckDB v2.0.1
+    HTTPFS=f71cfdb4bff85b9e15b1f3b842d9aa395aff0167
+    AVRO=4176191c961fe5c0763976b8b869e30ba0e93054
+    ICEBERG=f979b5b28a044c49c38a26636ac01bc1f7047fa5 ;;
   *) echo "FAIL: no extension pins for pg_duckdb $TAG"; exit 1 ;;
 esac
 # Per PG major: a tree compiled against one major's headers must never be reused for another.
@@ -32,20 +38,29 @@ if [ ! -d "$SRC/.git" ]; then
 fi
 
 # Pin the DuckDB extensions compiled into pg_duckdb (reproducible builds): file readers + object
-# storage (httpfs) + iceberg. iceberg's aws-sdk-cpp[sso,sts,identity-management]/avro-c/roaring deps
-# come from vcpkg (see USE_MERGED_...).
+# storage (httpfs) + iceberg. iceberg's aws-sdk-cpp/roaring and avro's codecs come from vcpkg.
+# DuckDB 2.0 builds what duckdb_extension_load names and links in only what
+# duckdb_extension_statically_link names: an extension left out of it would be downloaded at run
+# time. The order is the order they start in: iceberg needs parquet and avro there first.
 cat > "$SRC/third_party/pg_duckdb_extensions.cmake" <<EOF
+duckdb_extension_load(avro
+    GIT_URL https://github.com/duckdb/duckdb-avro
+    GIT_TAG $AVRO
+    SUBMODULES "third_party/avro-c"
+    APPLY_PATCHES
+)
+duckdb_extension_load(parquet)
 duckdb_extension_load(json)
 duckdb_extension_load(icu)
 duckdb_extension_load(httpfs
     GIT_URL https://github.com/duckdb/duckdb-httpfs
     GIT_TAG $HTTPFS
-    INCLUDE_DIR src/include
 )
 duckdb_extension_load(iceberg
     GIT_URL https://github.com/duckdb/duckdb-iceberg
     GIT_TAG $ICEBERG
 )
+duckdb_extension_statically_link(avro parquet json icu httpfs iceberg)
 EOF
 
 echo "== 2. build pg_duckdb against cached PG $PG_VERSION ($("$PGC" --version)) =="
@@ -64,16 +79,16 @@ export CMAKE_POLICY_VERSION_MINIMUM=3.5
 export CMAKE_IGNORE_PREFIX_PATH=/opt/miniconda3
 PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v miniconda | paste -sd: -)
 export PATH
-# vcpkg supplies out-of-tree extension deps in isolation (iceberg -> aws-sdk-cpp[sso,sts], avro-c,
-# roaring, curl, openssl). The DuckDB Makefile turns VCPKG_TOOLCHAIN_PATH into -DCMAKE_TOOLCHAIN_FILE.
-if [ -f "$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake" ]; then
-  export VCPKG_TOOLCHAIN_PATH="$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake"
-  export VCPKG_TARGET_TRIPLET="${VCPKG_TARGET_TRIPLET:-arm64-osx}"
-  export VCPKG_ROOT="$HOME/vcpkg"
-  # DuckDB only wires -DVCPKG_MANIFEST_DIR (merged extension deps -> vcpkg install) when this is set.
-  export USE_MERGED_VCPKG_MANIFEST=1
-  echo "VCPKG_TOOLCHAIN_PATH=$VCPKG_TOOLCHAIN_PATH ($VCPKG_TARGET_TRIPLET) USE_MERGED_VCPKG_MANIFEST=1"
-fi
+# vcpkg supplies out-of-tree extension deps in isolation (iceberg -> aws-sdk-cpp[sso,sts], roaring;
+# avro -> jansson and the codecs; httpfs -> curl, openssl), static. pg_duckdb's Makefile clears the
+# vcpkg variables for the shared-libduckdb build this bundle ships and turns DuckDB's extension build
+# (which merges the extensions' vcpkg manifests) off, so that line is given on make's command line.
+VCPKG_TOOLCHAIN="$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake"
+[ -f "$VCPKG_TOOLCHAIN" ] || { echo "FAIL: no vcpkg at $HOME/vcpkg (iceberg's dependencies come from it)"; exit 1; }
+VCPKG_TARGET_TRIPLET="${VCPKG_TARGET_TRIPLET:-arm64-osx}"
+export VCPKG_ROOT="$HOME/vcpkg"
+DEPS_ENV="DUCKDB_NEW_EXTENSION_BUILD=1 VCPKG_TOOLCHAIN_PATH=$VCPKG_TOOLCHAIN VCPKG_TARGET_TRIPLET=$VCPKG_TARGET_TRIPLET"
+echo "DuckDB build: $DEPS_ENV"
 # pg_duckdb links liblz4/libzstd/libcrypto that macOS doesn't ship; clang/ld resolve -l via LIBRARY_PATH.
 LP=""
 for lib in lz4 zstd openssl@3; do
@@ -90,8 +105,8 @@ echo "LIBRARY_PATH=$LIBRARY_PATH"
 run_make() { "$@" >> "$CACHE/pgduckdb-build.log" 2>&1 || {
   echo "FAIL: $* (exit $?) — last 80 lines of $CACHE/pgduckdb-build.log:"; tail -80 "$CACHE/pgduckdb-build.log"; exit 1; }; }
 : > "$CACHE/pgduckdb-build.log"
-run_make make -j"$(sysctl -n hw.ncpu 2>/dev/null || nproc)" PG_CONFIG="$PGC"
-run_make make install PG_CONFIG="$PGC"
+run_make make -j"$(sysctl -n hw.ncpu 2>/dev/null || nproc)" PG_CONFIG="$PGC" DUCKDB_DEPS_ENV="$DEPS_ENV"
+run_make make install PG_CONFIG="$PGC" DUCKDB_DEPS_ENV="$DEPS_ENV"
 
 echo "== 3. verify artifacts installed into the cached prefix =="
 PKGLIB="$("$PGC" --pkglibdir)"; EXT="$("$PGC" --sharedir)/extension"

@@ -975,7 +975,9 @@ def _read_meta(
 
     async def read():
         # REQ-266: judged on what the client wrote; the forms written into it hold Provisa's names.
-        await refuse_reserved_names(statement.required(), sql, role_id, state)
+        await refuse_reserved_names(
+            statement.required(), sql, role_id, state, statement.names_written()
+        )
         plan = await govern_addressed(addressed, role_id, request)
         return await _execute_plan(plan)
 

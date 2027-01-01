@@ -22,7 +22,8 @@ a seeded sequence drawn from the keys in the data (nested_forms.py), the same on
   rows of every drawn request are compared;
 * ``restricted``: the same as a role with a row filter and a masked column on the child;
 * ``audited``: the same as lean with each product's query log on;
-* ``compile``: internal. The first request of each form in a process that has never seen it;
+* ``compile``: internal. The first request of each form in a process that has never seen it, and
+  its CPU;
 * ``flags``: the defaults in which Provisa and Hasura answer differently (nested_flags.py);
 * ``statements``: what each product's statements take alone in PostgreSQL (statements.py);
 * ``carried``: the slower cases of the run of 2026-12-13, measured again here;
@@ -37,6 +38,8 @@ a seeded sequence drawn from the keys in the data (nested_forms.py), the same on
 With ``--no-child-index`` every part is played on the same database without the indexes on the
 relationships' child key columns (nested_index.py). ``--limit-s`` is how long a request may take:
 one that takes longer is a timeout of its step, and a percentile that falls among them is none.
+``--sparse-zone`` draws the ordered forms for parents with few rows (``nf.sparse_zones``), and
+``--limits`` plays those forms at limits of its own.
 
 ``flags``, ``carried`` and ``paths`` are of the comparison with Hasura alone (``ONLY_WITH``): a run
 with another product refuses them. PostGraphile's restricted role may not name the masked column (a
@@ -59,7 +62,7 @@ import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -762,20 +765,35 @@ class Run:
     args: argparse.Namespace
     stack: NestedStack
     binary: Path
+    # with --sparse-zone: the zones each cell is drawn from, and the trips of each
+    sparse_zones: dict[str, list[dict[str, int]]] = field(default_factory=dict)
 
     def write(self, part: str, body: Mapping[str, Any]) -> None:
         """The part's table, with the cores each product was proven on (``cores``)."""
         path = self.stack.out / f"nested-{part}.json"
         held = {"part": part, "cores": dict(self.stack.cores), **body}
+        if self.args.sparse_zone:
+            held["sparse_zones"] = self.sparse_zones
         path.write_text(json.dumps(held, indent=1))
 
     def setup(self, name: str) -> Setup:
         return setup(name, self.stack.products)
 
     def keys(self, restricted: bool) -> nf.Keys:
-        return nf.read_keys(self.stack.rows, restricted)
+        """The keys as the role reads them, with ``--sparse-zone`` drawn for few rows: every part
+        draws from these, so what is compared, timed, planned and traced is one draw."""
+        keys = nf.read_keys(self.stack.rows, restricted)
+        if not self.args.sparse_zone:
+            return keys
+        keys = replace(keys, sparse=True)
+        self.sparse_zones = {
+            c.key: [asdict(z) for z in nf.sparse_zones(c, keys)] for c in self.cells()
+        }
+        return keys
 
     def cells(self) -> list[nf.Cell]:
+        if self.args.limits:
+            return nf.cells_at(self.args.forms, self.args.limits)
         return nf.cells(self.args.forms or nf.KINDS, self.args.largest)
 
     def up(self, how: Setup) -> None:
@@ -930,29 +948,50 @@ class Run:
 
     # ---- the first request of a form in a process that has not seen it (internal)
     def compile(self) -> None:
-        how = self.setup("lean")
+        """Every form at its smallest size, or with ``--forms`` each of the run's cells, the
+        product restarted before each: two limits of a form are one text, and the second would
+        find the first's plan. PostgreSQL is not restarted: its buffers stay warm."""
+        how, asked_for = self.setup("lean"), bool(self.args.forms)
         self.up(how)
         keys = self.keys(False)
+        cells = self.cells() if asked_for else [nf.Cell(n, k.sizes[0]) for n, k in nf.KINDS.items()]
         out = []
         for product in how.products:
+            self.stack.run_alone(product)
             for again in range(self.args.restarts):
-                self.stack.restart(product)
-                self.stack.settle(product)
-                for name, kind in nf.KINDS.items():
-                    cell = nf.Cell(name, kind.sizes[0])
+                if not asked_for:
+                    self.stack.restart(product)
+                    self.stack.settle(product)
+                for cell in cells:
+                    if asked_for:
+                        self.stack.restart(product)
+                        self.stack.settle(product)
+                    kind = nf.FORMS[cell.kind]
                     with httpx.Client(timeout=ct.REQUEST_TIMEOUT) as client:
-                        took = []
+                        took: list[float] = []
+                        cpu: list[dict[str, float]] = []
                         for asked in nf.alone(cell, keys, f"first/{again}", 4):
                             body = nf.spelled(product, kind, asked.values, False)
+                            before = self.cpu_ms(product)
                             ms, status, answer = ct.timed_request(
                                 client, self.stack.url(product), body, how.headers(product)
                             )
                             if status != 200 or b'"errors"' in answer:
-                                raise RuntimeError(f"{product} {name}: {answer[:400]!r}")
+                                raise RuntimeError(f"{product} {cell.key}: {answer[:400]!r}")
                             took.append(ms)
-                    out.append({"product": product, "form": cell.key, "ms": took})
+                            after = self.cpu_ms(product)
+                            cpu.append({k: after[k] - before[k] for k in after})
+                    out.append({"product": product, "form": cell.key, "ms": took, "cpu_ms": cpu})
                     print(f"compile {product} {cell.key}: {took[0]:.1f} ms first", flush=True)
+        self.stack.thaw()
         self.write("compile", {"internal": "internal: not for publication", "rows": out})
+
+    def cpu_ms(self, product: str) -> dict[str, float]:
+        """The CPU the product and PostgreSQL have used until now."""
+        return {
+            "product": 1000 * self.stack.cpu_seconds(product),
+            "postgresql": 1000 * self.stack.postgresql_cpu_seconds(),
+        }
 
     # ---- the defaults in which the two differ
     def flags(self) -> None:
@@ -1307,10 +1346,7 @@ class Run:
         self.up(how)
         keys, cpu, rows = self.keys(False), stack.postgresql_cpu_seconds, []
         for cell in self.cells():
-            if self.args.sparse_zone:
-                asked = nf.sparse_zone(cell, keys)
-            else:
-                (asked,) = nf.alone(cell, keys, "timed", 1)
+            (asked,) = nf.alone(cell, keys, "sparse" if keys.sparse else "timed", 1)
             body = nf.spelled("provisa", how.forms[cell.kind], asked.values, False)
             headers = how.headers("provisa")
 
@@ -1487,16 +1523,33 @@ def first_cpus(cpus: Sequence[int], n: int) -> tuple[int, ...]:
     return tuple(sorted(pairs[:n]))
 
 
-def sparse_refusal(args: argparse.Namespace) -> str | None:
-    """Why ``--sparse-zone`` cannot be played: it is a draw of the part sent on two_lists."""
-    if args.sparse_zone and (args.parts != ["sent"] or args.forms != ["two_lists"]):
-        return "--sparse-zone is of --parts sent --forms two_lists alone"
+# The parts that play the run's own cells, and so its draw. The others have cells of their own.
+DRAWN = ("lean", "restricted", "audited", "compile", "statements", "paths", "plans", "sent")
+
+
+def draw_refusal(args: argparse.Namespace) -> str | None:
+    """Why ``--limits`` or ``--sparse-zone`` cannot be played: both are of the ordered forms, which
+    ``--forms`` names, in the parts that play the run's cells. A limit of 1 finds only parents with
+    no rows, and answers with no rows compare nothing: only the part sent, of Provisa alone,
+    plays it."""
+    asked = {"--limits": args.limits, "--sparse-zone": args.sparse_zone}
+    named = " and ".join(k for k, v in asked.items() if v)
+    if not named:
+        return None
+    if not args.forms or set(args.forms) - set(nf.ORDERED):
+        return f"{named}: of --forms {' '.join(nf.ORDERED)} alone"
+    if set(args.parts) - set(DRAWN):
+        return f"{named}: of the parts {' '.join(DRAWN)} alone"
+    if args.limits and args.largest:
+        return "--limits names the sizes, --largest cuts them: one or the other"
+    if args.sparse_zone and args.parts != ["sent"] and (not args.limits or min(args.limits) < 2):
+        return "--sparse-zone compares products at --limits of 2 or more"
     return None
 
 
 def run_all(args: argparse.Namespace) -> int:
     competitors_of(args)  # before anything is started
-    refused = sparse_refusal(args)
+    refused = draw_refusal(args)
     if refused:
         raise ValueError(refused)
     with NestedStack(args) as stack:
@@ -1535,6 +1588,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     run.add_argument("--forms", nargs="+", choices=list(nf.KINDS))
     run.add_argument("--largest", type=int, help="no size above this")
+    run.add_argument(
+        "--limits",
+        nargs="+",
+        type=int,
+        help="zone_trips and two_lists with these as the limit of each list, in place of their sizes",
+    )
     run.add_argument("--clients", nargs="+", type=int, default=list(CLIENTS))
     run.add_argument("--cpus", nargs="+", type=int, default=[1, 2, 4, 8])
     run.add_argument("--warm-s", type=float, default=2.0)
@@ -1556,7 +1615,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument(
         "--sparse-zone",
         action="store_true",
-        help="sent: a zone with fewer trips than the limit (two_lists)",
+        help="zone_trips and two_lists: zones with fewer trips than the limit in every list",
     )
     run.add_argument(
         "--cores-s",

@@ -124,6 +124,7 @@ _SPEC = {
 
 class _State:
     def __init__(self, model_db=None) -> None:
+        self.auth_middleware_active = False
         self.source_types = {"api": "openapi"}
         self.openapi_specs = held_remote({"api": {"spec": dict(_SPEC)}})
         self.tables: list[dict] = []

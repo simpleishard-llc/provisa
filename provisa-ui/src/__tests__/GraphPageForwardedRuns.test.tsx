@@ -208,7 +208,7 @@ describe("GraphPage — a forwarded query runs once, unasked", () => {
   });
 
   it("opens a query held for its parameter placeholders unrun, waiting for Run", async () => {
-    const query = "MATCH (n:Clients) WHERE n._nf_region = '<region>' RETURN n LIMIT 25";
+    const query = "MATCH (n:Clients) WHERE n.region = '<region>' RETURN n LIMIT 25";
     app(<HandOff state={explorerHandoff("/graph", { query }, "parameters")} />);
     fireEvent.click(screen.getByText("hand off"));
     await openedUnrun(query);

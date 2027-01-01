@@ -10,6 +10,7 @@ Requirements: REQ-684, REQ-685, REQ-690, REQ-691, REQ-692, REQ-918.
 """
 
 import os
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -164,7 +165,7 @@ class TestAwsKms:
 
 class TestHashiCorpVault:  # REQ-691, REQ-1088
     def test_wrap_unwrap_roundtrips_through_transit(self):
-        import sys
+        from provisa.encryption.providers import HashiCorpVaultMasterKey
 
         transit = MagicMock()
         transit.encrypt_data.return_value = {"data": {"ciphertext": "vault:v1:WRAPPED"}}
@@ -175,9 +176,8 @@ class TestHashiCorpVault:  # REQ-691, REQ-1088
         client.secrets.transit = transit
         fake_hvac = MagicMock()
         fake_hvac.Client.return_value = client
-        with patch.dict(sys.modules, {"hvac": fake_hvac}):
-            from provisa.encryption.providers import HashiCorpVaultMasterKey
-
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "hvac", fake_hvac)
             p = HashiCorpVaultMasterKey(
                 "dek-key", url="https://vault.internal:8200", mount="transit"
             )
@@ -188,11 +188,10 @@ class TestHashiCorpVault:  # REQ-691, REQ-1088
         assert transit.encrypt_data.call_args.kwargs["mount_point"] == "transit"
 
     def test_missing_key_name_raises(self):
-        import sys
+        from provisa.encryption.providers import HashiCorpVaultMasterKey
 
-        with patch.dict(sys.modules, {"hvac": MagicMock()}):
-            from provisa.encryption.providers import HashiCorpVaultMasterKey
-
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "hvac", MagicMock())
             with pytest.raises(ValueError, match="key_name"):
                 HashiCorpVaultMasterKey("")
 
@@ -214,12 +213,12 @@ class TestAzureKeyVault:  # REQ-692, REQ-1089
         }, crypto_client
 
     def test_wrap_unwrap_delegate_to_key_vault(self):
-        import sys
+        from provisa.encryption.providers import AzureKeyVaultMasterKey
 
         mods, crypto_client = self._patched_sdk()
-        with patch.dict(sys.modules, mods):
-            from provisa.encryption.providers import AzureKeyVaultMasterKey
-
+        with pytest.MonkeyPatch.context() as patched:
+            for name, stand_in in mods.items():
+                patched.setitem(sys.modules, name, stand_in)
             p = AzureKeyVaultMasterKey("https://v.vault.azure.net", "k")
             assert p.wrap_dek(b"DEK-BYTES") == b"WRAPPED"
             assert p.unwrap_dek(b"WRAPPED") == b"DEK-BYTES"
@@ -227,12 +226,12 @@ class TestAzureKeyVault:  # REQ-692, REQ-1089
         crypto_client.unwrap_key.assert_called_once_with("RSA-OAEP-256", b"WRAPPED")
 
     def test_missing_config_raises(self):
-        import sys
+        from provisa.encryption.providers import AzureKeyVaultMasterKey
 
         mods, _ = self._patched_sdk()
-        with patch.dict(sys.modules, mods):
-            from provisa.encryption.providers import AzureKeyVaultMasterKey
-
+        with pytest.MonkeyPatch.context() as patched:
+            for name, stand_in in mods.items():
+                patched.setitem(sys.modules, name, stand_in)
             with pytest.raises(ValueError, match="vault_url and key_name"):
                 AzureKeyVaultMasterKey("", "k")
 

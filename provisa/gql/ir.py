@@ -26,6 +26,11 @@ from typing import Any
 
 from provisa.gql.expr_ast import CypherExpr
 
+#: The prefix of the name an anonymous pattern with an inline property map is given, and of the
+#: one an anonymous node naming several labels is (label_sets).
+INLINE_PREFIX = "__inline"
+LABELS_PREFIX = "__labels"
+
 
 @dataclass(frozen=True)
 class LabelName:

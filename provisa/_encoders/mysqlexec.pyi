@@ -73,6 +73,15 @@ class Lent:
     @property
     def in_rows(self) -> bool:
         """Whether a result's rows are still arriving."""
+    @property
+    def in_transaction(self) -> bool:
+        """Whether the server's last answer that tells its status was given inside a transaction:
+        an error tells none, so ``ping`` first."""
+    @property
+    def autocommit(self) -> bool:
+        """Whether that answer was given with autocommit on."""
+    def ping(self) -> None:
+        """Ask the server for an answer that tells its status (COM_PING)."""
     def query(self, sql: bytes) -> RawResult | Done:
         """The whole of ``sql``'s first result."""
     def start(self, sql: bytes) -> list[str] | Done:

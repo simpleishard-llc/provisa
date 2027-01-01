@@ -51,6 +51,8 @@ class Replay:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
         self.scopes: list[str] = []
+        self.hosts: list[str] = []
+        self.continued: list[str] = []
         self._status = iter(RECORDING["scanStatus"])
         self._pages = {day: iter(pages) for day, pages in RECORDING["activityevents"].items()}
 
@@ -58,6 +60,7 @@ class Replay:
         url = str(request.url)
         path = request.url.path
         self.calls.append((request.method, path))
+        self.hosts.append(request.url.host)
         if url.startswith(TOKEN_URL):
             form = parse_qs(request.content.decode())
             assert form["grant_type"] == ["client_credentials"]
@@ -84,6 +87,7 @@ class Replay:
         if path.endswith("/admin/activityevents"):
             query = parse_qs(urlsplit(url).query)
             if "continuationToken" in query:
+                self.continued.append(request.url.query.decode())
                 return httpx.Response(200, json=next(self._pages["2026-12-25"]))
             day = query["startDateTime"][0].strip("'")[:10]
             assert query["endDateTime"][0] == f"'{day}T23:59:59.999Z'"
@@ -128,6 +132,23 @@ async def test_scanner_is_started_followed_and_fetched() -> None:
     scan_status = [p for p in paths if "/scanStatus/" in p]
     assert len(scan_status) == 2  # Running, then Succeeded
     assert any(p.endswith("/scanResult/e7d03602-4873-4760-b37e-1563ef5358e3") for p in paths)
+
+
+@pytest.mark.asyncio
+async def test_the_activity_logs_next_page_is_asked_for_at_the_sources_own_address() -> None:
+    """Power BI names it at a regional host. The token is sent as it was given (it is
+    percent-encoded already), quoted, and with no date range."""
+    replay, snap = await _read()
+    first = RECORDING["activityevents"]["2026-12-25"][0]
+    assert "analysis.windows.net" in first["continuationUri"]
+    assert set(replay.hosts) == {
+        "login.microsoftonline.com",
+        "api.powerbi.com",
+        "api.fabric.microsoft.com",
+    }
+    (query,) = replay.continued
+    assert query.replace("%27", "'") == f"continuationToken='{first['continuationToken']}'"
+    assert len(snap.rows["activity_events"]) == 3
 
 
 @pytest.mark.asyncio

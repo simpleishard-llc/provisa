@@ -32,6 +32,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -226,6 +227,88 @@ def _postgres_fdw_reads(db: Any, pg: Path) -> list[str]:
     return ["postgres_fdw: foreign-table read failed"]
 
 
+# CVE-2026-111497: the first DuckDB whose vendored Brotli has the fixed decoder.
+FIXED_DUCKDB = (2, 0, 1)
+# What pg_duckdb's DuckDB must hold linked in: one it does not would be downloaded at run time.
+LINKED_IN = {"avro", "httpfs", "iceberg", "icu", "json", "parquet"}
+
+
+def pg_duckdb_faults(version: str, linked: str) -> list[str]:
+    """What is wrong with the DuckDB pg_duckdb embeds: its version, and the extensions linked in."""
+    faults = []
+    if tuple(int(n) for n in version.removeprefix("v").split(".")) < FIXED_DUCKDB:
+        faults.append(f"pg_duckdb: DuckDB {version} has the unfixed Brotli decoder")
+    missing = LINKED_IN - set(linked.split(","))
+    if missing:
+        faults.append(f"pg_duckdb: not linked in: {sorted(missing)}")
+    return faults
+
+
+def _embedded_duckdb(db: Any) -> list[str]:
+    """Reads the version and the linked-in extensions of the DuckDB pg_duckdb embeds."""
+    out = db.psql(
+        "SELECT * FROM duckdb.query($$SELECT concat('duckdb=', library_version, ' linked=', "
+        "(SELECT string_agg(extension_name, ',') FROM duckdb_extensions() "
+        "WHERE install_mode = 'STATICALLY_LINKED'), ';') AS answer FROM pragma_version()$$)"
+    )
+    found = re.search(r"duckdb=(\S+) linked=([^;]*);", out)
+    if found is None:
+        return [f"pg_duckdb: its DuckDB did not answer: {out}"]
+    print(f"  pg_duckdb's DuckDB {found[1]}, linked in: {found[2]}")
+    return pg_duckdb_faults(found[1], found[2])
+
+
+# How each Parquet reader of a bundle opens a file: the statements, {t} a name of its own.
+PARQUET_READERS = {
+    "parquet_fdw": "CREATE SERVER {t}_s FOREIGN DATA WRAPPER parquet_fdw;"
+    "CREATE FOREIGN TABLE {t}(id int, v text) SERVER {t}_s OPTIONS (filename '{path}');",
+    "parquet_s3_fdw": "CREATE SERVER {t}_s FOREIGN DATA WRAPPER parquet_s3_fdw;"
+    "CREATE USER MAPPING FOR CURRENT_USER SERVER {t}_s;"
+    "CREATE FOREIGN TABLE {t}(id int, v text) SERVER {t}_s OPTIONS (filename '{path}');",
+    "pg_analytics": "CREATE FOREIGN DATA WRAPPER {t}_w HANDLER analytics.parquet_fdw_handler "
+    "VALIDATOR analytics.parquet_fdw_validator;"
+    "CREATE SERVER {t}_s FOREIGN DATA WRAPPER {t}_w;"
+    "CREATE FOREIGN TABLE {t}(id int, v text) SERVER {t}_s OPTIONS (files '{path}');",
+}
+
+
+def _parquet_reads(db: Any, created: list[str], base: str) -> list[str]:
+    """Every Parquet reader of the bundle reads an ordinary Zstandard and an ordinary Brotli file,
+    both written by pg_duckdb."""
+    failures = []
+    for codec in ("zstd", "brotli"):
+        path = f"{base}/smoke_{codec}.parquet"
+        db.psql(
+            f"COPY (SELECT 7::int AS id, 'x'::text AS v) TO '{path}' "
+            f"(FORMAT parquet, COMPRESSION {codec});"
+        )
+        held = db.psql(
+            "SELECT * FROM duckdb.query($$SELECT concat('codec=', compression) AS answer "
+            f"FROM parquet_metadata('{path}')$$)"
+        )
+        if f"codec={codec.upper()}" not in held:
+            failures.append(f"pg_duckdb: wrote no {codec} Parquet file: {held}")
+            continue
+        reads = {
+            "pg_duckdb": "SELECT * FROM duckdb.query($$SELECT concat('got=', id, v) AS answer "
+            f"FROM read_parquet('{path}')$$);"
+        }
+        for reader, opening in PARQUET_READERS.items():
+            if reader in created:
+                t = f"smoke_{reader.removeprefix('pg_')}_{codec}"
+                reads[reader] = (
+                    opening.format(t=t, path=path) + f"SELECT 'got=' || id || v FROM {t};"
+                )
+        for reader, sql in reads.items():
+            out = db.psql(sql)
+            if "got=7x" in out:
+                print(f"  OK   {reader} reads a {codec} Parquet file")
+            else:
+                print(f"  FAIL {reader} reading a {codec} Parquet file:\n{out}")
+                failures.append(f"{reader}: did not read a {codec} Parquet file")
+    return failures
+
+
 def _install_dirs(pg: Path) -> tuple[Path, Path]:
     """The module and extension directories of an install: lib/postgresql/ and
     share/postgresql/extension/ on Unix, lib/ and share/extension/ on Windows."""
@@ -301,12 +384,7 @@ def main(bundle: Path, pginstall: Path | None, required: set[str]) -> int:
             has_iceberg = "iceberg_scan" in db.psql(
                 "SELECT proname FROM pg_proc WHERE proname = 'iceberg_scan'"
             )
-            # The DuckDB pg_duckdb embeds, for the log: its tag pins it (scripts/build_pg_duckdb.sh).
-            print(
-                db.psql(
-                    "SELECT * FROM duckdb.query($$SELECT library_version FROM pragma_version()$$)"
-                )
-            )
+            failures += _embedded_duckdb(db)
             extra = f" (iceberg_scan: {'yes' if has_iceberg else 'NO'})"
             if not has_iceberg:
                 loaded = False
@@ -321,6 +399,9 @@ def main(bundle: Path, pginstall: Path | None, required: set[str]) -> int:
 
     if "postgres_fdw" in created and not any(f.startswith("postgres_fdw") for f in failures):
         failures += _postgres_fdw_reads(db, pg)
+
+    if "pg_duckdb" in created and not any(f.endswith("did not load") for f in failures):
+        failures += _parquet_reads(db, created, base)
 
     missing = required - set(created)
     if missing:

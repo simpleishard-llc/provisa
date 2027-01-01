@@ -21,6 +21,7 @@
     "statementsImported_other": "{{count}} sentencias importadas.",
     "errorsSuffix_one": " ({{count}} error: {{first}})",
     "errorsSuffix_many": " ({{count}} de errores: {{first}})",
-    "errorsSuffix_other": " ({{count}} errores: {{first}})"
+    "errorsSuffix_other": " ({{count}} errores: {{first}})",
+    "keptAsText": "Se guardaron como texto, porque Neo4j no tiene un tipo para ellas: {{names}}"
   }
 }

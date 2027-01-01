@@ -48,10 +48,11 @@
     "itemAuthentication": "Authenticatie",
     "itemAiModels": "AI-modellen",
     "itemPackageRegistries": "Pakketregisters",
-    "itemImport": "Importeren",
+    "itemMigrations": "Migraties",
     "itemTags": "Tags",
     "itemClassificationKinds": "Classificatie",
     "itemDataProducts": "Producten",
+    "itemAgents": "Agents",
     "itemReports": "Rapporten",
     "itemGlossary": "Woordenlijst",
     "itemObservability": "Observability",
@@ -85,8 +86,8 @@
     "itemContextHealth": "Contextstatus",
     "itemDocuments": "Documenten",
     "itemContextSync": "Contextsynchronisatie",
-    "itemEntities": "Entiteiten",
     "itemSearch": "Zoeken",
+    "itemEntities": "Entiteiten",
     "listNarrow": "Lijst versmallen",
     "listWiden": "Lijst verbreden",
     "clusterLanguages": "Querytalen",
@@ -109,7 +110,6 @@
     "shortContainerRegistries": "Containers",
     "shortObservability": "Telemetrie",
     "shortPlatformObservability": "Platform-telemetrie",
-    "shortRequests": "Aanvragen",
-    "itemAgents": "Agents"
+    "shortRequests": "Aanvragen"
   }
 }

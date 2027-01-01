@@ -52,6 +52,7 @@ from provisa.agents.contract import (
     AgentResult,
     ChartOf,
     LayoutBlock,
+    Source,
     answer_filled,
     answer_made,
     contract_of,
@@ -246,13 +247,15 @@ def _chart(name: str, chart: ChartOf, rows: list[dict[str, Any]]) -> dict[str, s
     }
 
 
-def _listed(result: AgentResult) -> str:
-    """A result as the model is told of it."""
+def _listed(result: AgentResult, opening: Source | None) -> str:
+    """A result as the model is told of it, with the query of what it opens on."""
     said = f"- {result.name} ({result.type})"
     if result.description:
         said += f": {result.description}"
     if result.source is None:
-        return said
+        if opening is None or opening.kind != "query":
+            return said
+        return f"{said} It starts as the rows of this query: {_quoted(opening.sql)}"
     if result.source.command:
         return (
             f"{said}. It is the image the command {result.source.command} returns: call that "
@@ -287,6 +290,8 @@ class AgentTurn:
     asked: Mapping[str, Any] | None = None
     #: How the turn stands with the person's approval in advance; None where none is asked after.
     standing: approvals.Standing | None = None
+    #: The person whose browser the answer is sent to; None where none is.
+    reader: str | None = None
     #: Whether a query or a program called it (:class:`CalledTurn`) and no person reads its chat.
     called: ClassVar[bool] = False
 
@@ -456,13 +461,16 @@ class AgentTurn:
             )
         return "\n\n".join(told)
 
+    def _results_listed(self) -> list[str]:
+        returned = self.contract.returned()
+        return [_listed(r, widgets.opening_source(self.layout, r.name)) for r in returned]
+
     def _told_of_results(self, update_when: str | None) -> str:
-        listed = [_listed(r) for r in self.contract.returned()]
         return "\n".join(
             [
                 "YOUR RESULTS: what you keep up to date for the person, shown in the view Results "
                 "beside this conversation:",
-                *listed,
+                *self._results_listed(),
                 f"A message that asks for them, or for a change of what they show, is answered by "
                 f"making all of them again and calling {UPDATE_RESULTS}: run every result anew, "
                 "under the conditions that held and the one the message changes, then name the "
@@ -635,7 +643,7 @@ class CalledTurn(AgentTurn):
         return "\n".join(
             [
                 "YOUR RESULTS, which the caller waits for:",
-                *map(_listed, self.contract.returned()),
+                *self._results_listed(),
                 f"Make all of them for what is asked and give them in one call of {UPDATE_RESULTS}, "
                 "naming the steps. That call is your answer; without it the caller gets nothing.",
             ]

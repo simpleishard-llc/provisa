@@ -35,6 +35,8 @@ from provisa.core.schema_org import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from provisa.core.database import Connection
 
 
@@ -104,14 +106,21 @@ async def _stored_ends(conn: "Connection", rel_id: str) -> dict[str, int]:  # RE
     return {end: int(table_id) for end, table_id in ends.items() if table_id is not None}
 
 
-async def _end_table(conn: "Connection", name: str, stored: int | None) -> dict | None:  # REQ-018
+async def _end_table(
+    conn: "Connection", name: str, stored: int | None, resolved: int | None = None
+) -> dict | None:  # REQ-018
     """The registered table an end names: by ``source.schema.table`` or its virtual name, which
-    keeps meaning the table the end is stored against when a second table takes the name."""
+    keeps meaning the table the end is stored against when a second table takes the name.
+    ``resolved``: the id of the table the caller already read the name as."""
+    if resolved is not None:
+        return await table_repo.get(conn, resolved)
     held = () if stored is None else (stored,)
     return await table_repo.find_by_table_name(conn, name, held=held)
 
 
-async def require_registered_columns(conn: "Connection", rel: Relationship) -> None:  # REQ-2400
+async def require_registered_columns(
+    conn: "Connection", rel: Relationship, *, resolved: "Mapping[str, int] | None" = None
+) -> None:  # REQ-2400
     """Refuse (:class:`ColumnNotRegistered`) a relationship naming a column its table does not
     have registered: a key column of either end, a source column that fills a parameter of the
     target, or a column of the junction. A computed column of the table is registered on it
@@ -120,7 +129,8 @@ async def require_registered_columns(conn: "Connection", rel: Relationship) -> N
 
     An end whose table is not registered raises :class:`TableNotRegistered` once every registered
     end has been checked: a relationship waiting for one table is refused now for a column its
-    other one lacks."""
+    other one lacks. ``resolved``: see :func:`upsert`."""
+    ends_read = resolved or {}
     fed = (*key_list(rel.source_column), *rel.parameters.values())
     ends = [("Source", rel.source_table_id, fed)]
     if not rel.target_function_name:
@@ -134,7 +144,7 @@ async def require_registered_columns(conn: "Connection", rel: Relationship) -> N
     for end, table_name, columns in ends:
         if not columns:
             continue  # an end naming no column at all is upsert's refusal (missing_column_end)
-        table = await _end_table(conn, table_name, held.get(end))
+        table = await _end_table(conn, table_name, held.get(end), ends_read.get(end))
         if table is None:
             unregistered = unregistered or TableNotRegistered(end, table_name)
             continue
@@ -287,8 +297,13 @@ async def upsert(
     *,
     derive_target_key: bool = True,
     proposed_kind: RelationKind | None = None,
+    resolved: "Mapping[str, int] | None" = None,
 ) -> None:  # REQ-019, REQ-020, REQ-399, REQ-400, REQ-413, REQ-1919, REQ-2371
     """Upsert a relationship. Resolves table names to registered_tables IDs.
+
+    ``resolved`` (REQ-2114): the ids of the tables its ends (Source, Target, Junction) were
+    already read as, by a caller whose ends may be given by id; an end it holds is not read
+    again by name.
 
     ``proposed_kind`` (REQ-2371): a kind proposed for what a caller makes, given to a new
     relationship unconfirmed in place of the suggested kind (a shared dimension's sides are
@@ -313,7 +328,10 @@ async def upsert(
     if missing is not None:
         raise RelationshipWithoutColumns(rel.id, missing)
     stored_ends = await _stored_ends(conn, rel.id)
-    source_tbl = await _end_table(conn, rel.source_table_id, stored_ends.get("Source"))
+    ends_read = resolved or {}
+    source_tbl = await _end_table(
+        conn, rel.source_table_id, stored_ends.get("Source"), ends_read.get("Source")
+    )
     if source_tbl is None:
         raise TableNotRegistered("Source", rel.source_table_id)
     model_change.name(  # REQ-1524
@@ -332,7 +350,9 @@ async def upsert(
         # Computed relationship — no target table
         target_tbl_id = None
     else:
-        target_tbl = await _end_table(conn, rel.target_table_id, stored_ends.get("Target"))
+        target_tbl = await _end_table(
+            conn, rel.target_table_id, stored_ends.get("Target"), ends_read.get("Target")
+        )
         if target_tbl is None:
             raise TableNotRegistered("Target", rel.target_table_id)
         target_tbl_id = target_tbl["id"]
@@ -340,11 +360,16 @@ async def upsert(
     # REQ-1586: a junction-backed edge names a registered associative table; an unregistered
     # junction is a declaration error, not something to skip past.
     via_tbl_id = None
+    via_name = rel.via_table or None
     if rel.via_table:
-        via_tbl = await _end_table(conn, rel.via_table, stored_ends.get("Junction"))
+        via_tbl = await _end_table(
+            conn, rel.via_table, stored_ends.get("Junction"), ends_read.get("Junction")
+        )
         if via_tbl is None:
             raise TableNotRegistered("Junction", rel.via_table)
         via_tbl_id = via_tbl["id"]
+        if "Junction" in ends_read:  # REQ-2114: given by id, it still names the type by its name
+            via_name = via_tbl["alias"] or via_tbl["table_name"]
 
     # REQ-2248: a retired relationship keeps its id; a save under it would bring it back.
     held = await get(conn, rel.id)
@@ -384,7 +409,7 @@ async def upsert(
                 cardinality=rel.cardinality.value,
                 via_label_source=rel.via_label_source or None,
                 via_type_value=rel.via_type_value,
-                via_table_name=rel.via_table or None,
+                via_table_name=via_name,
             )
         )
         named = await name_kind(conn, cypher_type, rel.id)

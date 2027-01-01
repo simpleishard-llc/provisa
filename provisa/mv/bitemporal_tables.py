@@ -150,16 +150,21 @@ def read_versions(
         for node in tree.find_all(exp.Table)
         if (tid := table_id_of(node, rule_names if reads_now(node) else gov.table_map)) in tables
     ]
+    from provisa.compiler.join_groups import put_in_place  # noqa: PLC0415
+
     for node, table in found:
         columns = _readable_columns(table, gov, whole=reads_now(node))
         alias = node.alias or node.name
         bare = node.copy()
         bare.set("alias", None)
+        bare.set("joins", None)
         read = version_read(bare, table, columns, travel.read_at(node))
         if reads_now(node):
             for column in read.find_all(exp.Column):  # stored names, served to the reader or not
                 column.meta[RULE_NAME_AS_JUDGED] = True
-        node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
+        put_in_place(
+            node, exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias)))
+        )
     return bool(found)
 
 

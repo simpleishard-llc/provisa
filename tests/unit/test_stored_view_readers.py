@@ -304,7 +304,13 @@ def model(monkeypatch):
     # Each case plans its statement anew: nothing a case before it kept answers for it.
     monkeypatch.setattr(CompiledQueryCache, "get", lambda _self, _key: None)
     eu = ForeignRegion("eu", "r", SimpleNamespace(), "duckdb", "v", "replicas")  # pyright: ignore[reportArgumentType]
-    monkeypatch.setattr(state._active_runtime(), "foreign_regions", {"eu": eu})
+    runtime = state._active_runtime()
+    monkeypatch.setattr(runtime, "foreign_regions", {"eu": eu})
+    # The model's sources have never changed: a version an earlier test of the process stored in
+    # its own control plane is not of these (REQ-1914).
+    monkeypatch.setattr(runtime, "source_versions_now", {})
+    monkeypatch.setattr(runtime, "unreached_sources", frozenset())
+    monkeypatch.setattr(runtime, "sources_watch", None)
     engine = _Engine()
     put("federation_engine", engine)
     decision = RouteDecision(route=Route.ENGINE, source_id=None, dialect="duckdb", reason="t")
@@ -317,6 +323,22 @@ def model(monkeypatch):
     with kept_launch():
         process_region.bind_launch(_REGIONS, requested="us")
         yield _Model(state, engine)
+
+
+@pytest.fixture
+def _pg_changed_in_an_earlier_test(monkeypatch):
+    """The process's runtime as a test that saved a source ``pg`` leaves it."""
+    import provisa.api.app as appmod
+
+    runtime = appmod.state._active_runtime()
+    monkeypatch.setattr(runtime, "source_versions_now", {"pg": 1})
+
+
+async def test_the_model_is_not_behind_a_source_an_earlier_test_changed(
+    _pg_changed_in_an_earlier_test, model
+):
+    rows = await model.sql("analyst", "SELECT id, customer_name FROM sales.customer")
+    assert rows == [(7, "Ada"), (8, "Bo")]  # a plain view: read live
 
 
 async def _read(model: _Model, language: str, role: str, what: str) -> list[tuple]:

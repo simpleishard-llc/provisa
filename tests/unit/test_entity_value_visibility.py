@@ -86,11 +86,13 @@ def _entity(**extra) -> dict:
 # -- a name matched through an alias of another column ----------------------------------------------
 
 
-def _shown(con, entity, declared, tables, role):  # noqa: F811
+def _shown(con, entity, declared, tables, role, of="name"):  # noqa: F811
+    """The values of role ``of`` that ``role`` is shown, and the hub's names."""
     inputs = held_inputs([entity], declared, _IDS, tables, {})
     rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
     values = con.execute(
-        f'SELECT value FROM "values_party" WHERE {_where(rules, role, _VALUES)}'
+        f'SELECT value FROM "values_party" WHERE role = ? AND ({_where(rules, role, _VALUES)})',
+        [of],
     ).fetchall()
     # A hub row is served to every role, its name to one reading its source (amended 2026-12-23).
     masks = with_held_masks([], tables, inputs, _roles("a", "b"), {}).get((_HUB, role), {})
@@ -165,8 +167,67 @@ def test_a_name_an_alias_stands_for_is_read_from_both_columns(con, built):  # no
     values, hub = _shown(con, entity, declared, tables, "b")
     assert values <= {"ibm"}
     assert _FULL not in str(hub)
+    # The table it reads is the one source it is told of (amended 2026-12-28).
+    assert _shown(con, entity, declared, tables, "b", of="source")[0] == {"orders"}
     values, _hub = _shown(con, entity, declared, tables, "a")
     assert {"ibm", _FULL} <= values
+
+
+def _two_of_one_name(con, first: str, second: str) -> list[build.Grounding]:  # noqa: F811
+    """Two tables ``people`` of one domain in two schemas, told apart by their aliases, each
+    holding one row's email in the column given."""
+    groundings = []
+    for schema, column, alias in (("s1", first, "sales_people"), ("s2", second, "secret_people")):
+        con.execute(f"CREATE SCHEMA {schema}")
+        con.execute(f"CREATE TABLE {schema}.people (id INTEGER, {column} VARCHAR)")
+        row = 1 if schema == "s1" else 2
+        con.execute(f"INSERT INTO {schema}.people VALUES ({row}, '{schema}@x.com')")
+        groundings.append(
+            build.Grounding(
+                domain_id="crm",
+                table_name="people",
+                table_ref=sqlglot.exp.table_("people", db=schema, quoted=True),
+                column_name=column,
+                role="identifier",
+                key_space="email_address",
+                key_columns=("id",),
+                table_alias=alias,
+            )
+        )
+    return groundings
+
+
+def test_a_reader_of_one_of_two_tables_of_one_name_is_told_of_it_alone(con):  # noqa: F811
+    """REQ-2281 (amended 2026-12-28): each row carries its own table's name, so a reader is never
+    told the name of the other."""
+    build._refresh(con, _two_of_one_name(con, "email", "mail"))
+    declared = [
+        _fed(1, "crm", "people", "email", "identifier"),
+        _fed(2, "crm", "people", "mail", "identifier"),
+    ]
+    tables = [
+        _table(1, "crm", "people", {"email": ["a", "b"]}),
+        _table(2, "crm", "people", {"mail": ["a"]}),
+    ]
+    assert _shown(con, _entity(), declared, tables, "b", of="source")[0] == {"sales_people"}
+    both = {"sales_people", "secret_people"}
+    assert _shown(con, _entity(), declared, tables, "a", of="source")[0] == both
+
+
+def test_two_tables_of_one_name_and_column_each_name_their_own_records(con):  # noqa: F811
+    build._refresh(con, _two_of_one_name(con, "email", "email"))
+    held = con.execute(
+        "SELECT i.value, s.value FROM values_party i JOIN values_party s USING (hub_key) "
+        "WHERE i.role = 'identifier' AND s.role = 'source' ORDER BY ALL"
+    ).fetchall()
+    assert held == [("s1@x.com", "sales_people"), ("s2@x.com", "secret_people")]
+    declared = [_fed(t, "crm", "people", "email", "identifier") for t in (1, 2)]
+    tables = [
+        _table(1, "crm", "people", {"email": ["a", "b"]}),
+        _table(2, "crm", "people", {"email": ["a"]}),
+    ]
+    # Their column goes by one name, so only a role that reads it in both is told of either.
+    assert _shown(con, _entity(), declared, tables, "b", of="source")[0] == set()
 
 
 @pytest.mark.parametrize("built", _BUILT)

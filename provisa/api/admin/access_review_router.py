@@ -36,7 +36,12 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from provisa.api.admin._guards import require_active_org_id
-from provisa.api.admin._platform_guard import require_org_settings, require_roles_removable
+from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    request_identity,
+    require_org_settings,
+    require_roles_removable,
+)
 from provisa.api.admin.capabilities import has_capability_request, require_capability_request
 from provisa.api.errors import ApiError
 from provisa.core.database import Database
@@ -73,8 +78,9 @@ def _model_db() -> Database:
 
 def _caller(request: Request) -> str | None:
     """The signed-in caller; None in dev/no-auth mode, where every gate is open."""
-    user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
-    return None if user_id == _ANONYMOUS else user_id
+    if is_anonymous(request):
+        return None
+    return request_identity(request).user_id
 
 
 def _refused(exc: ar.ReviewRefused) -> ApiError:

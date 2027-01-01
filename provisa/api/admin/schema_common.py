@@ -18,7 +18,7 @@ used by both the Query and Mutation resolvers. No dependency on those classes.
 # complexity-gate: allow-ble=1 reason="one genuine boundary, not grandfathering: _register_source_on_engine catches whatever the engine raises as it attaches a saved source, and reports it to the person saving and on the source (REQ-1914); the save itself stands, as at config_loader.attach_failures."
 
 import logging
-from typing import TYPE_CHECKING, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 import strawberry
 from sqlalchemy import select
@@ -90,41 +90,51 @@ PROPOSAL_NOTES = ("_proposed_reason", "_proposed_via", "_proposed_role")
 
 
 def _proposed_input(payload: dict) -> dict:
-    return {k: v for k, v in payload.items() if k not in PROPOSAL_NOTES}
+    from provisa.api.admin.materialize_right import NOTES
+
+    return {k: v for k, v in payload.items() if k not in (*PROPOSAL_NOTES, *NOTES)}
 
 
 def _rebuild_relationship_input(payload: dict):
     from provisa.api.admin.types import RelationshipInput
 
-    return RelationshipInput(**payload)
+    return _rebuilt(RelationshipInput, payload)
+
+
+def _rebuilt(kind: Any, value: Any, named: str = "") -> Any:
+    """``value``, as a request's payload holds it, as the input type ``kind`` gives it: each part
+    that is an input of its own (a column, its masks, a write grant) rebuilt as one. A field the
+    type does not have is refused by its constructor (``TypeError``), and so is a boolean setting,
+    ``named``, given anything but true or false, as GraphQL refuses it."""
+    from strawberry.types.base import StrawberryList, StrawberryOptional
+
+    if value is strawberry.UNSET:
+        return value  # left out
+    if isinstance(kind, StrawberryOptional):
+        return None if value is None else _rebuilt(kind.of_type, value, named)
+    if isinstance(kind, StrawberryList) and isinstance(value, list):
+        return [_rebuilt(kind.of_type, v, named) for v in value]
+    if kind is bool and not isinstance(value, bool):
+        raise TypeError(f"{named} is true or false, not {value!r}")
+    definition = getattr(kind, "__strawberry_definition__", None)
+    if definition is None or not isinstance(value, dict):
+        return value
+    kinds = {f.python_name: f.type for f in definition.fields}
+    return cast("Any", kind)(
+        **{k: _rebuilt(kinds[k], v, k) if k in kinds else v for k, v in value.items()}
+    )
 
 
 def _rebuild_table_input(payload: dict):
-    from provisa.api.admin.types import (
-        ColumnInput,
-        ComputedColumnInput,
-        TableInput,
-        UniqueConstraintInput,
-    )
+    from provisa.api.admin.types import TableInput
 
-    data = _proposed_input(payload)
-    data["columns"] = [ColumnInput(**c) for c in payload.get("columns", [])]
-    if "unique_constraints" in payload:  # REQ-1792: an MCP-proposed table can declare these
-        data["unique_constraints"] = [
-            UniqueConstraintInput(**u) for u in payload["unique_constraints"]
-        ]
-    if isinstance(payload.get("computed_columns"), list):  # REQ-2378: unset or null stays so
-        data["computed_columns"] = [ComputedColumnInput(**c) for c in payload["computed_columns"]]
-    return TableInput(**data)
+    return _rebuilt(TableInput, {"columns": [], **_proposed_input(payload)})
 
 
 def _rebuild_source_input(payload: dict):  # REQ-1792
-    from provisa.api.admin.types import SourceCdcConfigInput, SourceInput
+    from provisa.api.admin.types import SourceInput
 
-    data = _proposed_input(payload)
-    if data.get("cdc") is not None:
-        data["cdc"] = SourceCdcConfigInput(**data["cdc"])
-    return SourceInput(**data)
+    return _rebuilt(SourceInput, _proposed_input(payload))
 
 
 def request_payload(input) -> dict:  # REQ-434
@@ -144,17 +154,24 @@ def request_payload(input) -> dict:  # REQ-434
 
 
 async def _queue_creation_request(  # REQ-434, REQ-1327
-    info, request_type: str, input
+    info, request_type: str, input, notes: dict | None = None
 ) -> MutationResult:
     """Persist a governed create the caller is not authorized to perform (REQ-434). The right
-    that decides it is set by its type (request_queue.deciding_right)."""
+    that decides it is set by its type (request_queue.deciding_right). ``notes``: what the request
+    keeps beside the input (REQ-2516, ``materialize_right.NOTES``); a view that would be
+    materialized is a request to materialize it, whatever it was asked for as."""
 
     from provisa.api.admin.capabilities import _identity_from_info
     from provisa.api.admin.request_queue import deciding_right, raise_request
     from provisa.api.app import state
     from provisa.core.repositories import creation_request as cr_repo
 
+    from provisa.api.admin import materialize_right
+
     payload = request_payload(input)
+    request_type = materialize_right.request_type_of(request_type, {**payload, **(notes or {})})
+    if request_type == materialize_right.REQUEST_TYPE:
+        payload |= notes or {}
     identity = _identity_from_info(info)
     requested_by = getattr(identity, "user_id", None) if identity is not None else None
     pool = await _get_pool()
@@ -175,6 +192,22 @@ async def _queue_creation_request(  # REQ-434, REQ-1327
             params={"id": rid, "required": required},
         )
     capability = deciding_right(request_type)
+    if request_type == materialize_right.REQUEST_TYPE:  # REQ-2516: what was asked, by name
+        return MutationResult(
+            success=True,
+            message=(
+                f"View {input.table_name!r} was not saved: queued as creation request #{rid}. "
+                f"Materializing it releases its data from its sources' rules, so it awaits a user "
+                f"holding {capability!r} in every domain it is in or reads."
+            ),
+            code="schema.creation_request_queued",
+            params={
+                "id": rid,
+                "capability": capability,
+                "view": input.table_name,
+                "asked": payload.get(materialize_right.ASKED, materialize_right.CREATE),
+            },
+        )
     return MutationResult(
         success=True,
         message=(

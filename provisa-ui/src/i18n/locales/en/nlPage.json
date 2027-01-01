@@ -62,6 +62,8 @@
     "howSentTerms_one": "The definition of {{count}} term",
     "howSentTerms_other": "The definitions of {{count}} terms",
     "howSentPassages_one": "{{count}} passage of the reference library",
-    "howSentPassages_other": "{{count}} passages of the reference library"
+    "howSentPassages_other": "{{count}} passages of the reference library",
+    "leftOut": "Columns not shown: {{columns}}",
+    "leftOutOf": "{{table}} ({{columns}})"
   }
 }

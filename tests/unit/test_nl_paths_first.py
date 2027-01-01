@@ -24,7 +24,7 @@ assignments reaches both through relationship fields.
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -40,7 +40,7 @@ from provisa.nl.loop import (
     make_graphql_compiler,
     make_sql_compiler,
 )
-from provisa.nl.paths import ConnectingPath, Unconnected, paths_first
+from provisa.nl.paths import ConnectingPath, Unconnected, paths_first, root_list_types
 
 _QUESTION = "show me a list of pets with the employees that are responsible for them"
 
@@ -352,6 +352,79 @@ async def test_the_job_gives_the_graphql_root_in_the_first_prompt():
     assert len(graphql_prompts) == 1
     assert "assignments.breed.pets reaches pets" in graphql_prompts[0]
     assert "assignments.employee reaches employees" in graphql_prompts[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("selected", "sent"),
+    [
+        ({"Suppliers"}, {"Suppliers"}),
+        # The question names two; the path connecting them goes through the other two, one of them
+        # the root the prompt gives.
+        ({"Pets", "Employees"}, {"Pets", "Employees", "Assignments", "AnimalBreeds"}),
+        # A selection naming no table leaves every one to be read.
+        (set(), {"Pets", "Employees", "Assignments", "AnimalBreeds", "Suppliers"}),
+    ],
+    ids=["one", "connected", "none"],
+)
+async def test_strict_sends_the_schema_of_the_questions_tables_only(selected, sent):
+    """run_nl_job, strict: the schema in the prompt holds the tables the question names and those
+    on the path connecting them, and no other table's types; the account says how many."""
+    from graphql import build_schema
+
+    seen: dict[str, Any] = {}
+
+    async def _loop(nl_query, target, schema_sdl, compiler, llm, relevant_entities="", paths=""):
+        seen.update(sdl=schema_sdl, paths=paths, target=target)
+        return None, "stopped"
+
+    described: list[int] = []
+
+    class _Never(LLMClient):
+        async def complete(self, prompt: str) -> str:
+            raise AssertionError("the strict chain has its own model client")
+
+    with (
+        patch("provisa.nl.runner.generation_loop", _loop),
+        patch("provisa.nl.runner.note_described", described.append),
+        patch("provisa.nl.runner._resolve_llm_org_ctx", AsyncMock(return_value=(None, {}))),
+    ):
+        await _run(selected, _Never(), strict=True)
+
+    assert seen["target"] == "graphql"
+    schema = build_schema(seen["sdl"])
+    held = {
+        t
+        for t in ("Pets", "Employees", "Assignments", "AnimalBreeds", "Suppliers")
+        if schema.get_type(t) is not None
+    }
+    assert held == sent
+    assert set(root_list_types(schema).values()) == sent
+    assert described == [len(sent)]
+    if len(selected) == 2:
+        assert "Root the query at assignments" in seen["paths"]
+        # The query the prompt leads to is one the sent schema accepts.
+        assert make_graphql_compiler(schema)(_GRAPHQL).valid
+
+
+def test_the_schema_of_a_questions_tables_has_the_query_root_alone():
+    """A question is answered by a query, so what writes or subscribes is not sent."""
+    from graphql import build_schema, print_schema
+
+    from provisa.nl.scope import schema_of_tables
+
+    si = _schema_input()
+    whole = build_schema(
+        print_schema(generate_schema(si))
+        + "\ntype Mutation { renamePet(name: String): Pets }"
+        + "\ntype Subscription { petsChanged: Pets }"
+    )
+    assert whole.mutation_type is not None and whole.subscription_type is not None
+
+    sent = schema_of_tables(whole, build_context(si), {"Pets"})
+
+    assert sent.mutation_type is None and sent.subscription_type is None
+    assert set(root_list_types(sent).values()) == {"Pets"}
 
 
 class _SelectorModel:

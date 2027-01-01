@@ -13,12 +13,13 @@
 // the drawing is rebuilt; the Cypher explorer keeps its pin through its nudge.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render } from "../../../test-utils/render";
+import { act, fireEvent, render, screen } from "../../../test-utils/render";
 
 // The real cytoscape, without a canvas renderer: jsdom has no 2D context.
 vi.mock("cytoscape", async (importOriginal) => {
-  const real = (await importOriginal<{ default: (...a: unknown[]) => unknown }>())
-    .default as ((...a: unknown[]) => unknown) & { use: (e: unknown) => void };
+  const real = (await importOriginal<{ default: (...a: unknown[]) => unknown }>()).default as ((
+    ...a: unknown[]
+  ) => unknown) & { use: (e: unknown) => void };
   const headless = Object.assign(
     (...args: unknown[]) =>
       // cytoscape("layout", "fcose"): the graph component's registry lookup, passed through.
@@ -39,6 +40,7 @@ import { GraphCanvas } from "../GraphCanvas";
 import type { CanvasProps } from "../canvas/canvas-types";
 import type { CyInstance } from "../cytoscape-types";
 import type { GEdge, GNode } from "../graph-model";
+import { viewMode } from "../../provisa-graph/viewport";
 
 const node = (id: number): GNode => ({
   id,
@@ -216,4 +218,40 @@ describe("dragging a node pins it where it is dropped", () => {
     expect(after.y).toBeCloseTo(to.y, 0);
     expect(pinned(cy!, key(B))).toBe(true);
   }, 15000);
+
+  it.each([
+    ["with no relationships", [], false],
+    ["with relationships", [edge(A, B), edge(B, C)], false],
+    ["in hierarchy mode", [edge(A, B), edge(B, C)], true],
+  ])(
+    "Cypher: the zoom and the view stay as they were, %s",
+    async (_, es, hierarchy) => {
+      let cy: CyInstance | null = null;
+      render(
+        <GraphCanvas {...BASE_PROPS} {...graph([A, B, C], es)} onCyReady={(c) => c && (cy = c)} />,
+      );
+      await settle();
+      if (hierarchy) {
+        fireEvent.click(screen.getByTestId("canvas-toggle-layout"));
+        await settle();
+      }
+      // A zoom no fit would choose, so a refit shows.
+      cy!.zoom(0.37);
+      cy!.pan({ x: 11, y: 13 });
+      const before = positions(cy!);
+      const to = { x: before.get(key(B))!.x + 300, y: before.get(key(B))!.y + 200 };
+      drag(cy!, key(B), to);
+      await settle();
+      expect(cy!.zoom()).toBe(0.37);
+      expect(cy!.pan()).toEqual({ x: 11, y: 13 });
+      // The view is the reader's own now: the inspector opening beside it does not fit it again.
+      expect(viewMode(cy!)).toEqual({ kind: "kept" });
+      const after = positions(cy!);
+      expect(after.get(key(B))!.x).toBeCloseTo(to.x, 0);
+      // With nothing to pull them, or in their ranks, the others stay where they stood.
+      if (hierarchy || es.length === 0)
+        for (const k of [key(A), key(C)]) expect(after.get(k)).toEqual(before.get(k));
+    },
+    15000,
+  );
 });

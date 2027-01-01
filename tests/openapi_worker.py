@@ -65,6 +65,14 @@ class Refusal:
     retry_after: str
 
 
+@dataclass(frozen=True)
+class Linked:
+    """An answer of ``body`` whose ``Link`` header names the ``next`` page."""
+
+    body: Any
+    next: str
+
+
 #: An answer never given: the call is held until its caller hangs up, or the test releases it.
 HOLD = object()
 
@@ -93,8 +101,11 @@ def remote_api() -> Iterator[Remote]:
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            data = json.dumps(answer).encode()
+            linked = answer if isinstance(answer, Linked) else None
+            data = json.dumps(linked.body if linked else answer).encode()
             self.send_response(status)
+            if linked:
+                self.send_header("Link", f'<{linked.next}>; rel="next"')
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()

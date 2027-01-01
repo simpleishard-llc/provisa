@@ -659,7 +659,7 @@ async def _reissue_kafka_catalogs(state: Any, raw: dict) -> None:  # REQ-2073
         async with state.model_db.acquire() as conn, bound_to_request_org():
             kafka_sources = (await store_raw(raw, conn)).get("kafka_sources", [])
             for ks in kafka_sources:
-                catalog = catalog_name_for_source(state, "kafka", ks["id"])
+                catalog = catalog_name_for_source(state, "kafka", ks["id"], None)
                 await asyncio.to_thread(state.federation_engine.register_kafka_catalog, ks, catalog)
     finally:
         reset_current_org(token)

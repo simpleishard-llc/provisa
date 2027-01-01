@@ -35,6 +35,7 @@ from provisa.compiler.cte_utils import (
     physical_tables,
     read_key,
 )
+from provisa.compiler.join_groups import put_in_place
 from provisa.transpiler.kept_on_tree import kept_on
 
 _NF_PREFIX = "_nf_"
@@ -737,6 +738,7 @@ class _Binder:
         for name, one in arms:
             source = table.copy()
             source.set("alias", None)
+            source.set("joins", None)
             if name is not None:
                 source.set("this", exp.to_identifier(name, quoted=table.this.quoted))
             given = {k.lower(): v for k, v in one.items()}
@@ -752,10 +754,11 @@ class _Binder:
         union = selects[0]
         for arm in selects[1:]:
             union = exp.union(union, arm, distinct=False)
-        table.replace(
+        put_in_place(
+            table,
             exp.Subquery(
                 this=union, alias=exp.TableAlias(this=exp.to_identifier(alias, quoted=True))
-            )
+            ),
         )
 
     def _stamp(self, parameter: str, value: Any) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__

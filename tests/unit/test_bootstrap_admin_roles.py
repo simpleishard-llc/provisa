@@ -26,6 +26,8 @@ import pytest
 
 from provisa.api.errors import ApiError
 
+pytestmark = pytest.mark.usefixtures("no_other_workers")
+
 
 class _Result:
     def __init__(self, scalar=None, row=None):
@@ -114,12 +116,14 @@ async def test_the_seeded_admin_of_a_single_tenant_install_is_seated_with_both_r
     ]
 
 
-async def test_a_multitenant_install_is_unchanged(setup, monkeypatch):
+async def test_a_multitenant_install_seats_nobody_and_gives_no_default_role(setup, monkeypatch):
     monkeypatch.setenv("PROVISA_MULTITENANCY", "1")
     pool = _Pool()
     await setup.mod._auto_configure_idp("basic", pool)
     assert len(pool.created) == 1
     assert setup.seated == []
+    # No member of any of its organizations is an administrator by default.
+    assert setup.written["auth"]["default_assignments"] == []
 
 
 async def test_nobody_is_seated_when_accounts_already_exist(setup):
@@ -149,15 +153,38 @@ async def test_the_wizards_administrator_is_seated_with_both_roles_in_single_mod
     assert (await wizard.mod.run_setup(body))["success"] is True
     assert len(wizard.pool.created) == 1
     assert wizard.seated == [wizard.pool.created[0]["id"]]
+    assert wizard.written["auth"]["default_assignments"] == [
+        {"role_id": "org_admin", "domain_id": "*"}
+    ]
+    assert "multitenancy" not in wizard.written
+    assert "bootstrap_superadmin" not in wizard.written["auth"]
 
 
-async def test_the_wizard_in_multi_mode_is_unchanged(wizard):
+async def test_the_wizard_in_multi_mode_makes_a_deployment_of_several_organizations(wizard):
+    """It seats nobody and gives no default role: its administrator claims the platform slot at
+    first sign-in, and everyone else holds what an organization grants them."""
     body = wizard.mod.SetupRequest(
         provider="basic", mode="multi", admin_username="root", admin_password="pw"
     )
     await wizard.mod.run_setup(body)
     assert len(wizard.pool.created) == 1
     assert wizard.seated == []
+    assert wizard.written["multitenancy"] is True
+    assert wizard.written["auth"]["default_assignments"] == []
+    assert wizard.written["auth"]["bootstrap_superadmin"] is True
+
+
+async def test_a_single_mode_setup_over_a_multitenant_config_gives_no_default_role(
+    wizard, monkeypatch
+):
+    monkeypatch.setattr(
+        "provisa.api.admin._config_io.read_config_for_setup", lambda: {"multitenancy": True}
+    )
+    body = wizard.mod.SetupRequest(
+        provider="basic", mode="single", admin_username="root", admin_password="pw"
+    )
+    await wizard.mod.run_setup(body)
+    assert wizard.written["auth"]["default_assignments"] == []
 
 
 # --- the local MCP principal (REQ-1105, FIRST-RUN SETUP NAMES THE LOCAL PRINCIPAL) ---------------

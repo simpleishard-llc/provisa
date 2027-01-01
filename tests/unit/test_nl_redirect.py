@@ -65,7 +65,11 @@ def nl(monkeypatch):
         app_mod,
         "state",
         SimpleNamespace(
-            rate_limiter=None, config=None, security_high=False, roles={"default": guarded}
+            rate_limiter=None,
+            config=None,
+            security_high=False,
+            auth_middleware_active=False,
+            roles={"default": guarded},
         ),
         raising=False,
     )

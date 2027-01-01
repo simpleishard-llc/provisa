@@ -92,6 +92,8 @@ STATE: frozenset[str] = frozenset(
         "graph_session_statements",
         # REQ-2448: the graphs projected in those sessions.
         "graph_projections",
+        # REQ-2469: agents' answers waiting for a person's browser.
+        "paused_agent_answers",
     }
 )
 

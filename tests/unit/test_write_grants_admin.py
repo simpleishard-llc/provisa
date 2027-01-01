@@ -77,7 +77,13 @@ async def plane(monkeypatch, control_plane) -> Database:
     monkeypatch.setattr(
         appmod.state,
         "role_build_inputs",
-        {"withdrawn_tables": [], "naming_rules": [], "domains": [], "domain_prefix": False},
+        {
+            "withdrawn_tables": [],
+            "naming_rules": [],
+            "domains": [],
+            "domain_prefix": False,
+            "columns_outside_relation": set(),
+        },
         raising=False,
     )
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)

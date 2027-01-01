@@ -13,8 +13,7 @@
 Each DuckDB connector that needs an extension declares it (``Connector.extension``). The binary is put
 in the extension directory once, at install or first launch, by the stage command
 (``python -m provisa.runtime_deps.stage_assets``), from the machine's configured package index: the
-core extensions from the ``duckdb-extension-*`` projects on PyPI, the rest from the version parts of
-``provisa-duckdb-ext``. At runtime an extension is only LOADed (:func:`load_extension`), and one that
+version parts of ``provisa-duckdb-ext``. At runtime an extension is only LOADed (:func:`load_extension`), and one that
 isn't staged is refused by name. ``probe`` is LOAD-ONLY too: it verifies the extension loads and
 registers its scanner/attach symbol; it never opens a live connection to a source.
 
@@ -86,8 +85,10 @@ LANDS_THROUGH_ITS_EXTENSION = frozenset({"firebird", "airport"})
 
 #: The first DuckDB version with no build of an extension, by extension name: DuckDB 2.0 has no
 #: gsheets (its download answers HTTP 404), so on 2.0 a Google Sheets source lands through the
-#: Sheets API (REQ-1998). Known from the version alone, whatever is staged or installed.
-NO_BUILD_FROM: dict[str, tuple[int, int, int]] = {"gsheets": (2, 0, 0)}
+#: Sheets API (REQ-1998). mongo has none for 2.0.1 on any platform (HTTP 404, checked 2026-12-29),
+#: so a MongoDB source lands through Provisa's own reader (REQ-1730); its entry goes when the
+#: DuckDB pinned here has a build. Known from the version alone, whatever is staged or installed.
+NO_BUILD_FROM: dict[str, tuple[int, int, int]] = {"gsheets": (2, 0, 0), "mongo": (2, 0, 1)}
 
 
 def unbuilt_extensions() -> frozenset[str]:
@@ -114,25 +115,22 @@ def extension_directory() -> str | None:
     return os.environ.get(_EXT_DIR_ENV) or None
 
 
-#: The core extensions fetched from the existing per-extension, per-platform PyPI wheels, by the
-#: extension's file name -> the importable package of its wheel (REQ-294, ASSETS COME FROM PACKAGE
-#: REPOSITORIES): duckdb-extension-<name>==<duckdb version> from
-#: https://github.com/santosh-d3vpl3x/duckdb_extensions (MIT). Each wheel holds the official, signed
-#: binary at ``<package>/extensions/<raw_duckdb_version>/<name>.duckdb_extension``, and DuckDB loads
-#: it with its signature check on.
-CORE_EXTENSION_WHEELS: dict[str, str] = {
-    "httpfs": "duckdb_extension_httpfs",
-    "sqlite_scanner": "duckdb_extension_sqlite_scanner",
-    "iceberg": "duckdb_extension_iceberg",
-    "azure": "duckdb_extension_azure",
-    "delta": "duckdb_extension_delta",
+#: DuckDB's own extensions a staged directory holds, by file name. provisa-duckdb-ext carries each as
+#: DuckDB's core repository publishes and signs it (scripts/ci/mirror_duckdb_extensions.py), so a new
+#: DuckDB release waits for no other publisher's wheels (REQ-294, REQ-1142).
+CORE_EXTENSIONS: tuple[str, ...] = (
+    "httpfs",
+    "sqlite_scanner",
+    "iceberg",
+    "azure",
+    "delta",
     # iceberg's init loads avro ("The iceberg extension requires the avro extension"): staged
     # beside it from the same source (lead's ruling 2026-11-06, under the maintainer's decision).
-    "avro": "duckdb_extension_avro",
+    "avro",
     # What a connection needs that no connector declares: the catalog index, PostgreSQL's inet type.
-    "vss": "duckdb_extension_vss",
-    "inet": "duckdb_extension_inet",
-}
+    "vss",
+    "inet",
+)
 
 #: The named repository of the extensions Provisa builds itself, each from its upstream source at a
 #: pinned commit with Provisa's patches applied (packaging/duckdb-ext/<name>/pin.json and patches/,
@@ -144,7 +142,7 @@ PROVISA_REPOSITORY = "provisa"
 #: The extensions Provisa builds patched, by every name a LOAD gives one -> its file name.
 #: postgres_scanner: two scans of one attached catalog in a statement no longer use the
 #: transaction's connection at once. The patch is upstream's fix for duckdb/duckdb-postgres#674
-#: (PR #676, merge a5b942295077), backported to the commit DuckDB v2.0.0 pins
+#: (PR #676, merge a5b942295077), applied to the commit DuckDB v2.0.1 pins
 #: (packaging/duckdb-ext/postgres_scanner/patches/); it goes when a DuckDB release ships it.
 PATCHED_EXTENSIONS: dict[str, str] = {
     "postgres_scanner": "postgres_scanner",
@@ -174,11 +172,11 @@ def extension_repository(extension: str) -> str | None:
 #: platform under PyPI's per-file limit. packaging/duckdb-ext/collect.py's PARTS is the assignment;
 #: tests/unit/test_duckdb_ext_collect.py holds the two equal.
 EXT_PACKAGE = "provisa-duckdb-ext"
-EXT_PACKAGE_RELEASE = "0.4.0"
-EXT_PACKAGE_PARTS = 2
+EXT_PACKAGE_RELEASE = "0.5.0"
+EXT_PACKAGE_PARTS = 4
 
-#: The extensions a staged directory must hold on every platform: the core wheels', the two
-#: the mirror refuses to release without, and the ones Provisa builds patched. Other community extensions depend on what their publisher
+#: The extensions a staged directory must hold on every platform: DuckDB's core ones, the
+#: two the mirror refuses to release without, and the ones Provisa builds patched. Other community extensions depend on what their publisher
 #: built for this DuckDB and platform, so they are recorded by the manifest, not required.
 _REQUIRED_MIRRORED = ("crypto", "airport", *sorted(set(PATCHED_EXTENSIONS.values())))
 
@@ -193,30 +191,15 @@ class BundledExtensionsMissing(RuntimeError):
     """
 
 
-def wheel_requirements(duckdb_version: str | None = None) -> list[str]:
-    """The pinned requirements the stage command fetches for this DuckDB: each core extension's own
-    project, and every version part of ``provisa-duckdb-ext``."""
-    version = duckdb_version or duckdb.__version__
-    return [
-        *(f"{package.replace('_', '-')}=={version}" for package in CORE_EXTENSION_WHEELS.values()),
-        *(f"{EXT_PACKAGE}=={EXT_PACKAGE_RELEASE}.{p}" for p in range(1, EXT_PACKAGE_PARTS + 1)),
-    ]
+def wheel_requirements() -> list[str]:
+    """The pinned requirements the stage command fetches: every version part of
+    ``provisa-duckdb-ext``."""
+    return [f"{EXT_PACKAGE}=={EXT_PACKAGE_RELEASE}.{p}" for p in range(1, EXT_PACKAGE_PARTS + 1)]
 
 
 def _write(wheel: zipfile.ZipFile, member: str, out: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(wheel.read(member))
-
-
-def _stage_core_wheel(
-    wheel: zipfile.ZipFile, package: str, extension: str, raw_version: str, dst: Path
-) -> bool:
-    """Lay the core extension of ``wheel`` under ``dst``; False where the wheel does not hold it."""
-    member = f"{package}/extensions/{raw_version}/{extension}.duckdb_extension"
-    if member not in wheel.namelist():
-        return False
-    _write(wheel, member, dst / f"{extension}.duckdb_extension")
-    return True
 
 
 def _stage_part_wheel(
@@ -253,32 +236,18 @@ def _stage_part_wheel(
 
 
 def stage_wheels(wheels: Iterable[Path], target: str | Path) -> Path:
-    """Lay the running platform's extensions out of the fetched ``wheels`` under
-    ``target/<version>/<platform>/`` and record them, or raise ``BundledExtensionsMissing`` naming
-    every one absent or malformed. A core wheel's project name says which it is; every other wheel
-    is a ``provisa-duckdb-ext`` part. Return ``target``."""
+    """Lay the running platform's extensions out of the fetched ``wheels`` (the parts of
+    ``provisa-duckdb-ext``) under ``target/<version>/<platform>/`` and record them, or raise
+    ``BundledExtensionsMissing`` naming every one absent or malformed. Return ``target``."""
     raw_version, platform = running_version_platform()
     dst = Path(target) / raw_version / platform
-    by_project = {p.replace("_", "-"): (e, p) for e, p in CORE_EXTENSION_WHEELS.items()}
     problems: list[str] = []
-    staged: set[str] = set()
     for path in sorted(wheels):
-        project = path.name.split("-", 1)[0].replace("_", "-")
         with zipfile.ZipFile(path) as wheel:
-            if project in by_project:
-                extension, package = by_project[project]
-                if _stage_core_wheel(wheel, package, extension, raw_version, dst):
-                    staged.add(extension)
-            else:
-                problems += _stage_part_wheel(wheel, raw_version, platform, dst)
-    problems += [
-        f"{extension}: {package.replace('_', '-')} has no build for {raw_version}"
-        for extension, package in CORE_EXTENSION_WHEELS.items()
-        if extension not in staged
-    ]
+            problems += _stage_part_wheel(wheel, raw_version, platform, dst)
     problems += [
         f"{name}: not in any {EXT_PACKAGE} {EXT_PACKAGE_RELEASE} part for {platform}"
-        for name in _REQUIRED_MIRRORED
+        for name in required_extensions()
         if not any(dst.rglob(f"{name}.duckdb_extension"))
     ]
     if problems:
@@ -292,7 +261,7 @@ def stage_wheels(wheels: Iterable[Path], target: str | Path) -> Path:
 def required_extensions() -> tuple[str, ...]:
     """Every extension a staged directory must hold, by file name: the one list staging and the
     install-time check read."""
-    return tuple(sorted({*CORE_EXTENSION_WHEELS, *_REQUIRED_MIRRORED}))
+    return tuple(sorted({*CORE_EXTENSIONS, *_REQUIRED_MIRRORED}))
 
 
 def missing_extensions(directory: str | Path) -> list[str]:

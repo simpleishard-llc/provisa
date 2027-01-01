@@ -50,6 +50,7 @@ const COMPANY = {
   name_frequency_threshold: 0.02,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org
@@ -146,7 +147,9 @@ async function entityRoutes(page: Page, saved: object[]) {
   await page.route(
     (url) => url.pathname === "/admin/entities/company/golden",
     (route) =>
-      route.fulfill({ json: { views: [], hidden_count: 0, domains: ["crm"], built: true } }),
+      route.fulfill({
+        json: { views: [], hidden_count: 0, domains: ["crm"], request_domains: [], built: true },
+      }),
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/references",

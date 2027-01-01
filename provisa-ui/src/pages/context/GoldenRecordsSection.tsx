@@ -23,6 +23,8 @@ import {
   type EntityDetail,
   type GoldenRecords,
 } from "../../api/entities";
+import { MaterializeRequestAlert } from "../../components/requests/MaterializeRequestNotice";
+import { serverMessage } from "../../i18n/serverMessage";
 import { EntityLink } from "../../components/EntityLink";
 import { Select } from "../../components/Select";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
@@ -38,11 +40,13 @@ const REFRESH_SECONDS = 300;
 function AdoptForm({
   entity,
   domains,
+  requestDomains,
   onCancel,
   onAdopted,
 }: {
   entity: string;
   domains: string[];
+  requestDomains: string[];
   onCancel: () => void;
   onAdopted: () => Promise<void>;
 }) {
@@ -58,8 +62,9 @@ function AdoptForm({
   const save = async () => {
     if (!required.validate() || domain === null) return;
     setProblem(null);
+    let made;
     try {
-      await adoptGoldenRecords(entity, {
+      made = await adoptGoldenRecords(entity, {
         domain_id: domain,
         table_name: name.trim(),
         refresh_interval: Number(interval),
@@ -68,7 +73,11 @@ function AdoptForm({
       setProblem(e instanceof Error ? e.message : String(e));
       return;
     }
-    notifySuccess(t("entitiesPage.goldenAdopted"));
+    notifySuccess(
+      made.request
+        ? serverMessage(made.request, made.request.message)
+        : t("entitiesPage.goldenAdopted"),
+    );
     await onAdopted();
   };
 
@@ -107,6 +116,7 @@ function AdoptForm({
           />
         </FormField>
       </FieldGroup>
+      {domain !== null && requestDomains.includes(domain) && <MaterializeRequestAlert />}
       <FormFooter
         onSave={save}
         onCancel={onCancel}
@@ -122,10 +132,13 @@ function AdoptForm({
 export function AdoptGoldenRecords({
   entity,
   domains,
+  requestDomains,
   onAdopted,
 }: {
   entity: string;
   domains: string[];
+  /** Those of ``domains`` where adopting them becomes a request (REQ-2516). */
+  requestDomains: string[];
   onAdopted: () => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -153,6 +166,7 @@ export function AdoptGoldenRecords({
         <AdoptForm
           entity={entity}
           domains={domains}
+          requestDomains={requestDomains}
           onCancel={() => setAdopting(false)}
           onAdopted={async () => {
             setAdopting(false);
@@ -239,7 +253,12 @@ export function GoldenRecordsSection({ entity }: { entity: EntityDetail }) {
         </Text>
       )}
       {golden !== null && golden.built && (
-        <AdoptGoldenRecords entity={entity.name} domains={golden.domains} onAdopted={load} />
+        <AdoptGoldenRecords
+          entity={entity.name}
+          domains={golden.domains}
+          requestDomains={golden.request_domains}
+          onAdopted={load}
+        />
       )}
     </PanelSection>
   );

@@ -1190,8 +1190,8 @@
         "description": "Der Storefront und der Support-Desk eines Ausrüsters liefen auf Hasura v2 über dieser PostgreSQL-Datenbank: Kunden, der Katalog, Bestellungen und deren Positionen, mit Rollen für Kunden, Support-Mitarbeitende und Analysten. Das Team zieht die App zu Provisa um und erhält die Salesforce-Konten des Vertriebsteams neben den Bestellungen, mit denselben Regeln."
       },
       "hasuramigrationImport": {
-        "title": "Ein Import, und es funktioniert",
-        "description": "Admin › Import las den Hasura-Metadatenexport der App und zeigte, was daraus wurde, bevor irgendetwas angewendet wurde. <strong>Unverändert übernommen</strong>: die Tabellen, ihre benutzerdefinierten Namen, jede Beziehung, die Select-, Insert-, Update- und Delete-Berechtigungen als Zeilenregeln, Spaltenbeschränkungen und Schreibvorgänge. <strong>Auf ein besseres Provisa-Feature abgebildet</strong>, jeweils mit Begründung: die vererbte Rolle, die Action als Befehl, der Event-Trigger als Trigger auf den Änderungen der Tabelle, die Sitzungsvariable und der Claim, der sie liefert. <strong>Von Hand nachzubauen</strong>, jeweils mit Hinweis, was zu tun ist: das berechnete Feld und die Wiederholungsversuche der Trigger."
+        "title": "Eine Migration, und es funktioniert",
+        "description": "Admin › Migrationen las den Hasura-Metadatenexport der App und zeigte, was daraus wurde, bevor irgendetwas angewendet wurde. <strong>Unverändert übernommen</strong>: die Tabellen, ihre benutzerdefinierten Namen, jede Beziehung, die Select-, Insert-, Update- und Delete-Berechtigungen als Zeilenregeln, Spaltenbeschränkungen und Schreibvorgänge. <strong>Auf ein besseres Provisa-Feature abgebildet</strong>, jeweils mit Begründung: die vererbte Rolle, die Action als Befehl, der Event-Trigger als Trigger auf den Änderungen der Tabelle, die Sitzungsvariable und der Claim, der sie liefert. <strong>Von Hand nachzubauen</strong>, jeweils mit Hinweis, was zu tun ist: das berechnete Feld und die Wiederholungsversuche der Trigger."
       },
       "hasuramigrationTables": {
         "title": "Die Tabellen, wie die App sie kannte",
@@ -1199,11 +1199,11 @@
       },
       "hasuramigrationMyOrders": {
         "title": "Der Bestellverlauf, unverändert",
-        "description": "Ana ist Kundin. Ihr Token trug <strong>x-hasura-user-id: 1</strong>, und Provisa liest diesen Claim als Sitzungswert <strong>hasura_user_id</strong>, mit dem die importierten Zeilenregeln vergleichen. Die Rollenauswahl steht jetzt auf <strong>ana</strong>. Die Bestellverlauf-Abfrage des Shops läuft genau so, wie die App sie an Hasura geschickt hat: das Root-Feld <strong>orders</strong>, Hasuras Spaltennamen, ihr order_by und die Beziehungen <strong>items</strong> und <strong>product</strong>. Als Ana ausgeführt, liefert sie ihre vier Bestellungen und die von niemand sonst."
+        "description": "Ana ist Kundin. Ihr Token trug <strong>x-hasura-user-id: 1</strong>, und Provisa liest diesen Claim als Sitzungswert <strong>hasura_user_id</strong>, mit dem die migrierten Zeilenregeln vergleichen. Die Rollenauswahl steht jetzt auf <strong>ana</strong>. Die Bestellverlauf-Abfrage des Shops läuft genau so, wie die App sie an Hasura geschickt hat: das Root-Feld <strong>orders</strong>, Hasuras Spaltennamen, ihr order_by und die Beziehungen <strong>items</strong> und <strong>product</strong>. Als Ana ausgeführt, liefert sie ihre vier Bestellungen und die von niemand sonst."
       },
       "hasuramigrationProfile": {
         "title": "Ein Lesezugriff per Schlüssel",
-        "description": "Hasuras <strong>customers_by_pk</strong> läuft wie zuvor, mit den eigenen Namen <strong>givenName</strong> und <strong>familyName</strong>. Nur das berechnete Feld <strong>full_name</strong> fehlt: Es sind die beiden Namen, die der Bildschirm zusammensetzt, und der Import hat es als von Hand nachzubauen aufgeführt. Die Zeilenregel beschränkt Ana weiterhin auf ihre eigene Zeile."
+        "description": "Hasuras <strong>customers_by_pk</strong> läuft wie zuvor, mit den eigenen Namen <strong>givenName</strong> und <strong>familyName</strong>. Nur das berechnete Feld <strong>full_name</strong> fehlt: Es sind die beiden Namen, die der Bildschirm zusammensetzt, und die Migration hat es als von Hand nachzubauen aufgeführt. Die Zeilenregel beschränkt Ana weiterhin auf ihre eigene Zeile."
       },
       "hasuramigrationSalesforce": {
         "title": "Salesforce verknüpfen",
@@ -1211,7 +1211,7 @@
       },
       "hasuramigrationAccount": {
         "title": "Eine weitere Beziehung",
-        "description": "<strong>BUYS_FOR</strong> verbindet einen Kunden mit seinem Salesforce-Konto, genehmigt wie die Beziehungen, die der Import mitbrachte. Von hier an ist das Konto von jedem Kunden ein Feld entfernt, in jeder Schnittstelle, unter den Regeln jeder Rolle."
+        "description": "<strong>BUYS_FOR</strong> verbindet einen Kunden mit seinem Salesforce-Konto, genehmigt wie die Beziehungen, die die Migration mitbrachte. Von hier an ist das Konto von jedem Kunden ein Feld entfernt, in jeder Schnittstelle, unter den Regeln jeder Rolle."
       },
       "hasuramigrationSupportScreen": {
         "title": "Bestellungen mit ihren Konten",
@@ -1219,11 +1219,11 @@
       },
       "hasuramigrationByIndustry": {
         "title": "Umsatz nach Branche",
-        "description": "Analysten können Bestellsummen und Kontoverknüpfungen lesen, aber keine Namen oder E-Mails und nie stornierte Bestellungen. Das sind die Zeilenregel und die Spaltenlisten, die der Import übernommen hat. Der SQL-Explorer läuft jetzt als <strong>analyst</strong>. Eine SQL-Anweisung über den Shop und Salesforce: Umsatz nach der Branche des Kontos hinter jeder Bestellung. Die Regeln des Analysten gelten wie in GraphQL: Stornierte Bestellungen bleiben außen vor, und kein Name und keine E-Mail-Adresse wird gelesen."
+        "description": "Analysten können Bestellsummen und Kontoverknüpfungen lesen, aber keine Namen oder E-Mails und nie stornierte Bestellungen. Das sind die Zeilenregel und die Spaltenlisten, die die Migration übernommen hat. Der SQL-Explorer läuft jetzt als <strong>analyst</strong>. Eine SQL-Anweisung über den Shop und Salesforce: Umsatz nach der Branche des Kontos hinter jeder Bestellung. Die Regeln des Analysten gelten wie in GraphQL: Stornierte Bestellungen bleiben außen vor, und kein Name und keine E-Mail-Adresse wird gelesen."
       },
       "hasuramigrationRecap": {
         "title": "Was Sie gesehen haben",
-        "description": "Die Hasura-App wurde in einem Schritt importiert und funktionierte sofort, mit ihren Tabellen, Namen, Beziehungen, Rollen, Zeilenregeln, Schreibberechtigungen, der Aktion und den Triggern. Ihre Abfragen liefen unverändert, ihre Regeln ebenso. Eine Beziehung später liest die App ihre Salesforce-Konten neben ihren Bestellungen, ohne etwas synchron halten zu müssen."
+        "description": "Die Hasura-App wurde in einem Schritt migriert und funktionierte sofort, mit ihren Tabellen, Namen, Beziehungen, Rollen, Zeilenregeln, Schreibberechtigungen, der Aktion und den Triggern. Ihre Abfragen liefen unverändert, ihre Regeln ebenso. Eine Beziehung später liest die App ihre Salesforce-Konten neben ihren Bestellungen, ohne etwas synchron halten zu müssen."
       },
       "reproduceScenario": {
         "title": "Worum es in dieser Demo geht",
@@ -2297,7 +2297,7 @@
       },
       "hasuramigration": {
         "title": "Eine Hasura-App umziehen",
-        "summary": "Ein Hasura-v2-Shop in einem Schritt importiert, seine Abfragen laufen unverändert, dann unter denselben Regeln mit den Salesforce-Konten des Vertriebsteams verbunden."
+        "summary": "Ein Hasura-v2-Shop in einem Schritt migriert, seine Abfragen laufen unverändert, dann unter denselben Regeln mit den Salesforce-Konten des Vertriebsteams verbunden."
       },
       "reproduce": {
         "title": "Einen Bericht reproduzieren",

@@ -208,11 +208,20 @@ def _paths_from(schema: "GraphQLSchema", root_type: str, table_types: set[str]) 
     return paths
 
 
-def root_reaching(schema: "GraphQLSchema", types: Iterable[str], what: str) -> str | None:
-    """The sentence naming the root field from which every table of ``types`` (row type names) is
-    reachable through relationship fields, with the path to each, the shortest in all; None when
-    fewer than two of them are listed by a root field, or no root reaches them all. ``what`` names
-    the tables in the sentence ("the question names", "the query lists")."""
+@dataclass(frozen=True)
+class _Root:
+    """The root field every wanted table is reached from: its name, its row type, the wanted row
+    types with the root field listing each, and the dotted path to each type it reaches."""
+
+    name: str
+    row_type: str
+    wanted: dict[str, str]
+    paths: dict[str, str]
+
+
+def _best_root(schema: "GraphQLSchema", types: Iterable[str]) -> _Root | None:
+    """The root whose paths to every table of ``types`` are the shortest in all; None as
+    :func:`root_reaching` says."""
     roots = root_list_types(schema)
     # A table listed by several root fields is named by the first of them by name.
     field_of = {row: name for name, row in sorted(roots.items(), reverse=True)}
@@ -220,25 +229,46 @@ def root_reaching(schema: "GraphQLSchema", types: Iterable[str], what: str) -> s
     if len(wanted) < 2:
         return None
     table_types = set(roots.values())
-    best: tuple[int, str, dict[str, str]] | None = None
+    best: tuple[int, _Root] | None = None
     for root_name, root_type in sorted(roots.items()):
         paths = _paths_from(schema, root_type, table_types)
         if not all(t in paths for t in wanted):
             continue
         length = sum(paths[t].count(".") + 1 for t in wanted if paths[t])
         if best is None or length < best[0]:
-            best = (length, root_name, paths)
-    if best is None:
-        return None
-    _, root_name, paths = best
+            best = (length, _Root(root_name, root_type, wanted, paths))
+    return None if best is None else best[1]
+
+
+def _types_walked(root: _Root) -> set[str]:
+    """The root's row type and every row type on its paths to the wanted tables."""
+    # Breadth first, each type has one path, so every prefix of a path is another type's path.
+    type_at = {path: type_name for type_name, path in root.paths.items()}
+    walked = {root.row_type}
+    for wanted in root.wanted:
+        fields = root.paths[wanted].split(".") if root.paths[wanted] else []
+        walked |= {type_at[".".join(fields[: n + 1])] for n in range(len(fields))}
+    return walked
+
+
+def root_reaching(schema: "GraphQLSchema", types: Iterable[str], what: str) -> str | None:
+    """The sentence naming the root field from which every table of ``types`` (row type names) is
+    reachable through relationship fields, with the path to each, the shortest in all; None when
+    fewer than two of them are listed by a root field, or no root reaches them all. ``what`` names
+    the tables in the sentence ("the question names", "the query lists")."""
+    root = _best_root(schema, types)
+    return None if root is None else _root_sentence(root, what)
+
+
+def _root_sentence(root: _Root, what: str) -> str:
     reaches = ", ".join(
-        f"{root_name}.{paths[t]} reaches {wanted[t]}"
-        if paths[t]
-        else f"{root_name} itself lists {wanted[t]}"
-        for t in sorted(wanted, key=lambda t: wanted[t])
+        f"{root.name}.{root.paths[t]} reaches {root.wanted[t]}"
+        if root.paths[t]
+        else f"{root.name} itself lists {root.wanted[t]}"
+        for t in sorted(root.wanted, key=lambda t: root.wanted[t])
     )
     return (
-        f"Root the query at {root_name}: every table {what} is reachable from there through "
+        f"Root the query at {root.name}: every table {what} is reachable from there through "
         f"relationship fields ({reaches})."
     )
 
@@ -286,11 +316,13 @@ def _cypher_pattern(
 class ConnectingPath:
     """The registered path connecting the tables a question names, as each language's first
     prompt gives it (REQ-603, paths first). ``graphql`` is empty when no root field reaches every
-    table through relationship fields."""
+    table through relationship fields. ``tables``: the type names of every table the path or the
+    GraphQL root's own walk goes through, the ones the question names among them."""
 
     graphql: str
     cypher: str
     sql: str
+    tables: frozenset[str]
 
     def for_target(self, target: str) -> str:
         return {"graphql": self.graphql, "cypher": self.cypher, "sql": self.sql}.get(target, "")
@@ -336,11 +368,13 @@ def paths_first(
         return Unconnected(tuple(named(label_map.nodes[t]) for t in unconnected))
     if not segments:
         return None
-    root = None if schema is None else root_reaching(schema, types, "the question names")
+    root = None if schema is None else _best_root(schema, types)
+    hops = [hop for segment in segments for hop in segment]
+    walked = {t for hop in hops for t in (hop.source_label, hop.target_label)}
     first = label_map.nodes[segments[0][0].source_label]
     joins = [j for segment in segments for j in _joins(label_map, segment, named)]
     return ConnectingPath(
-        graphql=root or "",
+        graphql="" if root is None else _root_sentence(root, "the question names"),
         cypher=(
             "The tables the question names are connected by this pattern (a relationship may be "
             f"walked either way): {_cypher_pattern(label_map, segments)}"
@@ -349,4 +383,5 @@ def paths_first(
             "The tables the question names are related along registered relationships: "
             f"FROM {named(first)} " + " ".join(joins)
         ),
+        tables=frozenset(walked if root is None else walked | _types_walked(root)),
     )

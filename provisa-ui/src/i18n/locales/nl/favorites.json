@@ -3,7 +3,7 @@
     "add": "Aan favorieten toevoegen",
     "added": "{{label}} aan favorieten toegevoegd",
     "title": "Favorieten",
-    "empty": "Nog geen favorieten. Voeg een query, view, metriek, rapport of diagram toe met de sterknop.",
+    "empty": "Nog geen favorieten. Klik op de ster in SQL Explorer, Cypher of SPARQL, of bij een view, metriek, rapport of diagram, om het hier te bewaren.",
     "kind": {
       "query": "Query's",
       "view": "Views",

@@ -89,7 +89,8 @@ def _model() -> dict:
     hashed = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode()
     reader = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt()).decode()
     return {
-        "naming": {"convention": "snake"},
+        # GraphQL names carry their domain, as every shipped configuration has them.
+        "naming": {"convention": "snake", "domain_prefix": True},
         "auth": {
             "provider": "simple",
             "allow_simple_auth": True,
@@ -177,6 +178,15 @@ def server():
         boot.cleanup()
 
 
+def _said(boot, call: str, exc: urllib.error.HTTPError) -> str:
+    """What the server answered ``call``; for a failure of its own, with the traceback it logged,
+    which its answer leaves out."""
+    said = f"{call}: {exc.code} {exc.read().decode()}"
+    if exc.code >= 500:
+        said += boot.log_text().rpartition("Traceback (most recent call last)")[2][-6000:]
+    return said
+
+
 def _login(boot, user: str = "steward") -> str:
     req = urllib.request.Request(
         f"http://127.0.0.1:{boot.ports['http']}/auth/login",
@@ -203,7 +213,7 @@ def _steward(boot, method: str, path: str, body: dict | None = None) -> dict:
         with urllib.request.urlopen(req, timeout=300) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as exc:
-        raise AssertionError(f"{method} {path}: {exc.code} {exc.read().decode()}") from exc
+        raise AssertionError(_said(boot, f"{method} {path}", exc)) from exc
 
 
 def _sql(boot, statement: str) -> list[dict]:
@@ -325,9 +335,13 @@ def test_the_display_name_and_reference_identifier_are_the_canonical_sources(par
         ("identifier", "lei", _ALPHABET_LEI, "gleif.lei", True),
         ("name", None, "alphabet", "customers.name", False),
         ("name", None, "alphabet", "gleif.legal_name", False),
+        # REQ-2281 (amended 2026-12-28): each source table, once per column linked.
+        ("source", None, "customers", "customers.name", False),
+        ("source", None, "gleif", "gleif.legal_name", False),
+        ("source", None, "gleif", "gleif.lei", False),
     ]
     # A key column is never a value of the hub.
-    assert {v["role"] for v in values} == {"identifier", "name"}
+    assert {v["role"] for v in values} == {"identifier", "name", "source"}
 
 
 def test_the_sub_foreign_key_resolves_through_the_row_its_key_locates(party):
@@ -374,7 +388,13 @@ def test_a_domain_adopts_the_partys_records_as_golden_records(party):
         {"domain_id": "crm", "table_name": "golden_party", "refresh_interval": 900},
     )
     related = made.pop("relationships")
-    assert made == {"entity": "party", "domain_id": "crm", "table_name": "golden_party"}
+    # REQ-2516: the steward may materialize it, so it is made and no request stands in its place.
+    assert made == {
+        "entity": "party",
+        "domain_id": "crm",
+        "table_name": "golden_party",
+        "request": None,
+    }
     # REQ-2281 (amended 2026-12-25): the relationships made with it, there as the request returns.
     assert {(r["source"], r["name"], r["target"]) for r in related} == {
         ("customers", "IS_GOLDEN_PARTY", "golden_party"),
@@ -439,7 +459,7 @@ def _read(
         with urllib.request.urlopen(req, timeout=300) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as exc:
-        raise AssertionError(f"{method} {path}: {exc.code} {exc.read().decode()}") from exc
+        raise AssertionError(_said(boot, f"{method} {path}", exc)) from exc
 
 
 def _graphql(boot, user: str, query: str) -> dict:
@@ -633,11 +653,11 @@ def test_a_customer_reaches_its_golden_record_in_sql(party):
 
 
 def test_cypher_follows_the_golden_records_relationships(party):
-    # This model names in snake case, where a label is the part of a name after ``__``
-    # (naming.table_cypher_label), as party__values is Values.
+    # A label is the part of a name after its domain's prefix (naming.table_cypher_label), so
+    # entities__party__golden is PartyGolden.
     for walk in (
-        "(c:Crm:Customers)-[:IS_PARTY_GOLDEN]->(g:Entities:Golden)",
-        "(g:Entities:Golden)-[:PARTY_GOLDEN_HAS_CUSTOMER]->(c:Crm:Customers)",
+        "(c:Crm:Customers)-[:IS_PARTY_GOLDEN]->(g:Entities:PartyGolden)",
+        "(g:Entities:PartyGolden)-[:PARTY_GOLDEN_HAS_CUSTOMER]->(c:Crm:Customers)",
     ):
         query = f"MATCH {walk} RETURN g.display_name AS golden, c.name AS name"
         out = _read(party, "steward", "POST", "/data/cypher", json.dumps({"query": query}).encode())
@@ -673,7 +693,7 @@ def test_graphql_follows_the_golden_record_from_the_hub(party):
 
 
 def test_a_reader_of_the_crm_alone_reads_no_gleif_value_through_the_golden_record(party):
-    query = "MATCH (g:Entities:Golden) RETURN g.display_name AS golden, g.aliases AS aliases"
+    query = "MATCH (g:Entities:PartyGolden) RETURN g.display_name AS golden, g.aliases AS aliases"
     out = _read(party, "carla", "POST", "/data/cypher", json.dumps({"query": query}).encode())
     # Each party's name and LEI are GLEIF's; the names crm.customers states are the reader's.
     assert [r["golden"] for r in out["rows"]] == [None, None]
@@ -681,3 +701,31 @@ def test_a_reader_of_the_crm_alone_reads_no_gleif_value_through_the_golden_recor
     edges = _sparql_edges(party, "carla")
     assert "IS_PARTY_GOLDEN" in edges
     assert "PARTY_GOLDEN_HAS_GLEIF" not in edges
+
+
+# -- A VIEW NAMED AS ITS ENTITY'S HUB IS (last: every test above reads the edges without it) -----
+
+
+def test_a_domain_adopts_the_records_under_the_entitys_own_name(party):
+    """``entities.party`` holds the name in its own domain only. The view reads that hub, not
+    itself, and its relationships are named for its domain, apart from the hub's."""
+    made = _steward(
+        party,
+        "POST",
+        "/admin/entities/party/golden",
+        {"domain_id": "crm", "table_name": "party", "refresh_interval": 900},
+    )
+    assert {(r["source"], r["name"], r["target"]) for r in made["relationships"]} == {
+        ("customers", "IS_CRM_PARTY", "party"),
+        ("gleif", "IS_CRM_PARTY", "party"),
+        ("party", "CRM_PARTY_HAS_CUSTOMER", "customers"),
+        ("party", "CRM_PARTY_HAS_GLEIF", "gleif"),
+        ("party", "HAS_CRM_PARTY", "party"),
+        ("party", "CRM_PARTY_OF", "party"),
+    }
+    rows = _sql(party, "SELECT display_name, lei FROM crm.party ORDER BY display_name")
+    assert [(r["display_name"], r["lei"]) for r in rows] == [
+        ("ALPHABET INC", _ALPHABET_LEI),
+        ("GOOGLE LLC", _GOOGLE_LEI),
+    ]
+    assert len(_hub(party)) == 2

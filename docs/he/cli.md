@@ -1,6 +1,6 @@
 # מדריך CLI {: #cli-reference }
 
-הפקודה `provisa` היא נקודת הכניסה היחידה לשכבה המוטמעת שמותקנת ב-pip. היא מפעילה את סביבת הריצה, מנהלת רישיונות, מפעילה פרסום מטא-דאטה, פורסת מודלים, שואלת כל דלת קדמית ושולטת בבאנר התחזוקה. אינכם צריכים Docker, Node או שירותים חיצוניים.
+הפקודה `provisa` היא נקודת הכניסה היחידה לשכבה המוטמעת שמותקנת ב-pip. היא מפעילה את סביבת הריצה, מנהלת רישיונות, מפעילה פרסום מטא-דאטה, פורסת מודלים, שולחת שאילתות למופע בכל אחת מהשפות שהוא דובר ושולטת בבאנר התחזוקה. אינכם צריכים Docker, Node או שירותים חיצוניים.
 
 Provisa זמינה ב-PyPI. התקן אותה עם התוסף `embedded`, שגם מושך את תוספי DuckDB האופליין
 ואת מאגר המודל המוטבע של PostgreSQL:
@@ -60,9 +60,7 @@ export PROVISA_API_URL=https://acme.provisa.org
 export PROVISA_API_TOKEN=<token>
 ```
 
-תת-פקודות המקבלות דגלים אלה: `api`, `query`, `explain`, `metadata export`, כל
-תת-פקודה של `env` (`list`, `show`, `create`, `delete`, `diff`, `merge`, `deploy`, `revert`,
-`redo`, `fetch`, `push`, `pull`), `maintenance on`, `maintenance off`, `maintenance status`.
+תת-פקודות המקבלות דגלים אלה: `api`, `query`, `explain`, `metadata export`, כל תת-פקודה של `env` (`list`, `show`, `create`, `delete`, `bind`, `diff`, `merge`, `deploy`, `revert`, `redo`, `fetch`, `push`, `pull`), `maintenance on`, `maintenance off`, `maintenance status`.
 
 ---
 
@@ -247,7 +245,7 @@ provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SEC
 | `--token` | אסימון Bearer; ברירת מחדל `$PROVISA_API_TOKEN` |
 | `--timeout` | ברירת מחדל 30 שניות |
 
-ה-stdout הוא גוף התגובה, בית אחר בית, בהצלחה ובסירוב כאחד, כך שקוד השגיאה של סירוב זמין לקריאה. סטטוס ה-HTTP אינו מודפס חזרה אלא אם הוא שגיאה, שמדפיסה `HTTP <status>` ל-stderr.
+ה-stdout הוא גוף התגובה, בית אחר בית, בסירוב ובהצלחה כאחד, כך שקוד השגיאה של סירוב זמין לקריאה. סטטוס ה-HTTP אינו מודפס חזרה אלא אם הוא שגיאה, שמדפיסה `HTTP <status>` ל-stderr.
 
 | קוד יציאה | משמעות |
 | --- | --- |
@@ -274,7 +272,7 @@ provisa api POST /admin/syncing/publish \
 
 ## provisa query
 
-שולחת הצהרה בכל שפה למופע פועל וקוראת את התשובה. היא עוברת דרך אותה דלת קדמית שלקוח משתמש בה, ולכן זכויות התפקיד, כללי השורות, המסכות והסירובים הם של השרת.
+שולחת הצהרה בכל שפה למופע פועל וקוראת את התשובה. היא עוברת דרך אותה נקודת קצה שלקוח משתמש בה (SQL על HTTP או pgwire, GraphQL, Cypher על Bolt, SPARQL, Arrow Flight, gRPC, REST או MCP), ולכן זכויות התפקיד, כללי השורות, המסכות והסירובים הם של השרת.
 
 אין מצב אינטראקטיבי. השתמשו ב-psql דרך pgwire ל-SQL וב-cypher-shell דרך Bolt ל-Cypher.
 
@@ -308,7 +306,7 @@ provisa query LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
 | 3 | `--expect-refused` לא התקיים: ההצהרה נענתה, או נדחתה תחת קוד אחר |
 | 4 | נכשלה: לא ניתן היה להגיע למופע, או שענה 5xx |
 
-העבירו את `--expect-refused` עם קוד השגיאה המלא, לעולם לא חשוף. הצהרה עם שגיאת הקלדה נדחית גם היא, וקביעה חשופה הייתה עוברת עליה.
+העבירו את `--expect-refused` עם קוד השגיאה המלא. הצהרה עם שגיאת הקלדה נדחית גם היא, וקביעה בלי קוד הייתה עוברת עליה.
 
 ```bash
 # Run a SQL query as the analyst role
@@ -388,7 +386,7 @@ provisa explain cypher \
 בלי קשר לאופן שבו הופעלה הפעולה.
 
 ```
-provisa env {list,show,create,delete,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
+provisa env {list,show,create,delete,bind,diff,merge,deploy,revert,redo,fetch,push,pull} --org ORG ...
 ```
 
 ### דגלים שכל תת-פקודה מקבלת {: #flags-every-subcommand-takes }
@@ -417,7 +415,7 @@ provisa env {list,show,create,delete,diff,merge,deploy,revert,redo,fetch,push,pu
 
 ### provisa env list
 
-מפרט את הסביבות של הארגון ואת ה-build שבו נמצאת כל אחת. אין דגלים מעבר לדגלים המשותפים.
+מפרט את הסביבות של הארגון, עם המצב של כל אחת וה-build שהיא נמצאת בו. המצב הוא `absent`, `present, inert` (המודל שם ואף אחד מהמקורות שלו לא קשור) או `ready`, עם מספר המקורות הקשורים. אין דגלים מעבר למשותפים.
 
 ```
 provisa env list --org ORG [--json]
@@ -425,8 +423,7 @@ provisa env list --org ORG [--json]
 
 ### provisa env show
 
-מציג סביבה אחת ואת ה-build הנוכחי שלה. יוצא עם 1 ו-`environments.unknown` אם
-הסביבה אינה קיימת.
+מציג סביבה אחת, את המצב שלה ואת ה-build הנוכחי שלה. יוצא עם 1 ו-`environments.unknown` אם הסביבה אינה קיימת.
 
 ```
 provisa env show --org ORG --env ENV [--json]
@@ -466,6 +463,50 @@ provisa env delete --org ORG --env ENV [--delete-branch] [--delete-remote-branch
 | --- | --- |
 | `--delete-branch` | מוחק גם את הענף שלה |
 | `--delete-remote-branch` | מוחק גם את הענף שלה במאגר המרוחק |
+
+### provisa env bind
+
+קובע לאן מתחבר אחד מהמקורות של סביבה. הקישור חל מיד, והזהות צריכה את היכולת `environment_data`.
+
+```
+provisa env bind --org ORG --env ENV --source SOURCE --binding {own,copied,unbound}
+                 [--host HOST] [--port PORT] [--database DATABASE] [--username USERNAME]
+                 [--path PATH] [--password-env VAR]
+```
+
+| דגל | נדרש | הערות |
+| --- | --- | --- |
+| `--env` | כן | הסביבה שהמקור שלה נקשר. `prod` נדחית עם `environments.prod_immutable` |
+| `--source` | כן | המזהה של המקור שקושרים |
+| `--binding` | כן | `own` נותן לסביבה חיבור משלה, `copied` מעתיק שוב את החיבור של ההורה, ו-`unbound` משאיר את המקור בלי חיבור |
+| `--host` | לא | המארח של החיבור של הסביבה עצמה |
+| `--port` | לא | הפורט של החיבור של הסביבה עצמה, מספר שלם |
+| `--database` | לא | מסד הנתונים של החיבור של הסביבה עצמה |
+| `--username` | לא | המשתמש של החיבור של הסביבה עצמה |
+| `--path` | לא | נתיב הקובץ של החיבור של הסביבה עצמה, למקור קבצים |
+| `--password-env VAR` | לא | השם של משתנה הסביבה שמחזיק את הסיסמה |
+
+דגלי החיבור ו-`--password-env` הולכים עם `--binding own`. תנו את החיבור כולו: שום דבר לא נלקח מהחיבור שהיה למקור, ולכן דגל שהושמט נשמר ריק. חיבור שחסר בו משהו שסוג המקור צריך נדחה עם `environments.data_refused`, תוך ציון מה חסר, והמקור שומר על הקישור שהיה לו. מקור PostgreSQL צריך `--host`, `--port` ו-`--database`, למשל. יש סוגים שצריכים הגדרות שאין להן דגל כאן, כמו נתיב ה-HTTP של מחסן Databricks או הרישום של REST API. ערכו את המקורות האלה בדף Sources של הסביבה.
+
+שליחת דגל חיבור או `--password-env` עם `copied` או `unbound` נדחית עם `environments.data_refused`. מכיוון ש-`copied` מציג את השורות האמיתיות של ההורה, הזהות חייבת להיות רשאית גם לקרוא אותן שם.
+
+אין דגל `--password`, כי כל תהליך במארח יכול לקרוא את הארגומנטים של פקודה. שימו את הסיסמה במשתנה סביבה והעבירו את השם של המשתנה. אם המשתנה הזה לא מוגדר או ריק, הפקודה יוצאת עם 1 לפני שהיא קוראת ל-API. כל קישור `own` מחליף את הסיסמה השמורה, ולכן העבירו `--password-env` בכל פעם שהחיבור צריך סיסמה; בלעדיו הסיסמה השמורה ריקה.
+
+| קוד יציאה | משמעות |
+| --- | --- |
+| 0 | נקשר |
+| 1 | נדחה על ידי ה-API, או שהמשתנה של `--password-env` לא מוגדר או ריק |
+| 2 | שגיאת שימוש, כמו דגל חסר או `--binding` לא מוכר; לא נעשתה קריאה |
+
+```bash
+# STAGING_DB_PASSWORD is set by the CI secret store
+provisa env bind --org acme --env staging --source orders --binding own \
+  --host db.staging.internal --port 5432 --database orders --username app \
+  --password-env STAGING_DB_PASSWORD
+
+# Copy the parent's connection again
+provisa env bind --org acme --env staging --source orders --binding copied
+```
 
 ### provisa env diff
 
@@ -675,10 +716,15 @@ Maintenance notice: ON
 | `provisa license apply <file>` | התקן קובץ רישיון במצב אופליין |
 | `provisa license status` | הצג מזהה מכונה ומצב ניסיון / רישיון |
 | `provisa metadata export` | פרסם את תמונת המטא-דאטה על-פי דרישה |
+| `provisa api METHOD PATH` | קרא לכל נקודת קצה במופע פועל |
+| `provisa query LANG STATEMENT --role ROLE` | הרץ הצהרה כפי שלקוח היה מריץ |
+| `provisa explain LANG STATEMENT --role ROLE` | הצג את ה-SQL שהצהרה מפיקה |
+| `provisa explain LANG STATEMENT --role ROLE --analyze` | הצג את התוכנית ותזמן אותה |
 | `provisa env list --org ORG` | מפרט את הסביבות של הארגון ואת ה-builds שלהן |
 | `provisa env show --org ORG --env ENV` | מציג סביבה אחת |
 | `provisa env create --org ORG --env ENV --data-mode MODE` | יוצר סביבה מסביבה אחרת |
 | `provisa env delete --org ORG --env ENV` | מוציא סביבה משימוש |
+| `provisa env bind --org ORG --env ENV --source SOURCE --binding BINDING` | קישור אחד מהמקורות של סביבה |
 | `provisa env diff --org ORG --from A --into B` | תצוגה מקדימה של מיזוג (קריאה בלבד) |
 | `provisa env merge --org ORG --from A --into B` | ממזג סביבה אחת לתוך אחרת |
 | `provisa env deploy --org ORG --env ENV --ref REF` | פורס הפניה לתוך סביבה |
@@ -687,10 +733,6 @@ Maintenance notice: ON
 | `provisa env fetch --org ORG` | מושך ענפים מרוחקים לתוך מאגר ה-Provisa |
 | `provisa env push --org ORG --env ENV` | שולח את הענף של סביבה למאגר המרוחק |
 | `provisa env pull --org ORG --env ENV` | מחיל את מה שהמאגר המרוחק מחזיק |
-| `provisa api METHOD PATH` | קרא לכל נקודת קצה במופע פועל |
-| `provisa query LANG STATEMENT --role ROLE` | הרץ הצהרה כפי שלקוח היה מריץ |
-| `provisa explain LANG STATEMENT --role ROLE` | הצג את ה-SQL שהצהרה מפיקה |
-| `provisa explain LANG STATEMENT --role ROLE --analyze` | הצג את התוכנית ותזמן אותה |
 | `provisa maintenance on` | הרם את באנר התחזוקה |
 | `provisa maintenance off` | נקה את באנר התחזוקה |
 | `provisa maintenance status` | הצג את מצב הבאנר הנוכחי |

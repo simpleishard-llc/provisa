@@ -92,7 +92,7 @@ async def _flight(pipe, cypher, params):
     srv = ProvisaFlightServer.__new__(ProvisaFlightServer)
     srv._state = pipe.state  # pyright: ignore[reportAttributeAccessIssue]
     srv._run_on_loop = lambda coro, *, timeout=None: asyncio.run(coro)  # pyright: ignore[reportAttributeAccessIssue]
-    ticket = {"query": cypher, "role": "analyst", "params": params}
+    ticket = {"query": cypher, "role": "analyst", "variables": params}
     await asyncio.to_thread(srv._do_get_cypher, ticket)
 
 
@@ -387,6 +387,19 @@ async def test_a_table_of_an_untyped_source_fails_the_request(pipe, send):
     for value in (2, 3):
         with pytest.raises(UntypedSource, match=r"99 \(source 'gone'\)"):
             await send(pipe, _QUERY.format(value), {})
+
+
+@SURFACES
+async def test_a_store_that_cannot_be_read_fails_the_request(pipe, send):
+    """REQ-1877: as an untyped source does, with the store read's own error."""
+    from tests.unit.test_statement_shape import StoreUnresolved, unread_store_engine
+
+    pipe.state.federation_engine = unread_store_engine()
+    query = "MATCH (o:Orders) WHERE o.placed = '2024-01-0{}' RETURN o.id"
+    await send(pipe, query.format(1), {})  # the first is planned on its own text, unread
+    for value in (2, 3):
+        with pytest.raises(StoreUnresolved, match="store not resolved"):
+            await send(pipe, query.format(value), {})
 
 
 @SURFACES

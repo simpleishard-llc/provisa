@@ -97,20 +97,26 @@ pub struct Running {
     waited: Option<AsyncFd<Socket>>,
     exchange: Exchange,
     stop: Stop,
+    until: Instant,
 }
 
 impl Running {
-    /// `stop` is the exchange's.
-    pub fn new(exchange: Exchange, stop: Stop) -> Self {
-        Self { waited: None, exchange, stop }
+    /// `stop` is the exchange's. It ends at `until`, or sooner when it is told to (`cancel`).
+    pub fn new(exchange: Exchange, stop: Stop, until: Instant) -> Self {
+        Self { waited: None, exchange, stop, until }
     }
 
-    /// What it gives next. The request's deadline, or its client's leaving, ends it.
-    pub async fn next<C: Client>(&mut self, limits: &mut Limits<'_, C>) -> Result<Given, Failure> {
+    /// Its request ends first: the statement is cancelled at the server, and `next` says so.
+    pub fn cancel(&self, why: Cancelled) {
+        self.stop.cancel(why);
+    }
+
+    /// What it gives next. Dropped unfinished and called again, it has lost nothing.
+    pub async fn next(&mut self) -> Result<Given, Failure> {
         loop {
             // Looked at here too: rows that keep arriving leave nothing to wait for.
             match self.stop.asked() {
-                None if Instant::now() >= limits.until => self.stop.cancel(Cancelled::Deadline),
+                None if Instant::now() >= self.until => self.stop.cancel(Cancelled::Deadline),
                 Some((why, at)) if Instant::now() >= at + GRACE => return Err(cut_off(why)),
                 _ => {}
             }
@@ -139,15 +145,10 @@ impl Running {
             };
             loop {
                 let asked = self.stop.asked();
-                let until = asked.map_or(limits.until, |(_, at)| at + GRACE);
-                let over = limits.over;
+                let until = asked.map_or(self.until, |(_, at)| at + GRACE);
                 let mut guard = tokio::select! {
                     biased;
                     ready = fd.ready(interest) => ready.map_err(lost)?,
-                    why = limits.ended(), if !over => {
-                        self.stop.cancel(why);
-                        continue;
-                    }
                     () = sleep_until(until.into()) => match asked {
                         None => {
                             self.stop.cancel(Cancelled::Deadline);
@@ -174,20 +175,20 @@ impl Running {
     /// Reads no more of it. One the server has ended ends by itself, since a cancel would outlive
     /// it and take the connection with it; any other is cancelled, and what it still sends is
     /// dropped.
-    pub async fn abandon<C: Client>(&mut self, limits: &mut Limits<'_, C>) {
+    pub async fn abandon(&mut self) {
         if self.stop.asked().is_none() {
-            let rest = async { while let Ok(Given::Rows(_)) = self.next(limits).await {} };
+            let rest = async { while let Ok(Given::Rows(_)) = self.next().await {} };
             if timeout(LAST_ROWS, rest).await.is_ok() {
                 return;
             }
         }
         self.stop.cancel(Cancelled::Deadline);
-        while let Ok(Given::Rows(_)) = self.next(limits).await {}
+        while let Ok(Given::Rows(_)) = self.next().await {}
     }
 
     /// What its connection is fit for, now that it has ended.
     pub async fn over(self) -> After {
-        let Self { waited, mut exchange, stop } = self;
+        let Self { waited, mut exchange, stop, .. } = self;
         drop(waited);
         if stop.asked().is_none() {
             return exchange.after();

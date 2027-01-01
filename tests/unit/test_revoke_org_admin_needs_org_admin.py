@@ -101,6 +101,12 @@ async def _prod_alone(_org_id: str) -> dict:
     return {}
 
 
+async def _no_platform_right(_request, _user_id) -> set[str]:
+    """The subject holds no platform right: what one would refuse is another rule's
+    (test_org_admin_other_accounts)."""
+    return set()
+
+
 @pytest.fixture
 def org(monkeypatch):
     monkeypatch.setattr(appmod.state, "roles", _ROLES, raising=False)
@@ -109,6 +115,7 @@ def org(monkeypatch):
     monkeypatch.setattr(orgs_router, "_admin_pool", _stop)
     monkeypatch.setattr(users_router, "_admin_pool", _stop)
     monkeypatch.setattr(users_router, "_pool", _stop)
+    monkeypatch.setattr(users_router, "_platform_rights_of", _no_platform_right)
     monkeypatch.setattr(membership, "assert_not_last_org_admin", _astop)
 
 

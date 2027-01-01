@@ -782,6 +782,10 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         if db is None or engine is None or config is None:
             log.info("event loop: prerequisites not ready — skipping")
             return 0
+        from provisa.core.org_ids import runs_jobs_of
+
+        if not runs_jobs_of(wired_for()[0]):
+            return 0  # the sandbox tier's build of the deployment's org (REQ-2006)
         from provisa.federation.engine import MaterializeStoreUnconfigured
 
         try:

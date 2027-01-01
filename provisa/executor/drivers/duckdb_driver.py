@@ -12,9 +12,11 @@
 
 from __future__ import annotations
 
+import threading
+import weakref
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import duckdb
 from sqlglot import exp
@@ -23,12 +25,15 @@ from provisa.transpiler.bind_style import DOLLAR, BoundStatement
 from provisa.core import engine_memory, request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
 from provisa.executor.drivers.base import DirectDriver
-from provisa.executor.drivers.cursor_stream import FETCH_CHUNK_ROWS
+from provisa.executor.drivers.cursor_stream import FETCH_CHUNK_ROWS, PooledArrowCursorStream
 from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, arrow_rows
 from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.result import ArrowResult, QueryResult
 
-# Requirements: REQ-027, REQ-068, REQ-586, REQ-1882
+if TYPE_CHECKING:
+    from provisa.federation.file_locks import ReadHold
+
+# Requirements: REQ-027, REQ-068, REQ-586, REQ-1882, REQ-1905, REQ-1997
 
 
 def _is_broken(exc: BaseException) -> bool:
@@ -70,7 +75,9 @@ def _answered(cursor: Any, statement: BoundStatement) -> QueryResult:  # noqa: A
     (QueryResult.rowcount), not as the one-row ``Count`` result DuckDB answers it with. A statement
     Provisa composed itself has no tree and is answered as DuckDB answers it."""
     tree = statement.lowered
-    if not isinstance(tree, (exp.Insert, exp.Update, exp.Delete)) or tree.find(exp.Returning):
+    if not isinstance(tree, (exp.Insert, exp.Update, exp.Delete, exp.Merge)) or tree.find(
+        exp.Returning
+    ):
         return _arrow_result(cursor)
     [(count,)] = cursor.fetchall()
     return QueryResult(rows=[], column_names=[], rowcount=count)
@@ -79,13 +86,21 @@ def _answered(cursor: Any, statement: BoundStatement) -> QueryResult:  # noqa: A
 class _ArrowCursor:
     """A DuckDB cursor read through its Arrow reader for :class:`PooledArrowCursorStream`:
     ``fetch_batch`` hands on DuckDB's next record batch, never its DB-API rows (REQ-2194); an
-    engine error met in a later batch is PostgreSQL's own (duckdb_arrow.answered_batches)."""
+    engine error met in a later batch is PostgreSQL's own (duckdb_arrow.answered_batches).
+
+    Its close closes DuckDB's own reader. The reader keeps the database instance open after the
+    cursor and every connection are closed, for as long as anything still names it (a traceback, a
+    cycle), and ``duckdb.connect`` of the same file then spins, uninterruptibly, until it is gone."""
 
     def __init__(self, conn: Any) -> None:  # noqa: ANN401 — a DuckDB connection
         self._cursor = conn.cursor()
         self._description: Any = None
-        self._reader: Iterator[Any] | None = None
+        self._reader: Any = None
+        self._batches: Iterator[Any] | None = None
         self.schema: Any = None
+        # The driver's close interrupts a read from its own thread: never a cursor being closed.
+        self._closing = threading.Lock()
+        self._closed = False
 
     @property
     def description(self) -> Any:  # noqa: ANN401 — DuckDB's description
@@ -100,24 +115,111 @@ class _ArrowCursor:
         rel = self._cursor.sql(text, params=values[0]) if values else self._cursor.sql(text)
         self._description = rel.description
         if self._description:
-            reader = rel.to_arrow_reader(FETCH_CHUNK_ROWS)
-            self.schema = reader.schema
-            self._reader = answered_batches(reader)
+            self._reader = rel.to_arrow_reader(FETCH_CHUNK_ROWS)
+            self.schema = self._reader.schema
+            self._batches = answered_batches(self._reader)
 
     def fetch_batch(self) -> Any:  # noqa: ANN401 — a pyarrow RecordBatch, or None once exhausted
-        if self._reader is None:
+        if self._batches is None:
             return None
-        batch = next(self._reader, None)
+        batch = next(self._batches, None)
         if batch is None:
-            self._reader = None
+            self._batches = None
         return batch
 
     def interrupt(self) -> None:
-        self._cursor.interrupt()
+        with self._closing:
+            if not self._closed:
+                self._cursor.interrupt()
 
     def close(self) -> None:
-        self._reader = None
-        self._cursor.close()
+        with self._closing:
+            if self._closed:
+                return
+            self._batches = None
+            if self._reader is not None:
+                self._reader.close()
+            self._cursor.close()
+            self._closed = True
+
+
+class SourceClosed(RuntimeError):
+    """A result still being read when its source's driver was closed: it ends there, by name, never
+    as if it had been read to its end."""
+
+    def __init__(self, shown: str) -> None:
+        super().__init__(f"the DuckDB source {shown} is closed: its open results end with it")
+
+
+class _OpenRead(PooledArrowCursorStream):
+    """A result of the driver's still being read. It keeps the driver's gate held for read until it
+    ends, so a write waits for it, within the write's own deadline (REQ-1905), before it lets the
+    file go; the driver's close ends it."""
+
+    def __init__(
+        self, driver: DuckDBDriver, pool: BlockingPool[Any], statement: BoundStatement
+    ) -> None:
+        self._driver = driver
+        #: The gate's read, once this result has it to give back (``ReadHold.kept``).
+        self.hold: ReadHold | None = None
+        # Held while a batch is read and while the stream ends: the driver's close never closes a
+        # reader under a read in progress (it interrupts that read first).
+        self._reading = threading.Lock()
+        self._shut = False  # ended by the driver's close, not by its consumer
+        super().__init__(
+            pool,
+            open_cursor=_ArrowCursor,
+            execute=lambda cur: cur.execute(statement),
+            columns=lambda cur: [desc[0] for desc in cur.description],
+            cancel=lambda _conn, cur: cur.interrupt(),
+            to_rows=arrow_rows,
+        )
+
+    @property
+    def ended(self) -> bool:
+        return self._cursor is None
+
+    # Async only for the DirectResultStream awaitable contract; fetches synchronously in-thread.
+    async def fetch_arrow(self) -> Any:
+        with self._reading:
+            if self._shut:
+                raise SourceClosed(self._driver.shown)
+            try:
+                return await super().fetch_arrow()
+            except BaseException as exc:
+                if self._shut:
+                    raise SourceClosed(self._driver.shown) from exc
+                raise
+
+    # Async only for the DirectResultStream awaitable contract; closes synchronously in-thread.
+    async def close(self) -> None:
+        with self._reading:
+            self._release(completed=False)
+
+    def end_at_close(self) -> None:
+        """The driver is closing: a batch being read is interrupted, then the stream ends."""
+        self._shut = True
+        cursor = self._cursor
+        if cursor is not None:
+            cursor.interrupt()
+        with self._reading:
+            self._release(completed=False)
+
+    def _release(self, *, completed: bool) -> None:
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            cursor = self._cursor
+            try:
+                try:
+                    if cursor is not None:
+                        cursor.close()
+                finally:
+                    super()._release(completed=completed)
+            finally:
+                hold, self.hold = self.hold, None
+                if hold is not None and hold.kept:
+                    self._driver.read_ended(self)
 
 
 class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
@@ -150,7 +252,11 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
 
         self._gate = ReadersWriterGate()
         self._holder: int | None = None
-        self._shown = ":memory:"  # the database as the source names it, for messages
+        self.shown = ":memory:"  # the database as the source names it, for messages
+        # The results still being read, which the close ends; weakly, as one dropped ends itself.
+        self._open_reads: weakref.WeakSet[_OpenRead] = weakref.WeakSet()
+        self._open_reads_lock = threading.RLock()  # a dropped result ends in any allocation
+        self._closed = False
 
     def _open(self) -> None:
         database = self._database
@@ -194,9 +300,10 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
         # ({files}/..., REQ-1997) is opened where it resolves; messages name it as written.
         from provisa.core.org_files import resolve_path
 
-        self._shown = database
+        self.shown = database
         self._database = resolve_path(database) if _is_file(database) else database
         self._min_pool, self._max_pool = min_pool, max_pool
+        self._closed = False
         self._open()
         assert self._root is not None
         engine_memory.log_limit(self._root, f"source {database}")
@@ -240,13 +347,13 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
         """A read-write connection to the database file, for the block alone."""
         from provisa.federation import file_locks
 
-        file_locks.refuse_unprotected(self._database, self._shown)
+        file_locks.refuse_unprotected(self._database, self.shown)
         with file_locks.exclusive(self._database):
             try:
                 conn = engine_memory.connect(self._database)
             except duckdb.IOException as exc:
                 if file_locks.is_lock_conflict(exc):
-                    raise file_locks.FileLocked(self._shown) from None
+                    raise file_locks.FileLocked(self.shown) from None
                 raise
             try:
                 yield conn
@@ -310,17 +417,27 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
     async def open_stream(self, statement: BoundStatement) -> Any:  # REQ-1190
         """The result a batch at a time: a cursor of the pooled connection, read through its
         Arrow reader (:class:`_ArrowCursor`) and handed on as its record batches (REQ-2194);
-        DuckDB's own ``interrupt`` stops a statement still running."""
-        from provisa.executor.drivers.cursor_stream import PooledArrowCursorStream
+        DuckDB's own ``interrupt`` stops a statement still running. The gate stays held for read
+        until the result ends (:class:`_OpenRead`)."""
+        with self._gate.read() as hold:
+            stream = _OpenRead(self, self._require_pool(), statement)
+            if stream.ended:  # a statement with no result: nothing to read
+                return stream
+            with self._open_reads_lock:
+                closed = self._closed
+                if not closed:
+                    stream.hold = hold
+                    self._open_reads.add(stream)
+                    hold.kept = True  # the stream gives the read back (read_ended)
+            if closed:
+                await stream.close()
+                raise SourceClosed(self.shown)
+            return stream
 
-        return PooledArrowCursorStream(
-            self._require_pool(),
-            open_cursor=_ArrowCursor,
-            execute=lambda cur: cur.execute(statement),
-            columns=lambda cur: [desc[0] for desc in cur.description],
-            cancel=lambda _conn, cur: cur.interrupt(),
-            to_rows=arrow_rows,
-        )
+    def read_ended(self, stream: _OpenRead) -> None:
+        with self._open_reads_lock:
+            self._open_reads.discard(stream)
+        self._gate.release_read()
 
     async def close(self) -> None:
         if self._holder is not None:
@@ -328,6 +445,13 @@ class DuckDBDriver(DirectDriver):  # REQ-027, REQ-068, REQ-1997
 
             file_locks.unregister(self._database, self._holder)
             self._holder = None
+        # A result still being read would keep the file's database open past this close, and the
+        # next open of the file would wait for it for good.
+        with self._open_reads_lock:
+            self._closed = True
+            streams = list(self._open_reads)
+        for stream in streams:
+            stream.end_at_close()
         self._let_go()
 
     @property

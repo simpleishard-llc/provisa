@@ -59,6 +59,7 @@ import { useRequiredFields } from "../form/useRequiredFields";
 import { ModalLayout } from "../modal/ModalLayout";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { useAuth } from "../../context/AuthContext";
 import { CreateButton } from "../CreateButton";
 
 const VIEWS = ["orgs", "invites"] as const;
@@ -76,6 +77,7 @@ type Form = "org" | "invite" | "tier" | "delete" | null;
  */
 export function OrgsTab({ title }: { title: string }) {
   const { t } = useTranslation();
+  const { multitenancy } = useAuth();
   const [orgs, setOrgs] = useState<Org[] | null>(null);
   const [orgInvites, setOrgInvites] = useState<OrgInvite[] | null>(null);
   const [view, setView] = useUrlTab<View>("view", VIEWS);
@@ -298,6 +300,13 @@ export function OrgsTab({ title }: { title: string }) {
     } catch (e) {
       setProblem((e as Error).message);
     }
+  };
+
+  /** The invite form, for the open org. */
+  const inviteInto = (orgId: string) => {
+    setView("invites");
+    openForm("invite");
+    void handleSelectInviteOrg(orgId);
   };
 
   const handleRevokeInvite = async (token: string) => {
@@ -560,28 +569,39 @@ export function OrgsTab({ title }: { title: string }) {
               );
             })}
           </Group>
-          <FormLayout>
-            <FormField size="medium">
-              <TextInput
-                label={t("orgsTab.userIdPlaceholder")}
-                value={addMemberUserId}
-                onChange={(e) => setAddMemberUserId(e.currentTarget.value)}
-                data-testid="org-member-user"
-                {...memberRequired.field("user")}
+          {/* REQ-1305: with several organizations a person joins one by invitation. */}
+          {multitenancy ? (
+            <Group>
+              <CreateButton
+                label={t("orgsTab.addInvite")}
+                onClick={() => inviteInto(org.id)}
+                data-testid="org-member-invite"
               />
-            </FormField>
-            <FormFooter
-              action={
-                <Button
-                  data-changes="true"
-                  onClick={() => void handleAddOrgMember(org.id)}
-                  data-testid="org-member-add"
-                >
-                  {t("orgsTab.addMemberButton")}
-                </Button>
-              }
-            />
-          </FormLayout>
+            </Group>
+          ) : (
+            <FormLayout>
+              <FormField size="medium">
+                <TextInput
+                  label={t("orgsTab.userIdPlaceholder")}
+                  value={addMemberUserId}
+                  onChange={(e) => setAddMemberUserId(e.currentTarget.value)}
+                  data-testid="org-member-user"
+                  {...memberRequired.field("user")}
+                />
+              </FormField>
+              <FormFooter
+                action={
+                  <Button
+                    data-changes="true"
+                    onClick={() => void handleAddOrgMember(org.id)}
+                    data-testid="org-member-add"
+                  >
+                    {t("orgsTab.addMemberButton")}
+                  </Button>
+                }
+              />
+            </FormLayout>
+          )}
         </Stack>
       </Stack>
     );

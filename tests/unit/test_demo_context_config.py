@@ -108,7 +108,7 @@ async def test_the_demo_s_entities_are_named_by_their_tables(loaded):
         ("customer", "users", "name"),
         ("vet", "vets", "name"),
         ("employee", "employees", "full_name"),
-        ("customer email", "users", "email"),
+        ("customer", "users", "email"),
         ("vet email", "vets", "email"),
         ("employee email", "employees", "email"),
     ):

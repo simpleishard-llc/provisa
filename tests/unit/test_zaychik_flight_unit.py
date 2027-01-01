@@ -21,7 +21,7 @@ Covers:
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 import json
 import sys
 
@@ -172,13 +172,9 @@ class TestCreateFlightConnection:
         mock_package = MagicMock()
         mock_package.dbapi = mock_dbapi
 
-        with patch.dict(
-            "sys.modules",
-            {
-                "adbc_driver_flightsql": mock_package,
-                "adbc_driver_flightsql.dbapi": mock_dbapi,
-            },
-        ):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "adbc_driver_flightsql", mock_package)
+            patched.setitem(sys.modules, "adbc_driver_flightsql.dbapi", mock_dbapi)
             conn = trf.create_flight_connection(host="zaychik-host", port=9999, user="testuser")
 
         call_kwargs = mock_dbapi.connect.call_args

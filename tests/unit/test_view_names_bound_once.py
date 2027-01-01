@@ -39,7 +39,7 @@ from provisa.compiler.rls import PLAIN, MemberReads, RLSContext, as_rule
 from provisa.compiler.schema_gen import SchemaInput, build_table_path_map, generate_schema
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import lowered_to_physical, make_semantic_sql
-from provisa.compiler.sql_validator import validate_sql
+from provisa.compiler.sql_validator import GovernanceRefused, validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.view_expand import VIEW_MARK
 from provisa.cypher.parser import parse_cypher
@@ -892,13 +892,18 @@ def model(monkeypatch):
 async def test_a_registered_view_answers_the_column_its_body_names(
     model, on_postgres, body, expected
 ):
+    assert await _read_of_the_view(model, on_postgres, body) == [expected, expected]
+
+
+async def _read_of_the_view(model, on_postgres, body) -> list[list[tuple]]:
+    """What the role reads of a view ``s.said`` with ``body``, on PostgreSQL and on DuckDB."""
     from provisa.transpiler import transpile as T
 
     model.view_sql_map = {"s.said": body}
     read = "SELECT v.a FROM s.said AS v"
     governed = await _pipeline.govern_statement(read, "analyst")
     lowered = lowered_to_physical(governed.tree.copy(), governed.ctx)
-    assert on_postgres(lowered.sql(dialect="postgres")) == expected
+    answers = [on_postgres(lowered.sql(dialect="postgres"))]
     tree = await _routed(read)
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS pg")
@@ -910,4 +915,51 @@ async def test_a_registered_view_answers_the_column_its_body_names(
     )
     con.execute("USE memory")
     written = T.written(T.duckdb_lowered(tree, generated=False), "duckdb")
-    assert con.execute(written).fetchall() == expected
+    answers.append(con.execute(written).fetchall())
+    con.close()
+    return answers
+
+
+def _region_not_served(model, published: str) -> None:
+    """``dept.region``, published as ``published``, is not served to the role; ``dept.title``,
+    published as ``region``, still is."""
+    ctx = model.contexts["analyst"]
+    del ctx.physical_to_sql[(_DEPT, "region")]
+    ctx.withheld_to_sql = {(_DEPT, "region"): published}
+    (hidden,) = [c for c in model.tables[0]["columns"] if c["column_name"] == "region"]
+    hidden["visible_to"] = ["owner"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("published", ["label", "region"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT x.region AS a FROM s.dept x",
+        "SELECT region AS a FROM s.dept x",
+        "SELECT q.a FROM (SELECT x.region AS a FROM s.dept x) q",
+        "SELECT q.a FROM (SELECT region AS a FROM s.dept x) q",
+    ],
+)
+async def test_a_view_reads_a_served_column_published_under_a_hidden_ones_stored_name(
+    model, on_postgres, body, published
+):
+    _region_not_served(model, published)
+    assert await _read_of_the_view(model, on_postgres, body) == [[("D-title",)]] * 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT x.label AS a FROM s.dept x",
+        "SELECT label AS a FROM s.dept x",
+        "SELECT q.a FROM (SELECT x.label AS a FROM s.dept x) q",
+    ],
+)
+async def test_a_view_does_not_read_the_hidden_column_by_its_published_name(
+    model, on_postgres, body
+):
+    _region_not_served(model, "label")
+    with pytest.raises(GovernanceRefused, match="V003"):
+        await _read_of_the_view(model, on_postgres, body)

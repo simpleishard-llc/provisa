@@ -26,7 +26,7 @@ token offsets.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 import re
 
@@ -42,6 +42,7 @@ from provisa.compiler.sql_validator import READ, relationship_keys
 from provisa.compiler.stage2 import context_table_map
 from provisa.compiler.table_paths import Route, joinables
 from provisa.pgcatalog_core.pg17_overloads import PG_KEYWORDS
+from provisa.pgcatalog_core.pg_text import pg_tokens
 
 DIALECT = "postgres"
 METRICS_SCHEMA = "metrics"
@@ -147,7 +148,7 @@ def _first_statement(sql: str) -> tuple[int, int, list[Token]]:
     """The first statement of ``sql`` (a batch draws its first): its text span and tokens."""
     held: list[Token] = []
     depth = 0
-    for tok in sqlglot.tokenize(sql, read=DIALECT):
+    for tok in pg_tokens(sql):
         depth += _nesting(tok)
         if tok.token_type == TokenType.SEMICOLON and depth == 0:
             if held:
@@ -410,6 +411,16 @@ def _owner(
     return held[0]
 
 
+def _starred(e: exp.Expr, relations: list[_Relation]) -> list[_Relation] | None:
+    """The relations whose every column select item ``e`` selects: all of them for ``*``, the one
+    named for ``p.*``. None for any other item."""
+    if isinstance(e, exp.Star):
+        return relations
+    if isinstance(e, exp.Column) and isinstance(e.this, exp.Star):
+        return [r for r in relations if r.alias.lower() == e.table.lower()]
+    return None
+
+
 def _sole_reader(
     item: exp.Expr, relations: list[_Relation], ctx: CompilationContext
 ) -> _Relation | None:
@@ -640,7 +651,6 @@ def _empty_canvas() -> dict[str, Any]:
         "joinTypes": [],
         "columns": [],
         "expressions": [],
-        "star": [],
         "metric": None,
         "also": [],
         "editable": True,
@@ -663,8 +673,9 @@ def _clauses_also(select: exp.Select, skip: frozenset[str] = frozenset()) -> lis
 
 def canvas_of(sql: str, ctx: CompilationContext) -> dict:
     """What the Canvas draws of ``sql``: ``{"tables", "joins", "joinTypes", "columns",
-    "star", "metric", "also", "editable", "error"}``, and its ``expressions``: each select item
-    that is no plain column and reads one table alone. ``joinTypes`` holds each type the
+    "metric", "also", "editable", "error"}``, and its ``expressions``: each select item
+    that is no plain column and reads one table alone. ``columns`` are those selected, each one a
+    ``*`` covers among them. ``joinTypes`` holds each type the
     statement's joins have, once; tables of
     one ``group`` are joined to each other, and a table's ``unjoined`` says that no join ties it to
     the rest (REQ-2506). A statement that does not parse answers its ``error``
@@ -715,13 +726,15 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
     out["joinTypes"] = sorted({str(_join_type(j)) for j in _joins_of(select) if _typed(j)})
     also += [_also("relation", r.node) for r in relations if r.table_id is None]
     columns: list[dict] = []
-    star: list[str] = []
     for e in select.expressions:
-        if isinstance(e, exp.Star):
-            star += [r.alias for r in relations if r.table_id is not None]
-            continue
-        if isinstance(e, exp.Column) and isinstance(e.this, exp.Star):
-            star.append(e.table)
+        starred = _starred(e, relations)
+        if starred is not None:
+            columns += [
+                {"alias": r.alias, "column": stored}
+                for r in starred
+                if r.table_id is not None
+                for stored in _columns_of(ctx, r.table_id).values()
+            ]
             continue
         if isinstance(e, exp.Column):
             owner = _owner(e, relations, ctx)
@@ -736,7 +749,7 @@ def canvas_of(sql: str, ctx: CompilationContext) -> dict:
             out["expressions"].append(_expression(reader, e))
             continue
         also.append(_also("select", e))
-    out["columns"], out["star"] = columns, star
+    out["columns"] = columns
     keys = _approved_keys(ctx)
     joins: list[dict] = []
     for join in _joins_of(select):
@@ -1014,13 +1027,33 @@ def _remove_table(sql: str, ctx: CompilationContext, alias: str) -> str:
             for i, e in enumerate(tree.expressions)
             if _reads_only(e, alias)
             or _sole_reader(e, relations, ctx) is relations[index]
-            or (isinstance(e, exp.Column) and isinstance(e.this, exp.Star) and e.table == alias)
+            or (isinstance(e, exp.Column) and _starred(e, relations) == [relations[index]])
         ],
     )
     return _splice(sql, edits)
 
 
+def _star_without(
+    starred: list[_Relation], rel: _Relation, name: str, ctx: CompilationContext
+) -> str:
+    """What selects every column of ``starred`` but ``rel``'s ``name``: ``rel``'s others by name,
+    and each other relation's as ``alias.*``. Blank where that is none."""
+    written: list[exp.Expr] = []
+    for r in starred:
+        if r is rel:
+            written += [
+                _column(r.alias, _written_name(ctx, cast("int", r.table_id), stored))
+                for said, stored in _columns_of(ctx, cast("int", r.table_id)).items()
+                if said != name.lower()
+            ]
+        else:
+            written.append(exp.Column(this=exp.Star(), table=_ident(r.alias)))
+    return ", ".join(w.sql(dialect=DIALECT) for w in written)
+
+
 def _toggle_column(sql: str, ctx: CompilationContext, alias: str, column: str) -> str:
+    """``sql`` with ``alias``'s ``column`` out of the select list where it is selected, by name or
+    by a ``*``, else in it. The last one out leaves ``*``: a statement selects something."""
     tree, layout, relations = _drawn(sql, ctx)
     rel = relations[_relation_index(relations, alias)]
     if rel.table_id is None:
@@ -1033,13 +1066,19 @@ def _toggle_column(sql: str, ctx: CompilationContext, alias: str, column: str) -
         and e.name.lower() == name.lower()
         and _owner(e, relations, ctx) is rel
     ]
-    if held:
-        return _splice(sql, _items_removed(layout, held))
+    rewritten: list[tuple[int, int, str]] = []
+    for i, e in enumerate(tree.expressions):
+        starred = _starred(e, relations)
+        if starred is None or rel not in starred:
+            continue
+        others = _star_without(starred, rel, name, ctx)
+        if others:
+            rewritten.append((*layout.items[i], others))
+        else:
+            held.append(i)
+    if held or rewritten:
+        return _splice(sql, [*_items_removed(layout, held), *rewritten])
     written = _column(rel.alias, name).sql(dialect=DIALECT)
-    exprs = tree.expressions
-    if len(exprs) == 1 and isinstance(exprs[0], exp.Star):
-        s, e = layout.items[0]
-        return _splice(sql, [(s, e, written)])
     at = layout.items[-1][1]
     return _splice(sql, [(at, at, f", {written}")])
 

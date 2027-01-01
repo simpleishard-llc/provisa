@@ -28,7 +28,9 @@ registry and by the language's install, from a file in the install's own tempora
 
 A Python or Node source's dependency install runs in the code-source sandbox
 (:func:`confined_runner`): it reads the hashed copy, its scratch and the toolchain, and no other
-file of this server, whatever a lockfile names.
+file of this server, whatever a lockfile names. What it fetches over the network is pinned by the
+lockfile, which the content hash covers: an entry with no hash of the package, or a Git one that is
+not at a whole commit, is refused by name (:func:`refuse_unpinned`).
 """
 
 # Requirements: REQ-1984, REQ-1993, REQ-2088, REQ-2323
@@ -44,12 +46,14 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 from urllib.parse import quote, urlsplit
 
 from provisa.core.http_failure import describe_http_failure
 from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.codesource.bundle import BundleRefused, content_hash, unpack
 from provisa.core.package_registries import GIT, Resolved
+from provisa.security.next_address import headers_for, withheld
 
 #: Written last into a complete install: the cache's mark that it may be used.
 INSTALLED_MARK = ".provisa-installed"
@@ -57,7 +61,7 @@ INSTALLED_MARK = ".provisa-installed"
 #: The user name a Git host's HTTPS token is sent with.
 GIT_TOKEN_USER = "x-access-token"  # nosec B105 - the user name a token is sent with, not a secret
 
-_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+_COMMIT = re.compile(r"^[0-9a-f]{40}\Z")
 
 
 @dataclass(frozen=True)
@@ -113,6 +117,24 @@ def refuse_outside(root: Path, given: str, what: str, base: Path | None = None) 
             "local package is a file or directory of the code",
             path=given,
         )
+
+
+def full_commit(ref: object) -> bool:
+    """Whether ``ref`` is a whole Git commit id: what is fetched at it cannot change."""
+    return isinstance(ref, str) and _COMMIT.match(ref) is not None
+
+
+def refuse_unpinned(lockfile: str, package: str, lacks: str, remedy: str) -> NoReturn:
+    """Refuse a lockfile's entry for a ``package`` fetched over the network that nothing pins:
+    what is served for it could change while the code's hash, which covers the lockfile, stays the
+    same. ``lacks`` says what the entry has or has not; ``remedy`` how a pinned one is written."""
+    raise BundleRefused(
+        "unpinned_package",
+        f"{lockfile} installs {package} from the network, and its entry {lacks}: what is "
+        f"installed could change while the code's hash stays the same. {remedy}",
+        package=package,
+        lockfile=lockfile,
+    )
 
 
 @dataclass(frozen=True)
@@ -208,6 +230,7 @@ def http_get(url: str, headers: dict[str, str], ca_bundle: str | None = None) ->
             "fetch_failed",
             f"could not fetch {shown_address(url)}: HTTP {response.status_code}",
             url=shown_address(url),
+            status=str(response.status_code),
         )
     return response.content
 
@@ -215,6 +238,23 @@ def http_get(url: str, headers: dict[str, str], ca_bundle: str | None = None) ->
 def get(http: Http, url: str, headers: dict[str, str], ca_bundle: str | None) -> bytes:
     """``http`` for a fetch through a registry: with its certificate authority when it has one."""
     return http(url, headers) if ca_bundle is None else http(url, headers, ca_bundle=ca_bundle)
+
+
+def get_answered(
+    http: Http, base: str, url: str, headers: dict[str, str], ca_bundle: str | None
+) -> bytes:
+    """:func:`get` of ``url``, an address the registry at ``base`` answered: ``headers`` go with it
+    only at the registry's own server, and a refusal elsewhere says they were withheld."""
+    try:
+        return get(http, url, headers_for(base, url, headers), ca_bundle)
+    except BundleRefused as exc:
+        status = exc.params.get("status")  # none: no answer came
+        kept = withheld(base, url, headers, int(status)) if status else None
+        if kept is None:
+            raise
+        raise BundleRefused(
+            exc.code.removeprefix("codesource."), f"{exc}; {kept}", **exc.params
+        ) from exc
 
 
 def _run(argv: Sequence[str], shown: Sequence[str], cwd: Path, env: dict[str, str]) -> None:

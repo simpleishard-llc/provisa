@@ -56,6 +56,10 @@ class GraphVarKind(str, Enum):
 CUT_COLUMN = "__cut"
 
 
+#: Meta key on a lowered variable whose property the Cypher statement writes itself
+#: (expr_ast.Property.written).
+WRITTEN = "provisa_written"
+
 #: Meta key on a UNION part's query: the kinds of its own graph variables. One column may be a node
 #: in one part and a relationship in another, each built as what it is there (graph_rewriter).
 PART_KINDS = "provisa_part_kinds"

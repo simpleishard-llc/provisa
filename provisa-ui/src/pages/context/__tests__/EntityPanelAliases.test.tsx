@@ -117,6 +117,7 @@ const PARTY: EntityDetail = {
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   domains: ["crm"],
@@ -288,10 +289,10 @@ describe("EntityPanel names tables and columns as SQL serves them", () => {
       names: {
         crm: {
           get_customers: {
-            eml: { alias: "customers", column_alias: "email" },
-            nm: { alias: "customers", column_alias: null },
+            eml: { table_id: 1, alias: "customers", column_alias: "email" },
+            nm: { table_id: 1, alias: "customers", column_alias: null },
           },
-          orders: { buyer: { alias: null, column_alias: null } },
+          orders: { buyer: { table_id: null, alias: null, column_alias: null } },
         },
       },
       hidden_count: 0,

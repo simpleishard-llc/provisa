@@ -45,6 +45,7 @@ SUBMODULES = (
     "mysqlexec",
     "sqliteexec",
     "freshness",
+    "graph",
     "runtime",
     "trace",
 )
@@ -193,9 +194,11 @@ def test_no_crate_but_the_runtime_starts_a_thread():
             continue
         if inside[0] == "connectors":
             continue
-        # A module declared under cfg(test) in its crate's root is test code whole.
-        root = path.with_name("lib.rs")
-        if root.exists() and f"#[cfg(test)]\nmod {path.stem};" in root.read_text():
+        # A module declared under cfg(test) by the module above it is test code whole: the crate's
+        # root, or, for a file in a module's directory, that module's own file.
+        above = [path.with_name("lib.rs"), path.with_name("mod.rs"), path.parent.with_suffix(".rs")]
+        declared = f"#[cfg(test)]\nmod {path.stem};"
+        if any(file.exists() and declared in file.read_text() for file in above):
             continue
         shipped = path.read_text().split("#[cfg(test)]\nmod tests {")[0]
         found += [

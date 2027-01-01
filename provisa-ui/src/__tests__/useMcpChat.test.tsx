@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useMcpChat } from "../hooks/useMcpChat";
@@ -40,6 +41,8 @@ describe("useMcpChat current_route", () => {
           runMutation: vi.fn(),
           runAdminMutation: vi.fn(),
           chooseFile: vi.fn(),
+          refusals: new RefusedChanges(),
+          refusedBefore: String,
           changed: vi.fn(),
           refuse: () => null,
         },
@@ -68,6 +71,8 @@ describe("useMcpChat current_route", () => {
         runMutation: vi.fn(),
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
+        refusals: new RefusedChanges(),
+        refusedBefore: String,
         changed: vi.fn(),
         refuse: () => null,
       }),
@@ -108,6 +113,8 @@ describe("useMcpChat streaming text accumulation", () => {
         runMutation: vi.fn(),
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
+        refusals: new RefusedChanges(),
+        refusedBefore: String,
         changed: vi.fn(),
         refuse: () => null,
       }),
@@ -133,6 +140,8 @@ describe("useMcpChat tool strip", () => {
         runMutation: vi.fn(),
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
+        refusals: new RefusedChanges(),
+        refusedBefore: String,
         changed: vi.fn(),
         refuse: () => null,
       }),
@@ -237,6 +246,8 @@ describe("useMcpChat history", () => {
           runMutation: vi.fn(),
           runAdminMutation: vi.fn(),
           chooseFile: vi.fn(),
+          refusals: new RefusedChanges(),
+          refusedBefore: String,
           changed: vi.fn(),
           refuse: () => null,
         }),
@@ -289,6 +300,29 @@ describe("useMcpChat history", () => {
     expect(resumed.slice(1, 3)).toEqual(searched);
     expect(resumed[3]).toEqual({ role: "assistant", content: [opened] });
     expect(resumed[4].content).toMatchObject([{ type: "tool_result", tool_use_id: "n1" }]);
+  });
+
+  // https://github.com/simpleishard-llc/provisa/issues/471
+  it("resends what the server ran for an answer that never waited for the browser", async () => {
+    const answered = () =>
+      sseResponse([
+        { type: "text", text: "No orders." },
+        { type: "done", prior_messages: searched },
+      ]);
+    const posted = answering(answered, says("Yes, one search."));
+    const { result } = chat();
+    await act(async () => {
+      await result.current.send("find orders");
+    });
+    await act(async () => {
+      await result.current.send("did you search?");
+    });
+    expect(posted[1]).toEqual([
+      { role: "user", content: "find orders" },
+      ...searched,
+      { role: "assistant", content: "No orders." },
+      { role: "user", content: "did you search?" },
+    ]);
   });
 
   it("keeps what a turn did when the turn fails after its tool round", async () => {

@@ -198,7 +198,21 @@ def streamed_form(
         return schema, batches
     export: _Export = _named(_STREAMED_AS[reader])
     exported, convert = export(schema)
-    return exported, batches if convert is None else map(convert, batches)
+    return exported, batches if convert is None else _converted(convert, batches)
+
+
+def _converted(
+    convert: Callable[[pa.RecordBatch], pa.RecordBatch], batches: Iterator[Any]
+) -> Iterator[Any]:
+    """``batches``, each through ``convert``. Closed before its last batch it closes them: a client
+    that stops early has the source's cursor closed as the stream ends, on the loop it runs on."""
+    try:
+        for batch in batches:
+            yield convert(batch)
+    finally:
+        close = getattr(batches, "close", None)
+        if close is not None:
+            close()
 
 
 def arrow_client_stream(stream: ArrowResult | ArrowStreamResult) -> tuple[pa.Schema, Iterator[Any]]:

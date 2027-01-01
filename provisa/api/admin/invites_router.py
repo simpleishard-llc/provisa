@@ -22,6 +22,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete as _delete, select
 
+from provisa.api.admin._platform_guard import is_anonymous, request_identity
 from provisa.api.errors import ApiError
 from provisa.core.database import Database
 from provisa.core.org_invite import (
@@ -85,9 +86,9 @@ async def _require_org_admin(
     from provisa.api.admin.capabilities import _resolved_capabilities
     from provisa.api.admin.env_rights import org_rights, refuse_token_for_another
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if is_anonymous(request):
         return None  # dev mode — no auth configured
+    identity = request_identity(request)
     if allow_cross_org and _holds_cross_org(identity):
         refuse_token_for_another(request, org_id)  # REQ-1503, as org_rights below
         return None  # holds cross_org — acts in any org
@@ -577,9 +578,9 @@ async def _administered_org_scope(request: Request) -> str | None:  # REQ-1266
     from provisa.api.admin.capabilities import _resolved_capabilities
     from provisa.api.admin.env_rights import org_rights, refuse_token_for_another
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if is_anonymous(request):
         return None  # dev mode
+    identity = request_identity(request)
     caps = _resolved_capabilities(identity, _app_state)
     active_org = getattr(request.state, "active_org_id", None)
     refuse_token_for_another(request, active_org)  # REQ-1503, as org_rights refuses it below

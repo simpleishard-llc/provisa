@@ -174,6 +174,32 @@ class AskedAtHead:
             close()
 
 
+class AskedAtEnd:
+    """``batches``, with ``ask`` called once the last has been read, and before their reader is told
+    so: an error it raises is the stream's, and ends it as an engine's own would."""
+
+    __slots__ = ("_batches", "_ask")
+
+    def __init__(self, batches: Iterator[Any], ask: Callable[[], None]) -> None:
+        self._batches = batches
+        self._ask = ask
+
+    def __iter__(self) -> Iterator[Any]:
+        return self
+
+    def __next__(self) -> Any:
+        try:
+            return next(self._batches)
+        except StopIteration:
+            self._ask()
+            raise
+
+    def close(self) -> None:
+        close = getattr(self._batches, "close", None)
+        if close is not None:
+            close()
+
+
 class StreamingQueryResult:  # REQ-028
     """A query result backed by a lazily-consumed iterator of row batches.
 
@@ -491,6 +517,10 @@ class ArrowResult(QueryResult):  # REQ-2194
         self._rows = value
         _ = self.stats.byte_count  # counted from the table it held, before the table is dropped
         self.table = None
+
+    def rows_of(self, part: Any) -> list[tuple]:
+        """The rows of ``part``, some of the table's columns or batches, as ``rows`` holds them."""
+        return self._to_rows(part)
 
     def with_rows(self) -> ArrowResult:
         """This result with its rows built now, on the calling thread. An async terminal calls

@@ -12,7 +12,7 @@
 // an agent's form is shown only to whoever may define it.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "../../../test-utils/render";
+import { fireEvent, render, screen, within } from "../../../test-utils/render";
 
 const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
 vi.mock("../../../context/AuthContext", async (original) => ({
@@ -38,6 +38,7 @@ const offer = (name: string, chatPage: boolean, shipped = false) => ({
   suggestedQuestions: [],
   chatPage,
   uri: "",
+  mcpAddress: `https://acme/mcp/agents/${name}` as string | null,
   shipped,
 });
 const DEFINED = [{ name: "ask_your_data", shipped: true }, { name: "sales_desk" }];
@@ -53,9 +54,7 @@ beforeEach(() => {
   asked = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
     asked.push(String(url));
-    const body = String(url).endsWith("/admin/mcp-server")
-      ? { enabled: true, url: "https://acme/mcp" }
-      : { agents: String(url).endsWith("/agent-definitions") ? DEFINED : offered };
+    const body = { agents: String(url).endsWith("/agent-definitions") ? DEFINED : offered };
     return new Response(JSON.stringify(body), { status: 200 });
   });
 });
@@ -89,6 +88,19 @@ describe("the Agents page", () => {
       "href",
       "/agents/sales_desk",
     );
+  });
+
+  it("copies an agent's address, and shows none where the MCP server is off", async () => {
+    auth.capabilities = ["chat"];
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    offered[2].mcpAddress = null;
+    open();
+    const card = await screen.findByTestId("agent-sales_desk");
+    fireEvent.click(within(card).getByRole("button", { name: "Copy the MCP address" }));
+    expect(writeText).toHaveBeenCalledWith("https://acme/mcp/agents/sales_desk");
+    vi.unstubAllGlobals();
+    expect(within(screen.getByTestId("agent-night_run")).queryByTestId("agent-address")).toBeNull();
   });
 
   it("offers no chat of an agent without a chat page, and none without the chat right", async () => {

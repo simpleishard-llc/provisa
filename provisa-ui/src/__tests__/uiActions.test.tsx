@@ -12,6 +12,7 @@
 // presses a button, shows a list -- naming each element by test id or by role and name, never
 // guessing one, and pressing what changes something only on the user's yes.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { TextInput } from "@mantine/core";
@@ -252,6 +253,8 @@ describe("navigate with steps", () => {
       presentChoice: vi.fn(async () => true),
       runAdminMutation: vi.fn(),
       chooseFile: vi.fn(),
+      refusals: new RefusedChanges(),
+      refusedBefore: String,
       changed: vi.fn(),
     };
     const out = await executeClientTool(
@@ -287,6 +290,8 @@ describe("navigate with steps", () => {
       presentChoice: vi.fn(),
       runAdminMutation: vi.fn(),
       chooseFile: vi.fn(),
+      refusals: new RefusedChanges(),
+      refusedBefore: String,
       changed: vi.fn(),
     };
     const out = await executeClientTool(

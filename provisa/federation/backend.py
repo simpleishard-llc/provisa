@@ -127,6 +127,8 @@ class EngineBackend:
     #: REQ-2404: whether the compiled adapter keeps the reads of a front it serves on this engine,
     #: run by the engine's own driver (:meth:`keeps`) or on a connection it lends (:meth:`lends`).
     keeps_reads = False
+    #: REQ-2404: whether it keeps them on connections the engine lends (:meth:`lends`).
+    lends_reads = False
     #: REQ-2281 MATCHING: whether the engine computes edit distance (``levenshtein``), which an
     #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
     #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).
@@ -432,6 +434,12 @@ class EngineBackend:
         from provisa.federation.placed_rows import commit_in_store
 
         await asyncio.to_thread(commit_in_store, self.engine.materialize_store(), placed)
+
+    def store_commit(self, state: Any) -> Callable[[Sequence[exp.Expr]], None] | None:
+        """What runs statements that read and write this engine's store alone in one transaction
+        (blocking), or None for an engine that commits each statement alone."""
+        del state
+        return None
 
     async def write_store(
         self,
@@ -964,6 +972,14 @@ class EngineBackend:
         store. Generic across every engine: it always resolves through ``_materialize_store_ref``."""
         return self._materialize_store_ref(state)
 
+    def names_its_store(self, state: Any, catalog: str) -> bool:
+        """Whether ``catalog``, which no registered source is read through, is the one this engine
+        names its own store by, where an API source's kept copy is read. False on an engine whose
+        store has a fixed name the pipeline knows (``mat_store``, ``provisa_admin``) or is a
+        source's catalog too (a warehouse's one database)."""
+        del state, catalog
+        return False
+
     def materialize_store_target(self, state: Any, org_id: str) -> tuple[str, str]:
         """The (catalog, schema) an MV materializes into for THIS engine.
 
@@ -1089,10 +1105,18 @@ class EngineBackend:
         if self.engine.native_store != "duckdb":
             return None
         try:
-            mechanism = self.engine.connector_for_source(source).mechanism
+            connector = self.engine.connector_for_source(source)
         except UnreachableSource:
             return None  # only its own reader reads it
-        if mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
+        if connector.mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
+            return None
+        from provisa.codesource.builtin import TABLE_WRITTEN_TYPES
+        from provisa.federation.codehost_connectors import CodeHost
+
+        source_type = getattr(source.type, "value", source.type)
+        if isinstance(connector, CodeHost) and source_type in TABLE_WRITTEN_TYPES:
+            # REQ-2489, REQ-2491: its code is written from its registered tables at the schema
+            # build, so a table not registered yet has no attach: only its own reader reads it.
             return None
         from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 
@@ -1146,12 +1170,15 @@ class EngineBackend:
             merged = self._merged_source(source, schema_name, table_name)
             import duckdb
 
+            from provisa.file_source.files_glob import FileOutsideSourceGlob
+
             try:
                 with listing_runtime() as runtime:
                     return runtime.introspect_columns(merged)
-            except duckdb.Error:
+            except (duckdb.Error, FileOutsideSourceGlob):
                 # Engine can't reach the source right now (e.g. offline extension install,
-                # source down): keep declared types. Introspection only augments — logged.
+                # source down), or the table's stored file pattern is refused (REQ-788: the save
+                # that puts it right is made through here): keep declared types. Introspection only augments — logged.
                 _log.warning(
                     "duckdb introspection of %s.%s failed; keeping declared types",
                     schema_name,
@@ -1278,12 +1305,17 @@ class EngineBackend:
             f"live ENGINE-terminal execution for engine {self.engine.name!r} is not wired"
         )
 
-    def lends(self, state: Any, statement: BoundStatement) -> bool:
+    def lends(self, state: Any, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """REQ-2404: whether ``statement`` is read on a connection lent as a direct PostgreSQL
         source's is (:meth:`lent_read`), which the compiled adapter can be lent too. Only
         PostgreSQL's engine lends one."""
-        del state, statement
+        del state, statement, streamed
         return False
+
+    def names_its_databases(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: whether ``statement`` (one :meth:`lends`) may call what the engine's database
+        defines under a name of the engine's own, so is lent no connection. Waits for the engine."""
+        raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
 
     def lent_read(self, state: Any, statement: BoundStatement) -> Any:
         """REQ-2404: ``statement`` (one :meth:`lends`) as a ``DirectResultStream``."""
@@ -1304,6 +1336,12 @@ class EngineBackend:
     def keeps(self, state: Any, tree: exp.Expr) -> bool:
         """REQ-2404: whether the engine's driver runs a kept read of the lowered ``tree``: it
         has a :meth:`kept_line`, and nothing is refreshed for the statement before each read."""
+        del state, tree
+        return False
+
+    def defines(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether all the lowered ``tree`` calls is the engine's own, or Provisa's. An
+        engine that keeps no read answers for none."""
         del state, tree
         return False
 
@@ -1762,6 +1800,11 @@ class TrinoBackend(EngineBackend):
             return "connection"
         return trino_lifecycle.classify_error(exc)
 
+    def refusal_of(self, exc: Exception) -> ReadRefused | None:
+        from provisa.federation import trino_lifecycle
+
+        return trino_lifecycle.refusal_of(exc)
+
     def write_config(self, state: Any, config_path: str) -> None:
         from provisa.federation import trino_lifecycle
 
@@ -1964,6 +2007,7 @@ class TrinoBackend(EngineBackend):
         from provisa.core.operator_floor import floor_setting
         from provisa.federation.attach_connection import catalog_mark
         from provisa.federation.attach_record import Made
+        from provisa.federation.bundled_duckdb import refuse_brotli_read_by
         from provisa.jdbc_source.attach import attach_type, attach_view
 
         record = attach_record_of(state)
@@ -1981,6 +2025,7 @@ class TrinoBackend(EngineBackend):
                 named = attach_type(source, self.engine)
                 if named is not None:
                     source = attach_view(source, named)
+                refuse_brotli_read_by(self.engine, source)
                 held = None if record is None else record.held(name)
                 if held is not None and held.made_at > made_at:
                     return  # made since from newer rows: never pointed back

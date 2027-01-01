@@ -229,6 +229,7 @@ class ProvisaAirportServer(
         at face value (the DuckDB airport secret's ``auth_token``), as ``X-Provisa-Role`` does
         over HTTP there, and PROVISA_AIRPORT_DEFAULT_ROLE serves a call that names none.
         """
+        from provisa.auth.access_watch import Unconfirmed
         from provisa.auth.bearer import auth_active
 
         headers = self._headers(context)
@@ -238,6 +239,8 @@ class ProvisaAirportServer(
             token = raw[7:].strip() if raw.lower().startswith("bearer ") else raw.strip()
         try:
             secured = auth_active(self._state, "airport")
+        except Unconfirmed as exc:
+            raise flight.FlightUnavailableError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]
         except RuntimeError as exc:
             raise _err(str(exc)) from exc
         if secured:

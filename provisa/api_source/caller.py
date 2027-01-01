@@ -27,6 +27,7 @@ import httpx
 from provisa.api_source.models import ApiEndpoint
 from provisa.core.paging import PaginationConfig, PaginationType
 from provisa.core.url_redaction import shown_address  # REQ-1575
+from provisa.security.next_address import headers_for, raise_if_withheld
 
 if TYPE_CHECKING:
     from provisa.core.auth_models import ApiAuthOAuth2ClientCredentials
@@ -283,16 +284,20 @@ async def _pages(
         for _ in range(max_pages):
             if next_url is None:
                 break
-            resp = await _request_with_retry(
-                client,
-                endpoint.method,
-                next_url,
-                params,
-                headers,
-                json_body=body,
-                form_body=form_body,
-                timeout=timeout,
-            )
+            try:
+                resp = await _request_with_retry(
+                    client,
+                    endpoint.method,
+                    next_url,
+                    params,
+                    headers_for(url, next_url, headers),
+                    json_body=body,
+                    form_body=form_body,
+                    timeout=timeout,
+                )
+            except httpx.HTTPStatusError as exc:
+                raise_if_withheld(url, next_url, headers, exc.response)
+                raise
             page = await loop.run_in_executor(None, _decoded, resp)
             link = resp.headers.get("link", "")
             match = re.search(r'<([^>]+)>;\s*rel="next"', link)

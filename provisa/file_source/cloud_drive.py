@@ -61,6 +61,7 @@ from provisa.file_source.drive_operand import (
     onedrive_sign_in,
 )
 from provisa.file_source.drive_schemes import GDRIVE, ONEDRIVE, SHAREPOINT, sign_in_scheme_of
+from provisa.security.next_address import headers_for, raise_if_withheld
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 MICROSOFT_LOGIN = "https://login.microsoftonline.com"
@@ -122,6 +123,8 @@ class _DriveFileSystem(AbstractFileSystem):
     is opened for reading only; a file is written only by :meth:`write_if_unchanged`."""
 
     cachable = False  # built per source with its own credentials (module docstring)
+    #: The drive's API: the server its sign-in's token is sent to.
+    api: str
 
     def __init__(self, *, token: Token, client: httpx.Client, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -144,10 +147,12 @@ class _DriveFileSystem(AbstractFileSystem):
         """One request signed by ``token``: a missing file is FileNotFoundError, a write the
         sign-in may not make :class:`DriveWriteRefused`, a precondition that failed
         :class:`DriveFileChanged`."""
+        signed = {"Authorization": f"Bearer {token()}", **(headers or {})}
         resp = self._client.request(
             method,
             url,
-            headers={"Authorization": f"Bearer {token()}", **(headers or {})},
+            # A next page is at the address Graph's answer gave (OneDrive's _children).
+            headers=headers_for(self.api, url, signed),
             follow_redirects=True,
             **kw,
         )
@@ -159,6 +164,7 @@ class _DriveFileSystem(AbstractFileSystem):
             raise DriveWriteRefused(
                 f"{self.protocol}:// refused writing {path!r}: {_api_error(resp)}"
             )
+        raise_if_withheld(self.api, url, signed, resp, fixed=True)
         resp.raise_for_status()
         return resp
 
@@ -239,6 +245,7 @@ class OneDriveFileSystem(_DriveFileSystem):
     """``onedrive://<user>/<path>``: a user's drive through the Microsoft Graph drive API."""
 
     protocol = ONEDRIVE
+    api = GRAPH
 
     def _item_url(self, path: str) -> str:
         owner, _, rest = path.partition("/")
@@ -347,6 +354,7 @@ class GoogleDriveFileSystem(_DriveFileSystem):
     Drive addresses files by id, so each segment of the path is found by name in its folder."""
 
     protocol = GDRIVE
+    api = DRIVE_API
 
     def __init__(
         self, *, token: Token, write_token: Token, client: httpx.Client, **kwargs: Any

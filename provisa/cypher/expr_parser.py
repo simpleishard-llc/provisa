@@ -469,7 +469,7 @@ def _build_grammar() -> pp.ParserElement:
         for suf in g.get("suffixes", []):
             name = suf.get_name()
             if name == "prop":
-                node = Property(obj=node, name=str(suf[0]))
+                node = Property(obj=node, name=str(suf[0]), written=True)
             elif name == "slice":
                 node = Slice(obj=node, start=_opt_e(suf.get("start")), stop=_opt_e(suf.get("stop")))
             elif name == "index":

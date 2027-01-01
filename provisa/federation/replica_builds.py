@@ -262,6 +262,7 @@ async def _connected(state: Any, read: "SourcesRead | None", source_id: str) -> 
 async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOutcome:
     """:func:`build_replica` for a table's own replica."""
     from provisa.api.org_runtime import sources_of
+    from provisa.core.read_refusal import FreshnessUnknown
     from provisa.federation.replica_probe import gated_by_probe, source_token
 
     read = sources_of(state)  # REQ-1914: as the model this build reads its source by has them
@@ -272,7 +273,12 @@ async def _build_own(state: Any, key: ReplicaKey, progress: Progress) -> BuildOu
         return await _build_whole_copy(state, key, progress, source, table, sources, read)
     # REQ-855: asked before the source is read, so a change made while it is read is one a later
     # probe finds. Kept with the copy: a gated read compares the probe's answer with it.
-    token = await source_token(state, source, table, sources)
+    try:
+        token = await source_token(state, source, table, sources)
+    except FreshnessUnknown:
+        # REQ-858: the copy is kept with no token, so the command's next answer is a change; its
+        # failure is recorded where it was asked.
+        token = None
     outcome = await _build_whole_copy(state, key, progress, source, table, sources, read)
     return replace(outcome, source_token=token)
 
@@ -425,10 +431,12 @@ async def _build_whole_copy(
     async with org_vault(state, sources):
         import asyncio
 
+        from provisa.federation.bundled_duckdb import refuse_brotli_read_by
         from provisa.federation.pgwire_replica import serve_for_build
 
         # A source whose server takes minutes to start is attached only once it serves.
         await asyncio.to_thread(serve_for_build, source)
+        await asyncio.to_thread(refuse_brotli_read_by, state.federation_engine.engine, source)
         await refuse_moved_source(read, source.id)  # it may have waited long
         reader = loader.replica_source(state, source, table, args.columns)
         engine_party = backend.replica_engine(state, source, table, address=address, args=args)

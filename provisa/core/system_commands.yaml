@@ -551,8 +551,9 @@ functions:
       exclude: true
 - name: provisa.search_terms
   description: 'Business-glossary terms the caller may see whose name or definition matches query,
-    at most limit: id, name, definition, status, grounding, and refs, bindings, experts, domains
-    and paths down to data, each as JSON.'
+    at most limit: id, name, definition, status, grounding, and commands (those that carry the term
+    out and that the caller may call), refs, bindings, experts, domains and paths down to data, each
+    as JSON.'
   domain_id: meta
   kind: query
   impl_kind: builtin
@@ -680,7 +681,8 @@ functions:
 # every role inheriting it is granted it too; inside, the change asks that right of the caller again.
 - name: provisa.refresh_mv
   description: 'Refreshes the materialized view mv_id now, as the caller, who needs the table
-    editor''s right. One row: success, and message (the view''s own error when it failed).'
+    editor''s right, or the right to author views in the view''s own domain. One row: success, and
+    message (the view''s own error when it failed).'
   domain_id: meta
   kind: mutation
   impl_kind: builtin
@@ -693,6 +695,8 @@ functions:
   - name: mv_id
     type: text
   visible_to:
+  - developer
+  - sandbox
   - source_admin
   language_bindings:
     graphql:

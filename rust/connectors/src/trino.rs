@@ -3,7 +3,8 @@
 // read's context; this reads it as Trino's client protocol serves it: the statement POSTed to
 // /v1/statement, then each page its nextUri names, until an answer names none. Each page's rows
 // are sent as they come, typed as the call's schema types them. A call cancelled before its last
-// page cancels the query on the coordinator (a DELETE of its nextUri).
+// page cancels the query on the coordinator (a DELETE of its nextUri). With a password, a page
+// named at another address is not read: the query is cancelled at the coordinator's own.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -190,18 +191,19 @@ impl Source {
                     .ok_or_else(|| Raised::value(format!("{name} has no column {}", field.name())))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let start = Url::parse(&format!(
+            "{}/v1/statement",
+            self.server.trim_end_matches('/')
+        ))?;
         let query = Query {
             client: Client::new(LIMIT, Wording::Async, &self.user_agent),
             user_agent: self.user_agent.clone(),
             headers: self.headers(asked).await?,
             schema,
             decodings,
+            start: start.clone(),
             next: None,
         };
-        let start = Url::parse(&format!(
-            "{}/v1/statement",
-            self.server.trim_end_matches('/')
-        ))?;
         let (sent, received) = mpsc::channel(WAITING);
         tokio::spawn(query.run(start, statement, sent));
         Ok(received)
@@ -216,7 +218,9 @@ struct Query {
     headers: Headers,
     schema: Arc<Schema>,
     decodings: Vec<Decoding>,
-    next: Option<String>,
+    /// Where its statement is posted: the coordinator's own address.
+    start: Url,
+    next: Option<Url>,
 }
 
 impl Drop for Query {
@@ -226,12 +230,9 @@ impl Drop for Query {
         };
         let (headers, user_agent) = (self.headers.clone(), self.user_agent.clone());
         tokio::spawn(async move {
-            let Ok(url) = Url::parse(&next) else {
-                return;
-            };
             let mut client = Client::new(LIMIT, Wording::Async, &user_agent);
             // The query's end on the coordinator: nothing waits on its answer.
-            let _ = client.request("DELETE", url, &headers, None).await;
+            let _ = client.request("DELETE", next, &headers, None).await;
         });
     }
 }
@@ -260,10 +261,21 @@ impl Query {
                 }
             };
             let read = self.page(&page);
-            let next = page
-                .get("nextUri")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
+            let next = page.get("nextUri").and_then(Value::as_str);
+            let next = match next.map(Url::parse).transpose() {
+                Ok(next) => next,
+                Err(raised) => {
+                    self.next = None; // it names no address to end the query at
+                    let _ = sent.send(Err(raised)).await;
+                    return;
+                }
+            };
+            if let Some(elsewhere) = next.as_ref().filter(|url| !self.followed(url)) {
+                // The query is ended at the coordinator's own address: the other is sent nothing.
+                self.next = Some(self.start.at_own_server(elsewhere));
+                let _ = sent.send(Err(self.refusal(elsewhere))).await;
+                return;
+            }
             self.next.clone_from(&next);
             for batch in read {
                 let failed = batch.is_err();
@@ -271,15 +283,8 @@ impl Query {
                     return; // the call is gone, or this page failed: the query is cancelled
                 }
             }
-            let Some(next) = next else {
+            let Some(url) = next else {
                 return;
-            };
-            let url = match Url::parse(&next) {
-                Ok(url) => url,
-                Err(raised) => {
-                    let _ = sent.send(Err(raised)).await;
-                    return;
-                }
             };
             // A call cancelled while its next page is awaited cancels the query at once.
             asked = tokio::select! {
@@ -287,6 +292,27 @@ impl Query {
                 () = sent.closed() => return,
             };
         }
+    }
+
+    /// Whether the page at `next` is read: the password goes with every request, so with one it is
+    /// only at the coordinator's own address.
+    fn followed(&self, next: &Url) -> bool {
+        !self.headers.has("Authorization") || self.start.same_server(next)
+    }
+
+    /// The refusal of the page at `next`. Its server alone is shown: the page's path holds the
+    /// query's slug, which lets whoever has it read the query's result.
+    fn refusal(&self, next: &Url) -> Raised {
+        Raised::new(
+            "NextPageRefused",
+            format!(
+                "the Trino source at {} names its next page at another address, {}, which is not \
+                 followed; behind a proxy, a coordinator names its own with \
+                 http-server.process-forwarded=true",
+                self.start.server(),
+                next.server()
+            ),
+        )
     }
 
     /// One request of the query, asked again while the coordinator says it is busy; its answer
@@ -368,7 +394,7 @@ fn refused(value: &Value, to: &str, said: &str) -> Raised {
 }
 
 /// Micros since the epoch of Trino's `YYYY-MM-DD HH:MM:SS[.fraction]`, a UTC wall time.
-fn micros(written: &str) -> Option<i64> {
+pub(crate) fn micros(written: &str) -> Option<i64> {
     let (whole, fraction) = written.split_once('.').unwrap_or((written, ""));
     let stamp = NaiveDateTime::parse_from_str(whole, "%Y-%m-%d %H:%M:%S").ok()?;
     if !fraction.bytes().all(|b| b.is_ascii_digit()) {

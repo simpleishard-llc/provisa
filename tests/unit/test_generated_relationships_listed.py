@@ -123,12 +123,19 @@ PARENT = "entity-edge:CHILD_OF:party:party:crm"
 #: REQ-2281 (amended 2026-12-25): the same source tables, and the hub, to the golden record.
 _GOLDEN = f"party:{served.golden_table('party').table_name}"
 GOLDEN, GOLDEN_BACK = f"entity-golden:{_GOLDEN}", f"entity-golden-source:{_GOLDEN}"
+#: REQ-2281 (amended 2026-12-20, CROSS-DOMAIN THROUGH OPTIONAL RELATIONSHIPS): the two domains'
+#: source tables to each other through their key map, and the two link tables it reads.
+CUSTOMERS_ACCOUNTS = "entity-cross:party:crm.customers:billing.accounts"
+ACCOUNTS_CUSTOMERS = "entity-cross:party:billing.accounts:crm.customers"
+LINKED = "entity-links:billing:crm"
+KEY_MAP = (served.PAIRS, served.pair_alias("billing", "crm"))
+CROSS = {CUSTOMERS_ACCOUNTS, ACCOUNTS_CUSTOMERS}
 HUB_ENDS = {GOLDEN, GOLDEN_BACK}
 CUSTOMERS_GOLDEN = {f"{GOLDEN}:crm:customers", f"{GOLDEN_BACK}:crm:customers"}
 ACCOUNTS_GOLDEN = {f"{GOLDEN}:billing:accounts", f"{GOLDEN_BACK}:billing:accounts"}
 OF_CUSTOMERS = {CUSTOMERS, CUSTOMERS_BACK, *CUSTOMERS_GOLDEN}
 OF_ACCOUNTS = {ACCOUNTS, ACCOUNTS_BACK, *ACCOUNTS_GOLDEN}
-EVERY = {VALUES, PARENT, *HUB_ENDS, *OF_CUSTOMERS, *OF_ACCOUNTS}
+EVERY = {VALUES, PARENT, *HUB_ENDS, *OF_CUSTOMERS, *OF_ACCOUNTS, *CROSS, LINKED}
 
 
 @pytest.mark.parametrize("field", ["relationships", "all_relationships"])
@@ -166,6 +173,13 @@ async def test_each_kind_of_generated_relationship_is_listed_as_generated(
             model.views[(served.LINKS, "billing")],
             model.accounts,
         ),
+        CUSTOMERS_ACCOUNTS: (model.customers, model.views[KEY_MAP], model.accounts),
+        ACCOUNTS_CUSTOMERS: (model.accounts, model.views[KEY_MAP], model.customers),
+        LINKED: (
+            model.views[(served.LINKS, "billing")],
+            None,
+            model.views[(served.LINKS, "crm")],
+        ),
     }
     # The tables by the names they are served under, none by a stored one.
     forward = rows[CUSTOMERS]
@@ -200,20 +214,25 @@ async def test_a_stored_relationship_is_listed_beside_them_and_is_not_generated(
 @pytest.mark.parametrize(
     ("unread", "column", "left"),
     [
-        ((served.HUB, "party"), None, CUSTOMERS_GOLDEN | ACCOUNTS_GOLDEN),
+        ((served.HUB, "party"), None, CUSTOMERS_GOLDEN | ACCOUNTS_GOLDEN | CROSS | {LINKED}),
         ((served.GOLDEN, "party"), None, EVERY - HUB_ENDS - CUSTOMERS_GOLDEN - ACCOUNTS_GOLDEN),
         ((served.VALUES, "party"), None, EVERY - {VALUES}),
-        ((served.LINKS, "billing"), None, EVERY - OF_ACCOUNTS),
+        ((served.LINKS, "billing"), None, EVERY - OF_ACCOUNTS - CROSS - {LINKED}),
+        (KEY_MAP, None, EVERY - CROSS),
         ((served.EDGES, "crm"), None, EVERY - {PARENT}),
-        ("accounts", None, EVERY - OF_ACCOUNTS),
-        ("customers", "name", EVERY - OF_CUSTOMERS),
+        ("accounts", None, EVERY - OF_ACCOUNTS - CROSS),
+        ("customers", "name", EVERY - OF_CUSTOMERS - CROSS),
     ],
 )
 async def test_one_with_an_end_the_reader_is_not_served_is_not_listed(
     model, monkeypatch, field, unread, column, left
 ):
     table_id = model.views[unread] if isinstance(unread, tuple) else getattr(model, unread)
-    _reads(monkeypatch, model, without={table_id: {column} if column else None})
+    without: dict[int, set[str] | None] = {table_id: {column} if column else None}
+    if unread == (served.LINKS, "billing"):
+        # The key map is served to the readers of both link tables only (views._pair_readers).
+        without[model.views[KEY_MAP]] = None
+    _reads(monkeypatch, model, without=without)
     assert set(await _generated(field)) == left
 
 
@@ -238,7 +257,7 @@ async def test_a_source_table_outside_the_build_is_joined_by_nothing(model, monk
         appmod.state, "tables", [t for t in model.tables if t["id"] != model.accounts]
     )
     _reads(monkeypatch, model)
-    assert set(await _generated()) == EVERY - OF_ACCOUNTS
+    assert set(await _generated()) == EVERY - OF_ACCOUNTS - CROSS
 
 
 async def test_a_model_with_no_entity_lists_none(model, monkeypatch):

@@ -80,7 +80,9 @@ class _Pool:
 def wired(monkeypatch):
     asked: list = []
     monkeypatch.setattr(er, "_admin_pool", lambda: _Pool(asked))
-    monkeypatch.setattr("provisa.api.app.state", SimpleNamespace(roles=_ROLES))
+    monkeypatch.setattr(
+        "provisa.api.app.state", SimpleNamespace(roles=_ROLES, auth_middleware_active=False)
+    )
     return asked
 
 

@@ -6,7 +6,7 @@
 """Staging the DuckDB extensions from the wheels the package index serves (REQ-294).
 
 stage_wheels lays the running platform's blobs out of the fetched wheels WITHOUT touching
-extensions.duckdb.org: the core extensions from the duckdb-extension-* projects, every other one from
+extensions.duckdb.org: every one from
 the version parts of provisa-duckdb-ext. It fails loud (BundledExtensionsMissing), naming each, when a
 wheel is absent or carries nothing for this exact DuckDB version+platform. The wheels are built here
 so the test is hermetic: no package index is reached.
@@ -26,7 +26,7 @@ import pytest
 from provisa.core.engine_memory import ExtensionNotStaged
 from provisa.federation import duckdb_extensions, stage_duckdb_extensions
 from provisa.federation.duckdb_extensions import (
-    CORE_EXTENSION_WHEELS,
+    CORE_EXTENSIONS,
     EXT_PACKAGE_PARTS,
     EXT_PACKAGE_RELEASE,
     MANIFEST,
@@ -53,25 +53,6 @@ def _version_platform() -> tuple[str, str]:
         con.close()
 
 
-def _core_wheels(where: Path, version: str, skip=()) -> list[Path]:
-    """The third-party wheels: <package>/extensions/<version>/<name>.duckdb_extension, no platform
-    dir, the wheel being the platform's own."""
-    where.mkdir(parents=True, exist_ok=True)
-    wheels: list[Path] = []
-    for extension, package in CORE_EXTENSION_WHEELS.items():
-        if extension in skip:
-            continue
-        path = where / f"{package}-2.0.0-py3-none-any.whl"
-        with zipfile.ZipFile(path, "w") as wheel:
-            wheel.writestr(f"{package}/__init__.py", "")
-            wheel.writestr(
-                f"{package}/extensions/{version}/{extension}.duckdb_extension",
-                f"CORE-{extension}",
-            )
-        wheels.append(path)
-    return wheels
-
-
 def _part_wheel(where: Path, ver: str, plat: str, part: int, files: dict[str, str]) -> Path:
     where.mkdir(parents=True, exist_ok=True)
     path = where / f"provisa_duckdb_ext-{EXT_PACKAGE_RELEASE}.{part}-py3-none-any.whl"
@@ -82,9 +63,12 @@ def _part_wheel(where: Path, ver: str, plat: str, part: int, files: dict[str, st
 
 
 def _required_mirrored() -> dict[str, str]:
-    """What every staging needs from the parts: crypto and airport, and Provisa's patched
-    postgres_scanner, each in its repository's layout beside the repository's trust anchor."""
+    """What every staging needs from the parts: DuckDB's core extensions, and crypto, airport and
+    Provisa's patched postgres_scanner, each in its repository's layout beside the repository's
+    trust anchor."""
     return {
+        **{f"{name}.duckdb_extension": f"CORE-{name}" for name in CORE_EXTENSIONS},
+        **{f"{name}.duckdb_extension.info": "INFO" for name in CORE_EXTENSIONS},
         f"{QF}/crypto.duckdb_extension": "CRYPTO",
         f"{QF}/crypto.duckdb_extension.info": "INFO",
         f"{QF}/airport.duckdb_extension": "AIRPORT",
@@ -98,41 +82,33 @@ def _required_mirrored() -> dict[str, str]:
 
 def _full(tmp_path: Path, ver: str, plat: str, **part1: str) -> list[Path]:
     wheels = tmp_path / "wheels"
-    return [
-        *_core_wheels(wheels, ver),
-        _part_wheel(wheels, ver, plat, 1, {**_required_mirrored(), **part1}),
-    ]
+    return [_part_wheel(wheels, ver, plat, 1, {**_required_mirrored(), **part1})]
 
 
-def test_the_core_extensions_are_the_third_party_wheels():
-    # postgres_scanner is not one: Provisa builds it patched and a part carries it.
-    assert CORE_EXTENSION_WHEELS == {
-        "httpfs": "duckdb_extension_httpfs",
-        "sqlite_scanner": "duckdb_extension_sqlite_scanner",
-        "iceberg": "duckdb_extension_iceberg",
-        "azure": "duckdb_extension_azure",
-        "delta": "duckdb_extension_delta",
-        "avro": "duckdb_extension_avro",  # iceberg loads it
-        "vss": "duckdb_extension_vss",
-        "inet": "duckdb_extension_inet",
+def test_the_core_extensions_are_carried_by_the_parts():
+    # postgres_scanner is not one: Provisa builds it patched, from its own repository.
+    assert set(CORE_EXTENSIONS) == {
+        "httpfs",
+        "sqlite_scanner",
+        "iceberg",
+        "azure",
+        "delta",
+        "avro",  # iceberg loads it
+        "vss",
+        "inet",
     }
 
 
-def test_the_requirements_pin_each_project_and_every_version_part():
-    wanted = wheel_requirements("2.0.0")
-    assert "duckdb-extension-httpfs==2.0.0" in wanted
-    parts = [r for r in wanted if r.startswith("provisa-duckdb-ext==")]
-    assert parts == [
+def test_the_requirements_are_every_version_part_and_no_other_project():
+    assert wheel_requirements() == [
         f"provisa-duckdb-ext=={EXT_PACKAGE_RELEASE}.{p}" for p in range(1, EXT_PACKAGE_PARTS + 1)
     ]
-    assert len(wanted) == len(CORE_EXTENSION_WHEELS) + EXT_PACKAGE_PARTS
 
 
-def test_stage_takes_core_from_the_third_party_wheels_and_the_rest_from_the_parts(tmp_path):
+def test_stage_takes_every_extension_from_the_parts(tmp_path):
     ver, plat = _version_platform()
     wheels = tmp_path / "wheels"
     found = [
-        *_core_wheels(wheels, ver),
         _part_wheel(wheels, ver, plat, 1, _required_mirrored()),
         _part_wheel(
             wheels,
@@ -144,7 +120,7 @@ def test_stage_takes_core_from_the_third_party_wheels_and_the_rest_from_the_part
     ]
     out = stage_wheels(found, tmp_path / "staged")
     staged = out / ver / plat
-    for extension in CORE_EXTENSION_WHEELS:
+    for extension in CORE_EXTENSIONS:
         assert (staged / f"{extension}.duckdb_extension").read_text() == f"CORE-{extension}"
     assert (staged / "mssql.duckdb_extension").read_text() == "MSSQL"
 
@@ -157,37 +133,27 @@ def test_stage_writes_the_manifest_of_what_it_staged(tmp_path):
     assert "crypto" in manifest["extensions"] and "httpfs" in manifest["extensions"]
 
 
-def test_a_wheel_of_a_third_party_project_is_read_never_imported(tmp_path):
+def test_a_wheel_is_read_never_imported(tmp_path):
     # Its package is read from the zip: code in its __init__ never executes.
     ver, plat = _version_platform()
     wheels = _full(tmp_path, ver, plat)
-    trap = next(w for w in wheels if "httpfs" in w.name)
-    with zipfile.ZipFile(trap, "a") as wheel:
-        wheel.writestr("duckdb_extension_httpfs/evil.py", "raise RuntimeError('imported')")
+    with zipfile.ZipFile(wheels[0], "a") as wheel:
+        wheel.writestr("provisa_duckdb_ext/evil.py", "raise RuntimeError('imported')")
     stage_wheels(wheels, tmp_path / "staged")
 
 
-def test_a_missing_third_party_wheel_is_refused_by_name(tmp_path):
+def test_a_missing_core_extension_is_refused_by_name(tmp_path):
     ver, plat = _version_platform()
-    wheels = tmp_path / "wheels"
-    found = [
-        *_core_wheels(wheels, ver, skip=("delta",)),
-        _part_wheel(wheels, ver, plat, 1, _required_mirrored()),
-    ]
-    with pytest.raises(
-        BundledExtensionsMissing, match="delta: duckdb-extension-delta has no build"
-    ):
-        stage_wheels(found, tmp_path / "staged")
+    files = _required_mirrored()
+    del files["delta.duckdb_extension"], files["delta.duckdb_extension.info"]
+    with pytest.raises(BundledExtensionsMissing, match="delta: not in any provisa-duckdb-ext"):
+        stage_wheels([_part_wheel(tmp_path / "wheels", ver, plat, 1, files)], tmp_path / "staged")
 
 
-def test_a_third_party_wheel_of_another_duckdb_is_refused_by_name(tmp_path):
-    ver, plat = _version_platform()
-    wheels = tmp_path / "wheels"
-    found = [
-        *_core_wheels(wheels, "v0.0.1"),
-        _part_wheel(wheels, ver, plat, 1, _required_mirrored()),
-    ]
-    with pytest.raises(BundledExtensionsMissing, match="iceberg: duckdb-extension-iceberg has no"):
+def test_a_part_built_for_another_duckdb_is_refused_by_name(tmp_path):
+    _ver, plat = _version_platform()
+    found = [_part_wheel(tmp_path / "wheels", "v0.0.1", plat, 1, _required_mirrored())]
+    with pytest.raises(BundledExtensionsMissing, match="iceberg: not in any provisa-duckdb-ext"):
         stage_wheels(found, tmp_path / "staged")
 
 
@@ -196,7 +162,7 @@ def test_parts_missing_a_required_extension_are_refused_by_name(tmp_path):
     wheels = tmp_path / "wheels"
     with pytest.raises(BundledExtensionsMissing, match="crypto: not in any provisa-duckdb-ext"):
         stage_wheels(
-            [*_core_wheels(wheels, ver), _part_wheel(wheels, ver, plat, 1, {})],
+            [_part_wheel(wheels, ver, plat, 1, {})],
             tmp_path / "staged",
         )
 
@@ -236,7 +202,7 @@ def test_a_repositorys_extension_without_its_trust_anchor_is_refused_by_name(tmp
     del files[f"{QF}/query_farm.duckdb_extension.repo.json"]
     with pytest.raises(BundledExtensionsMissing, match="query_farm: no trust anchor"):
         stage_wheels(
-            [*_core_wheels(wheels, ver), _part_wheel(wheels, ver, plat, 1, files)],
+            [_part_wheel(wheels, ver, plat, 1, files)],
             tmp_path / "staged",
         )
 
@@ -319,7 +285,7 @@ def test_pip_download_uses_only_the_configured_index(monkeypatch, tmp_path):
     stage_duckdb_extensions.pip_download("x==1", tmp_path)
     assert ran[0][1:5] == ["-m", "pip", "download", "--no-deps"]
     assert "--only-binary=:all:" in ran[0] and ran[0][-1] == "x==1"
-    # Maintainer 2026-12-01: provisa-duckdb-ext is on PyPI with the third-party extension wheels,
+    # Maintainer 2026-12-01: provisa-duckdb-ext is on PyPI,
     # so pip's own configured index (PyPI, or an Artifactory proxy of it) serves every wheel; no
     # index of the release's is added, and none replaces the configured one.
     index_flags = ("--index-url", "--extra-index-url", "-i", "--find-links", "-f", "--no-index")

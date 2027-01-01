@@ -13,6 +13,8 @@
     "replace": "Replacement",
     "value": "Constant value",
     "valuePlaceholder": "Value (blank for NULL)",
+    "copied_masks": "Masks copied from {{columns}}. They are now the view's own: its owner can change them.",
+    "copied_readers": "Restriction copied from {{columns}}. It is now the view's own: its owner can change it.",
     "readsNull": "Reads as NULL: this column is not text, so a constant mask can only be NULL.",
     "notTextConstant": "This column is not text: a constant mask reads as NULL, so only NULL (blank) can be saved.",
     "precision": "Precision",

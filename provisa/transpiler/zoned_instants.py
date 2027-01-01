@@ -374,6 +374,21 @@ def _computed(value: exp.Expr) -> bool:
     )
 
 
+#: An operator of a json or jsonb value, whose answer is json or text.
+_JSON_READS = (exp.JSONExtract, exp.JSONExtractScalar, exp.JSONBExtract, exp.JSONBExtractScalar)
+
+
+def _said_no_instant(value: exp.Expr) -> bool:
+    """Whether the statement says ``value``, a computed one, is of a type no instant has. Its form
+    asks nothing, so it stands where it is read, its type said there: a later form or refusal reads
+    that type (jsonb_out's), which a lambda's parameter would not say."""
+    if isinstance(value.unnest(), _JSON_READS):
+        return True
+    said = function_types.argument_type(value)
+    # date, timestamp, timestamptz and their arrays; a pseudo-type (anyarray) says no type.
+    return said is not None and not said.startswith(("date", "time", "any", '"any'))
+
+
 def _is_day(node: exp.Expr) -> bool:
     return isinstance(node, exp.Date) or (isinstance(node, exp.Cast) and node.to.this in _DAY)
 
@@ -386,21 +401,35 @@ def _with_value(node: exp.Expr) -> exp.Expr:
     return marked
 
 
+def _read_once(form: exp.Expr, value: exp.Expr) -> exp.Expr:
+    """``form`` with ``value`` where :data:`_HELD_VALUE` marks it, evaluated once (matching.once):
+    written at each place, a nested form would grow by a power of its depth (REQ-913)."""
+    from provisa.transpiler.polyfill import matching  # the grid's rows read this module
+
+    def of(held: matching.Bindings) -> exp.Expr:
+        return form.transform(
+            lambda n: (
+                held[_HELD_VALUE].copy()
+                if isinstance(n, exp.Column) and n.name == _HELD_VALUE
+                else n
+            )
+        )
+
+    return matching.once("clickhouse", {_HELD_VALUE: value}, of, {})
+
+
 def _form(node: exp.Expr, engine: _Engine, dialect: str) -> exp.Expr | None:
     if isinstance(node, exp.TimestampTrunc) and node.args.get("zone") is not None:
         return None  # the start of a unit at the zone the call names: a function's form, or none
     value = node.expression if isinstance(node, exp.Extract) else node.this
-    plain = _plain_form(node, value, engine, dialect)
     held = dialect == "clickhouse" and _computed(value)
-    instant = (
-        _instant_form(node, exp.column(_HELD_VALUE) if held else value, engine, dialect)
-        if _may_be_instant(value)
-        else None
-    )
+    read = exp.column(_HELD_VALUE) if held else value
+    plain = _plain_form(node, read, engine, dialect)
+    instant = _instant_form(node, read, engine, dialect) if _may_be_instant(value) else None
     if instant is None:
-        return plain
-    v = exp.column(_HELD_VALUE) if held else _written(value, dialect)
-    asked = engine.is_instant(v)
+        return _read_once(plain, value) if held and plain is not None else plain
+    asks = not (held and _said_no_instant(value))
+    v = read if held else _written(value, dialect)
     if dialect == "clickhouse" and _is_day(node):
         # Its own Date (DATE(), CAST AS DATE) holds 1970 to 2149: a day is Date32's.
         otherwise = _ch("toDate32(__v)", v=v)
@@ -408,12 +437,12 @@ def _form(node: exp.Expr, engine: _Engine, dialect: str) -> exp.Expr | None:
         otherwise = _written(_with_value(node) if held else node, dialect)
     else:
         otherwise = plain
-    form: exp.Expr = exp.Case(ifs=[exp.If(this=asked, true=instant)], default=otherwise)
+    form: exp.Expr = otherwise
+    if asks:
+        form = exp.Case(ifs=[exp.If(this=engine.is_instant(v), true=instant)], default=otherwise)
     if held:
-        form = form.transform(
-            lambda n: value.copy() if isinstance(n, exp.Column) and n.name == _HELD_VALUE else n
-        )
-    if isinstance(node, exp.Cast) and node.to.this in _TEXTS:
+        form = _read_once(form, value)
+    if asks and isinstance(node, exp.Cast) and node.to.this in _TEXTS:
         # The text the statement says it is, which a function's overload reads (sha256(c::varchar)
         # is refused), and c::varchar(5) the text cut.
         return exp.Cast(this=form, to=node.to.copy())

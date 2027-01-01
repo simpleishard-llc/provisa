@@ -54,6 +54,9 @@ SAID: dict[str, Said] = {
     "usage": Said("run queries on governed data", True),
     "approve_relationship": Said("approve relationships", True),
     "create_view": Said("create views and metrics", True),
+    "materialize_view": Said(
+        "materialize views, which releases their data from its sources' rules", True
+    ),
     "column_grant": Said("set which roles read a column", True),
     "user_management": Said("manage the organization's users and their roles"),
     "assign_entitlements": Said("set a member's allow and deny lists"),

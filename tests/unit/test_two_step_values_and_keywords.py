@@ -134,7 +134,7 @@ async def test_a_value_of_a_type_not_taken_is_refused_before_anything_is_written
 
 
 _KEYWORDS = {
-    "now()": ("current_timestamp", datetime.datetime),
+    "now()": ("now", datetime.datetime),
     "current_timestamp": ("current_timestamp", datetime.datetime),
     "CURRENT_DATE": ("current_date", datetime.date),
     "localtimestamp": ("localtimestamp", datetime.datetime),
@@ -154,7 +154,7 @@ async def test_a_keyword_with_no_alias_is_answered_by_its_name(either, item):
 
 async def test_a_keyword_beside_the_rows_of_a_wrapped_write_is_answered(across):
     names, rows = await _run(across, f"WITH u AS ({_ONE}*) SELECT u.*, now() FROM u")
-    assert names == ["id", "region", "label", "note", "current_timestamp"]
+    assert names == ["id", "region", "label", "note", "now"]
     assert [r[:-1] for r in rows] == [(1, "a", "b", "x")]
 
 

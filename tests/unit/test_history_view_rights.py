@@ -663,7 +663,9 @@ def test_the_demos_totals_are_those_of_the_postings_operations_may_read() -> Non
 
     demo = Path(__file__).resolve().parents[2] / "demo" / "named" / "banking" / "config.yaml"
     [rule] = [
-        r for r in yaml.safe_load(demo.read_text())["rls_rules"] if r["role_id"] == "ops_analyst"
+        r
+        for r in yaml.safe_load(demo.read_text())["rls_rules"]
+        if (r["role_id"], r["table_id"]) == ("ops_analyst", "transactions")
     ]
     read, of_kept, count = _demo_read(rule["filter"])
     assert read == of_kept
@@ -1402,7 +1404,7 @@ async def test_outputs_given_no_name_are_not_one_name(model) -> None:
 
 @pytest.fixture(params=["concat_ws('', 'east')", "'east'"])
 def by_its_text(monkeypatch, request):
-    """An expression the totals output under no name, and their column named by its text."""
+    """An expression the totals output under no name, and their key named by its text."""
     made, text = _table, request.param
 
     def table(table_id: int, name: str, columns: list[str], **more: Any) -> dict:
@@ -1413,19 +1415,19 @@ def by_its_text(monkeypatch, request):
 
 
 @pytest.mark.parametrize("mode", ["snapshot", "delta"])
-async def test_a_grouped_history_with_an_output_given_no_name_is_refused(
+async def test_a_grouped_history_with_an_output_given_no_name_is_filtered_by_its_key(
     by_its_text, refreshed, mode
 ) -> None:
-    """The store names the output by its text, and a key of that name otherwise."""
+    """An engine names the output by its text; the store has it under the name the build gives it,
+    and the key under the author's, that text (REQ-2131)."""
     from provisa.mv.bitemporal import view_read
 
     state = refreshed.model.state
     refreshed.model.engine.con.execute(
         "INSERT INTO pg.public.people VALUES (9, 'Cy', 'west'), (10, 'Cy', 'west')"
     )
-    spec = BitemporalSpec(
-        key=(by_its_text,), mode=mode, columns=(by_its_text, f"{by_its_text}_1", "n")
-    )
+    given = "concat_ws" if by_its_text.startswith("concat_ws") else "?column?"
+    spec = BitemporalSpec(key=(by_its_text,), mode=mode, columns=(given, by_its_text, "n"))
     refreshed._mv("totals").bitemporal = spec
     log, _ = state.bitemporal_view_reads["sales.totals"]
     state.bitemporal_view_reads["sales.totals"] = (log, spec)
@@ -1434,6 +1436,12 @@ async def test_a_grouped_history_with_an_output_given_no_name_is_refused(
         f'SELECT {by_its_text}, region AS "{by_its_text}", COUNT(*) AS n'
         " FROM sales.people GROUP BY region"
     )
+    build_through_a_stand_in_pipeline(  # which names the output as the pipeline does
+        refreshed.monkeypatch,
+        lambda mv: mv.sql.replace("sales.people", "pg.public.people").replace(
+            by_its_text, f'{by_its_text} AS "{given}"', 1
+        ),
+    )
     await refreshed.first("totals", definition, JAN)
-    with pytest.raises(PermissionError, match="people.*cannot filter view 'totals'"):
-        await refreshed.model.sql("region_ruled", "SELECT n FROM sales.totals")
+    read = f'SELECT "{by_its_text}", n FROM sales.totals'
+    assert await refreshed.model.sql("region_ruled", read) == [("east", 1)]

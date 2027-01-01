@@ -9,8 +9,9 @@
 # permission from the copyright holder.
 
 """Writing a query from a question asks for the right its page asks for (REQ-2469, amended
-2026-12-24): ``POST /query/nl`` spends the organization's AI model, so a signed-in caller without
-``query_development`` is refused by name, before a job is made or the model is reached."""
+2026-12-24): ``POST /query/nl`` and ``POST /data/nl-to-sql`` spend the organization's AI model, so a
+signed-in caller without ``query_development`` is refused by name, before a job is made or the model
+is reached."""
 
 # Requirements: REQ-2469, REQ-354
 
@@ -18,11 +19,13 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from provisa.api.data import endpoint_dev
 from provisa.api.rest import nl_router
 from provisa.auth.models import AuthIdentity
 
@@ -49,9 +52,38 @@ class _Limiter:
         return True, 0.0
 
 
+def _stand_in_for_sql_writing(monkeypatch, models: list[object]) -> None:
+    """``/data/nl-to-sql`` with its two ways to the model, the strict and the direct one, recorded
+    in ``models`` and answered."""
+    from provisa.nl import runner
+
+    async def _strict(question, _role_id, _state, *, scope):
+        models.append(question)
+        return "{ orders { id } }", "SELECT 1", None, None
+
+    async def _select(_nodes, question, *_rest, **_keys):
+        models.append(question)
+        return []
+
+    monkeypatch.setattr(runner, "_generate_graphql_sql_from_nl", _strict)
+    monkeypatch.setattr(runner, "best_effort_cypher_for_sql", lambda *_a: None)
+    monkeypatch.setattr("provisa.pgwire.governed_plan.role_governance", lambda *_a: None)
+    monkeypatch.setattr("provisa.core.org_settings.resolve_org_config", AsyncMock())
+    monkeypatch.setattr("provisa.core.org_secrets.read_org_api_keys", AsyncMock())
+    monkeypatch.setattr(
+        endpoint_dev, "role_surface", lambda *_a: SimpleNamespace(context=SimpleNamespace())
+    )
+    monkeypatch.setattr(endpoint_dev, "_collect_nl_user_tables", lambda *_a: ([], [], {}, {}))
+    monkeypatch.setattr(endpoint_dev, "_run_table_selection", _select)
+    monkeypatch.setattr(endpoint_dev, "_build_schema_block", lambda *_a: ("", {}))
+    monkeypatch.setattr(
+        endpoint_dev, "_run_sql_generation_loop", AsyncMock(return_value=("SELECT 1", 1, ""))
+    )
+
+
 @pytest.fixture
 def nl(monkeypatch):
-    """The router, called by whoever ``caller`` holds: an identity of one role, or None where the
+    """The routers, called by whoever ``caller`` holds: an identity of one role, or None where the
     deployment has no sign-in."""
     import provisa.api.app as app_mod
 
@@ -78,8 +110,12 @@ def nl(monkeypatch):
         rate_limiter=limiter,
         config=SimpleNamespace(nl=SimpleNamespace(rate_limit=5)),
         security_high=False,
+        auth_middleware_active=False,
         roles=_ROLES,
+        tables=[],
+        model_db=object(),
     )
+    _stand_in_for_sql_writing(monkeypatch, models)
     monkeypatch.setattr(app_mod, "state", state, raising=False)
 
     app = FastAPI()
@@ -98,6 +134,7 @@ def nl(monkeypatch):
         return await call_next(request)
 
     app.include_router(nl_router.router)
+    app.include_router(endpoint_dev.router)
     client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
     return SimpleNamespace(
         client=client, caller=caller, ran=ran, models=models, jobs=jobs, limiter=limiter
@@ -132,3 +169,30 @@ async def test_a_deployment_with_no_sign_in_still_answers(nl):
     await _settle()
     assert resp.status_code == 202, resp.text
     assert nl.ran == ["asker"]
+
+
+@pytest.mark.parametrize("strict", [True, False])
+async def test_sql_from_a_question_without_query_development_is_refused_before_the_model(
+    nl, strict
+):
+    nl.caller.role = "asker"
+    resp = await nl.client.post("/data/nl-to-sql", json={"question": "count", "strict": strict})
+    assert resp.status_code == 403, resp.text
+    assert "query_development" in resp.text
+    assert nl.models == []
+
+
+@pytest.mark.parametrize("strict", [True, False])
+async def test_sql_from_a_question_with_query_development_is_written(nl, strict):
+    resp = await nl.client.post("/data/nl-to-sql", json={"question": "count", "strict": strict})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["sql"] == "SELECT 1"
+    assert nl.models == ["count"]
+
+
+@pytest.mark.parametrize("strict", [True, False])
+async def test_sql_from_a_question_is_written_where_there_is_no_sign_in(nl, strict):
+    nl.caller.role, nl.caller.user_id = "asker", "anonymous"
+    resp = await nl.client.post("/data/nl-to-sql", json={"question": "count", "strict": strict})
+    assert resp.status_code == 200, resp.text
+    assert nl.models == ["count"]

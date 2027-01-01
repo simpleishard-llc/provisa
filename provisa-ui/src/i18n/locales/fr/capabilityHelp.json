@@ -47,6 +47,7 @@
     "data_residency": "Définir où résident les données d'une table, d'une source ou d'une vue matérialisée, pour les régions indiquées.",
     "notHeldByParent": "Aucun parent de ce rôle ne détient cette capacité.",
     "domainNotHeldByParent": "Aucun parent de ce rôle n'atteint ce domaine.",
-    "metric_owner": "Posséder des métriques : les modifier ou les retirer, tout en détenant le droit de modification dans chaque domaine qu'elles lisent, et transférer la propriété."
+    "metric_owner": "Posséder des métriques : les modifier ou les retirer, tout en détenant le droit de modification dans chaque domaine qu'elles lisent, et transférer la propriété.",
+    "materialize_view": "Matérialiser des vues : créer une vue matérialisée, matérialiser une vue ou modifier la requête d'une vue matérialisée. Une vue matérialisée ne garde que ses propres règles ; son détenteur peut donc soustraire des données aux règles des tables qu'elle lit."
   }
 }

@@ -77,7 +77,7 @@ export function LibraryAddForm({
   const [signIn, setSignIn] = useState(NO_SIGN_IN);
   const [depth, setDepth] = useState<number>(0);
   const [followSchemes, setFollowSchemes] = useState<string[]>([]);
-  const [followHosts, setFollowHosts] = useState<string[]>([]);
+  const [followHosts, setFollowHosts] = useState("");
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [repository, setRepository] = useState("");
   const [ref, setRef] = useState("");
@@ -129,12 +129,16 @@ export function LibraryAddForm({
       ...(excludedEdit !== null ? { exclude_dirs: excludedEdit } : {}),
       domains: readers,
     };
-    // Left as the server's defaults, depth and the followed schemes and hosts are not sent.
-    const follow = {
-      ...(depth > 0 ? { depth } : {}),
-      ...(followSchemes.length > 0 ? { follow_schemes: followSchemes } : {}),
-      ...(followHosts.length > 0 ? { follow_hosts: followHosts } : {}),
-    };
+    // Left as the server's defaults, depth and the followed schemes and hosts are not sent; at
+    // depth 0 no link is followed, so neither is asked for.
+    const follow =
+      depth > 0
+        ? {
+            depth,
+            ...(followSchemes.length > 0 ? { follow_schemes: followSchemes } : {}),
+            ...(followHosts.trim() ? { follow_host_pattern: followHosts.trim() } : {}),
+          }
+        : {};
     try {
       if (fromUri) {
         const signed = crawlSignIn(signsIn, signIn);
@@ -291,31 +295,36 @@ export function LibraryAddForm({
               onChange={(v) => setDepth(typeof v === "number" ? v : 0)}
             />
           </FormField>
-          <FormField
-            docs="admin/#tags-library-sections-and-objects"
-            help={t("referenceLibrary.followSchemesHelp")}
-            size="medium"
-          >
-            <MultiSelect
-              label={t("referenceLibrary.fieldFollowSchemes")}
-              data-testid="reflib-add-follow-schemes"
-              data={[...FOLLOW_SCHEMES]}
-              value={followSchemes}
-              onChange={setFollowSchemes}
-            />
-          </FormField>
-          <FormField
-            docs="admin/#tags-library-sections-and-objects"
-            help={t("referenceLibrary.followHostsHelp")}
-            size="long"
-          >
-            <TagsInput
-              label={t("referenceLibrary.fieldFollowHosts")}
-              data-testid="reflib-add-follow-hosts"
-              value={followHosts}
-              onChange={setFollowHosts}
-            />
-          </FormField>
+          {depth > 0 && (
+            <>
+              <FormField
+                docs="admin/#tags-library-sections-and-objects"
+                help={t("referenceLibrary.followSchemesHelp")}
+                size="medium"
+              >
+                <MultiSelect
+                  label={t("referenceLibrary.fieldFollowSchemes")}
+                  data-testid="reflib-add-follow-schemes"
+                  data={[...FOLLOW_SCHEMES]}
+                  value={followSchemes}
+                  onChange={setFollowSchemes}
+                />
+              </FormField>
+              <FormField
+                docs="admin/#tags-library-sections-and-objects"
+                help={t("referenceLibrary.followHostsHelp")}
+                size="long"
+              >
+                <TextInput
+                  label={t("referenceLibrary.fieldFollowHosts")}
+                  data-testid="reflib-add-follow-hosts"
+                  styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)" } }}
+                  value={followHosts}
+                  onChange={(e) => setFollowHosts(e.currentTarget.value)}
+                />
+              </FormField>
+            </>
+          )}
         </>
       )}
       {mode === "github" && (

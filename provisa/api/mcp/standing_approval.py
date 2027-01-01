@@ -923,6 +923,7 @@ async def _identity_of(state: Any, org_id: str, approval: Approval) -> tuple["Au
     roles, each still held. They are not signed in, so they are read as the owner of a personal
     access token is (REQ-1263), its scopes the approval's roles. PermissionError when they are
     no longer of the org, no longer hold a role, or cannot be read."""
+    from provisa.api.admin._platform_guard import is_unsecured_user
     from provisa.audit.context import ANONYMOUS_USER
     from provisa.auth.bearer import auth_active
     from provisa.auth.models import NO_END, AuthIdentity, OwnerListsUnread
@@ -930,7 +931,7 @@ async def _identity_of(state: Any, org_id: str, approval: Approval) -> tuple["Au
 
     named = ",".join(approval.roles)
     if not auth_active(state, "agents"):
-        if approval.person != ANONYMOUS_USER:
+        if not is_unsecured_user(approval.person):
             raise NoApproval(f"{approval.person!r} does not sign in to this deployment")
         # REQ-535: its one caller acts as whatever roles a request names.
         role = resolve_requested_role(state, set(approval.roles), named)
@@ -944,7 +945,12 @@ async def _identity_of(state: Any, org_id: str, approval: Approval) -> tuple["Au
 
     from provisa.api.org_resolve import resolve_session_org
     from provisa.auth.derived_roles import principal_of
-    from provisa.auth.held_assignments import may_act_cross_org, sign_in_roles
+    from provisa.auth.held_assignments import (
+        may_act_cross_org,
+        roles_held,
+        settle_acting,
+        sign_in_roles,
+    )
     from provisa.auth.wiring import build_auth_provider
 
     provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
@@ -978,7 +984,9 @@ async def _identity_of(state: Any, org_id: str, approval: Approval) -> tuple["Au
     )
     _, held = await sign_in_roles(state, identity, org_id)
     role = resolve_requested_role(state, set(held), named, lambda: principal_of(state, identity)[1])
-    return replace(identity, acting_roles=[role]), role
+    acting = replace(identity, acting_roles=[role])
+    settle_acting(state, acting, role, named, roles_held(state, identity, held))  # REQ-1528
+    return acting, role
 
 
 def _request_of(identity: "AuthIdentity", org_id: str, role: str) -> Any:

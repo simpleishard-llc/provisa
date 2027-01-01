@@ -23,6 +23,7 @@ import type {
 } from "../../api/agents";
 import { allInheritingRoles, type RoleNode } from "../../components/restrictedToRoles";
 import { NO_HINTS } from "../commands/hints";
+import { stepSaved } from "./stepDraft";
 import type { AgentResultValue, ResultsVersion } from "../../hooks/useMcpChat";
 
 /** The form's sections, one tab each, the same read and edited. */
@@ -62,6 +63,14 @@ export const EMPTY_AGENT: AgentDefinition = {
   sites: [],
   plan: [{ name: "answer", does: "model" }],
 };
+
+/** The fields an agent must have to exist (REQ-2465). */
+export type AgentEssential = "name" | "domain" | "roles";
+
+/** Whether one of them is not given yet. */
+export function lacksEssentials(agent: AgentDefinition): boolean {
+  return agent.name.trim() === "" || agent.domainId === "" || agent.roles.length === 0;
+}
 
 /** The agent as its form holds it: what the server adds to a definition it answers is dropped. */
 export function draftOf(agent: AgentDefinition): AgentDefinition {
@@ -121,11 +130,7 @@ export function asSaved(agent: AgentDefinition): AgentDefinition {
         ? null
         : { ...contract, ask: contract.ask.map(trimmed) },
     settings: agent.settings.map(trimmed) as AgentSetting[],
-    plan: agent.plan.map((step) =>
-      step.does === "model" && step.provider !== undefined
-        ? { ...step, model: step.model?.trim() }
-        : step,
-    ),
+    plan: agent.plan.map(stepSaved),
   };
 }
 

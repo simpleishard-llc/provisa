@@ -66,7 +66,7 @@ regions:
   - { id: us, engine: us_engine, replicas: us_data, views: us_data, cache: us_cache, state: us_data, record: us_data }
 ```
 
-When the configuration loads, it is refused, naming the problem, if the regions do not hold together. A region must name a declared store for each role. Its `replicas` and `views` must be the same store, and its engine store must name an engine `kind`. With more than one platform region, an embedded engine file is refused because the other regions cannot reach it.
+When the configuration loads, it is refused, naming the problem, if the regions do not hold together. A region must name a declared store for each role. Its `replicas` and `views` must be the same store, and its engine store must name an engine `kind`. With more than one platform region, an embedded ClickHouse engine is refused because the other regions cannot reach it.
 
 Several regions may share the same database or object store. Every schema and key a region keeps carries the region, so stores do not collide.
 

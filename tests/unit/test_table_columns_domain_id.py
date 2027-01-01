@@ -93,6 +93,7 @@ class _FakeConn:
                 domain_id=self.saved_domain,
                 technical_removed=False,
                 alias=None,
+                class_name=None,
                 table_name="orders",
                 unique_constraints=[],
                 view_sql=None,

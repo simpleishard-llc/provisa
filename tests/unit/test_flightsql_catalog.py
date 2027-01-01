@@ -91,6 +91,7 @@ def _context():
 class _State:
     auth_config = None
     auth_middleware_active = False
+    admin_db = None  # no control plane: no other worker shares one
     multitenancy = False
     org_id = "default"
     settings_overrides: dict = {"derived_roles": []}

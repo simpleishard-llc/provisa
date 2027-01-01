@@ -181,7 +181,7 @@ async def test_update_table_refuses_a_set_after_the_hiding_rights_are_checked():
 
     from provisa.api.admin.schema_mutation import Mutation
 
-    source = inspect.getsource(Mutation.update_table)
+    source = inspect.getsource(Mutation._update_table)
     sent = source.index("governance_sets(info, input)")
     gate = source.index("require_table_save(info, input)")
     hiding = source.index("table_hiding_refusal(")

@@ -12,6 +12,7 @@ import type {
   ActionArg,
   CommandHints,
   DatasetColumn,
+  FreshnessContract,
   InlineField,
   LanguageBinding,
   TrackedFunction,
@@ -93,6 +94,8 @@ export interface FormState {
   exposedAsTable: boolean | null;
   // REQ-2478: what its author declares of it.
   hints: CommandHints;
+  // REQ-858: the freshness contract it declares; null for none.
+  freshnessContract: FreshnessContract | null;
   // REQ-1159 (amended 2026-11-27), REQ-1993: a "Code (entered)" command's Python, kept as the
   // entered code of the code source of the command's name, and its dependency lines.
   enteredCode: string;
@@ -188,6 +191,7 @@ export const EMPTY_FORM: FormState = {
   languageBindings: {},
   exposedAsTable: null,
   hints: NO_HINTS,
+  freshnessContract: null,
   enteredCode: "",
   enteredDependencies: "",
 };
@@ -234,6 +238,16 @@ export function deriveReturnSchema(outputColumns: DatasetColumn[]): Record<strin
   // REQ-1159 (amended 2026-11-25): each column under the name consumers query it by, its alias.
   for (const c of cols) properties[c.alias || c.name] = { type: irToJsonSchemaType(c.type) };
   return { type: "array", items: { type: "object", properties } };
+}
+
+// REQ-2001: an empty list declares that the command returns nothing, so the save refuses one beside
+// the registered table it returns: that command declares no columns (null).
+export function declaredOutput(
+  form: Pick<FormState, "returnSchemaMode" | "returns" | "outputColumns">,
+): DatasetColumn[] | null {
+  const columns = form.outputColumns.filter((c) => c.name.trim() !== "");
+  const returnsTable = form.returnSchemaMode === "table" && form.returns !== "";
+  return returnsTable && columns.length === 0 ? null : columns;
 }
 
 // Reverse-project a legacy return_schema into IR-typed dataset columns (edit-time only).

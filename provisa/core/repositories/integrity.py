@@ -385,8 +385,14 @@ REFERENCES: tuple[Reference, ...] = (
     # REQ-1159 (amended 2026-11-25): its output columns' terms and classifications.
     _part("glossary_term_refs", "command_name", "command"),
     _part("glossary_term_refs", "command_name", "webhook"),
+    # REQ-2178: and the links of the terms it carries out.
+    _part("glossary_term_commands", "command_name", "command"),
+    _part("glossary_term_commands", "command_name", "webhook"),
     _part("profiler_classifications", "command_name", "command"),
     _part("profiler_classifications", "command_name", "webhook"),
+    # REQ-858: a table whose freshness a command answers for names it.
+    _dep("registered_tables", "freshness_command", "command", "table", "id"),
+    _dep("registered_tables", "freshness_command", "webhook", "table", "id"),
     # REQ-2465: an agent features it: whoever removes it is told which agents do, and takes it off
     # them first. A name is one command, whichever registry holds it (REQ-1385).
     _dep("agents", "commands", "command", "agent", "name", match=Match.MEMBER),
@@ -458,6 +464,7 @@ REFERENCES: tuple[Reference, ...] = (
     _part("glossary_term_vectors", "term_id", "glossary_term"),
     _part("glossary_term_domains", "term_id", "glossary_term"),
     _part("glossary_term_experts", "term_id", "glossary_term"),
+    _part("glossary_term_commands", "term_id", "glossary_term"),  # REQ-2178
     _part("glossary_term_statements", "term_id", "glossary_term"),  # REQ-2237
     _part("glossary_term_sources", "term_id", "glossary_term"),  # REQ-2247
     _part("glossary_term_edges", "from_term_id", "glossary_term"),
@@ -546,9 +553,9 @@ class TableNames:
     """What SQL text may call one registered table, letter case aside: the one answer for a view,
     a materialized view, a metric, a row filter and an agent's query (REQ-1918, REQ-2438).
 
-    Its registered name is it whatever qualifies it. Any other of its ``names`` -- its alias, the
-    name its naming convention serves -- is it only bare or qualified by its own domain or schema:
-    a view served as ``orders`` is not the ``raw.orders`` it reads."""
+    Each of its ``names`` -- its registered name, its alias, the name its naming convention
+    serves -- is it bare or qualified by its own domain or schema: a view registered or served as
+    ``orders`` is not the ``raw.orders`` it reads."""
 
     registered: str
     names: frozenset[str]
@@ -569,8 +576,6 @@ class TableNames:
     def include(self, said: Said) -> bool:
         """Whether ``said`` names this table."""
         qualifier, name = said[0], said[1].lower()
-        if name == self.registered:
-            return True
         return name in self.names and (qualifier is None or qualifier.lower() in self.qualifiers)
 
 
@@ -586,10 +591,16 @@ def names_in_sql(sql: str) -> tuple[set[str], set[str]]:
     return {name for _, name in said}, metric_names
 
 
-def _said_in_sql(sql: str) -> tuple[set[Said], set[str]]:
+def tables_in_sql(sql: str) -> set[Said]:
+    """The tables a SQL text names, each with what qualifies it (:meth:`TableNames.include`).
+    Read as a view's or a row filter's save reads it. ``ValueError`` for text that does not parse."""
+    return _said_in_sql(sql, read="postgres")[0]
+
+
+def _said_in_sql(sql: str, read: str | None = None) -> tuple[set[Said], set[str]]:
     """:func:`names_in_sql`, each relation with what qualifies it."""
     try:
-        statement = sqlglot.parse_one(sql)
+        statement = sqlglot.parse_one(sql, read=read)
     except SqlglotError as e:
         raise ValueError(f"SQL could not be parsed, so what it reads is unknown: {e}") from e
     relations: set[Said] = set()

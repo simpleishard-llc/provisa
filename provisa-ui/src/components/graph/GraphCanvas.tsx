@@ -17,6 +17,8 @@
 import { useRef, useEffect, useLayoutEffect, useMemo, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useComputedColorScheme } from "@mantine/core";
+import type { StatementWarning } from "../../api/admin";
+import { serverMessage } from "../../i18n/serverMessage";
 import { labelColor, darkenColor } from "./graph-model";
 import { lookupRelTypes, relLine } from "./graph-lines";
 import { EdgeKindLegend } from "./EdgeKindLegend";
@@ -222,10 +224,10 @@ export function GraphCanvas({
     nudgeTimerRef,
     nudgeHeldRef,
     pendingNudgesRef,
-    pendingNudgeFreeNodesRef,
     nudgeLayoutRef,
     runLayout,
     nudgeLayout,
+    settleAfterDrag,
     toggleLayout,
   } = useGraphLayout({
     cyRef,
@@ -633,12 +635,10 @@ export function GraphCanvas({
       const under = nodeUnder(cy, evt.target);
       anchoredRef.current.add(id);
       evt.target.addClass("pinned");
+      // Arranged by hand, the view is the reader's own: no resize fits it again (REQ-2277).
+      keepView(cy);
       // A drawing that keeps its nodes leaves the rest where they stand.
-      if (!keepPositionsRef.current) {
-        pendingNudgesRef.current = 2;
-        pendingNudgeFreeNodesRef.current = undefined;
-        nudgeLayoutRef.current();
-      }
+      if (!keepPositionsRef.current) settleAfterDrag();
       nodeDraggedRef.current?.(id);
       if (dragged && under) nodeDroppedRef.current?.(dragged, under);
     });
@@ -1033,12 +1033,15 @@ export function GraphCanvas({
   );
 }
 
-/** Over the canvas: the frame drew `count` nodes of a result that has more. */
-export function GraphCutNote({ count }: { count: number }) {
+/** Over the canvas: the frame drew `count` nodes of a result that has more (null: all of it), and
+ * a row limit cut the children or parents shown (REQ-1949). */
+export function GraphCutNote({ count, cut }: { count: number | null; cut?: StatementWarning }) {
   const { t } = useTranslation();
+  if (count === null && !cut) return null;
   return (
     <div className="gf-cut-note" role="status" data-testid="graph-cut-note">
-      {t("graphFrame.firstNodesShown", { count })}
+      {count !== null && <div>{t("graphFrame.firstNodesShown", { count })}</div>}
+      {cut && <div data-testid="graph-neighbours-cut">{serverMessage(cut, cut.message)}</div>}
     </div>
   );
 }

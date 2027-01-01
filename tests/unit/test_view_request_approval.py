@@ -56,7 +56,7 @@ def operator(monkeypatch):
 
     queued: list[str] = []
 
-    async def _queue(_info, request_type, _input):
+    async def _queue(_info, request_type, _input, _notes=None):
         queued.append(request_type)
         return types.SimpleNamespace(success=True, code="schema.creation_request_queued")
 

@@ -83,8 +83,11 @@ def _is_tid(node: exp.Expr, scopes: dict[int, Scope]) -> bool:
     sources = scope.sources
     named = [sources[node.table]] if node.table in sources else list(sources.values())
     name = node.name.lower()
+    around = node.find_ancestor(exp.Values, exp.Select)
     for source in named:
         query = source.expression if isinstance(source, Scope) else None
+        if query is around:
+            continue  # a column written in a VALUES is not one of its own
         if isinstance(query, exp.Values) and name in query.alias_column_names:
             at = query.alias_column_names.index(name)
             if _is_tid(query.expressions[0].expressions[at], scopes):

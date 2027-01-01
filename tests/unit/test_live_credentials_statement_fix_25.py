@@ -136,19 +136,26 @@ def test_a_stretch_of_slowed_reads_is_no_cost_of_the_text(monkeypatch):
     """Unit run 52096906771: the prose_equals texts of 10 000 and 20 000 pairs took 0.09 and
     0.33 s of this thread's CPU, where redaction costs twice as much for twice the text (0.07,
     0.13 and 0.25 s for 10 000, 20 000 and 40 000 pairs). A core slowed for a stretch of
-    consecutive reads counts in each of them; three reads that burn half a second each from the
-    first read of the longer text stand in."""
+    consecutive reads counts in each of them; three reads slowed from the first read of the longer
+    text stand in. Each burns fifty times what the shorter text cost this machine, twice what the
+    bound allows: half a second was within it on a slow runner (unit run 52690791613)."""
     longer = len(_prose_equals(20_000))
     redact = redaction.redact
     slowed: list[int] = []
+    shorter: list[float] = []  # the last is the length compared; one before it warms up
 
     def contended(text: str, org: str) -> str:
         if len(slowed) < 3 and (slowed or len(text) == longer):
             slowed.append(len(text))
-            until = time.thread_time() + 0.5
+            until = time.thread_time() + 50 * shorter[-1]
             while time.thread_time() < until:
                 pass
-        return redact(text, org)
+            return redact(text, org)
+        start = time.thread_time()
+        redacted = redact(text, org)
+        if len(text) != longer:
+            shorter.append(time.thread_time() - start)
+        return redacted
 
     monkeypatch.setattr(redaction, "redact", contended)
     _assert_in_proportion(monkeypatch, _prose_equals)

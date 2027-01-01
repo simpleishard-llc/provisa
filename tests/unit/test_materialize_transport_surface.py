@@ -104,7 +104,7 @@ class TestBoltPullSurfacesRedirect:
 
         sent: list[dict] = []
         session.send_success = lambda meta=None: sent.append(meta or {})  # type: ignore[method-assign]
-        session.send_record = lambda values, meter=True: pytest.fail(
+        session.send_records = lambda rows, start, count: pytest.fail(
             "no records should stream on a redirect"
         )  # type: ignore[method-assign]
 
@@ -124,7 +124,7 @@ class TestBoltPullSurfacesRedirect:
 
         sent: list[dict] = []
         session.send_success = lambda meta=None: sent.append(meta or {})  # type: ignore[method-assign]
-        session.send_record = lambda values, meter=True: 0  # type: ignore[method-assign]
+        session.send_records = lambda rows, start, count: (count, 0)  # type: ignore[method-assign]
 
         session.handle_pull([{"n": -1}])
 

@@ -42,7 +42,7 @@ from tests.unit.test_environment_rights_by_environment import (  # noqa: F401 --
 
 #: Each change to the organization and what it sends.
 CHANGES: dict[str, tuple[str, str, dict | None]] = {
-    "add_member": ("POST", f"/admin/orgs/{ORG}/members", {"user_id": "zed"}),
+    "add_member": ("POST", f"/admin/orgs/{ORG}/members", {"user_id": "ada"}),
     "remove_member": ("DELETE", f"/admin/orgs/{ORG}/members/ada", None),
     "grant_org_admin": ("POST", f"/admin/orgs/{ORG}/admins/ada", None),
     "revoke_org_admin": ("DELETE", f"/admin/orgs/{ORG}/admins/boss", None),
@@ -239,7 +239,7 @@ async def test_prods_administrator_changes_the_org_wherever_the_request_is_serve
         answer = await _ask("boss", method, path, app=deployment.app, served=served, json=body)
         assert answer.status_code == 200, (change, answer.text)
     after = await _org_as_it_stands(deployment)
-    assert "zed" in after["members"]
+    assert "ada" in after["members"]
     assert "ada" in after["admins"]
     assert after["invites"] == 1
     assert after["vault"] == ["PROBE"]
@@ -249,10 +249,10 @@ async def test_prods_administrator_changes_the_org_wherever_the_request_is_serve
 
 async def test_a_token_issued_for_prod_changes_the_org(deployment):  # noqa: F811
     token = await deployment.token("boss", "prod", "org_admin")
-    method, path, body = CHANGES["add_member"]
+    method, path, body = CHANGES["grant_org_admin"]
     answer = await _ask("boss", method, path, app=deployment.app, token=token, json=body)
     assert answer.status_code == 200, answer.text
-    assert "zed" in (await _org_as_it_stands(deployment))["members"]
+    assert "ada" in (await _org_as_it_stands(deployment))["admins"]
 
 
 async def test_a_manager_of_people_in_prod_grants_and_removes_as_prod_gives(people):

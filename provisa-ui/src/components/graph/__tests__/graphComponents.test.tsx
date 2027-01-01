@@ -15,7 +15,7 @@ import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { buildClusterElements } from "../graph-clusters";
 import { componentNumbers } from "../graph-components";
-import { buildCypherScript } from "../graph-export";
+import { graphBody } from "../graph-export";
 import type { FrameData, GEdge, GNode } from "../graph-model";
 import { groupOptions } from "../frame/frame-meta";
 import { useFrameDerivedData } from "../frame/use-frame-derived-data";
@@ -119,6 +119,8 @@ describe("a frame grouped by component", () => {
   });
 
   it("is a number of the drawing, never exported as the node's own", () => {
-    expect(buildCypherScript([...split.values()], [])).not.toContain("componentNo");
+    expect(graphBody([...split.values()], []).nodes.map((n) => n.properties)).toEqual(
+      [...split.values()].map(() => ({})),
+    );
   });
 });

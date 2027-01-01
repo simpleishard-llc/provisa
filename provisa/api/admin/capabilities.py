@@ -16,6 +16,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    is_unsecured,
+    is_unsecured_user,
+    request_identity,
+)
 from provisa.api.errors import ApiError
 from provisa.auth.models import AuthIdentity, public_visitor_id
 from provisa.security.rights import (
@@ -31,18 +37,29 @@ if TYPE_CHECKING:
     import strawberry
     import strawberry.types
 
-_ANONYMOUS = "anonymous"
 
-
-def _identity_from_info(info: "strawberry.types.Info") -> object | None:
-    request = (
+def _request_of(info: "strawberry.types.Info") -> Any:
+    return (
         info.context.get("request")
         if isinstance(info.context, dict)
         else getattr(info.context, "request", None)
     )
+
+
+def _identity_from_info(info: "strawberry.types.Info") -> object | None:
+    request = _request_of(info)
     if request is None:
         return None
     return getattr(request.state, "identity", None)
+
+
+def no_rights_asked(info: "strawberry.types.Info") -> bool:
+    """Whether no gate judges the call behind ``info``: the caller of a deployment with no sign-in,
+    or no request at all, which is the process asking itself (the boot's warm-up queries)."""
+    identity = _identity_from_info(info)
+    if identity is None and _request_of(info) is None:
+        return True
+    return is_unsecured(identity)
 
 
 def acting_role_of(info: "strawberry.types.Info") -> str:  # REQ-2154
@@ -84,7 +101,7 @@ def person_or_none(request: Any) -> str | None:  # REQ-1058
     For what is KEPT FOR or SHOWN TO one person. It is no gate of rights: a rights gate reads None
     as the deployment with no sign-in, where every right is open, and a visitor is not that."""
     user_id = getattr(getattr(request.state, "identity", None), "user_id", None)
-    if user_id is None or user_id == _ANONYMOUS or is_public_visitor(request):
+    if user_id is None or is_unsecured_user(user_id) or is_public_visitor(request):
         return None
     return str(user_id)
 
@@ -101,23 +118,24 @@ def require_person(  # REQ-1058
     if person is not None:
         return person
     user_id = getattr(getattr(request.state, "identity", None), "user_id", None)
-    if unsecured is not None and user_id == _ANONYMOUS:
+    if unsecured is not None and user_id is not None and is_unsecured_user(user_id):
         return unsecured
     raise ApiError(401, code, message)
 
 
 def _resolved_capabilities(identity, state) -> set[str]:
     """Return the union of capabilities across all of the identity's role assignments."""
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if identity is None or is_unsecured(identity):
         return set()
     # REQ-1337: RIGHTS ONLY. The role id is never folded in as a pseudo-capability — a gate reads
     # the rights a role carries, and the seed (schema.sql + apply_tenancy_role_grants) is the single
     # place that decides which role carries which right.
     held = capabilities_for_claims(acting_claims(identity), getattr(state, "roles", {}))
-    # REQ-1528: plus what owning the environment this request is bound to confers. Only a real
-    # identity carries it -- it is settled where the environment is bound, from ``created_by``.
+    # REQ-1528: plus what owning the environment this request is bound to confers, when the request
+    # acts as every role held. Only a real identity carries it -- it is settled where the
+    # environment is bound, from ``created_by``.
     if isinstance(identity, AuthIdentity):
-        held |= identity.env_capabilities
+        held |= identity.owner_rights
     return held
 
 
@@ -141,7 +159,7 @@ def env_gate_capabilities_for(identity, roles: dict) -> set[str] | None:  # REQ-
     -- a member's role assignments may be read from the environment's own schema, so they can be
     known only once it is chosen (auth middleware) -- and the same question asked later (org
     routing, a token naming an environment) must get the same answer."""
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_unsecured(identity):
         return None
     return capabilities_for_claims(getattr(identity, "roles", []), roles)
 
@@ -154,7 +172,7 @@ def _domain_access(identity, state) -> set[str]:
     that an org_admin narrows a developer by giving them a role whose domain_access names their
     domains rather than by granting a role on a domain.
     """
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if identity is None or is_unsecured(identity):
         return set()
     return domain_access_for_claims(acting_claims(identity), getattr(state, "roles", {}))
 
@@ -164,7 +182,7 @@ def require_capability(  # REQ-042, REQ-060
 ) -> None:
     """Raise PermissionError if the caller lacks the required capability.
 
-    In dev mode (identity is None or anonymous) enforcement is skipped so
+    In dev mode (no sign-in configured) enforcement is skipped so
     the admin UI works without auth configured.
 
     Args:
@@ -174,11 +192,10 @@ def require_capability(  # REQ-042, REQ-060
     """
     from provisa.api.app import state
 
-    identity = _identity_from_info(info)
-
     # Dev / no-auth mode — skip enforcement
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if no_rights_asked(info):
         return
+    identity = _identity_from_info(info)
 
     caps = _resolved_capabilities(identity, state)
     if capability not in caps:
@@ -243,20 +260,19 @@ def _residency_covered(identity) -> tuple[bool, set[str] | None]:
 
     if connected_region() is None:
         return False, None
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_unsecured(identity):
         return False, None
+    if identity is None:
+        return True, None  # nobody holds no right
     return True, residency_values_for_claims(acting_claims(identity), state.roles)
 
 
 def require_inspectable_role(info: "strawberry.types.Info", role_id: str) -> None:  # REQ-273
     """May this caller ask what a query compiles to AS ``role_id``? See
     :func:`require_inspectable_role_request`."""
-    identity = _identity_from_info(info)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if no_rights_asked(info):
         return
-    # An identity was read off the request, so the request is there.
-    request = info.context["request"] if isinstance(info.context, dict) else info.context.request
-    require_inspectable_role_request(request, role_id)
+    require_inspectable_role_request(_request_of(info), role_id)
 
 
 def require_inspectable_role_request(request, role_id: str) -> None:  # REQ-273, REQ-004
@@ -312,9 +328,9 @@ def require_domain(info: "strawberry.types.Info", domain_id: str) -> None:  # RE
 
     # REQ-2253, REQ-2465: an AI-assisted call acts within its domains, whoever makes it.
     refuse_object("What this changes", {domain_id})
-    identity = _identity_from_info(info)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if no_rights_asked(info):
         return
+    identity = _identity_from_info(info)
     if domain_policy.single_domain():
         return  # single-domain mode: domain is not a gate
     from provisa.core.env_authority import may_change_domain
@@ -362,9 +378,9 @@ def require_capability_request(request, capability: str) -> None:  # REQ-1531
     from provisa.api.app import state
     from provisa.api.errors import ApiError
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_anonymous(request):
         return
+    identity = getattr(request.state, "identity", None)
     caps = _resolved_capabilities(identity, state)
     if capability not in caps:
         raise ApiError(403, "auth.missing_capability", f"Missing capability: {capability!r}")
@@ -387,6 +403,11 @@ def allowed_domains_request(request) -> frozenset[str] | None:  # REQ-1591, REQ-
     role whose ``domain_access`` is ``["*"]``. Callers narrow a query with the frozenset and skip
     narrowing entirely on ``None``, which keeps "unlimited" distinct from "limited to nothing".
     """
+    return allowed_domains_of(getattr(request.state, "identity", None))
+
+
+def allowed_domains_of(identity) -> frozenset[str] | None:  # REQ-1591, REQ-2253
+    """:func:`allowed_domains_request` of the caller ``identity``."""
     from provisa.api.app import state
     from provisa.core import domain_policy
     from provisa.core.env_authority import domains_within
@@ -395,8 +416,7 @@ def allowed_domains_request(request) -> frozenset[str] | None:  # REQ-1591, REQ-
 
     # REQ-2253: an AI-assisted call (an MCP chat tool call) is answered within the domains
     # selected in the domain filter; any other request binds none and is unchanged.
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_unsecured(identity):
         return narrowed(None)
     if domain_policy.single_domain():
         return narrowed(None)
@@ -471,13 +491,12 @@ def allowed_domains_for_capability_request(  # REQ-1592
     from provisa.core import domain_policy
     from provisa.core.env_authority import domains_within
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_anonymous(request):
         return None
     if domain_policy.single_domain():
         return None
     scoped = domain_access_for_capability(
-        acting_claims(identity), getattr(state, "roles", {}), capability
+        acting_claims(request_identity(request)), getattr(state, "roles", {}), capability
     )
     allowed = domains_within(sorted(scoped))
     return None if allowed is None else frozenset(allowed)
@@ -537,7 +556,7 @@ def right_reach(identity, state, right: str) -> frozenset[str] | None:  # REQ-19
     """
     from provisa.core import domain_policy
 
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_unsecured(identity):
         return None
     if right not in _resolved_capabilities(identity, state):
         return frozenset()
@@ -560,7 +579,7 @@ def right_domain_refusal(  # REQ-1944
     from provisa.core import domain_policy
     from provisa.security.rights import ALL_DOMAINS
 
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_unsecured(identity):
         return None
     wanted = (rights,) if isinstance(rights, str) else tuple(rights)
     held = _resolved_capabilities(identity, state)

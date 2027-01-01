@@ -119,6 +119,10 @@ export interface CopyReport {
   // REQ-1506: the paths a scoped merge named, and what they required that it did not name.
   selection?: string[] | null;
   pulled_in?: string[];
+  // REQ-2281: the generated views written again from what generates them in the target, by name.
+  regenerated?: string[];
+  // REQ-2281: the generated views a fetched commit gave SQL of its own, which is not used.
+  kept_generated?: string[];
   [key: string]: unknown;
 }
 
