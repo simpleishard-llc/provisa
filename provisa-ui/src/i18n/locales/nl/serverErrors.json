@@ -776,7 +776,8 @@
       "relationship_unread": "Een relatie kon niet worden gelezen, dus de randen ervan worden niet getoond: {{statement}}: {{reason}}",
       "_modelPartKept": "De modelgegevens die deze instructie vóór de fout heeft geschreven, blijven behouden; wat ze in de grafsessie heeft geschreven, is ongedaan gemaakt.",
       "nested_too_deep": "De query is te diep genest om door deze engine te worden gepland. Elke hop van een pad voegt een niveau toe: geef het pad een hoplimiet, of een lagere.",
-      "too_many_stages": "De query heeft meer fasen dan deze engine in één query uitvoert. Elke hop van een pad voegt fasen toe: geef het pad een lagere hoplimiet of noem minder relatietypen."
+      "too_many_stages": "De query heeft meer fasen dan deze engine in één query uitvoert. Elke hop van een pad voegt fasen toe: geef het pad een lagere hoplimiet of noem minder relatietypen.",
+      "relationship_kept_in_session": "De relatie {{type}} is alleen in de sessie bewaard: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Uw recht om relaties goed te keuren reikt niet tot een domein dat dit verzoek raakt ({{domains}})",

@@ -2741,6 +2741,22 @@ export interface JsonApiEquivalent extends SqlEquivalent {
   first_page: { rows: number; limit: number | null; linked: boolean } | null;
 }
 
+/** REQ-2377: a relationship a statement joins along that is not registered: the two tables, their
+ * columns in pairs, and how many rows meet, null where the tables' keys do not settle it. */
+export interface MissingRelationship {
+  source_table_id: number;
+  source_columns: string[];
+  target_table_id: number;
+  target_columns: string[];
+  cardinality: string | null;
+}
+
+/** REQ-2377: where the statement has no GraphQL form only because relationships are missing,
+ * ``missing`` is them; else it is empty. */
+export interface GraphqlEquivalent extends SqlEquivalent {
+  missing: MissingRelationship[];
+}
+
 /** A gRPC call as the server writes it: the root field its method is named from, the method's
  * variant and its JSON body (provisa/compiler/sql_to_api.py GrpcRequest). */
 export interface GrpcCall {
@@ -2757,7 +2773,7 @@ export interface McpCall {
 
 /** REQ-2377: a SQL statement's equivalent on each other API (POST /data/sql/convert). */
 export interface SqlConversion {
-  graphql: SqlEquivalent;
+  graphql: GraphqlEquivalent;
   rest: SqlEquivalent;
   jsonapi: JsonApiEquivalent;
   grpc: SqlEquivalent<GrpcCall>;

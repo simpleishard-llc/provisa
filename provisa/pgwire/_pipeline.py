@@ -1542,7 +1542,8 @@ async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None
     first -- which starts a server not yet started -- then the statement waits for any still
     starting, at most ``STATEMENT_START_WAIT_SECONDS`` in all; past that it is refused naming the
     source and that it is starting (503), never handed to the engine naming a relation it could
-    not attach (a binder error), and never left to run out its request."""
+    not attach (a binder error), and never left to run out its request. The files the statement
+    reads are asked for where the engine runs it (``EngineRuntime``)."""
     import asyncio
 
     from provisa.transpiler.router import Route
@@ -2225,7 +2226,7 @@ def _reject_view_writes(parsed: Any, state: Any, gov: Any) -> None:
     if not view_map:
         return
     from provisa.compiler.view_expand import view_of
-    from provisa.compiler.write_admission import target_table, the_write
+    from provisa.compiler.write_admission import ViewTakesNoWrite, target_table, the_write
     from provisa.mv.view_read import view_names
 
     # REQ-039: a write wherever it stands in the statement, a data-modifying CTE included.
@@ -2235,7 +2236,7 @@ def _reject_view_writes(parsed: Any, state: Any, gov: Any) -> None:
     tbl = target_table(write)
     if tbl is not None and view_of(tbl, view_map, view_names(view_map, gov.table_map)) is not None:
         op = type(write).__name__.upper()
-        raise PermissionError(
+        raise ViewTakesNoWrite(
             f"{op} into {tbl.name!r} is not allowed: it is a view/MV-backed relation and is query-only"
             ". A write would fail at the source or be lost on the next materialized-view refresh."
         )

@@ -81,6 +81,7 @@ from provisa.compiler.relation_columns import (
 )
 from provisa.compiler.row_types import row_types_named
 from provisa.compiler.sql_rewrite import context_derived
+from provisa.compiler.sql_selection import MOST_TAKEN, MOST_WAYS, recursing_walk
 from provisa.compiler.sql_types import key_list
 from provisa.core.domain_policy import reserved_name_message
 from provisa.core.source_type_descriptor import types_with
@@ -1444,6 +1445,19 @@ def tables_outside_relationships(  # REQ-603
         violations.append(
             ValidationViolation("V002", said, tables=(pair.left_table, pair.right_table))
         )
+    if violations and recursing_walk(tree):
+        # What refuses it is that it recursed, which its author wrote nothing of: said first.
+        said = (
+            f"A path of a variable number of relationships over nodes of several types is checked "
+            f"relationship by relationship, from a start whose table has a registered primary key, "
+            f"where they lead on from one another in at most {MOST_WAYS} ways, over at most "
+            f"{MOST_TAKEN} relationships counted at each hop. This one takes more, starts at a "
+            f"table with no primary key and may take a path the model's own routes do not give, or "
+            f"has no greatest number in a statement that orders its rows. Give it a greatest number "
+            f"of hops, fewer hops, fewer relationships, or the types it may take, or register the "
+            f"start's primary key"
+        )
+        violations.insert(0, ValidationViolation("V002", said, tables=violations[0].tables))
     return violations
 
 

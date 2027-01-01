@@ -776,7 +776,8 @@
       "relationship_unread": "No se pudo leer una relación, así que sus aristas no se muestran: {{statement}}: {{reason}}",
       "_modelPartKept": "Los datos del modelo que esta sentencia escribió antes de fallar se conservan; lo que escribió en la sesión de grafo se ha deshecho.",
       "nested_too_deep": "La consulta está anidada a demasiada profundidad para que este motor la planifique. Cada salto de una ruta añade un nivel: dé a la ruta un límite de saltos, o uno menor.",
-      "too_many_stages": "La consulta tiene más etapas de las que este motor ejecuta en una consulta. Cada salto de una ruta añade etapas: dé a la ruta un límite de saltos menor o indique menos tipos de relación."
+      "too_many_stages": "La consulta tiene más etapas de las que este motor ejecuta en una consulta. Cada salto de una ruta añade etapas: dé a la ruta un límite de saltos menor o indique menos tipos de relación.",
+      "relationship_kept_in_session": "La relación {{type}} se conservó solo en la sesión: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Su derecho a aprobar relaciones no alcanza ningún dominio que toque esta solicitud ({{domains}})",

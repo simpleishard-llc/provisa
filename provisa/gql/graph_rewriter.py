@@ -261,6 +261,10 @@ def _json_type(value: exp.Expr, held: dict[tuple[str, str], str]) -> str | None:
         branches = [*(when.args["true"] for when in value.args["ifs"]), value.args.get("default")]
         types = (_json_type(branch, held) for branch in branches if branch is not None)
         return next((found for found in types if found is not None), None)
+    if isinstance(value, exp.ArrayConcat):
+        # A walk's trail with one more hop: a list of JSON values where either part is one.
+        parts = (_json_type(part, held) for part in (value.this, *value.expressions))
+        return next((found for found in parts if found is not None), None)
     if isinstance(value, exp.Column):
         if value.table:
             return held.get((value.table, value.name))

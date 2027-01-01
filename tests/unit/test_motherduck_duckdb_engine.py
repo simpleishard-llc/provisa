@@ -32,9 +32,14 @@ def _source(**kw: Any):
     return SimpleNamespace(**{**base, **kw})
 
 
-def test_on_duckdb_2_a_motherduck_source_is_a_replica_landed_through_its_postgres_endpoint():
+def test_on_a_duckdb_its_extension_refuses_a_motherduck_source_lands_through_its_postgres_endpoint(
+    monkeypatch,
+):
     # REQ-1998 (Amended 2026-11-06, MOTHERDUCK IS A REPLICA WHERE IT CANNOT ATTACH; MOTHERDUCK
-    # LANDS THROUGH ITS POSTGRES ENDPOINT): MotherDuck's extension does not load on DuckDB 2.0.
+    # LANDS THROUGH ITS POSTGRES ENDPOINT): MotherDuck's extension does not load on DuckDB 2.0.0.
+    import duckdb
+
+    monkeypatch.setattr(duckdb, "__version__", "2.0.0")
     from provisa.federation.engine import build_duckdb_engine
 
     engine = build_duckdb_engine()

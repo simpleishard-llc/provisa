@@ -776,7 +776,8 @@
       "relationship_unread": "有一項關係無法讀取，因此不顯示其邊：{{statement}}：{{reason}}",
       "_modelPartKept": "此陳述式在失敗前寫入的模型資料會保留；它在圖形工作階段中寫入的內容已復原。",
       "nested_too_deep": "查詢巢狀過深，此引擎無法為其產生計劃。路徑的每一跳都會增加一層：請為路徑設定跳數上限，或降低該上限。",
-      "too_many_stages": "此查詢的階段數超過了此引擎在一個查詢中可執行的數量。路徑的每一跳都會增加階段：請降低路徑的跳數上限，或指定較少的關係類型。"
+      "too_many_stages": "此查詢的階段數超過了此引擎在一個查詢中可執行的數量。路徑的每一跳都會增加階段：請降低路徑的跳數上限，或指定較少的關係類型。",
+      "relationship_kept_in_session": "關係 {{type}} 僅保留在工作階段中：{{reason}}"
     },
     "requests": {
       "approver_outside_domains": "你核准關係的權限未涵蓋此請求涉及的任何網域（{{domains}}）",

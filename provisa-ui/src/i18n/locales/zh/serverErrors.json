@@ -776,7 +776,8 @@
       "relationship_unread": "有一项关系无法读取，因此不显示其边：{{statement}}：{{reason}}",
       "_modelPartKept": "此语句在失败前写入的模型数据已保留；它在图会话中写入的内容已撤销。",
       "nested_too_deep": "查询嵌套过深，此引擎无法为其生成计划。路径的每一跳都会增加一层：请为路径设置跳数上限，或降低该上限。",
-      "too_many_stages": "该查询的阶段数超过了此引擎在一个查询中可运行的数量。路径的每一跳都会增加阶段：请降低路径的跳数上限，或指定更少的关系类型。"
+      "too_many_stages": "该查询的阶段数超过了此引擎在一个查询中可运行的数量。路径的每一跳都会增加阶段：请降低路径的跳数上限，或指定更少的关系类型。",
+      "relationship_kept_in_session": "关系 {{type}} 仅保留在会话中：{{reason}}"
     },
     "requests": {
       "approver_outside_domains": "你批准关系的权限未覆盖此请求涉及的任何域（{{domains}}）",

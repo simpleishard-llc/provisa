@@ -776,7 +776,8 @@
       "relationship_unread": "A relationship could not be read, so its edges are not shown: {{statement}}: {{reason}}",
       "_modelPartKept": "The model data this statement wrote before it failed is kept; what it wrote in the graph session is undone.",
       "nested_too_deep": "The query is nested too deeply for this engine to plan. Each hop of a path adds a level: give the path a hop limit, or a lower one.",
-      "too_many_stages": "The query has more stages than this engine runs in one query. Each hop of a path adds stages: give the path a lower hop limit, or name fewer relationship types."
+      "too_many_stages": "The query has more stages than this engine runs in one query. Each hop of a path adds stages: give the path a lower hop limit, or name fewer relationship types.",
+      "relationship_kept_in_session": "The relationship {{type}} was kept in the session only: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Your right to approve relationships does not reach a domain this request touches ({{domains}})",

@@ -850,6 +850,26 @@ async def _checked(state: Any, plan: "EntityPlan", book: Any) -> "EntityPlan":
     )
 
 
+async def _have_copies(state: Any, signalled: Iterable[Any]) -> None:
+    """REQ-1915: have the store's copy of each source table a build reads (``signalled``) built and
+    fresh before it reads any, as a statement's read does, waiting no longer than a request may:
+    the entity's lock is held. A check reads none besides them."""
+    from provisa.core import request_deadline, settings_registry
+    from provisa.entities.runner import SourcesNotLanded
+    from provisa.federation import query_residency
+
+    tables = list(signalled)
+    with request_deadline.within(float(settings_registry.value("limits.request_timeout"))):
+        found = await query_residency.ensure_resident(
+            state,
+            {t.source_id for t in tables},
+            reader_role=None,
+            table_ids={t.table_id for t in tables},
+        )
+    if found.no_rows is not None:
+        raise SourcesNotLanded(found.no_rows.columns)
+
+
 def _record_failure(book: Any, names: Sequence[str], now: str, exc: BaseException) -> None:
     """Each of entities ``names``' scan status: this refresh, failed with ``exc``
     (``failures.failure_text``); the last build's time stands."""
@@ -1012,6 +1032,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
             name = plan.entity.name
             async with held(ENTITY_LOCKS, (*bound(), name)):
                 try:
+                    await _have_copies(state, plan.signalled)
                     signalled = [g for g in plan.signalled if g.domain_id == key]
                     signals = await signals_read(state, signalled)
                     plan = await _checked(state, plan, book)
@@ -1038,6 +1059,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
         if plan is None:
             return
         try:
+            await _have_copies(state, plan.signalled)
             signals = await signals_read(state, plan.signalled)
             plan = await _checked(state, plan, book)
             # REQ-2281 (amended 2026-12-14): the columns it reads values from, recorded before
@@ -1080,18 +1102,17 @@ async def _build_edges(state: Any, domain_id: str, store: "EntityStore", book: A
     from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, signals_read
     from provisa.entities.plans import load_edge_plan
     from provisa.entities.runner import ScanStatus, refresh_edges
-    from provisa.mv.input_signals import WatermarkReadError
 
     await _ensure(store, edge_table(domain_id))
     async with state.model_db.acquire() as conn:
         plan = await load_edge_plan(conn, _physical_node(state, conn))
     now = _now()
+    mine = [d for d in plan.signalled if d.domain_id == domain_id]
     async with held(ENTITY_LOCKS, (*bound(), "")):
         try:
-            signals = await signals_read(
-                state, [d for d in plan.signalled if d.domain_id == domain_id]
-            )
-        except WatermarkReadError as unread:
+            await _have_copies(state, mine)
+            signals = await signals_read(state, mine)
+        except Exception as unread:
             error = failure_text("entity graph", unread)
             book.edges = ScanStatus("failed", now, (), error, book.edges.built_at)
             raise
@@ -1300,6 +1321,7 @@ async def _first_builds(state: Any) -> list[str]:
     # into it (``_entity_text``), which a read refuses until the view's build is recorded.
     completed = await builds_completed(state, [mv for _view, mv in builds])
     ran: list[str] = []
+    inputs_built = False
     for view, listed in builds:
         mv = state.mv_registry.get(listed.id)  # as registered now: a build may reload the model
         if mv is None:
@@ -1317,10 +1339,26 @@ async def _first_builds(state: Any) -> list[str]:
         again = not failed and (mv.built_for_another or mv.status == MVStatus.STALE)
         if mv.id in completed and await store.exists(view) and not again:
             continue
+        if not inputs_built:
+            # One whose build failed is left to its own retries: this runs after every schema build.
+            await _build_inputs(state, retry=False)
+            inputs_built = True
         _, built = await _refresh_on_stored_model(state, mv)
         if built:
             ran.append(mv.id)
     return ran + await _moved_on_builds(state)
+
+
+async def _build_inputs(state: Any, *, retry: bool) -> None:
+    """The materialized views the entity views read, each never built, built before any entity
+    view's build starts (``mv.view_rebuild.build_inputs``): an entity's sources are read by its
+    views' builds as any reader reads them, a materialized view from its stored rows alone
+    (REQ-1922). Of every registered entity view, not only those to be built: a domain's link view
+    checks the data of each entity it feeds in all of that entity's tables (:func:`_checked`),
+    which its own definition does not name."""
+    from provisa.mv.view_rebuild import build_inputs
+
+    await build_inputs(state, [mv for _view, mv in _registered_builds(state)], retry=retry)
 
 
 async def _moved_on_builds(state: Any) -> list[str]:
@@ -1432,6 +1470,7 @@ async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str
         raise EntityRefreshFailed(", ".join(unregistered), "its hub view is not registered")
     if not wanted:
         return set()
+    await _build_inputs(state, retry=True)
     store = entity_store(state, "entity refresh")
     newly: set[str] = set()
     for view, mv in wanted:

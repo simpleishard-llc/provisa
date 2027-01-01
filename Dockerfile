@@ -219,7 +219,7 @@ RUN python -c "from uv import find_uv_bin; find_uv_bin()"
 # is the one source of provisa here (/app, not site-packages), so this runs without -I.
 ENV PROVISA_DUCKDB_EXT_DIR=/opt/provisa/duckdb-ext
 ENV PROVISA_RUNTIME_DEPS_CACHE=/opt/provisa/runtime-deps
-# The third-party duckdb-extension-* wheels come from the index pip is configured for in every build.
+# Where that directory is empty, the index pip is configured for serves them.
 # Neither source holding a wheel stops the build by name (stage_duckdb_extensions.pip_download).
 RUN --mount=type=bind,from=duckdb-ext-wheels,target=/duckdb-ext-wheels \
     --mount=type=bind,from=pgwire-bundles,target=/pgwire-bundles \
