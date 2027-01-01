@@ -264,7 +264,7 @@ _NODE_TOOLS = {
 case "$*" in
   *NetworkSettings*) echo compose_default ;;
   *Config.Env*) echo PLATFORM_DATABASE_URL=postgresql+asyncpg://u:p@control-db/provisa ;;
-  *"run --rm -i"*) for a in "$@"; do case "$a" in *:/tmp/q.sql:ro) cat "${a%%:*}" > "$RAN" ;; esac; done ;;
+  *"run --rm -i"*) for a in "$@"; do case "$a" in */q.sql:ro) cat "${a%%:*}" > "$RAN" ;; esac; done ;;
   "ps --format"*) echo compose-region-pg-eu-1 ;;
   *pg_database*) echo provisa ;;
   "exec -i compose-region-pg-eu-1 psql"*) cat > "$RAN" ;;

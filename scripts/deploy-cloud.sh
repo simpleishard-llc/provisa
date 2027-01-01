@@ -2769,7 +2769,8 @@ convert_control_db() {
       grep -E '^(BEGIN|INSERT|UPDATE|DELETE|COMMIT)' <<<"$out" | sed 's/^/   /'
       return 0
     fi
-    if [ "$status" = 0 ] || grep -q 'ERROR:' <<<"$out"; then break; fi
+    [ "$status" != 0 ] || break
+    if grep -q 'ERROR:' <<<"$out"; then break; fi
     [ "$i" = 160 ] || sleep 15
   done
   echo "control DB of $1: the conversion did not run to its COMMIT: $(tail -n 3 <<<"$out")" >&2
