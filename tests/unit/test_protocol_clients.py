@@ -148,54 +148,56 @@ class TestIsGraphql:
         assert not _is_graphql("")
 
 
-class TestApplyParameters:
-    def test_no_parameters_returns_query_unchanged(self):
-        from provisa_client.dbapi import _apply_parameters
+class TestParameters:
+    """A statement's values are sent beside it (REQ-1937), never written into its text."""
 
+    def _sent(self, query: str, parameters: dict | None) -> dict:
+        from provisa_client.dbapi import Connection
+
+        cur = Connection(base_url="http://localhost:8001", token="tok").cursor()
+        with patch(
+            "provisa_client.dbapi.httpx.post", return_value=_make_httpx_response(200, {"data": {}})
+        ) as post:
+            cur.execute(query, parameters)
+        return post.call_args.kwargs["json"]
+
+    @pytest.mark.parametrize("parameters", [None, {}])
+    def test_no_parameters_sends_the_query_unchanged(self, parameters):
         sql = "SELECT * FROM orders"
-        assert _apply_parameters(sql, None) == sql
+        assert self._sent(sql, parameters) == {"sql": sql}
 
-    def test_empty_parameters_returns_query_unchanged(self):
-        from provisa_client.dbapi import _apply_parameters
-
-        sql = "SELECT * FROM orders"
-        assert _apply_parameters(sql, {}) == sql
-
-    def test_string_value_is_quoted(self):
-        from provisa_client.dbapi import _apply_parameters
-
-        result = _apply_parameters("SELECT * FROM t WHERE name = :name", {"name": "Alice"})
-        assert result == "SELECT * FROM t WHERE name = 'Alice'"
-
-    def test_numeric_value_is_unquoted(self):
-        from provisa_client.dbapi import _apply_parameters
-
-        result = _apply_parameters("SELECT * FROM t WHERE id = :id", {"id": 42})
-        assert result == "SELECT * FROM t WHERE id = 42"
-
-    def test_float_value_is_unquoted(self):
-        from provisa_client.dbapi import _apply_parameters
-
-        result = _apply_parameters("SELECT * FROM t WHERE score > :score", {"score": 3.14})
-        assert result == "SELECT * FROM t WHERE score > 3.14"
+    @pytest.mark.parametrize("value", ["Alice", "O'Brien", 42, 3.14, True, None])
+    def test_a_value_is_bound_not_written(self, value):
+        sent = self._sent("SELECT * FROM t WHERE c = :c", {"c": value})
+        assert sent["sql"] == "SELECT * FROM t WHERE c = $1"
+        assert sent["params"] == [value]
 
     def test_multiple_parameters(self):
-        from provisa_client.dbapi import _apply_parameters
-
-        result = _apply_parameters(
-            "SELECT * FROM t WHERE name = :name AND age = :age",
-            {"name": "Bob", "age": 30},
+        sent = self._sent(
+            "SELECT * FROM t WHERE name = :name AND age = :age", {"age": 30, "name": "Bob"}
         )
-        assert "'Bob'" in result
-        assert "30" in result
-        assert ":name" not in result
-        assert ":age" not in result
+        assert sent["sql"] == "SELECT * FROM t WHERE name = $1 AND age = $2"
+        assert sent["params"] == ["Bob", 30]
 
-    def test_boolean_value_is_unquoted(self):
-        from provisa_client.dbapi import _apply_parameters
+    @pytest.mark.parametrize("parameters", [None, {"v": "x"}])
+    def test_the_server_takes_the_body_of_a_connection_that_names_no_role(self, parameters):
+        """A signed-in connection leaves its role to the server, whose ``role`` is no null."""
+        from provisa.api.data.endpoint import GraphQLRequest
+        from provisa.api.data.endpoint_dev import SQLRequest
 
-        result = _apply_parameters("SELECT * FROM t WHERE active = :flag", {"flag": True})
-        assert "True" in result
+        sql = SQLRequest(**self._sent("SELECT :v" if parameters else "SELECT 1", parameters))
+        assert sql.params == (["x"] if parameters else None)
+        asked = GraphQLRequest(**self._sent("query Q($v: String) { a(v: $v) { id } }", parameters))
+        assert asked.variables == parameters
+
+    def test_the_server_reads_the_placeholders_the_client_writes(self):
+        """Both read past quotes and comments: what the client numbers is what the server binds."""
+        from provisa.compiler.params import require_parameters_fit
+
+        query = "SELECT ':a $7', \"b:a\", $$ :a $$, :ab /* :a $8 */, :a -- :c\n WHERE x = :ab"
+        sent = self._sent(query, {"a": 1, "ab": 2, "c": 3})
+        assert sent["params"] == [2, 1]
+        require_parameters_fit(sent["sql"], sent["params"])
 
 
 class TestConnect:
@@ -213,33 +215,21 @@ class TestConnect:
         # REQ-268/269/273: no role is assumed client-side; role stays unset unless requested.
         assert conn._role is None
 
-    def test_failed_auth_leaves_token_none_role_falls_back_to_username(self):
+    def test_failed_auth_raises(self):
         from provisa_client import dbapi
 
-        login_resp = _make_httpx_response(401, {})
+        login_resp = _make_httpx_response(401, {"detail": "Invalid username or password"})
         with patch("provisa_client.dbapi.httpx.post", return_value=login_resp):
-            conn = dbapi.connect(
-                "http://localhost:8001",
-                username="analyst_user",
-                password="wrong",
-            )
-        # REQ-AK5: on auth failure, role falls back to username for unauthed access.
-        assert conn._token is None
-        assert conn._role == "analyst_user"
+            with pytest.raises(dbapi.OperationalError, match="401.*Invalid username or password"):
+                dbapi.connect("http://localhost:8001", username="analyst_user", password="wrong")
 
-    def test_http_error_during_auth_role_falls_back_to_username(self):
+    def test_http_error_during_auth_raises(self):
         import httpx
         from provisa_client import dbapi
 
         with patch("provisa_client.dbapi.httpx.post", side_effect=httpx.HTTPError("network fail")):
-            conn = dbapi.connect(
-                "http://localhost:8001",
-                username="fallback_user",
-                password="pw",
-            )
-        # REQ-AK5: on auth failure, role falls back to username.
-        assert conn._token is None
-        assert conn._role == "fallback_user"
+            with pytest.raises(dbapi.OperationalError, match="network fail"):
+                dbapi.connect("http://localhost:8001", username="fallback_user", password="pw")
 
     def test_trailing_slash_stripped_from_base_url(self):
         from provisa_client import dbapi
@@ -386,13 +376,14 @@ class TestCursorExecuteRouting:
             cur.execute("SELECT id FROM orders")
         assert mock_sql.call_count == 1
 
-    def test_parameters_applied_before_routing(self):
+    def test_a_parameters_value_does_not_decide_the_routing(self):
         cur = self._make_cursor()
-        with patch.object(cur, "_execute_sql") as mock_sql:
-            cur.execute("SELECT * FROM t WHERE id = :id", {"id": 99})
-        applied_query = mock_sql.call_args[0][0]
-        assert "99" in applied_query
-        assert ":id" not in applied_query
+        with patch(
+            "provisa_client.dbapi.httpx.post", return_value=_make_httpx_response(200, [])
+        ) as post:
+            cur.execute(":q", {"q": "{ users { id } }"})
+        assert post.call_args.args[0].endswith("/data/sql")
+        assert post.call_args.kwargs["json"]["sql"] == "$1"
 
     def test_closed_cursor_raises_operational_error(self):
         from provisa_client.dbapi import OperationalError
@@ -1046,7 +1037,7 @@ class TestAdbcConnect:
         login_resp = _make_httpx_response(200, {"access_token": "flight-tok"})
         mock_flight_client = MagicMock()
         with (
-            patch("provisa_client.adbc.httpx.post", return_value=login_resp),
+            patch("httpx.post", return_value=login_resp),
             patch("provisa_client.adbc.fl.connect", return_value=mock_flight_client),
         ):
             conn = adbc_connect("http://localhost:8001", user="alice", password="secret")
@@ -1060,7 +1051,7 @@ class TestAdbcConnect:
         login_resp = _make_httpx_response(200, {"access_token": "flight-tok"})
         mock_flight_client = MagicMock()
         with (
-            patch("provisa_client.adbc.httpx.post", return_value=login_resp),
+            patch("httpx.post", return_value=login_resp),
             patch("provisa_client.adbc.fl.connect", return_value=mock_flight_client),
         ):
             conn = adbc_connect(
@@ -1068,19 +1059,17 @@ class TestAdbcConnect:
             )
         assert conn._role == "analyst"
 
-    def test_failed_auth_leaves_token_none_role_falls_back_to_username(self):
+    def test_failed_auth_raises(self):
         from provisa_client.adbc import adbc_connect
+        from provisa_client.dbapi import OperationalError
 
-        login_resp = _make_httpx_response(401, {})
-        mock_flight_client = MagicMock()
+        login_resp = _make_httpx_response(401, {"detail": "Invalid username or password"})
         with (
-            patch("provisa_client.adbc.httpx.post", return_value=login_resp),
-            patch("provisa_client.adbc.fl.connect", return_value=mock_flight_client),
+            patch("httpx.post", return_value=login_resp),
+            patch("provisa_client.adbc.fl.connect", return_value=MagicMock()),
+            pytest.raises(OperationalError, match="401.*Invalid username or password"),
         ):
-            conn = adbc_connect("http://localhost:8001", user="analyst_bob", password="bad")
-        # REQ-AK5: on auth failure, role falls back to username for unauthed access.
-        assert conn._token is None
-        assert conn._role == "analyst_bob"
+            adbc_connect("http://localhost:8001", user="analyst_bob", password="bad")
 
     def test_flight_client_connected_to_grpc_endpoint(self):
         from provisa_client.adbc import adbc_connect
@@ -1088,7 +1077,7 @@ class TestAdbcConnect:
         login_resp = _make_httpx_response(200, {"access_token": "t"})
         mock_flight_client = MagicMock()
         with (
-            patch("provisa_client.adbc.httpx.post", return_value=login_resp),
+            patch("httpx.post", return_value=login_resp),
             patch(
                 "provisa_client.adbc.fl.connect", return_value=mock_flight_client
             ) as mock_connect,
@@ -1097,19 +1086,17 @@ class TestAdbcConnect:
         assert mock_connect.call_count == 1
         mock_connect.assert_called_once_with("grpc://myhost:8815")
 
-    def test_http_error_during_auth_role_falls_back_to_username(self):
+    def test_http_error_during_auth_raises(self):
         import httpx
         from provisa_client.adbc import adbc_connect
+        from provisa_client.dbapi import OperationalError
 
-        mock_flight_client = MagicMock()
         with (
-            patch("provisa_client.adbc.httpx.post", side_effect=httpx.HTTPError("fail")),
-            patch("provisa_client.adbc.fl.connect", return_value=mock_flight_client),
+            patch("httpx.post", side_effect=httpx.HTTPError("fail")),
+            patch("provisa_client.adbc.fl.connect", return_value=MagicMock()),
+            pytest.raises(OperationalError, match="fail"),
         ):
-            conn = adbc_connect("http://localhost:8001", user="guest", password="pw")
-        # REQ-AK5: on auth failure, role falls back to username.
-        assert conn._token is None
-        assert conn._role == "guest"
+            adbc_connect("http://localhost:8001", user="guest", password="pw")
 
 
 class TestAdbcConnection:
