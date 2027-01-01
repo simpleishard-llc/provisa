@@ -209,8 +209,8 @@ def test_a_hop_keeps_no_value_a_relationship_computes_its_join_from(hops, form):
     apart by their keys alone."""
     lm = label_map()
     (knows,) = lm.aliases["KNOWS"]
-    column = exp.column(
-        exp.to_identifier("name", quoted=True), table=exp.Placeholder(this=ALIAS_HOLE)
+    column = exp.Column(
+        this=exp.to_identifier("name", quoted=True), table=exp.Placeholder(this=ALIAS_HOLE)
     )
     computed = dataclasses.replace(knows, via=None, join_source_column="name", source_expr=column)
     lm = dataclasses.replace(lm, relationships={"KNOWS": computed}, aliases={"KNOWS": [computed]})
