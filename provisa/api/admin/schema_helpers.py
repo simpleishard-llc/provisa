@@ -621,6 +621,7 @@ async def _fetch_table_with_columns(
         change_signal=row.get("change_signal"),
         probe_query=row.get("probe_query"),
         probe_type=row.get("probe_type"),
+        freshness_command=row["freshness_command"],  # REQ-858
         materialize=bool(row.get("materialize", False)),
         mv_refresh_interval=int(row.get("mv_refresh_interval") or 300),
         mv_debounce_quiet=float(row.get("mv_debounce_quiet") or 0.0),  # REQ-963

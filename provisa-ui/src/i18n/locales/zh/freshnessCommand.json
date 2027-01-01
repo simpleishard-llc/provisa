@@ -1,0 +1,19 @@
+{
+  "freshnessCommand": {
+    "declares": "回答表是否为最新",
+    "declaresHelp": "它只读取，以表名作为唯一的文本参数，并返回一个值：表变化时随之变化的版本。",
+    "minInterval": "两次调用的最短间隔（秒）",
+    "minIntervalHelp": "对同一个表的调用不会比这更频繁。在此之前以其上次的回答为准。",
+    "timeLimit": "单次调用的最长时间（秒）",
+    "timeLimitHelp": "晚于此时间的回答无效，表的新鲜度为未知。",
+    "role": "以角色调用",
+    "roleHelp": "调用它所用的角色，无论是谁的查询需要该回答。",
+    "probeTypeOption": "命令 → 替换",
+    "command": "新鲜度命令",
+    "commandHelp": "向它询问表的当前版本，并与构建副本时的版本比较。仅列出能回答表是否为最新的命令。",
+    "commandPlaceholder": "选择命令",
+    "freshness": "新鲜度",
+    "unknown": "新鲜度未知",
+    "roleNeeded": "请选择该命令回答表是否为最新时所用的调用角色。"
+  }
+}

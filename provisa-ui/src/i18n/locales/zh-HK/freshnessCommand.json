@@ -1,0 +1,19 @@
+{
+  "freshnessCommand": {
+    "declares": "回答資料表是否為最新",
+    "declaresHelp": "它只讀取，以資料表名稱作為唯一的文字參數，並傳回一個值：資料表變更時隨之變更的版本。",
+    "minInterval": "兩次呼叫的最短間隔（秒）",
+    "minIntervalHelp": "對同一個資料表的呼叫不會比這更頻密。在此之前以其上次的回答為準。",
+    "timeLimit": "單次呼叫的最長時間（秒）",
+    "timeLimitHelp": "晚於此時間的回答無效，資料表的新鮮度為未知。",
+    "role": "以角色呼叫",
+    "roleHelp": "呼叫它所用的角色，無論是誰的查詢需要該回答。",
+    "probeTypeOption": "命令 → replace",
+    "command": "新鮮度命令",
+    "commandHelp": "向它查詢資料表的目前版本，並與建立副本時的版本比較。僅列出能回答資料表是否為最新的命令。",
+    "commandPlaceholder": "選擇命令",
+    "freshness": "新鮮度",
+    "unknown": "新鮮度未知",
+    "roleNeeded": "請選擇該命令回答資料表是否為最新時所用的呼叫角色。"
+  }
+}

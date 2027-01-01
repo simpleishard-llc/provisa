@@ -1,0 +1,19 @@
+{
+  "freshnessCommand": {
+    "declares": "Responde se uma tabela está atualizada",
+    "declaresHelp": "Apenas lê, recebe o nome da tabela como único argumento de texto e devolve um valor: uma versão que muda quando a tabela muda.",
+    "minInterval": "Tempo mínimo entre chamadas (segundos)",
+    "minIntervalHelp": "Não é chamado com mais frequência do que isto para uma mesma tabela. Até lá, vale a sua última resposta.",
+    "timeLimit": "Duração máxima de uma chamada (segundos)",
+    "timeLimitHelp": "Uma resposta posterior não conta, e a atualidade da tabela fica desconhecida.",
+    "role": "Chamado com a função",
+    "roleHelp": "A função com que é chamado, seja de quem for a consulta que precisa da resposta.",
+    "probeTypeOption": "comando → replace",
+    "command": "Comando de atualidade",
+    "commandHelp": "É-lhe pedida a versão atual da tabela, comparada com aquela a partir da qual a cópia foi criada. Só são listados os comandos que respondem se uma tabela está atualizada.",
+    "commandPlaceholder": "Escolha um comando",
+    "freshness": "Atualidade",
+    "unknown": "Atualidade desconhecida",
+    "roleNeeded": "Escolha a função com que o comando é chamado quando responde se uma tabela está atualizada."
+  }
+}

@@ -32,10 +32,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 from provisa.core import refresh_gate
+from provisa.core.read_refusal import FreshnessUnknown
 from provisa.events import injector, queue
 from provisa.events.calendars import Window
 from provisa.events.deadlines import DeadlineSource, LiveDebounce
 from provisa.events.freshness_contract import evaluate_contract
+from provisa.events.probes import COMMAND
 from provisa.freshness.subject import FreshnessSubject
 from provisa.mv.preflight import CONTINUE, Decision, Verdict
 
@@ -289,10 +291,10 @@ class TableProcessor(ABC):
                 probe=probe,
                 dependents=self._dependents_of(self.node),
                 probe_type=self.probe_type,
-                on_unchanged=self._on_unchanged(),
+                on_unchanged=self._on_unchanged(conn),
             )
 
-    def _on_unchanged(self) -> Callable[[], Awaitable[None]] | None:
+    def _on_unchanged(self, conn: Any) -> Callable[[], Awaitable[None]] | None:
         """What an unchanged probe tells: nothing, for a node that keeps no copy to verify."""
         return None
 
@@ -695,11 +697,18 @@ class SourceTableProcessor(TableProcessor):
         for a refresh rather than trusting the copy), and is logged with its cause."""
         if self._probe_factory is None:
             return None
-        return await self._answer(self._probe_factory())
+        try:
+            return await self._answer(self._probe_factory())
+        except FreshnessUnknown:
+            # REQ-858: the copy about to be built is kept with no token, so the command's next
+            # answer is a change; its failure is recorded where it was asked.
+            return None
 
     async def _answer(self, probe: injector.Probe) -> str | None:
         try:
             return await probe()
+        except FreshnessUnknown:
+            raise  # REQ-858: not a probe with no token, which would ask for a refresh
         except Exception as failed:  # noqa: BLE001 - REQ-982: the error type is the transport's own
             log.warning("probe of %s failed, so it gives no token: %s", self.node, failed)
             return None
@@ -709,10 +718,16 @@ class SourceTableProcessor(TableProcessor):
         to say there is none -- is fanned to THIS node, which asks for its build; the views over
         the table follow from the completed build. Fanned to the views instead, no build was ever
         asked for, and the views were rebuilt from the old copy. Any other node tells its
-        dependents: its own copy, if it has one, is on the TTL clock."""
+        dependents: its own copy, if it has one, is on the TTL clock. A command that could not say
+        (REQ-858) is neither a change nor its absence: nothing is posted, and the copy is not
+        taken as verified."""
+        try:
+            token = await (self._answer(probe) if self.probe_decides else probe())
+        except FreshnessUnknown:
+            return None  # its error is kept for the table's page (freshness_command)
 
         async def answer() -> str | None:
-            return await self._answer(probe) if self.probe_decides else await probe()
+            return token
 
         async with self._db.acquire() as conn:
             return await injector.check_node(
@@ -723,14 +738,24 @@ class SourceTableProcessor(TableProcessor):
                 probe=answer,
                 dependents=([self.node] if self.probe_decides else self._dependents_of(self.node)),
                 probe_type=self.probe_type,
-                on_unchanged=self._on_unchanged(),
+                on_unchanged=self._on_unchanged(conn),
                 keeps_token=not self._built_apart(),
             )
 
-    def _on_unchanged(self) -> Callable[[], Awaitable[None]] | None:
+    def _on_unchanged(self, conn: Any) -> Callable[[], Awaitable[None]] | None:
         # REQ-855: a source whose copy is a replica has it stamped verified (handlers
         # make_source_build's ``verified``); a land that keeps no replica record has nothing to.
-        return getattr(self._land, "verified", None)
+        verified = getattr(self._land, "verified", None)
+        if verified is None or self.probe_type != COMMAND:
+            return verified
+
+        async def verified_when_asked() -> None:
+            # REQ-858: the answer may be one given earlier, within the command's minimum interval.
+            from provisa.federation.freshness_command import asked_at
+
+            await verified(await asked_at(conn, self.node))
+
+        return verified_when_asked
 
     async def handle(
         self, pending: list[dict], *, prior_hash: str | None, ctx: NodeContext | None = None

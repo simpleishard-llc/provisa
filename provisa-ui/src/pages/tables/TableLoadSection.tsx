@@ -16,7 +16,7 @@ import type { RefreshPolicySummary, RegisteredTable, Source } from "../../types/
 import type { Role } from "../../types/auth";
 import { NEVER_EXPIRES } from "../../components/form/cacheTtl";
 import { FormChecks, FormField, FormLayout } from "../../components/form/FormLayout";
-import { sourceProbeTypes } from "../../liveCapability";
+import { ProbeTypeFields } from "./ProbeTypeFields";
 import { MaterializedViewPanels, ViewMaterializeTick } from "./MaterializedViewPanels";
 import { TableTimeTravel } from "./TimeTravelSection";
 import { LiveDeliveryFieldset } from "./LiveDeliveryFieldset";
@@ -28,6 +28,9 @@ import { changeSignalChoices } from "./tableSectionFields";
 import type { CacheTtlEdit } from "./tableEditTypes";
 import { CDC_TYPES } from "./constants";
 import { isWatermarkEligible } from "./helpers";
+
+/** Whether the signal asks a probe what changed. */
+const isProbing = (signal: string | null) => signal === "probe" || signal === "ttl_probe";
 
 /** The Load and timeliness section of a table's form: the same when created and when edited. */
 export function TableLoadSection({
@@ -65,6 +68,7 @@ export function TableLoadSection({
   effLoadProtected: boolean;
 }) {
   const { t } = useTranslation();
+  const probing = isProbing(editingTable.changeSignal);
   return (
     <>
       {shownPolicy && <RefreshPolicyAlert policy={shownPolicy} />}
@@ -82,6 +86,10 @@ export function TableLoadSection({
               setEditingTable({
                 ...editingTable,
                 changeSignal: v || null,
+                // REQ-858: only a probing signal asks a command.
+                ...(editingTable.probeType === "command" && !isProbing(v)
+                  ? { probeType: null, freshnessCommand: null }
+                  : {}),
               })
             }
             comboboxProps={{ withinPortal: true }}
@@ -117,44 +125,16 @@ export function TableLoadSection({
             />
           </FormField>
         )}
-        {(editingTable.changeSignal === "probe" || editingTable.changeSignal === "ttl_probe") &&
-          (() => {
-            const src = sources.find((s) => s.id === editingTable.sourceId);
-            const caps = sourceProbeTypes(src?.type);
-            if (caps.length === 0) return null;
-            return (
-              <FormField
-                docs="configuration/#freshness-and-load-who-decides"
-                help={t("tableEditForm.probeTypeHelp")}
-                size="medium"
-              >
-                <Select
-                  label={t("tableEditForm.probeTypeLabel")}
-                  data={[
-                    { value: "", label: t("tableEditForm.probeTypeAuto") },
-                    ...caps.map((pt) => ({
-                      value: pt,
-                      label:
-                        pt +
-                        (pt === "watermark"
-                          ? t("tableEditForm.probeAppendSuffix")
-                          : t("tableEditForm.probeReplaceSuffix")),
-                    })),
-                  ]}
-                  value={editingTable.probeType ?? ""}
-                  onChange={(v) =>
-                    setEditingTable({
-                      ...editingTable,
-                      probeType: v || null,
-                    })
-                  }
-                  comboboxProps={{ withinPortal: true }}
-                  allowDeselect={false}
-                />
-              </FormField>
-            );
-          })()}
-        {(editingTable.changeSignal === "probe" || editingTable.changeSignal === "ttl_probe") && (
+        {probing && (
+          <ProbeTypeFields
+            table={editingTable}
+            source={sources.find((s) => s.id === editingTable.sourceId)}
+            isView={isView}
+            onChange={(change) => setEditingTable({ ...editingTable, ...change })}
+          />
+        )}
+        {/* A command is asked in place of the table's own probe query. */}
+        {probing && editingTable.probeType !== "command" && (
           <FormField
             docs="configuration/#freshness-and-load-who-decides"
             help={t("tableEditForm.freshnessProbeHelp")}
