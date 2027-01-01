@@ -532,10 +532,13 @@ async def test_an_mdm_whose_first_rows_are_all_of_a_system_registered_nowhere_is
     ]
 
 
-@pytest.mark.parametrize("engine", ["trino", "duckdb"])
-def test_a_key_of_several_columns_is_told_from_a_longer_text_on_every_engine(engine):
-    """Past a text's last part Trino answers no value where DuckDB answers an empty text: a row of
-    this form is covered on both."""
+@pytest.mark.parametrize(
+    ("engine", "part"),
+    [("trino", r"COALESCE\(ELEMENT_AT\(SPLIT\("), ("duckdb", r"COALESCE\(SPLIT_PART\(")],
+)
+def test_a_key_of_several_columns_is_told_from_a_longer_text_on_every_engine(engine, part):
+    """Past a text's last part Trino's split answers no value where DuckDB answers an empty text: a
+    row of this form is covered on both."""
     w = _world()
     fed = w.feeding(*_ALL)
     vendors = w.facts["erp.vendors"].table_id
@@ -545,7 +548,7 @@ def test_a_key_of_several_columns_is_told_from_a_longer_text_on_every_engine(eng
     )
     sql = mm.view_sql(mapping, ('"mdm"."x"', {"k": "k", "m": "m"}), fed.tables)
     written = transpile(sqlglot.parse_one(sql, read="postgres"), engine, generated=False)
-    assert re.search(r"COALESCE\(SPLIT_PART\(", written)
+    assert re.search(part, written)
 
 
 def test_leading_zeros_are_dropped_with_what_every_dialect_writes_the_same():

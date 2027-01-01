@@ -49,8 +49,6 @@ CALLS = {
     "regexp_replace": "regexp_replace({}, 'a|', 'X', 'g')",
     # The empty text to replace, read on Trino by a CASE of its operand.
     "replace": "replace({}, c, 'd')",
-    # The text read for its NULL, its empty delimiter and its split on Trino.
-    "split_part": "split_part({}, c, n)",
 }
 
 
@@ -70,6 +68,16 @@ def test_nested_calls_grow_linearly_with_depth(name: str, dialect: str):
         size = len(transpile(_query(call, depth), dialect, generated=False))
         bound = one * (1 + PER_LEVEL * (depth - 1))
         assert size <= bound, f"{name} on {dialect}: {size} characters at depth {depth} > {bound}"
+
+
+@pytest.mark.parametrize("dialect", ["trino", "presto"])
+def test_a_nested_split_part_grows_linearly_with_depth_on_trino(dialect: str):
+    """Its text is read for its NULL, its empty delimiter and its split, and evaluated once."""
+    call = "split_part({}, c, n)"
+    one = len(transpile(_query(call, 1), dialect, generated=False))
+    for depth in range(2, DEPTH + 1):
+        size = len(transpile(_query(call, depth), dialect, generated=False))
+        assert size <= one * (1 + PER_LEVEL * (depth - 1)), f"{dialect}, depth {depth}: {size}"
 
 
 def test_trino_replace_of_a_regexp_replace_reads_its_g_flag():
