@@ -152,6 +152,16 @@ def test_a_merge_is_kept_as_what_each_of_its_clauses_writes():
     ]
 
 
+def test_a_kept_merge_takes_out_of_a_row_only_the_key_it_read():
+    """A source column may be registered, under an alias, by a name that begins as the key's does."""
+    from provisa.pgwire.kept_mutations import _matched_keys, _refuse_a_row_twice
+
+    stood = _matched_keys(["id"])
+    rows = [{"id": 1, "_provisa_merge_keyed": "a", stood[0]: 1}]
+    _refuse_a_row_twice([("upsert", rows)], stood)
+    assert rows == [{"id": 1, "_provisa_merge_keyed": "a"}]
+
+
 def test_a_merge_inserting_no_key_is_refused():
     from provisa.pgwire.kept_mutations import _merge_steps
 
